@@ -280,6 +280,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
      */
     private val suppressedPointerIds = mutableSetOf<Int>()
 
+    private val overlayPreviews = mutableMapOf<Int, View>()
     private val keyPreviewPopups = mutableMapOf<Int, PopupWindow>()
     private val deferredPopupDismissals = mutableMapOf<PopupWindow, Runnable>()
     private val hitRect = Rect()
@@ -515,6 +516,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        dismissKeyPreview()
         notifyQwertyTouchCanceledForActivePointers(KeyTouchCancelReason.DetachedFromWindow)
         stopStateCollectors()
         stopTouchScope()
@@ -2950,6 +2952,27 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         val popupWidth = (view.width * 2 * scale).toInt().coerceAtLeast(1)
         val popupHeight = ((view.height * 2 + 64) * scale).toInt().coerceAtLeast(1)
 
+        // A preview inside the IME window can share its renderer with the keys.
+        val host = rootView as? ViewGroup
+        if (host != null && popupWidth <= host.width) {
+            val keyLocation = IntArray(2).also(view::getLocationInWindow)
+            val hostLocation = IntArray(2).also(host::getLocationInWindow)
+            val bottom = keyLocation[1] - hostLocation[1] + view.height
+            if (bottom in popupHeight..host.height) {
+                val left = (keyLocation[0] - hostLocation[0] - (popupWidth - view.width) / 2)
+                    .coerceIn(0, host.width - popupWidth)
+                popupView.measure(
+                    MeasureSpec.makeMeasureSpec(popupWidth, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(popupHeight, MeasureSpec.EXACTLY),
+                )
+                popupView.layout(left, bottom - popupHeight, left + popupWidth, bottom)
+                popupView.elevation = 6f
+                host.overlay.add(popupView)
+                overlayPreviews[pointerId] = popupView
+                return
+            }
+        }
+
         val popup = PopupWindow(popupView, popupWidth, popupHeight, false).apply {
             isTouchable = false
             isFocusable = false
@@ -2980,6 +3003,13 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     }
 
     private fun dismissKeyPreview(defer: Boolean = false, pointerId: Int? = null) {
+        val overlay = (rootView as? ViewGroup)?.overlay
+        if (pointerId == null) {
+            overlayPreviews.values.forEach { overlay?.remove(it) }
+            overlayPreviews.clear()
+        } else {
+            overlayPreviews.remove(pointerId)?.let { overlay?.remove(it) }
+        }
         if (pointerId != null) {
             dismissPopup(keyPreviewPopups.remove(pointerId), defer)
         } else {

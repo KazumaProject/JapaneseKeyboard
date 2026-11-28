@@ -3491,10 +3491,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         null
     }
 
-    private fun prepareEnglishDictionaryCache(editorInfo: EditorInfo?) {
-        if (BuildConfig.APP_EDITION != "full" || englishDictionaryCachePrepared ||
-            englishDictionaryCacheJob?.isActive == true || !predictionConfig.englishPredictionEnabled ||
-            qwertyMode.value != TenKeyQWERTYMode.TenKeyQWERTY || qwertyEnglishDirectInputPreference
+    private fun prepareEnglishDictionaryCache(editorInfo: EditorInfo?, composingEnglish: Boolean = false) {
+        if (englishDictionaryCachePrepared || englishDictionaryCacheJob?.isActive == true ||
+            !predictionConfig.englishPredictionEnabled
+        ) return
+        if (!composingEnglish && (BuildConfig.APP_EDITION != "full" ||
+                qwertyMode.value != TenKeyQWERTYMode.TenKeyQWERTY || qwertyEnglishDirectInputPreference)
         ) return
         val editor = editorInfo ?: return
         if ((editor.inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT ||
@@ -22006,11 +22008,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 refreshReconversionUi()
                 return
             }
-            showInitialEnglishCaseCandidates(string, mainView)
             if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY) {
                 handleTenKeyQwertyInput(string)
             } else {
                 handleDefaultInput(string)
+            }
+            showInitialEnglishCaseCandidates(string, mainView)
+            if (currentInputModeForSession == InputMode.ModeEnglish && string.length == 1 &&
+                string.isAllEnglishLetters() && !isQwertyEnglishDirectInputForced()
+            ) {
+                prepareEnglishDictionaryCache(currentInputEditorInfo, composingEnglish = true)
             }
         } else {
             if (stringInTail.get().isNotEmpty()) {
@@ -22113,8 +22120,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      */
     private fun handleTenKeyQwertyInput(string: String) {
         val spannable = createSpannableWithTail(string)
-        requestCandidateRefresh(CandidateShowFlag.Updating, string)
-        if (!shouldDeferComposingForLiveConversion(string)) {
+        if (isLiveConversionEnable == true && !shouldDeferComposingForLiveConversion(string)) {
             setComposingTextPreEdit(
                 inputString = string,
                 spannableString = spannable,
@@ -22145,6 +22151,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
             )
         }
+        requestCandidateRefresh(CandidateShowFlag.Updating, string)
     }
 
     /**
