@@ -2,7 +2,6 @@ package com.kazumaproject.markdownhelperkeyboard.converter.bitset
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import java.nio.LongBuffer
 import java.util.BitSet
 import java.util.Random
 
@@ -15,7 +14,7 @@ class SparseEnglishBitVectorTest {
                 val words = LongArray(size) { fill ?: random.nextLong() }
                 val bits = BitSet(size * 64).apply { or(BitSet.valueOf(words)) }
                 val checkpoints = IntArray((size + 3) / 4) { bits.get(0, it * 256).cardinality() }
-                val sparse = SparseEnglishBitVector(LongBuffer.wrap(words), checkpoints, bits.cardinality())
+                val sparse = SparseEnglishBitVector(bits, checkpoints, bits.cardinality())
                 val dense = SuccinctBitVector(bits)
                 for (i in -1..(bits.size() + 1)) {
                     assertEquals(dense.rank1(i), sparse.rank1(i))

@@ -383,12 +383,10 @@ class DictionaryBinaryReader @Inject constructor(
             if (compactEnglishDictionaryLoadAttempted) return@synchronized null
             val loaded = runCatching {
                 resolver.readBundledAssetBuffer(ENGLISH_LOOKUP_INDEX_ASSET) { index ->
-                    BundledEnglishDictionaryReader.readDictionary(
-                        index,
-                        resolver.readBundledAssetBuffer(ENGLISH_READING_ASSET) { it },
-                        resolver.readBundledAssetBuffer(ENGLISH_WORD_ASSET) { it },
-                        resolver.readBundledAssetBuffer(ENGLISH_TOKEN_ASSET) { it },
-                    )
+                    val reading = readBundledEnglishReading()
+                    val word = readBundledEnglishWord()
+                    val token = readBundledEnglishToken()
+                    BundledEnglishDictionaryReader.readIndex(index, reading, word, token)
                 }
             }.onFailure { error ->
                 Timber.w(
