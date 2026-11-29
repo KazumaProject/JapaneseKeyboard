@@ -229,6 +229,9 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
     @Input
     abstract Property<Boolean> getUseZstandard()
 
+    @Input
+    abstract Property<Boolean> getLiteEdition()
+
     @OutputDirectory
     abstract DirectoryProperty getPackagedAssets()
 
@@ -257,6 +260,25 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
         return sparse
     }
 
+    // Character metadata is derived and verified by the glide reader when loading version 1.
+    private static void packGlideIndex(File source, File outputFile) {
+        source.withDataInputStream { input ->
+            outputFile.withDataOutputStream { output ->
+                if (input.readUTF() != 'QGIX' || input.readInt() != 1) throw new IOException("Expected QGIX v1")
+                output.writeUTF('QGIX')
+                output.writeInt(2)
+                int count = input.readInt()
+                output.writeInt(count)
+                count.times {
+                    output.writeUTF(input.readUTF())
+                    output.writeInt(input.readInt())
+                    input.skipNBytes(20)
+                }
+                if (input.read() != -1) throw new IOException("Unexpected glide index data")
+            }
+        }
+    }
+
     @TaskAction
     void filterAssets() {
         fileSystemOperations.sync {
@@ -265,13 +287,18 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
             exclude('english/reading.dat.zip', 'english/word.dat', 'english/token.dat.zip')
             exclude('system/tango.dat.zip', 'system/yomi.dat.zip', 'system/token.dat.zip')
         }
+        if (liteEdition.get() && useZstandard.get()) {
+            def glidePath = 'english/qwerty_glide_index.dat'
+            PackageRuntimeDictionaryAssets.packGlideIndex(new File(mergedAssets.get().asFile, glidePath),
+                new File(packagedAssets.get().asFile, glidePath))
+        }
         def records = [:]
         ['system/system.compact.kdict', 'english/reading.compact', 'english/word.compact',
             'english/token.compact', 'english/english.lookup.index', 'english/grammar/categories.erol'].each { path ->
             def source = new File(packagedAssets.get().asFile, path)
             boolean zstandard = useZstandard.get()
             def digest = java.security.MessageDigest.getInstance('SHA-256')
-            def inputFile = !zstandard && path == 'english/english.lookup.index'
+            def inputFile = liteEdition.get() && path == 'english/english.lookup.index'
                 ? PackageRuntimeDictionaryAssets.sparseEnglishIndex(source, temporaryDir) : source
             inputFile.withInputStream { input ->
                 new java.security.DigestInputStream(input, digest).withCloseable { hashed ->
@@ -335,7 +362,8 @@ androidComponents {
             variant.sources.assets.addGeneratedSourceDirectory(licenses) { it.outputDirectory }
             def compactAssets = tasks.register("package${variant.name.capitalize()}RuntimeDictionaryAssets",
                 PackageRuntimeDictionaryAssets) {
-                useZstandard.set(variant.productFlavors.any { it.first == 'edition' && it.second == 'full' })
+                liteEdition.set(variant.productFlavors.any { it.first == 'edition' && it.second == 'lite' })
+                useZstandard.set(variant.productFlavors.any { it.first == 'channel' && it.second == 'standard' })
             }
             variant.artifacts.use(compactAssets)
                 .wiredWithDirectories({ it.mergedAssets }, { it.packagedAssets })
@@ -1422,7 +1450,7 @@ dependencies {
     implementation project(':morse_keyboard')
     implementation project(':qwerty_keyboard')
     implementation project(':custom_keyboard')
-    fullImplementation 'com.github.luben:zstd-jni:1.5.7-29@aar'
+    standardImplementation 'com.github.luben:zstd-jni:1.5.7-29@aar'
     fullImplementation project(':zenz')
     fullImplementation project(':ai-runtime')
 
