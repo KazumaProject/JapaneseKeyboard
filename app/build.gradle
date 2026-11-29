@@ -235,6 +235,28 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
     @Inject
     protected abstract FileSystemOperations getFileSystemOperations()
 
+    // KEI2 keeps each 256-bit checkpoint and omits the per-byte rank table.
+    private static File sparseEnglishIndex(File dense, File tempDir) {
+        File sparse = new File(tempDir, 'english.lookup.index')
+        dense.withDataInputStream { input ->
+            sparse.withDataOutputStream { output ->
+                if (input.readInt() != 0x4B454931) throw new IOException("Expected KEI1 English index")
+                output.writeInt(0x4B454932)
+                4.times {
+                    output.writeInt(input.readInt()) // total set bits
+                    int blocks = input.readInt()
+                    output.writeInt(blocks)
+                    byte[] checkpoints = new byte[Math.multiplyExact(blocks, Integer.BYTES)]
+                    input.readFully(checkpoints)
+                    output.write(checkpoints)
+                    input.skipNBytes(input.readInt())
+                }
+                input.transferTo(output) // completion bounds
+            }
+        }
+        return sparse
+    }
+
     @TaskAction
     void filterAssets() {
         fileSystemOperations.sync {
@@ -249,7 +271,9 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
             def source = new File(packagedAssets.get().asFile, path)
             boolean zstandard = useZstandard.get()
             def digest = java.security.MessageDigest.getInstance('SHA-256')
-            source.withInputStream { input ->
+            def inputFile = !zstandard && path == 'english/english.lookup.index'
+                ? PackageRuntimeDictionaryAssets.sparseEnglishIndex(source, temporaryDir) : source
+            inputFile.withInputStream { input ->
                 new java.security.DigestInputStream(input, digest).withCloseable { hashed ->
                     new File(source.path + (zstandard ? '.zst' : '.xz')).withOutputStream { destination ->
                         def compressor = zstandard
@@ -260,7 +284,7 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
                     }
                 }
             }
-            def record = [size: source.length(), sha256: digest.digest().encodeHex().toString()]
+            def record = [size: inputFile.length(), sha256: digest.digest().encodeHex().toString()]
             if (zstandard) record.compression = 'zstd'
             records[path] = record
             if (!source.delete()) throw new GradleException("Could not remove uncompressed dictionary: $path")

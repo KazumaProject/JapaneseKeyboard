@@ -12,7 +12,7 @@ MAPPED_ASSETS = {
     'english/reading.compact': b'KER2',
     'english/word.compact': b'KEW2',
     'english/token.compact': b'KET1',
-    'english/english.lookup.index': b'KEI1',
+    'english/english.lookup.index': b'KEI2',
     'english/grammar/categories.erol': b'EROL',
 }
 STREAMED_ASSETS = ('connection/connection.compact', 'connection/connection.compact.index')

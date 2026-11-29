@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.compact
 
 import android.content.res.AssetFileDescriptor
+import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SparseEnglishBitVector
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
 import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.EnglishLoudsLabels
 import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.LOUDS
@@ -9,6 +10,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.english.tokenArray.Tok
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.LongBuffer
 import java.nio.channels.FileChannel
 import java.util.BitSet
 
@@ -30,23 +32,23 @@ fun interface EnglishCompletionBounds {
 
 /** Maps the bundled English dictionary arrays and precomputed lookup index. */
 internal object BundledEnglishDictionaryReader {
-    private const val MAGIC = 0x4B454931 // KEI1
+    private const val DENSE_INDEX = 0x4B454931 // KEI1
+    private const val SPARSE_INDEX = 0x4B454932 // KEI2
 
-    fun readIndex(
-        descriptor: AssetFileDescriptor,
-        reading: LOUDSWithTermId,
-        word: LOUDS,
-        token: TokenArray,
-    ): CompactEnglishDictionary = readIndex(map(descriptor), reading, word, token)
-
-    internal fun readIndex(
-        source: ByteBuffer,
-        reading: LOUDSWithTermId,
-        word: LOUDS,
-        token: TokenArray,
+    internal fun readDictionary(
+        index: ByteBuffer,
+        readingSource: ByteBuffer,
+        wordSource: ByteBuffer,
+        tokenSource: ByteBuffer,
     ): CompactEnglishDictionary {
-        val input = Cursor(source)
-        require(input.readInt() == MAGIC) { "Invalid English lookup index magic" }
+        val input = Cursor(index)
+        val magic = input.readInt()
+        require(magic == DENSE_INDEX || magic == SPARSE_INDEX) { "Invalid English lookup index magic" }
+        val words = if (magic == SPARSE_INDEX) mutableListOf<LongBuffer>() else null
+        val reading = readReading(readingSource, words)
+        val word = readWord(wordSource, words)
+        val token = readToken(tokenSource, words)
+        val wordIterator = words?.iterator()
         // The build indexes the used words of each BitSet. A serialized BitSet may
         // also retain spare words that would make its runtime rank table larger.
         reading.LBS = reading.LBS.withoutSpareCapacity()
@@ -58,10 +60,10 @@ internal object BundledEnglishDictionaryReader {
             readingTrie = reading,
             wordTrie = word,
             tokenArray = token,
-            readingLbsIndex = input.readSuccinctBitVector(reading.LBS),
-            readingLeafIndex = input.readSuccinctBitVector(reading.isLeaf),
-            wordLbsIndex = input.readSuccinctBitVector(word.LBS),
-            tokenIndex = input.readSuccinctBitVector(token.bitvector),
+            readingLbsIndex = input.readSuccinctBitVector(reading.LBS, wordIterator?.next()),
+            readingLeafIndex = input.readSuccinctBitVector(reading.isLeaf, wordIterator?.next()),
+            wordLbsIndex = input.readSuccinctBitVector(word.LBS, wordIterator?.next()),
+            tokenIndex = input.readSuccinctBitVector(token.bitvector, wordIterator?.next()),
             wordCompletionBounds = input.readBounds(reading.labelCount),
             phraseCompletionBounds = input.readBounds(reading.labelCount),
         )
@@ -77,24 +79,24 @@ internal object BundledEnglishDictionaryReader {
 
     fun readReading(descriptor: AssetFileDescriptor): LOUDSWithTermId = readReading(map(descriptor))
 
-    internal fun readReading(source: ByteBuffer): LOUDSWithTermId = read(source, 0x4B455232) {
-        val lbs = readBitSet()
-        val leaves = readBitSet()
+    internal fun readReading(source: ByteBuffer, words: MutableList<LongBuffer>? = null): LOUDSWithTermId = read(source, 0x4B455232) {
+        val lbs = readBitSet(words)
+        val leaves = readBitSet(words)
         LOUDSWithTermId(lbs, readLabels(), leaves, readIntArray())
     }
 
     fun readWord(descriptor: AssetFileDescriptor): LOUDS = readWord(map(descriptor))
 
-    internal fun readWord(source: ByteBuffer): LOUDS = read(source, 0x4B455732) {
-        val lbs = readBitSet()
+    internal fun readWord(source: ByteBuffer, words: MutableList<LongBuffer>? = null): LOUDS = read(source, 0x4B455732) {
+        val lbs = readBitSet(words)
         val leaves = readBitSet()
         LOUDS(lbs, readLabels(), leaves)
     }
 
     fun readToken(descriptor: AssetFileDescriptor): TokenArray = readToken(map(descriptor))
 
-    internal fun readToken(source: ByteBuffer): TokenArray = read(source, 0x4B455431) {
-        TokenArray.fromArrays(readShortArray(), readIntArray(), readBitSet())
+    internal fun readToken(source: ByteBuffer, words: MutableList<LongBuffer>? = null): TokenArray = read(source, 0x4B455431) {
+        TokenArray.fromArrays(readShortArray(), readIntArray(), readBitSet(words))
     }
 
     private inline fun <T> read(
@@ -128,8 +130,12 @@ internal object BundledEnglishDictionaryReader {
             return buffer.int
         }
 
-        fun readSuccinctBitVector(bitSet: BitSet): SuccinctBitVector {
+        fun readSuccinctBitVector(bitSet: BitSet, words: LongBuffer?): SuccinctBitVector {
             val totalOnes = readInt()
+            if (words != null) {
+                require(totalOnes == bitSet.cardinality())
+                return SparseEnglishBitVector(words, readIntArray(), totalOnes)
+            }
             return SuccinctBitVector.fromPrecomputed(
                 bitSet = bitSet,
                 bigBlockRanks = readIntArray(),
@@ -138,10 +144,13 @@ internal object BundledEnglishDictionaryReader {
             )
         }
 
-        fun readBitSet(): BitSet {
+        fun readBitSet(retain: MutableList<LongBuffer>? = null): BitSet {
             val size = readSizedCount(Long.SIZE_BYTES)
-            val words = LongArray(size).also { take(size * Long.SIZE_BYTES).asLongBuffer().get(it) }
-            return BitSet.valueOf(words)
+            val words = take(size * Long.SIZE_BYTES).asLongBuffer()
+            val bits = BitSet.valueOf(words)
+            // A heap fallback buffer may contain an entire decoded asset. Retain just its bitmap.
+            retain?.add(if (words.isDirect) words else LongBuffer.wrap(bits.toLongArray()))
+            return bits
         }
 
         fun readCharArray(): CharArray {
