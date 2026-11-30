@@ -3492,9 +3492,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun prepareEnglishDictionaryCache(editorInfo: EditorInfo?) {
-        if (BuildConfig.APP_EDITION != "full" || englishDictionaryCachePrepared ||
-            englishDictionaryCacheJob?.isActive == true || !predictionConfig.englishPredictionEnabled ||
-            qwertyMode.value != TenKeyQWERTYMode.TenKeyQWERTY || qwertyEnglishDirectInputPreference
+        if (englishDictionaryCachePrepared ||
+            englishDictionaryCacheJob?.isActive == true || !predictionConfig.englishPredictionEnabled
+        ) return
+        if (BuildConfig.APP_EDITION == "full") {
+            if (qwertyMode.value != TenKeyQWERTYMode.TenKeyQWERTY || qwertyEnglishDirectInputPreference) return
+        } else if (BuildConfig.DIST_CHANNEL != "standard" ||
+            currentInputModeForSession != InputMode.ModeEnglish ||
+            isQwertyEnglishDirectInputForced()
         ) return
         val editor = editorInfo ?: return
         if ((editor.inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT ||
@@ -22005,6 +22010,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
                 refreshReconversionUi()
                 return
+            }
+            if (BuildConfig.APP_EDITION == "lite" && currentInputModeForSession == InputMode.ModeEnglish &&
+                string.length == 1 && string.isAllEnglishLetters()
+            ) {
+                prepareEnglishDictionaryCache(currentInputEditorInfo)
             }
             showInitialEnglishCaseCandidates(string, mainView)
             if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY) {
