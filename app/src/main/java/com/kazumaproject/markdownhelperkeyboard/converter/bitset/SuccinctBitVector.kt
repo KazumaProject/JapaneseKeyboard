@@ -3,10 +3,35 @@ package com.kazumaproject.markdownhelperkeyboard.converter.bitset
 import java.util.BitSet
 import kotlin.math.min
 
-class SuccinctBitVector private constructor(
+abstract class SuccinctBitVector {
+    abstract fun size(): Int
+    abstract fun rank1(index: Int): Int
+    abstract fun rank0(index: Int): Int
+    abstract fun select1(nodeId: Int): Int
+    abstract fun select0(nodeId: Int): Int
+
+    companion object {
+        operator fun invoke(bitSet: BitSet): SuccinctBitVector = DenseBitVector(bitSet, null)
+
+        fun fromPrecomputed(
+            bitSet: BitSet,
+            bigBlockRanks: IntArray,
+            smallBlockRanks: ByteArray,
+            totalOnes: Int,
+        ): SuccinctBitVector = DenseBitVector(bitSet, Precomputed(bigBlockRanks, smallBlockRanks, totalOnes))
+    }
+}
+
+private data class Precomputed(
+    val bigBlockRanks: IntArray,
+    val smallBlockRanks: ByteArray,
+    val totalOnes: Int,
+)
+
+private class DenseBitVector(
     private val bitSet: BitSet,
     precomputed: Precomputed?,
-) {
+) : SuccinctBitVector() {
     // 定数: 大ブロックサイズ = 256ビット、 小ブロックサイズ = 8ビット
     private val bigBlockSize = 256
     private val smallBlockSize = 8
@@ -25,7 +50,6 @@ class SuccinctBitVector private constructor(
 
     private val n: Int = bitSet.size()
 
-    constructor(bitSet: BitSet) : this(bitSet, null)
 
     init {
         val n = bitSet.size()
@@ -77,12 +101,12 @@ class SuccinctBitVector private constructor(
         }
     }
 
-    fun size(): Int = n
+    override fun size(): Int = n
 
     /**
      * rank1(index): 0〜index（index 含む）までの 1 の数を返す
      */
-    fun rank1(index: Int): Int {
+    override fun rank1(index: Int): Int {
         if (index < 0) return 0
         val n = bitSet.size()
         if (index >= n) return totalOnes
@@ -109,7 +133,7 @@ class SuccinctBitVector private constructor(
      * rank0(index): 0〜index（index 含む）までの 0 の数を返す
      * (index + 1) - rank1(index) で求められる
      */
-    fun rank0(index: Int): Int {
+    override fun rank0(index: Int): Int {
         if (index < 0) return 0
         val n = bitSet.size()
         if (index >= n) return n - totalOnes
@@ -119,7 +143,7 @@ class SuccinctBitVector private constructor(
     /**
      * select1(nodeId): nodeId 番目の 1 のビットが現れる位置を返す（nodeId は 1 から始まる）
      */
-    fun select1(nodeId: Int): Int {
+    override fun select1(nodeId: Int): Int {
         if (nodeId < 1 || nodeId > totalOnes) return -1
 
         // 大ブロック補助データに対する二分探索で対象の大ブロックを求める
@@ -175,7 +199,7 @@ class SuccinctBitVector private constructor(
     /**
      * select0(nodeId): nodeId 番目の 0 のビットが現れる位置を返す（nodeId は 1 から始まる）
      */
-    fun select0(nodeId: Int): Int {
+    override fun select0(nodeId: Int): Int {
         val n = bitSet.size()
         val totalZeros = n - totalOnes
         if (nodeId < 1 || nodeId > totalZeros) return -1
@@ -232,22 +256,4 @@ class SuccinctBitVector private constructor(
         }
         return -1 // 見つからなかった場合
     }
-
-    companion object {
-        fun fromPrecomputed(
-            bitSet: BitSet,
-            bigBlockRanks: IntArray,
-            smallBlockRanks: ByteArray,
-            totalOnes: Int,
-        ): SuccinctBitVector = SuccinctBitVector(
-            bitSet = bitSet,
-            precomputed = Precomputed(bigBlockRanks, smallBlockRanks, totalOnes),
-        )
-    }
-
-    private data class Precomputed(
-        val bigBlockRanks: IntArray,
-        val smallBlockRanks: ByteArray,
-        val totalOnes: Int,
-    )
 }
