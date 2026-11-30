@@ -2,9 +2,11 @@ package com.kazumaproject.markdownhelperkeyboard.keyboard_presentation
 
 import android.app.Application
 import android.content.Context
+import android.view.LayoutInflater
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferencesSnapshot
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import org.junit.Assert.assertEquals
@@ -47,6 +49,28 @@ class KeyboardVisualStyleTest {
         val saved = prefs.all.toMap()
         for (skin in KeyboardSkinId.entries) checkStyle(skin)
         assertEquals(saved, prefs.all)
+    }
+
+    @Test fun glassOpacityAppliesToTheBackgroundWithoutFadingTheKeysOrLayeringCandidateBackgrounds() {
+        AppPreference.theme_mode = "custom"
+        AppPreference.keyboard_corner_round_preference = true
+        val themed = KeyboardPresentationContext.create(context, KeyboardSkinId.DEFAULT)
+        val binding = MainLayoutBinding.inflate(LayoutInflater.from(themed))
+
+        for (alpha in listOf(0, 128, 255)) {
+            AppPreference.liquid_glass_blur_radius = alpha
+            KeyboardContainerPresentation(themed, KeyboardSkinId.DEFAULT).apply(binding)
+            assertEquals(alpha, binding.root.background.alpha)
+            assertEquals(0, binding.suggestionViewParent.background.alpha)
+            assertEquals(0, binding.candidateTabLayout.background.alpha)
+            assertEquals(1f, binding.root.alpha, 0f)
+        }
+
+        AppPreference.liquid_glass_preference = false
+        AppPreference.liquid_glass_blur_radius = 0
+        KeyboardContainerPresentation(themed, KeyboardSkinId.DEFAULT).apply(binding)
+        assertEquals(255, binding.root.background.alpha)
+        assertEquals(255, binding.suggestionViewParent.background.alpha)
     }
 
     private fun checkStyle(skin: KeyboardSkinId) {

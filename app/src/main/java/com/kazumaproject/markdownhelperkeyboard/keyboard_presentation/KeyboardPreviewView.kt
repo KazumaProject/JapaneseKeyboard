@@ -313,7 +313,8 @@ internal class KeyboardPreviewView(
                 setAppearance(style.skin, if (custom) style.background else if (dark) 0xff111722.toInt() else 0xfff1f4fa.toInt(),
                     if (custom) style.key else if (dark) 0xff202a3a.toInt() else Color.WHITE,
                     if (custom) style.text else if (dark) 0xffe2e9fa.toInt() else 0xff243049.toInt(),
-                    if (custom) style.special else if (dark) 0xff192231.toInt() else 0xffe8edf6.toInt(), custom)
+                    if (custom) style.special else if (dark) 0xff192231.toInt() else 0xffe8edf6.toInt(),
+                    custom, style.keyAlpha.takeIf { style.glass })
                 inputAllowed = { false }
             }
             KeyboardType.SPLIT -> error("Nested split layout")

@@ -35,6 +35,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.os.HandlerCompat
 import com.google.android.material.R
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.KeyFaceDrawable
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.core.ui.geometry.KeyboardGeometry
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryGroup
@@ -1745,7 +1746,7 @@ class FlickKeyboardView @JvmOverloads constructor(
 
         val stateList = android.graphics.drawable.StateListDrawable()
         stateList.addState(intArrayOf(android.R.attr.state_pressed), pressedLayer)
-        stateList.addState(intArrayOf(), idleLayer)
+        stateList.addState(intArrayOf(), KeyFaceDrawable(idleLayer))
 
         return stateList
     }
