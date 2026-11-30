@@ -20,6 +20,7 @@ plugins {
     id "androidx.navigation.safeargs.kotlin"
 }
 
+def zstdJniVersion = '1.5.7-29'
 def generatedDictionaryAssets = layout.buildDirectory.dir("generated/bundledDictionary/assets")
 
 android {
@@ -197,6 +198,49 @@ android {
 
 }
 
+abstract class BuildZstdAndroidLibraries extends DefaultTask {
+    @Input
+    abstract Property<String> getZstdVersion()
+
+    @PathSensitive(PathSensitivity.NONE)
+    @InputFile
+    abstract RegularFileProperty getBuilderScript()
+
+    @PathSensitive(PathSensitivity.NONE)
+    @InputFile
+    abstract RegularFileProperty getNdkRevision()
+
+    @PathSensitive(PathSensitivity.NONE)
+    @InputFile
+    abstract RegularFileProperty getCmakeRevision()
+
+    @OutputDirectory
+    abstract DirectoryProperty getJniLibraries()
+
+    @Inject
+    protected abstract ExecOperations getExecOperations()
+
+    @Inject
+    protected abstract FileSystemOperations getFileSystemOperations()
+
+    @TaskAction
+    void compile() {
+        def builtLibraries = new File(temporaryDir, 'jni')
+        fileSystemOperations.delete { delete(builtLibraries) }
+        execOperations.exec {
+            commandLine 'python3', builderScript.get().asFile.absolutePath,
+                '--version', zstdVersion.get(),
+                '--ndk', ndkRevision.get().asFile.parent,
+                '--cmake', cmakeRevision.get().asFile.parent,
+                '--output', builtLibraries.absolutePath
+        }
+        fileSystemOperations.sync {
+            from(builtLibraries)
+            into(jniLibraries.get().asFile)
+        }
+    }
+}
+
 abstract class GenerateDictionaryLicenseAssets extends DefaultTask {
     @InputFiles
     @PathSensitive(PathSensitivity.RELATIVE)
@@ -330,7 +374,23 @@ def bundledDictionaryAssets = providers.fileContents(dictionaryManifest).asText.
     }
 }
 
+def buildZstdAndroidLibraries = tasks.register('buildZstdAndroidLibraries', BuildZstdAndroidLibraries) {
+    zstdVersion.set(zstdJniVersion)
+    builderScript.set(rootProject.layout.projectDirectory.file('tools/release/build-zstd-android.py'))
+    ndkRevision.set(androidComponents.sdkComponents.ndkDirectory.map { it.file('source.properties') })
+    cmakeRevision.set(androidComponents.sdkComponents.sdkDirectory.map { it.file('cmake/3.22.1/source.properties') })
+    jniLibraries.set(layout.buildDirectory.dir('generated/zstd/jniLibs'))
+}
+
 androidComponents {
+    onVariants(selector().withFlavor("channel", "standard")) { variant ->
+        if (variant.buildType in ['release', 'releaseUnsigned']) {
+            // Project JNI sources take precedence over the upstream AAR's pre-stripped copies.
+            // Keep the AAR for the matching Java bindings and let AGP strip the rebuilt libraries.
+            variant.sources.jniLibs.addGeneratedSourceDirectory(buildZstdAndroidLibraries) { it.jniLibraries }
+            variant.packaging.jniLibs.pickFirsts.add("**/libzstd-jni-${zstdJniVersion}.so".toString())
+        }
+    }
     onVariants(selector().withFlavor("edition", "full")) { variant ->
         // LiteRT-LM scans a filesystem directory for the Tensor dispatch library.
         variant.packaging.jniLibs.useLegacyPackaging.set(true)
@@ -1450,7 +1510,7 @@ dependencies {
     implementation project(':morse_keyboard')
     implementation project(':qwerty_keyboard')
     implementation project(':custom_keyboard')
-    standardImplementation 'com.github.luben:zstd-jni:1.5.7-29@aar'
+    standardImplementation "com.github.luben:zstd-jni:${zstdJniVersion}@aar"
     fullImplementation project(':zenz')
     fullImplementation project(':ai-runtime')
 
