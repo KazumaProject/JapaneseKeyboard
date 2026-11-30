@@ -22332,12 +22332,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val isCustomKeyboard = qwertyMode.value == TenKeyQWERTYMode.Custom
         // Once a candidate owns the composing display, an old toggle timer must not restore kana.
         if (isCustomKeyboard) resetCustomToggleState()
-        // Keep an explicitly typed ASCII hyphen when live conversion would substitute U+2010.
-        // The candidate is still available for explicit selection.
+        // Keep ASCII hyphens when an automatic candidate substitutes a hyphen, full-width
+        // hyphen-minus, or prolonged sound mark. The candidate can still be selected manually.
         val replacesAsciiHyphen = isCustomKeyboard &&
-            '-' in input && '\u2010' in candidateText &&
+            '-' in input &&
             candidateText.count { it == '-' } < input.count { it == '-' } &&
-            candidateText.count { it == '\u2010' } > input.count { it == '\u2010' }
+            "\u2010\uFF0D\u30FC".any { replacement ->
+                candidateText.count { it == replacement } > input.count { it == replacement }
+            }
         val commitString = if (replacesAsciiHyphen) input else candidateText
         beginBatchEdit()
         lastCandidate = commitString
