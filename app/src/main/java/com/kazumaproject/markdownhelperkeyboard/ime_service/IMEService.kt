@@ -3460,7 +3460,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun startKanaKanjiEngineLoad() {
         if (kanaKanjiEngineReady.isCompleted || kanaKanjiEngineLoadJob?.isActive == true) return
-        kanaKanjiEngineLoadJob = ioScope.launch {
+        // First-install dictionary decoding competes for CPU with optional startup work.
+        kanaKanjiEngineLoadJob = scope.launch(kanaKanjiConversionDispatcher) {
             val startedAt = System.nanoTime()
             try {
                 val engine = kanaKanjiEngineProvider.get()
@@ -3530,6 +3531,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun onCreate() {
         super.onCreate()
+        startKanaKanjiEngineLoad()
         localFontScope.launch {
             runCatching { localFontRepository.loadIfNeeded() }
                 .onFailure { Timber.w(it, "Unable to restore the saved local keyboard font") }
@@ -3568,7 +3570,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         runtimeInputPreferenceListenerRegistered = true
         syncRuntimeInputPreferences()
-        startKanaKanjiEngineLoad()
 
         if (AppVariantConfig.hasGemma) {
             scope.launch {
@@ -28284,7 +28285,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) {
             emitZenzLiveRequest(insertString, token)
         }
-        val candidates = getSuggestionList(insertString, mainView, token)
+        val candidates = getSuggestionList(insertString, token)
         val filtered = if (stringInTail.get().isNotEmpty()) {
             candidates.filter { it.length.toInt() == insertString.length }
         } else {
@@ -28382,11 +28383,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) {
             emitZenzLiveRequest(insertString, token)
         }
-        val candidates = if (currentInputModeForSession == InputMode.ModeEnglish) {
-            getSuggestionList(insertString, mainView, token)
-        } else {
-            getSuggestionListOriginal(insertString, mainView, token)
-        }
+        val candidates = getSuggestionList(insertString, token)
         val filtered = if (stringInTail.get().isNotEmpty()) {
             candidates.filter { it.length.toInt() == insertString.length }
         } else {
@@ -28604,188 +28601,63 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private suspend fun getSuggestionListOriginal(
+    private suspend fun getSuggestionList(
         insertString: String,
-        mainView: MainLayoutBinding,
         token: CandidateRequestToken,
-    ): List<Candidate> {
-        val resultFromUserDictionary = if (isUserDictionaryEnable == true) {
-            withContext(Dispatchers.IO) {
-                val prefixMatchNumber = (userDictionaryPrefixMatchNumber ?: 2) - 1
-                if (insertString.length <= prefixMatchNumber) return@withContext emptyList<Candidate>()
-                userDictionaryRepository.searchByReadingPrefixSuspend(
-                    prefix = insertString, limit = userDictionaryPredictionCandidateLimit
-                ).map {
-                    Candidate(
-                        string = it.word,
-                        type = CANDIDATE_TYPE_USER_DICTIONARY,
-                        length = (it.reading.length).toUByte(),
-                        score = it.posScore
-                    )
-                }.sortedBy { it.score }
-            }
-        } else {
-            emptyList()
-        }
-
-        val resultFromUserTemplate = getUserTemplateCandidates(insertString)
-
+    ): List<Candidate> = measureDebugStage("IMEService.getSuggestionList") { coroutineScope {
         val suggestionLearnRepository = learnedRepositoryForSuggestion()
-        val resultFromLearnDictionary =
-            if (enablePredictionSearchLearnDictionaryPreference == true &&
-                suggestionLearnRepository != null
-            ) {
-                withContext(Dispatchers.IO) {
-                    val prefixMatchNumber = (learnPredictionPreference ?: 4) - 1
-                    if (insertString.length <= prefixMatchNumber) return@withContext emptyList<Candidate>()
+        val zenzContext = zenzCorrectionContextForQuery(token.mode)
+        val coreResultDeferred = async(kanaKanjiConversionDispatcher) {
+            measureDebugStage("IMEService.getSuggestionList.kanaKanjiEngine") {
+                queryKanaKanjiCore(insertString, token.mode, suggestionLearnRepository)
+            }
+        }
+        val userDictionaryDeferred = if (isUserDictionaryEnable == true &&
+            insertString.length >= (userDictionaryPrefixMatchNumber ?: 2)
+        ) {
+            async(Dispatchers.IO) {
+                measureDebugStage("IMEService.getSuggestionList.userDictionary") {
+                    userDictionaryRepository.searchByReadingPrefixSuspend(
+                        prefix = insertString, limit = userDictionaryPredictionCandidateLimit,
+                    ).map {
+                        Candidate(
+                            string = it.word,
+                            type = CANDIDATE_TYPE_USER_DICTIONARY,
+                            length = it.reading.length.toUByte(),
+                            score = it.posScore,
+                        )
+                    }.sortedBy { it.score }
+                }
+            }
+        } else null
+
+        val learnDictionaryDeferred = if (enablePredictionSearchLearnDictionaryPreference == true &&
+            suggestionLearnRepository != null && insertString.length >= (learnPredictionPreference ?: 4)
+        ) {
+            async(Dispatchers.IO) {
+                measureDebugStage("IMEService.getSuggestionList.learnDictionary") {
                     suggestionLearnRepository.predictiveSearchByInput(
-                        prefix = insertString, limit = learnDictionaryPredictionCandidateLimit
+                        prefix = insertString, limit = learnDictionaryPredictionCandidateLimit,
                     ).map {
                         Candidate(
                             string = it.out,
                             type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
-                            length = (it.input.length).toUByte(),
+                            length = it.input.length.toUByte(),
                             score = it.score,
                             yomi = it.input,
                         )
                     }.sortedBy { it.score }
                 }
-            } else {
-                emptyList()
             }
+        } else null
 
-        val ngWords: List<NgWord> =
-            if (isNgWordEnable == true) ngWordsList.value else emptyList()
-
-        val zenzContext = zenzCorrectionContextForQuery(token.mode)
-        val coreResult = withContext(kanaKanjiConversionDispatcher) {
-            queryKanaKanjiCore(
-                input = insertString,
-                mode = CandidateQueryMode.NO_TAB_DEFAULT,
-                learnRepository = suggestionLearnRepository,
-            )
-        }
-        recordZenzReading(insertString, token, zenzContext, coreResult)
-        val engineResult = coreResult.bunsetsuResult
-        val engineCandidates = coreResult.candidates
-
-        val result = if (conversionCandidatesRomajiEnablePreference == true) {
-            val romajiConversionResultList: List<Candidate> = withContext(Dispatchers.Default) {
-                getRomajiCandidates(insertString = insertString)
-            }
-            resultFromLearnDictionary + resultFromUserTemplate + resultFromUserDictionary + engineCandidates + romajiConversionResultList
-        } else {
-            resultFromLearnDictionary + resultFromUserTemplate + resultFromUserDictionary + engineCandidates
-        }
-
-        val filteredCandidates = result.filter { candidate ->
-            !NgWordMatcher.matchesAny(insertString, candidate.string, ngWords)
-        }.withoutHentaiganaCandidatesIfNeeded().distinctIncludingTextMacroActions()
-
-        val orderedCandidates = applyMergedCandidateOrder(
-            input = insertString,
-            candidates = filteredCandidates,
-            candidateSegmentsByString = coreResult.candidateSegmentsByString,
-        )
-
-        if (candidateRequestTracker.isCurrent(token)) {
-            updateBunsetsuStateAfterCandidateMerge(
-                input = insertString,
-                mergedCandidates = orderedCandidates,
-                engineResult = engineResult,
-                candidateSegments = coreResult.candidateSegmentsByString,
-            )
-        }
-
-        return orderedCandidates
-    }
-
-    private suspend fun getSuggestionList(
-        insertString: String,
-        mainView: MainLayoutBinding,
-        token: CandidateRequestToken? = null,
-    ): List<Candidate> = measureDebugStage("IMEService.getSuggestionList") { coroutineScope {
-        // These lookups do not depend on one another. Starting them together moves Room and
-        // template latency under the converter's CPU time instead of paying it serially first.
-        val userDictionaryDeferred = async(Dispatchers.IO) {
-            if (isUserDictionaryEnable == true) {
-                measureDebugStage("IMEService.getSuggestionList.userDictionary") {
-                    val prefixMatchNumber = (userDictionaryPrefixMatchNumber ?: 2) - 1
-                    if (insertString.length <= prefixMatchNumber) {
-                        emptyList()
-                    } else {
-                        userDictionaryRepository.searchByReadingPrefixSuspend(
-                            prefix = insertString,
-                            limit = userDictionaryPredictionCandidateLimit,
-                        ).map {
-                            Candidate(
-                                string = it.word,
-                                type = CANDIDATE_TYPE_USER_DICTIONARY,
-                                length = it.reading.length.toUByte(),
-                                score = it.posScore,
-                            )
-                        }.sortedBy { it.score }
-                    }
-                }
-            } else {
-                emptyList()
-            }
-        }
-
-        val userTemplateDeferred = async {
-            measureDebugStage("IMEService.getSuggestionList.userTemplate") {
-                getUserTemplateCandidates(insertString)
-            }
-        }
-
-        val suggestionLearnRepository = learnedRepositoryForSuggestion()
-        val learnDictionaryDeferred = async(Dispatchers.IO) {
-            if (enablePredictionSearchLearnDictionaryPreference == true &&
-                suggestionLearnRepository != null
-            ) {
-                measureDebugStage("IMEService.getSuggestionList.learnDictionary") {
-                    val prefixMatchNumber = (learnPredictionPreference ?: 4) - 1
-                    if (insertString.length <= prefixMatchNumber) {
-                        emptyList()
-                    } else {
-                        suggestionLearnRepository.predictiveSearchByInput(
-                            prefix = insertString,
-                            limit = learnDictionaryPredictionCandidateLimit,
-                        ).map {
-                            Candidate(
-                                string = it.out,
-                                type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
-                                length = (it.input.length).toUByte(),
-                                score = it.score,
-                                yomi = it.input,
-                            )
-                        }.sortedBy { it.score }
-                    }
-                }
-            } else {
-                emptyList()
-            }
-        }
-
-        val ngWords: List<NgWord> = measureDebugStage("IMEService.getSuggestionList.ngWordSnapshot") {
-            if (isNgWordEnable == true) ngWordsList.value else emptyList()
-        }
-
-        val mode = token?.mode ?: CandidateQueryMode.PREDICTION
-        val zenzContext = zenzCorrectionContextForQuery(mode)
-        val coreResultDeferred = async(kanaKanjiConversionDispatcher) {
-            measureDebugStage("IMEService.getSuggestionList.kanaKanjiEngine") {
-                queryKanaKanjiCore(
-                    input = insertString,
-                    mode = mode,
-                    learnRepository = suggestionLearnRepository,
-                )
-            }
+        val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
+        val resultFromUserTemplate = measureDebugStage("IMEService.getSuggestionList.userTemplate") {
+            getUserTemplateCandidates(insertString)
         }
         val coreResult = coreResultDeferred.await()
-        val resultFromUserDictionary = userDictionaryDeferred.await()
-        val resultFromUserTemplate = userTemplateDeferred.await()
-        val resultFromLearnDictionary = learnDictionaryDeferred.await()
+        val resultFromUserDictionary = userDictionaryDeferred?.await().orEmpty()
+        val resultFromLearnDictionary = learnDictionaryDeferred?.await().orEmpty()
         recordZenzReading(insertString, token, zenzContext, coreResult)
         val engineResult = coreResult.bunsetsuResult
         val engineCandidates = coreResult.candidates
@@ -28815,7 +28687,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             candidateSegmentsByString = coreResult.candidateSegmentsByString,
         )
 
-        if (token == null || candidateRequestTracker.isCurrent(token)) {
+        if (candidateRequestTracker.isCurrent(token)) {
             updateBunsetsuStateAfterCandidateMerge(
                 input = insertString,
                 mergedCandidates = orderedCandidates,
@@ -29105,6 +28977,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private suspend fun getUserTemplateCandidates(insertString: String): List<Candidate> {
+        if (isUserTemplateEnable != true && !isTextMacroCandidateEnable) return emptyList()
         return withContext(Dispatchers.IO) {
             val legacyTemplates = getLegacyUserTemplateCandidates(insertString)
             val contextualMacrosAllowed = !isPrivateMode && currentInputType !in passwordTypes

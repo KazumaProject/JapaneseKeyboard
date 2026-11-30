@@ -1109,6 +1109,7 @@ class KanaKanjiEngine {
 
         Timber.d("Candidate Symbols: ${symbolListDeferred.map { it.string }}")
 
+        conversionContext.ensureActive()
         val singleKanjiListDeferred = deferredFromDictionarySingleKanji(
             input = input,
             yomiTrie = singleKanjiYomiTrie,
@@ -1138,6 +1139,7 @@ class KanaKanjiEngine {
                 type = 21
             )
 
+        conversionContext.ensureActive()
         val englishDeferred = getEnglishConversionCandidates(
             input = input,
             enableTypoCorrection = enableTypoCorrectionQwertyEnglish,
@@ -1201,6 +1203,7 @@ class KanaKanjiEngine {
             emptyList()
         }
 
+        conversionContext.ensureActive()
         val predictiveSearchResult: List<Candidate> =
             buildPredictiveCandidatesIncludingSystemUser(input, predictionConfig)
 
@@ -1318,6 +1321,7 @@ class KanaKanjiEngine {
             showSymbolCandidates = predictionConfig.showSymbolCandidates,
         )
 
+        conversionContext.ensureActive()
         val classifiedCandidates = getClassifiedCandidates(input, enabledDictionaryCategories, predictionConfig)
 
         val resultList =
@@ -1608,6 +1612,7 @@ class KanaKanjiEngine {
 
         Timber.d("Candidate Symbols: ${symbolListDeferred.map { it.string }}")
 
+        conversionContext.ensureActive()
         val singleKanjiListDeferred = deferredFromDictionarySingleKanji(
             input = input,
             yomiTrie = singleKanjiYomiTrie,
@@ -1637,6 +1642,7 @@ class KanaKanjiEngine {
                 type = 21
             )
 
+        conversionContext.ensureActive()
         val englishDeferred = getEnglishConversionCandidates(
             input = input,
             enableTypoCorrection = enableTypoCorrectionQwertyEnglish,
@@ -1708,6 +1714,7 @@ class KanaKanjiEngine {
             emptyList()
         }
 
+        conversionContext.ensureActive()
         val predictiveSearchResult: List<Candidate> =
             buildPredictiveCandidatesIncludingSystemUser(input, predictionConfig)
 
@@ -1825,6 +1832,7 @@ class KanaKanjiEngine {
             showSymbolCandidates = predictionConfig.showSymbolCandidates,
         )
 
+        conversionContext.ensureActive()
         val classifiedCandidates = getClassifiedCandidates(input, enabledDictionaryCategories, predictionConfig)
 
         val resultList =
