@@ -1196,9 +1196,9 @@
     <string name="kana_keyboard_letter_size_preference_titile">Text size</string>
     <string name="kana_keyboard_letter_size_preference_summary">Adjusts the size of the characters displayed on the keys.</string>
     <string name="liquid_glass_effect">Glass Effect</string>
-    <string name="enable_glass_blur_effect">Enable glass blur effect</string>
-    <string name="blur_radius">Background Blur Radius</string>
-    <string name="key_transparency">Key Transparency</string>
+    <string name="enable_glass_blur_effect">Enable a translucent keyboard theme</string>
+    <string name="blur_radius">Background Opacity</string>
+    <string name="key_transparency">Key Opacity</string>
     <string name="custom_border_enable">Enable Custom Key Border Color</string>
     <string name="custom_border_color">Key Border Color</string>
     <string name="pre_edit_text">Pre-Edit Text Color</string>
