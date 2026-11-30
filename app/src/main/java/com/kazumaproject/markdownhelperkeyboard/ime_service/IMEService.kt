@@ -22353,10 +22353,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun applyFirstSuggestion(
         candidate: Candidate
     ) {
+        val candidateText = getCandidateCommitString(candidate)
+        val input = inputString.value
+        val isCustomKeyboard = qwertyMode.value == TenKeyQWERTYMode.Custom
         // Once a candidate owns the composing display, an old toggle timer must not restore kana.
-        if (qwertyMode.value == TenKeyQWERTYMode.Custom) resetCustomToggleState()
+        if (isCustomKeyboard) resetCustomToggleState()
+        // Keep an explicitly typed ASCII hyphen when live conversion would substitute U+2010.
+        // The candidate is still available for explicit selection.
+        val replacesAsciiHyphen = isCustomKeyboard &&
+            '-' in input && '\u2010' in candidateText &&
+            candidateText.count { it == '-' } < input.count { it == '-' } &&
+            candidateText.count { it == '\u2010' } > input.count { it == '\u2010' }
+        val commitString = if (replacesAsciiHyphen) input else candidateText
         beginBatchEdit()
-        val commitString = getCandidateCommitString(candidate)
         lastCandidate = commitString
         val newSpannable = createSpannableWithTail(commitString)
         setComposingTextAfterEdit(

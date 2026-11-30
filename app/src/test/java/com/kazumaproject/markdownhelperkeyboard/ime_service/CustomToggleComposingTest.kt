@@ -200,6 +200,23 @@ class CustomToggleComposingTest {
         assertEquals("亜", editor.editable.toString())
     }
 
+    @Test fun liveConversion_preservesAsciiHyphensTypedOnCustomKeyboard() {
+        for ((typed, candidate, expected) in listOf(
+            Triple("→-", "→‐", "→-"),
+            Triple("あ-い", "亜‐井", "あ-い"),
+            Triple("あ--", "亜-‐", "あ--"),
+            Triple("あ-", "亜-", "亜-"),
+            Triple("あ-‐", "亜-‐", "亜-‐"),
+            Triple("あ‐", "亜‐", "亜‐"),
+        )) {
+            input.value = typed
+            ReflectionHelpers.callInstanceMethod<Unit>(service, "applyFirstSuggestion",
+                ClassParameter.from(Candidate::class.java, Candidate(candidate, 1, typed.length.toUByte(), 0)))
+            assertEquals(expected, editor.editable.toString())
+            assertEquals(typed, input.value)
+        }
+    }
+
     @Test fun replacingCustomLayout_cancelsWaitingEvenWhenKeyIdentitiesMatch() {
         toggle()
         ReflectionHelpers.callInstanceMethod<Unit>(service, "setCustomLayoutOnAvailableSurfaces",
