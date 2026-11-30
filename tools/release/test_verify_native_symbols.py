@@ -14,13 +14,16 @@ spec.loader.exec_module(symbols)
 
 
 class NativeSymbolsTest(unittest.TestCase):
-    def bundle(self, directory, remove=None, mismatch=False, omit_abi=None):
+    zstd = 'libzstd-jni-1.5.7-29.so'
+
+    def bundle(self, directory, remove=None, mismatch=False, omit_abi=None, edition='full'):
         path = Path(directory)/'app.aab'
+        libraries = (self.zstd, 'libzenz.so', 'libomp.so') if edition == 'full' else (self.zstd,)
         with zipfile.ZipFile(path, 'w') as archive:
             for abi in ('arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'):
                 if abi == omit_abi:
                     continue
-                for library in ('libzenz.so', 'libomp.so'):
+                for library in libraries:
                     binary = f'base/lib/{abi}/{library}'
                     metadata = f'BUNDLE-METADATA/com.android.tools.build.debugsymbols/{abi}/{library}.sym'
                     archive.writestr(binary, 'abc123')
@@ -48,6 +51,17 @@ class NativeSymbolsTest(unittest.TestCase):
             path = self.bundle(directory, remove='BUNDLE-METADATA/com.android.tools.build.debugsymbols/x86_64/libzenz.so.sym')
             with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'Missing native library or symbol table'):
                 symbols.verify(path, 'llvm-readelf')
+
+    def test_lite_passes_with_matching_zstd_symbols_on_all_abis(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(symbols.subprocess, 'check_output', side_effect=self.readelf), contextlib.redirect_stdout(io.StringIO()):
+            symbols.verify(self.bundle(directory, edition='lite'), 'llvm-readelf', 'lite')
+
+    def test_lite_fails_if_the_zstd_symbol_table_is_missing(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(symbols.subprocess, 'check_output', side_effect=self.readelf), contextlib.redirect_stdout(io.StringIO()):
+            missing = f'BUNDLE-METADATA/com.android.tools.build.debugsymbols/arm64-v8a/{self.zstd}.sym'
+            path = self.bundle(directory, edition='lite', remove=missing)
+            with self.assertRaisesRegex(ValueError, 'arm64-v8a/libzstd-jni'):
+                symbols.verify(path, 'llvm-readelf', 'lite')
 
     def test_unrelated_symbols_fail_build_id_check(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(symbols.subprocess, 'check_output', side_effect=self.readelf):
