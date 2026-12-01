@@ -74,6 +74,30 @@ class TouchComposingRangeDeviceTest {
         awaitEditor(host, "明日は東京に行きます", 0, 10, 10, 6 until 10)
     }
 
+    @Test
+    fun tappingLiveConvertedTextKeepsOnlyTheSelectedPrefixConverted() = withRomajiKeyboard(liveConversion = true) { host ->
+        startRomajiInput(host)
+        type("shitahatoukyouniikimasu")
+        val converted = "明日は東京に行きます"
+        val firstWord = "明日はとうきょうにいきます"
+        val firstTwoPhrases = "明日は東京にいきます"
+        awaitEditor(host, converted, 0, converted.length, 10, 0 until 10)
+
+        // A tap inside 明日 selects the complete dictionary unit with reading あした.
+        tapEditorCaret(host, 1)
+        awaitEditor(host, firstWord, 0, firstWord.length, 2, 0 until 2)
+
+        tapEditorCaret(host, 9)
+        awaitEditor(host, firstTwoPhrases, 0, firstTwoPhrases.length, 6, 0 until 6)
+
+        tapEditorCaret(host, firstTwoPhrases.length)
+        awaitEditor(host, converted, 0, converted.length, 10, 0 until 10)
+
+        // This tap is already at a converted word boundary.
+        tapEditorCaret(host, 6)
+        awaitEditor(host, firstTwoPhrases, 0, firstTwoPhrases.length, 6, 0 until 6)
+    }
+
     private fun type(romaji: String) = romaji.forEach { tapKey("key_$it") }
 
     private fun startRomajiInput(host: FastInputHostSession) {
@@ -193,7 +217,11 @@ class TouchComposingRangeDeviceTest {
         assertEquals(expected, actual)
     }
 
-    private fun withRomajiKeyboard(bunsetsu: Boolean = false, block: (FastInputHostSession) -> Unit) {
+    private fun withRomajiKeyboard(
+        bunsetsu: Boolean = false,
+        liveConversion: Boolean = false,
+        block: (FastInputHostSession) -> Unit,
+    ) {
         val ime = "${context.packageName}/${IMEService::class.java.name}"
         val originalIme = shell("settings get secure default_input_method")
         val wasEnabled = shell("ime list -s").lines().contains(ime)
@@ -204,7 +232,9 @@ class TouchComposingRangeDeviceTest {
             "keyboard_floating_preference" to false,
             "allow_fullscreen_mode_preference" to false,
             "learn_dictionary_preference" to false,
-            "live_conversion_preference" to false,
+            "live_conversion_preference" to liveConversion,
+            "live_conversion_start_length_preference" to 1,
+            "live_conversion_candidate_yomi_preference" to false,
             "conversion_bunsetsu_separation_preference" to bunsetsu,
             "conversion_bunsetsu_cursor_move_preference" to bunsetsu,
         )
@@ -215,6 +245,7 @@ class TouchComposingRangeDeviceTest {
                     when (value) {
                         is Boolean -> putBoolean(key, value)
                         is String -> putString(key, value)
+                        is Int -> putInt(key, value)
                         null -> remove(key)
                         else -> error("Unexpected preference type for $key")
                     }

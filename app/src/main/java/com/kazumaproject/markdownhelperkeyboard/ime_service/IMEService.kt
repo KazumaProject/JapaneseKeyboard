@@ -3833,6 +3833,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var cursorPreviewGesture: Pair<FlickPreviewSource, Long>? = null
     private var cursorNativeComposingRange: IntRange? = null
     private var cursorWrittenComposing: CursorComposingExpectation? = null
+    private data class LiveConversionDisplay(
+        val reading: String,
+        val text: String,
+        val segments: List<CandidateConversionSegment>,
+    )
+    private var liveConversionDisplay: LiveConversionDisplay? = null
     private var followPreeditBoundary = false
     private var cursorNativeSelectionStart = -1
     private var cursorNativeSelectionEnd = -1
@@ -3929,6 +3935,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cursorPreviewGesture = null
         cursorNativeComposingRange = null
         cursorWrittenComposing = null
+        liveConversionDisplay = null
         followPreeditBoundary = false
     }
 
@@ -8948,12 +8955,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         val boundary = when {
             written.text == reading -> offset
-            // The live-converted prefix can have a different length from its reading.
-            // The unchanged tail and the start of the composing range have known offsets.
             offset == 0 -> 0
             written.text.endsWith(tail) && offset >= written.text.length - tail.length ->
                 reading.length - (written.text.length - offset)
-            else -> return
+            else -> {
+                val live = liveConversionDisplay?.takeIf {
+                    shouldStartLiveConversion(input) && it.reading == input && written.text == it.text + tail
+                } ?: return
+                resolveLiveConversionReadingBoundary(input, live.text, live.segments, offset) ?: return
+            }
         }
         val characters = AndroidBreakIterator.getCharacterInstance().apply { setText(reading) }
         if (!characters.isBoundary(boundary)) return
@@ -8970,6 +8980,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isContinuousTapInputEnabled.set(true)
         suggestionClickNum = 0
         val prefix = reading.substring(0, boundary)
+        liveConversionDisplay = null
         stringInTail.set(reading.substring(boundary))
         _inputString.value = prefix
         clearSuggestionStateAfterEditorSelectionChange()
@@ -8984,6 +8995,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun applyEditorSelectionUpdate(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int) {
         cursorNativeComposingRange = null
         cursorWrittenComposing = null
+        liveConversionDisplay = null
         followPreeditBoundary = false
         updateEditorSelectionSnapshot(
             newSelStart = newSelStart,
@@ -22397,6 +22409,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         beginBatchEdit()
         lastCandidate = commitString
         val newSpannable = createSpannableWithTail(commitString)
+        val previousWrite = cursorWrittenComposing
         setComposingTextAfterEdit(
             inputString = commitString,
             spannableString = newSpannable,
@@ -22412,6 +22425,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 null
             }
         )
+        if (cursorWrittenComposing !== previousWrite || composingTextArbiter.isPreviewVisible()) {
+            liveConversionDisplay = if (
+                shouldStartLiveConversion(input) && commitString != input &&
+                candidate.length.toInt() == input.length && candidate.conversionSegments.isNotEmpty()
+            ) LiveConversionDisplay(input, commitString, candidate.conversionSegments) else null
+        }
         endBatchEdit()
     }
 
@@ -29124,6 +29143,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             englishQwertyEnabled = enableTypoCorrectionQwertyEnglishKeyboardPreference == true,
             qwertyRomajiMode = currentQwertyRomajiModeForSession,
         )
+        val attachCandidateSegments = shouldCollectCandidateRubySegments() ||
+            (currentInputModeForSession == InputMode.ModeJapanese && shouldStartLiveConversion(input))
         val result = session.query(
             KanaKanjiQueryRequest(
                 input = input,
@@ -29143,7 +29164,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 predictionConfig = predictionConfig,
                 collectCandidateSegments =
                     appPreference.candidate_order_override_enable_preference == true ||
-                        shouldUseBunsetsuCursorMoveSession() || shouldCollectCandidateRubySegments(),
+                        shouldUseBunsetsuCursorMoveSession() || attachCandidateSegments,
                 dateCandidateConfig = dateCandidateConfig,
             )
         )
@@ -29163,7 +29184,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         // Attach the path before merging other sources, which can have the same display
         // text but a different reading. Each async result retains its own correspondence.
-        return if (shouldCollectCandidateRubySegments()) {
+        return if (attachCandidateSegments) {
             result.copy(candidates = result.candidates.map { candidate ->
                 val segments = result.candidateSegmentsByString[candidate.string].orEmpty()
                 if (segments.isEmpty()) candidate else candidate.copy(conversionSegments = segments)
@@ -32262,6 +32283,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun finishComposingText(): Boolean {
         cursorNativeComposingRange = null
+        liveConversionDisplay = null
         followPreeditBoundary = false
         if (!customToggleEditInProgress) resetCustomToggleState()
         val connection = currentInputConnection ?: return false
@@ -32278,6 +32300,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun commitText(p0: CharSequence?, p1: Int): Boolean {
         cursorNativeComposingRange = null
+        liveConversionDisplay = null
         followPreeditBoundary = false
         endCursorSelectionForInput()
         if (!customToggleEditInProgress) resetCustomToggleState()
