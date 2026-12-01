@@ -1,20 +1,27 @@
 package com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui
 
+import android.app.Activity
 import android.content.DialogInterface
 import android.os.Looper
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import androidx.core.view.isVisible
 import androidx.test.core.app.ApplicationProvider
 import com.google.android.material.checkbox.MaterialCheckBox
 import com.kazumaproject.custom_keyboard.data.GridPlacement
+import com.kazumaproject.custom_keyboard.data.KeyItem
 import com.kazumaproject.custom_keyboard.data.SpacerItem
 import com.kazumaproject.custom_keyboard.data.deletedKeySlot
+import com.kazumaproject.custom_keyboard.data.isDeletedKeySlot
 import com.kazumaproject.custom_keyboard.data.usesFlexiblePlacement
 import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.database.KeyboardLayoutDao
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.GridSpan
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.InsertionPolicy
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.InsertionTarget
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.view.EditableFlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentKeyboardEditorBinding
 import com.kazumaproject.markdownhelperkeyboard.repository.KeyboardRepository
@@ -26,6 +33,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -139,6 +147,109 @@ class KeyboardEditorFragmentUiRobolectricTest {
         )
         assertTrue(addButton.performClick())
         verify(listener).onDeletedKeySlotSelected(slot.id)
+    }
+
+    @Test
+    fun qwertyKeyTap_usesVacatedEnterPositionBesideDeletedSpace() {
+        assertPlacementAtDeletedEnter(InsertionPolicy.PreferHorizontal, isKey = true)
+    }
+
+    @Test
+    fun qwertySpacerTap_usesVacatedEnterPositionBesideDeletedSpace() {
+        assertPlacementAtDeletedEnter(InsertionPolicy.PreferVertical, isKey = false)
+    }
+
+    private fun assertPlacementAtDeletedEnter(policy: InsertionPolicy, isKey: Boolean) {
+        val editor = viewModel()
+        editor.applyTemplate(KeyboardDefaultLayouts.createQwertyTemplateLayout())
+        for (id in listOf("qwerty_space", "qwerty_enter")) {
+            editor.selectItem(id)
+            assertTrue(editor.deleteSelectedItem())
+        }
+        val deleted = editor.uiState.value.layout
+        val slots = deleted.items.filterIsInstance<SpacerItem>().filter { it.isDeletedKeySlot() }
+        assertEquals(2, slots.size)
+        val enter = slots.single { it.placement.columnUnits == 16 }
+        if (isKey) {
+            editor.enterNewKeyPlacementMode(GridSpan(2, 2), policy)
+        } else {
+            editor.enterSpacerPlacementMode(GridSpan(2, 2), policy)
+        }
+
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val binding = inflateBinding()
+        activity.setContentView(binding.root)
+        val grid = binding.flickKeyboardView
+        val unusedCallbacks = mock(EditableFlickKeyboardView.OnKeyEditListener::class.java)
+        grid.setOnKeyEditListener(object : EditableFlickKeyboardView.OnKeyEditListener by unusedCallbacks {
+            override fun onPlacementTapTarget(target: InsertionTarget) = editor.holdPlacementCursorFromTap(target)
+        })
+        grid.setKeyboard(deleted, placementMode = true, insertionPolicy = policy)
+        val button = grid.findViewWithTag<View>("deleted-key-slot:${enter.id}")
+        button.layout(0, 0, 100, 50)
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(0, 1, action, 2f, 25f, 0)
+            button.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(deleted, editor.uiState.value.layout)
+        val insertedId = editor.uiState.value.previewInsertedItemId
+        assertTrue(editor.confirmPlacementPreview())
+        val placed = editor.uiState.value.layout
+        val inserted = placed.items.single { it.id == insertedId }
+        assertEquals(GridPlacement(6, 16, 2, 2), inserted.placement)
+        assertEquals(isKey, inserted is KeyItem)
+        assertEquals(deleted.items.toSet() - enter, placed.items.toSet() - inserted)
+        assertEquals(deleted.columnUnitCount, placed.columnUnitCount)
+        assertEquals(deleted.rowUnitCount, placed.rowUnitCount)
+    }
+
+    @Test
+    fun tappingUnusedPartOfWideSlot_keepsTargetWhenPreviewIsDrawn() {
+        val editor = viewModel()
+        editor.applyTemplate(KeyboardDefaultLayouts.createQwertyTemplateLayout())
+        editor.selectItem("qwerty_space")
+        assertTrue(editor.deleteSelectedItem())
+        editor.enterOneKeyPlacementMode()
+        editor.holdPlacementCursorFromTap(InsertionTarget.AfterItem("qwerty_switch_next_ime"))
+        assertTrue(editor.confirmPlacementPreview())
+        editor.enterSpacerPlacementMode(GridSpan(2, 2))
+
+        val grid = EditableFlickKeyboardView(themedContext())
+        fun render() {
+            val state = editor.uiState.value
+            grid.setKeyboard(
+                state.layout, placementMode = true, placementCursor = state.placementCursor,
+                placementSpan = state.placementSpan, previewLayout = state.previewLayout
+            )
+            grid.measure(
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(160, View.MeasureSpec.EXACTLY)
+            )
+            grid.layout(0, 0, 400, 160)
+        }
+        val unusedCallbacks = mock(EditableFlickKeyboardView.OnKeyEditListener::class.java)
+        grid.setOnKeyEditListener(object : EditableFlickKeyboardView.OnKeyEditListener by unusedCallbacks {
+            override fun onPlacementPointerTarget(target: InsertionTarget) {
+                editor.updatePlacementCursorFromPointer(target)
+                render()
+            }
+            override fun onPlacementTapTarget(target: InsertionTarget) = editor.holdPlacementCursorFromTap(target)
+        })
+        render()
+        // Near the upper edge of the vacant bottom row, where hitting the preview
+        // instead of the committed layout would request insertion of a whole row.
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(0, 1, action, 102f, 122f, 0)
+            grid.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        val insertedId = editor.uiState.value.previewInsertedItemId
+        assertTrue(editor.confirmPlacementPreview())
+        val layout = editor.uiState.value.layout
+        assertEquals(GridPlacement(6, 5, 2, 2), layout.items.single { it.id == insertedId }.placement)
+        assertEquals(8, layout.rowUnitCount)
     }
 
     @Test
