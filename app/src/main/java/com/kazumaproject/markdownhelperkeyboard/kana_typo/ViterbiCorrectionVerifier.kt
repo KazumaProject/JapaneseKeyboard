@@ -337,7 +337,14 @@ object ViterbiCorrectionVerifier {
                     !rc.viaBranch &&
                     rc.confidence >= 0.96f &&
                     isSingleDakutenSwap(originalNormalized, rc.reading) &&
-                    item.costImprovement >= 400
+                    (item.costImprovement >= 400 || (rc.confidence >= 0.99f && item.costImprovement >= 100))
+                val isHighConfPenultimateStructuralFix = rc.lengthDelta != 0 &&
+                    !rc.viaBranch &&
+                    rc.confidence >= 0.95f &&
+                    originalNormalized.length >= 6 &&
+                    originalNormalized.lastOrNull() == rc.reading.lastOrNull() &&
+                    (rc.reading.endsWith("ます") || rc.reading.endsWith("です") || rc.reading.endsWith("さい")) &&
+                    item.costImprovement >= 2000
                 val origLenNorm = originalNormalized.length.coerceAtLeast(1)
                 val corrLenNorm = rc.reading.length.coerceAtLeast(1)
                 val perCharImprovement = (originalScore / origLenNorm) - (item.viterbiScore / corrLenNorm)
@@ -374,6 +381,7 @@ object ViterbiCorrectionVerifier {
                         !isHighConfBlockTransposition &&
                         !isStrongSpatialTrailingFix &&
                         !isHighConfTrailingDakutenFix &&
+                        !isHighConfPenultimateStructuralFix &&
                         !isConfidentTrailingCompletion)
                 val baseScore = if (placeAtSecondary) {
                     KanaTypoCandidateMerger.SCORE_SECONDARY_CORRECTION_BASE

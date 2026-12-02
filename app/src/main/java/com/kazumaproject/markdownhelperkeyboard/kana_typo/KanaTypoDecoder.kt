@@ -318,8 +318,10 @@ object KanaTypoDecoder {
         }
 
         // 2.5. Spatial Layer 1: physically ambiguous touch-boundary rescue (e.g. shallow flick `た->と`
-        // in `ありがたう`, or QWERTY border `d/s` in `でぃぶや` / `i/u` in `ひってる`)
-        if (allowBranching && !isPass2 && spatialPriors != null) {
+        // in `ありがたう`, or QWERTY border `d/s` in `でぃぶや` / `i/u` in `ひってる`).
+        // Also runs in Pass 2 when aligned untouched spatial priors are passed, rescuing multi-slip
+        // physical touch errors (`あくら -> おくら -> おくる`, `し）うまつ...のんびる -> しゅうまつ...のんびり`).
+        if (spatialPriors != null && (allowBranching || isPass2)) {
             data class SpatialRescueOption(
                 val pos: Int,
                 val tag: String,
@@ -413,9 +415,10 @@ object KanaTypoDecoder {
             }
 
             options.sortByDescending { it.score }
-            val spatialPoolCap = config.maxReadingCandidates + 2
+            val singleSpatialCap = if (isPass2) 2 else config.maxReadingCandidates
+            val spatialPoolCap = if (isPass2) 3 else config.maxReadingCandidates + 2
             for (opt in options) {
-                if (results.size >= config.maxReadingCandidates) break
+                if (results.size >= singleSpatialCap) break
                 val altTags = primaryTags.toMutableList()
                 altTags[opt.pos] = opt.tag
                 val altReading = applyTags(chars, altTags)

@@ -251,6 +251,7 @@ import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCandidateMerge
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCorrector
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoDecodeConfig
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoMode
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoUserProtection
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.ShortWordDakutenRescue
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialTouchBuffer
@@ -20622,7 +20623,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             kanaTypoMode == KanaTypoMode.FLICK && flickTypoEnabledForKanaTypo
         val spatialSig = spatialTouchBuffer.spatialCacheSignature(spatialPriors) +
             (if (omissionEnabledForKanaTypo) "|O1" else "|O0") +
-            (if (flickTypoEnabledForKanaTypo) "|F1" else "|F0")
+            (if (flickTypoEnabledForKanaTypo) "|F1" else "|F0") +
+            "|U${userDictionaryRepository.conversionRevision}|L${learnRepository.conversionRevision}"
         val cachedCorrections = if (kanaTypoMode != null && neuralCorrectionActiveForMode) {
             getCachedKanaTypoCorrections(kanaTypoMode, insertString, spatialSig)
         } else {
@@ -20839,6 +20841,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 3000
         kanaTypoJob = ioScope.launch {
             val totalStartNs = System.nanoTime()
+            val protectedByUserOrLearned =
+                KanaTypoUserProtection.isProtectedByOriginalCandidates(insertString, originalDisplayedCandidates) ||
+                    runCatching {
+                        userDictionaryRepository.exactMatchesForConversion(insertString).isNotEmpty() ||
+                            (learnedRepositoryForSuggestion()?.findExactMatchesForConversion(insertString)?.isNotEmpty() == true)
+                    }.getOrDefault(false)
+            if (protectedByUserOrLearned) {
+                putCachedKanaTypoCorrections(mode, insertString, spatialSig, emptyList())
+                return@launch
+            }
             val topK = runCatching {
                 getOrCreateKanaTypoCorrector(mode).correctTopK(
                     rawReading = insertString,

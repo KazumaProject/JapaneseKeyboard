@@ -85,17 +85,30 @@ object KanaTypoCandidateMerger {
         val withoutExistingCorrection = originalCandidates.filterNot {
             it.type == CANDIDATE_TYPE_KANA_TYPO_CORRECTION
         }
-        val firstOriginal = withoutExistingCorrection.firstOrNull()?.string
+        val firstCandidate = withoutExistingCorrection.firstOrNull()
+        val firstOriginal = firstCandidate?.string
         // If the #1 original candidate (e.g. from LOUDS omission/flick search) ALREADY matches
         // the top neural correction, keep it at #1 instead of prepending runner-up surfaces ahead of it.
         if (firstOriginal != null && correctionCandidates.first().string == firstOriginal) {
             return withoutExistingCorrection
         }
+        // Defense-in-depth: never let a `[校正]` candidate hijack Rank #1 ahead of an exact
+        // user-dictionary, learned-dictionary, user-template, or text-macro candidate.
+        val firstIsProtected = firstCandidate != null &&
+            KanaTypoUserProtection.isProtectedCandidate(firstCandidate)
         val effectiveCorrections = correctionCandidates.filterNot { it.string == firstOriginal }
         if (effectiveCorrections.isEmpty()) return withoutExistingCorrection
 
-        val primaryCorrections = effectiveCorrections.filter { it.score < SCORE_SECONDARY_CORRECTION_BASE }
-        val secondaryCorrections = effectiveCorrections.filter { it.score >= SCORE_SECONDARY_CORRECTION_BASE }
+        val primaryCorrections = if (firstIsProtected) {
+            emptyList()
+        } else {
+            effectiveCorrections.filter { it.score < SCORE_SECONDARY_CORRECTION_BASE }
+        }
+        val secondaryCorrections = if (firstIsProtected) {
+            effectiveCorrections
+        } else {
+            effectiveCorrections.filter { it.score >= SCORE_SECONDARY_CORRECTION_BASE }
+        }
 
         if (secondaryCorrections.isEmpty()) {
             return buildList(effectiveCorrections.size + withoutExistingCorrection.size) {

@@ -191,6 +191,19 @@ class KanaTypoCorrector private constructor(
 
                         val nextLogits = inferLogits(loaded, curChars)
                         if (passNum > passesExecuted) passesExecuted = passNum
+                        // Preserve untouched spatial priors for same-length Pass 2 refinement so
+                        // multi-slip physical touch sentences can resolve their 2nd slip too.
+                        val pass2SpatialPriors = if (
+                            spatialPriors != null &&
+                            curChars.size == initialChars.size &&
+                            spatialPriors.size == initialChars.size
+                        ) {
+                            List(curChars.size) { idx ->
+                                if (curChars[idx] == initialChars[idx]) spatialPriors[idx] else null
+                            }.takeIf { list -> list.any { it != null } }
+                        } else {
+                            null
+                        }
                         val nextOut = KanaTypoDecoder.decodePass(
                             chars = curChars,
                             inputText = current.reading,
@@ -201,39 +214,68 @@ class KanaTypoCorrector private constructor(
                             allowBranching = false,
                             isPass2 = true,
                             allowSoftRescue = false,
+                            spatialPriors = pass2SpatialPriors,
                             isV4BosFormat = true,
                         )
                         if (nextOut.guardrailReverted) {
                             guardrailReverted = true
                         }
 
-                        val nextConfident = nextOut.candidates.firstOrNull { !it.viaSoftRescue }
-                        if (nextOut.guardrailReverted || nextConfident == null) {
+                        val nextPrimary = nextOut.candidates.firstOrNull { !it.viaSoftRescue && !it.viaSpatialRescue }
+                        val nextSpatialList = nextOut.candidates.filter { it.viaSpatialRescue }
+                        for (spCand in nextSpatialList) {
+                            if (
+                                spCand.reading != normalized &&
+                                spCand.reading != current.reading &&
+                                KanaInputNormalizer.digitSpansSignature(spCand.reading) == inputDigits
+                            ) {
+                                deferredFallbacks.add(
+                                    ReadingCandidate(
+                                        reading = spCand.reading,
+                                        confidence = minOf(current.confidence, spCand.confidence),
+                                        maxKeepProbAtEdits = maxOf(current.maxKeepProbAtEdits, spCand.maxKeepProbAtEdits),
+                                        isPrimary = false,
+                                        viaTwoAxis = current.viaTwoAxis,
+                                        viaBranch = true,
+                                        editCount = current.editCount + spCand.editCount,
+                                        viaSoftRescue = false,
+                                        viaSpatialRescue = true,
+                                        lengthDelta = spCand.reading.length - normalized.length,
+                                        hasSwapEdit = current.hasSwapEdit || spCand.hasSwapEdit,
+                                        hasDeleteEdit = current.hasDeleteEdit || spCand.hasDeleteEdit,
+                                        hasLeadingBosAppend = current.hasLeadingBosAppend || spCand.hasLeadingBosAppend,
+                                        touchesTrailingEdge = current.touchesTrailingEdge || spCand.touchesTrailingEdge,
+                                    )
+                                )
+                            }
+                        }
+
+                        if (nextOut.guardrailReverted || nextPrimary == null) {
                             break
                         }
 
                         if (
-                            !visited.add(nextConfident.reading) ||
-                            KanaInputNormalizer.digitSpansSignature(nextConfident.reading) != inputDigits
+                            !visited.add(nextPrimary.reading) ||
+                            KanaInputNormalizer.digitSpansSignature(nextPrimary.reading) != inputDigits
                         ) {
                             break
                         }
 
                         current = ReadingCandidate(
-                            reading = nextConfident.reading,
-                            confidence = minOf(current.confidence, nextConfident.confidence),
-                            maxKeepProbAtEdits = maxOf(current.maxKeepProbAtEdits, nextConfident.maxKeepProbAtEdits),
+                            reading = nextPrimary.reading,
+                            confidence = minOf(current.confidence, nextPrimary.confidence),
+                            maxKeepProbAtEdits = maxOf(current.maxKeepProbAtEdits, nextPrimary.maxKeepProbAtEdits),
                             isPrimary = cand.isPrimary,
-                            viaTwoAxis = current.viaTwoAxis || nextConfident.viaTwoAxis,
+                            viaTwoAxis = current.viaTwoAxis || nextPrimary.viaTwoAxis,
                             viaBranch = cand.viaBranch,
-                            editCount = current.editCount + nextConfident.editCount,
+                            editCount = current.editCount + nextPrimary.editCount,
                             viaSoftRescue = false,
                             viaSpatialRescue = current.viaSpatialRescue,
-                            lengthDelta = nextConfident.reading.length - normalized.length,
-                            hasSwapEdit = current.hasSwapEdit || nextConfident.hasSwapEdit,
-                            hasDeleteEdit = current.hasDeleteEdit || nextConfident.hasDeleteEdit,
-                            hasLeadingBosAppend = current.hasLeadingBosAppend || nextConfident.hasLeadingBosAppend,
-                            touchesTrailingEdge = current.touchesTrailingEdge || nextConfident.touchesTrailingEdge,
+                            lengthDelta = nextPrimary.reading.length - normalized.length,
+                            hasSwapEdit = current.hasSwapEdit || nextPrimary.hasSwapEdit,
+                            hasDeleteEdit = current.hasDeleteEdit || nextPrimary.hasDeleteEdit,
+                            hasLeadingBosAppend = current.hasLeadingBosAppend || nextPrimary.hasLeadingBosAppend,
+                            touchesTrailingEdge = current.touchesTrailingEdge || nextPrimary.touchesTrailingEdge,
                         )
                     }
 
@@ -246,8 +288,13 @@ class KanaTypoCorrector private constructor(
                     mergeReadingCandidate(refined, fb)
                 }
 
+                val finalCap = if (spatialPriors != null) {
+                    decodeConfig.maxReadingCandidates + 3
+                } else {
+                    decodeConfig.maxReadingCandidates
+                }
                 val finalCandidates = refined.values
-                    .take(decodeConfig.maxReadingCandidates)
+                    .take(finalCap)
                     .toList()
                 val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
                 KanaTypoTopKResult(
