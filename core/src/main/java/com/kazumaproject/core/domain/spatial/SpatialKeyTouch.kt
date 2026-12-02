@@ -59,9 +59,25 @@ object SpatialTouchEstimator {
         timestampMs: Long = System.currentTimeMillis(),
     ): SpatialKeyTouch {
         val safeTh = thresholdPx.coerceAtLeast(1f)
-        val ux = (deltaX / safeTh).coerceIn(-2.5f, 2.5f)
-        val uy = (deltaY / safeTh).coerceIn(-2.5f, 2.5f)
-        val twoSigmaSq = 2.0 * FLICK_SIGMA * FLICK_SIGMA
+        var ux = (deltaX / safeTh).coerceIn(-2.5f, 2.5f)
+        var uy = (deltaY / safeTh).coerceIn(-2.5f, 2.5f)
+        val mag = sqrt((ux * ux + uy * uy).toDouble()).toFloat()
+        // For directional sub-threshold shallow flicks (0.24 <= |u| < 1.0) that fell short of
+        // TenKey's flick threshold and committed as TAP, pull the flick prototype slightly closer
+        // so shallow flicks (e.g. ~20-35px) reliably surface strong spatial alternatives without
+        // disturbing dead-center taps (|u| < 0.24).
+        val isShallowDirectionalTap = committedChar == tapChar && mag >= 0.24f && mag < 1.0f
+        val protoDist = if (isShallowDirectionalTap) 0.96f else FLICK_PROTOTYPE_DIST
+        // Project long flicks onto the prototype radius so angular ambiguity near the 45-degree
+        // sector boundary (e.g. 54 deg) is preserved regardless of swipe length, while clean
+        // cardinal flicks (0/90/180/270 deg) remain ~99.9% confident with zero alternatives.
+        if (mag > protoDist) {
+            val scale = protoDist / mag
+            ux *= scale
+            uy *= scale
+        }
+        val sigma = if (isShallowDirectionalTap) 0.46f else FLICK_SIGMA
+        val twoSigmaSq = 2.0 * sigma * sigma
 
         val scores = LinkedHashMap<Char, Double>(8)
         fun addPrototype(ch: Char?, px: Float, py: Float) {
@@ -76,10 +92,10 @@ object SpatialTouchEstimator {
         }
 
         addPrototype(tapChar, 0f, 0f)
-        addPrototype(leftChar, -FLICK_PROTOTYPE_DIST, 0f)
-        addPrototype(topChar, 0f, -FLICK_PROTOTYPE_DIST)
-        addPrototype(rightChar, FLICK_PROTOTYPE_DIST, 0f)
-        addPrototype(bottomChar, 0f, FLICK_PROTOTYPE_DIST)
+        addPrototype(leftChar, -protoDist, 0f)
+        addPrototype(topChar, 0f, -protoDist)
+        addPrototype(rightChar, protoDist, 0f)
+        addPrototype(bottomChar, 0f, protoDist)
 
         if (committedChar !in scores) {
             scores[committedChar] = 1.0

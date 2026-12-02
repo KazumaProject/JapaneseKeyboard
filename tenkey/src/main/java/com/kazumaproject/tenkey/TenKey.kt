@@ -2633,7 +2633,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         val downX = pressedKey.initialX
         val downY = pressedKey.initialY
 
-        val borderBandRatio = 0.42f
+        val borderBandRatio = 0.48f
         val candidates = ArrayList<Pair<Char, Float>>(3)
         for (neighborKey in SPATIAL_JAPANESE_CHARACTER_KEYS) {
             if (neighborKey == pressed) continue

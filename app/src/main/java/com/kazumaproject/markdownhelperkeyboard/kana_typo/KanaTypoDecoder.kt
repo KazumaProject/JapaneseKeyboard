@@ -317,6 +317,59 @@ object KanaTypoDecoder {
             }
         }
 
+        // 2.3. Pass-2 safe single-edit branch for multi-edit sentences:
+        // Only runs when Pass 1 already confirmed a high-confidence edit (`allowBranching == true`
+        // passed explicitly from Pass 2) and Pass 2's strict primary found no further edit.
+        // Emits at most 1 Viterbi-verified branch candidate (`viaBranch = true`) so paired errors
+        // (`だいじょううひ`, `しつれいいいたしす`, `たのしみみにしめています`) resolve cleanly.
+        if (isPass2 && allowBranching && results.none { !it.viaSpatialRescue }) {
+            var bestOpt: Triple<Int, TagCandidate, Float>? = null
+            var bestScore = Float.NEGATIVE_INFINITY
+            for (a in analyses) {
+                if (a.keepProb > config.pass2BranchMaxKeepProb) continue
+                for (cand in a.topEdits) {
+                    if (cand.prob < config.pass2BranchMinProb) continue
+                    if (cand.prob <= a.keepProb) continue
+                    if (isForbiddenEditAtPosition(chars, a.pos, cand.tag, config)) continue
+                    if (a.pos == chars.size && cand.tag.startsWith(PREFIX_APPEND) &&
+                        (cand.prob < config.trailingAppendMinProb || a.keepProb > config.trailingAppendMaxKeep)
+                    ) continue
+                    if (a.pos == 0 && cand.tag.startsWith(PREFIX_APPEND) &&
+                        (cand.prob < config.bosAppendUncertainMinProb || a.keepProb > config.bosAppendUncertainMaxKeep)
+                    ) continue
+                    val score = cand.prob - a.keepProb
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestOpt = Triple(a.pos, cand, a.keepProb)
+                    }
+                }
+            }
+            if (bestOpt != null) {
+                val (pos, tagCand, keepP) = bestOpt
+                val singleTags = MutableList(posCount) { TAG_KEEP }
+                singleTags[pos] = tagCand.tag
+                val candReading = applyTags(chars, singleTags)
+                if (
+                    KanaInputNormalizer.digitSpansSignature(candReading) == inputDigits &&
+                    seenReadings.add(candReading)
+                ) {
+                    results.add(
+                        buildReadingCandidate(
+                            reading = candReading,
+                            inputLength = inputText.length,
+                            appliedTags = singleTags,
+                            confidence = tagCand.prob,
+                            maxKeepProbAtEdits = keepP,
+                            isPrimary = false,
+                            viaTwoAxis = false,
+                            viaBranch = true,
+                            editCount = 1,
+                        )
+                    )
+                }
+            }
+        }
+
         // 2.5. Spatial Layer 1: physically ambiguous touch-boundary rescue (e.g. shallow flick `た->と`
         // in `ありがたう`, or QWERTY border `d/s` in `でぃぶや` / `i/u` in `ひってる`).
         // Also runs in Pass 2 when aligned untouched spatial priors are passed, rescuing multi-slip
@@ -455,23 +508,40 @@ object KanaTypoDecoder {
             }
 
             // Multi-position joint spatial rescue: when >= 2 distinct characters had ambiguous
-            // physical touches (e.g. 2 shallow/angled flicks in one sentence), emit a joint
-            // candidate applying the top spatial alternative at each ambiguous position together.
-            val bestPerPos = LinkedHashMap<Int, SpatialRescueOption>()
+            // physical touches (e.g. 2 shallow/angled flicks in one sentence), emit joint
+            // candidates applying top spatial alternatives at each ambiguous position together.
+            val topPerPos = LinkedHashMap<Int, MutableList<SpatialRescueOption>>()
             for (opt in options) {
-                if (opt.pos !in bestPerPos && opt.spatialProb >= 0.18f) {
-                    bestPerPos[opt.pos] = opt
+                if (opt.spatialProb < 0.18f) continue
+                val bucket = topPerPos.getOrPut(opt.pos) { ArrayList(2) }
+                if (bucket.size < 2 && bucket.none { it.tag == opt.tag }) {
+                    bucket.add(opt)
                 }
             }
-            if (bestPerPos.size >= 2) {
-                val topMulti = bestPerPos.values.toList()
-                val comboSizes = buildList {
-                    add(2)
-                    if (topMulti.size >= 3 && topMulti[2].spatialProb >= 0.24f) add(3)
+            if (topPerPos.size >= 2) {
+                val topMulti = topPerPos.values.map { it.first() }
+                val jointCombos = ArrayList<List<SpatialRescueOption>>(4)
+                jointCombos.add(topMulti.take(2))
+                // If either of the top-2 positions has a competitive secondary variant (e.g. `KeyYA`
+                // bracket expanding to both `ゆ` and `ゅ` in `し）うまつ...のんびる`), also emit that pair.
+                val posBuckets = topPerPos.values.take(2)
+                for (slot in 0..1) {
+                    val altOpt = posBuckets[slot].getOrNull(1) ?: continue
+                    if (altOpt.spatialProb >= 0.20f) {
+                        val altPair = if (slot == 0) {
+                            listOf(altOpt, posBuckets[1].first())
+                        } else {
+                            listOf(posBuckets[0].first(), altOpt)
+                        }
+                        jointCombos.add(altPair)
+                    }
                 }
-                for (k in comboSizes) {
-                    if (results.size >= spatialPoolCap) break
-                    val chosen = topMulti.take(k)
+                if (topMulti.size >= 3 && topMulti[2].spatialProb >= 0.24f) {
+                    jointCombos.add(topMulti.take(3))
+                }
+                val jointCap = spatialPoolCap + 1
+                for (chosen in jointCombos) {
+                    if (results.size >= jointCap) break
                     val jointTags = primaryTags.toMutableList()
                     val chosenByPos = chosen.associateBy { it.pos }
                     for (opt in chosen) {

@@ -13,6 +13,10 @@ data class KanaTypoDecodeConfig(
     val pass2BaseTau: Float = DEFAULT_PASS2_BASE_TAU,
     /** Stricter max allowed `P($KEEP)` on Pass 2 refinement edits. */
     val pass2MaxKeepProb: Float = DEFAULT_PASS2_MAX_KEEP_PROB,
+    /** Min prob for a Pass 2 single-edit branch after a high-confidence Pass 1 edit. */
+    val pass2BranchMinProb: Float = DEFAULT_PASS2_BRANCH_MIN_PROB,
+    /** Max allowed `P($KEEP)` for a Pass 2 single-edit branch. */
+    val pass2BranchMaxKeepProb: Float = DEFAULT_PASS2_BRANCH_MAX_KEEP_PROB,
     /** Relaxed threshold for stray ASCII lowercase (`a-z`) positions in [KanaTypoMode.QWERTY]. */
     val qwertyAsciiTau: Float = DEFAULT_QWERTY_ASCII_TAU,
     /** 2-axis rescue: max allowed `P($KEEP)` to trigger rescue below [baseTau]. */
@@ -71,6 +75,8 @@ data class KanaTypoDecodeConfig(
         const val DEFAULT_PRIMARY_MAX_KEEP_PROB: Float = 0.10f
         const val DEFAULT_PASS2_BASE_TAU: Float = 0.80f
         const val DEFAULT_PASS2_MAX_KEEP_PROB: Float = 0.10f
+        const val DEFAULT_PASS2_BRANCH_MIN_PROB: Float = 0.50f
+        const val DEFAULT_PASS2_BRANCH_MAX_KEEP_PROB: Float = 0.32f
         const val DEFAULT_QWERTY_ASCII_TAU: Float = 0.60f
         const val DEFAULT_TWO_AXIS_KEEP_MAX: Float = 0.02f
         const val DEFAULT_TWO_AXIS_MIN_TOP1: Float = 0.45f

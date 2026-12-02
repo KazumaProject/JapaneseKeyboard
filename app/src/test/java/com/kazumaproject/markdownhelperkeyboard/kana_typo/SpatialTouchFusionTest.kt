@@ -241,4 +241,54 @@ class SpatialTouchFusionTest {
             decoded.candidates.any { it.reading == "しゅうまつはうちでのんびりします" && it.viaSpatialRescue },
         )
     }
+
+    @Test
+    fun veryShallowSubThresholdFlickAndDualSlipRescuedEndToEnd() = runBlocking {
+        // 1. Very shallow flick (u = 0.38: e.g. 20px vs 52.5px TenKey threshold) must surface >= 0.30 prob
+        val veryShallowUp = SpatialTouchEstimator.estimateFlick12Key(
+            deltaX = 0f,
+            deltaY = -20f,
+            thresholdPx = 52.5f,
+            tapChar = 'ら',
+            leftChar = 'り',
+            topChar = 'る',
+            rightChar = 'れ',
+            bottomChar = 'ろ',
+            committedChar = 'ら',
+        )
+        assertFalse(veryShallowUp.isCleanCenter)
+        val ruAlt = veryShallowUp.alternatives.firstOrNull { it.char == 'る' }
+        assertNotNull("Expected 'る' alt for shallow upward flick on 'ら'", ruAlt)
+        assertTrue("Expected 'る' prob >= 0.30, got ${ruAlt?.prob}", (ruAlt?.prob ?: 0f) >= 0.30f)
+
+        // 2. Dual shallow flick `しゃしんをとったのであくら` (`あ->お` + trailing `ら->る`) -> `しゃしんをとったのでおくる`
+        val input1 = "しゃしんをとったのであくら"
+        val priors1 = List(input1.length) { idx ->
+            when (idx) {
+                10 -> SpatialCharPrior(committedProb = 0.58f, alternatives = mapOf("お" to 0.36f), isCleanCenter = false)
+                12 -> SpatialCharPrior(committedProb = 0.58f, alternatives = mapOf("る" to 0.35f), isCleanCenter = false)
+                else -> SpatialCharPrior(committedProb = 0.96f, alternatives = emptyMap(), isCleanCenter = true)
+            }
+        }
+        val topK1 = corrector.correctTopK(input1, KanaTypoMode.FLICK, spatialPriors = priors1)
+        assertTrue(
+            "Expected しゃしんをとったのでおくる in topK, got ${topK1.candidates.map { it.reading }}",
+            topK1.candidates.any { it.reading == "しゃしんをとったのでおくる" },
+        )
+
+        // 3. Dual angled flick `し）うまつはうちでのんびるします` (`）->ゆ/ゅ` + `る->り`) -> `しゅうまつはうちでのんびりします`
+        val input2 = "し）うまつはうちでのんびるします"
+        val priors2 = List(input2.length) { idx ->
+            when (idx) {
+                1 -> SpatialCharPrior(committedProb = 0.48f, alternatives = mapOf("ゆ" to 0.38f), isCleanCenter = false)
+                12 -> SpatialCharPrior(committedProb = 0.50f, alternatives = mapOf("り" to 0.36f), isCleanCenter = false)
+                else -> SpatialCharPrior(committedProb = 0.96f, alternatives = emptyMap(), isCleanCenter = true)
+            }
+        }
+        val topK2 = corrector.correctTopK(input2, KanaTypoMode.FLICK, spatialPriors = priors2)
+        assertTrue(
+            "Expected しゅうまつはうちでのんびりします in topK, got ${topK2.candidates.map { it.reading }}",
+            topK2.candidates.any { it.reading == "しゅうまつはうちでのんびりします" },
+        )
+    }
 }

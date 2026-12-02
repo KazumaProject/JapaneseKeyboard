@@ -139,8 +139,15 @@ object ViterbiCorrectionVerifier {
             val corrLen = rc.reading.length.coerceAtLeast(1)
             val isStructuralEdit = lengthDelta != 0 || rc.hasSwapEdit
             val isConfidentPrimary = !rc.viaBranch && !rc.viaTwoAxis && rc.confidence >= 0.80f
-            // Apply fair Layer-2 offset deduction whenever neural is NOT a high-confidence structural fix
+            val isUltraHighConfDakuten = !rc.viaBranch &&
+                rc.confidence >= 0.97f &&
+                isDakutenOnlyEdit(originalNormalized, rc.reading, maxDiffs = 2)
+            val isMultiEditSpatialFix = rc.viaSpatialRescue && rc.editCount > layer2EditCount
+            // Apply fair Layer-2 offset deduction whenever neural is NOT a high-confidence structural fix,
+            // ultra-high-confidence dakuten fix, or multi-edit physical spatial rescue.
             val useFairLayer2Baseline = layer2EditCount > 0 &&
+                !isUltraHighConfDakuten &&
+                !isMultiEditSpatialFix &&
                 (!isStructuralEdit || !isConfidentPrimary || rc.confidence < 0.85f)
             val effectiveOrigScore = if (useFairLayer2Baseline) fairLayer2Score else originalScore
             val costImprovement = effectiveOrigScore - correctedScore
@@ -188,7 +195,7 @@ object ViterbiCorrectionVerifier {
 
                 // If Layer 2 ALREADY resolved a dictionary match, never allow an uncertain neural branch
                 // to hijack it unless it beats the unpenalized Layer-2 score by a wide margin.
-                useFairLayer2Baseline && rc.viaBranch && !rc.viaTwoAxis ->
+                useFairLayer2Baseline && rc.viaBranch && !rc.viaTwoAxis && !rc.viaSpatialRescue ->
                     costImprovement >= 1800
 
                 // Short-word non-bounce `$DELETE` protection (`<= 6` chars): blocks clean proper-noun /
@@ -335,9 +342,12 @@ object ViterbiCorrectionVerifier {
                 val isHighConfTrailingDakutenFix = rc.lengthDelta == 0 &&
                     !rc.hasSwapEdit &&
                     !rc.viaBranch &&
-                    rc.confidence >= 0.96f &&
-                    isSingleDakutenSwap(originalNormalized, rc.reading) &&
-                    (item.costImprovement >= 400 || (rc.confidence >= 0.99f && item.costImprovement >= 100))
+                    isDakutenOnlyEdit(originalNormalized, rc.reading, maxDiffs = 2) &&
+                    (
+                        (rc.confidence >= 0.96f && item.costImprovement >= 400) ||
+                            (rc.confidence >= 0.99f && item.costImprovement >= 100) ||
+                            (rc.confidence >= 0.94f && item.costImprovement >= 900)
+                        )
                 val isHighConfPenultimateStructuralFix = rc.lengthDelta != 0 &&
                     !rc.viaBranch &&
                     rc.confidence >= 0.95f &&
@@ -415,20 +425,18 @@ object ViterbiCorrectionVerifier {
         return prevSame || nextSame
     }
 
-    private fun isSingleDakutenSwap(original: String, corrected: String): Boolean {
+    private fun isDakutenOnlyEdit(original: String, corrected: String, maxDiffs: Int = 2): Boolean {
         if (original.length != corrected.length) return false
-        var diffIdx = -1
+        var diffs = 0
         for (i in original.indices) {
             if (original[i] != corrected[i]) {
-                if (diffIdx >= 0) return false
-                diffIdx = i
+                diffs++
+                if (diffs > maxDiffs) return false
+                val group = DAKUTEN_CHAR_GROUPS[original[i]] ?: return false
+                if (corrected[i] !in group) return false
             }
         }
-        if (diffIdx < 0) return false
-        val a = original[diffIdx]
-        val b = corrected[diffIdx]
-        val group = DAKUTEN_CHAR_GROUPS[a] ?: return false
-        return b in group
+        return diffs in 1..maxDiffs
     }
 
     private fun countPositionalDiffs(a: String, b: String): Int {

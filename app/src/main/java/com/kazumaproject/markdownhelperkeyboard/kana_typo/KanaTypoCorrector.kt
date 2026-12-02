@@ -162,6 +162,7 @@ class KanaTypoCorrector private constructor(
                 }
 
                 val refined = LinkedHashMap<String, ReadingCandidate>()
+                val pass2SpatialFallbacks = ArrayList<ReadingCandidate>()
                 val deferredFallbacks = ArrayList<ReadingCandidate>()
                 for (cand in pass1Out.candidates) {
                     if (closed) break
@@ -229,7 +230,7 @@ class KanaTypoCorrector private constructor(
                                 spCand.reading != current.reading &&
                                 KanaInputNormalizer.digitSpansSignature(spCand.reading) == inputDigits
                             ) {
-                                deferredFallbacks.add(
+                                pass2SpatialFallbacks.add(
                                     ReadingCandidate(
                                         reading = spCand.reading,
                                         confidence = minOf(current.confidence, spCand.confidence),
@@ -284,12 +285,15 @@ class KanaTypoCorrector private constructor(
                         deferredFallbacks.add(cand.copy(isPrimary = false, viaBranch = true))
                     }
                 }
+                for (spFb in pass2SpatialFallbacks) {
+                    mergeReadingCandidate(refined, spFb)
+                }
                 for (fb in deferredFallbacks) {
                     mergeReadingCandidate(refined, fb)
                 }
 
                 val finalCap = if (spatialPriors != null) {
-                    decodeConfig.maxReadingCandidates + 3
+                    decodeConfig.maxReadingCandidates + 4
                 } else {
                     decodeConfig.maxReadingCandidates
                 }
