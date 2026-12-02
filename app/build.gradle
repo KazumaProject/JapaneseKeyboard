@@ -52,6 +52,19 @@ android {
         versionCode 885
         versionName "1.7.164"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+
+        externalNativeBuild {
+            cmake {
+                cppFlags "-std=c++17"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file("src/main/cpp/CMakeLists.txt")
+            version "3.22.1"
+        }
     }
 
     dependenciesInfo {
@@ -147,12 +160,19 @@ android {
         unitTests {
             includeAndroidResources = true
             all {
-                maxHeapSize = '2g'
+                maxHeapSize = '4g'
                 inputs.file(rootProject.file("tools/classified-dictionaries/distribution-manifest.json"))
                 def fixtureRoot = providers.gradleProperty('classifiedFixtureRoot').orNull
                 if (fixtureRoot != null) {
                     systemProperty 'classifiedFixtureRoot', fixtureRoot
                     outputs.upToDateWhen { false }
+                }
+                ['sumire.bench.enable', 'sumire.bench.tier2', 'sumire.bench.dir', 'sumire.bench.reportDir', 'sumire.bench.mode', 'sumire.bench.candidateDir'].each { key ->
+                    def val = providers.systemProperty(key).orNull
+                    if (val != null) {
+                        systemProperty key, val
+                        outputs.upToDateWhen { false }
+                    }
                 }
             }
         }
@@ -162,7 +182,7 @@ android {
         // Debug assets remain directly mappable. Release assets are already compressed
         // and mapped through verified private copies.
         noCompress += ['kdict', 'reading.compact', 'word.compact', 'token.compact',
-            'english.lookup.index', 'erol', 'xz', 'zst']
+            'english.lookup.index', 'erol', 'xz', 'zst', 'onnx']
     }
 
     sourceSets {

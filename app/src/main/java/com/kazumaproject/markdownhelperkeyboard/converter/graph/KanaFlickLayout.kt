@@ -24,7 +24,7 @@ object KanaFlickLayout {
         KeyGroup.YA to KeyPos(1, 2),
         KeyGroup.RA to KeyPos(2, 2),
 
-        KeyGroup.WA to KeyPos(0, 3),
+        KeyGroup.WA to KeyPos(1, 3),
     )
 
     // 各キーグループ内の5方向（CENTER/LEFT/UP/RIGHT/DOWN）
@@ -120,4 +120,57 @@ object KanaFlickLayout {
     }
 
     fun allGroups(): List<KeyGroup> = pos.keys.toList()
+
+    private val toBase: Map<Char, Char> = mapOf(
+        'が' to 'か', 'ぎ' to 'き', 'ぐ' to 'く', 'げ' to 'け', 'ご' to 'こ',
+        'ざ' to 'さ', 'じ' to 'し', 'ず' to 'す', 'ぜ' to 'せ', 'ぞ' to 'そ',
+        'だ' to 'た', 'ぢ' to 'ち', 'づ' to 'つ', 'で' to 'て', 'ど' to 'と',
+        'ば' to 'は', 'び' to 'ひ', 'ぶ' to 'ふ', 'べ' to 'へ', 'ぼ' to 'ほ',
+        'ぱ' to 'は', 'ぴ' to 'ひ', 'ぷ' to 'ふ', 'ぺ' to 'へ', 'ぽ' to 'ほ',
+        'ゔ' to 'う',
+        'ぁ' to 'あ', 'ぃ' to 'い', 'ぅ' to 'う', 'ぇ' to 'え', 'ぉ' to 'お',
+        'っ' to 'つ', 'ゃ' to 'や', 'ゅ' to 'ゆ', 'ょ' to 'よ', 'ゎ' to 'わ',
+    )
+
+    private val voicedMap: Map<Char, Char> = mapOf(
+        'か' to 'が', 'き' to 'ぎ', 'く' to 'ぐ', 'け' to 'げ', 'こ' to 'ご',
+        'さ' to 'ざ', 'し' to 'じ', 'す' to 'ず', 'せ' to 'ぜ', 'そ' to 'ぞ',
+        'た' to 'だ', 'ち' to 'ぢ', 'つ' to 'づ', 'て' to 'で', 'と' to 'ど',
+        'は' to 'ば', 'ひ' to 'び', 'ふ' to 'ぶ', 'へ' to 'べ', 'ほ' to 'ぼ',
+    )
+
+    private val handakutenMap: Map<Char, Char> = mapOf(
+        'は' to 'ぱ', 'ひ' to 'ぴ', 'ふ' to 'ぷ', 'へ' to 'ぺ', 'ほ' to 'ぽ',
+    )
+
+    private val smallKanaMap: Map<Char, Char> = mapOf(
+        'あ' to 'ぁ', 'い' to 'ぃ', 'う' to 'ぅ', 'え' to 'ぇ', 'お' to 'ぉ',
+        'つ' to 'っ', 'や' to 'ゃ', 'ゆ' to 'ゅ', 'よ' to 'ょ',
+    )
+
+    private val omissionVariantsMap: Map<Char, CharArray> = mapOf(
+        'か' to charArrayOf('が'), 'き' to charArrayOf('ぎ'), 'く' to charArrayOf('ぐ'),
+        'け' to charArrayOf('げ'), 'こ' to charArrayOf('ご'),
+        'さ' to charArrayOf('ざ'), 'し' to charArrayOf('じ'), 'す' to charArrayOf('ず'),
+        'せ' to charArrayOf('ぜ'), 'そ' to charArrayOf('ぞ'),
+        'た' to charArrayOf('だ'), 'ち' to charArrayOf('ぢ'), 'つ' to charArrayOf('づ', 'っ'),
+        'て' to charArrayOf('で'), 'と' to charArrayOf('ど'),
+        'は' to charArrayOf('ば', 'ぱ'), 'ひ' to charArrayOf('び', 'ぴ'), 'ふ' to charArrayOf('ぶ', 'ぷ'),
+        'へ' to charArrayOf('べ', 'ぺ'), 'ほ' to charArrayOf('ぼ', 'ぽ'),
+        'や' to charArrayOf('ゃ'), 'ゆ' to charArrayOf('ゅ'), 'よ' to charArrayOf('ょ'),
+        'あ' to charArrayOf('ぁ'), 'い' to charArrayOf('ぃ'), 'う' to charArrayOf('ぅ'),
+        'え' to charArrayOf('ぇ'), 'お' to charArrayOf('ぉ'),
+    )
+
+    private val EMPTY_CHARS = charArrayOf()
+
+    fun baseOf(ch: Char): Char = toBase[ch] ?: ch
+    fun isVoiced(ch: Char): Boolean = ch in voicedMap.values
+    fun isHandakuten(ch: Char): Boolean = ch in handakutenMap.values
+    fun isSmallKana(ch: Char): Boolean = ch in smallKanaMap.values
+    fun voicedOf(base: Char): Char? = voicedMap[base]
+    fun handakutenOf(base: Char): Char? = handakutenMap[base]
+    fun smallKanaOf(base: Char): Char? = smallKanaMap[base]
+    fun omissionVariantsOf(ch: Char): CharArray = omissionVariantsMap[ch] ?: EMPTY_CHARS
+    fun isNonKanaSymbol(ch: Char): Boolean = ch == '（' || ch == '）' || ch == '〜'
 }

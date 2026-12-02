@@ -22,6 +22,7 @@
     <string name="candidate_label_correction">[修正]</string>
     <string name="candidate_label_ai">[AI]</string>
     <string name="candidate_label_translation">[訳]</string>
+    <string name="candidate_label_kana_typo_correction">[校正]</string>
     <string name="candidate_indicator_settings">文字種の線と色</string>
     <string name="candidate_indicator_settings_summary">カタカナ・全角・半角・半角カタカナを個別に設定します。</string>
     <string name="candidate_indicator_katakana">カタカナ</string>

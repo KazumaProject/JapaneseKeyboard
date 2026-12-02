@@ -244,7 +244,17 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_UTILITY_LITERAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_TEMPLATE
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaInputNormalizer
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCandidateMerger
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCorrector
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoDecodeConfig
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoMode
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.ShortWordDakutenRescue
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialTouchBuffer
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerifier
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ENGLISH
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ZENZ
@@ -1923,6 +1933,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val selectionActionRequestId = AtomicLong(0L)
     private val textMacroExecutionRequestId = AtomicLong(0L)
     private var selectionActionSession: SelectionActionSession? = null
+    @Volatile
+    private var flickTypoCorrectorInstance: KanaTypoCorrector? = null
+    private val kanaTypoCorrectorLock = Any()
+    private var kanaTypoJob: Job? = null
+    private val kanaTypoRequestId = AtomicLong(0L)
+    private val kanaTypoCacheLock = Any()
+    private val spatialTouchBuffer = SpatialTouchBuffer()
+    private val kanaTypoCache = object : LinkedHashMap<Triple<KanaTypoMode, String, String>, List<Candidate>>(32, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<Triple<KanaTypoMode, String, String>, List<Candidate>>?
+        ): Boolean = size > 64
+    }
 
     private var mainLayoutBinding: MainLayoutBinding? = null
     private var lastKeyboardLayoutRootView: View? = null
@@ -6779,6 +6801,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
                 ModeKeySizing.applyTenkey(floatingKeyboardLayoutBinding.keyboardViewFloating)
                 floatingKeyboardLayoutBinding.keyboardViewFloating.apply {
+                    setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
                     setOnFlickListener(object : FlickListener {
                         override fun onFlick(gestureType: GestureType, key: Key, char: Char?) {
                             if (isKeyboardLayoutEditModeActive()) return
@@ -7149,6 +7172,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         gemmaMediaPanelController = null
         gemmaHandwritingController?.destroy()
         gemmaHandwritingController = null
+        cancelKanaTypoTask()
+        synchronized(kanaTypoCorrectorLock) {
+            flickTypoCorrectorInstance?.close()
+            flickTypoCorrectorInstance = null
+        }
         handwritingModeActive = false
         pendingGemmaPickedImagePath?.let { path ->
             runCatching { File(path).delete() }
@@ -11867,6 +11895,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         ModeKeySizing.applyTenkey(floatingKeyboardLayoutBinding.keyboardViewFloating)
         floatingKeyboardLayoutBinding.keyboardViewFloating.apply {
+            setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
             setOnFlickListener(object : FlickListener {
                 override fun onFlick(gestureType: GestureType, key: Key, char: Char?) {
                     activateSplitView(floatingKeyboardLayoutBinding.keyboardViewFloating)
@@ -12071,6 +12100,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     cancelOngoingLongPressForKey(key)
                 }
             })
+            setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
             setOnFlickListener(object : FlickListener {
                 override fun onFlick(gestureType: GestureType, key: Key, char: Char?) {
                     if (isKeyboardLayoutEditModeActive()) return
@@ -20567,10 +20597,52 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             input = insertString,
             candidates = displayedCandidatesWithZenz,
         )
+        val fullCandidates = composeUtilityCandidates(insertString, localCandidates)
+
+        val kanaTypoEligible =
+            currentInputModeForSession == InputMode.ModeJapanese &&
+                currentInputType !in passwordTypes &&
+                stringInTail.get().isEmpty() &&
+                insertString.length in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS
+        val kanaTypoMode = if (kanaTypoEligible) resolveKanaTypoMode() else null
+        val spatialPriors = if (kanaTypoMode != null) {
+            spatialTouchBuffer.buildPriorsForReading(
+                normalizedReading = KanaInputNormalizer.normalize(insertString),
+                mode = kanaTypoMode,
+            )
+        } else {
+            null
+        }
+        val omissionEnabledForKanaTypo = appPreference.omission_search_preference == true
+        val flickTypoEnabledForKanaTypo =
+            kanaTypoMode == KanaTypoMode.FLICK && enableTypoCorrectionJapaneseFlickKeyboardPreference == true
+        // Confirmed design rule: 12-key Flick specialist only for now (QWERTY v4 is deferred to
+        // a follow-up thread); when Flick typo preference is OFF, disable neural model (0 RAM / 0 CPU).
+        val neuralCorrectionActiveForMode =
+            kanaTypoMode == KanaTypoMode.FLICK && flickTypoEnabledForKanaTypo
+        val spatialSig = spatialTouchBuffer.spatialCacheSignature(spatialPriors) +
+            (if (omissionEnabledForKanaTypo) "|O1" else "|O0") +
+            (if (flickTypoEnabledForKanaTypo) "|F1" else "|F0")
+        val cachedCorrections = if (kanaTypoMode != null && neuralCorrectionActiveForMode) {
+            getCachedKanaTypoCorrections(kanaTypoMode, insertString, spatialSig)
+        } else {
+            null
+        }
+        val finalDisplayedCandidates = if (!cachedCorrections.isNullOrEmpty()) {
+            KanaTypoCandidateMerger.mergeWithOriginal(displayedCandidates, cachedCorrections)
+        } else {
+            displayedCandidates
+        }
+        val finalFullCandidates = if (!cachedCorrections.isNullOrEmpty()) {
+            KanaTypoCandidateMerger.mergeWithOriginal(fullCandidates, cachedCorrections)
+        } else {
+            fullCandidates
+        }
+
         if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
             if (!suppressSuggestions) {
                 updateFloatingCandidatesOnMain(
-                    candidates = displayedCandidates.map {
+                    candidates = finalDisplayedCandidates.map {
                         it.toFloatingCandidateItem()
                     },
                     insertString = insertString,
@@ -20580,12 +20652,31 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             if (!suppressSuggestions) {
                 updateSuggestionAdaptersOnMain(
-                    candidates = displayedCandidates,
+                    candidates = finalDisplayedCandidates,
                     insertString = insertString,
-                    fullCandidates = composeUtilityCandidates(insertString, localCandidates),
+                    fullCandidates = finalFullCandidates,
                     token = token,
                 )
             }
+        }
+
+        if (kanaTypoMode != null && neuralCorrectionActiveForMode && cachedCorrections == null) {
+            schedulePreConversionKanaTypoCorrection(
+                insertString = insertString,
+                mode = kanaTypoMode,
+                omissionSearchEnabled = omissionEnabledForKanaTypo,
+                flickTypoEnabled = flickTypoEnabledForKanaTypo,
+                spatialPriors = spatialPriors,
+                spatialSig = spatialSig,
+                originalDisplayedCandidates = displayedCandidates,
+                originalFullCandidates = fullCandidates,
+                token = token,
+            )
+        } else if (!kanaTypoEligible || !neuralCorrectionActiveForMode) {
+            if (insertString.isEmpty()) {
+                spatialTouchBuffer.clear()
+            }
+            cancelKanaTypoTask()
         }
 
         if (zenzEnableStatePreference == true) {
@@ -20672,6 +20763,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun clearSuggestionStateAfterCommit() {
+        cancelKanaTypoTask()
         clearZenzLiveSlot("commit")
         setSuggestionAdaptersOnMain(emptyList())
         filteredCandidateList = emptyList()
@@ -20684,7 +20776,253 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         refreshReconversionUi()
     }
 
+    private fun getOrCreateKanaTypoCorrector(mode: KanaTypoMode): KanaTypoCorrector {
+        check(mode == KanaTypoMode.FLICK) { "Only FLICK mode is enabled in pure-C++ v4 runtime" }
+        flickTypoCorrectorInstance?.let { return it }
+        return synchronized(kanaTypoCorrectorLock) {
+            flickTypoCorrectorInstance ?: KanaTypoCorrector.fromContext(
+                context = applicationContext,
+                assetDir = KanaTypoCorrector.FLICK_V4_ASSET_DIR,
+                decodeConfig = KanaTypoDecodeConfig.v4FlickPreset(),
+            ).also { flickTypoCorrectorInstance = it }
+        }
+    }
+
+    private fun resolveKanaTypoMode(): KanaTypoMode {
+        val isQwertyRomaji =
+            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY && currentQwertyRomajiModeForSession) ||
+                (qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode) ||
+                (physicalKeyboardEnable.replayCache.firstOrNull() == true)
+        return if (isQwertyRomaji) KanaTypoMode.QWERTY else KanaTypoMode.FLICK
+    }
+
+    private fun getCachedKanaTypoCorrections(
+        mode: KanaTypoMode,
+        input: String,
+        spatialSig: String,
+    ): List<Candidate>? =
+        synchronized(kanaTypoCacheLock) { kanaTypoCache[Triple(mode, input, spatialSig)] }
+
+    private fun putCachedKanaTypoCorrections(
+        mode: KanaTypoMode,
+        input: String,
+        spatialSig: String,
+        candidates: List<Candidate>,
+    ) {
+        synchronized(kanaTypoCacheLock) {
+            kanaTypoCache[Triple(mode, input, spatialSig)] = candidates
+        }
+    }
+
+    private fun cancelKanaTypoTask() {
+        kanaTypoRequestId.incrementAndGet()
+        kanaTypoJob?.cancel()
+        kanaTypoJob = null
+    }
+
+    private fun schedulePreConversionKanaTypoCorrection(
+        insertString: String,
+        mode: KanaTypoMode,
+        omissionSearchEnabled: Boolean,
+        flickTypoEnabled: Boolean,
+        spatialPriors: List<SpatialCharPrior?>?,
+        spatialSig: String,
+        originalDisplayedCandidates: List<Candidate>,
+        originalFullCandidates: List<Candidate>,
+        token: CandidateRequestToken?,
+    ) {
+        kanaTypoJob?.cancel()
+        val requestId = kanaTypoRequestId.incrementAndGet()
+        val omissionOffsetScore = appPreference.omission_search_offset_score_preference
+        val flickOffsetScore =
+            enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 3000
+        kanaTypoJob = ioScope.launch {
+            val totalStartNs = System.nanoTime()
+            val topK = runCatching {
+                getOrCreateKanaTypoCorrector(mode).correctTopK(
+                    rawReading = insertString,
+                    mode = mode,
+                    spatialPriors = spatialPriors,
+                )
+            }.onFailure { error ->
+                if (error !is CancellationException) {
+                    Timber.d(error, "KanaTypoCorrector skipped for mode=%s", mode)
+                }
+            }.getOrNull() ?: return@launch
+
+            if (kanaTypoRequestId.get() != requestId) return@launch
+
+            // When Sumire's LOUDS omission search (修飾キー省略入力) is ON, it already covers
+            // isolated dakuten/handakuten/small-kana words across the full system dictionary.
+            val canTryShortWordFallback = !omissionSearchEnabled &&
+                mode == KanaTypoMode.FLICK &&
+                topK.normalizedInput.length in ShortWordDakutenRescue.MIN_LENGTH..ShortWordDakutenRescue.MAX_LENGTH
+
+            if (!topK.hasCorrections && (!canTryShortWordFallback || !ShortWordDakutenRescue.isEligible(topK.normalizedInput, originalDisplayedCandidates))) {
+                putCachedKanaTypoCorrections(mode, insertString, spatialSig, emptyList())
+                return@launch
+            }
+
+            val engine = awaitKanaKanjiEngineOrNull() ?: return@launch
+            if (kanaTypoRequestId.get() != requestId) return@launch
+
+            val (originalConverted, evaluatedReadings) = withContext(kanaKanjiConversionDispatcher) {
+                if (kanaTypoRequestId.get() != requestId) {
+                    return@withContext emptyList<Candidate>() to emptyList<ViterbiCorrectionVerifier.EvaluatedReading>()
+                }
+                val noPredictionConfig = predictionConfig.copy(japanesePredictionEnabled = false)
+                val baseConverted = runCatching {
+                    engine.getCandidatesWithoutPrediction(
+                        input = insertString,
+                        n = 1,
+                        enabledDictionaryCategories = enabledDictionaryCategories,
+                        userDictionaryRepository = userDictionaryRepository,
+                        learnRepository = null,
+                        isOmissionSearchEnable = omissionSearchEnabled,
+                        enableTypoCorrectionJapaneseFlick = flickTypoEnabled,
+                        typoCorrectionOffsetScore = flickOffsetScore,
+                        omissionSearchOffsetScore = omissionOffsetScore,
+                        beamWidth = conversionBeamWidth,
+                        incrementalSessionState = null,
+                        predictionConfig = noPredictionConfig,
+                        spatialPriors = if (flickTypoEnabled) spatialPriors else null,
+                    )
+                }.getOrDefault(emptyList())
+
+                val evaluated = ArrayList<ViterbiCorrectionVerifier.EvaluatedReading>(topK.candidates.size)
+                for (rc in topK.candidates) {
+                    if (kanaTypoRequestId.get() != requestId) {
+                        return@withContext emptyList<Candidate>() to emptyList<ViterbiCorrectionVerifier.EvaluatedReading>()
+                    }
+                    val converted = runCatching {
+                        engine.getCandidatesWithoutPrediction(
+                            input = rc.reading,
+                            n = KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES,
+                            enabledDictionaryCategories = enabledDictionaryCategories,
+                            userDictionaryRepository = userDictionaryRepository,
+                            learnRepository = null,
+                            isOmissionSearchEnable = omissionSearchEnabled,
+                            enableTypoCorrectionJapaneseFlick = false,
+                            typoCorrectionOffsetScore = 3000,
+                            omissionSearchOffsetScore = omissionOffsetScore,
+                            beamWidth = conversionBeamWidth,
+                            incrementalSessionState = null,
+                            predictionConfig = noPredictionConfig,
+                        )
+                    }.getOrDefault(emptyList())
+                    evaluated.add(
+                        ViterbiCorrectionVerifier.EvaluatedReading(
+                            readingCandidate = rc,
+                            convertedCandidates = converted,
+                        )
+                    )
+                }
+                baseConverted to evaluated
+            }
+
+            if (kanaTypoRequestId.get() != requestId) return@launch
+
+            val verified = ViterbiCorrectionVerifier.verifyAndSelect(
+                originalInput = insertString,
+                originalNormalized = topK.normalizedInput,
+                originalConverted = originalConverted,
+                evaluatedReadings = evaluatedReadings,
+            )
+            var correctionCandidates = verified.map { it.candidate }
+
+            // Dictionary-backed short-word dakuten/handakuten fallback (e.g. `ろくいん`->`ログイン`, `はすわーと`->`パスワード`)
+            if (correctionCandidates.isEmpty() &&
+                canTryShortWordFallback &&
+                ShortWordDakutenRescue.isEligible(topK.normalizedInput, originalConverted)
+            ) {
+                val shortReadings = ShortWordDakutenRescue.generateCandidateReadings(topK.normalizedInput)
+                if (shortReadings.isNotEmpty()) {
+                    val evaluatedShort = withContext(kanaKanjiConversionDispatcher) {
+                        val noPredictionConfig = predictionConfig.copy(japanesePredictionEnabled = false)
+                        val list = ArrayList<Pair<String, List<Candidate>>>(shortReadings.size)
+                        for (sr in shortReadings) {
+                            if (kanaTypoRequestId.get() != requestId) return@withContext emptyList()
+                            val conv = runCatching {
+                                engine.getCandidatesWithoutPrediction(
+                                    input = sr,
+                                    n = KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES,
+                                    enabledDictionaryCategories = enabledDictionaryCategories,
+                                    userDictionaryRepository = userDictionaryRepository,
+                                    learnRepository = null,
+                                    isOmissionSearchEnable = false,
+                                    enableTypoCorrectionJapaneseFlick = false,
+                                    typoCorrectionOffsetScore = 3000,
+                                    omissionSearchOffsetScore = 1900,
+                                    beamWidth = conversionBeamWidth,
+                                    incrementalSessionState = null,
+                                    predictionConfig = noPredictionConfig,
+                                )
+                            }.getOrDefault(emptyList())
+                            list.add(sr to conv)
+                        }
+                        list
+                    }
+                    if (kanaTypoRequestId.get() != requestId) return@launch
+                    correctionCandidates = ShortWordDakutenRescue.selectVerified(
+                        originalInput = insertString,
+                        originalConverted = originalConverted,
+                        evaluatedReadings = evaluatedShort,
+                    )
+                }
+            }
+
+            putCachedKanaTypoCorrections(mode, insertString, spatialSig, correctionCandidates)
+
+            if (BuildConfig.DEBUG) {
+                val totalMs = (System.nanoTime() - totalStartNs) / 1_000_000L
+                Timber.d(
+                    "KanaTypo hybrid mode=%s onnx=%dms total=%dms branches=%d accepted=%d",
+                    mode,
+                    topK.latencyMs,
+                    totalMs,
+                    topK.candidates.size,
+                    correctionCandidates.size,
+                )
+            }
+
+            if (correctionCandidates.isEmpty()) return@launch
+
+            withContext(Dispatchers.Main) {
+                if (kanaTypoRequestId.get() != requestId) return@withContext
+                if (!shouldApplyCandidateResult(insertString, token)) return@withContext
+
+                val mergedDisplayed = KanaTypoCandidateMerger.mergeWithOriginal(
+                    originalCandidates = originalDisplayedCandidates,
+                    correctionCandidates = correctionCandidates,
+                )
+                val mergedFull = KanaTypoCandidateMerger.mergeWithOriginal(
+                    originalCandidates = originalFullCandidates,
+                    correctionCandidates = correctionCandidates,
+                )
+
+                if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
+                    if (!suppressSuggestions) {
+                        updateFloatingCandidatesOnMain(
+                            candidates = mergedDisplayed.map { it.toFloatingCandidateItem() },
+                            insertString = insertString,
+                            token = token,
+                        )
+                    }
+                } else if (!suppressSuggestions) {
+                    updateSuggestionAdaptersOnMain(
+                        candidates = mergedDisplayed,
+                        insertString = insertString,
+                        fullCandidates = mergedFull,
+                        token = token,
+                    )
+                }
+            }
+        }
+    }
+
     private fun clearSuggestionStateAfterEditorSelectionChange() {
+        cancelKanaTypoTask()
         clearGemmaFloating()
         val hasStaleCandidateState =
             currentCandidateStripCandidates.isNotEmpty() ||
@@ -25642,6 +25980,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 isSpaceKeyLongPressed = false
             }
 
+            setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
             setOnQWERTYKeyListener(object : QWERTYKeyListener {
                 override fun onPressedQWERTYKey(qwertyKey: QWERTYKey) {
                     if (qwertyKey !in setOf(QWERTYKey.QWERTYKeyNotSelect, QWERTYKey.QWERTYKeyShift,
@@ -27310,6 +27649,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             CANDIDATE_TYPE_FORMULA_UNICODE.toInt(),
             CANDIDATE_TYPE_FORMULA_TEX.toInt() -> {
                 commitUtilityCandidate(candidate.commitText)
+            }
+
+            CANDIDATE_TYPE_KANA_TYPO_CORRECTION.toInt() -> {
+                cancelKanaTypoTask()
+                commitUtilityCandidate(candidate.string)
             }
 
             15 -> {
@@ -29044,6 +29388,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             englishQwertyEnabled = enableTypoCorrectionQwertyEnglishKeyboardPreference == true,
             qwertyRomajiMode = currentQwertyRomajiModeForSession,
         )
+        val flickSpatialPriors = if (corrections.japaneseFlickEnabled) {
+            spatialTouchBuffer.buildPriorsForReading(
+                normalizedReading = input,
+                mode = KanaTypoMode.FLICK,
+            )
+        } else {
+            null
+        }
         val result = session.query(
             KanaKanjiQueryRequest(
                 input = input,
@@ -29065,6 +29417,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     appPreference.candidate_order_override_enable_preference == true ||
                         shouldUseBunsetsuCursorMoveSession() || shouldCollectCandidateRubySegments(),
                 dateCandidateConfig = dateCandidateConfig,
+                spatialPriors = flickSpatialPriors,
             )
         )
         if (BuildConfig.DEBUG) {

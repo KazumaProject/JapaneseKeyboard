@@ -55,6 +55,7 @@ internal fun candidateLabelPresentation(
         CANDIDATE_TYPE_FORMULA_UNICODE -> label(R.string.candidate_badge_formula_unicode)
         CANDIDATE_TYPE_FORMULA_TEX -> label(R.string.candidate_badge_formula_tex)
         CANDIDATE_TYPE_TEXT_MACRO -> label(R.string.candidate_label_macro)
+        CANDIDATE_TYPE_KANA_TYPO_CORRECTION -> label(R.string.candidate_label_kana_typo_correction)
         else -> ""
     }
     val result = SpannableStringBuilder()
