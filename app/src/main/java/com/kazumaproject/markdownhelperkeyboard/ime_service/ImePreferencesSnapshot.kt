@@ -33,7 +33,6 @@ data class ImeKeyboardAppearance(
     val customThemeCandidateEmptyPopupTextColor: Int,
     val customThemeShortcutIconColor: Int,
     val liquidGlassThemePreference: Boolean,
-    val liquidGlassBlurRadiousPreference: Int,
     val liquidGlassKeyBlurRadiousPreference: Int,
     val keyboardTouchEffectTypePreference: String,
     val keyboardTouchEffectQualityPreference: String,
@@ -288,7 +287,6 @@ data class ImePreferencesSnapshot(
     val customThemeCandidateEmptyPopupTextColor get() = appearance.customThemeCandidateEmptyPopupTextColor
     val customThemeShortcutIconColor get() = appearance.customThemeShortcutIconColor
     val liquidGlassThemePreference get() = appearance.liquidGlassThemePreference
-    val liquidGlassBlurRadiousPreference get() = appearance.liquidGlassBlurRadiousPreference
     val liquidGlassKeyBlurRadiousPreference get() = appearance.liquidGlassKeyBlurRadiousPreference
     val keyboardTouchEffectTypePreference get() = appearance.keyboardTouchEffectTypePreference
     val keyboardTouchEffectQualityPreference get() = appearance.keyboardTouchEffectQualityPreference
@@ -710,7 +708,6 @@ data class ImePreferencesSnapshot(
                         appPreference.custom_theme_special_key_text_color
                     ),
                     liquidGlassThemePreference = appPreference.liquid_glass_preference,
-                    liquidGlassBlurRadiousPreference = appPreference.liquid_glass_blur_radius,
                     liquidGlassKeyBlurRadiousPreference = appPreference.liquid_glass_key_alpha,
                     keyboardTouchEffectTypePreference =
                         appPreference.keyboard_touch_effect_type_preference,

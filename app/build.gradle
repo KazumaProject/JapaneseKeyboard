@@ -20,6 +20,7 @@ plugins {
     id "androidx.navigation.safeargs.kotlin"
 }
 
+def zstdJniVersion = '1.5.7-29'
 def generatedDictionaryAssets = layout.buildDirectory.dir("generated/bundledDictionary/assets")
 
 android {
@@ -49,8 +50,8 @@ android {
         applicationId "com.kazumaproject.markdownhelperkeyboard"
         minSdk 24
         targetSdk 37
-        versionCode 885
-        versionName "1.7.164"
+        versionCode 894
+        versionName "1.7.167"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         externalNativeBuild {
@@ -217,6 +218,49 @@ android {
 
 }
 
+abstract class BuildZstdAndroidLibraries extends DefaultTask {
+    @Input
+    abstract Property<String> getZstdVersion()
+
+    @PathSensitive(PathSensitivity.NONE)
+    @InputFile
+    abstract RegularFileProperty getBuilderScript()
+
+    @PathSensitive(PathSensitivity.NONE)
+    @InputFile
+    abstract RegularFileProperty getNdkRevision()
+
+    @PathSensitive(PathSensitivity.NONE)
+    @InputFile
+    abstract RegularFileProperty getCmakeRevision()
+
+    @OutputDirectory
+    abstract DirectoryProperty getJniLibraries()
+
+    @Inject
+    protected abstract ExecOperations getExecOperations()
+
+    @Inject
+    protected abstract FileSystemOperations getFileSystemOperations()
+
+    @TaskAction
+    void compile() {
+        def builtLibraries = new File(temporaryDir, 'jni')
+        fileSystemOperations.delete { delete(builtLibraries) }
+        execOperations.exec {
+            commandLine 'python3', builderScript.get().asFile.absolutePath,
+                '--version', zstdVersion.get(),
+                '--ndk', ndkRevision.get().asFile.parent,
+                '--cmake', cmakeRevision.get().asFile.parent,
+                '--output', builtLibraries.absolutePath
+        }
+        fileSystemOperations.sync {
+            from(builtLibraries)
+            into(jniLibraries.get().asFile)
+        }
+    }
+}
+
 abstract class GenerateDictionaryLicenseAssets extends DefaultTask {
     @InputFiles
     @PathSensitive(PathSensitivity.RELATIVE)
@@ -249,11 +293,55 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
     @Input
     abstract Property<Boolean> getUseZstandard()
 
+    @Input
+    abstract Property<Boolean> getLiteEdition()
+
     @OutputDirectory
     abstract DirectoryProperty getPackagedAssets()
 
     @Inject
     protected abstract FileSystemOperations getFileSystemOperations()
+
+    // KEI2 keeps each 256-bit checkpoint and omits the per-byte rank table.
+    private static File sparseEnglishIndex(File dense, File tempDir) {
+        File sparse = new File(tempDir, 'english.lookup.index')
+        dense.withDataInputStream { input ->
+            sparse.withDataOutputStream { output ->
+                if (input.readInt() != 0x4B454931) throw new IOException("Expected KEI1 English index")
+                output.writeInt(0x4B454932)
+                4.times {
+                    output.writeInt(input.readInt()) // total set bits
+                    int blocks = input.readInt()
+                    output.writeInt(blocks)
+                    byte[] checkpoints = new byte[Math.multiplyExact(blocks, Integer.BYTES)]
+                    input.readFully(checkpoints)
+                    output.write(checkpoints)
+                    input.skipNBytes(input.readInt())
+                }
+                input.transferTo(output) // completion bounds
+            }
+        }
+        return sparse
+    }
+
+    // Character metadata is derived and verified by the glide reader when loading version 1.
+    private static void packGlideIndex(File source, File outputFile) {
+        source.withDataInputStream { input ->
+            outputFile.withDataOutputStream { output ->
+                if (input.readUTF() != 'QGIX' || input.readInt() != 1) throw new IOException("Expected QGIX v1")
+                output.writeUTF('QGIX')
+                output.writeInt(2)
+                int count = input.readInt()
+                output.writeInt(count)
+                count.times {
+                    output.writeUTF(input.readUTF())
+                    output.writeInt(input.readInt())
+                    input.skipNBytes(20)
+                }
+                if (input.read() != -1) throw new IOException("Unexpected glide index data")
+            }
+        }
+    }
 
     @TaskAction
     void filterAssets() {
@@ -263,13 +351,20 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
             exclude('english/reading.dat.zip', 'english/word.dat', 'english/token.dat.zip')
             exclude('system/tango.dat.zip', 'system/yomi.dat.zip', 'system/token.dat.zip')
         }
+        if (liteEdition.get() && useZstandard.get()) {
+            def glidePath = 'english/qwerty_glide_index.dat'
+            PackageRuntimeDictionaryAssets.packGlideIndex(new File(mergedAssets.get().asFile, glidePath),
+                new File(packagedAssets.get().asFile, glidePath))
+        }
         def records = [:]
         ['system/system.compact.kdict', 'english/reading.compact', 'english/word.compact',
             'english/token.compact', 'english/english.lookup.index', 'english/grammar/categories.erol'].each { path ->
             def source = new File(packagedAssets.get().asFile, path)
             boolean zstandard = useZstandard.get()
             def digest = java.security.MessageDigest.getInstance('SHA-256')
-            source.withInputStream { input ->
+            def inputFile = liteEdition.get() && path == 'english/english.lookup.index'
+                ? PackageRuntimeDictionaryAssets.sparseEnglishIndex(source, temporaryDir) : source
+            inputFile.withInputStream { input ->
                 new java.security.DigestInputStream(input, digest).withCloseable { hashed ->
                     new File(source.path + (zstandard ? '.zst' : '.xz')).withOutputStream { destination ->
                         def compressor = zstandard
@@ -280,7 +375,7 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
                     }
                 }
             }
-            def record = [size: source.length(), sha256: digest.digest().encodeHex().toString()]
+            def record = [size: inputFile.length(), sha256: digest.digest().encodeHex().toString()]
             if (zstandard) record.compression = 'zstd'
             records[path] = record
             if (!source.delete()) throw new GradleException("Could not remove uncompressed dictionary: $path")
@@ -299,7 +394,23 @@ def bundledDictionaryAssets = providers.fileContents(dictionaryManifest).asText.
     }
 }
 
+def buildZstdAndroidLibraries = tasks.register('buildZstdAndroidLibraries', BuildZstdAndroidLibraries) {
+    zstdVersion.set(zstdJniVersion)
+    builderScript.set(rootProject.layout.projectDirectory.file('tools/release/build-zstd-android.py'))
+    ndkRevision.set(androidComponents.sdkComponents.ndkDirectory.map { it.file('source.properties') })
+    cmakeRevision.set(androidComponents.sdkComponents.sdkDirectory.map { it.file('cmake/3.22.1/source.properties') })
+    jniLibraries.set(layout.buildDirectory.dir('generated/zstd/jniLibs'))
+}
+
 androidComponents {
+    onVariants(selector().withFlavor("channel", "standard")) { variant ->
+        if (variant.buildType in ['release', 'releaseUnsigned']) {
+            // Project JNI sources take precedence over the upstream AAR's pre-stripped copies.
+            // Keep the AAR for the matching Java bindings and let AGP strip the rebuilt libraries.
+            variant.sources.jniLibs.addGeneratedSourceDirectory(buildZstdAndroidLibraries) { it.jniLibraries }
+            variant.packaging.jniLibs.pickFirsts.add("**/libzstd-jni-${zstdJniVersion}.so".toString())
+        }
+    }
     onVariants(selector().withFlavor("edition", "full")) { variant ->
         // LiteRT-LM scans a filesystem directory for the Tensor dispatch library.
         variant.packaging.jniLibs.useLegacyPackaging.set(true)
@@ -331,7 +442,8 @@ androidComponents {
             variant.sources.assets.addGeneratedSourceDirectory(licenses) { it.outputDirectory }
             def compactAssets = tasks.register("package${variant.name.capitalize()}RuntimeDictionaryAssets",
                 PackageRuntimeDictionaryAssets) {
-                useZstandard.set(variant.productFlavors.any { it.first == 'edition' && it.second == 'full' })
+                liteEdition.set(variant.productFlavors.any { it.first == 'edition' && it.second == 'lite' })
+                useZstandard.set(variant.productFlavors.any { it.first == 'channel' && it.second == 'standard' })
             }
             variant.artifacts.use(compactAssets)
                 .wiredWithDirectories({ it.mergedAssets }, { it.packagedAssets })
@@ -1418,7 +1530,7 @@ dependencies {
     implementation project(':morse_keyboard')
     implementation project(':qwerty_keyboard')
     implementation project(':custom_keyboard')
-    fullImplementation 'com.github.luben:zstd-jni:1.5.7-29@aar'
+    standardImplementation "com.github.luben:zstd-jni:${zstdJniVersion}@aar"
     fullImplementation project(':zenz')
     fullImplementation project(':ai-runtime')
 

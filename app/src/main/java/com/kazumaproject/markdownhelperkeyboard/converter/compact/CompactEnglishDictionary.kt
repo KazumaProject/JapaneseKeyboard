@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.compact
 
 import android.content.res.AssetFileDescriptor
+import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SparseEnglishBitVector
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
 import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.EnglishLoudsLabels
 import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.LOUDS
@@ -30,7 +31,8 @@ fun interface EnglishCompletionBounds {
 
 /** Maps the bundled English dictionary arrays and precomputed lookup index. */
 internal object BundledEnglishDictionaryReader {
-    private const val MAGIC = 0x4B454931 // KEI1
+    private const val DENSE_INDEX = 0x4B454931 // KEI1
+    private const val SPARSE_INDEX = 0x4B454932 // KEI2
 
     fun readIndex(
         descriptor: AssetFileDescriptor,
@@ -46,7 +48,8 @@ internal object BundledEnglishDictionaryReader {
         token: TokenArray,
     ): CompactEnglishDictionary {
         val input = Cursor(source)
-        require(input.readInt() == MAGIC) { "Invalid English lookup index magic" }
+        val format = input.readInt()
+        require(format == DENSE_INDEX || format == SPARSE_INDEX) { "Invalid English lookup index magic" }
         // The build indexes the used words of each BitSet. A serialized BitSet may
         // also retain spare words that would make its runtime rank table larger.
         reading.LBS = reading.LBS.withoutSpareCapacity()
@@ -58,10 +61,10 @@ internal object BundledEnglishDictionaryReader {
             readingTrie = reading,
             wordTrie = word,
             tokenArray = token,
-            readingLbsIndex = input.readSuccinctBitVector(reading.LBS),
-            readingLeafIndex = input.readSuccinctBitVector(reading.isLeaf),
-            wordLbsIndex = input.readSuccinctBitVector(word.LBS),
-            tokenIndex = input.readSuccinctBitVector(token.bitvector),
+            readingLbsIndex = input.readSuccinctBitVector(reading.LBS, format),
+            readingLeafIndex = input.readSuccinctBitVector(reading.isLeaf, format),
+            wordLbsIndex = input.readSuccinctBitVector(word.LBS, format),
+            tokenIndex = input.readSuccinctBitVector(token.bitvector, format),
             wordCompletionBounds = input.readBounds(reading.labelCount),
             phraseCompletionBounds = input.readBounds(reading.labelCount),
         )
@@ -128,8 +131,9 @@ internal object BundledEnglishDictionaryReader {
             return buffer.int
         }
 
-        fun readSuccinctBitVector(bitSet: BitSet): SuccinctBitVector {
+        fun readSuccinctBitVector(bitSet: BitSet, format: Int): SuccinctBitVector {
             val totalOnes = readInt()
+            if (format == SPARSE_INDEX) return SparseEnglishBitVector(bitSet, readIntArray(), totalOnes)
             return SuccinctBitVector.fromPrecomputed(
                 bitSet = bitSet,
                 bigBlockRanks = readIntArray(),

@@ -46,6 +46,7 @@ import androidx.core.widget.ImageViewCompat
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.textview.MaterialTextView
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.KeyFaceDrawable
 import com.kazumaproject.core.ui.geometry.KeyboardGeometry
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryGroup
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryItem
@@ -185,7 +186,9 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         mirror.contentDescription = source.contentDescription ?: source.text
         if (mirroredSpaceBackground !== source.background) {
             mirroredSpaceBackground = source.background
-            mirror.background = source.background?.constantState?.newDrawable(resources)?.mutate()
+            mirror.background = source.background?.let { background ->
+                background.constantState?.newDrawable(resources)?.mutate()?.apply { alpha = background.alpha }
+            }
         }
     }
 
@@ -871,7 +874,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         // 通常時
         stateListDrawable.addState(
             intArrayOf(),
-            idleLayer
+            KeyFaceDrawable(idleLayer)
         )
 
         return stateListDrawable

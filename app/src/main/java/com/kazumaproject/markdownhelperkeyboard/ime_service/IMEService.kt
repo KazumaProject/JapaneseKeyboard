@@ -2335,10 +2335,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var customThemeCandidateEmptyPopupTextColor: Int? = Color.BLACK
     private var customThemeShortcutIconColor: Int? = Color.BLACK
 
-    private var liquidGlassThemePreference: Boolean? = false
-    private var liquidGlassBlurRadiousPreference: Int? = 220
-    private var liquidGlassKeyBlurRadiousPreference: Int? = 255
-
     private var keyboardTouchEffectTypePreference: String = KeyboardTouchEffectType.NONE
     private var keyboardTouchEffectQualityPreference: String = KeyboardTouchEffectQuality.HIGH
     private var keyboardTouchEffectColorModePreference: String = "random"
@@ -3177,7 +3173,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     onEditing = {
                         stopAllOngoingKeyLongPresses()
                         scheduleSplitPresentation()
-                    }, colors = ::resolveCandidatePanelColors,
+                    }, colors = ::resolveFloatingKeyboardPanelColors,
                     onWindowFailure = {
                         stopSplitKeyboard(restoreSurface = true)
                         showResolvedKeyboard(KeyboardType.TENKEY)
@@ -3515,9 +3511,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun prepareEnglishDictionaryCache(editorInfo: EditorInfo?) {
-        if (BuildConfig.APP_EDITION != "full" || englishDictionaryCachePrepared ||
-            englishDictionaryCacheJob?.isActive == true || !predictionConfig.englishPredictionEnabled ||
-            qwertyMode.value != TenKeyQWERTYMode.TenKeyQWERTY || qwertyEnglishDirectInputPreference
+        if (englishDictionaryCachePrepared ||
+            englishDictionaryCacheJob?.isActive == true || !predictionConfig.englishPredictionEnabled
+        ) return
+        if (BuildConfig.APP_EDITION == "full") {
+            if (qwertyMode.value != TenKeyQWERTYMode.TenKeyQWERTY || qwertyEnglishDirectInputPreference) return
+        } else if (BuildConfig.DIST_CHANNEL != "standard" ||
+            currentInputModeForSession != InputMode.ModeEnglish ||
+            isQwertyEnglishDirectInputForced()
         ) return
         val editor = editorInfo ?: return
         if ((editor.inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT ||
@@ -3786,7 +3787,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 binding.shortcutToolbarRecyclerview, binding.candidateTabLayout,
                 binding.suggestionViewParent, binding.suggestionRecyclerView, binding.candidatesRowView,
             ).also {
-                it.setPanelBackgroundAlpha(if (liquidGlassThemePreference == true) 0 else 255)
+                it.setPanelBackgroundAlpha(if (isGlassThemeEnabled()) 0 else 255)
                 it.setKeyboardFont(KeyboardFontApplicator.processSnapshot)
                 it.attach(target)
             }
@@ -3799,12 +3800,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         refreshCandidateStripContent()
         if (target == null) {
             applyKeyboardContainerBackgrounds(binding)
+            applyKeyboardContainerTransparencyForVideo(binding, binding.keyboardBackgroundVideo.isVisible)
             applyCandidateAppearance()
         }
     }
 
+    private fun isGlassThemeEnabled() = keyboardSkinId == KeyboardSkinId.DEFAULT && appPreference.liquid_glass_preference
+
     private fun resolveCandidatePanelColors(): com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors =
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardCandidateColors.resolve(mainLayoutBinding?.root?.context ?: this, keyboardSkinId)
+
+    private fun resolveFloatingKeyboardPanelColors(): com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors {
+        val colors = resolveCandidatePanelColors()
+        val alpha = ImeGlassRenderPolicy.backgroundAlpha(isGlassThemeEnabled(), appPreference.liquid_glass_blur_radius)
+            ?: return colors
+        return colors.copy(background = androidx.core.graphics.ColorUtils.setAlphaComponent(colors.background, alpha))
+    }
 
     private fun configureFloatingCandidates(binding: MainLayoutBinding) {
         val colors = resolveCandidatePanelColors()
@@ -5069,9 +5080,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         customThemeCandidateEmptyPopupTextColor =
             preferences.customThemeCandidateEmptyPopupTextColor
         customThemeShortcutIconColor = preferences.customThemeShortcutIconColor
-        liquidGlassThemePreference = preferences.liquidGlassThemePreference
-        liquidGlassBlurRadiousPreference = preferences.liquidGlassBlurRadiousPreference
-        liquidGlassKeyBlurRadiousPreference = preferences.liquidGlassKeyBlurRadiousPreference
         keyboardTouchEffectTypePreference =
             KeyboardTouchEffectType.normalize(preferences.keyboardTouchEffectTypePreference)
         keyboardTouchEffectQualityPreference =
@@ -6565,7 +6573,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         view.background = if (keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC) {
             com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CupertinoClassicCandidateChrome.panelBackground(
-                alpha = if (transparentWithLiquidGlass && liquidGlassThemePreference == true) 0 else 255,
+                alpha = if (transparentWithLiquidGlass && isGlassThemeEnabled()) 0 else 255,
             )
         } else {
             null
@@ -6579,7 +6587,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun applyNormalKeyboardChrome(mainView: MainLayoutBinding) {
         applyKeyboardContainerBackgrounds(mainView)
-        applyImeGlassSurfaceAlpha(mainView)
 
         mainView.root.outlineProvider = ViewOutlineProvider.BACKGROUND
         mainView.root.clipToOutline = keyboardSkinId != KeyboardSkinId.DEFAULT || isKeyboardRounded == true
@@ -6589,6 +6596,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingView: FloatingKeyboardLayoutBinding
     ) {
         applyCandidateExpandedSurfaceBackground(floatingView.candidatesRowView)
+        if (isGlassThemeEnabled()) {
+            floatingView.root.background = null
+            floatingView.suggestionViewParent.background = null
+            return
+        }
         KeyboardSkinRegistry.find(keyboardSkinId)?.let { skin ->
             floatingView.root.background = skin.keyboardDrawable(resources, floating = true)
             floatingView.suggestionViewParent.background = if (keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC) {
@@ -7421,9 +7433,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         enableGemmaTranslationPreference = null
 
-        liquidGlassThemePreference = null
-        liquidGlassBlurRadiousPreference = null
-        liquidGlassKeyBlurRadiousPreference = null
         keyboardTouchEffectTypePreference = KeyboardTouchEffectType.NONE
         keyboardTouchEffectQualityPreference = KeyboardTouchEffectQuality.HIGH
         keyboardTouchEffectColorModePreference = "random"
@@ -7577,47 +7586,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         imeWindowManager = null
     }
 
-    private fun currentImeGlassRenderDecision(): ImeGlassRenderDecision {
-        return ImeGlassRenderPolicy.resolve(
+    private fun updateImeWindowBlurForCurrentMode(targetWindow: Window? = window.window) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val radius = ImeGlassRenderPolicy.windowBlurRadius(
             sdkInt = Build.VERSION.SDK_INT,
-            glassEnabled = liquidGlassThemePreference == true,
-            floatingMode = isKeyboardFloatingMode == true,
+            glassEnabled = isGlassThemeEnabled(),
+            floatingMode = isKeyboardFloatingMode == true || splitController != null,
             physicalKeyboardEnabled = physicalKeyboardEnable.replayCache.firstOrNull() == true,
             hardwareKeyboardConnected = hasHardwareKeyboardConnected == true,
             crossWindowBlurEnabled = crossWindowBlurEnabled,
         )
-    }
-
-    private fun applyImeGlassSurfaceAlpha(
-        mainView: MainLayoutBinding,
-        decision: ImeGlassRenderDecision = currentImeGlassRenderDecision(),
-    ) {
-        candidateSurfaceHost?.setPanelBackgroundAlpha(
-            if (liquidGlassThemePreference == true) 0 else 255,
-        )
-        if (liquidGlassThemePreference != true) return
-
-        val rootAlpha = when (decision.mode) {
-            ImeGlassRenderMode.SYSTEM_BLUR -> liquidGlassBlurRadiousPreference ?: 220
-            ImeGlassRenderMode.OPAQUE_BACKDROP,
-            ImeGlassRenderMode.NO_BLUR,
-                -> 255
-        }
-        mainView.root.setDrawableAlpha(rootAlpha)
-        mainView.suggestionViewParent.setDrawableAlpha(0)
-        mainView.candidateTabLayout.setDrawableAlpha(0)
-        mainView.candidatesRowView.setDrawableAlpha(0)
-    }
-
-    private fun updateImeWindowBlurForCurrentMode(targetWindow: Window? = window.window) {
-        val decision = currentImeGlassRenderDecision()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            targetWindow?.setBackgroundBlurRadius(decision.windowBlurRadius)
-        }
-
-        mainLayoutBinding?.let { mainView ->
-            applyImeGlassSurfaceAlpha(mainView, decision)
-        }
+        targetWindow?.setBackgroundBlurRadius(radius)
     }
 
     override fun onConfigureWindow(win: Window?, isFullscreen: Boolean, isCandidatesOnly: Boolean) {
@@ -8159,7 +8138,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             },
             onChromeChanged = { refreshGeometryCandidates() },
         ).also { panel ->
-            panel.setColors(resolveCandidatePanelColors())
+            panel.setColors(resolveFloatingKeyboardPanelColors())
             floatingKeyboardPanel = panel
         }
     }
@@ -8354,37 +8333,36 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun applySymbolKeyboardAppearance() {
-        mainLayoutBinding?.keyboardSymbolView?.let { view ->
-            if (keyboardThemeMode == "custom") {
-                val palette = KeyboardSkinRegistry.find(keyboardSkinId)?.palette
-                val keyColor = customThemeKeyColor ?: Color.WHITE
-                view.setKeyboardTheme(
-                    skinId = keyboardSkinId,
-                    backgroundColor = palette?.background ?: manipulateColor(keyColor, 1.2f),
-                    iconColor = palette?.specialText ?: customThemeKeyTextColor ?: Color.BLACK,
-                    selectedIconColor = palette?.selectionText
-                        ?: manipulateColor(customThemeKeyTextColor ?: Color.BLACK, 0.6f),
-                    keyBackgroundColor = palette?.specialKey ?: keyColor,
-                    liquidGlassEnable = liquidGlassThemePreference ?: false,
-                )
-            } else {
-                view.restoreDefaultKeyboardTheme()
-            }
-        }
+        mainLayoutBinding?.keyboardSymbolView?.let { applySymbolKeyboardAppearance(it, floating = false) }
         (listOfNotNull(floatingKeyboardBinding?.floatingSymbolKeyboard) +
             splitInputs.values.map { it.binding.floatingSymbolKeyboard }).distinct()
             .forEach(::applyFloatingSymbolKeyboardAppearance)
     }
 
-    private fun applyFloatingSymbolKeyboardAppearance(view: CustomSymbolKeyboardView) {
+    private fun applyFloatingSymbolKeyboardAppearance(view: CustomSymbolKeyboardView) =
+        applySymbolKeyboardAppearance(view, floating = true)
+
+    private fun applySymbolKeyboardAppearance(view: CustomSymbolKeyboardView, floating: Boolean) {
         val palette = KeyboardSkinRegistry.find(keyboardSkinId)?.palette
-        if (palette != null) {
-            view.setKeyboardTheme(palette.background, palette.specialText, palette.selectionText,
-                palette.specialKey, false, keyboardSkinId)
-        } else {
-            // Preserve the existing floating-symbol theme policy.
+        val glass = isGlassThemeEnabled()
+        val custom = keyboardThemeMode == "custom"
+        val hasTheme = if (floating) palette != null else custom
+        if (!glass && !hasTheme) {
             view.restoreDefaultKeyboardTheme()
+            return
         }
+        val colors = resolveCandidatePanelColors()
+        val keyColor = if (custom) customThemeKeyColor ?: Color.WHITE else colors.candidate
+        val textColor = if (custom) customThemeKeyTextColor ?: Color.BLACK else colors.text
+        view.setKeyboardTheme(
+            skinId = keyboardSkinId,
+            backgroundColor = palette?.background ?: manipulateColor(keyColor, 1.2f),
+            iconColor = palette?.specialText ?: textColor,
+            selectedIconColor = palette?.selectionText ?: manipulateColor(textColor, 0.6f),
+            keyBackgroundColor = palette?.specialKey ?: keyColor,
+            liquidGlassEnable = glass,
+            keyAlpha = appPreference.liquid_glass_key_alpha,
+        )
     }
 
     private data class CandidateTabDefaultColors(
@@ -11964,7 +11942,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (isKeyboardFloatingMode != true) return false
         val floatingView = floatingKeyboardBinding ?: return false
         val popupWindow = floatingKeyboardView ?: return false
-        floatingKeyboardPanel?.setColors(resolveCandidatePanelColors())
+        floatingKeyboardPanel?.setColors(resolveFloatingKeyboardPanelColors())
         floatingKeyboardPanel?.setKeyboardMode(mode)
         floatingView.root.background = null
         val prefs = getKeyboardSizePreferences(mode)
@@ -12323,7 +12301,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (custom) customThemeBgColor ?: Color.WHITE else if (dark) 0xff111722.toInt() else 0xfff1f4fa.toInt(),
             if (custom) customThemeKeyColor ?: Color.WHITE else if (dark) 0xff202a3a.toInt() else Color.WHITE,
             if (custom) customThemeKeyTextColor ?: Color.BLACK else if (dark) 0xffe2e9fa.toInt() else 0xff243049.toInt(),
-            if (custom) customThemeSpecialKeyColor ?: Color.GRAY else if (dark) 0xff192231.toInt() else 0xffe8edf6.toInt(), custom)
+            if (custom) customThemeSpecialKeyColor ?: Color.GRAY else if (dark) 0xff192231.toInt() else 0xffe8edf6.toInt(),
+            custom, appPreference.liquid_glass_key_alpha.takeIf { isGlassThemeEnabled() })
         view.longPressTimeoutMs = (longPressTimeoutPreferenceValue ?: 300).toLong()
         view.hasComposingText = inputString.value.isNotEmpty()
         view.onDeleteRepeat = { start ->
@@ -22356,6 +22335,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 refreshReconversionUi()
                 return
             }
+            if (BuildConfig.APP_EDITION == "lite" && currentInputModeForSession == InputMode.ModeEnglish &&
+                string.length == 1 && string.isAllEnglishLetters()
+            ) {
+                prepareEnglishDictionaryCache(currentInputEditorInfo)
+            }
             showInitialEnglishCaseCandidates(string, mainView)
             if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY) {
                 handleTenKeyQwertyInput(string)
@@ -22693,10 +22677,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun applyFirstSuggestion(
         candidate: Candidate
     ) {
+        val candidateText = getCandidateCommitString(candidate)
+        val input = inputString.value
+        val isCustomKeyboard = qwertyMode.value == TenKeyQWERTYMode.Custom
         // Once a candidate owns the composing display, an old toggle timer must not restore kana.
-        if (qwertyMode.value == TenKeyQWERTYMode.Custom) resetCustomToggleState()
+        if (isCustomKeyboard) resetCustomToggleState()
+        // Keep an explicitly typed ASCII hyphen when live conversion would substitute U+2010.
+        // The candidate is still available for explicit selection.
+        val replacesAsciiHyphen = isCustomKeyboard &&
+            '-' in input && '\u2010' in candidateText &&
+            candidateText.count { it == '-' } < input.count { it == '-' } &&
+            candidateText.count { it == '\u2010' } > input.count { it == '\u2010' }
+        val commitString = if (replacesAsciiHyphen) input else candidateText
         beginBatchEdit()
-        val commitString = getCandidateCommitString(candidate)
         lastCandidate = commitString
         val newSpannable = createSpannableWithTail(commitString)
         setComposingTextAfterEdit(
@@ -25199,7 +25192,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainView.shortcutToolbarRecyclerview.isVisible = false
         }
         candidateSurfaceHost?.let { host ->
-            host.setPanelBackgroundAlpha(if (liquidGlassThemePreference == true) 0 else 255)
+            host.setPanelBackgroundAlpha(if (isGlassThemeEnabled()) 0 else 255)
             host.refreshAppearance()
         }
     }

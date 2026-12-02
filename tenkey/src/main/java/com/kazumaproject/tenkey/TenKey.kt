@@ -31,6 +31,7 @@ import androidx.core.view.setPadding
 import androidx.core.widget.ImageViewCompat
 import com.google.android.material.textview.MaterialTextView
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.KeyFaceDrawable
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.core.ui.geometry.KeyboardGeometry
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryGroup
@@ -1184,7 +1185,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
 
         this.customBorderEnable = customBorderEnable
         this.customBorderColor = customBorderColor
-        this.liquidGlassKeyAlphaEnable = liquidGlassKeyAlphaEnable
+        this.liquidGlassKeyAlphaEnable = if (liquidGlassEnable) liquidGlassKeyAlphaEnable.coerceIn(0, 255) else 255
 
         val inflater = LayoutInflater.from(context)
 
@@ -1425,7 +1426,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         // 通常時
         stateListDrawable.addState(
             intArrayOf(),
-            idleLayer
+            KeyFaceDrawable(idleLayer)
         )
 
         return stateListDrawable

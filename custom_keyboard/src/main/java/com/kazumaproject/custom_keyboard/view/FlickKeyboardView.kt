@@ -35,6 +35,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.os.HandlerCompat
 import com.google.android.material.R
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.KeyFaceDrawable
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.core.ui.geometry.KeyboardGeometry
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryGroup
@@ -1018,9 +1019,10 @@ class FlickKeyboardView @JvmOverloads constructor(
             KeyboardFontGlyphDrawable.setImageResource(button, icon, keyboardFontSnapshot)
         }
         applyImageButtonTint(button, info.keyData)
+        val label = KeyIconResolver.resolvedLabelForRendering(info.keyData, context)
         button.contentDescription = if (locked) context.getString(
-            com.kazumaproject.custom_keyboard.R.string.modifier_locked, info.keyData.label
-        ) else info.keyData.label
+            com.kazumaproject.custom_keyboard.R.string.modifier_locked, label
+        ) else label
         updateImageButtonMatrix(button, info.keyData)
     }
 
@@ -1088,7 +1090,9 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     /** Standard mode labels use the same text sizing as other special keys. */
     private fun modeSwitchLabelForDisplay(keyData: KeyData): String? {
-        if (!KeyIconResolver.hasIcon(keyData) || KeyIconResolver.hasIconOverride(keyData)) {
+        if (keyData.keyType == KeyType.MIXED_FLICK ||
+            !KeyIconResolver.hasIcon(keyData) || KeyIconResolver.hasIconOverride(keyData)
+        ) {
             return null
         }
         return when (keyData.drawableResId) {
@@ -1242,12 +1246,10 @@ class FlickKeyboardView @JvmOverloads constructor(
     }
 
     private fun applyImageButtonTint(button: AppCompatImageButton, keyData: KeyData) {
-        if (
-            themeMode == "custom" &&
-            keyData.isSpecialKey &&
-            KeyIconResolver.shouldTintIcon(keyData)
-        ) {
-            button.setColorFilter(resolveKeyVisualPalette(keyData).textColor)
+        val usesThemeTextColor = keyData.keyType == KeyType.MIXED_FLICK ||
+            (themeMode == "custom" && keyData.isSpecialKey)
+        if (usesThemeTextColor && KeyIconResolver.shouldTintIcon(keyData)) {
+            button.setColorFilter(getGuideTextColor(keyData))
         } else {
             button.clearColorFilter()
         }
@@ -1744,7 +1746,7 @@ class FlickKeyboardView @JvmOverloads constructor(
 
         val stateList = android.graphics.drawable.StateListDrawable()
         stateList.addState(intArrayOf(android.R.attr.state_pressed), pressedLayer)
-        stateList.addState(intArrayOf(), idleLayer)
+        stateList.addState(intArrayOf(), KeyFaceDrawable(idleLayer))
 
         return stateList
     }
