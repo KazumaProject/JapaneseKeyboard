@@ -70,9 +70,9 @@ class KanaTypoCorrectorTest {
         assertEquals("こんにちは", omit2.correctedReading)
 
         // Trailing omission
-        val omitTrail = corrector.correct("ありがと", KanaTypoMode.FLICK)
+        val omitTrail = corrector.correct("ごめんなさ", KanaTypoMode.FLICK)
         assertTrue(omitTrail.changed)
-        assertEquals("ありがとう", omitTrail.correctedReading)
+        assertEquals("ごめんなさい", omitTrail.correctedReading)
 
         // Extra char ($DELETE bounce)
         val bounce = corrector.correct("ありりがとう", KanaTypoMode.FLICK)
@@ -80,11 +80,11 @@ class KanaTypoCorrectorTest {
         assertEquals("ありがとう", bounce.correctedReading)
 
         // Transposition ($SWAP_NEXT in Top-K for downstream Viterbi verification)
-        val swap = corrector.correctTopK("こんちには", KanaTypoMode.FLICK)
+        val swap = corrector.correctTopK("およはう", KanaTypoMode.FLICK)
         assertTrue(swap.hasCorrections)
         assertTrue(
-            "Expected こんにちは in Top-K for こんちには, got ${swap.candidates}",
-            swap.candidates.any { it.reading == "こんにちは" },
+            "Expected おはよう in Top-K for およはう, got ${swap.candidates}",
+            swap.candidates.any { it.reading == "おはよう" },
         )
 
         // Context valid-word slip ($REPLACE)

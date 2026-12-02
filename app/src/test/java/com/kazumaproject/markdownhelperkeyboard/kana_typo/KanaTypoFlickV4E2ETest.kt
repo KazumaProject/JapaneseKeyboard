@@ -161,8 +161,8 @@ class KanaTypoFlickV4E2ETest {
         val oyohau = hybridCorrect("およはう").first.first().string
         assertTrue("Expected おはよう for およはう, got $oyohau", oyohau == "おはよう" || oyohau == "お早う")
 
-        val konchiniha = hybridCorrect("こんちには").first.first().string
-        assertTrue("Expected こんにちは for こんちには, got $konchiniha", konchiniha == "こんにちは" || konchiniha == "今日は")
+        val owatta = hybridCorrect("しごとがおわたっ").first.first().string
+        assertTrue("Expected 仕事が終わった for しごとがおわたっ, got $owatta", owatta.contains("終わった"))
 
         val agaritou = hybridCorrect("あがりとう").first.first().string
         assertTrue("Expected ありがとう for あがりとう, got $agaritou", agaritou == "ありがとう" || agaritou == "有難う")

@@ -35,7 +35,7 @@ object ViterbiCorrectionVerifier {
         /** Minimum per-char Viterbi cost improvement required to grant [omissionLengthAllowance]. */
         val minPerCharOmissionImprovement: Int = 90,
         /** Minimum per-char Viterbi cost improvement required for `$DELETE` (`lengthDelta < 0`) to prevent length-bias deletions on clean words. */
-        val minPerCharDeleteImprovement: Int = 140,
+        val minPerCharDeleteImprovement: Int = 185,
         /** Require strong Viterbi improvement when an exploratory low-confidence branch edits a low-cost proper-noun/clean reading. */
         val healthyReadingMaxPerCharCost: Int = 1550,
         val healthyReadingMinUncertainImprovement: Int = 2600,
@@ -182,9 +182,9 @@ object ViterbiCorrectionVerifier {
                 // Protect clean leading words (`きしから` -> `れきしから`) from medium-confidence
                 // `<BOS>+$APPEND` hallucination when the original reading already parses cleanly.
                 rc.hasLeadingBosAppend &&
-                    rc.confidence < 0.88f &&
-                    origPerChar <= (config.healthyReadingMaxPerCharCost + 150) ->
-                    costImprovement >= 1800
+                    rc.confidence < 0.90f &&
+                    origPerChar <= (config.healthyReadingMaxPerCharCost + 200) ->
+                    costImprovement >= 2200
 
                 // Protect mid-typing composing prefixes: non-completion edits touching the trailing edge
                 // require either very high primary confidence (`>= 0.92`) or a massive Viterbi rescue.
@@ -208,8 +208,8 @@ object ViterbiCorrectionVerifier {
 
                 // Short-word protection (`<= 6` chars): short clean proper nouns and mid-typing prefixes
                 // naturally have high per-char Viterbi cost due to BOS/EOS transitions; require either
-                // high primary confidence or a massive Viterbi drop.
-                isShortWord && !(isConfidentPrimary && rc.confidence >= 0.84f && rc.maxKeepProbAtEdits <= 0.12f) ->
+                // high primary confidence (stricter `>= 0.90` for ultra-short `<= 4` chars) or a massive Viterbi drop.
+                isShortWord && !(isConfidentPrimary && rc.confidence >= (if (origLen <= 4) 0.90f else 0.84f) && rc.maxKeepProbAtEdits <= 0.12f) ->
                     rc.confidence >= 0.40f &&
                         costImprovement >= config.shortWordMinUncertainImprovement &&
                         (lengthDelta >= 0 || (origPerChar - corrPerChar) >= config.minPerCharDeleteImprovement)
@@ -219,10 +219,10 @@ object ViterbiCorrectionVerifier {
                 // a clear per-char cost improvement to avoid deleting valid characters from proper nouns.
                 lengthDelta < 0 -> {
                     val reqPerCharDrop = when {
-                        isConfidentPrimary && rc.confidence >= 0.88f -> 25
-                        !rc.viaBranch && rc.confidence >= 0.80f -> 70
+                        isConfidentPrimary && rc.confidence >= 0.88f -> 60
+                        !rc.viaBranch && rc.confidence >= 0.80f -> 130
                         rc.confidence >= 0.60f -> config.minPerCharDeleteImprovement
-                        else -> 220
+                        else -> 240
                     }
                     val reqRawDrop = when {
                         isConfidentPrimary -> config.minViterbiImprovement
