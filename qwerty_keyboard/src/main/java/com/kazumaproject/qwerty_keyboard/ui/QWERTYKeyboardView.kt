@@ -76,6 +76,8 @@ import com.kazumaproject.core.domain.listener.KeyTouchCancelReason
 import com.kazumaproject.core.domain.listener.QwertyKeyTouchCancelListener
 import com.kazumaproject.core.domain.qwerty.QWERTYKey
 import com.kazumaproject.core.domain.qwerty.QWERTYKeyInfo
+import com.kazumaproject.core.domain.spatial.SpatialKeyTouch
+import com.kazumaproject.core.domain.spatial.SpatialTouchEstimator
 import com.kazumaproject.core.domain.qwerty.QWERTYKeyMap
 import com.kazumaproject.core.domain.state.GestureType
 import com.kazumaproject.core.domain.state.QWERTYMode
@@ -285,6 +287,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private val hitRect = Rect()
 
     private var qwertyKeyListener: QWERTYKeyListener? = null
+    private var spatialTouchListener: ((SpatialKeyTouch) -> Unit)? = null
     private var qwertyKeyTouchCancelListener: QwertyKeyTouchCancelListener? = null
     private var qwertyKeyMap: QWERTYKeyMap
 
@@ -1591,6 +1594,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         this.qwertyKeyListener = listener
     }
 
+    fun setOnSpatialTouchListener(listener: ((SpatialKeyTouch) -> Unit)?) {
+        this.spatialTouchListener = listener
+    }
+
     fun setOnQwertyKeyTouchCancelListener(listener: QwertyKeyTouchCancelListener?) {
         qwertyKeyTouchCancelListener = listener
     }
@@ -2543,7 +2550,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             }
 
             else -> {
-                logVariationIfNeeded(qwertyKey)
+                logVariationIfNeeded(qwertyKey, pointerStartCoords[pointerId])
                 setToggleShiftState(view)
                 if (qwertyKey == QWERTYKey.QWERTYKeyShift) {
                     notifyQwertyShiftStateChanged()
@@ -3113,7 +3120,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         canvas.drawPath(glideTrailPath, glideTrailPaint)
     }
 
-    private fun logVariationIfNeeded(key: QWERTYKey) {
+    private fun logVariationIfNeeded(
+        key: QWERTYKey,
+        touchCoords: Pair<Float, Float>? = null,
+    ) {
         if (key == QWERTYKey.QWERTYKeySwitchMode) {
             when (qwertyMode.value) {
                 QWERTYMode.Default -> {
@@ -3129,12 +3139,44 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         info?.apply {
             val outChar =
                 if (capsLockState.value.capsLockOn || capsLockState.value.shiftOn) cap else tap
+            if (touchCoords != null && outChar != null && outChar.lowercaseChar() in 'a'..'z') {
+                emitQwertySpatialTouch(touchCoords.first, touchCoords.second, outChar)
+            }
             qwertyKeyListener?.onReleasedQWERTYKey(
                 qwertyKey = key,
                 tap = outChar,
                 variations = variations
             )
         }
+    }
+
+    private fun emitQwertySpatialTouch(touchX: Float, touchY: Float, committedChar: Char) {
+        val listener = spatialTouchListener ?: return
+        val centers = ArrayList<Triple<Char, Float, Float>>(32)
+        var widthSum = 0f
+        var widthCount = 0
+        val tempRect = Rect()
+        for ((btn, qKey) in qwertyButtonMap) {
+            if (btn.visibility != View.VISIBLE || btn.width <= 0 || btn.height <= 0) continue
+            val ch = getVariationInfo(qKey)?.tap?.lowercaseChar() ?: continue
+            if (ch !in 'a'..'z') continue
+            tempRect.set(0, 0, btn.width, btn.height)
+            runCatching { offsetDescendantRectToMyCoords(btn, tempRect) }.onFailure { continue }
+            centers.add(Triple(ch, tempRect.exactCenterX(), tempRect.exactCenterY()))
+            widthSum += btn.width.toFloat()
+            widthCount++
+        }
+        if (centers.isEmpty()) return
+        val avgWidth = if (widthCount > 0) widthSum / widthCount else 96f
+        listener.invoke(
+            SpatialTouchEstimator.estimateQwerty2D(
+                touchX = touchX,
+                touchY = touchY,
+                keyCenters = centers,
+                avgKeyWidth = avgWidth,
+                committedChar = committedChar,
+            )
+        )
     }
 
     private fun getVariationInfo(key: QWERTYKey): VariationInfo? {
