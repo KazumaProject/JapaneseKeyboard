@@ -324,6 +324,14 @@ object ViterbiCorrectionVerifier {
                     !rc.viaBranch &&
                     rc.confidence >= 0.98f &&
                     item.costImprovement >= 2800
+                val isHighConfBlockTransposition = rc.lengthDelta == 0 &&
+                    rc.hasDeleteEdit &&
+                    !rc.viaBranch &&
+                    rc.confidence >= 0.90f &&
+                    item.costImprovement >= 2200
+                val isStrongSpatialTrailingFix = rc.viaSpatialRescue &&
+                    rc.confidence >= 0.28f &&
+                    item.costImprovement >= 1400
                 val isHighConfTrailingDakutenFix = rc.lengthDelta == 0 &&
                     !rc.hasSwapEdit &&
                     !rc.viaBranch &&
@@ -363,6 +371,8 @@ object ViterbiCorrectionVerifier {
                     (rc.touchesTrailingEdge &&
                         !isHighConfSameLenReplace &&
                         !isHighConfTrailingSwap &&
+                        !isHighConfBlockTransposition &&
+                        !isStrongSpatialTrailingFix &&
                         !isHighConfTrailingDakutenFix &&
                         !isConfidentTrailingCompletion)
                 val baseScore = if (placeAtSecondary) {

@@ -107,7 +107,11 @@ class SpatialTouchBuffer(
             // Search back a few events to skip deleted/corrected strokes or dakuten key presses
             while (scan >= 0 && steps < 6) {
                 val evCh = flickEvents[scan].committedChar
-                if (evCh == targetCh || isSameBaseFlickChar(evCh, targetCh)) {
+                if (
+                    evCh == targetCh ||
+                    isSameBaseFlickChar(evCh, targetCh) ||
+                    isSameNormalizedBracket(evCh, targetCh)
+                ) {
                     foundIdx = scan
                     break
                 }
@@ -279,6 +283,10 @@ class SpatialTouchBuffer(
         val t = BASE_FLICK_CANONICAL[transformed] ?: transformed
         return b == t
     }
+
+    private fun isSameNormalizedBracket(a: Char, b: Char): Boolean =
+        (a == '（' && b == '(') || (a == '(' && b == '（') ||
+            (a == '）' && b == ')') || (a == ')' && b == '）')
 
     companion object {
         private val DOUBLE_CONSONANTS = setOf(

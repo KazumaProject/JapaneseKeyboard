@@ -88,7 +88,25 @@ object KanaTypoDecoder {
             var viaTwoAxis = false
 
             if (top1 != null) {
-                val isForbidden = isForbiddenEditAtPosition(chars, pos, top1.tag, config)
+                val hasPairedRecentAppend = pos == chars.size &&
+                    top1.tag == TAG_DELETE &&
+                    run {
+                        val targetAppendTag = "$PREFIX_APPEND${chars[pos - 1]}"
+                        val fromPos = (pos - 3).coerceAtLeast(0)
+                        (fromPos until pos).any { prevPos ->
+                            val prev = analyses.getOrNull(prevPos)
+                            prev != null &&
+                                prev.selectedTag == targetAppendTag &&
+                                prev.selectedProb >= 0.70f
+                        }
+                    }
+                val isForbidden = isForbiddenEditAtPosition(
+                    chars = chars,
+                    pos = pos,
+                    tag = top1.tag,
+                    config = config,
+                    allowPairedTrailingDelete = hasPairedRecentAppend,
+                )
                 val isTrailingAppend = pos == chars.size && top1.tag.startsWith(PREFIX_APPEND)
 
                 // Rule A (Clean Center-Tap Protection): if the user hit the exact center of the key,
@@ -767,6 +785,7 @@ object KanaTypoDecoder {
         pos: Int,
         tag: String,
         config: KanaTypoDecodeConfig,
+        allowPairedTrailingDelete: Boolean = false,
     ): Boolean {
         if (tag == TAG_KEEP) return false
         // Never convert a trailing `つ` at the end of a reading into a dangling sokuon `っ`
@@ -774,11 +793,12 @@ object KanaTypoDecoder {
             return true
         }
         // Composing-prefix protection: never delete the very last character unless it is a true bounce
-        // (repeated char like `ありがとうう` -> `ありがとう`), so starting a new word (`ごれんらくあ`)
-        // never gets truncated to `ご連絡`.
+        // (repeated char like `ありがとうう` -> `ありがとう`) or a paired 3-char block transposition
+        // (`したま` -> `$APPEND_ま` + trailing `$DELETE(ま)` -> `ました`), so starting a new word
+        // (`ごれんらくあ`) never gets truncated to `ご連絡`.
         if (config.guardTrailingNonBounceDelete && pos == chars.size && tag == TAG_DELETE) {
             val isBounce = chars.size >= 2 && chars[pos - 1] == chars[pos - 2]
-            if (!isBounce) return true
+            if (!isBounce && !allowPairedTrailingDelete) return true
         }
         // Strict digit-span preservation: never delete/replace/swap a digit, never swap kana with a
         // following digit (`45ふん` -> `4ふ5ん`), and never insert kana between two digits.

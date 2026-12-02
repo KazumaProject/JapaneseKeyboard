@@ -170,8 +170,8 @@ class KanaTypoCorrector private constructor(
                         continue
                     }
 
-                    // Keep exploratory single-edit branches as-is for downstream Viterbi verification.
-                    if (cand.viaBranch && !cand.viaTwoAxis) {
+                    // Keep non-spatial exploratory single-edit branches as-is for downstream Viterbi verification.
+                    if (cand.viaBranch && !cand.viaTwoAxis && !cand.viaSpatialRescue) {
                         mergeReadingCandidate(refined, cand)
                         continue
                     }
@@ -228,6 +228,7 @@ class KanaTypoCorrector private constructor(
                             viaBranch = cand.viaBranch,
                             editCount = current.editCount + nextConfident.editCount,
                             viaSoftRescue = false,
+                            viaSpatialRescue = current.viaSpatialRescue,
                             lengthDelta = nextConfident.reading.length - normalized.length,
                             hasSwapEdit = current.hasSwapEdit || nextConfident.hasSwapEdit,
                             hasDeleteEdit = current.hasDeleteEdit || nextConfident.hasDeleteEdit,

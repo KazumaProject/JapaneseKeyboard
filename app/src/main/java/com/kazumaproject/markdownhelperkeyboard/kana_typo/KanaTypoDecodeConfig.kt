@@ -100,8 +100,8 @@ data class KanaTypoDecodeConfig(
         fun v4FlickPreset(): KanaTypoDecodeConfig = KanaTypoDecodeConfig(
             baseTau = 0.80f,
             primaryMaxKeepProb = 0.14f,
-            pass2BaseTau = 0.84f,
-            pass2MaxKeepProb = 0.10f,
+            pass2BaseTau = 0.80f,
+            pass2MaxKeepProb = 0.14f,
             twoAxisKeepMax = 0.04f,
             twoAxisMinTop1 = 0.42f,
             branchKeepMax = 0.32f,

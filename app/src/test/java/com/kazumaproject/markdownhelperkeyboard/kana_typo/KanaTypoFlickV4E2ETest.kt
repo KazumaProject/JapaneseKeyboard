@@ -171,8 +171,11 @@ class KanaTypoFlickV4E2ETest {
         assertTrue("Expected 打ち間違い for うちちまがい, got $uchichi", uchichi == "打ち間違い")
 
         // 4. Context valid-word typos
-        val imakaraikayo = hybridCorrect("いまからいかよ").first.first().string
-        assertTrue("Expected 今から行くよ for いまからいかよ, got $imakaraikayo", imakaraikayo.contains("行くよ"))
+        val okurimisu = hybridCorrect("しりょうをおくりみす").first.first().string
+        assertTrue("Expected 資料を送ります for しりょうをおくりみす, got $okurimisu", okurimisu.contains("送ります"))
+
+        val tabetau = hybridCorrect("いっしょにごはんをたべたう").first.first().string
+        assertTrue("Expected 食べたい for いっしょにごはんをたべたう, got $tabetau", tabetau.contains("食べたい"))
 
         val futtetero = hybridCorrect("きょうはあめがふってろ").first.first().string
         assertTrue("Expected 降ってる for きょうはあめがふってろ, got $futtetero", futtetero.contains("降ってる") || futtetero.contains("振ってる"))
@@ -186,6 +189,10 @@ class KanaTypoFlickV4E2ETest {
 
         val okudda = hybridCorrect("すくりーんしょっとをおくっだ").first.first().string
         assertTrue("Expected 送った for おくっだ, got $okudda", okudda.endsWith("った"))
+
+        // 4.6. Paired block-transposition trailing $DELETE (`したま` -> `ました`)
+        val uketorishitama = hybridCorrect("にもつをうけとりしたま").first.first().string
+        assertTrue("Expected 受け取りました for にもつをうけとりしたま, got $uketorishitama", uketorishitama.endsWith("ました"))
 
         // 5. Clean & proper-noun protection (MUST remain 100% uncorrupted!)
         assertEquals("海老で鯛を釣る", hybridCorrect("えびでたいをつる").first.first().string)
