@@ -20646,9 +20646,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             fullCandidates
         }
 
-        // Synchronous 0ms cache hit for Layer C rerank: compute BEFORE updating the strip so
-        // repeat/backspace renders once with zero flicker.
-        val cachedRerankPool = if (
+        // Inline Layer C rerank (0ms cache hit or <= 45ms fast path) BEFORE updating the candidate
+        // strip so the user sees the final reranked candidates in ONE single paint with zero flicker.
+        val inlineRerankPool = if (
             jointRerankerEnabled &&
             candidateReranker.isReady &&
             !isHenkan.get() &&
@@ -20664,20 +20664,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (syncPool.size > 1) {
                 val (lc, rc) = readRerankerContext(insertString)
                 candidateReranker.getCachedRerank(lc, rc, insertString, syncPool)
+                    ?: withTimeoutOrNull(45L) {
+                        runCatching {
+                            candidateReranker.rerank(
+                                leftContext = lc,
+                                rightContext = rc,
+                                rawInput = insertString,
+                                style = "standard",
+                                candidates = syncPool,
+                                timeoutMs = 45L,
+                            )
+                        }.getOrNull()
+                    }
             } else {
                 null
             }
         } else {
             null
         }
-        val cachedRerankApplied = cachedRerankPool != null
-        val finalDisplayedCandidates = if (cachedRerankPool != null) {
-            JointCandidatePoolBuilder.mergeRerankedWithRemainder(cachedRerankPool, baseDisplayedCandidates)
+        if (inlineRerankPool != null && !shouldApplyCandidateResult(insertString, token)) {
+            return
+        }
+        val inlineRerankApplied = inlineRerankPool != null
+        val finalDisplayedCandidates = if (inlineRerankPool != null) {
+            JointCandidatePoolBuilder.mergeRerankedWithRemainder(inlineRerankPool, baseDisplayedCandidates)
         } else {
             baseDisplayedCandidates
         }
-        val finalFullCandidates = if (cachedRerankPool != null) {
-            JointCandidatePoolBuilder.mergeRerankedWithRemainder(cachedRerankPool, baseFullCandidates)
+        val finalFullCandidates = if (inlineRerankPool != null) {
+            JointCandidatePoolBuilder.mergeRerankedWithRemainder(inlineRerankPool, baseFullCandidates)
         } else {
             baseFullCandidates
         }
@@ -20722,12 +20737,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 spatialSig = spatialSig,
                 originalDisplayedCandidates = displayedCandidates,
                 originalFullCandidates = fullCandidates,
+                currentlyDisplayedCandidates = finalDisplayedCandidates,
                 token = token,
                 jointRerankerEnabled = jointRerankerEnabled,
+                inlineRerankAlreadyApplied = inlineRerankApplied,
             )
         } else if (
             jointRerankerEnabled &&
-            !cachedRerankApplied &&
+            !inlineRerankApplied &&
             !isHenkan.get() &&
             insertString.length >= 2 &&
             displayedCandidates.size > 1
@@ -20736,6 +20753,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 insertString = insertString,
                 originalDisplayedCandidates = baseDisplayedCandidates,
                 originalFullCandidates = baseFullCandidates,
+                currentlyDisplayedCandidates = finalDisplayedCandidates,
                 layerBVerified = cachedVerified,
                 token = token,
             )
@@ -20889,10 +20907,25 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         kanaTypoJob = null
     }
 
+    private fun hasVisibleCandidateOrderChange(
+        before: List<Candidate>,
+        after: List<Candidate>,
+        visibleWindow: Int = 6,
+    ): Boolean {
+        val count = minOf(visibleWindow, maxOf(before.size, after.size))
+        for (i in 0 until count) {
+            val a = before.getOrNull(i)?.string
+            val b = after.getOrNull(i)?.string
+            if (a != b) return true
+        }
+        return false
+    }
+
     private fun scheduleJointCandidateRerankOnly(
         insertString: String,
         originalDisplayedCandidates: List<Candidate>,
         originalFullCandidates: List<Candidate>,
+        currentlyDisplayedCandidates: List<Candidate> = originalDisplayedCandidates,
         layerBVerified: List<ViterbiCorrectionVerifier.VerifiedCandidate> = emptyList(),
         token: CandidateRequestToken?,
     ) {
@@ -20926,6 +20959,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (isHenkan.get()) return@withContext
                 if (!shouldApplyCandidateResult(insertString, token)) return@withContext
                 val mergedDisplayed = JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, originalDisplayedCandidates)
+                if (!hasVisibleCandidateOrderChange(currentlyDisplayedCandidates, mergedDisplayed)) return@withContext
                 val mergedFull = JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, originalFullCandidates)
                 if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
                     if (!suppressSuggestions) {
@@ -20985,8 +21019,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         spatialSig: String,
         originalDisplayedCandidates: List<Candidate>,
         originalFullCandidates: List<Candidate>,
+        currentlyDisplayedCandidates: List<Candidate> = originalDisplayedCandidates,
         token: CandidateRequestToken?,
         jointRerankerEnabled: Boolean = false,
+        inlineRerankAlreadyApplied: Boolean = false,
     ) {
         kanaTypoJob?.cancel()
         val requestId = kanaTypoRequestId.incrementAndGet()
@@ -20994,6 +21030,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val flickOffsetScore =
             enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 3000
         kanaTypoJob = ioScope.launch {
+            // Brief typing-settle debounce so rapid continuous keystrokes don't burn Layer B ONNX
+            // CPU mid-word or produce delayed candidate bar flicker.
+            delay(65L)
+            if (kanaTypoRequestId.get() != requestId) return@launch
             val totalStartNs = System.nanoTime()
             val protectedByUserOrLearned =
                 KanaTypoUserProtection.isProtectedByOriginalCandidates(insertString, originalDisplayedCandidates) ||
@@ -21197,6 +21237,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
             }
 
+            // If Layer B found nothing new and inline Layer C already painted the final reranked
+            // strip on this keystroke, exit immediately with zero extra work or repaint.
+            if (inlineRerankAlreadyApplied && correctionCandidates.isEmpty() && verified.isEmpty()) {
+                return@launch
+            }
+
             val rerankedPool = if (jointRerankerEnabled && candidateReranker.syncEnabled(true)) {
                 val pool = JointCandidatePoolBuilder.buildPool(
                     rawInput = insertString,
@@ -21251,6 +21297,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, baseDisplayed)
                 } else {
                     baseDisplayed
+                }
+                if (!hasVisibleCandidateOrderChange(currentlyDisplayedCandidates, mergedDisplayed)) {
+                    return@withContext
                 }
                 val mergedFull = if (rerankedPool != null) {
                     JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, baseFull)

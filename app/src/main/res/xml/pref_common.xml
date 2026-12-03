@@ -5,6 +5,12 @@
     <PreferenceCategory android:title="@string/setting_home_categories_title">
 
         <Preference
+            android:icon="@drawable/lightbulb_24dp"
+            android:key="setting_route_optimization"
+            android:summary="@string/setting_category_optimization_summary"
+            android:title="@string/setting_category_optimization_title" />
+
+        <Preference
             android:icon="@drawable/keyboard_24px"
             android:key="setting_route_keyboard_display"
             android:summary="@string/setting_category_keyboard_display_summary"

@@ -219,6 +219,12 @@ class SuiteDFullRerankerTest {
                 // Short left context (直前語)
                 ContextCase("LEFT_SHORT", "服を", "きる", "", "着る"),
                 ContextCase("LEFT_SHORT", "紙を", "きる", "", "切る"),
+                ContextCase("LEFT_SHORT", "布でフルートを", "ふく", "", "拭く"),
+                ContextCase("LEFT_SHORT", "ステージでフルートを", "ふく", "", "吹く"),
+                ContextCase("LEFT_SHORT", "布で", "ふるーとを", "", "フルートを"),
+                ContextCase("LEFT_SHORT", "", "ぬのでふるーとをふく", "", "布でフルートを拭く"),
+                ContextCase("LEFT_SHORT", "", "ぬのて", "", "布で"),
+                ContextCase("LEFT_SHORT", "", "ぬので", "", "布で"),
                 ContextCase("LEFT_SHORT", "写真を", "とる", "", "撮る"),
                 ContextCase("LEFT_SHORT", "席を", "とる", "", "取る"),
                 ContextCase("LEFT_SHORT", "ギターを", "ひく", "", "弾く"),

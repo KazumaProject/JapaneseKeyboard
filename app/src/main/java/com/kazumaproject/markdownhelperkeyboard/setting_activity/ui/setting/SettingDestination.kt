@@ -657,6 +657,15 @@ object SettingDestinations {
             iconRes = CoreR.drawable.settings_voice_24px,
         ),
         destination(
+            key = "setting_route_optimization",
+            title = context.getString(R.string.setting_category_optimization_title),
+            summary = context.getString(R.string.setting_category_optimization_summary),
+            category = SettingCategory.CONVERSION_ENGINE,
+            keywords = listOf("optimization", "最適化", "typo", "誤字", "補正", "省略", "リランカー", "rerank", "delete", "フリック"),
+            destinationId = R.id.optimizationPreferenceFragment,
+            iconRes = CoreR.drawable.lightbulb_24dp,
+        ),
+        destination(
             key = "setting_route_candidate_conversion",
             title = context.getString(R.string.setting_category_candidate_conversion_title),
             summary = context.getString(R.string.setting_category_candidate_conversion_summary),
@@ -744,6 +753,7 @@ object SettingDestinations {
         fun route(key: String, title: Int, summary: Int, id: Int, icon: Int, category: SettingCategory) =
             destination(key, context.getString(title), context.getString(summary), category, emptyList(), id, icon)
         return listOf(
+            existing.getValue("setting_route_optimization"),
             route("settings_home_keyboard_list", R.string.settings_keyboard_list, R.string.settings_keyboard_list_summary,
                 R.id.keyboardSelectionFragment, CoreR.drawable.keyboard_24px, SettingCategory.INPUT_METHOD),
             existing.getValue("setting_route_keyboard_display").copy(title = context.getString(R.string.settings_appearance_title), summary = context.getString(R.string.settings_appearance_summary)),
@@ -890,6 +900,7 @@ object SettingDestinations {
             "setting_route_input_method" -> R.id.inputMethodPreferenceFragment
             "setting_route_candidate_conversion" -> R.id.candidateConversionPreferenceFragment
             "setting_route_candidate_display" -> R.id.candidateDisplayPreferenceFragment
+            "setting_route_optimization" -> R.id.optimizationPreferenceFragment
             "qwerty_gap_preference" -> R.id.qwertyGapFragment
             "setting_route_conversion_engine" -> R.id.conversionEnginePreferenceFragment
             "setting_route_utility_candidates" -> R.id.utilityCandidatePreferenceFragment

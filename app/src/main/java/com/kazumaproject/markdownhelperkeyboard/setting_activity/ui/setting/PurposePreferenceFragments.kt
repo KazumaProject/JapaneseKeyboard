@@ -33,6 +33,101 @@ class CandidateConversionPreferenceFragment : CommonPreferenceFragment() {
 }
 
 @AndroidEntryPoint
+class OptimizationPreferenceFragment : CommonPreferenceFragment() {
+    override val preferencesXmlRes: Int = R.xml.pref_optimization
+
+    override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
+        super.onPreferencesReady(savedInstanceState, rootKey)
+        bindSmartCorrectionMasterSwitch()
+        syncSmartCorrectionPreferences()
+    }
+
+    override fun onPreferencesResumed() {
+        super.onPreferencesResumed()
+        syncSmartCorrectionPreferences()
+    }
+
+    private val optimizationListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "enable_typo_correction_japanese_flick_keyboard_preference" ||
+            key == "omission_search_preference" ||
+            key == "enable_joint_ime_reranker_preference"
+        ) {
+            syncSmartCorrectionPreferences()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        PreferenceManager.getDefaultSharedPreferences(requireContext())
+            .registerOnSharedPreferenceChangeListener(optimizationListener)
+    }
+
+    override fun onStop() {
+        PreferenceManager.getDefaultSharedPreferences(requireContext())
+            .unregisterOnSharedPreferenceChangeListener(optimizationListener)
+        super.onStop()
+    }
+
+    private fun bindSmartCorrectionMasterSwitch() {
+        findPreference<SwitchPreferenceCompat>("enable_smart_japanese_correction_preference")?.apply {
+            summary = getString(
+                if (CandidateRerankerProvider.isSupported) {
+                    R.string.enable_smart_japanese_correction_preference_summary
+                } else {
+                    R.string.enable_smart_japanese_correction_preference_summary_lite
+                }
+            )
+            setOnPreferenceChangeListener { _, newValue ->
+                val enabled = newValue as Boolean
+                val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
+                prefs.edit().apply {
+                    putBoolean("enable_typo_correction_japanese_flick_keyboard_preference", enabled)
+                    putBoolean("omission_search_preference", enabled)
+                    if (CandidateRerankerProvider.isSupported) {
+                        putBoolean("enable_joint_ime_reranker_preference", enabled)
+                    }
+                }.apply()
+                findPreference<SwitchPreferenceCompat>("enable_typo_correction_japanese_flick_keyboard_preference")?.isChecked = enabled
+                findPreference<SwitchPreferenceCompat>("omission_search_preference")?.isChecked = enabled
+                if (CandidateRerankerProvider.isSupported) {
+                    findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.isChecked = enabled
+                }
+                true
+            }
+        }
+    }
+
+    private fun syncSmartCorrectionPreferences() {
+        val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
+        val flickOn = preferences.getBoolean("enable_typo_correction_japanese_flick_keyboard_preference", true)
+        val omissionOn = preferences.getBoolean("omission_search_preference", true)
+        val rerankOn = CandidateRerankerProvider.isSupported &&
+            preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+        findPreference<SwitchPreferenceCompat>("enable_smart_japanese_correction_preference")?.isChecked =
+            flickOn || omissionOn || rerankOn
+        findPreference<SwitchPreferenceCompat>("enable_typo_correction_japanese_flick_keyboard_preference")?.isChecked = flickOn
+        findPreference<SwitchPreferenceCompat>("omission_search_preference")?.isChecked = omissionOn
+        findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.apply {
+            val supported = CandidateRerankerProvider.isSupported
+            conditionVisible = supported
+            if (supported) {
+                isChecked = rerankOn
+                val model = CandidateRerankerProvider.findInstalledModel(requireContext())
+                summary = if (model != null) {
+                    getString(
+                        R.string.enable_joint_ime_reranker_summary_ready,
+                        model.name,
+                        model.length() / (1024.0 * 1024.0),
+                    )
+                } else {
+                    getString(R.string.enable_joint_ime_reranker_summary_missing)
+                }
+            }
+        }
+    }
+}
+
+@AndroidEntryPoint
 class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
     override val preferencesXmlRes: Int = R.xml.pref_conversion_engine
 

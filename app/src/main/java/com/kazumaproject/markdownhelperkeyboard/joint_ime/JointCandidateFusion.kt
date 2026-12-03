@@ -30,16 +30,24 @@ object JointCandidateFusion {
         val wLm: Float = 1.00f,
         val wVit: Float = 0.50f,
         /**
-         * Reduced Viterbi weight when non-empty left/right context is present.
-         * Layer A's Viterbi cost is context-free (unigram prior), whereas PROSE LM already
-         * incorporates both unigram prior and left/right context; keeping full `wVit = 0.50`
-         * double-counts the context-free prior and lets frequent words (`引く`, `たく`, `工事`)
-         * override strong contextual homophone wins (`弾く`, `炊く`, `麹`).
+         * Reduced Viterbi weight when the incumbent is a clean exact reading or non-empty
+         * left/right context is present. Layer A's Viterbi cost is context-free (bigram/unigram
+         * prior), whereas PROSE LM scores the full sentence and left/right context; keeping full
+         * `wVit = 0.50` lets frequent words (`引く`, `たく`, `工事`) override contextual wins
+         * (`弾く`, `炊く`, `麹`, `拭く`).
          */
-        val wVitWithContext: Float = 0.15f,
+        val wVitCleanOrContext: Float = 0.10f,
         val wTypo: Float = 0.0f,
         val wPred: Float = 0.0f,
         val wLayerBTypo: Float = 0.70f,
+        /**
+         * Clean-input typo guard (raw log-likelihood nats). When Layer A's incumbent Rank #1 is a
+         * clean exact reading (`typoChannelCost == 0`), a typo-edited candidate (`なので`, `フルーツを`,
+         * `プレートを`) must beat the clean incumbent by at least this many nats (~665x probability
+         * ratio) to compete — blocking clean-input hijacks while still rescuing broken garbage
+         * segmentations (which show +7.6 to +28 nats improvement on Suite D).
+         */
+        val cleanTypoNatGate: Float = 6.5f,
         val minPromotionMargin: Float = 0.20f,
     )
 
@@ -65,13 +73,44 @@ object JointCandidateFusion {
             if (s.isNaN() || s.isInfinite()) return null
         }
 
-        val zProse = zNormalize(lmScores, minStd = LM_MIN_STD)
-        val vitFloats = FloatArray(candidates.size) { candidates[it].viterbiCost.toFloat() }
-        val zVit = zNormalize(vitFloats, minStd = VIT_MIN_STD)
-        val effectiveWVit = if (hasExternalContext) config.wVitWithContext else config.wVit
+        val incumbentIdx = candidates.indexOfFirst { !it.isUserOrLearnedExact }
+        val incumbent = if (incumbentIdx >= 0) candidates[incumbentIdx] else null
+        val incumbentIsClean = incumbent != null &&
+            incumbent.typoChannelCost == 0f &&
+            incumbent.predictedExtraChars == 0
+        val incumbentLm = if (incumbentIdx >= 0) lmScores[incumbentIdx] else Float.NEGATIVE_INFINITY
 
-        val scored = ArrayList<FusedCandidate>(candidates.size)
+        // Partition suppressed typo challengers when the incumbent is a clean exact reading so
+        // high-frequency typo outliers (`なので`, `フルーツを`) neither hijack Rank #1 nor inflate
+        // the z-score std used to separate clean homophones (`拭く` vs `吹く`).
+        val activeIndices = ArrayList<Int>(candidates.size)
+        val suppressedIndices = ArrayList<Int>()
         for (i in candidates.indices) {
+            val c = candidates[i]
+            val suppress = incumbentIsClean &&
+                !c.isUserOrLearnedExact &&
+                c.typoChannelCost > 0f &&
+                lmScores[i] < incumbentLm + config.cleanTypoNatGate
+            if (suppress) {
+                suppressedIndices.add(i)
+            } else {
+                activeIndices.add(i)
+            }
+        }
+
+        val activeLm = FloatArray(activeIndices.size) { lmScores[activeIndices[it]] }
+        val activeVit = FloatArray(activeIndices.size) { candidates[activeIndices[it]].viterbiCost.toFloat() }
+        val zProseActive = zNormalize(activeLm, minStd = LM_MIN_STD)
+        val zVitActive = zNormalize(activeVit, minStd = VIT_MIN_STD)
+        val effectiveWVit = if (incumbentIsClean || hasExternalContext) {
+            config.wVitCleanOrContext
+        } else {
+            config.wVit
+        }
+
+        val scored = ArrayList<FusedCandidate>(activeIndices.size)
+        for (pos in activeIndices.indices) {
+            val i = activeIndices[pos]
             val c = candidates[i]
             val predPenalty = if (c.predictedExtraChars > 0) {
                 config.wPred * lengthPenaltyPhi(c.predictedExtraChars)
@@ -83,16 +122,16 @@ object JointCandidateFusion {
             } else {
                 config.wTypo
             }
-            val finalScore = config.wLm * zProse[i] -
-                effectiveWVit * zVit[i] -
+            val finalScore = config.wLm * zProseActive[pos] -
+                effectiveWVit * zVitActive[pos] -
                 typoWeight * c.typoChannelCost -
                 predPenalty
             scored.add(
                 FusedCandidate(
                     input = c,
                     lmScore = lmScores[i],
-                    zProse = zProse[i],
-                    zVit = zVit[i],
+                    zProse = zProseActive[pos],
+                    zVit = zVitActive[pos],
                     finalScore = finalScore,
                 )
             )
@@ -100,7 +139,7 @@ object JointCandidateFusion {
 
         // Partition protected exact user/learned candidates so they are always pinned at Rank #1.
         val protectedExact = scored.filter { it.input.isUserOrLearnedExact }
-        val incumbentSurface = candidates.firstOrNull { !it.isUserOrLearnedExact }?.surface
+        val incumbentSurface = incumbent?.surface
         val unProtected = scored
             .filterNot { it.input.isUserOrLearnedExact }
             .sortedByDescending { it.finalScore }
@@ -123,13 +162,24 @@ object JointCandidateFusion {
             unProtected.add(0, standalone)
         }
 
-        return if (protectedExact.isEmpty()) {
-            unProtected
-        } else {
-            ArrayList<FusedCandidate>(scored.size).apply {
-                addAll(protectedExact)
-                addAll(unProtected)
+        // Append suppressed typo challengers after active candidates (ordered by Viterbi cost) so
+        // they stay available lower in the strip without hijacking Rank #1.
+        val suppressed = suppressedIndices
+            .map { i ->
+                FusedCandidate(
+                    input = candidates[i],
+                    lmScore = lmScores[i],
+                    zProse = 0f,
+                    zVit = 0f,
+                    finalScore = -100f - candidates[i].viterbiCost / 10000f,
+                )
             }
+            .sortedBy { it.input.viterbiCost }
+
+        return ArrayList<FusedCandidate>(candidates.size).apply {
+            addAll(protectedExact)
+            addAll(unProtected)
+            addAll(suppressed)
         }
     }
 

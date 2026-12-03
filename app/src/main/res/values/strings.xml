@@ -1248,7 +1248,12 @@
     <string name="enable_typo_correction_japanese_flick_keyboard_offset_score_preference_summary">Sets the correction strength for typing mistakes in Japanese flick input. Higher values make the correction less aggressive.(Default: 3000)</string>
     <string name="omission_search_preference_offset_score_preference_title">Modifier Key Omission Correction Threshold</string>
     <string name="omission_search_preference_offset_score_preference_summary">Sets the correction strength for input entered without modifier keys. Higher values make the correction less aggressive. (Default: 1900)</string>
-    <string name="enable_smart_japanese_correction_preference_title">Smart Japanese Auto-Correction</string>
+    <string name="setting_category_optimization_title">Optimization</string>
+    <string name="setting_category_optimization_summary">Configure typo correction, omission search, context reranking, and delete flicks together</string>
+    <string name="settings_optimization_master_category_title">All-in-One</string>
+    <string name="settings_optimization_correction_category_title">Japanese Conversion &amp; Typo Correction</string>
+    <string name="settings_optimization_editing_category_title">Quick Delete &amp; Editing</string>
+    <string name="enable_smart_japanese_correction_preference_title">Smart Japanese Optimization</string>
     <string name="enable_smart_japanese_correction_preference_summary">Toggle flick typo correction, modifier-key omission, and context reranking together.</string>
     <string name="enable_smart_japanese_correction_preference_summary_lite">Toggle flick typo correction and modifier-key omission together.</string>
     <string name="enable_joint_ime_reranker_preference_title">Context Candidate Reranker (Full / Beta)</string>

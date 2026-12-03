@@ -1123,7 +1123,12 @@
     <string name="enable_typo_correction_japanese_flick_keyboard_offset_score_preference_summary">日本語フリック入力でのタイピングミス補正の強さを設定します。数値を大きくするほど、補正は弱くなります。(デフォルト：3000)</string>
     <string name="omission_search_preference_offset_score_preference_title">修飾キー省略入力のしきい値</string>
     <string name="omission_search_preference_offset_score_preference_summary">修飾キー省略入力補正の強さを設定します。数値を大きくするほど、補正は弱くなります。(デフォルト: 1900)</string>
-    <string name="enable_smart_japanese_correction_preference_title">日本語入力の自動補正（まとめて設定）</string>
+    <string name="setting_category_optimization_title">最適化</string>
+    <string name="setting_category_optimization_summary">誤字補正・省略検索・文脈リランカー・削除フリックなどの最適化をまとめて設定</string>
+    <string name="settings_optimization_master_category_title">まとめて設定</string>
+    <string name="settings_optimization_correction_category_title">日本語変換・誤字補正の最適化</string>
+    <string name="settings_optimization_editing_category_title">削除・編集操作の最適化</string>
+    <string name="enable_smart_japanese_correction_preference_title">日本語入力の最適化（まとめて有効化）</string>
     <string name="enable_smart_japanese_correction_preference_summary">フリック誤字補正・修飾キー省略入力・文脈リランカーを一括でオン／オフします。</string>
     <string name="enable_smart_japanese_correction_preference_summary_lite">フリック誤字補正・修飾キー省略入力を一括でオン／オフします。</string>
     <string name="enable_joint_ime_reranker_preference_title">文脈リランカー変換（Full / Beta）</string>

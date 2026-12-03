@@ -19,6 +19,7 @@ data class SettingTabSpec(
 
 object SettingTabRegistry {
     const val TAB_COMMON = "common"
+    const val TAB_OPTIMIZATION = "optimization"
     const val TAB_THEME = "theme"
     const val TAB_CONVERSION_ENGINE = "conversion_engine"
     const val TAB_DICTIONARY = "dictionary"
@@ -46,6 +47,13 @@ object SettingTabRegistry {
                 xmlRes = R.xml.pref_common_legacy,
                 destinationId = R.id.legacyCommonPreferenceFragment,
                 fragmentFactory = { LegacyCommonPreferenceFragment() },
+            ),
+            SettingTabSpec(
+                key = TAB_OPTIMIZATION,
+                title = { context -> context.getString(R.string.setting_category_optimization_title) },
+                xmlRes = R.xml.pref_optimization,
+                destinationId = R.id.optimizationPreferenceFragment,
+                fragmentFactory = { OptimizationPreferenceFragment() },
             ),
             SettingTabSpec(
                 key = TAB_THEME,

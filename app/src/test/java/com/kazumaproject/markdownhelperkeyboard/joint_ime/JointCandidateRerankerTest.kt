@@ -299,6 +299,40 @@ class JointCandidateRerankerTest {
             lmScores = floatArrayOf(-10.05f, -10.00f),
         )
         assertEquals("Borderline LM margin must keep incumbent Rank #1", "中野", fusedHysteresis?.first()?.input?.surface)
+
+        // 6. Clean-input typo guard blocks high-frequency flick-typo hijack (`ぬので -> なので`)
+        //    while still rescuing genuinely broken clean segmentations (+18 nats).
+        val cleanNuno = RerankCandidateInput(
+            candidate = cand("布で", 7222, yomi = "ぬので", length = 3),
+            surface = "布で",
+            reading = "ぬので",
+            viterbiCost = 7222,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val typoNanode = RerankCandidateInput(
+            candidate = cand("なので", 8554, yomi = "なので", length = 3, mask = ConversionCorrection.JAPANESE_FLICK),
+            surface = "なので",
+            reading = "なので",
+            viterbiCost = 8554,
+            typoChannelCost = 0.75f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val fusedCleanGuard = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(cleanNuno, typoNanode),
+            lmScores = floatArrayOf(-14.35f, -9.29f),
+        )
+        assertEquals("Clean exact reading must not be hijacked by flick-typo challenger", "布で", fusedCleanGuard?.first()?.input?.surface)
+
+        val fusedBrokenRescue = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(cleanNuno, typoNanode),
+            lmScores = floatArrayOf(-47.42f, -29.12f),
+        )
+        assertEquals("Broken clean segmentation (+18.3 nats gap) must still be rescued", "なので", fusedBrokenRescue?.first()?.input?.surface)
     }
 
     @Test

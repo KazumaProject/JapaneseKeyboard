@@ -180,6 +180,11 @@
         android:label="@string/setting_category_candidate_conversion_title" />
 
     <fragment
+        android:id="@+id/optimizationPreferenceFragment"
+        android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.OptimizationPreferenceFragment"
+        android:label="@string/setting_category_optimization_title" />
+
+    <fragment
         android:id="@+id/conversionEnginePreferenceFragment"
         android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ConversionEnginePreferenceFragment"
         android:label="@string/conversion_engine_category_title" />
