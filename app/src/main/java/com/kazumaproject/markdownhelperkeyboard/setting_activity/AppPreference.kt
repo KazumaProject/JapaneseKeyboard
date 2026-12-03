@@ -1022,6 +1022,12 @@ object AppPreference {
     private val JOINT_IME_RERANKER_STYLE =
         Pair("joint_ime_reranker_style_preference", "standard")
 
+    private val NAZUNA_CUSTOM_MODEL_PATH =
+        Pair("nazuna_custom_model_path_preference", "")
+
+    private val NAZUNA_CUSTOM_MODEL_NAME =
+        Pair("nazuna_custom_model_name_preference", "")
+
     private val ENABLE_SMART_JAPANESE_CORRECTION =
         Pair("enable_smart_japanese_correction_preference", true)
 
@@ -5120,6 +5126,24 @@ object AppPreference {
         ) ?: JOINT_IME_RERANKER_STYLE.second
         set(value) = preferences.edit {
             it.putString(JOINT_IME_RERANKER_STYLE.first, value)
+        }
+
+    var nazuna_custom_model_path_preference: String
+        get() = preferences.getString(
+            NAZUNA_CUSTOM_MODEL_PATH.first,
+            NAZUNA_CUSTOM_MODEL_PATH.second
+        ) ?: NAZUNA_CUSTOM_MODEL_PATH.second
+        set(value) = preferences.edit {
+            it.putString(NAZUNA_CUSTOM_MODEL_PATH.first, value)
+        }
+
+    var nazuna_custom_model_name_preference: String
+        get() = preferences.getString(
+            NAZUNA_CUSTOM_MODEL_NAME.first,
+            NAZUNA_CUSTOM_MODEL_NAME.second
+        ) ?: NAZUNA_CUSTOM_MODEL_NAME.second
+        set(value) = preferences.edit {
+            it.putString(NAZUNA_CUSTOM_MODEL_NAME.first, value)
         }
 
     var enable_typo_correction_qwerty_english_keyboard_preference: Boolean

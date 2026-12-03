@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import android.content.Context
+import android.net.Uri
 import java.io.File
 
 /**
@@ -8,6 +9,22 @@ import java.io.File
  */
 object CandidateRerankerProvider {
     const val isSupported: Boolean = false
+    const val TARGET_GGUF_FILENAME: String = "nazuna-xsmall-q8_0.gguf"
+
+    fun hasBundledModelAsset(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = false
+
+    fun bundledModelSizeBytes(@Suppress("UNUSED_PARAMETER") context: Context): Long = -1L
+
+    fun customModelDisplayName(@Suppress("UNUSED_PARAMETER") context: Context): String? = null
+
+    fun clearCustomModelSelection(@Suppress("UNUSED_PARAMETER") context: Context) = Unit
+
+    fun installCustomModelFromUri(
+        @Suppress("UNUSED_PARAMETER") context: Context,
+        @Suppress("UNUSED_PARAMETER") uri: Uri,
+    ): File = error("Nazuna is not available in Lite edition.")
+
+    fun ensureModelReady(@Suppress("UNUSED_PARAMETER") context: Context): File? = null
 
     fun findInstalledModel(@Suppress("UNUSED_PARAMETER") context: Context): File? = null
 

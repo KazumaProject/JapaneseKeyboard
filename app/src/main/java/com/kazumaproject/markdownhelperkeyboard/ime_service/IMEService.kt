@@ -32807,8 +32807,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 Timber.d("Zenz custom model prepared: %s", customFile.absolutePath)
                 return customFile.absolutePath
             } catch (e: Exception) {
-                Timber.e(e, "Failed to prepare custom Zenz model. Falling back to default.")
+                Timber.e(e, "Failed to prepare custom Zenz model.")
             }
+        }
+
+        val hasBundledAsset = runCatching {
+            assets.list("")?.contains(defaultAssetFileName) == true
+        }.getOrDefault(false)
+        if (!hasBundledAsset) {
+            Timber.i("Zenz model is not bundled and no external .gguf is selected.")
+            return null
         }
 
         return try {

@@ -44,6 +44,12 @@ def zenzDebugOptimizedNative = providers.gradleProperty("zenzDebugOptimizedNativ
         .orElse(localProperties.getProperty("zenzDebugOptimizedNative") ?: System.getenv("ZENZ_DEBUG_OPTIMIZED_NATIVE") ?: "false")
         .get()
         .toBoolean()
+// Default false: Zenz GGUF is no longer bundled in the APK (Nazuna is the bundled model).
+// Users can still load external Zenz .gguf models from Zenz settings; pass -PbundleZenzModel=true to opt in.
+def bundleZenzModel = providers.gradleProperty("bundleZenzModel")
+        .orElse(localProperties.getProperty("bundleZenzModel") ?: System.getenv("BUNDLE_ZENZ_MODEL") ?: "false")
+        .get()
+        .toBoolean()
 
 android {
     namespace 'com.kazumaproject.zenz'
@@ -103,14 +109,18 @@ android {
 
     sourceSets {
         main {
-            assets.srcDirs = [generatedZenzAssetsDir.get().asFile]
+            if (bundleZenzModel) {
+                assets.srcDirs = [generatedZenzAssetsDir.get().asFile]
+            } else {
+                assets.srcDirs = []
+            }
         }
     }
 }
 
 def prepareZenzModel = tasks.register("prepareZenzModel", Exec) {
     group = "zenz"
-    description = "Downloads the Zenz GGUF model from Hugging Face for packaging."
+    description = "Downloads the Zenz GGUF model from Hugging Face for packaging (opt-in via -PbundleZenzModel=true)."
 
     def outputDir = generatedZenzAssetsDir.get().asFile
 
@@ -134,8 +144,10 @@ def prepareZenzModel = tasks.register("prepareZenzModel", Exec) {
     }
 }
 
-tasks.named("preBuild").configure {
-    dependsOn(prepareZenzModel)
+if (bundleZenzModel) {
+    tasks.named("preBuild").configure {
+        dependsOn(prepareZenzModel)
+    }
 }
 
 dependencies {

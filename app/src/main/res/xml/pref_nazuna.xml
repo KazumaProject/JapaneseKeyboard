@@ -27,6 +27,11 @@
     <PreferenceCategory android:title="@string/settings_nazuna_model_category_title">
 
         <Preference
+            android:key="nazuna_model_select_preference"
+            android:title="@string/nazuna_model_select_title"
+            app:iconSpaceReserved="false" />
+
+        <Preference
             android:key="nazuna_model_status_preference"
             android:selectable="false"
             android:title="@string/nazuna_model_status_title"

@@ -188,12 +188,15 @@ android {
         // Debug assets remain directly mappable. Release assets are already compressed
         // and mapped through verified private copies.
         noCompress += ['kdict', 'reading.compact', 'word.compact', 'token.compact',
-            'english.lookup.index', 'erol', 'xz', 'zst', 'onnx']
+            'english.lookup.index', 'erol', 'xz', 'zst', 'onnx', 'gguf']
     }
+
+    def generatedNazunaAssetsDir = layout.buildDirectory.dir("generated/assets/nazunaModel/full")
 
     sourceSets {
         main.assets.srcDir(layout.buildDirectory.dir("generated/compactConnectionMatrix/assets").get().asFile)
         main.assets.srcDir(generatedDictionaryAssets.get().asFile)
+        full.assets.srcDir(generatedNazunaAssetsDir.get().asFile)
     }
 
     applicationVariants.configureEach { variant ->
@@ -1602,4 +1605,45 @@ dependencies {
     implementation "com.afollestad.material-dialogs:color:3.3.0"
 
 //    debugImplementation("com.squareup.leakcanary:leakcanary-android:2.14")
+}
+
+def nazunaLocalProps = new Properties()
+def nazunaLocalPropsFile = rootProject.file("local.properties")
+if (nazunaLocalPropsFile.exists()) {
+    nazunaLocalPropsFile.withInputStream { nazunaLocalProps.load(it) }
+}
+def configuredNazunaModelPath = providers.gradleProperty("nazunaModelPath")
+        .orElse(nazunaLocalProps.getProperty("nazunaModelPath") ?: System.getenv("NAZUNA_MODEL_PATH") ?: "")
+        .get()
+def nazunaModelCandidates = [
+        configuredNazunaModelPath ? new File(configuredNazunaModelPath) : null,
+        new File(System.getProperty("user.home"), "JapaneseReranker/artifacts/gguf/nazuna-xsmall-q8_0.gguf"),
+        new File(rootProject.projectDir, ".gradle/nazuna-model-cache/nazuna-xsmall-q8_0.gguf"),
+].findAll { it != null }
+def resolvedNazunaModelFile = nazunaModelCandidates.find { it.isFile() && it.length() > 0L }
+def nazunaOutputDir = layout.buildDirectory.dir("generated/assets/nazunaModel/full/nazuna")
+
+def prepareNazunaModel = tasks.register("prepareNazunaModel", Copy) {
+    group = "nazuna"
+    description = "Packages nazuna-xsmall-q8_0.gguf into Full edition APK assets (excluded from Lite)."
+    if (resolvedNazunaModelFile != null) {
+        from(resolvedNazunaModelFile)
+        rename { "nazuna-xsmall-q8_0.gguf" }
+    }
+    into(nazunaOutputDir)
+    doFirst {
+        if (resolvedNazunaModelFile == null) {
+            logger.warn(
+                    "prepareNazunaModel: nazuna-xsmall-q8_0.gguf not found in {}. Full APK will build without bundled Nazuna GGUF.",
+                    nazunaModelCandidates.collect { it.absolutePath }.join(", ")
+            )
+        }
+    }
+}
+
+tasks.matching { it.name.startsWith("mergeFull") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(prepareNazunaModel)
+}
+tasks.matching { it.name.startsWith("generateFull") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(prepareNazunaModel)
 }

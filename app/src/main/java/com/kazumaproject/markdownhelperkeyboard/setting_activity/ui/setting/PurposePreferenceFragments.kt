@@ -2,9 +2,16 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import timber.log.Timber
 import androidx.core.os.bundleOf
 import androidx.preference.Preference
 import androidx.appcompat.app.AppCompatActivity
@@ -32,13 +39,46 @@ class CandidateConversionPreferenceFragment : CommonPreferenceFragment() {
     override val preferencesXmlRes: Int = R.xml.pref_candidate_conversion
 }
 
+private fun resolveNazunaRerankerSummary(context: Context): String {
+    val model = CandidateRerankerProvider.findInstalledModel(context)
+    if (model != null) {
+        val displayName = CandidateRerankerProvider.customModelDisplayName(context) ?: model.name
+        return context.getString(
+            R.string.enable_joint_ime_reranker_summary_ready,
+            displayName,
+            model.length() / (1024.0 * 1024.0),
+        )
+    }
+    if (CandidateRerankerProvider.hasBundledModelAsset(context)) {
+        val sizeBytes = CandidateRerankerProvider.bundledModelSizeBytes(context)
+        val sizeMb = if (sizeBytes > 0L) sizeBytes / (1024.0 * 1024.0) else 34.2
+        return context.getString(
+            R.string.enable_joint_ime_reranker_summary_ready,
+            CandidateRerankerProvider.TARGET_GGUF_FILENAME,
+            sizeMb,
+        )
+    }
+    return context.getString(R.string.enable_joint_ime_reranker_summary_missing)
+}
+
 @AndroidEntryPoint
 class NazunaPreferenceFragment : CommonPreferenceFragment() {
     override val preferencesXmlRes: Int = R.xml.pref_nazuna
 
+    private var isImportingModel: Boolean = false
+
+    private val openNazunaModelLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                importCustomNazunaModel(uri)
+            }
+        }
+
     private val nazunaListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "enable_joint_ime_reranker_preference" ||
-            key == "joint_ime_reranker_style_preference"
+            key == "joint_ime_reranker_style_preference" ||
+            key == "nazuna_custom_model_path_preference" ||
+            key == "nazuna_custom_model_name_preference"
         ) {
             syncNazunaPreferences()
         }
@@ -46,6 +86,12 @@ class NazunaPreferenceFragment : CommonPreferenceFragment() {
 
     override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
         super.onPreferencesReady(savedInstanceState, rootKey)
+        findPreference<Preference>("nazuna_model_select_preference")?.setOnPreferenceClickListener {
+            if (!isImportingModel) {
+                showNazunaModelSelectDialog()
+            }
+            true
+        }
         syncNazunaPreferences()
     }
 
@@ -66,44 +112,139 @@ class NazunaPreferenceFragment : CommonPreferenceFragment() {
         super.onStop()
     }
 
+    private fun showNazunaModelSelectDialog() {
+        val ctx = requireContext()
+        val hasBundled = CandidateRerankerProvider.hasBundledModelAsset(ctx)
+        val items = if (hasBundled) {
+            arrayOf(
+                getString(R.string.nazuna_model_option_bundled),
+                getString(R.string.nazuna_model_option_select_external),
+            )
+        } else {
+            arrayOf(
+                getString(R.string.nazuna_model_option_select_external),
+            )
+        }
+        AlertDialog.Builder(ctx)
+            .setTitle(getString(R.string.nazuna_model_dialog_title))
+            .setItems(items) { _, which ->
+                if (hasBundled && which == 0) {
+                    CandidateRerankerProvider.clearCustomModelSelection(ctx)
+                    Toast.makeText(
+                        ctx,
+                        getString(R.string.nazuna_model_reset_success),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    syncNazunaPreferences()
+                } else {
+                    openNazunaModelLauncher.launch(arrayOf("*/*"))
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun importCustomNazunaModel(uri: Uri) {
+        val appContext = requireContext().applicationContext
+        isImportingModel = true
+        findPreference<Preference>("nazuna_model_select_preference")?.apply {
+            isEnabled = false
+            summary = getString(R.string.nazuna_model_import_progress)
+        }
+        lifecycleScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    CandidateRerankerProvider.installCustomModelFromUri(appContext, uri)
+                }
+            }
+            isImportingModel = false
+            if (!isAdded) return@launch
+            result.onSuccess {
+                val name = CandidateRerankerProvider.customModelDisplayName(appContext) ?: it.name
+                Toast.makeText(
+                    requireContext(),
+                    getString(R.string.nazuna_model_import_success, name),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }.onFailure { t ->
+                Timber.e(t, "Failed to import custom Nazuna GGUF model from %s", uri)
+                Toast.makeText(
+                    requireContext(),
+                    getString(R.string.nazuna_model_import_failed),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+            syncNazunaPreferences()
+        }
+    }
+
     private fun syncNazunaPreferences() {
-        val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
+        val ctx = requireContext()
+        val preferences = PreferenceManager.getDefaultSharedPreferences(ctx)
         val supported = CandidateRerankerProvider.isSupported
         val rerankOn = supported &&
             preferences.getBoolean("enable_joint_ime_reranker_preference", true)
-        val model = if (supported) CandidateRerankerProvider.findInstalledModel(requireContext()) else null
+        val model = if (supported) CandidateRerankerProvider.findInstalledModel(ctx) else null
+        val customName = if (supported) CandidateRerankerProvider.customModelDisplayName(ctx) else null
+        val hasBundled = supported && CandidateRerankerProvider.hasBundledModelAsset(ctx)
+        val bundledMb = if (hasBundled) {
+            val bytes = CandidateRerankerProvider.bundledModelSizeBytes(ctx)
+            if (bytes > 0L) bytes / (1024.0 * 1024.0) else 34.2
+        } else {
+            0.0
+        }
 
         findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.apply {
             conditionVisible = supported
             if (supported) {
                 isChecked = rerankOn
-                summary = if (model != null) {
-                    getString(
-                        R.string.enable_joint_ime_reranker_summary_ready,
-                        model.name,
-                        model.length() / (1024.0 * 1024.0),
-                    )
-                } else {
-                    getString(R.string.enable_joint_ime_reranker_summary_missing)
-                }
+                summary = resolveNazunaRerankerSummary(ctx)
             }
         }
         findPreference<Preference>("joint_ime_reranker_style_preference")?.apply {
             conditionVisible = supported
             isEnabled = rerankOn
         }
+        findPreference<Preference>("nazuna_model_select_preference")?.apply {
+            conditionVisible = supported
+            isEnabled = supported && !isImportingModel
+            if (supported && !isImportingModel) {
+                summary = when {
+                    customName != null && model != null -> getString(
+                        R.string.nazuna_model_source_external,
+                        customName,
+                        model.length() / (1024.0 * 1024.0),
+                    )
+                    model != null -> getString(
+                        R.string.nazuna_model_source_bundled,
+                        model.name,
+                        model.length() / (1024.0 * 1024.0),
+                    )
+                    hasBundled -> getString(
+                        R.string.nazuna_model_source_bundled,
+                        CandidateRerankerProvider.TARGET_GGUF_FILENAME,
+                        bundledMb,
+                    )
+                    else -> getString(R.string.nazuna_model_status_missing)
+                }
+            }
+        }
         findPreference<Preference>("nazuna_model_status_preference")?.apply {
             conditionVisible = supported
             if (supported) {
-                summary = if (model != null) {
-                    getString(
+                summary = when {
+                    model != null -> getString(
                         R.string.nazuna_model_status_ready,
-                        model.name,
+                        customName ?: model.name,
                         model.length() / (1024.0 * 1024.0),
-                        model.parentFile?.name ?: "nazuna",
+                        if (customName != null) "custom" else (model.parentFile?.name ?: "nazuna"),
                     )
-                } else {
-                    getString(R.string.nazuna_model_status_missing)
+                    hasBundled -> getString(
+                        R.string.nazuna_model_status_bundled_pending,
+                        CandidateRerankerProvider.TARGET_GGUF_FILENAME,
+                        bundledMb,
+                    )
+                    else -> getString(R.string.nazuna_model_status_missing)
                 }
             }
         }
@@ -190,16 +331,7 @@ class OptimizationPreferenceFragment : CommonPreferenceFragment() {
             conditionVisible = supported
             if (supported) {
                 isChecked = rerankOn
-                val model = CandidateRerankerProvider.findInstalledModel(requireContext())
-                summary = if (model != null) {
-                    getString(
-                        R.string.enable_joint_ime_reranker_summary_ready,
-                        model.name,
-                        model.length() / (1024.0 * 1024.0),
-                    )
-                } else {
-                    getString(R.string.enable_joint_ime_reranker_summary_missing)
-                }
+                summary = resolveNazunaRerankerSummary(requireContext())
             }
         }
         findPreference<Preference>("joint_ime_reranker_style_preference")?.apply {
@@ -313,16 +445,7 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
             val supported = CandidateRerankerProvider.isSupported
             conditionVisible = supported
             if (supported) {
-                val model = CandidateRerankerProvider.findInstalledModel(requireContext())
-                summary = if (model != null) {
-                    getString(
-                        R.string.enable_joint_ime_reranker_summary_ready,
-                        model.name,
-                        model.length() / (1024.0 * 1024.0),
-                    )
-                } else {
-                    getString(R.string.enable_joint_ime_reranker_summary_missing)
-                }
+                summary = resolveNazunaRerankerSummary(requireContext())
             }
         }
         findPreference<Preference>("joint_ime_reranker_style_preference")?.apply {

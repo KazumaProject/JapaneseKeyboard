@@ -1,0 +1,4 @@
+Nazuna (なずな) Japanese IME Bidirectional Context Reranker
+Model: nazuna-xsmall-q8_0.gguf (33.4M params, 6-layer LlamaForCausalLM, 16k Japanese Unigram vocab)
+Runtime: llama.cpp (MIT License) via shared :ai-runtime (libkeyboard_ai.so)
+License: Apache-2.0 (base pretraining derived from llm-jp-3 + Japanese Wikipedia/Web corpus)
