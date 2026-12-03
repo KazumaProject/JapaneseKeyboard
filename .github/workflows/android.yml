@@ -33,6 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ZENZ_MODEL_CACHE_DIR: ${{ github.workspace }}/.zenz-model-cache
+      NAZUNA_MODEL_CACHE_DIR: ${{ github.workspace }}/.nazuna-model-cache
 
     steps:
       - name: Checkout code
@@ -66,11 +67,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      - name: Cache Zenz model
+      - name: Cache Nazuna model
         uses: actions/cache@v4
         with:
-          path: .zenz-model-cache
-          key: ${{ runner.os }}-zenz-model-v2-4f5423f0fad41a73b1242eb96fe5c12ae4fdca83-Q5_K_M-ggml-model-Q5_K_M.gguf
+          path: .nazuna-model-cache
+          key: ${{ runner.os }}-nazuna-model-v1-7d0402f19eb824539d49b915a85145c5940190323a38aeaacc0dbb13d440e74b-nazuna-xsmall-q4_k_m.gguf
 
       - name: Decode JKS from Base64
         run: |
