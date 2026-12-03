@@ -10,19 +10,30 @@ import timber.log.Timber
 import java.io.File
 
 /**
- * Full Edition provider for Layer C [CandidateReranker].
+ * Full Edition provider for Layer C [CandidateReranker] (**Nazuna / なずな**).
  *
- * Keeps default OFF (0 MB RAM / 0 CPU) until the user enables the PROSE reranker in settings
- * and a GGUF artifact (e.g. `v5_xsmall-q8_0.gguf` or `v5_xsmall-q4_k_m.gguf`) is placed in
- * `<filesDir>/ime_reranker/` or `<externalFilesDir>/ime_reranker/`.
+ * Searches `<filesDir>/nazuna/` and `<externalFilesDir>/nazuna/` first (with automatic fallback
+ * to legacy `ime_reranker/`) for a Nazuna GGUF artifact (e.g. `nazuna-xsmall-q8_0.gguf`).
  */
 object CandidateRerankerProvider {
 
     const val isSupported: Boolean = true
-    const val MODEL_SUBDIR: String = "ime_reranker"
-    const val TARGET_GGUF_FILENAME: String = "v5_xsmall-q4_k_m.gguf"
+    const val MODEL_NAME: String = "Nazuna"
+    const val MODEL_SUBDIR: String = "nazuna"
+    const val LEGACY_MODEL_SUBDIR: String = "ime_reranker"
+    const val TARGET_GGUF_FILENAME: String = "nazuna-xsmall-q8_0.gguf"
 
     private val PREFERRED_MODEL_FILENAMES: List<String> = listOf(
+        "nazuna-xsmall-q8_0.gguf",
+        "nazuna-xsmall-q4_k_m.gguf",
+        "nazuna-v6-xsmall-q8_0.gguf",
+        "nazuna-v6-xsmall-q4_k_m.gguf",
+        "nazuna-small-q8_0.gguf",
+        "nazuna-small-q4_k_m.gguf",
+        "nazuna-v6-small-q8_0.gguf",
+        "nazuna-v6-small-q4_k_m.gguf",
+        "v6_xsmall-q8_0.gguf",
+        "v6_xsmall-q4_k_m.gguf",
         "v5_xsmall-q8_0.gguf",
         "v5_xsmall-q4_k_m.gguf",
         "v5_small-q4_k_m.gguf",
@@ -32,6 +43,8 @@ object CandidateRerankerProvider {
     fun searchDirectories(context: Context): List<File> = buildList {
         add(File(context.filesDir, MODEL_SUBDIR))
         context.getExternalFilesDir(null)?.let { add(File(it, MODEL_SUBDIR)) }
+        add(File(context.filesDir, LEGACY_MODEL_SUBDIR))
+        context.getExternalFilesDir(null)?.let { add(File(it, LEGACY_MODEL_SUBDIR)) }
     }
 
     fun findInstalledModel(context: Context): File? {

@@ -156,6 +156,8 @@ object SettingSearchIndex {
         R.id.voiceInputPreferenceFragment,
         R.id.candidateConversionPreferenceFragment,
         R.id.conversionEnginePreferenceFragment,
+        R.id.optimizationPreferenceFragment,
+        R.id.nazunaPreferenceFragment,
         R.id.utilityCandidatePreferenceFragment,
         R.id.aiConversionPreferenceFragment,
         R.id.operationFeedbackPreferenceFragment,
@@ -442,6 +444,9 @@ object SettingSearchIndex {
         add(PreferenceXmlSource(R.xml.pref_utility_candidate, R.id.utilityCandidatePreferenceFragment, SettingCategory.CONVERSION_ENGINE))
         add(PreferenceXmlSource(R.xml.pref_dictionary, R.id.dictionaryPreferenceFragment, SettingCategory.DICTIONARY))
         add(PreferenceXmlSource(R.xml.pref_ai_conversion, R.id.aiConversionPreferenceFragment, SettingCategory.AI_CONVERSION))
+        if (com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider.isSupported) {
+            add(PreferenceXmlSource(R.xml.pref_nazuna, R.id.nazunaPreferenceFragment, SettingCategory.NAZUNA))
+        }
         if (AppVariantConfig.hasZenz) {
             add(PreferenceXmlSource(R.xml.pref_zenz, R.id.zenzPreferenceFragment, SettingCategory.AI_CONVERSION))
         }
@@ -484,6 +489,7 @@ object SettingSearchIndex {
             SettingTabRegistry.TAB_TEXT_MACRO -> SettingCategory.TEXT_MACRO
             SettingTabRegistry.TAB_MORSE -> SettingCategory.MORSE
             SettingTabRegistry.TAB_VOICE_INPUT -> SettingCategory.VOICE_INPUT
+            SettingTabRegistry.TAB_NAZUNA -> SettingCategory.NAZUNA
             SettingTabRegistry.TAB_ZENZ,
             SettingTabRegistry.TAB_GEMMA -> SettingCategory.AI_CONVERSION
             SettingTabRegistry.TAB_COMMON -> SettingCategory.ADVANCED

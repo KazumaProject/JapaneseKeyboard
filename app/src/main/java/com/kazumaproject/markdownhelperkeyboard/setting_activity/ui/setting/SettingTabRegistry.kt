@@ -5,6 +5,7 @@ import androidx.annotation.IdRes
 import androidx.annotation.XmlRes
 import androidx.fragment.app.Fragment
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_theme.KeyboardThemeFragment
 import com.kazumaproject.markdownhelperkeyboard.text_macro.ui.TextMacroFragment
 import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
@@ -20,6 +21,7 @@ data class SettingTabSpec(
 object SettingTabRegistry {
     const val TAB_COMMON = "common"
     const val TAB_OPTIMIZATION = "optimization"
+    const val TAB_NAZUNA = "nazuna"
     const val TAB_THEME = "theme"
     const val TAB_CONVERSION_ENGINE = "conversion_engine"
     const val TAB_DICTIONARY = "dictionary"
@@ -63,6 +65,16 @@ object SettingTabRegistry {
                 fragmentFactory = { KeyboardThemeFragment() },
             ),
         )
+
+        if (CandidateRerankerProvider.isSupported) {
+            tabs += SettingTabSpec(
+                key = TAB_NAZUNA,
+                title = { context -> context.getString(R.string.setting_category_nazuna_title) },
+                xmlRes = R.xml.pref_nazuna,
+                destinationId = R.id.nazunaPreferenceFragment,
+                fragmentFactory = { NazunaPreferenceFragment() },
+            )
+        }
 
         if (AppVariantConfig.hasZenz) {
             tabs += SettingTabSpec(

@@ -5,6 +5,7 @@ import androidx.annotation.ArrayRes
 import androidx.annotation.DrawableRes
 import androidx.annotation.IdRes
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
 import com.kazumaproject.core.R as CoreR
 
@@ -18,6 +19,7 @@ enum class SettingCategory {
     CONVERSION_ENGINE,
     DICTIONARY,
     TEXT_MACRO,
+    NAZUNA,
     AI_CONVERSION,
     CLIPBOARD_SHORTCUT,
     OPERATION_FEEDBACK,
@@ -406,6 +408,19 @@ object SettingDestinations {
                 iconRes = CoreR.drawable.lightbulb_24dp,
             )
         )
+        if (CandidateRerankerProvider.isSupported) {
+            add(
+                destination(
+                    key = "setting_route_nazuna_preferences",
+                    title = context.getString(R.string.setting_category_nazuna_title),
+                    summary = context.getString(R.string.setting_category_nazuna_summary),
+                    category = SettingCategory.NAZUNA,
+                    keywords = listOf("nazuna", "なずな", "ナズナ", "rerank", "リランカー", "文脈", "表記スタイル"),
+                    destinationId = R.id.nazunaPreferenceFragment,
+                    iconRes = CoreR.drawable.lightbulb_24dp,
+                )
+            )
+        }
         if (AppVariantConfig.hasZenz) {
             add(
                 destination(
@@ -661,8 +676,17 @@ object SettingDestinations {
             title = context.getString(R.string.setting_category_optimization_title),
             summary = context.getString(R.string.setting_category_optimization_summary),
             category = SettingCategory.CONVERSION_ENGINE,
-            keywords = listOf("optimization", "最適化", "typo", "誤字", "補正", "省略", "リランカー", "rerank", "delete", "フリック"),
+            keywords = listOf("optimization", "最適化", "typo", "誤字", "補正", "省略", "nazuna", "なずな", "リランカー", "rerank", "delete", "フリック"),
             destinationId = R.id.optimizationPreferenceFragment,
+            iconRes = CoreR.drawable.lightbulb_24dp,
+        ),
+        destination(
+            key = "setting_route_nazuna_preferences",
+            title = context.getString(R.string.setting_category_nazuna_title),
+            summary = context.getString(R.string.setting_category_nazuna_summary),
+            category = SettingCategory.NAZUNA,
+            keywords = listOf("nazuna", "なずな", "ナズナ", "rerank", "リランカー", "文脈変換", "表記スタイル"),
+            destinationId = R.id.nazunaPreferenceFragment,
             iconRes = CoreR.drawable.lightbulb_24dp,
         ),
         destination(
@@ -752,28 +776,31 @@ object SettingDestinations {
         val existing = categories(context).associateBy { it.key }
         fun route(key: String, title: Int, summary: Int, id: Int, icon: Int, category: SettingCategory) =
             destination(key, context.getString(title), context.getString(summary), category, emptyList(), id, icon)
-        return listOf(
-            existing.getValue("setting_route_optimization"),
-            route("settings_home_keyboard_list", R.string.settings_keyboard_list, R.string.settings_keyboard_list_summary,
-                R.id.keyboardSelectionFragment, CoreR.drawable.keyboard_24px, SettingCategory.INPUT_METHOD),
-            existing.getValue("setting_route_keyboard_display").copy(title = context.getString(R.string.settings_appearance_title), summary = context.getString(R.string.settings_appearance_summary)),
-            route("settings_home_input_flick", R.string.settings_input_flick_title, R.string.settings_input_flick_summary,
-                R.id.inputFlickPreferenceFragment, CoreR.drawable.input_24px, SettingCategory.INPUT_METHOD),
-            existing.getValue("setting_route_candidate_conversion"),
-            existing.getValue("setting_route_operation_feedback").copy(title = context.getString(R.string.settings_sound_title), summary = context.getString(R.string.settings_sound_summary),
-                destination = SettingDestinationType.NavDestination(R.id.legacyCommonSectionFragment, "settings_common_feedback")),
-            existing.getValue("setting_route_dictionary").copy(title = context.getString(R.string.settings_dictionary_title), summary = context.getString(R.string.settings_dictionary_summary)),
-            existing.getValue("setting_route_clipboard_shortcut"),
-            route("settings_home_ai_voice", if (AppVariantConfig.hasZenz || AppVariantConfig.hasGemma) R.string.settings_ai_voice_title else R.string.setting_category_voice_input_title,
+        return buildList {
+            add(existing.getValue("setting_route_optimization"))
+            if (CandidateRerankerProvider.isSupported) {
+                add(existing.getValue("setting_route_nazuna_preferences"))
+            }
+            add(route("settings_home_keyboard_list", R.string.settings_keyboard_list, R.string.settings_keyboard_list_summary,
+                R.id.keyboardSelectionFragment, CoreR.drawable.keyboard_24px, SettingCategory.INPUT_METHOD))
+            add(existing.getValue("setting_route_keyboard_display").copy(title = context.getString(R.string.settings_appearance_title), summary = context.getString(R.string.settings_appearance_summary)))
+            add(route("settings_home_input_flick", R.string.settings_input_flick_title, R.string.settings_input_flick_summary,
+                R.id.inputFlickPreferenceFragment, CoreR.drawable.input_24px, SettingCategory.INPUT_METHOD))
+            add(existing.getValue("setting_route_candidate_conversion"))
+            add(existing.getValue("setting_route_operation_feedback").copy(title = context.getString(R.string.settings_sound_title), summary = context.getString(R.string.settings_sound_summary),
+                destination = SettingDestinationType.NavDestination(R.id.legacyCommonSectionFragment, "settings_common_feedback")))
+            add(existing.getValue("setting_route_dictionary").copy(title = context.getString(R.string.settings_dictionary_title), summary = context.getString(R.string.settings_dictionary_summary)))
+            add(existing.getValue("setting_route_clipboard_shortcut"))
+            add(route("settings_home_ai_voice", if (AppVariantConfig.hasZenz || AppVariantConfig.hasGemma) R.string.settings_ai_voice_title else R.string.setting_category_voice_input_title,
                 if (AppVariantConfig.hasZenz || AppVariantConfig.hasGemma) R.string.settings_ai_voice_summary else R.string.setting_category_voice_input_summary,
-                R.id.aiVoicePreferenceFragment, CoreR.drawable.settings_voice_24px, SettingCategory.VOICE_INPUT),
-            route("settings_home_external", R.string.settings_external_title, R.string.settings_external_summary,
-                R.id.externalKeyboardPreferenceFragment, CoreR.drawable.keyboard_24px, SettingCategory.INPUT_METHOD),
-            existing.getValue("setting_route_conversion_engine"),
-            existing.getValue("setting_route_advanced"),
-            existing.getValue("setting_route_backup"),
-            existing.getValue("setting_route_app_info"),
-        )
+                R.id.aiVoicePreferenceFragment, CoreR.drawable.settings_voice_24px, SettingCategory.VOICE_INPUT))
+            add(route("settings_home_external", R.string.settings_external_title, R.string.settings_external_summary,
+                R.id.externalKeyboardPreferenceFragment, CoreR.drawable.keyboard_24px, SettingCategory.INPUT_METHOD))
+            add(existing.getValue("setting_route_conversion_engine"))
+            add(existing.getValue("setting_route_advanced"))
+            add(existing.getValue("setting_route_backup"))
+            add(existing.getValue("setting_route_app_info"))
+        }
     }
 
     fun management(context: Context): List<SettingDestination> = listOf(
@@ -863,6 +890,7 @@ object SettingDestinations {
             SettingCategory.CONVERSION_ENGINE -> context.getString(R.string.conversion_engine_category_title)
             SettingCategory.DICTIONARY -> context.getString(R.string.category_dictionary)
             SettingCategory.TEXT_MACRO -> context.getString(R.string.setting_category_text_macro_title)
+            SettingCategory.NAZUNA -> context.getString(R.string.setting_category_nazuna_title)
             SettingCategory.AI_CONVERSION -> context.getString(R.string.setting_category_ai_conversion_title)
             SettingCategory.CLIPBOARD_SHORTCUT -> context.getString(R.string.setting_category_clipboard_shortcut_title)
             SettingCategory.OPERATION_FEEDBACK -> context.getString(R.string.setting_category_operation_feedback_title)
@@ -884,6 +912,7 @@ object SettingDestinations {
             SettingCategory.CONVERSION_ENGINE -> CoreR.drawable.swap_horiz_24px
             SettingCategory.DICTIONARY -> CoreR.drawable.dictionary_24px
             SettingCategory.TEXT_MACRO -> CoreR.drawable.book_3_24px
+            SettingCategory.NAZUNA -> CoreR.drawable.lightbulb_24dp
             SettingCategory.AI_CONVERSION -> CoreR.drawable.lightbulb_24dp
             SettingCategory.CLIPBOARD_SHORTCUT -> CoreR.drawable.content_paste_24px
             SettingCategory.OPERATION_FEEDBACK -> CoreR.drawable.baseline_settings_24
@@ -936,6 +965,7 @@ object SettingDestinations {
             "setting_route_common_preferences" -> R.id.commonPreferenceFragment
             "setting_route_zenz_preferences" -> R.id.zenzPreferenceFragment.takeIf { AppVariantConfig.hasZenz }
             "setting_route_gemma_preferences" -> R.id.gemmaPreferenceFragment.takeIf { AppVariantConfig.hasGemma }
+            "setting_route_nazuna_preferences" -> R.id.nazunaPreferenceFragment.takeIf { CandidateRerankerProvider.isSupported }
             "custom_romaji_preference" -> R.id.romajiMapFragment
             "shortcut_toolbar_item_preference" -> R.id.shortcutSettingFragment
             "shortcut_toolbar_size_setting_fragment_preference" ->

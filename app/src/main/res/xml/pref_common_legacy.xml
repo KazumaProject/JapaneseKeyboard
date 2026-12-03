@@ -8,6 +8,12 @@
         android:summary="@string/setting_category_optimization_summary"
         android:title="@string/setting_category_optimization_title" />
 
+    <Preference
+        android:icon="@drawable/lightbulb_24dp"
+        android:key="setting_route_nazuna_preferences"
+        android:summary="@string/setting_category_nazuna_summary"
+        android:title="@string/setting_category_nazuna_title" />
+
     <com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CollapsiblePreferenceCategory
         android:key="settings_common_selection"
         android:title="@string/settings_common_selection_title"

@@ -185,6 +185,11 @@
         android:label="@string/setting_category_optimization_title" />
 
     <fragment
+        android:id="@+id/nazunaPreferenceFragment"
+        android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.NazunaPreferenceFragment"
+        android:label="@string/setting_category_nazuna_title" />
+
+    <fragment
         android:id="@+id/conversionEnginePreferenceFragment"
         android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ConversionEnginePreferenceFragment"
         android:label="@string/conversion_engine_category_title" />

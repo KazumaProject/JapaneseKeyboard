@@ -33,6 +33,84 @@ class CandidateConversionPreferenceFragment : CommonPreferenceFragment() {
 }
 
 @AndroidEntryPoint
+class NazunaPreferenceFragment : CommonPreferenceFragment() {
+    override val preferencesXmlRes: Int = R.xml.pref_nazuna
+
+    private val nazunaListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "enable_joint_ime_reranker_preference" ||
+            key == "joint_ime_reranker_style_preference"
+        ) {
+            syncNazunaPreferences()
+        }
+    }
+
+    override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
+        super.onPreferencesReady(savedInstanceState, rootKey)
+        syncNazunaPreferences()
+    }
+
+    override fun onPreferencesResumed() {
+        super.onPreferencesResumed()
+        syncNazunaPreferences()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        PreferenceManager.getDefaultSharedPreferences(requireContext())
+            .registerOnSharedPreferenceChangeListener(nazunaListener)
+    }
+
+    override fun onStop() {
+        PreferenceManager.getDefaultSharedPreferences(requireContext())
+            .unregisterOnSharedPreferenceChangeListener(nazunaListener)
+        super.onStop()
+    }
+
+    private fun syncNazunaPreferences() {
+        val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
+        val supported = CandidateRerankerProvider.isSupported
+        val rerankOn = supported &&
+            preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+        val model = if (supported) CandidateRerankerProvider.findInstalledModel(requireContext()) else null
+
+        findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.apply {
+            conditionVisible = supported
+            if (supported) {
+                isChecked = rerankOn
+                summary = if (model != null) {
+                    getString(
+                        R.string.enable_joint_ime_reranker_summary_ready,
+                        model.name,
+                        model.length() / (1024.0 * 1024.0),
+                    )
+                } else {
+                    getString(R.string.enable_joint_ime_reranker_summary_missing)
+                }
+            }
+        }
+        findPreference<Preference>("joint_ime_reranker_style_preference")?.apply {
+            conditionVisible = supported
+            isEnabled = rerankOn
+        }
+        findPreference<Preference>("nazuna_model_status_preference")?.apply {
+            conditionVisible = supported
+            if (supported) {
+                summary = if (model != null) {
+                    getString(
+                        R.string.nazuna_model_status_ready,
+                        model.name,
+                        model.length() / (1024.0 * 1024.0),
+                        model.parentFile?.name ?: "nazuna",
+                    )
+                } else {
+                    getString(R.string.nazuna_model_status_missing)
+                }
+            }
+        }
+    }
+}
+
+@AndroidEntryPoint
 class OptimizationPreferenceFragment : CommonPreferenceFragment() {
     override val preferencesXmlRes: Int = R.xml.pref_optimization
 
