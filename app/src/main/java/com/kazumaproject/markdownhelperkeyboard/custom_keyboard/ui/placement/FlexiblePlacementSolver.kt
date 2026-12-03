@@ -7,6 +7,7 @@ import com.kazumaproject.custom_keyboard.data.KeyboardLayoutItem
 import com.kazumaproject.custom_keyboard.data.SpacerItem
 import com.kazumaproject.custom_keyboard.data.copyWithItems
 import com.kazumaproject.custom_keyboard.data.hasPlacementIssues
+import com.kazumaproject.custom_keyboard.data.isDeletedKeySlot
 import com.kazumaproject.custom_keyboard.data.isPlacementOverlapping
 import com.kazumaproject.custom_keyboard.data.withCanonicalFlexibleBounds
 import kotlin.math.ceil
@@ -89,56 +90,37 @@ class FlexiblePlacementSolver {
         target: InsertionTarget,
         policy: InsertionPolicy
     ): ConstructedItems {
-        val shifted = baseItems.toMutableList()
+        // Local insertions may occupy a deleted key's restore button. Whole-row
+        // operations still move these slots together with the row they belong to.
+        val (restoreSlots, occupied) = when (target) {
+            is InsertionTarget.ItemEdge, is InsertionTarget.EmptyArea ->
+                baseItems.partition { it is SpacerItem && it.isDeletedKeySlot() }
+            else -> emptyList<KeyboardLayoutItem>() to baseItems
+        }
+        val shifted = occupied.toMutableList()
         val candidatePlacement: GridPlacement
         val strategy: PlacementStrategy
 
         when (target) {
-            is InsertionTarget.BeforeItem -> {
-                val targetItem = shifted.firstOrNull { it.id == target.itemId }
-                    ?: error("Missing target item '${target.itemId}'.")
-                if (policy == InsertionPolicy.PreferVertical) {
-                    val row = targetItem.placement.rowUnits
-                    val column = targetItem.placement.columnUnits
-                    shiftDownOverlappingColumnLane(
-                        items = shifted,
-                        fromRowUnits = row,
-                        columnUnits = column,
-                        columnSpanUnits = span.columnSpanUnits,
-                        deltaUnits = span.rowSpanUnits
-                    )
-                    candidatePlacement = GridPlacement(row, column, span.rowSpanUnits, span.columnSpanUnits)
-                    strategy = PlacementStrategy.VerticalInsertion
-                } else {
-                    val row = targetItem.placement.rowUnits
-                    val column = targetItem.placement.columnUnits
-                    shiftRight(shifted, row, column, span.columnSpanUnits)
-                    candidatePlacement = GridPlacement(row, column, span.rowSpanUnits, span.columnSpanUnits)
-                    strategy = PlacementStrategy.BeforeItemInsertion
-                }
-            }
-
-            is InsertionTarget.AfterItem -> {
-                val targetItem = shifted.firstOrNull { it.id == target.itemId }
-                    ?: error("Missing target item '${target.itemId}'.")
-                if (policy == InsertionPolicy.PreferVertical) {
-                    val row = targetItem.placement.rowUnits + targetItem.placement.rowSpanUnits
-                    val column = targetItem.placement.columnUnits
-                    shiftDownOverlappingColumnLane(
-                        items = shifted,
-                        fromRowUnits = row,
-                        columnUnits = column,
-                        columnSpanUnits = span.columnSpanUnits,
-                        deltaUnits = span.rowSpanUnits
-                    )
-                    candidatePlacement = GridPlacement(row, column, span.rowSpanUnits, span.columnSpanUnits)
-                    strategy = PlacementStrategy.VerticalInsertion
-                } else {
-                    val row = targetItem.placement.rowUnits
-                    val column = targetItem.placement.columnUnits + targetItem.placement.columnSpanUnits
-                    shiftRight(shifted, row, column, span.columnSpanUnits)
-                    candidatePlacement = GridPlacement(row, column, span.rowSpanUnits, span.columnSpanUnits)
-                    strategy = PlacementStrategy.AfterItemInsertion
+            is InsertionTarget.ItemEdge -> {
+                val before = target is InsertionTarget.BeforeItem
+                val anchor = baseItems.first { it.id == target.itemId }.placement
+                val vertical = policy == InsertionPolicy.PreferVertical
+                val row = if (vertical && !before) anchor.rowUnits + anchor.rowSpanUnits else anchor.rowUnits
+                val column = if (!vertical && !before) anchor.columnUnits + anchor.columnSpanUnits else anchor.columnUnits
+                candidatePlacement = GridPlacement(row, column, span.rowSpanUnits, span.columnSpanUnits)
+                val fitsVacancy = restoreSlots.any { isPlacementOverlapping(it.placement, candidatePlacement) } &&
+                        occupied.none { isPlacementOverlapping(it.placement, candidatePlacement) }
+                strategy = when {
+                    fitsVacancy -> PlacementStrategy.ExactEmptyPlacement
+                    vertical -> {
+                        shiftDownOverlappingColumnLane(shifted, row, column, span.columnSpanUnits, span.rowSpanUnits)
+                        PlacementStrategy.VerticalInsertion
+                    }
+                    else -> {
+                        shiftRight(shifted, row, column, span.columnSpanUnits)
+                        if (before) PlacementStrategy.BeforeItemInsertion else PlacementStrategy.AfterItemInsertion
+                    }
                 }
             }
 
@@ -181,7 +163,7 @@ class FlexiblePlacementSolver {
                     rowSpanUnits = span.rowSpanUnits,
                     columnSpanUnits = span.columnSpanUnits
                 )
-                strategy = if (baseItems.none { isPlacementOverlapping(it.placement, candidatePlacement) }) {
+                strategy = if (occupied.none { isPlacementOverlapping(it.placement, candidatePlacement) }) {
                     PlacementStrategy.ExactEmptyPlacement
                 } else {
                     when (policy) {
@@ -195,7 +177,10 @@ class FlexiblePlacementSolver {
 
         val withCandidate = listOf(candidate.withPlacementAndApproximateKeyData(candidatePlacement)) + shifted
         val resolved = resolveOverlaps(withCandidate, lockedItemId = candidate.id, policy = policy)
-        return ConstructedItems(resolved, strategy)
+        val vacantSlots = restoreSlots.filter { slot ->
+            resolved.none { isPlacementOverlapping(it.placement, slot.placement) }
+        }
+        return ConstructedItems(resolved + vacantSlots, strategy)
     }
 
     private fun shiftRight(

@@ -79,6 +79,13 @@ data class EditorUiState(
     val showRowColumnDeleteButtons: Boolean = true
 )
 
+internal val EditorUiState.placementSpan: GridSpan
+    get() = when (val mode = editorMode) {
+        is KeyboardEditorMode.PlacingNewKey -> mode.span
+        is KeyboardEditorMode.PlacingSpacer -> mode.span
+        is KeyboardEditorMode.MovingExistingItem, KeyboardEditorMode.Normal -> placementCursor?.span ?: GridSpan(1, 1)
+    }
+
 data class LayoutTemplate(val nameResId: Int, val layout: KeyboardLayout)
 
 private data class EditorContentSnapshot(
@@ -797,7 +804,7 @@ class KeyboardEditorViewModel @Inject constructor(
         val placementTarget = adjustHalfRowHalfCellTarget(state, safeTarget, mode)
         val cursor = PlacementCursor(
             target = placementTarget,
-            span = mode.span(),
+            span = state.placementSpan,
             policy = mode.policy(),
             source = source
         )
@@ -959,16 +966,6 @@ class KeyboardEditorViewModel @Inject constructor(
             id = "spacer_${UUID.randomUUID()}",
             placement = GridPlacement(0, 0, span.rowSpanUnits, span.columnSpanUnits)
         )
-
-    private fun KeyboardEditorMode.span(): GridSpan = when (this) {
-        KeyboardEditorMode.Normal -> GridSpan(1, 1)
-        is KeyboardEditorMode.PlacingNewKey -> span
-        is KeyboardEditorMode.PlacingSpacer -> span
-        is KeyboardEditorMode.MovingExistingItem -> {
-            val item = _uiState.value.layout.items.first { it.id == itemId }
-            GridSpan(item.placement.rowSpanUnits, item.placement.columnSpanUnits)
-        }
-    }
 
     private fun KeyboardEditorMode.policy(): InsertionPolicy = when (this) {
         KeyboardEditorMode.Normal -> InsertionPolicy.Auto2D
