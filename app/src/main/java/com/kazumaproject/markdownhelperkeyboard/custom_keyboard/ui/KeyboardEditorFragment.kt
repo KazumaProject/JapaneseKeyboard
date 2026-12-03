@@ -341,10 +341,11 @@ class KeyboardEditorFragment : Fragment(R.layout.fragment_keyboard_editor),
             binding.halfRowPlacementGroup.check(halfRowButtonId)
         }
         val isPlacementMode = state.editorMode != KeyboardEditorMode.Normal
-        val displayLayout = state.previewLayout ?: state.layout
         binding.flickKeyboardView.setKeyboard(
-            layout = displayLayout,
+            layout = state.layout,
+            previewLayout = state.previewLayout,
             placementMode = isPlacementMode,
+            placementSpan = state.placementSpan,
             placementCursor = state.placementCursor,
             insertionPolicy = state.placementCursor?.policy ?: state.insertionPolicy,
             selectedItemId = state.selectedItemId,
