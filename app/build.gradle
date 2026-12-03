@@ -1617,24 +1617,24 @@ def configuredNazunaModelPath = providers.gradleProperty("nazunaModelPath")
         .get()
 def nazunaModelCandidates = [
         configuredNazunaModelPath ? new File(configuredNazunaModelPath) : null,
-        new File(System.getProperty("user.home"), "JapaneseReranker/artifacts/gguf/nazuna-xsmall-q8_0.gguf"),
-        new File(rootProject.projectDir, ".gradle/nazuna-model-cache/nazuna-xsmall-q8_0.gguf"),
+        new File(System.getProperty("user.home"), "JapaneseReranker/artifacts/gguf/nazuna-xsmall-q4_k_m.gguf"),
+        new File(rootProject.projectDir, ".gradle/nazuna-model-cache/nazuna-xsmall-q4_k_m.gguf"),
 ].findAll { it != null }
 def resolvedNazunaModelFile = nazunaModelCandidates.find { it.isFile() && it.length() > 0L }
 def nazunaOutputDir = layout.buildDirectory.dir("generated/assets/nazunaModel/full/nazuna")
 
-def prepareNazunaModel = tasks.register("prepareNazunaModel", Copy) {
+def prepareNazunaModel = tasks.register("prepareNazunaModel", Sync) {
     group = "nazuna"
-    description = "Packages nazuna-xsmall-q8_0.gguf into Full edition APK assets (excluded from Lite)."
+    description = "Packages nazuna-xsmall-q4_k_m.gguf into Full edition APK assets (excluded from Lite)."
     if (resolvedNazunaModelFile != null) {
         from(resolvedNazunaModelFile)
-        rename { "nazuna-xsmall-q8_0.gguf" }
+        rename { "nazuna-xsmall-q4_k_m.gguf" }
     }
     into(nazunaOutputDir)
     doFirst {
         if (resolvedNazunaModelFile == null) {
             logger.warn(
-                    "prepareNazunaModel: nazuna-xsmall-q8_0.gguf not found in {}. Full APK will build without bundled Nazuna GGUF.",
+                    "prepareNazunaModel: nazuna-xsmall-q4_k_m.gguf not found in {}. Full APK will build without bundled Nazuna GGUF.",
                     nazunaModelCandidates.collect { it.absolutePath }.join(", ")
             )
         }

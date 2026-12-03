@@ -9,7 +9,7 @@ import java.io.File
  */
 object CandidateRerankerProvider {
     const val isSupported: Boolean = false
-    const val TARGET_GGUF_FILENAME: String = "nazuna-xsmall-q8_0.gguf"
+    const val TARGET_GGUF_FILENAME: String = "nazuna-xsmall-q4_k_m.gguf"
 
     fun hasBundledModelAsset(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = false
 

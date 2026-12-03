@@ -1149,10 +1149,10 @@
     <string name="nazuna_model_status_title">Nazuna（なずな）モデル状態</string>
     <string name="nazuna_model_status_ready">使用可能：%1$s（%2$.1f MB）\n読み込み元：%3$s</string>
     <string name="nazuna_model_status_bundled_pending">内蔵済み：%1$s（%2$.1f MB）\n初回変換時に自動展開されます</string>
-    <string name="nazuna_model_status_missing">モデルファイル（nazuna-xsmall-q8_0.gguf 等）が未配置です。\n配置先：files/nazuna/（または files/ime_reranker/）</string>
-    <string name="license_nazuna_summary">Apache License 2.0（同梱モデル・Q8_0）</string>
+    <string name="nazuna_model_status_missing">モデルファイル（nazuna-xsmall-q4_k_m.gguf 等）が未配置です。\n配置先：files/nazuna/（または files/ime_reranker/）</string>
+    <string name="license_nazuna_summary">Apache License 2.0（同梱モデル・Q4_K_M）</string>
     <string name="license_nazuna_overview">スミレキーボード（Full Edition）に同梱される端末内日本語文脈変換モデル Nazuna（なずな）XSmall です。初回利用時にアプリ内ストレージへ自動展開されます。</string>
-    <string name="license_nazuna_changes">GGUF 形式（Q8_0）に量子化し、SentencePiece Unigram メタデータを適用して同梱しています。</string>
+    <string name="license_nazuna_changes">GGUF 形式（Q4_K_M）に量子化し、SentencePiece Unigram メタデータを適用して同梱しています。</string>
     <string name="settings_optimization_master_category_title">まとめて設定</string>
     <string name="settings_optimization_correction_category_title">日本語変換・誤字補正の最適化</string>
     <string name="settings_optimization_editing_category_title">削除・編集操作の最適化</string>

@@ -20,8 +20,8 @@ import java.security.MessageDigest
  *
  * Resolution priority:
  *  1. User-selected external GGUF cached in `<filesDir>/nazuna/custom/` (`nazuna_custom_model_path_preference`)
- *  2. Built-in bundled asset `assets/nazuna/nazuna-xsmall-q8_0.gguf`, automatically extracted to
- *     `<filesDir>/nazuna/nazuna-xsmall-q8_0.gguf` on first use (and refreshed if asset size changes)
+ *  2. Built-in bundled asset `assets/nazuna/nazuna-xsmall-q4_k_m.gguf`, automatically extracted to
+ *     `<filesDir>/nazuna/nazuna-xsmall-q4_k_m.gguf` on first use (and refreshed if asset size changes)
  *  3. Manual drop-in `.gguf` inside `<filesDir>/nazuna/` or legacy `ime_reranker/`.
  */
 object CandidateRerankerProvider {
@@ -30,7 +30,7 @@ object CandidateRerankerProvider {
     const val MODEL_NAME: String = "Nazuna"
     const val MODEL_SUBDIR: String = "nazuna"
     const val LEGACY_MODEL_SUBDIR: String = "ime_reranker"
-    const val TARGET_GGUF_FILENAME: String = "nazuna-xsmall-q8_0.gguf"
+    const val TARGET_GGUF_FILENAME: String = "nazuna-xsmall-q4_k_m.gguf"
     const val BUNDLED_ASSET_PATH: String = "$MODEL_SUBDIR/$TARGET_GGUF_FILENAME"
     private const val PREF_CUSTOM_MODEL_PATH: String = "nazuna_custom_model_path_preference"
     private const val PREF_CUSTOM_MODEL_NAME: String = "nazuna_custom_model_name_preference"
@@ -41,8 +41,8 @@ object CandidateRerankerProvider {
     private var bundledAssetCached: Boolean? = null
 
     private val PREFERRED_MODEL_FILENAMES: List<String> = listOf(
-        "nazuna-xsmall-q8_0.gguf",
         "nazuna-xsmall-q4_k_m.gguf",
+        "nazuna-xsmall-q8_0.gguf",
         "nazuna-v6-xsmall-q8_0.gguf",
         "nazuna-v6-xsmall-q4_k_m.gguf",
         "nazuna-small-q8_0.gguf",

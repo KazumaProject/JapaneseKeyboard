@@ -103,7 +103,7 @@ internal class OpenSourceLicenses(private val context: Context) {
                 LicenseItem("nazuna-model", "Nazuna（なずな）XSmall", text(R.string.license_nazuna_summary)) {
                     document("Nazuna（なずな）XSmall", text(R.string.license_nazuna_overview),
                         link("https://huggingface.co/KazumaNaka/ime-fim-reranker-35m"),
-                        "v6 · Q8_0",
+                        "v6 · Q4_K_M",
                         text(R.string.license_nazuna_changes), "Apache License 2.0",
                         original("software-licenses/nazuna-model-card.txt") +
                             original("licenses/sources/apache-2.txt"))

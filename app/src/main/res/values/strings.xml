@@ -1274,10 +1274,10 @@
     <string name="nazuna_model_status_title">Nazuna Model Status</string>
     <string name="nazuna_model_status_ready">Ready: %1$s (%2$.1f MB)\nSource: %3$s</string>
     <string name="nazuna_model_status_bundled_pending">Bundled: %1$s (%2$.1f MB)\nAuto-extracts on first conversion</string>
-    <string name="nazuna_model_status_missing">Nazuna model file (e.g. nazuna-xsmall-q8_0.gguf) not found.\nLocation: files/nazuna/ (or files/ime_reranker/)</string>
-    <string name="license_nazuna_summary">Apache License 2.0 (Bundled model · Q8_0)</string>
+    <string name="nazuna_model_status_missing">Nazuna model file (e.g. nazuna-xsmall-q4_k_m.gguf) not found.\nLocation: files/nazuna/ (or files/ime_reranker/)</string>
+    <string name="license_nazuna_summary">Apache License 2.0 (Bundled model · Q4_K_M)</string>
     <string name="license_nazuna_overview">On-device Japanese context reranker model Nazuna XSmall bundled in Sumire Keyboard (Full Edition). Automatically extracted to app storage on first use.</string>
-    <string name="license_nazuna_changes">Quantized to GGUF (Q8_0) with patched SentencePiece Unigram tokenizer metadata.</string>
+    <string name="license_nazuna_changes">Quantized to GGUF (Q4_K_M) with patched SentencePiece Unigram tokenizer metadata.</string>
     <string name="settings_optimization_master_category_title">All-in-One</string>
     <string name="settings_optimization_correction_category_title">Japanese Conversion &amp; Typo Correction</string>
     <string name="settings_optimization_editing_category_title">Quick Delete &amp; Editing</string>

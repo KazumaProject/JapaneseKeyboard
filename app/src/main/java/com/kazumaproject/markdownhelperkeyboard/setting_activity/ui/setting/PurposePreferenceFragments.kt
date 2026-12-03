@@ -51,7 +51,7 @@ private fun resolveNazunaRerankerSummary(context: Context): String {
     }
     if (CandidateRerankerProvider.hasBundledModelAsset(context)) {
         val sizeBytes = CandidateRerankerProvider.bundledModelSizeBytes(context)
-        val sizeMb = if (sizeBytes > 0L) sizeBytes / (1024.0 * 1024.0) else 34.2
+        val sizeMb = if (sizeBytes > 0L) sizeBytes / (1024.0 * 1024.0) else 20.9
         return context.getString(
             R.string.enable_joint_ime_reranker_summary_ready,
             CandidateRerankerProvider.TARGET_GGUF_FILENAME,
@@ -189,7 +189,7 @@ class NazunaPreferenceFragment : CommonPreferenceFragment() {
         val hasBundled = supported && CandidateRerankerProvider.hasBundledModelAsset(ctx)
         val bundledMb = if (hasBundled) {
             val bytes = CandidateRerankerProvider.bundledModelSizeBytes(ctx)
-            if (bytes > 0L) bytes / (1024.0 * 1024.0) else 34.2
+            if (bytes > 0L) bytes / (1024.0 * 1024.0) else 20.9
         } else {
             0.0
         }
