@@ -2,6 +2,8 @@ package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EXACT_DICTIONARY
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_LITERAL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KATAKANA
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_READING_CORRECTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO
@@ -31,6 +33,8 @@ object JointCandidatePoolBuilder {
     const val MAX_POOL_SIZE: Int = 12
     const val MAX_PER_BUCKET: Int = 4
 
+    private const val SYNTHETIC_KANA_ECHO_SCORE: Int = 6000
+
     /**
      * Layer A candidate types carrying real Viterbi / dictionary / learned scores for the active reading.
      * - `CANDIDATE_TYPE_KANA_TYPO_CORRECTION` is excluded because its `Candidate.score` is a synthetic
@@ -38,16 +42,29 @@ object JointCandidatePoolBuilder {
      * - `CANDIDATE_TYPE_PREDICTION` (longer prefix completions such as `ログイン後` for `ろぐいん`)
      *   is excluded so prefix predictions can never displace exact-length conversions at Rank #1;
      *   incomplete typo+tail rescues enter via `TAIL_PREDICTION` (`CANDIDATE_TYPE_CONVERSION`).
+     * - `CANDIDATE_TYPE_KATAKANA` / `CANDIDATE_TYPE_KANA_LITERAL`: `CandidateDisplayMerger` rewrites
+     *   real Viterbi katakana conversions (`ログイン`, `シンク`, `フルート`, `パソコン`) to
+     *   `CANDIDATE_TYPE_KATAKANA` while preserving their real Viterbi score & POS IDs. We MUST include
+     *   those real conversions and exclude ONLY synthetic `score == 6000 && leftId == null && rightId == null`
+     *   fallback echoes (`hirakanaAndKana`).
      */
     private val ELIGIBLE_POOL_TYPES: Set<Byte> = setOf(
         CANDIDATE_TYPE_CONVERSION,
         CANDIDATE_TYPE_EXACT_DICTIONARY,
+        CANDIDATE_TYPE_KANA_LITERAL,
+        CANDIDATE_TYPE_KATAKANA,
         CANDIDATE_TYPE_READING_CORRECTION,
         CANDIDATE_TYPE_USER_DICTIONARY,
         CANDIDATE_TYPE_LEARNED_DICTIONARY,
         CANDIDATE_TYPE_USER_TEMPLATE,
         CANDIDATE_TYPE_TEXT_MACRO,
     )
+
+    private fun isSyntheticKanaEcho(cand: Candidate): Boolean =
+        (cand.type == CANDIDATE_TYPE_KANA_LITERAL || cand.type == CANDIDATE_TYPE_KATAKANA) &&
+            cand.score == SYNTHETIC_KANA_ECHO_SCORE &&
+            cand.leftId == null &&
+            cand.rightId == null
 
     fun buildPool(
         rawInput: String,
@@ -59,7 +76,9 @@ object JointCandidatePoolBuilder {
         if (rawInput.isEmpty() || maxPoolSize <= 0) return emptyList()
 
         val eligibleLayerA = layerACandidates.filter { cand ->
-            cand.type in ELIGIBLE_POOL_TYPES && cand.string.isNotBlank()
+            cand.type in ELIGIBLE_POOL_TYPES &&
+                !isSyntheticKanaEcho(cand) &&
+                cand.string.isNotBlank()
         }
         val allLayerABase = eligibleLayerA
             .filter { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }

@@ -329,6 +329,162 @@ class SuiteDFullRerankerTest {
     }
 
     @Test
+    fun benchmarkTaku910Gboard40CasesAndLoginOnGetCandidatesOriginal() = runBlocking {
+        val gguf = resolveGgufFile()
+        assumeTrue("GGUF artifact not found at ${gguf.absolutePath}", gguf.isFile)
+
+        val scorer = AiRuntimeProseLmScorer(
+            defaultThreads = 4,
+            preferredMode = ImeRerankerEngine.MODE_AUTO,
+            defaultStyle = "standard",
+        )
+        try {
+            assertTrue("Failed to load GGUF: ${gguf.absolutePath}", scorer.load(gguf.absolutePath, threads = 4))
+            val reranker = ProseBayesianCandidateReranker(scorer, JointCandidateFusion.Config())
+
+            // First: test EXACT production path (`getCandidatesOriginal` -> `CandidateDisplayMerger.merge` -> `JointCandidatePoolBuilder` -> Layer C)
+            val loginRaw = com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateDisplayMerger.merge(
+                engine.getCandidatesOriginal(
+                    input = "ろぐいん",
+                    n = 8,
+                    enabledDictionaryCategories = emptySet(),
+                    userDictionaryRepository = userDict,
+                    learnRepository = null,
+                    isOmissionSearchEnable = true,
+                    enableTypoCorrectionJapaneseFlick = true,
+                    typoCorrectionOffsetScore = 3000,
+                    omissionSearchOffsetScore = 1900,
+                    beamWidth = 20,
+                    predictionConfig = PredictionConfig(
+                        japanesePredictionEnabled = true,
+                        aggressiveness = PredictionAggressiveness.STANDARD,
+                    ),
+                )
+            )
+            println(
+                "LOGIN_ORIG_TOP12 | " + loginRaw.take(12).joinToString(" | ") {
+                    "${it.string}(type=${it.type},score=${it.score},len=${it.length},mask=${it.correctionMask},leftId=${it.leftId})"
+                }
+            )
+            val loginPool = JointCandidatePoolBuilder.buildPool("ろぐいん", loginRaw, maxPoolSize = 8)
+            val loginReranked = reranker.rerank("", "", "ろぐいん", "standard", loginPool, 200L)
+            val loginFinal = if (loginReranked != null) {
+                JointCandidatePoolBuilder.mergeRerankedWithRemainder(loginReranked, loginRaw)
+            } else loginRaw
+            println("LOGIN_POOL | " + loginPool.joinToString(" | ") { "${it.surface}(type=${it.candidate.type},vit=${it.viterbiCost},typo=${it.typoChannelCost})" })
+            println("LOGIN_FINAL_TOP1 | ${loginFinal.firstOrNull()?.string}")
+            assertEquals("Production CandidateDisplayMerger path MUST keep ログイン at Rank #1 for ろぐいん", "ログイン", loginFinal.firstOrNull()?.string)
+
+            data class TakuCase(val group: String, val left: String, val reading: String, val right: String, val expected: String)
+            val takuCases = listOf(
+                // 1. いどう
+                TakuCase("いどう", "転勤で福岡支店に", "いどう", "", "異動"),
+                TakuCase("いどう", "教室に友達と", "いどう", "", "移動"),
+                // 2. しんく (dakuten omission: しんく/しんぐ)
+                TakuCase("しんく", "", "しんく", "のカーペット", "深紅"),
+                TakuCase("しんく", "", "しんく", "の工事", "シンク"),
+                TakuCase("しんく", "", "しんく", "はベッドと布団", "寝具"),
+                // 3. しかん (dakuten omission: しかん/じかん)
+                TakuCase("しかん", "", "しかん", "ブラシ", "歯間"),
+                TakuCase("しかん", "", "しかん", "が足りない", "時間"),
+                TakuCase("しかん", "自衛隊の", "しかん", "", "士官"),
+                // 4. いった
+                TakuCase("いった", "彼にゆっくり", "いった", "", "言った"),
+                TakuCase("いった", "北にゆっくり", "いった", "", "行った"),
+                // 5. こうけい (dakuten omission: こうけい/ごうけい)
+                TakuCase("こうけい", "", "こうけい", "金額", "合計"),
+                TakuCase("こうけい", "", "こうけい", "の大きなピストル", "口径"),
+                TakuCase("こうけい", "", "こうけい", "品の展示販売", "工芸"),
+                TakuCase("こうけい", "展望台からの", "こうけい", "", "光景"),
+                // 6. ほんき
+                TakuCase("ほんき", "", "ほんき", "はまもなく着陸", "本機"),
+                TakuCase("ほんき", "", "ほんき", "の発言", "本気"),
+                // 7. しんこう
+                TakuCase("しんこう", "前に", "しんこう", "", "進行"),
+                TakuCase("しんこう", "仏教を", "しんこう", "", "信仰"),
+                TakuCase("しんこう", "敵陣地に", "しんこう", "", "侵攻"),
+                // 8. きん
+                TakuCase("きん", "", "きん", "の器", "金"),
+                TakuCase("きん", "", "きん", "に汚染", "菌"),
+                // 9. かんそう
+                TakuCase("かんそう", "映画の", "かんそう", "", "感想"),
+                TakuCase("かんそう", "", "かんそう", "すると喉が痛くなる", "乾燥"),
+                TakuCase("かんそう", "マラソン大会は絶対", "かんそう", "", "完走"),
+                TakuCase("かんそう", "この曲の長い", "かんそう", "", "間奏"),
+                // 10. しかく
+                TakuCase("しかく", "三角と", "しかく", "", "四角"),
+                TakuCase("しかく", "", "しかく", "があるので注意", "死角"),
+                TakuCase("しかく", "", "しかく", "と聴覚", "視覚"),
+                TakuCase("しかく", "危険物を扱う", "しかく", "", "資格"),
+                // 11. こうてい
+                TakuCase("こうてい", "三国時代の", "こうてい", "", "皇帝"),
+                TakuCase("こうてい", "", "こうてい", "に休み時間集合", "校庭"),
+                TakuCase("こうてい", "首相の", "こうてい", "", "公邸"),
+                TakuCase("こうてい", "検査の厳密な", "こうてい", "", "工程"),
+                TakuCase("こうてい", "旅行の厳密な", "こうてい", "", "行程"),
+                // 12. てんか
+                TakuCase("てんか", "責任を彼に", "てんか", "", "転嫁"),
+                TakuCase("てんか", "食品に香料を", "てんか", "", "添加"),
+                TakuCase("てんか", "戦国時代に", "てんか", "を治めた", "天下"),
+                TakuCase("てんか", "炭火をなんとか", "てんか", "", "点火"),
+                // 13. なんこう
+                TakuCase("なんこう", "議論が１時間", "なんこう", "", "難航"),
+                TakuCase("なんこう", "", "なんこう", "を傷口に塗る", "軟膏"),
+                TakuCase("なんこう", "大阪", "なんこう", "", "南港"),
+                // 14. かつこう (sokuon + dakuten omission)
+                TakuCase("かつこう", "英語のきれいな", "かつこう", "", "学校"),
+                TakuCase("かつこう", "奇抜できれいな", "かつこう", "", "格好"),
+            )
+
+            var hits = 0
+            var poolMisses = 0
+            for (c in takuCases) {
+                val orig = com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateDisplayMerger.merge(
+                    engine.getCandidatesOriginal(
+                        input = c.reading,
+                        n = 8,
+                        enabledDictionaryCategories = emptySet(),
+                        userDictionaryRepository = userDict,
+                        learnRepository = null,
+                        isOmissionSearchEnable = true,
+                        enableTypoCorrectionJapaneseFlick = true,
+                        typoCorrectionOffsetScore = 3000,
+                        omissionSearchOffsetScore = 1900,
+                        beamWidth = 20,
+                        predictionConfig = PredictionConfig(
+                            japanesePredictionEnabled = true,
+                            aggressiveness = PredictionAggressiveness.STANDARD,
+                        ),
+                    )
+                )
+                val pool = JointCandidatePoolBuilder.buildPool(c.reading, orig, maxPoolSize = 8)
+                val inOrig = orig.any { it.string == c.expected }
+                val inPool = pool.any { it.surface == c.expected }
+                val reranked = reranker.rerank(
+                    leftContext = c.left,
+                    rightContext = c.right,
+                    rawInput = c.reading,
+                    style = "standard",
+                    candidates = pool,
+                    timeoutMs = 200L,
+                )
+                val merged = if (reranked != null) {
+                    JointCandidatePoolBuilder.mergeRerankedWithRemainder(reranked, orig)
+                } else orig
+                val a1 = orig.firstOrNull()?.string ?: ""
+                val c1 = merged.firstOrNull()?.string ?: ""
+                val ok = c1 == c.expected
+                if (ok) hits++
+                if (!inPool) poolMisses++
+                println("TAKU910 | ${if (ok) "PASS" else "MISS"} | [${c.left}]${c.reading}[${c.right}] | exp=${c.expected} | A1=$a1 -> C1=$c1 | inPool=$inPool(inOrig=$inOrig) | pool=[${pool.joinToString(",") { it.surface }}]")
+            }
+            println("TAKU910_SUMMARY | hits=$hits/${takuCases.size} poolMisses=$poolMisses")
+        } finally {
+            scorer.close()
+        }
+    }
+
+    @Test
     fun runSuiteDWithRealLayerCReranker() = runBlocking {
         assumeTrue(
             "Skipping Full Suite D Layer C benchmark unless -Dsumire.suited.enable=true",

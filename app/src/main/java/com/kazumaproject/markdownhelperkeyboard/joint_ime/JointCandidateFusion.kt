@@ -85,15 +85,23 @@ object JointCandidateFusion {
         val incumbentLm = if (incumbentIdx >= 0) lmScores[incumbentIdx] else Float.NEGATIVE_INFINITY
 
         // Partition suppressed typo challengers when the incumbent is a clean exact reading so
-        // high-frequency typo outliers (`なので`, `フルーツを`) neither hijack Rank #1 nor inflate
-        // the z-score std used to separate clean homophones (`拭く` vs `吹く`).
+        // high-frequency flick-typo outliers (`なので`, `フルーツを`) neither hijack Rank #1 nor
+        // inflate the z-score std used to separate clean homophones (`拭く` vs `吹く`).
+        // Pure dakuten/sokuon omission homophones (`しんく->寝具`, `こうけい->合計`, `しかん->時間`)
+        // remain active when external context is present so contextual disambiguation works like Gboard.
         val activeIndices = ArrayList<Int>(candidates.size)
         val suppressedIndices = ArrayList<Int>()
         for (i in candidates.indices) {
             val c = candidates[i]
+            val mask = c.candidate.correctionMask
+            val isPureOmission = c.sourceBucket != CandidatePoolBucket.LAYER_B_NEURAL &&
+                (mask and com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection.OMISSION) != 0 &&
+                (mask and com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection.JAPANESE_FLICK) == 0 &&
+                (mask and com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection.TAIL_PREDICTION) == 0
             val suppress = incumbentIsClean &&
                 !c.isUserOrLearnedExact &&
                 c.typoChannelCost > 0f &&
+                !(hasExternalContext && isPureOmission) &&
                 lmScores[i] < incumbentLm + config.cleanTypoNatGate
             if (suppress) {
                 suppressedIndices.add(i)
