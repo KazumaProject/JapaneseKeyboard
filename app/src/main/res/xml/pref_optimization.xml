@@ -37,6 +37,17 @@
             app:iconSpaceReserved="false"
             app:summary="@string/enable_joint_ime_reranker_preference_summary" />
 
+        <ListPreference
+            android:defaultValue="standard"
+            android:dependency="enable_joint_ime_reranker_preference"
+            android:dialogTitle="@string/joint_ime_reranker_style_preference_title"
+            android:entries="@array/joint_ime_reranker_style_entries"
+            android:entryValues="@array/joint_ime_reranker_style_values"
+            android:key="joint_ime_reranker_style_preference"
+            android:title="@string/joint_ime_reranker_style_preference_title"
+            app:iconSpaceReserved="false"
+            app:useSimpleSummaryProvider="true" />
+
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/settings_optimization_editing_category_title">

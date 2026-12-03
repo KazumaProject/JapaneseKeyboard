@@ -1,69 +1,101 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import kotlin.math.sqrt
 
 /**
- * Bayesian score fusion for Layer C PROSE Reranker (DESIGN.md Section 5.2):
+ * Calibrated raw-nat log-linear Bayesian fusion for Layer C PROSE Reranker (Phase 3A):
  *
- *   S_final(c) = w_lm * Z_prose(c)
- *              - w_vit * Z_vit(c)
- *              - w_typo * C_typo(c)
+ *   S_final(c) = w_lm * log P_LM(c | L, R)
+ *              - beta_vit(ctx) * (cost_vit(c) - min_vit) / 1000.0
+ *              - beta_edit(channel, ctx) * C_typo(c)
  *              - w_pred * 1[pred(c)] * phi(delta_L)
  *
- * Enforces hard protection invariants:
+ * Why raw-nat log-linear (instead of per-pool z-score normalization):
+ *  1. Outlier-invariant: a single high-frequency or rare garbage candidate in the pool can never
+ *     inflate `std` and compress the semantic margin between valid homophones.
+ *  2. Train-test aligned: matches `JapaneseReranker` Stage-2/v6 training (`alpha = 0.0`,
+ *     `fusion_cost_scale = 1000.0`) directly in nat units.
+ *  3. Four orthogonal edit channels: `CLEAN`, `PURE_OMISSION` (dakuten/sokuon omission homophones),
+ *     `FLICK_OR_TAIL`, and `LAYER_B_NEURAL`.
+ *
+ * Hard protection invariants:
  *  1. Exact user/learned/template/macro candidates (`isUserOrLearnedExact`) are pinned at Rank #1.
  *  2. Standalone unigram matches (`isStandaloneUnigram`) can never be displaced by a tail prediction.
  *  3. Invalid / NaN / mismatched LM score arrays return `null` for lossless fallback to Phase 1 order.
  */
 object JointCandidateFusion {
 
+    /** Orthogonal edit provenance channel for Bayesian acoustic/typing-channel weighting. */
+    enum class EditChannel {
+        CLEAN,
+        PURE_OMISSION,
+        FLICK_OR_TAIL,
+        LAYER_B_NEURAL,
+    }
+
     /**
-     * Fusion hyperparameters calibrated on Suite D with `v5_xsmall` and `alpha = 0.0` (exact joint
-     * log-likelihood).
+     * Calibrated log-linear fusion hyperparameters (nat units; `cost_scale = 1000.0`, matching
+     * `train_v5_*.yaml` and Phase 3 `v6` training).
      *
-     * - [wLayerBTypo]: extra edit-channel penalty specifically for `LAYER_B_NEURAL` candidates so
-     *   mid-typing neural hallucinations (e.g. `えびて -> テレビで`) cannot hijack natural Layer A hits.
-     * - [minPromotionMargin]: Rank #1 hysteresis margin over Layer A's incumbent Rank #1 to stop
-     *   coin-flip jitter while still promoting clear semantic/homophone winners (`服を + 着る`).
+     * - [betaVitNoisy]: Viterbi weight for typo/omission-noisy inputs (Suite D D1..D4).
+     * - [betaVitCleanSentence]: Viterbi weight for clean multi-clause sentences without external context.
+     * - [betaVitWithContext]: lighter Viterbi weight when non-empty external left/right context is
+     *   present, preventing context-free unigram frequency from overriding strong contextual LM wins.
+     * - [betaLayerBTypo]: edit-channel penalty (nats per typo unit) for `LAYER_B_NEURAL` candidates.
+     * - [cleanTypoNatGate]: minimum raw-nat LM advantage (~665x) required for a flick-typo or Layer B
+     *   candidate to challenge a clean exact-reading incumbent (pure omission homophones remain active
+     *   whenever external context is present).
+     * - [minPromotionMarginNats]: pool-independent hysteresis margin in nats (~1.65x probability ratio)
+     *   to stop coin-flip Rank #1 jitter.
      */
     data class Config(
         val wLm: Float = 1.00f,
-        val wVit: Float = 0.50f,
-        /**
-         * Reduced Viterbi weight when non-empty external left/right context is present (`服を+着る`,
-         * `ギターを+弾く`, `こうじ+菌→麹`). Never applied to context-free short words (`ろく`),
-         * which keep full `wVit = 0.50` so dictionary frequency is never scrambled (`ろく -> 鹿`).
-         */
-        val wVitWithContext: Float = 0.12f,
-        /**
-         * Moderate Viterbi weight for clean multi-clause sentences (`rawInputLen >= 5`) with no
-         * external context (e.g. `かぜぐすりがよくききます`, `ぬのでふるーとをふく`).
-         */
-        val wVitCleanSentence: Float = 0.15f,
-        val wTypo: Float = 0.0f,
+        val betaVitNoisy: Float = 1.00f,
+        val betaVitCleanSentence: Float = 0.50f,
+        val betaVitWithContext: Float = 0.25f,
+        val betaOmissionWithContext: Float = 0.0f,
+        val betaFlickTypo: Float = 0.0f,
+        val betaLayerBTypo: Float = 2.50f,
         val wPred: Float = 0.0f,
-        val wLayerBTypo: Float = 0.70f,
+        val cleanTypoNatGate: Float = 6.50f,
         /**
-         * Clean-input typo guard (raw log-likelihood nats). When Layer A's incumbent Rank #1 is a
-         * clean exact reading (`typoChannelCost == 0`), a typo-edited candidate (`なので`, `フルーツを`,
-         * `プレートを`) must beat the clean incumbent by at least this many nats (~665x probability
-         * ratio) to compete — blocking clean-input hijacks while still rescuing broken garbage
-         * segmentations (which show +7.6 to +28 nats improvement on Suite D).
+         * Maximum Viterbi cost excess above a clean exact-reading incumbent allowed for a
+         * flick-typo / Layer B challenger to rescue a genuinely broken segmentation.
+         * Clean valid words (`平米`, `布で`, `フルートを`) have much lower Viterbi cost than
+         * flick-typo alternatives (`平成`, `なので`, `フルーツを`) and are thus 100% protected,
+         * while broken clean segmentations (`て神を丁寧に書き目`) have higher Viterbi cost than
+         * the true corrected reading (`手紙を丁寧に書きます`) and are still rescued.
          */
-        val cleanTypoNatGate: Float = 6.5f,
-        val minPromotionMargin: Float = 0.20f,
+        val cleanTypoMaxViterbiExcess: Int = 500,
+        val minPromotionMarginNats: Float = 0.50f,
     )
 
     data class FusedCandidate(
         val input: RerankCandidateInput,
         val lmScore: Float,
+        /** LM score relative to the best active candidate in raw nats (<= 0f; 0f for LM winner). */
         val zProse: Float,
+        /** Viterbi cost delta above pool minimum in 1000-cost units (>= 0f). */
         val zVit: Float,
         val finalScore: Float,
+        val channel: EditChannel = EditChannel.CLEAN,
     )
 
-    private const val LM_MIN_STD: Double = 1.0
-    private const val VIT_MIN_STD: Double = 500.0
+    internal fun classifyChannel(input: RerankCandidateInput): EditChannel {
+        if (input.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL) {
+            return EditChannel.LAYER_B_NEURAL
+        }
+        val mask = input.candidate.correctionMask
+        val hasOmission = (mask and ConversionCorrection.OMISSION) != 0
+        val hasFlick = (mask and ConversionCorrection.JAPANESE_FLICK) != 0
+        val hasTail = (mask and ConversionCorrection.TAIL_PREDICTION) != 0 || input.predictedExtraChars > 0
+        return when {
+            !hasOmission && !hasFlick && !hasTail && input.typoChannelCost == 0f -> EditChannel.CLEAN
+            hasOmission && !hasFlick && !hasTail -> EditChannel.PURE_OMISSION
+            else -> EditChannel.FLICK_OR_TAIL
+        }
+    }
 
     fun fuseAndRank(
         candidates: List<RerankCandidateInput>,
@@ -77,32 +109,29 @@ object JointCandidateFusion {
             if (s.isNaN() || s.isInfinite()) return null
         }
 
+        val channels = Array(candidates.size) { classifyChannel(candidates[it]) }
         val incumbentIdx = candidates.indexOfFirst { !it.isUserOrLearnedExact }
         val incumbent = if (incumbentIdx >= 0) candidates[incumbentIdx] else null
-        val incumbentIsClean = incumbent != null &&
-            incumbent.typoChannelCost == 0f &&
-            incumbent.predictedExtraChars == 0
+        val incumbentIsClean = incumbentIdx >= 0 && channels[incumbentIdx] == EditChannel.CLEAN
         val incumbentLm = if (incumbentIdx >= 0) lmScores[incumbentIdx] else Float.NEGATIVE_INFINITY
 
-        // Partition suppressed typo challengers when the incumbent is a clean exact reading so
-        // high-frequency flick-typo outliers (`なので`, `フルーツを`) neither hijack Rank #1 nor
-        // inflate the z-score std used to separate clean homophones (`拭く` vs `吹く`).
+        // Clean-input guard: when Layer A's incumbent Rank #1 is a clean exact reading, suppress
+        // flick-typo / Layer B challengers unless they overcome `cleanTypoNatGate` (+6.5 nats).
         // Pure dakuten/sokuon omission homophones (`しんく->寝具`, `こうけい->合計`, `しかん->時間`)
-        // remain active when external context is present so contextual disambiguation works like Gboard.
+        // remain active whenever external left/right context is present.
         val activeIndices = ArrayList<Int>(candidates.size)
         val suppressedIndices = ArrayList<Int>()
         for (i in candidates.indices) {
             val c = candidates[i]
-            val mask = c.candidate.correctionMask
-            val isPureOmission = c.sourceBucket != CandidatePoolBucket.LAYER_B_NEURAL &&
-                (mask and com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection.OMISSION) != 0 &&
-                (mask and com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection.JAPANESE_FLICK) == 0 &&
-                (mask and com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection.TAIL_PREDICTION) == 0
+            val ch = channels[i]
+            val canRescueBrokenClean = incumbent != null &&
+                lmScores[i] >= incumbentLm + config.cleanTypoNatGate &&
+                c.viterbiCost <= incumbent.viterbiCost + config.cleanTypoMaxViterbiExcess
             val suppress = incumbentIsClean &&
                 !c.isUserOrLearnedExact &&
-                c.typoChannelCost > 0f &&
-                !(hasExternalContext && isPureOmission) &&
-                lmScores[i] < incumbentLm + config.cleanTypoNatGate
+                ch != EditChannel.CLEAN &&
+                !(hasExternalContext && ch == EditChannel.PURE_OMISSION) &&
+                !canRescueBrokenClean
             if (suppress) {
                 suppressedIndices.add(i)
             } else {
@@ -110,41 +139,55 @@ object JointCandidateFusion {
             }
         }
 
-        val activeLm = FloatArray(activeIndices.size) { lmScores[activeIndices[it]] }
-        val activeVit = FloatArray(activeIndices.size) { candidates[activeIndices[it]].viterbiCost.toFloat() }
-        val zProseActive = zNormalize(activeLm, minStd = LM_MIN_STD)
-        val zVitActive = zNormalize(activeVit, minStd = VIT_MIN_STD)
-        val effectiveWVit = when {
-            hasExternalContext -> config.wVitWithContext
-            incumbentIsClean && rawInputLength >= 5 -> config.wVitCleanSentence
-            else -> config.wVit
+        var minActiveVit = Int.MAX_VALUE
+        var maxActiveLm = Float.NEGATIVE_INFINITY
+        for (i in activeIndices) {
+            val v = candidates[i].viterbiCost
+            if (v < minActiveVit) minActiveVit = v
+            val lm = lmScores[i]
+            if (lm > maxActiveLm) maxActiveLm = lm
+        }
+        if (minActiveVit == Int.MAX_VALUE) minActiveVit = 0
+        if (maxActiveLm == Float.NEGATIVE_INFINITY) maxActiveLm = 0f
+
+        val effectiveBetaVit = when {
+            hasExternalContext -> config.betaVitWithContext
+            incumbentIsClean && rawInputLength >= 5 -> config.betaVitCleanSentence
+            else -> config.betaVitNoisy
         }
 
         val scored = ArrayList<FusedCandidate>(activeIndices.size)
-        for (pos in activeIndices.indices) {
-            val i = activeIndices[pos]
+        for (i in activeIndices) {
             val c = candidates[i]
+            val ch = channels[i]
+            val deltaVitUnits = ((c.viterbiCost - minActiveVit).coerceAtLeast(0)) / 1000.0f
             val predPenalty = if (c.predictedExtraChars > 0) {
                 config.wPred * lengthPenaltyPhi(c.predictedExtraChars)
             } else {
                 0f
             }
-            val typoWeight = if (c.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL) {
-                config.wTypo + config.wLayerBTypo
-            } else {
-                config.wTypo
+            val editPenalty = when (ch) {
+                EditChannel.CLEAN -> 0f
+                EditChannel.PURE_OMISSION -> if (hasExternalContext) {
+                    config.betaOmissionWithContext * c.typoChannelCost
+                } else {
+                    config.betaFlickTypo * c.typoChannelCost
+                }
+                EditChannel.FLICK_OR_TAIL -> config.betaFlickTypo * c.typoChannelCost
+                EditChannel.LAYER_B_NEURAL -> config.betaLayerBTypo * c.typoChannelCost
             }
-            val finalScore = config.wLm * zProseActive[pos] -
-                effectiveWVit * zVitActive[pos] -
-                typoWeight * c.typoChannelCost -
+            val finalScore = config.wLm * lmScores[i] -
+                effectiveBetaVit * deltaVitUnits -
+                editPenalty -
                 predPenalty
             scored.add(
                 FusedCandidate(
                     input = c,
                     lmScore = lmScores[i],
-                    zProse = zProseActive[pos],
-                    zVit = zVitActive[pos],
+                    zProse = lmScores[i] - maxActiveLm,
+                    zVit = deltaVitUnits,
                     finalScore = finalScore,
+                    channel = ch,
                 )
             )
         }
@@ -157,11 +200,11 @@ object JointCandidateFusion {
             .sortedByDescending { it.finalScore }
             .toMutableList()
 
-        // Rank #1 stability hysteresis: keep Layer A's incumbent Rank #1 unless the top challenger
-        // wins by at least `minPromotionMargin` (eliminates borderline coin-flip jitter).
-        if (config.minPromotionMargin > 0f && incumbentSurface != null && unProtected.size > 1) {
+        // Pool-independent raw-nat hysteresis: keep Layer A's incumbent Rank #1 unless the top
+        // challenger beats it by at least `minPromotionMarginNats`.
+        if (config.minPromotionMarginNats > 0f && incumbentSurface != null && unProtected.size > 1) {
             val incIdx = unProtected.indexOfFirst { it.input.surface == incumbentSurface }
-            if (incIdx > 0 && unProtected[0].finalScore < unProtected[incIdx].finalScore + config.minPromotionMargin) {
+            if (incIdx > 0 && unProtected[0].finalScore < unProtected[incIdx].finalScore + config.minPromotionMarginNats) {
                 val inc = unProtected.removeAt(incIdx)
                 unProtected.add(0, inc)
             }
@@ -175,15 +218,16 @@ object JointCandidateFusion {
         }
 
         // Append suppressed typo challengers after active candidates (ordered by Viterbi cost) so
-        // they stay available lower in the strip without hijacking Rank #1.
+        // they remain accessible lower in the strip without hijacking Rank #1.
         val suppressed = suppressedIndices
             .map { i ->
                 FusedCandidate(
                     input = candidates[i],
                     lmScore = lmScores[i],
-                    zProse = 0f,
-                    zVit = 0f,
-                    finalScore = -100f - candidates[i].viterbiCost / 10000f,
+                    zProse = lmScores[i] - maxActiveLm,
+                    zVit = ((candidates[i].viterbiCost - minActiveVit).coerceAtLeast(0)) / 1000.0f,
+                    finalScore = -1000f - candidates[i].viterbiCost / 10000f,
+                    channel = channels[i],
                 )
             }
             .sortedBy { it.input.viterbiCost }
@@ -197,21 +241,4 @@ object JointCandidateFusion {
 
     internal fun lengthPenaltyPhi(extraChars: Int): Float =
         if (extraChars <= 0) 0f else sqrt(extraChars.toFloat())
-
-    private fun zNormalize(values: FloatArray, minStd: Double): FloatArray {
-        val n = values.size
-        if (n <= 1) return FloatArray(n)
-        var sum = 0.0
-        for (v in values) sum += v
-        val mean = sum / n
-        var varSum = 0.0
-        for (v in values) {
-            val d = v - mean
-            varSum += d * d
-        }
-        val std = sqrt(varSum / n)
-        if (std < 1e-4) return FloatArray(n)
-        val denom = maxOf(std, minStd)
-        return FloatArray(n) { ((values[it] - mean) / denom).toFloat() }
-    }
 }

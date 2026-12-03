@@ -1019,6 +1019,9 @@ object AppPreference {
     private val ENABLE_JOINT_IME_RERANKER =
         Pair("enable_joint_ime_reranker_preference", true)
 
+    private val JOINT_IME_RERANKER_STYLE =
+        Pair("joint_ime_reranker_style_preference", "standard")
+
     private val ENABLE_SMART_JAPANESE_CORRECTION =
         Pair("enable_smart_japanese_correction_preference", true)
 
@@ -5108,6 +5111,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(ENABLE_JOINT_IME_RERANKER.first, value)
+        }
+
+    var joint_ime_reranker_style_preference: String
+        get() = preferences.getString(
+            JOINT_IME_RERANKER_STYLE.first,
+            JOINT_IME_RERANKER_STYLE.second
+        ) ?: JOINT_IME_RERANKER_STYLE.second
+        set(value) = preferences.edit {
+            it.putString(JOINT_IME_RERANKER_STYLE.first, value)
         }
 
     var enable_typo_correction_qwerty_english_keyboard_preference: Boolean

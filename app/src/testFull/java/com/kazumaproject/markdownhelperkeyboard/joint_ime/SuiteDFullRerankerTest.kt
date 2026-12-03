@@ -375,6 +375,49 @@ class SuiteDFullRerankerTest {
             println("LOGIN_FINAL_TOP1 | ${loginFinal.firstOrNull()?.string}")
             assertEquals("Production CandidateDisplayMerger path MUST keep ログイン at Rank #1 for ろぐいん", "ログイン", loginFinal.firstOrNull()?.string)
 
+            // Verify clean katakana words are NEVER broken through CandidateDisplayMerger + Layer C
+            for ((reading, expectedKata) in listOf(
+                "ぱそこん" to "パソコン",
+                "すまほ" to "スマホ",
+                "かめら" to "カメラ",
+                "こーひー" to "コーヒー",
+                "ふるーと" to "フルート",
+            )) {
+                val mergedOrig = com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateDisplayMerger.merge(
+                    engine.getCandidatesOriginal(
+                        input = reading,
+                        n = 8,
+                        enabledDictionaryCategories = emptySet(),
+                        userDictionaryRepository = userDict,
+                        learnRepository = null,
+                        isOmissionSearchEnable = true,
+                        enableTypoCorrectionJapaneseFlick = true,
+                        typoCorrectionOffsetScore = 3000,
+                        omissionSearchOffsetScore = 1900,
+                        beamWidth = 20,
+                        predictionConfig = PredictionConfig(japanesePredictionEnabled = true, aggressiveness = PredictionAggressiveness.STANDARD),
+                    )
+                )
+                val p = JointCandidatePoolBuilder.buildPool(reading, mergedOrig, maxPoolSize = 8)
+                val rr = reranker.rerank("", "", reading, "standard", p, 200L)
+                val top1 = (if (rr != null) JointCandidatePoolBuilder.mergeRerankedWithRemainder(rr, mergedOrig) else mergedOrig).firstOrNull()?.string
+                assertEquals("Katakana word '$reading' must remain '$expectedKata'", expectedKata, top1)
+            }
+
+            // Verify 5x repeated deterministic execution produces identical Top-1
+            val wearOrig = com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateDisplayMerger.merge(
+                engine.getCandidatesOriginal(
+                    input = "きる", n = 8, enabledDictionaryCategories = emptySet(),
+                    userDictionaryRepository = userDict, learnRepository = null,
+                    isOmissionSearchEnable = true, enableTypoCorrectionJapaneseFlick = true,
+                    typoCorrectionOffsetScore = 3000, omissionSearchOffsetScore = 1900, beamWidth = 20,
+                    predictionConfig = PredictionConfig(japanesePredictionEnabled = true, aggressiveness = PredictionAggressiveness.STANDARD),
+                )
+            )
+            val wearPool = JointCandidatePoolBuilder.buildPool("きる", wearOrig, maxPoolSize = 8)
+            val repeatedTop1s = (1..5).map { reranker.rerank("服を", "", "きる", "standard", wearPool, 200L)?.firstOrNull()?.string }
+            assertEquals("5x repeated execution must be 100% deterministic", listOf("着る", "着る", "着る", "着る", "着る"), repeatedTop1s)
+
             data class TakuCase(val group: String, val left: String, val reading: String, val right: String, val expected: String)
             val takuCases = listOf(
                 // 1. いどう

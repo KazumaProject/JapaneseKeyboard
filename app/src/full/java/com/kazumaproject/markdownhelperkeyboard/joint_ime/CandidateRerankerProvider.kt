@@ -99,11 +99,14 @@ private class LazyAiRuntimeCandidateReranker(
         leftContext: String,
         rightContext: String,
         rawInput: String,
+        style: String,
         candidates: List<RerankCandidateInput>,
     ): String {
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
         val clippedRight = CandidateReranker.clipRightContext(rightContext)
-        return buildString(clippedLeft.length + clippedRight.length + rawInput.length + candidates.size * 8) {
+        val normalizedStyle = style.ifEmpty { "standard" }
+        return buildString(clippedLeft.length + clippedRight.length + rawInput.length + normalizedStyle.length + candidates.size * 8) {
+            append(normalizedStyle).append('\u001F')
             append(clippedLeft).append('\u001F')
             append(clippedRight).append('\u001F')
             append(rawInput).append('\u001F')
@@ -117,10 +120,11 @@ private class LazyAiRuntimeCandidateReranker(
         leftContext: String,
         rightContext: String,
         rawInput: String,
+        style: String,
         candidates: List<RerankCandidateInput>,
     ): List<Candidate>? {
         if (!scorer.isLoaded || candidates.size <= 1) return null
-        val key = buildCacheKey(leftContext, rightContext, rawInput, candidates)
+        val key = buildCacheKey(leftContext, rightContext, rawInput, style, candidates)
         val orderedSurfaces = synchronized(cacheLock) { rerankCache[key] } ?: return null
         val bySurface = candidates.associateBy { it.surface }
         val resolved = orderedSurfaces.mapNotNull { bySurface[it]?.candidate }
@@ -194,27 +198,29 @@ private class LazyAiRuntimeCandidateReranker(
         timeoutMs: Long,
     ): List<Candidate>? {
         if (!scorer.isLoaded || candidates.size <= 1) return null
-        getCachedRerank(leftContext, rightContext, rawInput, candidates)?.let { return it }
+        val effectiveStyle = style.ifEmpty { "standard" }
+        getCachedRerank(leftContext, rightContext, rawInput, effectiveStyle, candidates)?.let { return it }
         val t0 = System.nanoTime()
         val beforeTop1 = candidates.firstOrNull()?.surface
         val reranked = delegate.rerank(
             leftContext = leftContext,
             rightContext = rightContext,
             rawInput = rawInput,
-            style = style.ifEmpty { "standard" },
+            style = effectiveStyle,
             candidates = candidates,
             timeoutMs = timeoutMs,
         )
         val elapsedMs = (System.nanoTime() - t0) / 1e6
         if (reranked != null) {
-            val key = buildCacheKey(leftContext, rightContext, rawInput, candidates)
+            val key = buildCacheKey(leftContext, rightContext, rawInput, effectiveStyle, candidates)
             synchronized(cacheLock) {
                 rerankCache[key] = reranked.map { it.string }
             }
             Timber.d(
-                "JointReranker: K=%d %.1fms left='%s'(%d) '%s' -> '%s' (was '%s')",
+                "JointReranker: K=%d %.1fms style=%s left='%s'(%d) '%s' -> '%s' (was '%s')",
                 candidates.size,
                 elapsedMs,
+                effectiveStyle,
                 leftContext.takeLast(8),
                 leftContext.length,
                 rawInput,

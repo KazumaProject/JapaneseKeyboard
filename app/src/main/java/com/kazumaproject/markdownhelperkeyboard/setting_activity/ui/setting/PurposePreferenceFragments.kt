@@ -124,6 +124,10 @@ class OptimizationPreferenceFragment : CommonPreferenceFragment() {
                 }
             }
         }
+        findPreference<Preference>("joint_ime_reranker_style_preference")?.apply {
+            conditionVisible = CandidateRerankerProvider.isSupported
+            isEnabled = rerankOn
+        }
     }
 }
 
@@ -242,6 +246,10 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
                     getString(R.string.enable_joint_ime_reranker_summary_missing)
                 }
             }
+        }
+        findPreference<Preference>("joint_ime_reranker_style_preference")?.apply {
+            conditionVisible = CandidateRerankerProvider.isSupported
+            isEnabled = preferences.getBoolean("enable_joint_ime_reranker_preference", true)
         }
     }
 }

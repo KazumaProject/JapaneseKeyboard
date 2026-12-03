@@ -1129,6 +1129,11 @@
     <string name="settings_optimization_correction_category_title">日本語変換・誤字補正の最適化</string>
     <string name="settings_optimization_editing_category_title">削除・編集操作の最適化</string>
     <string name="enable_smart_japanese_correction_preference_title">日本語入力の最適化（まとめて有効化）</string>
+    <string name="joint_ime_reranker_style_preference_title">変換の表記スタイル</string>
+    <string name="joint_ime_reranker_style_standard">標準（バランス）</string>
+    <string name="joint_ime_reranker_style_formal">漢字多め（硬め）</string>
+    <string name="joint_ime_reranker_style_kana">かな多め（やわらかめ）</string>
+    <string name="joint_ime_reranker_style_none">指定なし（自然な文脈優先）</string>
     <string name="enable_smart_japanese_correction_preference_summary">フリック誤字補正・修飾キー省略入力・文脈リランカーを一括でオン／オフします。</string>
     <string name="enable_smart_japanese_correction_preference_summary_lite">フリック誤字補正・修飾キー省略入力を一括でオン／オフします。</string>
     <string name="enable_joint_ime_reranker_preference_title">文脈リランカー変換（Full / Beta）</string>

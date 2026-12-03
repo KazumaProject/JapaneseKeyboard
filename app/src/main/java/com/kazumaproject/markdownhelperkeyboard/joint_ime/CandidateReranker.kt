@@ -92,6 +92,7 @@ interface CandidateReranker {
         leftContext: String,
         rightContext: String,
         rawInput: String,
+        style: String = "standard",
         candidates: List<RerankCandidateInput>,
     ): List<Candidate>? = null
 
@@ -106,11 +107,12 @@ interface CandidateReranker {
 
     companion object {
         /**
-         * Async non-blocking rerank safety deadline (ms). Typical latency with K<=8 & prefix-tree
-         * sharing on Pixel 6 is ~20-38ms; 120ms prevents sporadic timeout flips when the SoC is
-         * ramping up from idle, while any new keystroke still cancels in-flight work immediately.
+         * Async/inline rerank safety ceiling (ms). Typical latency with K<=8 & prefix-tree sharing
+         * on Pixel 6 is ~25-55ms, spiking to ~110-140ms when Tensor G1 clocks down to LITTLE cores.
+         * 300ms eliminates sporadic timeout fallbacks on identical readings, while any newer
+         * keystroke still supersedes/discards in-flight work immediately.
          */
-        const val DEFAULT_TIMEOUT_MS: Long = 120L
+        const val DEFAULT_TIMEOUT_MS: Long = 300L
         const val MAX_LEFT_CONTEXT_CHARS: Int = 64
         const val MAX_RIGHT_CONTEXT_CHARS: Int = 24
 

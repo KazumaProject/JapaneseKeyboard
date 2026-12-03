@@ -1254,6 +1254,11 @@
     <string name="settings_optimization_correction_category_title">Japanese Conversion &amp; Typo Correction</string>
     <string name="settings_optimization_editing_category_title">Quick Delete &amp; Editing</string>
     <string name="enable_smart_japanese_correction_preference_title">Smart Japanese Optimization</string>
+    <string name="joint_ime_reranker_style_preference_title">Conversion Notation Style</string>
+    <string name="joint_ime_reranker_style_standard">Standard (Balanced)</string>
+    <string name="joint_ime_reranker_style_formal">Formal (More Kanji)</string>
+    <string name="joint_ime_reranker_style_kana">Soft (More Hiragana)</string>
+    <string name="joint_ime_reranker_style_none">Neutral (Context Only)</string>
     <string name="enable_smart_japanese_correction_preference_summary">Toggle flick typo correction, modifier-key omission, and context reranking together.</string>
     <string name="enable_smart_japanese_correction_preference_summary_lite">Toggle flick typo correction and modifier-key omission together.</string>
     <string name="enable_joint_ime_reranker_preference_title">Context Candidate Reranker (Full / Beta)</string>

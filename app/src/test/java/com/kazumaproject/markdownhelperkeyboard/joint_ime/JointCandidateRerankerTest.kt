@@ -331,11 +331,92 @@ class JointCandidateRerankerTest {
         )
         assertEquals("Clean exact reading must not be hijacked by flick-typo challenger", "布で", fusedCleanGuard?.first()?.input?.surface)
 
+        // High-LM flick-typo (`平成` +10 nats) must STILL NOT hijack a clean low-cost word (`平米`)
+        val cleanHeibei = RerankCandidateInput(
+            candidate = cand("平米", 6200, yomi = "へいべい", length = 4),
+            surface = "平米",
+            reading = "へいべい",
+            viterbiCost = 6200,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val typoHeisei = RerankCandidateInput(
+            candidate = cand("平成", 8200, yomi = "へいせい", length = 4, mask = ConversionCorrection.JAPANESE_FLICK),
+            surface = "平成",
+            reading = "へいせい",
+            viterbiCost = 8200,
+            typoChannelCost = 0.75f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val fusedHeibeiGuard = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(cleanHeibei, typoHeisei),
+            lmScores = floatArrayOf(-15.0f, -5.0f),
+        )
+        assertEquals("Clean word 平米 must NEVER be hijacked by flick-typo 平成", "平米", fusedHeibeiGuard?.first()?.input?.surface)
+
+        val brokenClean = RerankCandidateInput(
+            candidate = cand("て神を丁寧に書き目", 22045, yomi = "てかみをていねいにかきめ", length = 12),
+            surface = "て神を丁寧に書き目",
+            reading = "てかみをていねいにかきめ",
+            viterbiCost = 22045,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val rescuedTypo = RerankCandidateInput(
+            candidate = cand("手紙を丁寧に書きます", 21436, yomi = "てがみをていねいにかきます", length = 13, mask = ConversionCorrection.OMISSION or ConversionCorrection.TAIL_PREDICTION),
+            surface = "手紙を丁寧に書きます",
+            reading = "てがみをていねいにかきます",
+            viterbiCost = 21436,
+            typoChannelCost = 1.20f,
+            predictedExtraChars = 1,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
         val fusedBrokenRescue = JointCandidateFusion.fuseAndRank(
-            candidates = listOf(cleanNuno, typoNanode),
+            candidates = listOf(brokenClean, rescuedTypo),
             lmScores = floatArrayOf(-47.42f, -29.12f),
         )
-        assertEquals("Broken clean segmentation (+18.3 nats gap) must still be rescued", "なので", fusedBrokenRescue?.first()?.input?.surface)
+        assertEquals("Broken clean segmentation (+18.3 nats gap & lower Viterbi) must still be rescued", "手紙を丁寧に書きます", fusedBrokenRescue?.first()?.input?.surface)
+
+        // 7. Real CandidateDisplayMerger katakana conversion (leftId != null, score != 6000) stays in pool
+        val realKatakana = Candidate(
+            string = "ログイン",
+            type = CANDIDATE_TYPE_KATAKANA,
+            length = 4.toUByte(),
+            score = 5010,
+            leftId = 1841,
+            rightId = 1841,
+        )
+        val syntheticEcho = Candidate(
+            string = "ダミー",
+            type = CANDIDATE_TYPE_KATAKANA,
+            length = 3.toUByte(),
+            score = 6000,
+        )
+        val kataPool = JointCandidatePoolBuilder.buildPool("ろぐいん", listOf(realKatakana, syntheticEcho))
+        assertTrue("Real katakana conversion must enter pool", kataPool.any { it.surface == "ログイン" })
+        assertTrue("Synthetic score=6000 echo must be excluded", kataPool.none { it.surface == "ダミー" })
+
+        // 8. Raw-nat log-linear fusion is outlier-invariant (a -90 nat outlier never compresses clean margin)
+        val candWear = RerankCandidateInput(cand("着る", 6200, "きる", 2), "着る", "きる", 6200, 0f, 0, false, false)
+        val candCut = RerankCandidateInput(cand("切る", 5200, "きる", 2), "切る", "きる", 5200, 0f, 0, false, false)
+        val candOutlier = RerankCandidateInput(cand("ギル", 9000, "ぎる", 2), "ギル", "ぎる", 9000, 0f, 0, false, false)
+        val withoutOutlier = JointCandidateFusion.fuseAndRank(listOf(candCut, candWear), floatArrayOf(-8.3f, -5.6f), hasExternalContext = true)!!
+        val withOutlier = JointCandidateFusion.fuseAndRank(listOf(candCut, candWear, candOutlier), floatArrayOf(-8.3f, -5.6f, -95.0f), hasExternalContext = true)!!
+        assertEquals("着る", withoutOutlier.first().input.surface)
+        assertEquals("着る", withOutlier.first().input.surface)
+        assertEquals(
+            "Score margin between 着る and 切る must be invariant to extreme outliers",
+            withoutOutlier[0].finalScore - withoutOutlier[1].finalScore,
+            withOutlier[0].finalScore - withOutlier[1].finalScore,
+            1e-4f,
+        )
     }
 
     @Test

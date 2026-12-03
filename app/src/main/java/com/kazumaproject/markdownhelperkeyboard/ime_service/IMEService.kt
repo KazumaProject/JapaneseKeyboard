@@ -20679,17 +20679,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 maxPoolSize = 8,
             )
             if (syncPool.size > 1) {
-                candidateReranker.getCachedRerank(lc, rc, insertString, syncPool)
-                    ?: runCatching {
-                        candidateReranker.rerank(
-                            leftContext = lc,
-                            rightContext = rc,
-                            rawInput = insertString,
-                            style = "standard",
-                            candidates = syncPool,
-                            timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
-                        )
-                    }.getOrNull()
+                val rerankerStyle = appPreference.joint_ime_reranker_style_preference
+                candidateReranker.getCachedRerank(lc, rc, insertString, rerankerStyle, syncPool)
+                    ?: withContext(Dispatchers.Default) {
+                        runCatching {
+                            candidateReranker.rerank(
+                                leftContext = lc,
+                                rightContext = rc,
+                                rawInput = insertString,
+                                style = rerankerStyle,
+                                candidates = syncPool,
+                                timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
+                            )
+                        }.getOrNull()
+                    }
             } else {
                 null
             }
@@ -20755,6 +20758,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 token = token,
                 jointRerankerEnabled = jointRerankerEnabled,
                 inlineRerankAlreadyApplied = inlineRerankApplied,
+                capturedLeftContext = lc,
+                capturedRightContext = rc,
             )
         } else if (
             rerankerEligibleForInput &&
@@ -20768,6 +20773,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 currentlyDisplayedCandidates = finalDisplayedCandidates,
                 layerBVerified = cachedVerified,
                 token = token,
+                capturedLeftContext = lc,
+                capturedRightContext = rc,
             )
         } else if (!kanaTypoEligible || !neuralCorrectionActiveForMode) {
             if (insertString.isEmpty()) {
@@ -20862,6 +20869,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun clearSuggestionStateAfterCommit() {
         cancelKanaTypoTask()
+        spatialTouchBuffer.clear()
         clearZenzLiveSlot("commit")
         setSuggestionAdaptersOnMain(emptyList())
         filteredCandidateList = emptyList()
@@ -20941,6 +20949,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentlyDisplayedCandidates: List<Candidate> = originalDisplayedCandidates,
         layerBVerified: List<ViterbiCorrectionVerifier.VerifiedCandidate> = emptyList(),
         token: CandidateRequestToken?,
+        capturedLeftContext: String = "",
+        capturedRightContext: String = "",
     ) {
         kanaTypoJob?.cancel()
         val requestId = kanaTypoRequestId.incrementAndGet()
@@ -20954,13 +20964,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 maxPoolSize = 8,
             )
             if (pool.size <= 1) return@launch
-            val (leftContext, rightContext) = readRerankerContext(insertString)
             val rerankedPool = runCatching {
                 candidateReranker.rerank(
-                    leftContext = leftContext,
-                    rightContext = rightContext,
+                    leftContext = capturedLeftContext,
+                    rightContext = capturedRightContext,
                     rawInput = insertString,
-                    style = "standard",
+                    style = appPreference.joint_ime_reranker_style_preference,
                     candidates = pool,
                     timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
                 )
@@ -21047,6 +21056,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         token: CandidateRequestToken?,
         jointRerankerEnabled: Boolean = false,
         inlineRerankAlreadyApplied: Boolean = false,
+        capturedLeftContext: String = "",
+        capturedRightContext: String = "",
     ) {
         kanaTypoJob?.cancel()
         val requestId = kanaTypoRequestId.incrementAndGet()
@@ -21091,6 +21102,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             if (!topK.hasCorrections && (!canTryShortWordFallback || !ShortWordDakutenRescue.isEligible(topK.normalizedInput, originalDisplayedCandidates))) {
                 putCachedKanaTypoCorrections(mode, insertString, spatialSig, emptyList())
+                if (inlineRerankAlreadyApplied) {
+                    return@launch
+                }
                 if (jointRerankerEnabled && candidateReranker.syncEnabled(true)) {
                     val pool = JointCandidatePoolBuilder.buildPool(
                         rawInput = insertString,
@@ -21099,13 +21113,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         maxPoolSize = 8,
                     )
                     if (pool.size > 1) {
-                        val (leftContext, rightContext) = readRerankerContext(insertString)
                         val rerankedPool = runCatching {
                             candidateReranker.rerank(
-                                leftContext = leftContext,
-                                rightContext = rightContext,
+                                leftContext = capturedLeftContext,
+                                rightContext = capturedRightContext,
                                 rawInput = insertString,
-                                style = "standard",
+                                style = appPreference.joint_ime_reranker_style_preference,
                                 candidates = pool,
                                 timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
                             )
@@ -21113,8 +21126,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         if (rerankedPool != null && kanaTypoRequestId.get() == requestId) {
                             withContext(Dispatchers.Main) {
                                 if (kanaTypoRequestId.get() != requestId) return@withContext
+                                if (isHenkan.get()) return@withContext
                                 if (!shouldApplyCandidateResult(insertString, token)) return@withContext
                                 val mergedDisplayed = JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, originalDisplayedCandidates)
+                                if (!hasVisibleCandidateOrderChange(currentlyDisplayedCandidates, mergedDisplayed)) return@withContext
                                 val mergedFull = JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, originalFullCandidates)
                                 if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
                                     if (!suppressSuggestions) {
@@ -21131,6 +21146,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                         fullCandidates = mergedFull,
                                         token = token,
                                     )
+                                }
+                                if (
+                                    shouldStartLiveConversion(insertString) &&
+                                    !hasConvertedKatakana &&
+                                    inputString.value == insertString &&
+                                    mergedDisplayed.isNotEmpty()
+                                ) {
+                                    val topLiveCandidate = candidateForAutomaticApplication(insertString, mergedDisplayed.first())
+                                    if (topLiveCandidate != null && getCandidateCommitString(topLiveCandidate) != lastCandidate) {
+                                        applyFirstSuggestion(topLiveCandidate)
+                                    }
                                 }
                             }
                         }
@@ -21275,13 +21301,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     maxPoolSize = 8,
                 )
                 if (pool.size > 1) {
-                    val (leftContext, rightContext) = readRerankerContext(insertString)
                     runCatching {
                         candidateReranker.rerank(
-                            leftContext = leftContext,
-                            rightContext = rightContext,
+                            leftContext = capturedLeftContext,
+                            rightContext = capturedRightContext,
                             rawInput = insertString,
-                            style = "standard",
+                            style = appPreference.joint_ime_reranker_style_preference,
                             candidates = pool,
                             timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
                         )
@@ -21364,6 +21389,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun clearSuggestionStateAfterEditorSelectionChange() {
         cancelKanaTypoTask()
+        spatialTouchBuffer.clear()
         clearGemmaFloating()
         val hasStaleCandidateState =
             currentCandidateStripCandidates.isNotEmpty() ||
