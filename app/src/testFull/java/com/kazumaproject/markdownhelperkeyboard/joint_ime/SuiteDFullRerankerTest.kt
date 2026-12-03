@@ -263,10 +263,10 @@ class SuiteDFullRerankerTest {
 
             for (c in cases) {
                 val tA0 = System.nanoTime()
-                // Ask for n=12 so pool builder gets rich Layer A non-pred + tail-pred candidates (incl. homophones like 行った/言った!)
+                // Ask for n=16 (matching production IME candidate strip) so homophone variants reach the K=12 rerank pool.
                 val layerACands = engine.getCandidates(
                     input = c.raw_input,
-                    n = 12,
+                    n = 16,
                     enabledDictionaryCategories = emptySet(),
                     userDictionaryRepository = userDict,
                     learnRepository = null,

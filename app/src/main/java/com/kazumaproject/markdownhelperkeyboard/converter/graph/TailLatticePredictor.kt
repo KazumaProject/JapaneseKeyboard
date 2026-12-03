@@ -79,10 +79,13 @@ internal object TailLatticePredictor {
         EndingChainSpec("desuga", listOf("です", "が")),
         // ください
         EndingChainSpec("kudasai", listOf("ください")),
-        // てい系
+        // てい系・でい系
         EndingChainSpec("teimasu", listOf("て", "い", "ます")),
         EndingChainSpec("teimashita", listOf("て", "い", "まし", "た")),
         EndingChainSpec("teiru", listOf("て", "いる")),
+        EndingChainSpec("deimasu", listOf("で", "い", "ます")),
+        EndingChainSpec("deimashita", listOf("で", "い", "まし", "た")),
+        EndingChainSpec("deiru", listOf("で", "いる")),
         // い系（直前が「て」のとき）
         EndingChainSpec("imasu", listOf("い", "ます")),
         EndingChainSpec("imashita", listOf("い", "まし", "た")),
@@ -219,10 +222,27 @@ internal object TailLatticePredictor {
         "ていま" to listOf(
             TriggerTarget("teimasu"),
             TriggerTarget("teimashita"),
+            TriggerTarget("deimasu", omissionCount = 1),
+            TriggerTarget("deimashita", omissionCount = 1),
         ),
         "ていめ" to listOf(
             TriggerTarget("teimasu", slipPenalty = 100),
             TriggerTarget("teimashita", slipPenalty = 100),
+            TriggerTarget("deimasu", omissionCount = 1, slipPenalty = 100),
+            TriggerTarget("deimashita", omissionCount = 1, slipPenalty = 100),
+        ),
+        "でい" to listOf(
+            TriggerTarget("deimasu"),
+            TriggerTarget("deimashita"),
+            TriggerTarget("deiru"),
+        ),
+        "でいま" to listOf(
+            TriggerTarget("deimasu"),
+            TriggerTarget("deimashita"),
+        ),
+        "でいめ" to listOf(
+            TriggerTarget("deimasu", slipPenalty = 100),
+            TriggerTarget("deimashita", slipPenalty = 100),
         ),
         // 4-char exact/typo
         "ございま" to listOf(

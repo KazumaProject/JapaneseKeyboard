@@ -1070,6 +1070,7 @@ class LOUDSWithTermId {
         maxResults: Int = DEFAULT_MAX_TYPO_RESULTS_PER_DEPTH,
         allowOmissionCombo: Boolean = false,
         spatialPriors: List<SpatialCharPrior?>? = null,
+        allowSingleCharGrammar: Boolean = str.length >= 4,
     ): TypoSearchProgress {
         if (startIndex !in str.indices) {
             return TypoSearchProgress(emptyList(), emptyList(), emptyMap())
@@ -1093,7 +1094,7 @@ class LOUDSWithTermId {
                 maxResults = maxResults,
                 allowOmissionCombo = allowOmissionCombo,
                 spatialPrior = spatialPriors?.getOrNull(index),
-                allowSingleCharGrammar = str.length >= 4,
+                allowSingleCharGrammar = allowSingleCharGrammar,
             )
             progress.results.forEach { result ->
                 val prev = acceptedResults[result.yomi]
@@ -1558,7 +1559,7 @@ class LOUDSWithTermId {
         private const val SPATIAL_EXTRA_CANDIDATE_MIN_PROB: Float = 0.12f
         private const val SPATIAL_CLEAN_CENTER_EXTRA_PENALTY: Int = 25
         private val SINGLE_CHAR_GRAMMAR_TARGETS = setOf(
-            'て', 'で', 'に', 'を', 'は', 'が', 'も', 'の', 'と', 'る', 'く', 'い', 'う',
+            'て', 'で', 'に', 'を', 'は', 'が', 'も', 'の', 'と', 'る', 'く', 'い', 'う', 'た',
         )
 
         fun fromPacked(

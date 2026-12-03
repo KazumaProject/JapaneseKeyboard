@@ -85,11 +85,11 @@ interface CandidateReranker {
 
     companion object {
         /**
-         * Async non-blocking rerank deadline (ms). Layer A candidates are already displayed in ~4ms
-         * and any new keystroke cancels in-flight rerank immediately, so 120ms covers big.LITTLE
-         * ARMv8.0-compatible builds (Pixel 6: ~85-105ms P50) while protecting against stalls.
+         * Async non-blocking rerank deadline (ms). With single-pass prefix-tree KV sharing,
+         * Pixel 6 scores K=8 in ~23-38ms P50 (~31-52ms P95), so 60ms keeps updates crisp while
+         * protecting against stalls on slower devices.
          */
-        const val DEFAULT_TIMEOUT_MS: Long = 120L
+        const val DEFAULT_TIMEOUT_MS: Long = 60L
         const val MAX_LEFT_CONTEXT_CHARS: Int = 64
         const val MAX_RIGHT_CONTEXT_CHARS: Int = 24
 

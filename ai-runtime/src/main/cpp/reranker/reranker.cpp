@@ -52,7 +52,7 @@ bool deadline_abort_callback(void * user_data) {
     return false;
 }
 
-// Compute log(sum_v exp(logits[v])) in float64 for numerical precision matching PyTorch float32.
+// Compute log(sum_v exp(logits[v])) using fast float32 expf + float64 sum for ARM64 speed and precision.
 double compute_log_sum_exp(const float * logits, int32_t n_vocab) {
     float max_val = -std::numeric_limits<float>::infinity();
     for (int32_t i = 0; i < n_vocab; ++i) {
@@ -62,7 +62,7 @@ double compute_log_sum_exp(const float * logits, int32_t n_vocab) {
     }
     double sum_exp = 0.0;
     for (int32_t i = 0; i < n_vocab; ++i) {
-        sum_exp += std::exp(static_cast<double>(logits[i] - max_val));
+        sum_exp += static_cast<double>(std::exp(logits[i] - max_val));
     }
     return static_cast<double>(max_val) + std::log(sum_exp);
 }
@@ -707,7 +707,134 @@ ScoreResult FimReranker::score_with_metrics(
 
     const int32_t p_len = static_cast<int32_t>(prefix_tokens.size());
     const int32_t n_vocab = vocab_size();
+    std::vector<double> sum_logp(k_total, 0.0);
 
+    // 2. Fast path: Single-pass prefix-tree batched llama_decode.
+    //    Deduplicates shared candidate token prefixes (e.g. "学校に", "カメラで写真を") so every
+    //    shared prefix token is decoded and softmaxed ONCE instead of K times, with 100% identical
+    //    mathematical attention masks and log-probabilities.
+    const uint32_t n_seq_max_ctx = std::max<uint32_t>(1, llama_n_seq_max(ctx_));
+    if (k_total <= static_cast<size_t>(n_seq_max_ctx)) {
+        struct TrieNode {
+            llama_token token = 0;
+            int32_t depth = -1;
+            int32_t batch_idx = -1;
+            std::vector<llama_seq_id> seq_ids;
+            std::vector<std::pair<llama_token, int32_t>> children;
+            std::vector<std::pair<size_t, llama_token>> score_edges;  // (cand_idx, target_token)
+        };
+
+        std::vector<TrieNode> nodes;
+        nodes.reserve(k_total * 4 + 1);
+        nodes.emplace_back();  // node 0 = virtual root corresponding to prefix_tokens[p_len - 1]
+        nodes[0].batch_idx = p_len - 1;
+
+        for (size_t k = 0; k < k_total; ++k) {
+            const auto & ctoks = cand_tokens[k];
+            int32_t cur = 0;
+            for (size_t j = 0; j < ctoks.size(); ++j) {
+                const llama_token tok = ctoks[j];
+                nodes[static_cast<size_t>(cur)].score_edges.emplace_back(k, tok);
+                if (j + 1 < ctoks.size()) {
+                    int32_t next_node = -1;
+                    for (const auto & ch : nodes[static_cast<size_t>(cur)].children) {
+                        if (ch.first == tok) {
+                            next_node = ch.second;
+                            break;
+                        }
+                    }
+                    if (next_node < 0) {
+                        next_node = static_cast<int32_t>(nodes.size());
+                        nodes[static_cast<size_t>(cur)].children.emplace_back(tok, next_node);
+                        TrieNode tn;
+                        tn.token = tok;
+                        tn.depth = static_cast<int32_t>(j);
+                        nodes.push_back(std::move(tn));
+                    }
+                    nodes[static_cast<size_t>(next_node)].seq_ids.push_back(static_cast<llama_seq_id>(k));
+                    cur = next_node;
+                }
+            }
+        }
+
+        const int32_t tree_tokens = p_len + static_cast<int32_t>(nodes.size() - 1);
+        const int32_t max_single_pass = std::min(
+            options_.n_batch,
+            static_cast<int32_t>(llama_n_ctx(ctx_)));
+
+        if (tree_tokens <= max_single_pass) {
+            llama_memory_clear(mem, /*data=*/false);
+            llama_batch tbatch = llama_batch_init(tree_tokens, 0, static_cast<int32_t>(k_total));
+            struct BatchFreeGuard {
+                llama_batch * b;
+                ~BatchFreeGuard() { llama_batch_free(*b); }
+            } batch_guard{&tbatch};
+
+            tbatch.n_tokens = tree_tokens;
+            for (int32_t pos = 0; pos < p_len; ++pos) {
+                tbatch.token[pos] = prefix_tokens[static_cast<size_t>(pos)];
+                tbatch.pos[pos] = pos;
+                tbatch.n_seq_id[pos] = static_cast<int32_t>(k_total);
+                for (size_t k = 0; k < k_total; ++k) {
+                    tbatch.seq_id[pos][k] = static_cast<llama_seq_id>(k);
+                }
+                tbatch.logits[pos] = (pos == p_len - 1) ? 1 : 0;
+            }
+
+            for (size_t u = 1; u < nodes.size(); ++u) {
+                const int32_t b_idx = p_len + static_cast<int32_t>(u - 1);
+                nodes[u].batch_idx = b_idx;
+                tbatch.token[b_idx] = nodes[u].token;
+                tbatch.pos[b_idx] = p_len + nodes[u].depth;
+                tbatch.n_seq_id[b_idx] = static_cast<int32_t>(nodes[u].seq_ids.size());
+                for (size_t s = 0; s < nodes[u].seq_ids.size(); ++s) {
+                    tbatch.seq_id[b_idx][s] = nodes[u].seq_ids[s];
+                }
+                tbatch.logits[b_idx] = nodes[u].score_edges.empty() ? 0 : 1;
+            }
+
+            const int32_t rc = llama_decode(ctx_, tbatch);
+            if (rc == 2 || abort_state.aborted) {
+                result.timed_out = true;
+                result.scores = make_baseline_fallback_scores(k_total);
+                result.elapsed_ms =
+                    std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+                return result;
+            }
+            if (rc != 0) {
+                throw std::runtime_error(
+                    "llama_decode failed during prefix-tree batch (rc=" + std::to_string(rc) + ").");
+            }
+
+            for (const auto & node : nodes) {
+                if (node.score_edges.empty()) continue;
+                const float * logits = llama_get_logits_ith(ctx_, node.batch_idx);
+                if (logits == nullptr) {
+                    throw std::runtime_error("llama_get_logits_ith returned null for prefix-tree node.");
+                }
+                const double lse = compute_log_sum_exp(logits, n_vocab);
+                for (const auto & edge : node.score_edges) {
+                    sum_logp[edge.first] += static_cast<double>(logits[edge.second]) - lse;
+                }
+            }
+
+            result.scores.resize(k_total);
+            for (size_t k = 0; k < k_total; ++k) {
+                const double denom = (length_penalty == 0.0f)
+                    ? 1.0
+                    : std::pow(
+                          static_cast<double>(cand_tokens[k].size()),
+                          static_cast<double>(length_penalty));
+                result.scores[k] = static_cast<float>(sum_logp[k] / denom);
+            }
+            result.elapsed_ms =
+                std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+            result.timed_out = false;
+            return result;
+        }
+    }
+
+    // Fallback chunked path (only for K > n_seq_max or oversized candidate batches).
     // 2. Step 1: Prefill shared prefix ONCE on seq_id = 0, requesting logits ONLY on <MID>.
     llama_memory_clear(mem, /*data=*/false);
     llama_batch_ext_clear(batch_);
@@ -739,7 +866,6 @@ ScoreResult FimReranker::score_with_metrics(
     }
     const double mid_lse = compute_log_sum_exp(mid_logits, n_vocab);
 
-    std::vector<double> sum_logp(k_total, 0.0);
     for (size_t k = 0; k < k_total; ++k) {
         sum_logp[k] = static_cast<double>(mid_logits[cand_tokens[k][0]]) - mid_lse;
     }

@@ -410,7 +410,7 @@ class GraphBuilder {
         val englishReadingPrefixStates = LinkedHashMap<Int, Int>()
         val systemUserPrefixStates = LinkedHashMap<Int, Int>()
         val classifiedPrefixStates = classifiedDictionaries.keys.associateWith { LinkedHashMap<Int, Int>() }
-        val typoTopTokenScratch = IntArray(5)
+        val typoTopTokenScratch = IntArray(8)
 
         fun prefixSearch(
             trie: LOUDSWithTermId,
@@ -461,6 +461,7 @@ class GraphBuilder {
             start: Int,
             previous: LOUDSWithTermId.TypoSearchProgress?,
         ): LOUDSWithTermId.TypoSearchProgress {
+            val allowTailSingleGrammar = (str.length >= 4)
             if (sessionState == null || reusable == null || previous == null) {
                 return trie.commonPrefixSearchWithTypoCorrectionProgress(
                     str = str,
@@ -470,6 +471,7 @@ class GraphBuilder {
                     maxLen = 12,
                     allowOmissionCombo = isOmissionSearchEnable,
                     spatialPriors = spatialPriors,
+                    allowSingleCharGrammar = allowTailSingleGrammar,
                 )
             }
             var current: LOUDSWithTermId.TypoSearchProgress = checkNotNull(previous)
@@ -483,6 +485,7 @@ class GraphBuilder {
                     maxLen = 12,
                     allowOmissionCombo = isOmissionSearchEnable,
                     spatialPrior = spatialPriors?.getOrNull(index),
+                    allowSingleCharGrammar = allowTailSingleGrammar,
                 )
                 newResults.addAll(current.results)
                 if (current.terminalStates.isEmpty()) break
@@ -852,7 +855,7 @@ class GraphBuilder {
                         val endIndex = i + yomiStr.length
                         if (endIndex <= reusablePrefixLength) continue
 
-                        listToken.sortedBy { it.wordCost }.take(5).forEach { token ->
+                        listToken.sortedBy { it.wordCost }.take(12).forEach { token ->
                             val tango = when (token.nodeId) {
                                 -2 -> yomiStr
                                 -1 -> yomiStr.hiraToKata()
@@ -1108,7 +1111,7 @@ class GraphBuilder {
                         )
                         val endIndex = i + yomiStr.length
                         if (endIndex <= reusablePrefixLength) continue
-                        listToken.sortedBy { it.wordCost }.take(5).forEach { token ->
+                        listToken.sortedBy { it.wordCost }.take(12).forEach { token ->
                             val tango = when (token.nodeId) {
                                 -2 -> yomiStr
                                 -1 -> yomiStr.hiraToKata()
