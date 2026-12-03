@@ -4015,14 +4015,15 @@ class KanaKanjiEngine {
             input.isAllFullWidthAscii() -> input.toHankakuAlphabet()
             else -> null
         }
+        val fallback = if (legacyInput == null) createAsciiCaseCandidates(input) else emptyList()
         return englishEngine.getConversionCandidates(
             input = legacyInput ?: input.toHankakuAlphabet(),
             legacyInput = legacyInput,
             enableTypoCorrection = enableTypoCorrection,
             enablePrediction = enablePrediction,
             prefixMode = prefixMode,
-            fallback = if (legacyInput == null) createAsciiCaseCandidates(input) else emptyList(),
-        )
+            fallback = fallback,
+        ).ifEmpty { fallback }
     }
 
     private fun getEnglishCandidates(
