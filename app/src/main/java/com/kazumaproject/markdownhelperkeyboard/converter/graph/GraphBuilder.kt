@@ -10,8 +10,10 @@ import com.kazumaproject.graph.MozcNodeAttributes
 import com.kazumaproject.graph.MozcNodeType
 import com.kazumaproject.graph.Node
 import com.kazumaproject.hiraToKata
+import com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix
 import com.kazumaproject.markdownhelperkeyboard.converter.Other.BOS
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.TripleDictionaryData
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTable
@@ -342,6 +344,8 @@ class GraphBuilder {
         graphNodeTrace: MutableList<GraphNodeTrace>? = null,
         sessionState: SessionState? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
+        predictionConfig: PredictionConfig? = null,
+        connectionMatrix: ConnectionMatrix.CostTable? = null,
     ): MutableMap<Int, MutableList<Node>> {
         val performanceStartNs = if (sessionState?.performanceProbeEnabled == true) {
             System.nanoTime()
@@ -357,6 +361,7 @@ class GraphBuilder {
         fun mozcAttributesFor(leftId: Short): Int =
             mozcNodeAttributeTable?.attributesFor(leftId.toInt()) ?: MozcNodeAttributes.NONE
 
+        val tailPredictionActive = predictionConfig?.japanesePredictionEnabled == true && str.length >= 3
         val signature = conversionSignature(
             yomiTrie = yomiTrie,
             englishReadingYomiTrie = englishReadingYomiTrie,
@@ -371,6 +376,7 @@ class GraphBuilder {
             graphNodeDedupMode = graphNodeDedupMode,
             mozcNodeAttributeTable = mozcNodeAttributeTable,
             spatialPriors = spatialPriors,
+            tailPredictionEnabled = predictionConfig?.japanesePredictionEnabled == true,
         )
         val activeCache = if (sessionState != null) sessionState.cachedGraph else cachedGraph
         val reusable = activeCache?.takeIf {
@@ -755,6 +761,7 @@ class GraphBuilder {
 
                     for (typo in typoPrefixResults) {
                         if (typo.penaltyUsed == 0) continue
+                        if (typo.slipPenalty == 0 && isOmissionSearchEnable) continue
 
                         val yomiStr = typo.yomi
                         val nodeIndex = typo.nodeIndex
@@ -768,7 +775,9 @@ class GraphBuilder {
                         if (endIndex <= reusablePrefixLength) continue
                         val penalty = computeScaledTypoPenalty(
                             typoCorrectionOffsetScore = typoCorrectionOffsetScore,
-                            penaltyUsed = typo.penaltyUsed,
+                            omissionSearchOffsetScore = omissionSearchOffSetScore,
+                            omissionCount = typo.omissionCount,
+                            slipPenalty = typo.slipPenalty,
                             yomiLength = yomiStr.length,
                         )
 
@@ -1017,6 +1026,8 @@ class GraphBuilder {
                 for (typo in typoPrefixResults) {
                     // penaltyUsed==0 は通常検索と重複しやすいのでスキップ推奨
                     if (typo.penaltyUsed == 0) continue
+                    // Pure omission (slipPenalty==0) is already handled by omissionSearch when enabled.
+                    if (typo.slipPenalty == 0 && isOmissionSearchEnable) continue
 
                     val yomiStr = typo.yomi
                     val nodeIndex = typo.nodeIndex
@@ -1027,7 +1038,9 @@ class GraphBuilder {
                     if (endIndex <= reusablePrefixLength) continue
                     val penalty = computeScaledTypoPenalty(
                         typoCorrectionOffsetScore = typoCorrectionOffsetScore,
-                        penaltyUsed = typo.penaltyUsed,
+                        omissionSearchOffsetScore = omissionSearchOffSetScore,
+                        omissionCount = typo.omissionCount,
+                        slipPenalty = typo.slipPenalty,
                         yomiLength = yomiStr.length,
                     )
 
@@ -1279,6 +1292,29 @@ class GraphBuilder {
         } else {
             cachedGraph = updatedCache
         }
+        // Append sentence-level tail prediction nodes AFTER snapshotting CachedGraph / unprunedPositions
+        // so incremental prefix reuse never retains stale tail predictions at interior positions.
+        if (tailPredictionActive && predictionConfig != null) {
+            TailLatticePredictor.appendTailPredictionNodes(
+                str = str,
+                graph = graph,
+                yomiTrie = yomiTrie,
+                tangoTrie = tangoTrie,
+                tokenArray = tokenArray,
+                succinctBitVectorLBSYomi = succinctBitVectorLBSYomi,
+                succinctBitVectorIsLeafYomi = succinctBitVectorIsLeafYomi,
+                succinctBitVectorTokenArray = succinctBitVectorTokenArray,
+                succinctBitVectorTangoLBS = succinctBitVectorTangoLBS,
+                connectionMatrix = connectionMatrix,
+                predictionConfig = predictionConfig,
+                isOmissionSearchEnable = isOmissionSearchEnable,
+                enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+                typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+                omissionSearchOffsetScore = omissionSearchOffSetScore,
+                mozcNodeAttributeTable = mozcNodeAttributeTable,
+                spatialPriors = spatialPriors,
+            )
+        }
         return graph
     }
 
@@ -1313,6 +1349,7 @@ class GraphBuilder {
         graphNodeDedupMode: GraphNodeDedupMode,
         mozcNodeAttributeTable: MozcNodeAttributeTable?,
         spatialPriors: List<SpatialCharPrior?>?,
+        tailPredictionEnabled: Boolean = false,
     ): Int {
         var result = System.identityHashCode(yomiTrie)
         result = 31 * result + System.identityHashCode(englishReadingYomiTrie)
@@ -1335,28 +1372,58 @@ class GraphBuilder {
         result = 31 * result + graphNodeDedupMode.hashCode()
         result = 31 * result + System.identityHashCode(mozcNodeAttributeTable)
         result = 31 * result + (spatialPriors?.hashCode() ?: 0)
+        result = 31 * result + tailPredictionEnabled.hashCode()
         return result
     }
 
     private fun computeScaledTypoPenalty(
         typoCorrectionOffsetScore: Int,
-        penaltyUsed: Int,
+        omissionSearchOffsetScore: Int,
+        omissionCount: Int,
+        slipPenalty: Int,
         yomiLength: Int,
     ): Int {
-        val scaled =
-            (typoCorrectionOffsetScore.toLong() * penaltyUsed / TypoCandidate.PENALTY_SCALE).toInt()
-        val shortWordExtra = when {
-            yomiLength == 1 && penaltyUsed >= TypoCategory.TapKeyInFlick.penalty ->
-                SINGLE_CHAR_GRAMMAR_EXTRA_PENALTY
-            yomiLength == 2 && penaltyUsed >= TypoCategory.TapKeyInFlick.penalty ->
-                SHORT_WORD_NON_SPATIAL_EXTRA_PENALTY
-            yomiLength == 3 && penaltyUsed >= TypoCategory.TapKeyInFlick.penalty ->
-                LEN3_NON_SPATIAL_EXTRA_PENALTY
-            yomiLength == 4 && penaltyUsed >= TypoCategory.TapKeyInFlick.penalty ->
-                LEN4_NON_SPATIAL_EXTRA_PENALTY
-            else -> 0
+        // Pure flick-slip path (omissionCount == 0): keep exact v4.5 clean-word calibration.
+        if (omissionCount <= 0) {
+            val scaled =
+                (typoCorrectionOffsetScore.toLong() * slipPenalty / TypoCandidate.PENALTY_SCALE).toInt()
+            val shortWordExtra = when {
+                yomiLength == 1 && slipPenalty >= TypoCategory.TapKeyInFlick.penalty ->
+                    SINGLE_CHAR_GRAMMAR_EXTRA_PENALTY
+                yomiLength == 2 && slipPenalty >= TypoCategory.TapKeyInFlick.penalty ->
+                    SHORT_WORD_NON_SPATIAL_EXTRA_PENALTY
+                yomiLength == 3 && slipPenalty >= TypoCategory.TapKeyInFlick.penalty ->
+                    LEN3_NON_SPATIAL_EXTRA_PENALTY
+                yomiLength == 4 && slipPenalty >= TypoCategory.TapKeyInFlick.penalty ->
+                    LEN4_NON_SPATIAL_EXTRA_PENALTY
+                else -> 0
+            }
+            return scaled + shortWordExtra
         }
-        return scaled + shortWordExtra
+
+        // Sublinear diminishing omission cost (prevents linear explosion on multi-omission words).
+        val effectiveOmissionOffset = if (omissionSearchOffsetScore > 0) omissionSearchOffsetScore else 1900
+        val omissionCost = when (omissionCount) {
+            1 -> (effectiveOmissionOffset * 0.75).toInt()
+            2 -> (effectiveOmissionOffset * 1.15).toInt()
+            else -> (effectiveOmissionOffset * 1.45).toInt()
+        }
+        if (slipPenalty <= 0) {
+            return effectiveOmissionOffset
+        }
+
+        // Word-length normalized slip cost so 4+ char compound typos (`かつこえ -> がっこう`)
+        // land in the +4,400..+4,800 band (or ~+3,200 with spatial support) while short words stay guarded.
+        val rawSlipCost =
+            (typoCorrectionOffsetScore.toLong() * slipPenalty / TypoCandidate.PENALTY_SCALE).toInt()
+        val slipCost = when {
+            yomiLength >= 5 -> (rawSlipCost * 0.75).toInt()
+            yomiLength == 4 -> (rawSlipCost * 0.80).toInt()
+            yomiLength == 3 -> rawSlipCost + COMPOUND_LEN3_EXTRA_PENALTY
+            yomiLength == 2 -> rawSlipCost + SHORT_WORD_NON_SPATIAL_EXTRA_PENALTY
+            else -> rawSlipCost + SINGLE_CHAR_GRAMMAR_EXTRA_PENALTY
+        }
+        return omissionCost + slipCost
     }
 
     private companion object {
@@ -1365,6 +1432,7 @@ class GraphBuilder {
         const val MOZC_MAX_WORD_COST = 32767
         const val SHORT_WORD_NON_SPATIAL_EXTRA_PENALTY = 1600
         const val LEN3_NON_SPATIAL_EXTRA_PENALTY = 1200
+        const val COMPOUND_LEN3_EXTRA_PENALTY = 600
         const val LEN4_NON_SPATIAL_EXTRA_PENALTY = 750
         const val SINGLE_CHAR_GRAMMAR_EXTRA_PENALTY = 2200
     }
