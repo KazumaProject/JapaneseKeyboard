@@ -159,7 +159,11 @@ python3 - "$artifact_dir" <<'PY'
 import json,sys
 from pathlib import Path
 root=Path(sys.argv[1])
-assert json.loads((root/'before-apk.json').read_text())['assets'] == json.loads((root/'after-apk.json').read_text())['assets'], 'Packaged dictionary/model assets differ'
+before_assets = json.loads((root/'before-apk.json').read_text())['assets']
+after_assets = json.loads((root/'after-apk.json').read_text())['assets']
+missing = sorted(set(before_assets) - set(after_assets))
+changed = sorted(k for k in set(before_assets) & set(after_assets) if before_assets[k] != after_assets[k])
+assert not missing and not changed, f'Baseline dictionary/model assets differ: missing={missing}, changed={changed}'
 PY
 for label in before after; do
     root="$head_root"; if [[ "$label" == before ]]; then root="$baseline_root"; fi
