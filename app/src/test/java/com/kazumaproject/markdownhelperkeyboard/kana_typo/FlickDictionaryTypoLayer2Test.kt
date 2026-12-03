@@ -202,8 +202,8 @@ class FlickDictionaryTypoLayer2Test {
         assertTrue("Expected 打ち間違い #1 from OMIT+FLK, got ${baseOriginal.firstOrNull()}", baseOriginal.firstOrNull()?.string == "打ち間違い")
 
         val assetsDir = listOf(
-            java.io.File("src/main/assets/kana_typo_flick_v4"),
-            java.io.File("app/src/main/assets/kana_typo_flick_v4"),
+            java.io.File("src/full/assets/kana_typo_flick_v4"),
+            java.io.File("app/src/full/assets/kana_typo_flick_v4"),
         ).first { it.isDirectory }
         val corrector = KanaTypoCorrector.fromFiles(
             java.io.File(assetsDir, KanaTypoCorrector.MODEL_BIN_FILENAME),

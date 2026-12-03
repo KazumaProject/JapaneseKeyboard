@@ -27,8 +27,8 @@ class KanaTypoCorrectorTest {
 
         private fun assetFile(name: String): File {
             val candidates = listOf(
-                File("src/main/assets/kana_typo_flick_v4/$name"),
-                File("app/src/main/assets/kana_typo_flick_v4/$name"),
+                File("src/full/assets/kana_typo_flick_v4/$name"),
+                File("app/src/full/assets/kana_typo_flick_v4/$name"),
             )
             return candidates.firstOrNull { it.isFile }
                 ?: error("Asset file not found: $name (checked ${candidates.map { it.absolutePath }})")

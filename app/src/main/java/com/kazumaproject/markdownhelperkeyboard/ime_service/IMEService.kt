@@ -20608,10 +20608,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val omissionEnabledForKanaTypo = appPreference.omission_search_preference == true
         val flickTypoEnabledForKanaTypo =
             kanaTypoMode == KanaTypoMode.FLICK && enableTypoCorrectionJapaneseFlickKeyboardPreference == true
-        // Confirmed design rule: 12-key Flick specialist only for now (QWERTY v4 is deferred to
-        // a follow-up thread); when Flick typo preference is OFF, disable neural model (0 RAM / 0 CPU).
+        // Confirmed design rule: 12-key Flick specialist on Full edition only (Lite/F-Droid stays
+        // pure JVM with 0 native AI libs); when Flick typo preference is OFF, disable neural model.
         val neuralCorrectionActiveForMode =
-            kanaTypoMode == KanaTypoMode.FLICK && flickTypoEnabledForKanaTypo
+            CandidateRerankerProvider.isSupported &&
+                kanaTypoMode == KanaTypoMode.FLICK &&
+                flickTypoEnabledForKanaTypo
         val spatialSig = spatialTouchBuffer.spatialCacheSignature(spatialPriors) +
             (if (omissionEnabledForKanaTypo) "|O1" else "|O0") +
             (if (flickTypoEnabledForKanaTypo) "|F1" else "|F0") +

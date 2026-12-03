@@ -67,6 +67,7 @@ build() {
     (cd "$root" && ./gradlew :app:assembleFullStandardDebug :app:assembleFullStandardDebugAndroidTest \
         --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g \
         -Pkotlin.compiler.execution.strategy=in-process -PzenzDebugOptimizedNative=true \
+        -PbundleZenzModel=true \
         --console=plain) > "$artifact_dir/logs/$label-build.txt" 2>&1
 }
 build "$baseline_root" before
