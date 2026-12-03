@@ -84,6 +84,17 @@ interface CandidateReranker {
     /** Releases native model/KV memory immediately. */
     fun unload() {}
 
+    /**
+     * Fast synchronous cache lookup for an identical `(leftContext, rightContext, rawInput, pool)`
+     * query so repeat inputs and backspaces apply reranking immediately at 0ms with zero flicker.
+     */
+    fun getCachedRerank(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        candidates: List<RerankCandidateInput>,
+    ): List<Candidate>? = null
+
     suspend fun rerank(
         leftContext: String,
         rightContext: String,

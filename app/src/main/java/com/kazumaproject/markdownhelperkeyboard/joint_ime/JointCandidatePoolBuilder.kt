@@ -2,7 +2,6 @@ package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EXACT_DICTIONARY
-import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PREDICTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_READING_CORRECTION
@@ -33,7 +32,12 @@ object JointCandidatePoolBuilder {
     const val MAX_POOL_SIZE: Int = 12
     const val MAX_PER_BUCKET: Int = 4
 
-    /** Candidate types carrying real Viterbi / dictionary / learned / typo-correction scores. */
+    /**
+     * Layer A candidate types carrying real Viterbi / dictionary / learned scores.
+     * Note: `CANDIDATE_TYPE_KANA_TYPO_CORRECTION` is intentionally excluded here because its
+     * `Candidate.score` is a synthetic `Int.MIN_VALUE` sentinel for `KanaTypoCandidateMerger`;
+     * Layer B candidates must enter exclusively through `layerBVerified` with calibrated Viterbi cost.
+     */
     private val ELIGIBLE_POOL_TYPES: Set<Byte> = setOf(
         CANDIDATE_TYPE_CONVERSION,
         CANDIDATE_TYPE_EXACT_DICTIONARY,
@@ -43,7 +47,6 @@ object JointCandidatePoolBuilder {
         CANDIDATE_TYPE_LEARNED_DICTIONARY,
         CANDIDATE_TYPE_USER_TEMPLATE,
         CANDIDATE_TYPE_TEXT_MACRO,
-        CANDIDATE_TYPE_KANA_TYPO_CORRECTION,
     )
 
     fun buildPool(
@@ -175,13 +178,16 @@ object JointCandidatePoolBuilder {
         val isTail = (vc.candidate.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
         val extraChars = if (isTail) (reading.length - rawInput.length).coerceAtLeast(0) else 0
         val confPenalty = (1.0f - rc.confidence.coerceIn(0f, 1f)) * 1.5f
-        val editCost = rc.editCount.coerceAtLeast(1) * 0.45f
+        val editCost = rc.editCount.coerceAtLeast(1) * 0.55f
         val spatialDiscount = if (rc.viaSpatialRescue) 0.5f else 1.0f
+        // Layer B evaluates Viterbi on a rewritten reading with typo correction OFF, so add an
+        // explicit edit-distance offset to put its Viterbi cost on the same scale as Layer A.
+        val calibratedViterbi = vc.viterbiScore + rc.editCount.coerceAtLeast(1) * 1800
         return RerankCandidateInput(
             candidate = vc.candidate,
             surface = vc.candidate.string,
             reading = reading,
-            viterbiCost = vc.viterbiScore,
+            viterbiCost = calibratedViterbi,
             typoChannelCost = (editCost + confPenalty) * spatialDiscount,
             predictedExtraChars = extraChars,
             isUserOrLearnedExact = false,

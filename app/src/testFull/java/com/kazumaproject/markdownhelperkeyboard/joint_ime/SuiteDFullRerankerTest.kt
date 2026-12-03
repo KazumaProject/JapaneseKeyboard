@@ -166,6 +166,8 @@ class SuiteDFullRerankerTest {
                 Triple("", "かめらでしゃしんをとります", listOf("カメラで写真を撮ります", "カメラで写真を取ります")),
                 Triple("", "かぜぐすりがよくききます", listOf("風邪薬がよく効きます", "風邪薬がよく聞きます")),
                 Triple("", "だいきぼなじしんがおきた", listOf("大規模な地震が起きた", "大規模な自信が起きた")),
+                Triple("服を", "きる", listOf("着る", "切る")),
+                Triple("紙を", "きる", listOf("切る", "着る")),
             )
 
             for ((left, reading, cands) in pairs) {

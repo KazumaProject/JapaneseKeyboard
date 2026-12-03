@@ -66,6 +66,7 @@ class JointCandidateRerankerTest {
             cand("カツコエニイツテキメ", 6000, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_KATAKANA),
             cand("ｶﾂｺｴﾆｲﾂﾃｷﾒ", 6000, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_HALF_WIDTH_KATAKANA),
             cand("部分候補", 500, yomi = "かつこえ", length = 4, type = CANDIDATE_TYPE_PARTIAL),
+            cand("汚染候補", Int.MIN_VALUE, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_KANA_TYPO_CORRECTION),
             cand("学校に言ってきました", 21100, yomi = "がっこうにいってきました", length = 10, mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK),
             cand("学校に行ってきました", 21300, yomi = "がっこうにいってきました", length = 10, mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK),
             cand("学校に行ってきます", 21350, yomi = "がっこうにいってきます", length = 10, mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK),
@@ -111,6 +112,7 @@ class JointCandidateRerankerTest {
 
         assertTrue("Pool size must be <= 12, got ${pool.size}", pool.size <= JointCandidatePoolBuilder.MAX_POOL_SIZE)
         assertTrue("Partial candidate must be excluded", pool.none { it.surface == "部分候補" })
+        assertTrue("Synthetic Int.MIN_VALUE Layer B candidate in layerACandidates must be excluded", pool.none { it.surface == "汚染候補" })
         assertTrue("Literal kana echo (score=6000) must be excluded from pool", pool.none { it.surface == "かつこえにいつてきめ" })
         assertTrue("Katakana echo (score=6000) must be excluded from pool", pool.none { it.surface == "カツコエニイツテキメ" })
         assertTrue("Half-width katakana echo must be excluded from pool", pool.none { it.surface == "ｶﾂｺｴﾆｲﾂﾃｷﾒ" })
@@ -120,7 +122,7 @@ class JointCandidateRerankerTest {
         assertTrue("Excluded display echoes must still be preserved after merge", merged.any { it.string == "カツコエニイツテキメ" })
 
         val went = pool.first { it.surface == "学校に行ってきました" }
-        assertEquals("Lower Viterbi score from Layer B should win on dedup", 18500, went.viterbiCost)
+        assertEquals("Layer A calibrated score (21300) should beat Layer B edit-penalized score (18500+9000)", 21300, went.viterbiCost)
 
         val said = pool.first { it.surface == "学校に言ってきました" }
         assertEquals(2, said.predictedExtraChars)
@@ -270,6 +272,33 @@ class JointCandidateRerankerTest {
             lmScores = floatArrayOf(-3.0f, -1.0f),
         )
         assertEquals("学校", fusedStandalone?.first()?.input?.surface)
+
+        // 5. Rank #1 stability hysteresis prevents borderline jitter from displacing incumbent Rank #1
+        val incA = RerankCandidateInput(
+            candidate = cand("中野", 8000, yomi = "なかの", length = 3),
+            surface = "中野",
+            reading = "なかの",
+            viterbiCost = 8000,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val borderlineB = RerankCandidateInput(
+            candidate = cand("中の", 8050, yomi = "なかの", length = 3),
+            surface = "中の",
+            reading = "なかの",
+            viterbiCost = 8050,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val fusedHysteresis = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(incA, borderlineB),
+            lmScores = floatArrayOf(-10.05f, -10.00f),
+        )
+        assertEquals("Borderline LM margin must keep incumbent Rank #1", "中野", fusedHysteresis?.first()?.input?.surface)
     }
 
     @Test

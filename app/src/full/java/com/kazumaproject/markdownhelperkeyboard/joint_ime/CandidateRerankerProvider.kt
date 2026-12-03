@@ -83,12 +83,49 @@ private class LazyAiRuntimeCandidateReranker(
     private val lifecycleMutex = Mutex()
     private val scorer = AiRuntimeProseLmScorer(defaultThreads = threads)
     private val delegate = ProseBayesianCandidateReranker(scorer, fusionConfig)
+    private val cacheLock = Any()
+    private val rerankCache = object : LinkedHashMap<String, List<String>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?): Boolean =
+            size > 64
+    }
 
     @Volatile
     private var missingModelLogged: Boolean = false
 
     override val isReady: Boolean
         get() = scorer.isLoaded
+
+    private fun buildCacheKey(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        candidates: List<RerankCandidateInput>,
+    ): String {
+        val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
+        val clippedRight = CandidateReranker.clipRightContext(rightContext)
+        return buildString(clippedLeft.length + clippedRight.length + rawInput.length + candidates.size * 8) {
+            append(clippedLeft).append('\u001F')
+            append(clippedRight).append('\u001F')
+            append(rawInput).append('\u001F')
+            for (c in candidates) {
+                append(c.surface).append('\u001E')
+            }
+        }
+    }
+
+    override fun getCachedRerank(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        candidates: List<RerankCandidateInput>,
+    ): List<Candidate>? {
+        if (!scorer.isLoaded || candidates.size <= 1) return null
+        val key = buildCacheKey(leftContext, rightContext, rawInput, candidates)
+        val orderedSurfaces = synchronized(cacheLock) { rerankCache[key] } ?: return null
+        val bySurface = candidates.associateBy { it.surface }
+        val resolved = orderedSurfaces.mapNotNull { bySurface[it]?.candidate }
+        return if (resolved.size == candidates.size) resolved else null
+    }
 
     override suspend fun syncEnabled(enabled: Boolean): Boolean {
         if (!enabled) {
@@ -141,6 +178,7 @@ private class LazyAiRuntimeCandidateReranker(
     }
 
     override fun unload() {
+        synchronized(cacheLock) { rerankCache.clear() }
         if (scorer.isLoaded) {
             Timber.i("JointReranker: unloading %s", scorer.loadedModelPath)
             scorer.unload()
@@ -156,6 +194,7 @@ private class LazyAiRuntimeCandidateReranker(
         timeoutMs: Long,
     ): List<Candidate>? {
         if (!scorer.isLoaded || candidates.size <= 1) return null
+        getCachedRerank(leftContext, rightContext, rawInput, candidates)?.let { return it }
         val t0 = System.nanoTime()
         val beforeTop1 = candidates.firstOrNull()?.surface
         val reranked = delegate.rerank(
@@ -168,6 +207,10 @@ private class LazyAiRuntimeCandidateReranker(
         )
         val elapsedMs = (System.nanoTime() - t0) / 1e6
         if (reranked != null) {
+            val key = buildCacheKey(leftContext, rightContext, rawInput, candidates)
+            synchronized(cacheLock) {
+                rerankCache[key] = reranked.map { it.string }
+            }
             Timber.d(
                 "JointReranker: K=%d %.1fms left=%d '%s' -> '%s' (was '%s')",
                 candidates.size,

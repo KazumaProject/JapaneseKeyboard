@@ -1947,9 +1947,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val kanaTypoRequestId = AtomicLong(0L)
     private val kanaTypoCacheLock = Any()
     private val spatialTouchBuffer = SpatialTouchBuffer()
-    private val kanaTypoCache = object : LinkedHashMap<Triple<KanaTypoMode, String, String>, List<Candidate>>(32, 0.75f, true) {
+    private data class CachedKanaTypoResult(
+        val corrections: List<Candidate>,
+        val verified: List<ViterbiCorrectionVerifier.VerifiedCandidate>,
+    )
+
+    private val kanaTypoCache = object : LinkedHashMap<Triple<KanaTypoMode, String, String>, CachedKanaTypoResult>(32, 0.75f, true) {
         override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<Triple<KanaTypoMode, String, String>, List<Candidate>>?
+            eldest: MutableMap.MutableEntry<Triple<KanaTypoMode, String, String>, CachedKanaTypoResult>?
         ): Boolean = size > 64
     }
 
@@ -20611,20 +20616,70 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             (if (omissionEnabledForKanaTypo) "|O1" else "|O0") +
             (if (flickTypoEnabledForKanaTypo) "|F1" else "|F0") +
             "|U${userDictionaryRepository.conversionRevision}|L${learnRepository.conversionRevision}"
-        val cachedCorrections = if (kanaTypoMode != null && neuralCorrectionActiveForMode) {
+        val jointRerankerEnabled = CandidateRerankerProvider.isSupported &&
+            appPreference.enable_joint_ime_reranker_preference
+        if (!jointRerankerEnabled) {
+            candidateReranker.unload()
+        }
+
+        val cachedResult = if (kanaTypoMode != null && neuralCorrectionActiveForMode) {
             getCachedKanaTypoCorrections(kanaTypoMode, insertString, spatialSig)
         } else {
             null
         }
-        val finalDisplayedCandidates = if (!cachedCorrections.isNullOrEmpty()) {
-            KanaTypoCandidateMerger.mergeWithOriginal(displayedCandidates, cachedCorrections)
+        val cachedCorrections = cachedResult?.corrections
+        val cachedVerified = cachedResult?.verified.orEmpty()
+
+        // When Layer C is active, avoid blindly pre-merging Layer B neural candidates at Rank #1
+        // before Layer C scores them (prevents cached hallucinations from flashing); keep pre-merge
+        // for non-Layer-C mode or ShortWordDakutenRescue (where verified is empty).
+        val shouldPreMergeCachedCorrections = !cachedCorrections.isNullOrEmpty() &&
+            (!jointRerankerEnabled || cachedVerified.isEmpty())
+        val baseDisplayedCandidates = if (shouldPreMergeCachedCorrections) {
+            KanaTypoCandidateMerger.mergeWithOriginal(displayedCandidates, cachedCorrections!!)
         } else {
             displayedCandidates
         }
-        val finalFullCandidates = if (!cachedCorrections.isNullOrEmpty()) {
-            KanaTypoCandidateMerger.mergeWithOriginal(fullCandidates, cachedCorrections)
+        val baseFullCandidates = if (shouldPreMergeCachedCorrections) {
+            KanaTypoCandidateMerger.mergeWithOriginal(fullCandidates, cachedCorrections!!)
         } else {
             fullCandidates
+        }
+
+        // Synchronous 0ms cache hit for Layer C rerank: compute BEFORE updating the strip so
+        // repeat/backspace renders once with zero flicker.
+        val cachedRerankPool = if (
+            jointRerankerEnabled &&
+            candidateReranker.isReady &&
+            !isHenkan.get() &&
+            insertString.length >= 2 &&
+            displayedCandidates.size > 1
+        ) {
+            val syncPool = JointCandidatePoolBuilder.buildPool(
+                rawInput = insertString,
+                layerACandidates = baseDisplayedCandidates,
+                layerBVerified = cachedVerified,
+                maxPoolSize = 8,
+            )
+            if (syncPool.size > 1) {
+                val (lc, rc) = readRerankerContext(insertString)
+                candidateReranker.getCachedRerank(lc, rc, insertString, syncPool)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        val cachedRerankApplied = cachedRerankPool != null
+        val finalDisplayedCandidates = if (cachedRerankPool != null) {
+            JointCandidatePoolBuilder.mergeRerankedWithRemainder(cachedRerankPool, baseDisplayedCandidates)
+        } else {
+            baseDisplayedCandidates
+        }
+        val finalFullCandidates = if (cachedRerankPool != null) {
+            JointCandidatePoolBuilder.mergeRerankedWithRemainder(cachedRerankPool, baseFullCandidates)
+        } else {
+            baseFullCandidates
         }
 
         if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
@@ -20648,16 +20703,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
 
-        val jointRerankerEnabled = CandidateRerankerProvider.isSupported &&
-            appPreference.enable_joint_ime_reranker_preference
-        if (!jointRerankerEnabled) {
-            candidateReranker.unload()
-        }
+        // For short 2-char inputs (e.g. `きる`), Layer A dual-budget already covers typos; bypass slow
+        // Layer B ONNX (~42ms) and run Layer C directly (~25ms) for snappy, stable homophone selection.
+        // Never asynchronously reshuffle candidates while user is actively cycling with Space/変換.
+        val shouldRunLayerB = kanaTypoMode != null &&
+            !isHenkan.get() &&
+            neuralCorrectionActiveForMode &&
+            cachedResult == null &&
+            (!jointRerankerEnabled || insertString.length >= 3)
 
-        if (kanaTypoMode != null && neuralCorrectionActiveForMode && cachedCorrections == null) {
+        if (shouldRunLayerB) {
             schedulePreConversionKanaTypoCorrection(
                 insertString = insertString,
-                mode = kanaTypoMode,
+                mode = kanaTypoMode!!,
                 omissionSearchEnabled = omissionEnabledForKanaTypo,
                 flickTypoEnabled = flickTypoEnabledForKanaTypo,
                 spatialPriors = spatialPriors,
@@ -20667,11 +20725,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 token = token,
                 jointRerankerEnabled = jointRerankerEnabled,
             )
-        } else if (jointRerankerEnabled && insertString.length >= 2 && displayedCandidates.size > 1) {
+        } else if (
+            jointRerankerEnabled &&
+            !cachedRerankApplied &&
+            !isHenkan.get() &&
+            insertString.length >= 2 &&
+            displayedCandidates.size > 1
+        ) {
             scheduleJointCandidateRerankOnly(
                 insertString = insertString,
-                originalDisplayedCandidates = finalDisplayedCandidates,
-                originalFullCandidates = finalFullCandidates,
+                originalDisplayedCandidates = baseDisplayedCandidates,
+                originalFullCandidates = baseFullCandidates,
+                layerBVerified = cachedVerified,
                 token = token,
             )
         } else if (!kanaTypoEligible || !neuralCorrectionActiveForMode) {
@@ -20803,7 +20868,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mode: KanaTypoMode,
         input: String,
         spatialSig: String,
-    ): List<Candidate>? =
+    ): CachedKanaTypoResult? =
         synchronized(kanaTypoCacheLock) { kanaTypoCache[Triple(mode, input, spatialSig)] }
 
     private fun putCachedKanaTypoCorrections(
@@ -20811,9 +20876,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         input: String,
         spatialSig: String,
         candidates: List<Candidate>,
+        verified: List<ViterbiCorrectionVerifier.VerifiedCandidate> = emptyList(),
     ) {
         synchronized(kanaTypoCacheLock) {
-            kanaTypoCache[Triple(mode, input, spatialSig)] = candidates
+            kanaTypoCache[Triple(mode, input, spatialSig)] = CachedKanaTypoResult(candidates, verified)
         }
     }
 
@@ -20827,6 +20893,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String,
         originalDisplayedCandidates: List<Candidate>,
         originalFullCandidates: List<Candidate>,
+        layerBVerified: List<ViterbiCorrectionVerifier.VerifiedCandidate> = emptyList(),
         token: CandidateRequestToken?,
     ) {
         kanaTypoJob?.cancel()
@@ -20837,7 +20904,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val pool = JointCandidatePoolBuilder.buildPool(
                 rawInput = insertString,
                 layerACandidates = originalDisplayedCandidates,
-                layerBVerified = emptyList(),
+                layerBVerified = layerBVerified,
                 maxPoolSize = 8,
             )
             if (pool.size <= 1) return@launch
@@ -20856,6 +20923,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (kanaTypoRequestId.get() != requestId) return@launch
             withContext(Dispatchers.Main) {
                 if (kanaTypoRequestId.get() != requestId) return@withContext
+                if (isHenkan.get()) return@withContext
                 if (!shouldApplyCandidateResult(insertString, token)) return@withContext
                 val mergedDisplayed = JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, originalDisplayedCandidates)
                 val mergedFull = JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, originalFullCandidates)
@@ -20882,23 +20950,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun readRerankerContext(insertString: String): Pair<String, String> {
+        val activeComposing = lastCandidate?.takeIf {
+            it.isNotEmpty() && (isHenkan.get() || shouldStartLiveConversion(insertString))
+        }
+        val extraStripLen = maxOf(insertString.length, activeComposing?.length ?: 0)
         val leftRaw = runCatching {
             currentInputConnection?.getTextBeforeCursor(
-                CandidateReranker.MAX_LEFT_CONTEXT_CHARS + insertString.length,
+                CandidateReranker.MAX_LEFT_CONTEXT_CHARS + extraStripLen,
                 0,
             )?.toString().orEmpty()
         }.getOrDefault("")
-        val leftContext = if (leftRaw.endsWith(insertString)) {
-            leftRaw.dropLast(insertString.length)
-        } else {
-            leftRaw
+        val strippedLeft = when {
+            leftRaw.endsWith(insertString) -> leftRaw.dropLast(insertString.length)
+            !activeComposing.isNullOrEmpty() && leftRaw.endsWith(activeComposing) ->
+                leftRaw.dropLast(activeComposing.length)
+            else -> leftRaw
         }
+        val leftContext = strippedLeft.substringAfterLast('\n')
         val rightContext = runCatching {
             currentInputConnection?.getTextAfterCursor(
                 CandidateReranker.MAX_RIGHT_CONTEXT_CHARS,
                 0,
             )?.toString().orEmpty()
-        }.getOrDefault("")
+        }.getOrDefault("").substringBefore('\n')
         return leftContext to rightContext
     }
 
@@ -21109,7 +21183,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
             }
 
-            putCachedKanaTypoCorrections(mode, insertString, spatialSig, correctionCandidates)
+            putCachedKanaTypoCorrections(mode, insertString, spatialSig, correctionCandidates, verified)
 
             if (BuildConfig.DEBUG) {
                 val totalMs = (System.nanoTime() - totalStartNs) / 1_000_000L
@@ -21154,6 +21228,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             withContext(Dispatchers.Main) {
                 if (kanaTypoRequestId.get() != requestId) return@withContext
+                if (isHenkan.get()) return@withContext
                 if (!shouldApplyCandidateResult(insertString, token)) return@withContext
 
                 val baseDisplayed = if (correctionCandidates.isNotEmpty()) {

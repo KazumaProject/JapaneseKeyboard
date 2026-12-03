@@ -19,15 +19,20 @@ object JointCandidateFusion {
 
     /**
      * Fusion hyperparameters calibrated on Suite D with `v5_xsmall` and `alpha = 0.0` (exact joint
-     * log-likelihood). Achieves D5=100.0% (0/40 OverP), D4=55.0/67.5%, D3=72.5-75.0%, D2=70.0%,
-     * D1=85.0/100.0%. Because Viterbi cost already incorporates typo/omission penalties and exact
-     * joint LM log-prob naturally penalizes unnecessary extra tokens, `wTypo` and `wPred` are 0.0f.
+     * log-likelihood).
+     *
+     * - [wLayerBTypo]: extra edit-channel penalty specifically for `LAYER_B_NEURAL` candidates so
+     *   mid-typing neural hallucinations (e.g. `えびて -> テレビで`) cannot hijack natural Layer A hits.
+     * - [minPromotionMargin]: Rank #1 hysteresis margin over Layer A's incumbent Rank #1 to stop
+     *   coin-flip jitter while still promoting clear semantic/homophone winners (`服を + 着る`).
      */
     data class Config(
         val wLm: Float = 1.00f,
         val wVit: Float = 0.50f,
         val wTypo: Float = 0.0f,
         val wPred: Float = 0.0f,
+        val wLayerBTypo: Float = 0.70f,
+        val minPromotionMargin: Float = 0.20f,
     )
 
     data class FusedCandidate(
@@ -37,6 +42,9 @@ object JointCandidateFusion {
         val zVit: Float,
         val finalScore: Float,
     )
+
+    private const val LM_MIN_STD: Double = 1.0
+    private const val VIT_MIN_STD: Double = 500.0
 
     fun fuseAndRank(
         candidates: List<RerankCandidateInput>,
@@ -48,9 +56,9 @@ object JointCandidateFusion {
             if (s.isNaN() || s.isInfinite()) return null
         }
 
-        val zProse = zNormalize(lmScores)
+        val zProse = zNormalize(lmScores, minStd = LM_MIN_STD)
         val vitFloats = FloatArray(candidates.size) { candidates[it].viterbiCost.toFloat() }
-        val zVit = zNormalize(vitFloats)
+        val zVit = zNormalize(vitFloats, minStd = VIT_MIN_STD)
 
         val scored = ArrayList<FusedCandidate>(candidates.size)
         for (i in candidates.indices) {
@@ -60,9 +68,14 @@ object JointCandidateFusion {
             } else {
                 0f
             }
+            val typoWeight = if (c.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL) {
+                config.wTypo + config.wLayerBTypo
+            } else {
+                config.wTypo
+            }
             val finalScore = config.wLm * zProse[i] -
                 config.wVit * zVit[i] -
-                config.wTypo * c.typoChannelCost -
+                typoWeight * c.typoChannelCost -
                 predPenalty
             scored.add(
                 FusedCandidate(
@@ -77,10 +90,21 @@ object JointCandidateFusion {
 
         // Partition protected exact user/learned candidates so they are always pinned at Rank #1.
         val protectedExact = scored.filter { it.input.isUserOrLearnedExact }
+        val incumbentSurface = candidates.firstOrNull { !it.isUserOrLearnedExact }?.surface
         val unProtected = scored
             .filterNot { it.input.isUserOrLearnedExact }
             .sortedByDescending { it.finalScore }
             .toMutableList()
+
+        // Rank #1 stability hysteresis: keep Layer A's incumbent Rank #1 unless the top challenger
+        // wins by at least `minPromotionMargin` (eliminates borderline coin-flip jitter).
+        if (config.minPromotionMargin > 0f && incumbentSurface != null && unProtected.size > 1) {
+            val incIdx = unProtected.indexOfFirst { it.input.surface == incumbentSurface }
+            if (incIdx > 0 && unProtected[0].finalScore < unProtected[incIdx].finalScore + config.minPromotionMargin) {
+                val inc = unProtected.removeAt(incIdx)
+                unProtected.add(0, inc)
+            }
+        }
 
         // Enforce standaloneUnigramMatched protection against TAIL_PREDICTION displacement.
         val standaloneIdx = unProtected.indexOfFirst { it.input.isStandaloneUnigram }
@@ -102,7 +126,7 @@ object JointCandidateFusion {
     internal fun lengthPenaltyPhi(extraChars: Int): Float =
         if (extraChars <= 0) 0f else sqrt(extraChars.toFloat())
 
-    private fun zNormalize(values: FloatArray): FloatArray {
+    private fun zNormalize(values: FloatArray, minStd: Double): FloatArray {
         val n = values.size
         if (n <= 1) return FloatArray(n)
         var sum = 0.0
@@ -115,6 +139,7 @@ object JointCandidateFusion {
         }
         val std = sqrt(varSum / n)
         if (std < 1e-4) return FloatArray(n)
-        return FloatArray(n) { ((values[it] - mean) / std).toFloat() }
+        val denom = maxOf(std, minStd)
+        return FloatArray(n) { ((values[it] - mean) / denom).toFloat() }
     }
 }
