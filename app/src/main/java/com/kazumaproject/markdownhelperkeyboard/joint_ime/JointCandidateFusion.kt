@@ -29,6 +29,14 @@ object JointCandidateFusion {
     data class Config(
         val wLm: Float = 1.00f,
         val wVit: Float = 0.50f,
+        /**
+         * Reduced Viterbi weight when non-empty left/right context is present.
+         * Layer A's Viterbi cost is context-free (unigram prior), whereas PROSE LM already
+         * incorporates both unigram prior and left/right context; keeping full `wVit = 0.50`
+         * double-counts the context-free prior and lets frequent words (`引く`, `たく`, `工事`)
+         * override strong contextual homophone wins (`弾く`, `炊く`, `麹`).
+         */
+        val wVitWithContext: Float = 0.15f,
         val wTypo: Float = 0.0f,
         val wPred: Float = 0.0f,
         val wLayerBTypo: Float = 0.70f,
@@ -50,6 +58,7 @@ object JointCandidateFusion {
         candidates: List<RerankCandidateInput>,
         lmScores: FloatArray,
         config: Config = Config(),
+        hasExternalContext: Boolean = false,
     ): List<FusedCandidate>? {
         if (candidates.isEmpty() || lmScores.size != candidates.size) return null
         for (s in lmScores) {
@@ -59,6 +68,7 @@ object JointCandidateFusion {
         val zProse = zNormalize(lmScores, minStd = LM_MIN_STD)
         val vitFloats = FloatArray(candidates.size) { candidates[it].viterbiCost.toFloat() }
         val zVit = zNormalize(vitFloats, minStd = VIT_MIN_STD)
+        val effectiveWVit = if (hasExternalContext) config.wVitWithContext else config.wVit
 
         val scored = ArrayList<FusedCandidate>(candidates.size)
         for (i in candidates.indices) {
@@ -74,7 +84,7 @@ object JointCandidateFusion {
                 config.wTypo
             }
             val finalScore = config.wLm * zProse[i] -
-                config.wVit * zVit[i] -
+                effectiveWVit * zVit[i] -
                 typoWeight * c.typoChannelCost -
                 predPenalty
             scored.add(

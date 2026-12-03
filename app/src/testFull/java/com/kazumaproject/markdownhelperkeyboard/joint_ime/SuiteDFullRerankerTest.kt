@@ -194,6 +194,133 @@ class SuiteDFullRerankerTest {
     }
 
     @Test
+    fun contextSensitivityEndToEndAcrossLeftLongAndRightContexts() = runBlocking {
+        val gguf = resolveGgufFile()
+        assumeTrue("GGUF artifact not found at ${gguf.absolutePath}", gguf.isFile)
+
+        val scorer = AiRuntimeProseLmScorer(
+            defaultThreads = 4,
+            preferredMode = ImeRerankerEngine.MODE_AUTO,
+            defaultStyle = "standard",
+        )
+        try {
+            assertTrue("Failed to load GGUF: ${gguf.absolutePath}", scorer.load(gguf.absolutePath, threads = 4))
+            val reranker = ProseBayesianCandidateReranker(scorer, JointCandidateFusion.Config())
+
+            data class ContextCase(
+                val category: String,
+                val left: String,
+                val reading: String,
+                val right: String,
+                val expected: String,
+            )
+
+            val cases = listOf(
+                // Short left context (直前語)
+                ContextCase("LEFT_SHORT", "服を", "きる", "", "着る"),
+                ContextCase("LEFT_SHORT", "紙を", "きる", "", "切る"),
+                ContextCase("LEFT_SHORT", "写真を", "とる", "", "撮る"),
+                ContextCase("LEFT_SHORT", "席を", "とる", "", "取る"),
+                ContextCase("LEFT_SHORT", "ギターを", "ひく", "", "弾く"),
+                ContextCase("LEFT_SHORT", "風邪を", "ひく", "", "引く"),
+                ContextCase("LEFT_SHORT", "犬を", "かう", "", "飼う"),
+                ContextCase("LEFT_SHORT", "本を", "かう", "", "買う"),
+                ContextCase("LEFT_SHORT", "電車に", "のる", "", "乗る"),
+                ContextCase("LEFT_SHORT", "記事に", "のる", "", "載る"),
+                ContextCase("LEFT_SHORT", "ご飯を", "たく", "", "炊く"),
+                ContextCase("LEFT_SHORT", "患者を", "みる", "", "診る"),
+                ContextCase("LEFT_SHORT", "映画を", "みる", "", "見る"),
+                ContextCase("LEFT_SHORT", "薬が", "きく", "", "効く"),
+                ContextCase("LEFT_SHORT", "音楽を", "きく", "", "聴く"),
+                ContextCase("LEFT_SHORT", "話を", "きく", "", "聞く"),
+                // Long / multi-clause left context (遠距離文脈: 20-50文字前)
+                ContextCase("LEFT_LONG", "昨日デパートで新しいコートを買ったので今日さっそく", "きる", "", "着る"),
+                ContextCase("LEFT_LONG", "工作の授業ではさみを使って画用紙をきれいに", "きる", "", "切る"),
+                ContextCase("LEFT_LONG", "旅行先で一眼レフカメラを持って行ったので風景をたくさん", "とる", "", "撮る"),
+                ContextCase("LEFT_LONG", "人気のレストランなので早めに電話して席を", "とる", "", "取る"),
+                ContextCase("LEFT_LONG", "小学生のころからピアノ教室に通っていて毎日練習して", "ひく", "", "弾く"),
+                // Right context (カーソル右側の文脈)
+                ContextCase("RIGHT_CTX", "", "はし", "を渡る", "橋"),
+                ContextCase("RIGHT_CTX", "", "はし", "で食べる", "箸"),
+                ContextCase("RIGHT_CTX", "", "あめ", "が降る", "雨"),
+                ContextCase("RIGHT_CTX", "", "あめ", "を舐める", "飴"),
+                ContextCase("RIGHT_CTX", "", "きしゃ", "に乗る", "汽車"),
+                ContextCase("RIGHT_CTX", "", "きしゃ", "会見", "記者"),
+                ContextCase("RIGHT_CTX", "", "こうじ", "現場", "工事"),
+                ContextCase("RIGHT_CTX", "", "こうじ", "菌", "麹"),
+            )
+
+            var hits = 0
+            var poolMisses = 0
+            for (c in cases) {
+                val layerA = engine.getCandidates(
+                    input = c.reading,
+                    n = 16,
+                    enabledDictionaryCategories = emptySet(),
+                    userDictionaryRepository = userDict,
+                    learnRepository = null,
+                    isOmissionSearchEnable = true,
+                    enableTypoCorrectionJapaneseFlick = true,
+                    typoCorrectionOffsetScore = 3000,
+                    omissionSearchOffsetScore = 1900,
+                    beamWidth = 20,
+                    predictionConfig = PredictionConfig(
+                        japanesePredictionEnabled = true,
+                        aggressiveness = PredictionAggressiveness.STANDARD,
+                    ),
+                )
+                val pool = JointCandidatePoolBuilder.buildPool(
+                    rawInput = c.reading,
+                    layerACandidates = layerA,
+                    maxPoolSize = 8,
+                )
+                val inPool = pool.any { it.surface == c.expected }
+                val inLayerA = layerA.any { it.string == c.expected }
+                val reranked = reranker.rerank(
+                    leftContext = c.left,
+                    rightContext = c.right,
+                    rawInput = c.reading,
+                    style = "standard",
+                    candidates = pool,
+                    timeoutMs = 200L,
+                )
+                val finalList = if (reranked != null) {
+                    JointCandidatePoolBuilder.mergeRerankedWithRemainder(reranked, layerA)
+                } else {
+                    layerA
+                }
+                val top1Before = layerA.firstOrNull()?.string ?: ""
+                val top1After = finalList.firstOrNull()?.string ?: ""
+                val ok = top1After == c.expected
+                if (ok) hits++
+                if (!inPool) poolMisses++
+                val poolStr = pool.joinToString(",") { it.surface }
+                println(
+                    "CTX_E2E | ${if (ok) "PASS" else "MISS"} | ${c.category} | [${c.left}]${c.reading}[${c.right}] | exp=${c.expected} | A1=$top1Before -> C1=$top1After | inPool=$inPool(inA=$inLayerA) | pool=[$poolStr]"
+                )
+                if (!ok) {
+                    val rawScores = scorer.scoreCandidates(c.left, c.right, c.reading, pool.map { it.surface }, "standard", 200L)
+                    val fused = if (rawScores != null) {
+                        JointCandidateFusion.fuseAndRank(
+                            pool,
+                            rawScores.scores,
+                            hasExternalContext = c.left.isNotEmpty() || c.right.isNotEmpty(),
+                        )
+                    } else null
+                    val detail = fused?.take(5)?.joinToString(" | ") { f ->
+                        "${f.input.surface}(lm=${"%.2f".format(f.lmScore)},vit=${f.input.viterbiCost},zP=${"%.2f".format(f.zProse)},zV=${"%.2f".format(f.zVit)},S=${"%.2f".format(f.finalScore)})"
+                    }
+                    println("CTX_E2E_MISS_DETAIL | $detail")
+                }
+            }
+            println("CTX_E2E_SUMMARY | hits=$hits/${cases.size} poolMisses=$poolMisses")
+            assertTrue("Expected >= 75% context hit rate, got $hits/${cases.size}", hits * 4 >= cases.size * 3)
+        } finally {
+            scorer.close()
+        }
+    }
+
+    @Test
     fun runSuiteDWithRealLayerCReranker() = runBlocking {
         assumeTrue(
             "Skipping Full Suite D Layer C benchmark unless -Dsumire.suited.enable=true",
@@ -320,7 +447,12 @@ class SuiteDFullRerankerTest {
                         timeoutMs = 150L,
                     )
                     if (rawScores != null && !rawScores.timedOut && rawScores.scores.size == poolA.size) {
-                        val fused = JointCandidateFusion.fuseAndRank(poolA, rawScores.scores, fusionCfg)
+                        val fused = JointCandidateFusion.fuseAndRank(
+                            poolA,
+                            rawScores.scores,
+                            fusionCfg,
+                            hasExternalContext = c.left_context.isNotEmpty() || c.right_context.isNotEmpty(),
+                        )
                         val merged = if (fused != null) {
                             JointCandidatePoolBuilder.mergeRerankedWithRemainder(fused.map { it.input.candidate }, layerACands)
                         } else layerACands
@@ -416,7 +548,12 @@ class SuiteDFullRerankerTest {
                         timeoutMs = 150L,
                     )
                     if (rawScores != null && !rawScores.timedOut && rawScores.scores.size == poolABC.size) {
-                        val fused = JointCandidateFusion.fuseAndRank(poolABC, rawScores.scores, fusionCfg)
+                        val fused = JointCandidateFusion.fuseAndRank(
+                            poolABC,
+                            rawScores.scores,
+                            fusionCfg,
+                            hasExternalContext = c.left_context.isNotEmpty() || c.right_context.isNotEmpty(),
+                        )
                         val merged = if (fused != null) {
                             JointCandidatePoolBuilder.mergeRerankedWithRemainder(fused.map { it.input.candidate }, baseAB)
                         } else baseAB

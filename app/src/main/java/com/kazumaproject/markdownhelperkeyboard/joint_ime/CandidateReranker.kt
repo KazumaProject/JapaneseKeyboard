@@ -176,6 +176,7 @@ class ProseBayesianCandidateReranker(
             candidates = candidates,
             lmScores = result.scores,
             config = fusionConfig,
+            hasExternalContext = clippedLeft.isNotEmpty() || clippedRight.isNotEmpty(),
         )?.map { it.input.candidate }
     }
 }
