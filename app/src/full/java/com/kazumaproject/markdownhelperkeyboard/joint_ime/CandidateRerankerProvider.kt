@@ -169,11 +169,22 @@ private class LazyAiRuntimeCandidateReranker(
         val elapsedMs = (System.nanoTime() - t0) / 1e6
         if (reranked != null) {
             Timber.d(
-                "JointReranker: K=%d %.1fms '%s' -> '%s' (was '%s')",
+                "JointReranker: K=%d %.1fms left=%d '%s' -> '%s' (was '%s')",
                 candidates.size,
                 elapsedMs,
+                leftContext.length,
                 rawInput,
                 reranked.firstOrNull()?.string,
+                beforeTop1,
+            )
+        } else {
+            Timber.d(
+                "JointReranker: FALLBACK/TIMEOUT K=%d %.1fms (limit=%dms) left=%d '%s' (kept '%s')",
+                candidates.size,
+                elapsedMs,
+                timeoutMs,
+                leftContext.length,
+                rawInput,
                 beforeTop1,
             )
         }

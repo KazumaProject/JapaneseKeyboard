@@ -20838,6 +20838,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 rawInput = insertString,
                 layerACandidates = originalDisplayedCandidates,
                 layerBVerified = emptyList(),
+                maxPoolSize = 8,
             )
             if (pool.size <= 1) return@launch
             val (leftContext, rightContext) = readRerankerContext(insertString)
@@ -20957,6 +20958,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         rawInput = insertString,
                         layerACandidates = originalDisplayedCandidates,
                         layerBVerified = emptyList(),
+                        maxPoolSize = 8,
                     )
                     if (pool.size > 1) {
                         val (leftContext, rightContext) = readRerankerContext(insertString)
@@ -21126,6 +21128,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     rawInput = insertString,
                     layerACandidates = originalDisplayedCandidates,
                     layerBVerified = verified,
+                    maxPoolSize = 8,
                 )
                 if (pool.size > 1) {
                     val (leftContext, rightContext) = readRerankerContext(insertString)

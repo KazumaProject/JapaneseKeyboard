@@ -95,11 +95,11 @@ interface CandidateReranker {
 
     companion object {
         /**
-         * Async non-blocking rerank deadline (ms). With single-pass prefix-tree KV sharing,
-         * Pixel 6 scores K=8 in ~23-38ms P50 (~31-52ms P95), so 60ms keeps updates crisp while
-         * protecting against stalls on slower devices.
+         * Async non-blocking rerank safety deadline (ms). Typical latency with K<=8 & prefix-tree
+         * sharing on Pixel 6 is ~20-38ms; 120ms prevents sporadic timeout flips when the SoC is
+         * ramping up from idle, while any new keystroke still cancels in-flight work immediately.
          */
-        const val DEFAULT_TIMEOUT_MS: Long = 60L
+        const val DEFAULT_TIMEOUT_MS: Long = 120L
         const val MAX_LEFT_CONTEXT_CHARS: Int = 64
         const val MAX_RIGHT_CONTEXT_CHARS: Int = 24
 
