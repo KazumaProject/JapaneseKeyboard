@@ -250,6 +250,8 @@ import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaInputNormalizer
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCandidateMerger
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLatticeExtractor
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidatePoolBuilder
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCorrector
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoDecodeConfig
@@ -1942,6 +1944,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val candidateReranker: CandidateReranker by lazy {
         CandidateRerankerProvider.create(applicationContext)
     }
+    @Volatile
+    private var latestChunkLatticeInput: String = ""
+    @Volatile
+    private var latestChunkLattice: ChunkLattice? = null
     private val kanaTypoCorrectorLock = Any()
     private var kanaTypoJob: Job? = null
     private val kanaTypoRequestId = AtomicLong(0L)
@@ -20674,17 +20680,50 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !isZeroContextShortClean &&
             candidateReranker.isReady
         ) {
-            val syncPool = JointCandidatePoolBuilder.buildPool(
+            val rerankerStyle = appPreference.joint_ime_reranker_style_preference
+            val basePool = JointCandidatePoolBuilder.buildPool(
                 rawInput = insertString,
                 layerACandidates = baseDisplayedCandidates,
                 layerBVerified = cachedVerified,
                 maxPoolSize = 8,
             )
-            if (syncPool.size > 1) {
-                val rerankerStyle = appPreference.joint_ime_reranker_style_preference
-                candidateReranker.getCachedRerank(lc, rc, insertString, rerankerStyle, syncPool)
-                    ?: withContext(Dispatchers.Default) {
-                        runCatching {
+            val cached = if (basePool.size > 1) {
+                candidateReranker.getCachedRerank(lc, rc, insertString, rerankerStyle, basePool)
+            } else {
+                null
+            }
+            cached ?: run {
+                val activeChunkLattice = if (latestChunkLatticeInput == insertString) {
+                    latestChunkLattice
+                } else {
+                    null
+                }
+                withContext(Dispatchers.Default) {
+                    runCatching {
+                        val beamCandidates = if (activeChunkLattice != null) {
+                            candidateReranker.decodeChunkLattice(
+                                leftContext = lc,
+                                rightContext = rc,
+                                rawInput = insertString,
+                                style = rerankerStyle,
+                                chunkLattice = activeChunkLattice,
+                                timeoutMs = 80L,
+                            )
+                        } else {
+                            emptyList()
+                        }
+                        val syncPool = if (beamCandidates.isNotEmpty()) {
+                            JointCandidatePoolBuilder.buildPool(
+                                rawInput = insertString,
+                                layerACandidates = baseDisplayedCandidates,
+                                layerBVerified = cachedVerified,
+                                maxPoolSize = 10,
+                                beamCandidates = beamCandidates,
+                            )
+                        } else {
+                            basePool
+                        }
+                        if (syncPool.size > 1) {
                             candidateReranker.rerank(
                                 leftContext = lc,
                                 rightContext = rc,
@@ -20693,10 +20732,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 candidates = syncPool,
                                 timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
                             )
-                        }.getOrNull()
-                    }
-            } else {
-                null
+                        } else {
+                            null
+                        }
+                    }.getOrNull()
+                }
             }
         } else {
             null
@@ -29815,10 +29855,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 collectCandidateSegments =
                     appPreference.candidate_order_override_enable_preference == true ||
                         shouldUseBunsetsuCursorMoveSession() || shouldCollectCandidateRubySegments(),
+                collectChunkLattice =
+                    CandidateRerankerProvider.isSupported &&
+                        appPreference.enable_joint_ime_reranker_preference &&
+                        candidateReranker.isReady &&
+                        input.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH,
                 dateCandidateConfig = dateCandidateConfig,
                 spatialPriors = flickSpatialPriors,
             )
         )
+        latestChunkLatticeInput = input
+        latestChunkLattice = result.chunkLattice
         if (BuildConfig.DEBUG) {
             session.performanceSnapshot()?.let { snapshot ->
                 Timber.d(

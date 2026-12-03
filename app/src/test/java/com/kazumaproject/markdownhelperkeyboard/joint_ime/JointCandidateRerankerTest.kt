@@ -10,6 +10,8 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCandidateMerger
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.ReadingCandidate
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerifier
@@ -441,5 +443,101 @@ class JointCandidateRerankerTest {
         )
         assertEquals("資料を確認してください", merged.first().string)
         assertEquals("思慮絵を確認してくれた", merged[1].string)
+    }
+
+    @Test
+    fun poolBuilderOrthographySkeletonPreventsHomogeneousSaturation() {
+        val rawInput = "かぜをはやくなおしめ"
+        val mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK
+        val layerA = listOf(
+            cand("風を早く直します", 20000, yomi = "かぜをはやくなおします", length = 10, mask = mask),
+            cand("風を早く直しました", 20050, yomi = "かぜをはやくなおしました", length = 10, mask = mask),
+            cand("風を早く直しません", 20100, yomi = "かぜをはやくなおしません", length = 10, mask = mask),
+            cand("風邪を早く直します", 20300, yomi = "かぜをはやくなおします", length = 10, mask = mask),
+            cand("風邪を早く直しました", 20350, yomi = "かぜをはやくなおしました", length = 10, mask = mask),
+            cand("風邪を早く治します", 20600, yomi = "かぜをはやくなおします", length = 10, mask = mask),
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = rawInput,
+            layerACandidates = layerA,
+            maxPoolSize = 4,
+            maxPerBucket = 4,
+        )
+        val surfaces = pool.map { it.surface }
+        assertTrue("Distinct homophone 風邪を早く治します must enter pool before tense clones: $surfaces", "風邪を早く治します" in surfaces)
+        assertTrue("Deferred tense variant is still admitted in Pass 3 when capacity remains", pool.size == 4)
+    }
+
+    @Test
+    fun chunkBeamDecoderResolvesMultiClauseHomophonesAndSkipsRedundantStep() = runBlocking {
+        fun chunk(surface: String, yomi: String, cost: Int, isTail: Boolean = false) = ChunkCandidate(
+            surface = surface,
+            yomi = yomi,
+            internalCost = cost,
+            leftId = 1,
+            rightId = 1,
+            correctionMask = if (isTail) ConversionCorrection.TAIL_PREDICTION else 0,
+            sourceMask = 0,
+            categories = emptySet(),
+            tailIncompleteSignal = false,
+            isTailPred = isTail,
+        )
+
+        val lattice = ChunkLattice(
+            length = 14,
+            tailPredActive = false,
+            chunks = listOf(
+                listOf(chunk("体格の", "たいかくの", 5000), chunk("大学の", "だいがくの", 7000)),
+                listOf(chunk("研究室に", "けんきゅうしつに", 4000)),
+                listOf(chunk("いら", "いら", 3000), chunk("要ら", "いら", 3500), chunk("いる", "いる", 5500)),
+            ),
+            bosCosts = intArrayOf(100, 100),
+            eosCosts = intArrayOf(200, 200, 100),
+            boundaryCosts = arrayOf(
+                intArrayOf(50, 50),
+                intArrayOf(50, 50, 50),
+            ),
+        )
+
+        var lmCalls = 0
+        val mockScorer = object : ProseLmScorer {
+            override val isLoaded: Boolean = true
+            override suspend fun scoreCandidates(
+                leftContext: String,
+                rightContext: String,
+                rawInput: String,
+                candidates: List<String>,
+                style: String,
+                timeoutMs: Long,
+            ): ProseScoreResult {
+                lmCalls++
+                val scores = FloatArray(candidates.size) { idx ->
+                    val s = candidates[idx]
+                    var score = -30f
+                    if (s.startsWith("大学の")) score += 10f
+                    if (s.endsWith("いる")) score += 6f
+                    score
+                }
+                return ProseScoreResult(scores, elapsedMs = 2.0, timedOut = false)
+            }
+        }
+
+        val res = BunsetsuNazunaBeamDecoder.decode(
+            scorer = mockScorer,
+            lattice = lattice,
+            leftContext = "",
+            rightContext = "",
+            rawInput = "たいかくのけんきゆえしつにいら",
+            beamWidth = 4,
+        )
+        assertFalse(res.timedOut)
+        assertEquals("大学の研究室にいる", res.candidates.first().string)
+        // Expected exact Viterbi cost: bos(100) + 7000 + b(50) + 4000 + b(50) + 5500 + eos(100) = 16800
+        assertEquals(16800, res.candidates.first().score)
+        assertEquals(
+            "Steps 0 and 1 have <= beamWidth (2 <= 4) branches and should skip redundant LM calls",
+            1,
+            lmCalls,
+        )
     }
 }

@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 
 /** Provenance bucket inside the unified Layer A + Layer B candidate pool (max K=12). */
 enum class CandidatePoolBucket {
@@ -105,6 +106,19 @@ interface CandidateReranker {
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     ): List<Candidate>?
 
+    /**
+     * Phase 1b (+0 MB): Optional left-to-right chunk-lattice beam decode using the already-loaded
+     * Nazuna LM. Lite Edition (`NO_OP`) and short inputs always return `emptyList()`.
+     */
+    suspend fun decodeChunkLattice(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String = "",
+        chunkLattice: ChunkLattice?,
+        timeoutMs: Long = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
+    ): List<Candidate> = emptyList()
+
     companion object {
         /**
          * Async/inline rerank safety ceiling (ms). Typical latency with K<=8 & prefix-tree sharing
@@ -181,5 +195,25 @@ class ProseBayesianCandidateReranker(
             hasExternalContext = clippedLeft.isNotEmpty() || clippedRight.isNotEmpty(),
             rawInputLength = rawInput.length,
         )?.map { it.input.candidate }
+    }
+
+    override suspend fun decodeChunkLattice(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        chunkLattice: ChunkLattice?,
+        timeoutMs: Long,
+    ): List<Candidate> {
+        if (!scorer.isLoaded || chunkLattice == null) return emptyList()
+        return BunsetsuNazunaBeamDecoder.decode(
+            scorer = scorer,
+            lattice = chunkLattice,
+            leftContext = leftContext,
+            rightContext = rightContext,
+            rawInput = rawInput,
+            style = style,
+            timeoutMs = timeoutMs,
+        ).candidates
     }
 }

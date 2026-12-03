@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.preference.PreferenceManager
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -421,5 +422,25 @@ private class LazyAiRuntimeCandidateReranker(
             )
         }
         return reranked
+    }
+
+    override suspend fun decodeChunkLattice(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        chunkLattice: ChunkLattice?,
+        timeoutMs: Long,
+    ): List<Candidate> {
+        if (!isReady || chunkLattice == null) return emptyList()
+        val effectiveStyle = style.ifEmpty { "standard" }
+        return delegate.decodeChunkLattice(
+            leftContext = leftContext,
+            rightContext = rightContext,
+            rawInput = rawInput,
+            style = effectiveStyle,
+            chunkLattice = chunkLattice,
+            timeoutMs = timeoutMs,
+        )
     }
 }

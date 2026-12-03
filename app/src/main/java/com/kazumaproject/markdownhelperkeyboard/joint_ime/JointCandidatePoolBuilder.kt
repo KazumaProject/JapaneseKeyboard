@@ -34,6 +34,69 @@ object JointCandidatePoolBuilder {
     const val MAX_PER_BUCKET: Int = 4
 
     private const val SYNTHETIC_KANA_ECHO_SCORE: Int = 6000
+    private const val MAX_PER_SKELETON_DIVERSE_PASS: Int = 1
+
+    /**
+     * Common kanji/hiragana orthography equivalence pairs that frequently cause N-best pool
+     * saturation (`良く`/`よく`, `良い`/`いい`, `超え`/`越え`, `友だち`/`友達`) without introducing
+     * a semantically distinct hypothesis.
+     */
+    private val ORTHOGRAPHY_EQUIVALENCES: Array<Pair<String, String>> = arrayOf(
+        "良く" to "よく",
+        "良い" to "いい",
+        "友だち" to "友達",
+        "ともだち" to "友達",
+        "越え" to "超え",
+        "下さい" to "ください",
+        "出来る" to "できる",
+        "分かる" to "わかる",
+        "行く" to "いく",
+        "行か" to "いか",
+        "見る" to "みる",
+        "見ら" to "みら",
+        "来る" to "くる",
+        "言う" to "いう",
+        "事" to "こと",
+        "為" to "ため",
+    )
+
+    /**
+     * Trailing polite tense/negation suffixes folded during Pass 1 diversity admission so a single
+     * content stem (`直します`/`直しました`/`直しません`) cannot monopolize multiple pool slots
+     * before semantically distinct homophones (`治します`) enter the rerank pool.
+     */
+    private val TRAILING_TENSE_SUFFIXES: Array<String> = arrayOf(
+        "ていません",
+        "ていました",
+        "ています",
+        "ませんでした",
+        "ました",
+        "ません",
+        "ます",
+        "でした",
+        "です",
+    )
+
+    /**
+     * Computes a lightweight normalized skeleton key for [surface] used only to prioritize
+     * semantically distinct hypotheses before admitting minor orthography/tense duplicates.
+     */
+    internal fun orthographySkeleton(surface: String): String {
+        if (surface.length <= 2) return surface
+        var norm = surface
+        for ((from, to) in ORTHOGRAPHY_EQUIVALENCES) {
+            if (norm.contains(from)) {
+                norm = norm.replace(from, to)
+            }
+        }
+        for (suffix in TRAILING_TENSE_SUFFIXES) {
+            if (norm.length > suffix.length + 1 && norm.endsWith(suffix)) {
+                norm = norm.substring(0, norm.length - suffix.length) + "§"
+                break
+            }
+        }
+        return norm
+    }
 
     /**
      * Layer A candidate types carrying real Viterbi / dictionary / learned scores for the active reading.
@@ -72,6 +135,7 @@ object JointCandidatePoolBuilder {
         layerBVerified: List<ViterbiCorrectionVerifier.VerifiedCandidate> = emptyList(),
         maxPoolSize: Int = MAX_POOL_SIZE,
         maxPerBucket: Int = MAX_PER_BUCKET,
+        beamCandidates: List<Candidate> = emptyList(),
     ): List<RerankCandidateInput> {
         if (rawInput.isEmpty() || maxPoolSize <= 0) return emptyList()
 
@@ -89,13 +153,24 @@ object JointCandidatePoolBuilder {
             .take(maxPerBucket)
 
         val bySurface = LinkedHashMap<String, RerankCandidateInput>(maxPoolSize * 2)
+        val skeletonCounts = HashMap<String, Int>(maxPoolSize * 2)
+        val deferredVariants = ArrayList<RerankCandidateInput>(maxPoolSize * 2)
 
-        fun offer(item: RerankCandidateInput) {
+        fun offer(item: RerankCandidateInput, enforceDiversity: Boolean): Boolean {
             val existing = bySurface[item.surface]
             if (existing == null) {
-                if (bySurface.size < maxPoolSize) {
-                    bySurface[item.surface] = item
+                if (bySurface.size >= maxPoolSize) return false
+                val skel = orthographySkeleton(item.surface)
+                if (enforceDiversity && !item.isUserOrLearnedExact && !item.isStandaloneUnigram) {
+                    val count = skeletonCounts[skel] ?: 0
+                    if (count >= MAX_PER_SKELETON_DIVERSE_PASS) {
+                        deferredVariants.add(item)
+                        return false
+                    }
                 }
+                bySurface[item.surface] = item
+                skeletonCounts[skel] = (skeletonCounts[skel] ?: 0) + 1
+                return true
             } else {
                 val mergedProtected = existing.isUserOrLearnedExact || item.isUserOrLearnedExact
                 val mergedStandalone = existing.isStandaloneUnigram || item.isStandaloneUnigram
@@ -111,34 +186,72 @@ object JointCandidatePoolBuilder {
                         isStandaloneUnigram = mergedStandalone,
                     )
                 }
+                return false
             }
         }
 
-        // Pass 1: guaranteed per-bucket quota (up to maxPerBucket each).
-        for (cand in allLayerABase.take(maxPerBucket)) {
-            offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_BASE))
+        // Pass 1: guaranteed per-bucket quota of semantically diverse candidates (up to maxPerBucket each).
+        var baseAdded = 0
+        for (cand in allLayerABase) {
+            if (baseAdded >= maxPerBucket || bySurface.size >= maxPoolSize) break
+            if (offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_BASE), enforceDiversity = true)) {
+                baseAdded++
+            }
         }
-        for (cand in allLayerATail.take(maxPerBucket)) {
-            offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION))
+        var tailAdded = 0
+        for (cand in allLayerATail) {
+            if (tailAdded >= maxPerBucket || bySurface.size >= maxPoolSize) break
+            if (offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION), enforceDiversity = true)) {
+                tailAdded++
+            }
         }
         for (vc in layerB) {
-            offer(fromLayerBVerified(rawInput, vc))
+            offer(fromLayerBVerified(rawInput, vc), enforceDiversity = true)
+        }
+        // Admit Phase 1b Nazuna chunk-beam candidates (preserving exact correctionMask bucket so
+        // JointCandidateFusion enforces identical clean-input & typo-channel safeguards).
+        var beamAdded = 0
+        for (cand in beamCandidates) {
+            if (beamAdded >= maxPerBucket || bySurface.size >= maxPoolSize) break
+            if (cand.string.isBlank()) continue
+            val isTail = (cand.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
+            val bucket = if (isTail) {
+                CandidatePoolBucket.LAYER_A_TAIL_PREDICTION
+            } else {
+                CandidatePoolBucket.LAYER_A_BASE
+            }
+            if (offer(fromLayerACandidate(rawInput, cand, bucket), enforceDiversity = true)) {
+                beamAdded++
+            }
         }
 
-        // Pass 2: fill unused pool capacity up to maxPoolSize from extra Layer A tail & base candidates.
+        // Pass 2: fill remaining capacity with additional diverse Layer A tail & base candidates.
         if (bySurface.size < maxPoolSize) {
-            val extraTail = allLayerATail.drop(maxPerBucket)
-            val extraBase = allLayerABase.drop(maxPerBucket)
-            val maxExtra = maxOf(extraTail.size, extraBase.size)
+            val maxExtra = maxOf(allLayerATail.size, allLayerABase.size)
             for (i in 0 until maxExtra) {
                 if (bySurface.size >= maxPoolSize) break
-                if (i < extraTail.size) {
-                    offer(fromLayerACandidate(rawInput, extraTail[i], CandidatePoolBucket.LAYER_A_TAIL_PREDICTION))
+                if (i < allLayerATail.size) {
+                    val cand = allLayerATail[i]
+                    if (cand.string !in bySurface) {
+                        offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION), enforceDiversity = true)
+                    }
                 }
                 if (bySurface.size >= maxPoolSize) break
-                if (i < extraBase.size) {
-                    offer(fromLayerACandidate(rawInput, extraBase[i], CandidatePoolBucket.LAYER_A_BASE))
+                if (i < allLayerABase.size) {
+                    val cand = allLayerABase[i]
+                    if (cand.string !in bySurface) {
+                        offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_BASE), enforceDiversity = true)
+                    }
                 }
+            }
+        }
+
+        // Pass 3: if capacity remains, re-admit deferred orthography/tense variants (`良い`/`いい`,
+        // `友達`/`友だち`, `〜ました`/`〜ます`) so Layer C can still apply style preferences.
+        if (bySurface.size < maxPoolSize) {
+            for (item in deferredVariants) {
+                if (bySurface.size >= maxPoolSize) break
+                offer(item, enforceDiversity = false)
             }
         }
 
