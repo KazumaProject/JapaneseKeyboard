@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.kana_typo
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PARTIAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 
 /**
  * Pure helper for converting and merging `[校正]` candidates produced from a corrected reading
@@ -93,9 +94,12 @@ object KanaTypoCandidateMerger {
             return withoutExistingCorrection
         }
         // Defense-in-depth: never let a `[校正]` candidate hijack Rank #1 ahead of an exact
-        // user-dictionary, learned-dictionary, user-template, or text-macro candidate.
-        val firstIsProtected = firstCandidate != null &&
-            KanaTypoUserProtection.isProtectedCandidate(firstCandidate)
+        // user-dictionary, learned-dictionary, user-template, text-macro candidate, OR an
+        // ADR-2-promoted Layer A tail prediction (which already extends beyond the literal prefix).
+        val firstIsProtected = firstCandidate != null && (
+            KanaTypoUserProtection.isProtectedCandidate(firstCandidate) ||
+                (firstCandidate.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
+            )
         val effectiveCorrections = correctionCandidates.filterNot { it.string == firstOriginal }
         if (effectiveCorrections.isEmpty()) return withoutExistingCorrection
 
