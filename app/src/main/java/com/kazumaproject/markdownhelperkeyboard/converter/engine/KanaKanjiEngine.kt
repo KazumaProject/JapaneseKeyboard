@@ -42,6 +42,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ConstrainedDraftSearch
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.FindPath
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.LexicalEdgeScorer
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.BoundaryTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.CandidateTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.ConversionTrace
@@ -852,6 +853,12 @@ class KanaKanjiEngine {
     }
 
     fun isSystemUserDictionaryInitialized(): Boolean = systemUserPredictionDictionary != null
+
+    fun configureLexicalEdgeScorer(scorer: LexicalEdgeScorer) {
+        if (::findPath.isInitialized) {
+            findPath.configureLexicalEdgeScorerProvider { scorer }
+        }
+    }
 
 
     suspend fun getCandidatesOriginal(

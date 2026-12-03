@@ -10,8 +10,12 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import com.kazumaproject.graph.Node
+import com.kazumaproject.markdownhelperkeyboard.converter.Other.BOS
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.FindPath
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.LexicalEdgeScorer
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCandidateMerger
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.ReadingCandidate
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerifier
@@ -539,5 +543,50 @@ class JointCandidateRerankerTest {
             1,
             lmCalls,
         )
+    }
+
+    @Test
+    fun lexicalEdgeScorerPropagatesAcrossBridgeParticleInForwardDpAndAStar() {
+        val mockLexScorer = object : LexicalEdgeScorer {
+            override val isReady: Boolean = true
+            override val versionHash: Int = 42
+            override fun lookupId(surface: String): Int = when (surface) {
+                "雨" -> 1
+                "降っ" -> 2
+                "被っ" -> 3
+                else -> -1
+            }
+            override fun isBridgeToken(surface: String): Boolean = surface == "が"
+            override fun edgeCost(prevLexId: Int, currLexId: Int): Int = when {
+                prevLexId == 1 && currLexId == 2 -> -1000 // 雨 -> (が) -> 降っ bonus
+                prevLexId == 1 && currLexId == 3 -> 200   // 雨 -> 被っ penalty
+                else -> 0
+            }
+        }
+
+        fun buildGraph(): MutableMap<Int, MutableList<Node>> {
+            val g = linkedMapOf<Int, MutableList<Node>>()
+            g[0] = mutableListOf(BOS.copy())
+            g[2] = mutableListOf(Node(l = 1, r = 1, score = 1000, f = 0, tango = "雨", len = 2, yomiUsed = "あめ", sPos = 0))
+            g[3] = mutableListOf(Node(l = 1, r = 1, score = 600, f = 0, tango = "が", len = 1, yomiUsed = "が", sPos = 2))
+            g[5] = mutableListOf(
+                Node(l = 1, r = 1, score = 1200, f = 0, tango = "降っ", len = 2, yomiUsed = "ふっ", sPos = 3),
+                Node(l = 1, r = 1, score = 1300, f = 0, tango = "被っ", len = 3, yomiUsed = "かぶっ", sPos = 2),
+            )
+            g[6] = mutableListOf(Node(l = 0, r = 0, score = 0, f = 0, tango = "EOS", len = 0, yomiUsed = "", sPos = 6))
+            return g
+        }
+
+        val costs = ShortArray(4) { 0 }
+        // Without lexical scorer: 雨(1000) + 被っ(1300) = 2300 beats 雨(1000) + が(600) + 降っ(1200) = 2800
+        val withoutLex = FindPath().backwardAStar(buildGraph(), 5, costs, 2, 4)
+        assertEquals("雨被っ", withoutLex.first().string)
+
+        // With lexical scorer: 雨 -> が(bridge) -> 降っ gets -1000 bonus (1800) vs 雨 -> 被っ (+200 => 2500)
+        val withLex = FindPath(lexicalEdgeScorerProvider = { mockLexScorer }).backwardAStar(buildGraph(), 5, costs, 2, 4)
+        assertEquals("雨が降っ", withLex.first().string)
+        assertEquals(1800, withLex.first().score)
+        assertEquals("雨被っ", withLex[1].string)
+        assertEquals(2500, withLex[1].score)
     }
 }

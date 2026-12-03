@@ -19,6 +19,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttribute
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenterDataReader
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.LexicalEdgeScorerProvider
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.FindPath
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.database.KeyboardLayoutDao
 import com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapDao
@@ -697,6 +698,7 @@ object AppModule {
         val findPath = FindPath(
             ngramRuleScorerProvider = ngramRuleScorerManager::currentScorer,
             systemNgramDictionaryProvider = SystemNgramRuntime::current,
+            lexicalEdgeScorerProvider = { LexicalEdgeScorerProvider.get(context) },
         )
         val bundledMozcDictionaryActive =
             dictionaryBinaryReader.resolveCategoryLoadState(DictionaryCategory.SYSTEM) == DictionaryCategoryLoadState.Bundled

@@ -40,6 +40,15 @@ data class Node(
     var dictionaryCategories: Set<DictionaryCategory> = emptySet(),
     val correctionMask: Int = 0,
 ) {
+    /**
+     * Phase 2 Markov-preserving lexical state propagated during `FindPath.forwardDp`:
+     * holds this node's own lexical ID (if content word) or the carried-over content lexical ID
+     * across functional bridge particles (`が`, `を`, `に`, `で`, `の`, ...). Kept outside the
+     * data-class constructor so equality, `copy()`, and existing callers remain 100% unchanged.
+     */
+    @Transient
+    var lastContentLexId: Int = -1
+
     override fun toString(): String {
         return this.tango
     }

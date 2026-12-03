@@ -35,6 +35,7 @@ class FindPath(
     private val systemNgramDictionaryProvider: () -> SystemNgramDictionary = { EmptySystemNgramDictionary },
     private var mozcSegmenterProvider: () -> MozcSegmenter? = { null },
     private var mozcBoundaryModeProvider: () -> MozcBoundaryMode = { MozcBoundaryMode.STRICT },
+    private var lexicalEdgeScorerProvider: () -> LexicalEdgeScorer = { LexicalEdgeScorer.NO_OP },
 ) {
 
     internal data class ScoredWholeInputCandidate(
@@ -75,6 +76,7 @@ class FindPath(
         val connectionMatrixIdentity: Int,
         val beamWidth: Int,
         val nodesBeforePreviousEnd: Map<Int, MutableList<Node>>,
+        val lexicalVersionHash: Int = 0,
     )
 
     internal data class PenaltyCache(
@@ -1095,6 +1097,12 @@ class FindPath(
         this.mozcBoundaryModeProvider = mozcBoundaryModeProvider
     }
 
+    fun configureLexicalEdgeScorerProvider(
+        lexicalEdgeScorerProvider: () -> LexicalEdgeScorer,
+    ) {
+        this.lexicalEdgeScorerProvider = lexicalEdgeScorerProvider
+    }
+
     fun backwardAStar(
         graph: MutableMap<Int, MutableList<Node>>,
         length: Int,
@@ -1132,6 +1140,8 @@ class FindPath(
     ): MutableList<Candidate> {
         cancellationCheck()
         val effectiveBeamWidth = beamWidth.coerceAtLeast(1)
+        val lexicalScorer = lexicalEdgeScorerProvider()
+        val lexicalVersionHash = lexicalScorer.versionHash
         val incrementalMetadata = graph as? IncrementalGraphMetadata
         val activeCache = if (sessionState != null) sessionState.forwardDpCache else forwardDpCache
         val reusableForwardDp = activeCache?.takeIf { cached ->
@@ -1140,7 +1150,8 @@ class FindPath(
                 incrementalMetadata.conversionSignature == cached.conversionSignature &&
                 length == cached.inputLength + 1 &&
                 cached.connectionMatrixIdentity == System.identityHashCode(connectionMatrix) &&
-                cached.beamWidth == effectiveBeamWidth
+                cached.beamWidth == effectiveBeamWidth &&
+                cached.lexicalVersionHash == lexicalVersionHash
         }
         if (sessionState?.performanceProbeEnabled == true) {
             sessionState.lastForwardDpReused = reusableForwardDp != null
@@ -1160,6 +1171,7 @@ class FindPath(
             beamWidth = effectiveBeamWidth,
             startPosition = forwardDpStartPosition,
             cancellationCheck = cancellationCheck,
+            lexicalScorer = lexicalScorer,
         )
         sessionState?.afterForwardDpForTest?.invoke()
         val updatedCache = incrementalMetadata?.let {
@@ -1178,6 +1190,7 @@ class FindPath(
                         graph[position]?.toMutableList() ?: mutableListOf()
                     }
                 },
+                lexicalVersionHash = lexicalVersionHash,
             )
         }
         if (sessionState != null) {
@@ -1382,6 +1395,7 @@ class FindPath(
                         ngramRuleScorer = ngramRuleScorer,
                         boundaryChecker = null,
                         scratch = searchScratch,
+                        lexicalScorer = lexicalScorer,
                     )
                     for (index in 0 until expansions.size) {
                         enqueueBackwardExpansion(
@@ -1397,12 +1411,22 @@ class FindPath(
                         node = currentNode,
                         startPosition = currentNode.sPos,
                     )
+                    val currLexId = if (lexicalScorer.isReady && currentNode.tango != "EOS") {
+                        lexicalScorer.lookupId(currentNode.tango)
+                    } else {
+                        -1
+                    }
                     for (prevNode in prevNodes) {
+                        val lexCost = if (currLexId >= 0 && prevNode.lastContentLexId >= 0) {
+                            lexicalScorer.edgeCost(prevNode.lastContentLexId, currLexId)
+                        } else {
+                            0
+                        }
                         val localCost = getEdgeCost(
                             rid = prevNode.r.toInt(),
                             lid = currentNode.l.toInt(),
                             connectionMatrix = connectionMatrix,
-                        ) + currentNode.adjustedScore + ngramRuleScorer.score(
+                        ) + currentNode.adjustedScore + lexCost + ngramRuleScorer.score(
                             prevNode = prevNode,
                             currentNode = currentNode,
                             nextNode1 = element.next?.node,
@@ -1425,7 +1449,12 @@ class FindPath(
         beamWidth: Int = 20,
         startPosition: Int = 1,
         cancellationCheck: () -> Unit = {},
+        lexicalScorer: LexicalEdgeScorer = LexicalEdgeScorer.NO_OP,
     ) {
+        val useLex = lexicalScorer.isReady
+        if (useLex && startPosition <= 1) {
+            BOS.lastContentLexId = -1
+        }
         for (i in startPosition..length + 1) {
             cancellationCheck()
             val nodes = graph[i] ?: continue
@@ -1435,6 +1464,12 @@ class FindPath(
                 var score = Int.MAX_VALUE
                 var bestPrev: Node? = null
                 val prevNodes = getPrevNodes(graph, node, i)
+                val currLexId = if (useLex && i <= length) {
+                    lexicalScorer.lookupId(node.tango)
+                } else {
+                    -1
+                }
+                val isBridge = useLex && i <= length && currLexId < 0 && lexicalScorer.isBridgeToken(node.tango)
 
                 for (prev in prevNodes) {
                     val edgeCost = getEdgeCost(
@@ -1442,7 +1477,12 @@ class FindPath(
                         lid = node.l.toInt(),
                         connectionMatrix = connectionMatrix,
                     )
-                    val tempCost = prev.f + nodeScore + edgeCost
+                    val lexCost = if (currLexId >= 0 && prev.lastContentLexId >= 0) {
+                        lexicalScorer.edgeCost(prev.lastContentLexId, currLexId)
+                    } else {
+                        0
+                    }
+                    val tempCost = prev.f + nodeScore + edgeCost + lexCost
                     if (tempCost < score) {
                         score = tempCost
                         bestPrev = prev
@@ -1451,6 +1491,13 @@ class FindPath(
 
                 node.prev = bestPrev
                 node.f = score
+                if (useLex) {
+                    node.lastContentLexId = when {
+                        currLexId >= 0 -> currLexId
+                        isBridge -> bestPrev?.lastContentLexId ?: -1
+                        else -> -1
+                    }
+                }
             }
 
             val traceSink = forwardDpTraceSink
@@ -1581,6 +1628,7 @@ class FindPath(
         ngramRuleScorer: NgramRuleScorer,
         boundaryChecker: MozcBoundaryChecker?,
         scratch: BackwardSearchScratch,
+        lexicalScorer: LexicalEdgeScorer = LexicalEdgeScorer.NO_OP,
     ): ExpansionList {
         val currentNode = element.node
         val nodeIds = scratch.nodeIds
@@ -1621,6 +1669,11 @@ class FindPath(
 
         val cachedNodes = arrayOfNulls<Node>(previousNodes.size)
         val localCosts = IntArray(previousNodes.size)
+        val currLexId = if (lexicalScorer.isReady && currentNode.tango != "EOS") {
+            lexicalScorer.lookupId(currentNode.tango)
+        } else {
+            -1
+        }
         var count = 0
         previousNodes.forEach { previousNode ->
             if (boundaryChecker != null) {
@@ -1631,12 +1684,17 @@ class FindPath(
                     MozcBoundaryCheckResult.INVALID
                 ) return@forEach
             }
+            val lexCost = if (currLexId >= 0 && previousNode.lastContentLexId >= 0) {
+                lexicalScorer.edgeCost(previousNode.lastContentLexId, currLexId)
+            } else {
+                0
+            }
             cachedNodes[count] = previousNode
             localCosts[count] = getEdgeCost(
                 rid = previousNode.r.toInt(),
                 lid = currentNode.l.toInt(),
                 connectionMatrix = connectionMatrix,
-            ) + currentNode.adjustedScore + ngramRuleScorer.score(
+            ) + currentNode.adjustedScore + lexCost + ngramRuleScorer.score(
                 prevNode = previousNode,
                 currentNode = currentNode,
                 nextNode1 = element.next?.node,
@@ -1917,6 +1975,8 @@ class FindPath(
         }
 
         val effectiveBeamWidth = beamWidth.coerceAtLeast(1)
+        val lexicalScorer = lexicalEdgeScorerProvider()
+        val lexicalVersionHash = lexicalScorer.versionHash
         val activeCache = if (sessionState != null) sessionState.forwardDpCache else forwardDpCache
         val reusableForwardDp = activeCache?.takeIf { cached ->
             forwardDpTrace == null &&
@@ -1925,7 +1985,8 @@ class FindPath(
                 incrementalMetadata.conversionSignature == cached.conversionSignature &&
                 length == cached.inputLength + 1 &&
                 cached.connectionMatrixIdentity == System.identityHashCode(connectionMatrix) &&
-                cached.beamWidth == effectiveBeamWidth
+                cached.beamWidth == effectiveBeamWidth &&
+                cached.lexicalVersionHash == lexicalVersionHash
         }
         if (sessionState?.performanceProbeEnabled == true) {
             sessionState.lastForwardDpReused = reusableForwardDp != null
@@ -1949,6 +2010,7 @@ class FindPath(
                 beamWidth = effectiveBeamWidth,
                 startPosition = forwardDpStartPosition,
                 cancellationCheck = cancellationCheck,
+                lexicalScorer = lexicalScorer,
             )
         } finally {
             forwardDpTraceSink = null
@@ -1971,6 +2033,7 @@ class FindPath(
                         graph[position]?.toMutableList() ?: mutableListOf()
                     }
                 },
+                lexicalVersionHash = lexicalVersionHash,
             )
         } else {
             null
@@ -2288,6 +2351,7 @@ class FindPath(
                         ngramRuleScorer = ngramRuleScorer,
                         boundaryChecker = boundaryChecker,
                         scratch = searchScratch,
+                        lexicalScorer = lexicalScorer,
                     )
                     for (index in 0 until expansions.size) {
                         enqueueBackwardExpansion(
@@ -2303,6 +2367,11 @@ class FindPath(
                         node = currentNode,
                         startPosition = currentNode.sPos,
                     )
+                    val currLexId = if (lexicalScorer.isReady && currentNode.tango != "EOS") {
+                        lexicalScorer.lookupId(currentNode.tango)
+                    } else {
+                        -1
+                    }
                     for (prevNode in prevNodes) {
                         if (boundaryChecker != null) {
                             val isEdge = prevNode.mozcNodeType == MozcNodeType.BOS ||
@@ -2321,11 +2390,16 @@ class FindPath(
                             )
                             if (result == MozcBoundaryCheckResult.INVALID) continue
                         }
+                        val lexCost = if (currLexId >= 0 && prevNode.lastContentLexId >= 0) {
+                            lexicalScorer.edgeCost(prevNode.lastContentLexId, currLexId)
+                        } else {
+                            0
+                        }
                         val localCost = getEdgeCost(
                             rid = prevNode.r.toInt(),
                             lid = currentNode.l.toInt(),
                             connectionMatrix = connectionMatrix,
-                        ) + currentNode.adjustedScore + ngramRuleScorer.score(
+                        ) + currentNode.adjustedScore + lexCost + ngramRuleScorer.score(
                             prevNode = prevNode,
                             currentNode = currentNode,
                             nextNode1 = element.next?.node,
