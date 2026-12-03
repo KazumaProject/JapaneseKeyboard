@@ -172,6 +172,7 @@ android {
                     'sumire.bench.enable', 'sumire.bench.tier2', 'sumire.bench.dir',
                     'sumire.bench.reportDir', 'sumire.bench.mode', 'sumire.bench.candidateDir',
                     'sumire.suited.enable', 'sumire.suited.file', 'sumire.suited.out', 'sumire.suited.tag',
+                    'sumire.reranker.gguf', 'sumire.reranker.style', 'sumire.reranker.mode', 'sumire.reranker.alpha',
                 ].each { key ->
                     def val = providers.systemProperty(key).orNull
                     if (val != null) {

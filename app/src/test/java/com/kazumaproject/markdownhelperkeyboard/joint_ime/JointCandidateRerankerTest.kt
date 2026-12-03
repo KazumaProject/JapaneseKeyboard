@@ -1,7 +1,10 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_HALF_WIDTH_KATAKANA
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_LITERAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KATAKANA
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PARTIAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
@@ -59,6 +62,9 @@ class JointCandidateRerankerTest {
         val layerA = listOf(
             cand("学校に言って決め", 21277, yomi = "がっこうにいってきめ", length = 10, mask = ConversionCorrection.OMISSION or ConversionCorrection.JAPANESE_FLICK),
             cand("かつ声に言って決め", 21890, yomi = "かつこえにいってきめ", length = 10, mask = ConversionCorrection.OMISSION),
+            cand("かつこえにいつてきめ", 6000, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_KANA_LITERAL),
+            cand("カツコエニイツテキメ", 6000, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_KATAKANA),
+            cand("ｶﾂｺｴﾆｲﾂﾃｷﾒ", 6000, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_HALF_WIDTH_KATAKANA),
             cand("部分候補", 500, yomi = "かつこえ", length = 4, type = CANDIDATE_TYPE_PARTIAL),
             cand("学校に言ってきました", 21100, yomi = "がっこうにいってきました", length = 10, mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK),
             cand("学校に行ってきました", 21300, yomi = "がっこうにいってきました", length = 10, mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK),
@@ -105,7 +111,13 @@ class JointCandidateRerankerTest {
 
         assertTrue("Pool size must be <= 12, got ${pool.size}", pool.size <= JointCandidatePoolBuilder.MAX_POOL_SIZE)
         assertTrue("Partial candidate must be excluded", pool.none { it.surface == "部分候補" })
+        assertTrue("Literal kana echo (score=6000) must be excluded from pool", pool.none { it.surface == "かつこえにいつてきめ" })
+        assertTrue("Katakana echo (score=6000) must be excluded from pool", pool.none { it.surface == "カツコエニイツテキメ" })
+        assertTrue("Half-width katakana echo must be excluded from pool", pool.none { it.surface == "ｶﾂｺｴﾆｲﾂﾃｷﾒ" })
         assertEquals("Duplicate surface must be merged", 1, pool.count { it.surface == "学校に行ってきました" })
+
+        val merged = JointCandidatePoolBuilder.mergeRerankedWithRemainder(pool.map { it.candidate }, layerA)
+        assertTrue("Excluded display echoes must still be preserved after merge", merged.any { it.string == "カツコエニイツテキメ" })
 
         val went = pool.first { it.surface == "学校に行ってきました" }
         assertEquals("Lower Viterbi score from Layer B should win on dedup", 18500, went.viterbiCost)

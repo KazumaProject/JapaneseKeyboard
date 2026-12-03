@@ -1,6 +1,14 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
-import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PARTIAL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EXACT_DICTIONARY
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PREDICTION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_READING_CORRECTION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_TEMPLATE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoUserProtection
@@ -8,17 +16,35 @@ import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerif
 
 /**
  * Extracts and deduplicates the unified candidate pool (max K=12) across:
- *  - Layer A non-prediction candidates (up to [MAX_PER_BUCKET] = 4)
- *  - Layer A Tail Lattice Prediction candidates (up to [MAX_PER_BUCKET] = 4)
- *  - Layer B Neural verified candidates (up to [MAX_PER_BUCKET] = 4)
+ *  - Layer A non-prediction candidates (guaranteed up to [MAX_PER_BUCKET] = 4)
+ *  - Layer A Tail Lattice Prediction candidates (guaranteed up to [MAX_PER_BUCKET] = 4)
+ *  - Layer B Neural verified candidates (guaranteed up to [MAX_PER_BUCKET] = 4)
  *
- * Also merges a reranked pool back with the remaining display candidates (katakana, literal kana,
- * emoji, partial, single kanji, etc.) without losing any non-pool candidates.
+ * Excludes display-only echo/utility candidates (literal hiragana, katakana, half-width katakana,
+ * partial, single kanji, emoji, symbols) whose synthetic constant scores (e.g. 6000) would distort
+ * z-score normalization; those remain preserved via [mergeRerankedWithRemainder].
+ *
+ * When a bucket contributes fewer than [MAX_PER_BUCKET] candidates (e.g. no Layer B hits),
+ * remaining slots up to [MAX_POOL_SIZE] are filled round-robin from extra Layer A tail & base
+ * candidates so homophone variants further down the N-best list still reach Layer C.
  */
 object JointCandidatePoolBuilder {
 
     const val MAX_POOL_SIZE: Int = 12
     const val MAX_PER_BUCKET: Int = 4
+
+    /** Candidate types carrying real Viterbi / dictionary / learned / typo-correction scores. */
+    private val ELIGIBLE_POOL_TYPES: Set<Byte> = setOf(
+        CANDIDATE_TYPE_CONVERSION,
+        CANDIDATE_TYPE_EXACT_DICTIONARY,
+        CANDIDATE_TYPE_PREDICTION,
+        CANDIDATE_TYPE_READING_CORRECTION,
+        CANDIDATE_TYPE_USER_DICTIONARY,
+        CANDIDATE_TYPE_LEARNED_DICTIONARY,
+        CANDIDATE_TYPE_USER_TEMPLATE,
+        CANDIDATE_TYPE_TEXT_MACRO,
+        CANDIDATE_TYPE_KANA_TYPO_CORRECTION,
+    )
 
     fun buildPool(
         rawInput: String,
@@ -30,14 +56,12 @@ object JointCandidatePoolBuilder {
         if (rawInput.isEmpty() || maxPoolSize <= 0) return emptyList()
 
         val eligibleLayerA = layerACandidates.filter { cand ->
-            cand.type != CANDIDATE_TYPE_PARTIAL && cand.string.isNotBlank()
+            cand.type in ELIGIBLE_POOL_TYPES && cand.string.isNotBlank()
         }
-        val layerABase = eligibleLayerA
+        val allLayerABase = eligibleLayerA
             .filter { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }
-            .take(maxPerBucket)
-        val layerATail = eligibleLayerA
+        val allLayerATail = eligibleLayerA
             .filter { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0 }
-            .take(maxPerBucket)
         val layerB = layerBVerified
             .filter { it.candidate.string.isNotBlank() }
             .take(maxPerBucket)
@@ -68,14 +92,32 @@ object JointCandidatePoolBuilder {
             }
         }
 
-        for (cand in layerABase) {
+        // Pass 1: guaranteed per-bucket quota (up to maxPerBucket each).
+        for (cand in allLayerABase.take(maxPerBucket)) {
             offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_BASE))
         }
-        for (cand in layerATail) {
+        for (cand in allLayerATail.take(maxPerBucket)) {
             offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION))
         }
         for (vc in layerB) {
             offer(fromLayerBVerified(rawInput, vc))
+        }
+
+        // Pass 2: fill unused pool capacity up to maxPoolSize from extra Layer A tail & base candidates.
+        if (bySurface.size < maxPoolSize) {
+            val extraTail = allLayerATail.drop(maxPerBucket)
+            val extraBase = allLayerABase.drop(maxPerBucket)
+            val maxExtra = maxOf(extraTail.size, extraBase.size)
+            for (i in 0 until maxExtra) {
+                if (bySurface.size >= maxPoolSize) break
+                if (i < extraTail.size) {
+                    offer(fromLayerACandidate(rawInput, extraTail[i], CandidatePoolBucket.LAYER_A_TAIL_PREDICTION))
+                }
+                if (bySurface.size >= maxPoolSize) break
+                if (i < extraBase.size) {
+                    offer(fromLayerACandidate(rawInput, extraBase[i], CandidatePoolBucket.LAYER_A_BASE))
+                }
+            }
         }
 
         return ArrayList(bySurface.values)

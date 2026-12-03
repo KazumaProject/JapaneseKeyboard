@@ -17,11 +17,17 @@ import kotlin.math.sqrt
  */
 object JointCandidateFusion {
 
+    /**
+     * Fusion hyperparameters calibrated on Suite D with `alpha = 0.0` (exact joint log-likelihood).
+     * Because Viterbi cost already incorporates typo/omission penalties and exact joint LM log-prob
+     * naturally penalizes unnecessary extra tokens, `wTypo` and `wPred` are kept light to avoid
+     * double-penalizing corrected or tail-predicted candidates.
+     */
     data class Config(
         val wLm: Float = 1.00f,
-        val wVit: Float = 0.45f,
-        val wTypo: Float = 0.25f,
-        val wPred: Float = 0.30f,
+        val wVit: Float = 0.35f,
+        val wTypo: Float = 0.0f,
+        val wPred: Float = 0.05f,
     )
 
     data class FusedCandidate(
