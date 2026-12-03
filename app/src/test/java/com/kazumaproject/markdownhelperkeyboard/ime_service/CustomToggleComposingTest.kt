@@ -205,9 +205,14 @@ class CustomToggleComposingTest {
             Triple("→-", "→‐", "→-"),
             Triple("あ-い", "亜‐井", "あ-い"),
             Triple("あ--", "亜-‐", "あ--"),
+            Triple("あ-", "あ－", "あ-"),
+            Triple("あ-", "あー", "あ-"),
+            Triple("あー--", "アー-－", "あー--"),
             Triple("あ-", "亜-", "亜-"),
             Triple("あ-‐", "亜-‐", "亜-‐"),
             Triple("あ‐", "亜‐", "亜‐"),
+            Triple("か-", "カー-", "カー-"),
+            Triple("かー", "カー", "カー"),
         )) {
             input.value = typed
             ReflectionHelpers.callInstanceMethod<Unit>(service, "applyFirstSuggestion",
