@@ -15,7 +15,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** The requested text of the last accepted composing write, before its range notification catches up. */
-internal data class CursorComposingExpectation(val start: Int?, val text: String)
+internal data class CursorComposingExpectation(
+    val start: Int?,
+    val text: String,
+    val caretOffset: Int = text.length,
+)
 
 /** Selection notifications are snapshots. Confirm a snapshot before discarding local preedit. */
 internal class CursorInputSynchronization(

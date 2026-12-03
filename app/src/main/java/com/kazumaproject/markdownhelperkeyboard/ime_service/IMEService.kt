@@ -2138,17 +2138,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var flickEditorPreviewDelayMillis: Int = 0
     private var flickPreviewEditorSessionId: Long = 0L
     private val composingTextArbiter = ComposingTextArbiter(
-        writeComposingText = { text, cursorPosition ->
-            cursorSnapshotRevision.incrementAndGet()
-            cursorSynchronization.invalidateSnapshot()
-            // A native composing range establishes its start. The last caret can lag
-            // a cursor move, so it must not establish the first write's position.
-            val start = cursorNativeComposingRange?.first ?: cursorWrittenComposing?.start
-            val applied = currentInputConnection?.setComposingText(text, cursorPosition) ?: false
-            if (applied) cursorWrittenComposing = text?.toString()?.takeIf { it.isNotEmpty() }
-                ?.let { CursorComposingExpectation(start, it) }
-            applied
-        },
+        writeComposingText = ::writeTrackedComposingText,
         finishComposingText = {
             val finished = currentInputConnection?.finishComposingText() ?: false
             if (finished) cursorWrittenComposing = null
@@ -3883,6 +3873,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var cursorPreviewGesture: Pair<FlickPreviewSource, Long>? = null
     private var cursorNativeComposingRange: IntRange? = null
     private var cursorWrittenComposing: CursorComposingExpectation? = null
+    private data class LiveConversionDisplay(
+        val reading: String,
+        val text: String,
+        val segments: List<CandidateConversionSegment>,
+    )
+    private var liveConversionDisplay: LiveConversionDisplay? = null
+    private var followPreeditBoundary = false
     private var cursorNativeSelectionStart = -1
     private var cursorNativeSelectionEnd = -1
     private val cursorWorkGeneration = AtomicLong(0)
@@ -3978,6 +3975,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cursorPreviewGesture = null
         cursorNativeComposingRange = null
         cursorWrittenComposing = null
+        liveConversionDisplay = null
+        followPreeditBoundary = false
     }
 
     private fun deferCursorInput(action: () -> Unit): Boolean {
@@ -8927,7 +8926,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         super.onUpdateSelection(
             oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd
         )
-        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) {
+        val selectionChanged = oldSelStart != newSelStart || oldSelEnd != newSelEnd
+        if (selectionChanged) {
             horizontalCursorSelectionRevision.incrementAndGet()
         }
         pendingEnglishCorrection?.let {
@@ -8937,14 +8937,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         invalidateCustomToggleStateForSelection(newSelStart, newSelEnd)
         cursorNativeSelectionStart = newSelStart
         cursorNativeSelectionEnd = newSelEnd
-        if (candidatesStart >= 0 && candidatesEnd >= candidatesStart) {
-            cursorNativeComposingRange = candidatesStart..candidatesEnd
+        val previousComposingRange = cursorNativeComposingRange
+        val composingRange = if (candidatesStart >= 0 && candidatesEnd >= candidatesStart) {
+            candidatesStart..candidatesEnd
+        } else null
+        if (composingRange != null) {
+            cursorNativeComposingRange = composingRange
             cursorWrittenComposing?.takeIf { it.start == null && candidatesEnd - candidatesStart == it.text.length }
                 ?.let { cursorWrittenComposing = it.copy(start = candidatesStart) }
         }
         floatingCursor?.updateSelection(cursorSelectionMode, !hasCursorPreedit())
-        // Skip if composing text is active
         if (candidatesStart != -1 || candidatesEnd != -1) {
+            if (selectionChanged && composingRange != null) {
+                if (newSelStart != newSelEnd || newSelStart !in composingRange) {
+                    followPreeditBoundary = false
+                } else if (composingRange == previousComposingRange) {
+                    updatePreeditBoundaryFromEditor(composingRange, newSelStart - composingRange.first)
+                }
+            }
             return
         }
 
@@ -8974,9 +8984,66 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         applyEditorSelectionUpdate(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
     }
 
+    private fun updatePreeditBoundaryFromEditor(range: IntRange, offset: Int) {
+        val written = cursorWrittenComposing ?: return
+        if (written.start != range.first || written.text.length != range.last - range.first ||
+            offset == written.caretOffset || cursorOperation() == CursorOperation.PREVIEW
+        ) return
+
+        if (isBunsetsuCursorMoveSessionActive()) {
+            focusBunsetsuSegmentFromEditor(written, offset)
+            return
+        }
+        if (isHenkan.get() || currentInputType.isPassword()) return
+        val input = inputString.value
+        val tail = stringInTail.get()
+        val reading = input + tail
+        if (reading.isEmpty()) return
+
+        val boundary = when {
+            written.text == reading -> offset
+            offset == 0 -> 0
+            written.text.endsWith(tail) && offset >= written.text.length - tail.length ->
+                reading.length - (written.text.length - offset)
+            else -> {
+                val live = liveConversionDisplay?.takeIf {
+                    shouldStartLiveConversion(input) && it.reading == input && written.text == it.text + tail
+                } ?: return
+                resolveLiveConversionReadingBoundary(input, live.text, live.segments, offset) ?: return
+            }
+        }
+        val characters = AndroidBreakIterator.getCharacterInstance().apply { setText(reading) }
+        if (!characters.isBoundary(boundary)) return
+        followPreeditBoundary = boundary < reading.length
+        if (boundary == input.length) return
+
+        stopCursorInputGestures()
+        editorMutationRevision.advance()
+        resetCustomToggleState()
+        clearFunctionKeyConversionSource()
+        clearZeroQueryAllState(refresh = false)
+        englishSpaceKeyPressed.set(false)
+        lastFlickConvertedNextHiragana.set(true)
+        isContinuousTapInputEnabled.set(true)
+        suggestionClickNum = 0
+        val prefix = reading.substring(0, boundary)
+        liveConversionDisplay = null
+        stringInTail.set(reading.substring(boundary))
+        _inputString.value = prefix
+        clearSuggestionStateAfterEditorSelectionChange()
+        lastCandidate = prefix
+        if (prefix.isEmpty()) {
+            setComposingText(reading, 1)
+        } else {
+            applyRawComposingFallback(prefix)
+        }
+    }
+
     private fun applyEditorSelectionUpdate(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int) {
         cursorNativeComposingRange = null
         cursorWrittenComposing = null
+        liveConversionDisplay = null
+        followPreeditBoundary = false
         updateEditorSelectionSnapshot(
             newSelStart = newSelStart,
             newSelEnd = newSelEnd,
@@ -23100,16 +23167,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val isCustomKeyboard = qwertyMode.value == TenKeyQWERTYMode.Custom
         // Once a candidate owns the composing display, an old toggle timer must not restore kana.
         if (isCustomKeyboard) resetCustomToggleState()
-        // Keep an explicitly typed ASCII hyphen when live conversion would substitute U+2010.
-        // The candidate is still available for explicit selection.
+        // Keep ASCII hyphens when an automatic candidate substitutes a hyphen, full-width
+        // hyphen-minus, or prolonged sound mark. The candidate can still be selected manually.
         val replacesAsciiHyphen = isCustomKeyboard &&
-            '-' in input && '\u2010' in candidateText &&
+            '-' in input &&
             candidateText.count { it == '-' } < input.count { it == '-' } &&
-            candidateText.count { it == '\u2010' } > input.count { it == '\u2010' }
+            "\u2010\uFF0D\u30FC".any { replacement ->
+                candidateText.count { it == replacement } > input.count { it == replacement }
+            }
         val commitString = if (replacesAsciiHyphen) input else candidateText
         beginBatchEdit()
         lastCandidate = commitString
         val newSpannable = createSpannableWithTail(commitString)
+        val previousWrite = cursorWrittenComposing
         setComposingTextAfterEdit(
             inputString = commitString,
             spannableString = newSpannable,
@@ -23125,6 +23195,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 null
             }
         )
+        if (cursorWrittenComposing !== previousWrite || composingTextArbiter.isPreviewVisible()) {
+            liveConversionDisplay = if (
+                shouldStartLiveConversion(input) && commitString != input &&
+                candidate.length.toInt() == input.length && candidate.conversionSegments.isNotEmpty()
+            ) LiveConversionDisplay(input, commitString, candidate.conversionSegments) else null
+        }
         endBatchEdit()
     }
 
@@ -23752,9 +23828,41 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         session: BunsetsuConversionSession, delta: Int,
         floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding?, current: () -> Boolean = { true },
     ) {
+        val nextIndex = (session.focusedIndex + delta).coerceIn(0, session.segments.lastIndex)
+        focusBunsetsuSegmentNow(session, nextIndex, floatingKeyboardLayoutBinding, current)
+    }
+
+    private fun focusBunsetsuSegmentFromEditor(written: CursorComposingExpectation, offset: Int) {
+        val selectionRevision = horizontalCursorSelectionRevision.get()
+        launchBunsetsuOperation { session ->
+            val current = {
+                horizontalCursorSelectionRevision.get() == selectionRevision && cursorWrittenComposing === written
+            }
+            if (!current()) return@launchBunsetsuOperation
+            val converted = session.segments.joinToString(separator = "") { it.displayText }
+            if (written.text != converted + session.tailText || offset >= converted.length) {
+                return@launchBunsetsuOperation
+            }
+            var end = 0
+            val nextIndex = session.segments.indexOfFirst {
+                end += it.displayText.length
+                offset < end
+            }
+            if (nextIndex < 0) return@launchBunsetsuOperation
+            focusBunsetsuSegmentNow(
+                session, nextIndex, floatingKeyboardBinding?.takeIf { isKeyboardFloatingMode == true }, current
+            )
+        }
+    }
+
+    private suspend fun focusBunsetsuSegmentNow(
+        session: BunsetsuConversionSession,
+        nextIndex: Int,
+        floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding?,
+        current: () -> Boolean,
+    ) {
         if (!current()) return
         val mainView = mainLayoutBinding ?: return
-        val nextIndex = (session.focusedIndex + delta).coerceIn(0, session.segments.lastIndex)
         if (nextIndex == session.focusedIndex) return
         val movedSession = session.copy(focusedIndex = nextIndex)
         val loadedSession = loadCandidatesForBunsetsuSegment(
@@ -29835,6 +29943,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             nBest ?: 4
         }
+        val attachCandidateSegments = shouldCollectCandidateRubySegments() ||
+            (currentInputModeForSession == InputMode.ModeJapanese && shouldStartLiveConversion(input))
         val result = session.query(
             KanaKanjiQueryRequest(
                 input = input,
@@ -29854,7 +29964,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 predictionConfig = predictionConfig,
                 collectCandidateSegments =
                     appPreference.candidate_order_override_enable_preference == true ||
-                        shouldUseBunsetsuCursorMoveSession() || shouldCollectCandidateRubySegments(),
+                        shouldUseBunsetsuCursorMoveSession() || attachCandidateSegments,
                 collectChunkLattice =
                     CandidateRerankerProvider.isSupported &&
                         appPreference.enable_joint_ime_reranker_preference &&
@@ -29882,7 +29992,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         // Attach the path before merging other sources, which can have the same display
         // text but a different reading. Each async result retains its own correspondence.
-        return if (shouldCollectCandidateRubySegments()) {
+        return if (attachCandidateSegments) {
             result.copy(candidates = result.candidates.map { candidate ->
                 val segments = result.candidateSegmentsByString[candidate.string].orEmpty()
                 if (segments.isEmpty()) candidate else candidate.copy(conversionSegments = segments)
@@ -32930,6 +33040,34 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return deleted
     }
 
+    private fun writeTrackedComposingText(text: CharSequence?, cursorPosition: Int): Boolean {
+        val editor = currentInputConnection ?: return false
+        cursorSnapshotRevision.incrementAndGet()
+        cursorSynchronization.invalidateSnapshot()
+        // A reported composing range establishes the start. The last caret can lag an editor move.
+        val start = cursorNativeComposingRange?.first ?: cursorWrittenComposing?.start
+        val visible = text?.toString().orEmpty()
+        val tail = stringInTail.get()
+        val boundaryCaret = if (
+            start != null && followPreeditBoundary && cursorPreviewGesture == null && !isHenkan.get() &&
+            cursorPosition == 1 && tail.isNotEmpty() && visible.endsWith(tail)
+        ) start + visible.length - tail.length else null
+
+        if (boundaryCaret != null) editor.beginBatchEdit()
+        try {
+            if (!editor.setComposingText(text, cursorPosition)) return false
+            val requestedOffset = if (cursorPosition > 0) visible.length + cursorPosition - 1 else cursorPosition
+            val caretOffset = if (boundaryCaret != null && editor.setSelection(boundaryCaret, boundaryCaret)) {
+                visible.length - tail.length
+            } else requestedOffset
+            cursorWrittenComposing = visible.takeIf { it.isNotEmpty() }
+                ?.let { CursorComposingExpectation(start, it, caretOffset) }
+            return true
+        } finally {
+            if (boundaryCaret != null) editor.endBatchEdit()
+        }
+    }
+
     override fun setComposingText(p0: CharSequence?, p1: Int): Boolean {
         val connection = currentInputConnection ?: return false
         cancelCandidateTranslationIfComposingChanges(p0)
@@ -32961,6 +33099,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun finishComposingText(): Boolean {
         cursorNativeComposingRange = null
+        liveConversionDisplay = null
+        followPreeditBoundary = false
         if (!customToggleEditInProgress) resetCustomToggleState()
         val connection = currentInputConnection ?: return false
         flickInputPreviewCoordinator.cancel(restore = true)
@@ -32976,6 +33116,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun commitText(p0: CharSequence?, p1: Int): Boolean {
         cursorNativeComposingRange = null
+        liveConversionDisplay = null
+        followPreeditBoundary = false
         endCursorSelectionForInput()
         if (!customToggleEditInProgress) resetCustomToggleState()
         val connection = currentInputConnection ?: return false
