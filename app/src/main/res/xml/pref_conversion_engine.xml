@@ -290,6 +290,12 @@
             app:showSeekBarValue="true"
             app:summary="@string/omission_search_preference_offset_score_preference_summary" />
 
+        <SwitchPreferenceCompat
+            android:key="enable_joint_ime_reranker_preference"
+            android:title="@string/enable_joint_ime_reranker_preference_title"
+            app:defaultValue="false"
+            app:summary="@string/enable_joint_ime_reranker_preference_summary" />
+
     </com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CollapsiblePreferenceCategory>
 
     <com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CollapsiblePreferenceCategory

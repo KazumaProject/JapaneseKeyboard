@@ -13,6 +13,7 @@ import androidx.preference.PreferenceScreen
 import androidx.preference.PreferenceManager
 import androidx.preference.SeekBarPreference
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -92,6 +93,22 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
         findPreference<Preference>("user_dictionary_prediction_candidate_limit_preference")?.isEnabled = userEnabled
         findPreference<Preference>("settings_engine_enable_learning_dictionary_link")?.conditionVisible = !learningEnabled
         findPreference<Preference>("settings_engine_enable_user_dictionary_link")?.conditionVisible = !userEnabled
+        findPreference<Preference>("enable_joint_ime_reranker_preference")?.apply {
+            val supported = CandidateRerankerProvider.isSupported
+            conditionVisible = supported
+            if (supported) {
+                val model = CandidateRerankerProvider.findInstalledModel(requireContext())
+                summary = if (model != null) {
+                    getString(
+                        R.string.enable_joint_ime_reranker_summary_ready,
+                        model.name,
+                        model.length() / (1024.0 * 1024.0),
+                    )
+                } else {
+                    getString(R.string.enable_joint_ime_reranker_summary_missing)
+                }
+            }
+        }
     }
 }
 

@@ -74,6 +74,16 @@ interface ProseLmScorer {
 interface CandidateReranker {
     val isReady: Boolean
 
+    /**
+     * Synchronizes runtime lifecycle with the user preference flag.
+     * - When [enabled] is `false`, releases any loaded GGUF weights immediately (0 RAM).
+     * - When [enabled] is `true`, lazily loads the installed GGUF model on demand.
+     */
+    suspend fun syncEnabled(enabled: Boolean): Boolean = isReady
+
+    /** Releases native model/KV memory immediately. */
+    fun unload() {}
+
     suspend fun rerank(
         leftContext: String,
         rightContext: String,

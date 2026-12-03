@@ -1016,6 +1016,9 @@ object AppPreference {
     private val TYPO_CORRECTION_JA_FLICK_OFFSET_SCORE_PREFERENCE =
         Pair("enable_typo_correction_japanese_flick_keyboard_offset_score_preference", 3000)
 
+    private val ENABLE_JOINT_IME_RERANKER =
+        Pair("enable_joint_ime_reranker_preference", false)
+
     fun startInitialization(context: Context) {
         synchronized(initializationStartLock) {
             if (initialization.isCompletedExceptionally) {
@@ -5093,6 +5096,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(TYPO_CORRECTION_JA_FLICK.first, value)
+        }
+
+    var enable_joint_ime_reranker_preference: Boolean
+        get() = preferences.getBoolean(
+            ENABLE_JOINT_IME_RERANKER.first,
+            ENABLE_JOINT_IME_RERANKER.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(ENABLE_JOINT_IME_RERANKER.first, value)
         }
 
     var enable_typo_correction_qwerty_english_keyboard_preference: Boolean

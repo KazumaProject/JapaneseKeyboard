@@ -1123,6 +1123,10 @@
     <string name="enable_typo_correction_japanese_flick_keyboard_offset_score_preference_summary">日本語フリック入力でのタイピングミス補正の強さを設定します。数値を大きくするほど、補正は弱くなります。(デフォルト：3000)</string>
     <string name="omission_search_preference_offset_score_preference_title">修飾キー省略入力のしきい値</string>
     <string name="omission_search_preference_offset_score_preference_summary">修飾キー省略入力補正の強さを設定します。数値を大きくするほど、補正は弱くなります。(デフォルト: 1900)</string>
+    <string name="enable_joint_ime_reranker_preference_title">文脈リランカー変換（Full / Beta）</string>
+    <string name="enable_joint_ime_reranker_preference_summary">端末内の超小型日本語LLMで上位候補の同音異義語・文脈を並べ替えます。</string>
+    <string name="enable_joint_ime_reranker_summary_ready">端末内LLMで同音異義語・文脈を並べ替えます。モデル検出済み：%1$s（%2$.1f MB）</string>
+    <string name="enable_joint_ime_reranker_summary_missing">モデルファイル（.gguf）が未配置です（ime_reranker/）。</string>
     <string name="sumire_keyboard_size_preference_title">文字サイズ</string>
     <string name="sumire_keyboard_size_preference_summary">キーに表示される文字の大きさや、キーのサイズを調整できます。\nこの設定はカスタムキーボードにも適用されます。</string>
     <string name="preview_custom_keyboard">キーボードのプレビュー</string>
