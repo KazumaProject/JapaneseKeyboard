@@ -12,6 +12,7 @@ import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceScreen
 import androidx.preference.PreferenceManager
 import androidx.preference.SeekBarPreference
+import androidx.preference.SwitchPreferenceCompat
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import dagger.hilt.android.AndroidEntryPoint
@@ -58,6 +59,32 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
                 true
             }
         }
+        findPreference<SwitchPreferenceCompat>("enable_smart_japanese_correction_preference")?.apply {
+            summary = getString(
+                if (CandidateRerankerProvider.isSupported) {
+                    R.string.enable_smart_japanese_correction_preference_summary
+                } else {
+                    R.string.enable_smart_japanese_correction_preference_summary_lite
+                }
+            )
+            setOnPreferenceChangeListener { _, newValue ->
+                val enabled = newValue as Boolean
+                val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
+                prefs.edit().apply {
+                    putBoolean("enable_typo_correction_japanese_flick_keyboard_preference", enabled)
+                    putBoolean("omission_search_preference", enabled)
+                    if (CandidateRerankerProvider.isSupported) {
+                        putBoolean("enable_joint_ime_reranker_preference", enabled)
+                    }
+                }.apply()
+                findPreference<SwitchPreferenceCompat>("enable_typo_correction_japanese_flick_keyboard_preference")?.isChecked = enabled
+                findPreference<SwitchPreferenceCompat>("omission_search_preference")?.isChecked = enabled
+                if (CandidateRerankerProvider.isSupported) {
+                    findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.isChecked = enabled
+                }
+                true
+            }
+        }
         syncDictionaryDependencies()
     }
 
@@ -67,7 +94,12 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
     }
 
     private val dictionaryListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "learn_dictionary_preference" || key == "user_dictionary_preference") {
+        if (key == "learn_dictionary_preference" ||
+            key == "user_dictionary_preference" ||
+            key == "enable_typo_correction_japanese_flick_keyboard_preference" ||
+            key == "omission_search_preference" ||
+            key == "enable_joint_ime_reranker_preference"
+        ) {
             syncDictionaryDependencies()
         }
     }
@@ -93,6 +125,13 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
         findPreference<Preference>("user_dictionary_prediction_candidate_limit_preference")?.isEnabled = userEnabled
         findPreference<Preference>("settings_engine_enable_learning_dictionary_link")?.conditionVisible = !learningEnabled
         findPreference<Preference>("settings_engine_enable_user_dictionary_link")?.conditionVisible = !userEnabled
+        findPreference<SwitchPreferenceCompat>("enable_smart_japanese_correction_preference")?.apply {
+            val flickOn = preferences.getBoolean("enable_typo_correction_japanese_flick_keyboard_preference", true)
+            val omissionOn = preferences.getBoolean("omission_search_preference", true)
+            val rerankOn = CandidateRerankerProvider.isSupported &&
+                preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+            isChecked = flickOn || omissionOn || rerankOn
+        }
         findPreference<Preference>("enable_joint_ime_reranker_preference")?.apply {
             val supported = CandidateRerankerProvider.isSupported
             conditionVisible = supported

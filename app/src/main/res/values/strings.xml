@@ -1248,6 +1248,9 @@
     <string name="enable_typo_correction_japanese_flick_keyboard_offset_score_preference_summary">Sets the correction strength for typing mistakes in Japanese flick input. Higher values make the correction less aggressive.(Default: 3000)</string>
     <string name="omission_search_preference_offset_score_preference_title">Modifier Key Omission Correction Threshold</string>
     <string name="omission_search_preference_offset_score_preference_summary">Sets the correction strength for input entered without modifier keys. Higher values make the correction less aggressive. (Default: 1900)</string>
+    <string name="enable_smart_japanese_correction_preference_title">Smart Japanese Auto-Correction</string>
+    <string name="enable_smart_japanese_correction_preference_summary">Toggle flick typo correction, modifier-key omission, and context reranking together.</string>
+    <string name="enable_smart_japanese_correction_preference_summary_lite">Toggle flick typo correction and modifier-key omission together.</string>
     <string name="enable_joint_ime_reranker_preference_title">Context Candidate Reranker (Full / Beta)</string>
     <string name="enable_joint_ime_reranker_preference_summary">Uses a compact on-device Japanese LLM to rerank top conversion candidates for homophones and context.</string>
     <string name="enable_joint_ime_reranker_summary_ready">Uses on-device LLM to rerank homophones &amp; context. Model: %1$s (%2$.1f MB)</string>

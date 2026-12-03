@@ -177,13 +177,13 @@
             android:title="@string/delete_key_flick_targets_title" />
 
         <SwitchPreferenceCompat
-            android:defaultValue="false"
+            android:defaultValue="true"
             android:key="delete_key_flick_up_preference"
             android:summary="@string/delete_key_up_summary"
             android:title="@string/delete_key_up_flick_title" />
 
         <SwitchPreferenceCompat
-            android:defaultValue="false"
+            android:defaultValue="true"
             android:key="delete_key_flick_down_preference"
             android:summary="@string/delete_key_down_summary"
             android:title="@string/delete_key_down_flick_title" />
@@ -194,7 +194,7 @@
             android:title="@string/cursor_move_target_pairs_title" />
 
         <SwitchPreferenceCompat
-            android:defaultValue="false"
+            android:defaultValue="true"
             android:key="undo_enable_preference"
             android:summary="@string/undo_enable_summary"
             android:title="@string/undo_enable_title" />

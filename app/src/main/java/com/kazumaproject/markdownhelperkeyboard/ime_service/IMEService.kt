@@ -2253,8 +2253,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var clipboardPreviewVisibility: Boolean? = true
     private var clipboardPreviewTapToDelete: Boolean? = false
     private var isDeleteLeftFlickPreference: Boolean? = true
-    private var isDeleteUpFlickPreference: Boolean? = false
-    private var isDeleteDownFlickPreference: Boolean? = false
+    private var isDeleteUpFlickPreference: Boolean? = true
+    private var isDeleteDownFlickPreference: Boolean? = true
 
     @Volatile
     private var deleteKeyFlickTargetChars: Set<Char> = DEFAULT_DELETE_KEY_FLICK_TARGETS
@@ -2383,7 +2383,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var inputConversionBackgroundColor: Int? = "#55FF8800".toColorInt()
     private var inputConversionTextColor: Int? = Color.WHITE
 
-    private var enableTypoCorrectionJapaneseFlickKeyboardPreference: Boolean? = false
+    private var enableTypoCorrectionJapaneseFlickKeyboardPreference: Boolean? = true
     private var enableTypoCorrectionQwertyEnglishKeyboardPreference: Boolean? = false
 
     @Deprecated(
@@ -6961,8 +6961,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 qwertyView.setNumberKeyFlickDownChars(qwertyNumberKeyFlickDownChars)
 
                 qwertyView.setDeleteLeftFlickEnabled(isDeleteLeftFlickPreference ?: true)
-                qwertyView.setDeleteUpFlickEnabled(isDeleteUpFlickPreference ?: false)
-                qwertyView.setDeleteDownFlickEnabled(isDeleteDownFlickPreference ?: false)
+                qwertyView.setDeleteUpFlickEnabled(isDeleteUpFlickPreference ?: true)
+                qwertyView.setDeleteDownFlickEnabled(isDeleteDownFlickPreference ?: true)
 
                 if (isKeyboardFloatingMode == true) {
                     suggestionRecyclerView.adapter = null
@@ -11365,8 +11365,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun currentDeleteKeyFlickSettings(): DeleteKeyFlickSettings {
         return DeleteKeyFlickSettings(
             left = isDeleteLeftFlickPreference ?: true,
-            up = isDeleteUpFlickPreference ?: false,
-            down = isDeleteDownFlickPreference ?: false
+            up = isDeleteUpFlickPreference ?: true,
+            down = isDeleteDownFlickPreference ?: true
         )
     }
 
@@ -26113,8 +26113,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setNumberKeyFlickDownChars(qwertyNumberKeyFlickDownChars)
 
             setDeleteLeftFlickEnabled(isDeleteLeftFlickPreference ?: true)
-            setDeleteUpFlickEnabled(isDeleteUpFlickPreference ?: false)
-            setDeleteDownFlickEnabled(isDeleteDownFlickPreference ?: false)
+            setDeleteUpFlickEnabled(isDeleteUpFlickPreference ?: true)
+            setDeleteDownFlickEnabled(isDeleteDownFlickPreference ?: true)
             val glideCoordinator = qwertyGlideInputCoordinator
                 ?: QwertyGlideInputCoordinator(
                     scope = scope,

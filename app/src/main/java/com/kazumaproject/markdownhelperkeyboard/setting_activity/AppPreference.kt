@@ -480,8 +480,8 @@ object AppPreference {
 
     private val FLICK_INPUT_ONLY = Pair("flick_input_only_preference", false)
     private val FLICK_EDITOR_PREVIEW = Pair(FLICK_EDITOR_PREVIEW_KEY, false)
-    private val OMISSION_SEARCH = Pair("omission_search_preference", false)
-    private val UNDO_ENABLE = Pair("undo_enable_preference", false)
+    private val OMISSION_SEARCH = Pair("omission_search_preference", true)
+    private val UNDO_ENABLE = Pair("undo_enable_preference", true)
     private val SPACE_HANKAKU_ENABLE = Pair("space_key_preference", false)
     private val CUSTOM_DIRECT_MODE_SPACE_HANKAKU_ENABLE =
         Pair("custom_direct_mode_space_hankaku_preference", true)
@@ -606,8 +606,8 @@ object AppPreference {
     private val CUSTOM_THEME_BORDER_COLOR = Pair("theme_custom_border_color", Color.BLACK)
 
     private val DELETE_KEY_LEFT_FLICK_PREFERENCE = Pair("delete_key_flick_left_preference", true)
-    private val DELETE_KEY_UP_FLICK_PREFERENCE = Pair("delete_key_flick_up_preference", false)
-    private val DELETE_KEY_DOWN_FLICK_PREFERENCE = Pair("delete_key_flick_down_preference", false)
+    private val DELETE_KEY_UP_FLICK_PREFERENCE = Pair("delete_key_flick_up_preference", true)
+    private val DELETE_KEY_DOWN_FLICK_PREFERENCE = Pair("delete_key_flick_down_preference", true)
     private val DEFAULT_CURSOR_MOVE_AFTER_COMMIT_TARGET_PAIRS = listOf(
         "()",
         "[]",
@@ -1002,7 +1002,7 @@ object AppPreference {
         Pair("enable_zenz_right_context_preference", false)
 
     private val TYPO_CORRECTION_JA_FLICK =
-        Pair("enable_typo_correction_japanese_flick_keyboard_preference", false)
+        Pair("enable_typo_correction_japanese_flick_keyboard_preference", true)
 
     private val TYPO_CORRECTION_EN_QWERTY =
         Pair("enable_typo_correction_qwerty_english_keyboard_preference", false)
@@ -1017,7 +1017,10 @@ object AppPreference {
         Pair("enable_typo_correction_japanese_flick_keyboard_offset_score_preference", 3000)
 
     private val ENABLE_JOINT_IME_RERANKER =
-        Pair("enable_joint_ime_reranker_preference", false)
+        Pair("enable_joint_ime_reranker_preference", true)
+
+    private val ENABLE_SMART_JAPANESE_CORRECTION =
+        Pair("enable_smart_japanese_correction_preference", true)
 
     fun startInitialization(context: Context) {
         synchronized(initializationStartLock) {
