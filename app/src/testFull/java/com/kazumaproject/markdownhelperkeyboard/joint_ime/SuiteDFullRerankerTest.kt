@@ -100,7 +100,7 @@ class SuiteDFullRerankerTest {
 
     companion object {
         private const val DEFAULT_FALLBACK_GGUF =
-            "/Users/kazuma/JapaneseReranker/artifacts/gguf/v4_xsmall_style-q4_k_m.gguf"
+            "/Users/kazuma/JapaneseReranker/artifacts/gguf/v5_xsmall-q4_k_m.gguf"
 
         private lateinit var engine: KanaKanjiEngine
         private lateinit var userDict: UserDictionaryRepository

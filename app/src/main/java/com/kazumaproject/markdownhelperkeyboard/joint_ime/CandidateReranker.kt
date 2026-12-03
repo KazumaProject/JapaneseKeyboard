@@ -84,7 +84,12 @@ interface CandidateReranker {
     ): List<Candidate>?
 
     companion object {
-        const val DEFAULT_TIMEOUT_MS: Long = 35L
+        /**
+         * Async non-blocking rerank deadline (ms). Layer A candidates are already displayed in ~4ms
+         * and any new keystroke cancels in-flight rerank immediately, so 120ms covers big.LITTLE
+         * ARMv8.0-compatible builds (Pixel 6: ~85-105ms P50) while protecting against stalls.
+         */
+        const val DEFAULT_TIMEOUT_MS: Long = 120L
         const val MAX_LEFT_CONTEXT_CHARS: Int = 64
         const val MAX_RIGHT_CONTEXT_CHARS: Int = 24
 

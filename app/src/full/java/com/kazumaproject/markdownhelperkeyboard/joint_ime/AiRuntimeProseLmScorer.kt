@@ -18,9 +18,9 @@ import java.util.concurrent.atomic.AtomicLong
  * whereas `alpha = 0.0f` is tokenization-invariant and aligns with Bayesian noisy-channel fusion.
  */
 class AiRuntimeProseLmScorer(
-    private val defaultThreads: Int = 4,
+    private val defaultThreads: Int = 2,
     private val preferredMode: Int = ImeRerankerEngine.MODE_AUTO,
-    private val defaultStyle: String = "",
+    private val defaultStyle: String = "standard",
     private val lengthPenalty: Float = 0.0f,
 ) : ProseLmScorer, AutoCloseable {
 

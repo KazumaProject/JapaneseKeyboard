@@ -208,6 +208,15 @@ bool FimReranker::load(const std::string & gguf_path, const RerankerOptions & op
 
     llama_model_params mparams = llama_model_default_params();
     mparams.n_gpu_layers = options.n_gpu_layers;
+    // Pin CPU-only device list when n_gpu_layers == 0 so Android builds with Vulkan enabled
+    // do not reserve Vulkan compute buffers or offload tiny 33M ops to slow mobile GPU queues.
+    ggml_backend_dev_t cpu_only_devs[2] = {nullptr, nullptr};
+    if (options.n_gpu_layers == 0) {
+        if (ggml_backend_dev_t cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) {
+            cpu_only_devs[0] = cpu_dev;
+            mparams.devices = cpu_only_devs;
+        }
+    }
 
     model_ = llama_model_load_from_file(gguf_path.c_str(), mparams);
     if (model_ == nullptr) {
@@ -225,6 +234,7 @@ bool FimReranker::load(const std::string & gguf_path, const RerankerOptions & op
     cparams.no_perf = true;
     cparams.embeddings = false;
     cparams.offload_kqv = options.n_gpu_layers > 0;
+    cparams.op_offload = options.n_gpu_layers > 0;
 
     ctx_ = llama_init_from_model(model_, cparams);
     if (ctx_ == nullptr) {
