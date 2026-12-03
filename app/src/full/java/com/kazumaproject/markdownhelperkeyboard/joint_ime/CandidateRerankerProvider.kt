@@ -212,9 +212,10 @@ private class LazyAiRuntimeCandidateReranker(
                 rerankCache[key] = reranked.map { it.string }
             }
             Timber.d(
-                "JointReranker: K=%d %.1fms left=%d '%s' -> '%s' (was '%s')",
+                "JointReranker: K=%d %.1fms left='%s'(%d) '%s' -> '%s' (was '%s')",
                 candidates.size,
                 elapsedMs,
+                leftContext.takeLast(8),
                 leftContext.length,
                 rawInput,
                 reranked.firstOrNull()?.string,

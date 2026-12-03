@@ -30,13 +30,16 @@ object JointCandidateFusion {
         val wLm: Float = 1.00f,
         val wVit: Float = 0.50f,
         /**
-         * Reduced Viterbi weight when the incumbent is a clean exact reading or non-empty
-         * left/right context is present. Layer A's Viterbi cost is context-free (bigram/unigram
-         * prior), whereas PROSE LM scores the full sentence and left/right context; keeping full
-         * `wVit = 0.50` lets frequent words (`引く`, `たく`, `工事`) override contextual wins
-         * (`弾く`, `炊く`, `麹`, `拭く`).
+         * Reduced Viterbi weight when non-empty external left/right context is present (`服を+着る`,
+         * `ギターを+弾く`, `こうじ+菌→麹`). Never applied to context-free short words (`ろく`),
+         * which keep full `wVit = 0.50` so dictionary frequency is never scrambled (`ろく -> 鹿`).
          */
-        val wVitCleanOrContext: Float = 0.10f,
+        val wVitWithContext: Float = 0.12f,
+        /**
+         * Moderate Viterbi weight for clean multi-clause sentences (`rawInputLen >= 5`) with no
+         * external context (e.g. `かぜぐすりがよくききます`, `ぬのでふるーとをふく`).
+         */
+        val wVitCleanSentence: Float = 0.15f,
         val wTypo: Float = 0.0f,
         val wPred: Float = 0.0f,
         val wLayerBTypo: Float = 0.70f,
@@ -67,6 +70,7 @@ object JointCandidateFusion {
         lmScores: FloatArray,
         config: Config = Config(),
         hasExternalContext: Boolean = false,
+        rawInputLength: Int = candidates.firstOrNull()?.reading?.length ?: 0,
     ): List<FusedCandidate>? {
         if (candidates.isEmpty() || lmScores.size != candidates.size) return null
         for (s in lmScores) {
@@ -102,10 +106,10 @@ object JointCandidateFusion {
         val activeVit = FloatArray(activeIndices.size) { candidates[activeIndices[it]].viterbiCost.toFloat() }
         val zProseActive = zNormalize(activeLm, minStd = LM_MIN_STD)
         val zVitActive = zNormalize(activeVit, minStd = VIT_MIN_STD)
-        val effectiveWVit = if (incumbentIsClean || hasExternalContext) {
-            config.wVitCleanOrContext
-        } else {
-            config.wVit
+        val effectiveWVit = when {
+            hasExternalContext -> config.wVitWithContext
+            incumbentIsClean && rawInputLength >= 5 -> config.wVitCleanSentence
+            else -> config.wVit
         }
 
         val scored = ArrayList<FusedCandidate>(activeIndices.size)

@@ -6,6 +6,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KATAKANA
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PARTIAL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PREDICTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
@@ -66,6 +67,7 @@ class JointCandidateRerankerTest {
             cand("カツコエニイツテキメ", 6000, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_KATAKANA),
             cand("ｶﾂｺｴﾆｲﾂﾃｷﾒ", 6000, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_HALF_WIDTH_KATAKANA),
             cand("部分候補", 500, yomi = "かつこえ", length = 4, type = CANDIDATE_TYPE_PARTIAL),
+            cand("ログイン後", 4500, yomi = "ろぐいんご", length = 5, type = CANDIDATE_TYPE_PREDICTION),
             cand("汚染候補", Int.MIN_VALUE, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_KANA_TYPO_CORRECTION),
             cand("学校に言ってきました", 21100, yomi = "がっこうにいってきました", length = 10, mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK),
             cand("学校に行ってきました", 21300, yomi = "がっこうにいってきました", length = 10, mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK),
@@ -112,6 +114,7 @@ class JointCandidateRerankerTest {
 
         assertTrue("Pool size must be <= 12, got ${pool.size}", pool.size <= JointCandidatePoolBuilder.MAX_POOL_SIZE)
         assertTrue("Partial candidate must be excluded", pool.none { it.surface == "部分候補" })
+        assertTrue("Prefix prediction must not hijack exact conversions in pool", pool.none { it.surface == "ログイン後" })
         assertTrue("Synthetic Int.MIN_VALUE Layer B candidate in layerACandidates must be excluded", pool.none { it.surface == "汚染候補" })
         assertTrue("Literal kana echo (score=6000) must be excluded from pool", pool.none { it.surface == "かつこえにいつてきめ" })
         assertTrue("Katakana echo (score=6000) must be excluded from pool", pool.none { it.surface == "カツコエニイツテキメ" })

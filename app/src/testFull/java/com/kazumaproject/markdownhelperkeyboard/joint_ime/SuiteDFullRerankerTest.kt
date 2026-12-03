@@ -219,6 +219,8 @@ class SuiteDFullRerankerTest {
                 // Short left context (直前語)
                 ContextCase("LEFT_SHORT", "服を", "きる", "", "着る"),
                 ContextCase("LEFT_SHORT", "紙を", "きる", "", "切る"),
+                ContextCase("LEFT_SHORT", "", "ろぐいん", "", "ログイン"),
+                ContextCase("LEFT_SHORT", "", "ろく", "", "録"),
                 ContextCase("LEFT_SHORT", "布でフルートを", "ふく", "", "拭く"),
                 ContextCase("LEFT_SHORT", "ステージでフルートを", "ふく", "", "吹く"),
                 ContextCase("LEFT_SHORT", "布で", "ふるーとを", "", "フルートを"),
@@ -458,6 +460,7 @@ class SuiteDFullRerankerTest {
                             rawScores.scores,
                             fusionCfg,
                             hasExternalContext = c.left_context.isNotEmpty() || c.right_context.isNotEmpty(),
+                            rawInputLength = c.raw_input.length,
                         )
                         val merged = if (fused != null) {
                             JointCandidatePoolBuilder.mergeRerankedWithRemainder(fused.map { it.input.candidate }, layerACands)
@@ -559,6 +562,7 @@ class SuiteDFullRerankerTest {
                             rawScores.scores,
                             fusionCfg,
                             hasExternalContext = c.left_context.isNotEmpty() || c.right_context.isNotEmpty(),
+                            rawInputLength = c.raw_input.length,
                         )
                         val merged = if (fused != null) {
                             JointCandidatePoolBuilder.mergeRerankedWithRemainder(fused.map { it.input.candidate }, baseAB)

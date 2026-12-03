@@ -20566,9 +20566,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String,
         candidates: List<Candidate>,
         token: CandidateRequestToken? = null,
-    ) {
+    ): List<Candidate>? {
         if (!shouldApplyCandidateResult(insertString, token)) {
-            return
+            return null
         }
         val localCandidates = candidates.withoutZenzLiveSlot(insertString)
         if (
@@ -20646,14 +20646,31 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             fullCandidates
         }
 
-        // Inline Layer C rerank (0ms cache hit or <= 45ms fast path) BEFORE updating the candidate
-        // strip so the user sees the final reranked candidates in ONE single paint with zero flicker.
-        val inlineRerankPool = if (
-            jointRerankerEnabled &&
-            candidateReranker.isReady &&
+        // Deterministic Layer C rerank BEFORE updating the candidate strip (0ms cache hit or full
+        // DEFAULT_TIMEOUT_MS safety ceiling) so the same (left, right, reading) always produces
+        // the exact same candidate order in ONE single paint with zero coin-flip timeouts.
+        // Skip Layer C on short clean standalone words with NO external context (`ろく`, `ろぐ`, `きる`)
+        // so dictionary frequency ordering stays 100% deterministic at 0ms.
+        val rerankerEligibleForInput = jointRerankerEnabled &&
             !isHenkan.get() &&
             insertString.length >= 2 &&
             displayedCandidates.size > 1
+        val rerankerContext = if (rerankerEligibleForInput) {
+            readRerankerContext(insertString)
+        } else {
+            "" to ""
+        }
+        val (lc, rc) = rerankerContext
+        val isZeroContextShortClean = lc.isEmpty() &&
+            rc.isEmpty() &&
+            insertString.length <= 3 &&
+            cachedVerified.isEmpty() &&
+            baseDisplayedCandidates.firstOrNull()?.let { it.correctionMask == 0 } == true
+
+        val inlineRerankPool = if (
+            rerankerEligibleForInput &&
+            !isZeroContextShortClean &&
+            candidateReranker.isReady
         ) {
             val syncPool = JointCandidatePoolBuilder.buildPool(
                 rawInput = insertString,
@@ -20662,20 +20679,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 maxPoolSize = 8,
             )
             if (syncPool.size > 1) {
-                val (lc, rc) = readRerankerContext(insertString)
                 candidateReranker.getCachedRerank(lc, rc, insertString, syncPool)
-                    ?: withTimeoutOrNull(45L) {
-                        runCatching {
-                            candidateReranker.rerank(
-                                leftContext = lc,
-                                rightContext = rc,
-                                rawInput = insertString,
-                                style = "standard",
-                                candidates = syncPool,
-                                timeoutMs = 45L,
-                            )
-                        }.getOrNull()
-                    }
+                    ?: runCatching {
+                        candidateReranker.rerank(
+                            leftContext = lc,
+                            rightContext = rc,
+                            rawInput = insertString,
+                            style = "standard",
+                            candidates = syncPool,
+                            timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
+                        )
+                    }.getOrNull()
             } else {
                 null
             }
@@ -20683,9 +20697,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             null
         }
         if (inlineRerankPool != null && !shouldApplyCandidateResult(insertString, token)) {
-            return
+            return null
         }
-        val inlineRerankApplied = inlineRerankPool != null
+        val inlineRerankApplied = inlineRerankPool != null || isZeroContextShortClean
         val finalDisplayedCandidates = if (inlineRerankPool != null) {
             JointCandidatePoolBuilder.mergeRerankedWithRemainder(inlineRerankPool, baseDisplayedCandidates)
         } else {
@@ -20743,11 +20757,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 inlineRerankAlreadyApplied = inlineRerankApplied,
             )
         } else if (
-            jointRerankerEnabled &&
+            rerankerEligibleForInput &&
             !inlineRerankApplied &&
-            !isHenkan.get() &&
-            insertString.length >= 2 &&
-            displayedCandidates.size > 1
+            !isZeroContextShortClean
         ) {
             scheduleJointCandidateRerankOnly(
                 insertString = insertString,
@@ -20768,6 +20780,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             filteredCandidateList = localCandidates
             lastLocalUpdatedInput.emit(insertString)
         }
+        return finalDisplayedCandidates
     }
 
     private fun composeUtilityCandidates(
@@ -20977,6 +20990,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             fullCandidates = mergedFull,
                             token = token,
                         )
+                    }
+                }
+                if (
+                    shouldStartLiveConversion(insertString) &&
+                    !hasConvertedKatakana &&
+                    inputString.value == insertString &&
+                    mergedDisplayed.isNotEmpty()
+                ) {
+                    val topLiveCandidate = candidateForAutomaticApplication(insertString, mergedDisplayed.first())
+                    if (topLiveCandidate != null && getCandidateCommitString(topLiveCandidate) != lastCandidate) {
+                        applyFirstSuggestion(topLiveCandidate)
                     }
                 }
             }
@@ -21322,6 +21346,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         fullCandidates = mergedFull,
                         token = token,
                     )
+                }
+                if (
+                    shouldStartLiveConversion(insertString) &&
+                    !hasConvertedKatakana &&
+                    inputString.value == insertString &&
+                    mergedDisplayed.isNotEmpty()
+                ) {
+                    val topLiveCandidate = candidateForAutomaticApplication(insertString, mergedDisplayed.first())
+                    if (topLiveCandidate != null && getCandidateCommitString(topLiveCandidate) != lastCandidate) {
+                        applyFirstSuggestion(topLiveCandidate)
+                    }
                 }
             }
         }
@@ -28962,8 +28997,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val shouldApplyLiveConversion =
             shouldStartLiveConversion(insertString) && !hasConvertedKatakana
+        val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
+            appPreference.enable_joint_ime_reranker_preference &&
+            candidateReranker.isReady &&
+            insertString.length >= 2
         val applyLiveConversionBeforeCandidateStrip =
-            shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L
+            shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L && !jointRerankerMayReorder
         if (applyLiveConversionBeforeCandidateStrip) {
             // This is the completed conversion candidate, not a raw composing fallback. Keep the
             // candidate-strip DiffUtil work out of the visible live-conversion critical path.
@@ -28979,11 +29018,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
             ) return
         }
-        updateDisplayedCandidates(
+        val effectiveDisplayedCandidates = updateDisplayedCandidates(
             insertString = insertString,
             candidates = displayedCandidates,
             token = token,
-        )
+        ) ?: return
 
         if (shouldApplyLiveConversion && !applyLiveConversionBeforeCandidateStrip) {
             delayBeforeApplyingLiveConversion()
@@ -28994,7 +29033,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     insertString = insertString,
                     candidate = candidateForAutomaticApplication(
                         insertString,
-                        displayedCandidates.firstOrNull(),
+                        effectiveDisplayedCandidates.firstOrNull(),
                     ),
                     token = token,
                 )
@@ -29009,7 +29048,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     insertString = insertString,
                     candidate = composeUtilityCandidates(
                         insertString,
-                        displayedCandidates,
+                        effectiveDisplayedCandidates,
                     ).firstOrNull(),
                     token = token,
                 )
@@ -29018,7 +29057,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         Timber.d("setCandidates called: $bunsetusMultipleDetect $bunsetsuPositionList i:[$insertString] s:[$stringInTail]")
-        updateBunsetsuSpaceKeyIfNeededOnMain(mainView, displayedCandidates, insertString)
+        updateBunsetsuSpaceKeyIfNeededOnMain(mainView, effectiveDisplayedCandidates, insertString)
 
         if (rerankPlan != null && cachedReranked == null) {
             maybeLaunchZenzRerank(
@@ -29064,8 +29103,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val shouldApplyLiveConversion =
             shouldStartLiveConversion(insertString) && !hasConvertedKatakana
+        val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
+            appPreference.enable_joint_ime_reranker_preference &&
+            candidateReranker.isReady &&
+            insertString.length >= 2
         val applyLiveConversionBeforeCandidateStrip =
-            shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L
+            shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L && !jointRerankerMayReorder
         if (applyLiveConversionBeforeCandidateStrip) {
             delayBeforeApplyingLiveConversion()
             if (!shouldApplyCandidateResult(insertString, token)) return
@@ -29079,11 +29122,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
             ) return
         }
-        updateDisplayedCandidates(
+        val effectiveDisplayedCandidates = updateDisplayedCandidates(
             insertString = insertString,
             candidates = displayedCandidates,
             token = token,
-        )
+        ) ?: return
 
         if (shouldApplyLiveConversion && !applyLiveConversionBeforeCandidateStrip) {
             delayBeforeApplyingLiveConversion()
@@ -29094,7 +29137,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     insertString = insertString,
                     candidate = candidateForAutomaticApplication(
                         insertString,
-                        displayedCandidates.firstOrNull(),
+                        effectiveDisplayedCandidates.firstOrNull(),
                     ),
                     token = token,
                 )
@@ -29109,7 +29152,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     insertString = insertString,
                     candidate = composeUtilityCandidates(
                         insertString,
-                        displayedCandidates,
+                        effectiveDisplayedCandidates,
                     ).firstOrNull(),
                     token = token,
                 )
@@ -29118,7 +29161,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         Timber.d("setCandidates called: $bunsetusMultipleDetect $bunsetsuPositionList i:[$insertString] s:[$stringInTail]")
-        updateBunsetsuSpaceKeyIfNeededOnMain(mainView, displayedCandidates, insertString)
+        updateBunsetsuSpaceKeyIfNeededOnMain(mainView, effectiveDisplayedCandidates, insertString)
 
         if (rerankPlan != null && cachedReranked == null) {
             maybeLaunchZenzRerank(
@@ -29716,12 +29759,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             null
         }
+        val effectiveNBest = if (
+            CandidateRerankerProvider.isSupported &&
+            appPreference.enable_joint_ime_reranker_preference
+        ) {
+            maxOf(nBest ?: 4, 8)
+        } else {
+            nBest ?: 4
+        }
         val result = session.query(
             KanaKanjiQueryRequest(
                 input = input,
                 mode = mode,
                 bunsetsuSeparation = bunsetsuSeparation == true,
-                n = nBest ?: 4,
+                n = effectiveNBest,
                 enabledDictionaryCategories = enabledDictionaryCategories,
                 userDictionaryRepository = userDictionaryRepository,
                 learnRepository = learnRepository,

@@ -3,7 +3,6 @@ package com.kazumaproject.markdownhelperkeyboard.joint_ime
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EXACT_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
-import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PREDICTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_READING_CORRECTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
@@ -33,15 +32,16 @@ object JointCandidatePoolBuilder {
     const val MAX_PER_BUCKET: Int = 4
 
     /**
-     * Layer A candidate types carrying real Viterbi / dictionary / learned scores.
-     * Note: `CANDIDATE_TYPE_KANA_TYPO_CORRECTION` is intentionally excluded here because its
-     * `Candidate.score` is a synthetic `Int.MIN_VALUE` sentinel for `KanaTypoCandidateMerger`;
-     * Layer B candidates must enter exclusively through `layerBVerified` with calibrated Viterbi cost.
+     * Layer A candidate types carrying real Viterbi / dictionary / learned scores for the active reading.
+     * - `CANDIDATE_TYPE_KANA_TYPO_CORRECTION` is excluded because its `Candidate.score` is a synthetic
+     *   `Int.MIN_VALUE` sentinel; Layer B enters exclusively via `layerBVerified`.
+     * - `CANDIDATE_TYPE_PREDICTION` (longer prefix completions such as `ログイン後` for `ろぐいん`)
+     *   is excluded so prefix predictions can never displace exact-length conversions at Rank #1;
+     *   incomplete typo+tail rescues enter via `TAIL_PREDICTION` (`CANDIDATE_TYPE_CONVERSION`).
      */
     private val ELIGIBLE_POOL_TYPES: Set<Byte> = setOf(
         CANDIDATE_TYPE_CONVERSION,
         CANDIDATE_TYPE_EXACT_DICTIONARY,
-        CANDIDATE_TYPE_PREDICTION,
         CANDIDATE_TYPE_READING_CORRECTION,
         CANDIDATE_TYPE_USER_DICTIONARY,
         CANDIDATE_TYPE_LEARNED_DICTIONARY,
