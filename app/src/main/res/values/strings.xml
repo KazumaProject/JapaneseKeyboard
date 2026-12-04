@@ -1032,8 +1032,11 @@
     <string name="enable_zenzai_preference_summary">Uses Zenz to review and correct a dictionary conversion. Applies to automatic Zenz candidates and conversion-key long presses. Automatic reranking takes priority when enabled.</string>
     <string name="enable_zenz_rerank_preference_title">Rerank conversion candidates with zenz</string>
     <string name="enable_zenz_rerank_preference_summary">Uses zenz to lightly reorder the top conversion candidates. The existing dictionary score is still used together with the zenz score.</string>
-    <string name="conversion_key_long_press_ai_conversion_preference_title">Add AI suggestions on Convert-key long press</string>
-    <string name="conversion_key_long_press_ai_conversion_preference_summary">When detecting long-press the Convert key, add conversion suggestions from the zenz neural kana-kanji model.</string>
+    <string name="conversion_key_long_press_ai_conversion_preference_title">Run AI conversion on Convert-key long press</string>
+    <string name="conversion_key_long_press_ai_conversion_preference_summary">When long-pressing the Convert key, uses the active AI (Nazuna deep rerank or Zenz free-form generation).</string>
+    <string name="conversion_key_long_press_ai_conversion_summary_nazuna">Active AI: Nazuna (long-pressing Convert runs deep rerank conversion with Nazuna)</string>
+    <string name="conversion_key_long_press_ai_conversion_summary_zenz">Active AI: Zenz (long-pressing Convert adds free-form conversion candidates from Zenz)</string>
+    <string name="conversion_key_long_press_ai_conversion_summary_off">Long-pressing Convert uses the active AI (Nazuna deep rerank or Zenz free-form generation). AI conversion is currently off.</string>
     <string name="zenz_debounce_time_preference_title">Debounce time for zenz predictions</string>
     <string name="zenz_debounce_time_preference_summary">Switch keyboards for this setting to take effect.</string>
     <string name="zenz_maximum_letter_count_preference_summary">Sets the maximum number of contexts zenz processes at once.\nIn practice, it converts up to roughly “contexts × 1.4” characters, and any characters beyond this limit are discarded.</string>

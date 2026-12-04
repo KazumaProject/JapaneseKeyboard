@@ -15949,6 +15949,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         if (qwertyMode.value == TenKeyQWERTYMode.Sumire) applySumireModeSizing(flickView)
         flickView.setSoftwareModifierState(softwareModifiers.ctrl, softwareModifiers.alt)
+        flickView.setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
 
         flickView.setOnKeyboardActionListener(object :
             com.kazumaproject.custom_keyboard.view.FlickKeyboardView.OnKeyboardActionListener {

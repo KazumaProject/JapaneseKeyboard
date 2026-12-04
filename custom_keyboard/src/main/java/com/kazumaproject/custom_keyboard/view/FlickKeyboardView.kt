@@ -1,6 +1,8 @@
 package com.kazumaproject.custom_keyboard.view
 
 import com.kazumaproject.custom_keyboard.data.KeyboardLayoutOrigin
+import com.kazumaproject.core.domain.spatial.SpatialKeyTouch
+import com.kazumaproject.core.domain.spatial.SpatialTouchEstimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
@@ -226,6 +228,71 @@ class FlickKeyboardView @JvmOverloads constructor(
     private var tfbiFlickStartPositionMode = TfbiFlickStartPositionMode.TOUCH_POINT
 
     private val hitRect = Rect()
+    private var spatialTouchListener: ((SpatialKeyTouch) -> Unit)? = null
+    private val spatialPointerDownPos = mutableMapOf<Int, Pair<Float, Float>>()
+    private var lastSpatialDeltaX: Float = 0f
+    private var lastSpatialDeltaY: Float = 0f
+
+    fun setOnSpatialTouchListener(listener: ((SpatialKeyTouch) -> Unit)?) {
+        this.spatialTouchListener = listener
+    }
+
+    private fun emitSpatialTouchIfApplicable(keyData: KeyData, action: KeyAction, isLongPress: Boolean) {
+        val listener = spatialTouchListener ?: return
+        if (isLongPress) return
+        val committed = (action as? KeyAction.Text)?.text?.takeIf { it.length == 1 }?.firstOrNull()
+            ?: return
+        val layout = currentLayout ?: return
+        val thresholdPx = resolvedFlickThresholdPx(runtimeGestureSettings.snapshot().flickSensitivity)
+        when (keyData.keyType) {
+            KeyType.PETAL_FLICK,
+            KeyType.STANDARD_FLICK,
+            KeyType.CROSS_FLICK,
+            KeyType.MIXED_FLICK,
+            KeyType.CENTER_GUIDE_FLICK -> {
+                val actionMap = keyData.keyId?.let { layout.flickKeyMaps[it] }?.firstOrNull()
+                    ?: layout.flickKeyMaps[keyData.label]?.firstOrNull()
+                    ?: return
+                fun charFor(vararg dirs: FlickDirection): Char? = dirs.firstNotNullOfOrNull { dir ->
+                    (actionMap[dir] as? FlickAction.Input)?.char?.takeIf { it.length == 1 }?.firstOrNull()
+                }
+                listener(
+                    SpatialTouchEstimator.estimateFlick12Key(
+                        deltaX = lastSpatialDeltaX,
+                        deltaY = lastSpatialDeltaY,
+                        thresholdPx = thresholdPx,
+                        tapChar = charFor(FlickDirection.TAP),
+                        leftChar = charFor(FlickDirection.UP_LEFT_FAR, FlickDirection.UP_LEFT),
+                        topChar = charFor(FlickDirection.UP),
+                        rightChar = charFor(FlickDirection.UP_RIGHT_FAR, FlickDirection.UP_RIGHT),
+                        bottomChar = charFor(FlickDirection.DOWN),
+                        committedChar = committed,
+                    )
+                )
+            }
+            KeyType.CIRCULAR_FLICK -> {
+                val actionMap = keyData.keyId?.let { layout.circularFlickKeyMaps[it] }?.firstOrNull()
+                    ?: layout.circularFlickKeyMaps[keyData.label]?.firstOrNull()
+                    ?: return
+                fun charFor(dir: CircularFlickDirection): Char? =
+                    (actionMap[dir] as? FlickAction.Input)?.char?.takeIf { it.length == 1 }?.firstOrNull()
+                listener(
+                    SpatialTouchEstimator.estimateFlick12Key(
+                        deltaX = lastSpatialDeltaX,
+                        deltaY = lastSpatialDeltaY,
+                        thresholdPx = thresholdPx,
+                        tapChar = charFor(CircularFlickDirection.TAP),
+                        leftChar = charFor(CircularFlickDirection.SLOT_3),
+                        topChar = charFor(CircularFlickDirection.SLOT_0),
+                        rightChar = charFor(CircularFlickDirection.SLOT_1),
+                        bottomChar = charFor(CircularFlickDirection.SLOT_2),
+                        committedChar = committed,
+                    )
+                )
+            }
+            else -> Unit
+        }
+    }
     private var flickSensitivity: Int = 100
     private var longPressTimeout: Long = ViewConfiguration.getLongPressTimeout().toLong()
     private val localRuntimeGestureSettings = MutableRuntimeGestureSettingsSource(
@@ -3030,6 +3097,7 @@ class FlickKeyboardView @JvmOverloads constructor(
         isLongPress: Boolean = false,
     ) {
         if (isUnsupported(keyData)) return
+        emitSpatialTouchIfApplicable(keyData, action, isLongPress)
         val dispatch = dispatch@{
             val toggleValues = if (
                 !isFlick &&
@@ -3661,6 +3729,28 @@ class FlickKeyboardView @JvmOverloads constructor(
     }
 
     private fun handleKeyboardTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val idx = event.actionIndex
+                spatialPointerDownPos[event.getPointerId(idx)] = event.getX(idx) to event.getY(idx)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val idx = event.actionIndex
+                val down = spatialPointerDownPos.remove(event.getPointerId(idx))
+                if (down != null) {
+                    lastSpatialDeltaX = event.getX(idx) - down.first
+                    lastSpatialDeltaY = event.getY(idx) - down.second
+                } else {
+                    lastSpatialDeltaX = 0f
+                    lastSpatialDeltaY = 0f
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                spatialPointerDownPos.clear()
+                lastSpatialDeltaX = 0f
+                lastSpatialDeltaY = 0f
+            }
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             independentMultiTouchForCurrentGesture = runtimeGestureSettings.snapshot().independentMultiTouchEnabled
         }

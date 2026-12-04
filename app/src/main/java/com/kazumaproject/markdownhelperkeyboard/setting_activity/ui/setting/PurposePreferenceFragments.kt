@@ -441,7 +441,8 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
             key == "user_dictionary_preference" ||
             key == "enable_typo_correction_japanese_flick_keyboard_preference" ||
             key == "omission_search_preference" ||
-            key == "enable_joint_ime_reranker_preference"
+            key == "enable_joint_ime_reranker_preference" ||
+            key == "enable_ai_conversion_zenz_preference"
         ) {
             syncDictionaryDependencies()
         }
@@ -493,6 +494,19 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
         findPreference<Preference>("joint_ime_reranker_max_candidates_preference")?.apply {
             conditionVisible = CandidateRerankerProvider.isSupported
             isEnabled = preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+        }
+        findPreference<Preference>("conversion_key_long_press_ai_conversion_preference")?.apply {
+            val nazunaOn = CandidateRerankerProvider.isSupported &&
+                preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+            val zenzOn = com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig.hasZenz &&
+                preferences.getBoolean("enable_ai_conversion_zenz_preference", false)
+            conditionVisible = CandidateRerankerProvider.isSupported ||
+                com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig.hasZenz
+            summary = when {
+                nazunaOn -> getString(R.string.conversion_key_long_press_ai_conversion_summary_nazuna)
+                zenzOn -> getString(R.string.conversion_key_long_press_ai_conversion_summary_zenz)
+                else -> getString(R.string.conversion_key_long_press_ai_conversion_summary_off)
+            }
         }
     }
 }
