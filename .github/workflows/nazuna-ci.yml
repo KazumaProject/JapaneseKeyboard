@@ -169,17 +169,16 @@ jobs:
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot
             -noaudio -no-boot-anim -camera-back none
-          script: |
-            set -euo pipefail
-            APP_APK=$(find apks -name '*.apk' ! -name '*androidTest*' | head -n 1)
-            TEST_APK=$(find apks -name '*androidTest*.apk' | head -n 1)
-            test -n "$APP_APK" && test -n "$TEST_APK"
-            echo "Installing $APP_APK and $TEST_APK"
-            adb install -r -t "$APP_APK"
-            adb install -r -t "$TEST_APK"
-            adb logcat -c
-            adb shell am instrument -w \
-              -e class com.kazumaproject.markdownhelperkeyboard.joint_ime.NazunaBundledModelInstrumentedTest \
-              com.kazumaproject.markdownhelperkeyboard.test/androidx.test.runner.AndroidJUnitRunner | tee nazuna-instrument.log
-            adb logcat -d -s NAZUNA_CI:I
+          script: >-
+            bash -euo pipefail -c '
+            APP_APK=$(find apks -name "*.apk" ! -name "*androidTest*" | head -n 1);
+            TEST_APK=$(find apks -name "*androidTest*.apk" | head -n 1);
+            echo "Installing $APP_APK and $TEST_APK";
+            test -n "$APP_APK" && test -n "$TEST_APK";
+            adb install -r -t "$APP_APK";
+            adb install -r -t "$TEST_APK";
+            adb logcat -c;
+            adb shell am instrument -w -e class com.kazumaproject.markdownhelperkeyboard.joint_ime.NazunaBundledModelInstrumentedTest com.kazumaproject.markdownhelperkeyboard.test/androidx.test.runner.AndroidJUnitRunner | tee nazuna-instrument.log;
+            adb logcat -d -s NAZUNA_CI:I;
             grep -q "OK (1 test)" nazuna-instrument.log
+            '
