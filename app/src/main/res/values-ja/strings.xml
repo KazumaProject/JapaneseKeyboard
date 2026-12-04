@@ -1181,6 +1181,7 @@
     <string name="enable_joint_ime_reranker_preference_summary">端末内の超小型日本語モデル Nazuna（なずな）で上位候補の同音異義語・文脈を並べ替えます。</string>
     <string name="enable_joint_ime_reranker_summary_ready">Nazuna（なずな）で同音異義語・文脈を並べ替えます。モデル：%1$s（%2$.1f MB）</string>
     <string name="enable_joint_ime_reranker_summary_missing">Nazuna（なずな）のモデルファイル（.gguf）が未配置です（nazuna/ または ime_reranker/）。</string>
+    <string name="zenz_overridden_by_nazuna_summary">Nazuna（なずな）が有効なため、現在は Nazuna が優先されています。Zenz を使う場合はこの設定をオンにし直すか、Nazuna をオフにしてください。</string>
     <string name="sumire_keyboard_size_preference_title">文字サイズ</string>
     <string name="sumire_keyboard_size_preference_summary">キーに表示される文字の大きさや、キーのサイズを調整できます。\nこの設定はカスタムキーボードにも適用されます。</string>
     <string name="preview_custom_keyboard">キーボードのプレビュー</string>

@@ -39,6 +39,14 @@ class CandidateConversionPreferenceFragment : CommonPreferenceFragment() {
     override val preferencesXmlRes: Int = R.xml.pref_candidate_conversion
 }
 
+private fun disableAutoZenzWhenNazunaEnabled(context: Context) {
+    PreferenceManager.getDefaultSharedPreferences(context)
+        .edit()
+        .putBoolean("enable_ai_conversion_zenz_preference", false)
+        .putBoolean("enable_zenz_rerank_preference", false)
+        .apply()
+}
+
 private fun resolveNazunaRerankerSummary(context: Context): String {
     val model = CandidateRerankerProvider.findInstalledModel(context)
     if (model != null) {
@@ -86,6 +94,12 @@ class NazunaPreferenceFragment : CommonPreferenceFragment() {
 
     override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
         super.onPreferencesReady(savedInstanceState, rootKey)
+        findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.setOnPreferenceChangeListener { _, newValue ->
+            if (newValue == true) {
+                disableAutoZenzWhenNazunaEnabled(requireContext())
+            }
+            true
+        }
         findPreference<Preference>("nazuna_model_select_preference")?.setOnPreferenceClickListener {
             if (!isImportingModel) {
                 showNazunaModelSelectDialog()
@@ -265,6 +279,12 @@ class OptimizationPreferenceFragment : CommonPreferenceFragment() {
 
     override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
         super.onPreferencesReady(savedInstanceState, rootKey)
+        findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.setOnPreferenceChangeListener { _, newValue ->
+            if (newValue == true) {
+                disableAutoZenzWhenNazunaEnabled(requireContext())
+            }
+            true
+        }
         bindSmartCorrectionMasterSwitch()
         syncSmartCorrectionPreferences()
     }
@@ -401,6 +421,12 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
                 }
                 true
             }
+        }
+        findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.setOnPreferenceChangeListener { _, newValue ->
+            if (newValue == true) {
+                disableAutoZenzWhenNazunaEnabled(requireContext())
+            }
+            true
         }
         syncDictionaryDependencies()
     }

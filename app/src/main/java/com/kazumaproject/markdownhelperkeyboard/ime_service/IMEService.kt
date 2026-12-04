@@ -1193,8 +1193,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     syncRuntimeInputPreferences()
                 }
             }
-            if (key == null || key.startsWith("zenz_floating_") || key.startsWith("composing_guide_zenz_") || key == "enable_ai_conversion_zenz_preference") {
+            if (key == null || key.startsWith("zenz_floating_") || key.startsWith("composing_guide_zenz_") || key == "enable_ai_conversion_zenz_preference" || key == "enable_joint_ime_reranker_preference") {
                 runOnMainThread {
+                    if (isNazunaRerankerActive()) {
+                        zenzEnableStatePreference = false
+                        zenzRerankPreference = false
+                        clearZenzLiveSlot("nazuna_priority")
+                    }
                     refreshZenzFloatingCandidates()
                     if (key == "zenz_floating_candidates_enabled") {
                         if (isBunsetsuCursorMoveSessionActive()) refreshCurrentBunsetsuSuggestionViews()
@@ -2751,8 +2756,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         selectedPosition = mainLayoutBinding?.candidateTabLayout?.selectedTabPosition ?: -1,
     )
 
+    private fun isNazunaRerankerActive(): Boolean =
+        CandidateRerankerProvider.isSupported && appPreference.enable_joint_ime_reranker_preference
+
     private fun zenzCorrectionContextForQuery(mode: CandidateQueryMode): ZenzCorrectionContext? =
-        if (AppVariantConfig.hasZenz && (zenzEnableStatePreference == true ||
+        if (!isNazunaRerankerActive() && AppVariantConfig.hasZenz && (zenzEnableStatePreference == true ||
                 zenzEnableLongPressConversionPreference == true || zenzRerankPreference == true)) {
             currentZenzCorrectionContext(mode)
         } else null
@@ -4237,6 +4245,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private var zenzFloatingWindow: FloatingCandidatePanel? = null
     private val zenzFloatingEnabled get() = AppVariantConfig.hasZenz &&
+        !isNazunaRerankerActive() &&
         runtimeInputSharedPreferences.getBoolean("enable_ai_conversion_zenz_preference", false) &&
         runtimeInputSharedPreferences.getBoolean(ComposingGuideSettings.ZENZ_ENABLED, false)
 
@@ -18741,6 +18750,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         source: ZenzRequestSource
     ): String? {
         return when {
+            isNazunaRerankerActive() -> "Nazuna prioritized over Zenz"
             displayInput.isEmpty() -> "input empty"
             source == ZenzRequestSource.ManualConvertLongPress &&
                     zenzEnableLongPressConversionPreference != true -> "Zenz long press preference disabled"
@@ -19428,10 +19438,113 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         _zenzCandidates.update { candidates.take(1) }
     }
 
+    private suspend fun performImmediateNazunaDeepConversion(displayInput: String) {
+        if (displayInput.isEmpty() || !isNazunaRerankerActive()) return
+        if (!candidateReranker.syncEnabled(true)) return
+        candidateReranker.setThreads(appPreference.joint_ime_reranker_threads_preference)
+        val rerankerStyle = appPreference.joint_ime_reranker_style_preference
+        val (lc, rc) = readRerankerContext(displayInput)
+
+        val existingDisplayed = suggestionAdapter?.suggestions.orEmpty()
+            .withoutZenzLiveSlot(displayInput)
+        val deepQuery = withContext(kanaKanjiConversionDispatcher) {
+            queryKanaKanjiCore(
+                input = displayInput,
+                mode = CandidateQueryMode.CONVERSION,
+                learnRepository = learnRepository,
+                minNBestOverride = 16,
+                collectChunkLatticeOverride = displayInput.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH,
+            )
+        }
+        if (inputString.value != displayInput) return
+
+        val beamCandidates = if (deepQuery.chunkLattice != null) {
+            runCatching {
+                candidateReranker.decodeChunkLattice(
+                    leftContext = lc,
+                    rightContext = rc,
+                    rawInput = displayInput,
+                    style = rerankerStyle,
+                    chunkLattice = deepQuery.chunkLattice,
+                    timeoutMs = 300L,
+                )
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        if (inputString.value != displayInput) return
+
+        val baseCandidates = if (deepQuery.candidates.isNotEmpty()) {
+            deepQuery.candidates
+        } else {
+            existingDisplayed
+        }
+        val deepPool = JointCandidatePoolBuilder.buildPool(
+            rawInput = displayInput,
+            layerACandidates = baseCandidates,
+            layerBVerified = emptyList(),
+            maxPoolSize = 12,
+            beamCandidates = beamCandidates,
+        )
+        val reranked = if (deepPool.size > 1) {
+            runCatching {
+                candidateReranker.rerank(
+                    leftContext = lc,
+                    rightContext = rc,
+                    rawInput = displayInput,
+                    style = rerankerStyle,
+                    candidates = deepPool,
+                    timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
+        val mergedDisplayed = when {
+            !reranked.isNullOrEmpty() -> JointCandidatePoolBuilder.mergeRerankedWithRemainder(
+                reranked,
+                existingDisplayed.ifEmpty { baseCandidates },
+            )
+            beamCandidates.isNotEmpty() -> JointCandidatePoolBuilder.mergeRerankedWithRemainder(
+                beamCandidates,
+                existingDisplayed.ifEmpty { baseCandidates },
+            )
+            else -> return
+        }
+        if (mergedDisplayed.isEmpty()) return
+
+        withContext(Dispatchers.Main) {
+            if (inputString.value != displayInput) return@withContext
+            if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
+                if (!suppressSuggestions) {
+                    updateFloatingCandidatesOnMain(
+                        candidates = mergedDisplayed.map { it.toFloatingCandidateItem() },
+                        insertString = displayInput,
+                        token = null,
+                    )
+                }
+            } else if (!suppressSuggestions) {
+                updateSuggestionAdaptersOnMain(
+                    candidates = mergedDisplayed,
+                    insertString = displayInput,
+                    fullCandidates = mergedDisplayed,
+                    token = null,
+                )
+            }
+            val topCandidate = mergedDisplayed.first()
+            applyFirstSuggestion(topCandidate)
+        }
+    }
+
     private suspend fun performImmediateZenzLiveRequest(
         displayInput: String,
         source: ZenzRequestSource = ZenzRequestSource.ManualConvertLongPress
     ) {
+        if (source == ZenzRequestSource.ManualConvertLongPress && isNazunaRerankerActive()) {
+            performImmediateNazunaDeepConversion(displayInput)
+            return
+        }
+        if (isNazunaRerankerActive()) return
         if (isBunsetsuCursorMoveSessionActive() && bunsetsuSeparation == true) {
             requestZenzForCurrentBunsetsuSegmentIfNeeded(immediate = true)
             return
@@ -20448,6 +20561,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String,
         candidates: List<Candidate>
     ): ZenzRerankPlan? {
+        if (isNazunaRerankerActive()) return null
         if (zenzRerankPreference != true) return null
         if (hasHardwareKeyboardConnected == true) return null
         if (insertString.length <= 1 || !insertString.isAllHiraganaWithSymbols()) return null
@@ -29634,6 +29748,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         input: String,
         mode: CandidateQueryMode,
         learnRepository: LearnRepository?,
+        minNBestOverride: Int = 0,
+        collectChunkLatticeOverride: Boolean = false,
     ): KanaKanjiQueryResult {
         val engine = awaitKanaKanjiEngineOrNull()
             ?: return KanaKanjiQueryResult(candidates = emptyList())
@@ -29660,14 +29776,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             null
         }
-        val effectiveNBest = if (
-            CandidateRerankerProvider.isSupported &&
-            appPreference.enable_joint_ime_reranker_preference
-        ) {
-            maxOf(nBest ?: 4, appPreference.joint_ime_reranker_max_candidates_preference, 8)
-        } else {
-            nBest ?: 4
-        }
+        val effectiveNBest = maxOf(
+            minNBestOverride,
+            if (
+                CandidateRerankerProvider.isSupported &&
+                appPreference.enable_joint_ime_reranker_preference
+            ) {
+                maxOf(nBest ?: 4, appPreference.joint_ime_reranker_max_candidates_preference, 8)
+            } else {
+                nBest ?: 4
+            }
+        )
         val attachCandidateSegments = shouldCollectCandidateRubySegments() ||
             (currentInputModeForSession == InputMode.ModeJapanese && shouldStartLiveConversion(input))
         val result = session.query(
@@ -29690,7 +29809,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 collectCandidateSegments =
                     appPreference.candidate_order_override_enable_preference == true ||
                         shouldUseBunsetsuCursorMoveSession() || attachCandidateSegments,
-                collectChunkLattice = false,
+                collectChunkLattice = collectChunkLatticeOverride,
                 dateCandidateConfig = dateCandidateConfig,
                 spatialPriors = flickSpatialPriors,
             )

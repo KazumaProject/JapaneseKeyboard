@@ -1306,6 +1306,7 @@
     <string name="enable_joint_ime_reranker_preference_summary">Uses the compact on-device Japanese model Nazuna to rerank top conversion candidates for homophones and context.</string>
     <string name="enable_joint_ime_reranker_summary_ready">Uses Nazuna to rerank homophones &amp; context. Model: %1$s (%2$.1f MB)</string>
     <string name="enable_joint_ime_reranker_summary_missing">Nazuna model file (.gguf) not found in app storage (nazuna/ or ime_reranker/).</string>
+    <string name="zenz_overridden_by_nazuna_summary">Nazuna is currently prioritized while enabled. Turn this switch back on or disable Nazuna to use Zenz.</string>
     <string name="sumire_keyboard_size_preference_title">Key Text Size</string>
     <string name="sumire_keyboard_size_preference_summary">Adjust the size of the text shown on keys and the size of the keys.\nThis setting also applies to the custom keyboard.</string>
     <string name="preview_custom_keyboard">Keyboard Preview</string>
