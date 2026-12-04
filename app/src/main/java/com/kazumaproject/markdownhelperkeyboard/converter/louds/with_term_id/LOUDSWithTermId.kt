@@ -77,10 +77,12 @@ class LOUDSWithTermId {
     var LBS: BitSet = BitSet()
     var labels: CharArray = charArrayOf()
     private var packedLabels: PackedCharArray? = null
+    internal val rawPackedLabels: PackedCharArray? get() = packedLabels
     val labelsTemp: MutableList<Char> = arrayListOf()
     var termIds: MutableList<Int> = arrayListOf()
     var termIdsSaved: IntArray = intArrayOf()
     private var packedTermIds: PackedIntArray? = null
+    internal val rawPackedTermIds: PackedIntArray? get() = packedTermIds
     var isLeaf: BitSet = BitSet()
     val isLeafTemp: MutableList<Boolean> = arrayListOf()
     private val typoCandidateCache = ConcurrentHashMap<Char, List<TypoCandidate>>(96)
@@ -1310,6 +1312,45 @@ class LOUDSWithTermId {
         val spatiallySupported: Boolean = false,
     ) {
         val rankKey: Int get() = deltaSlip + deltaOmission * OMISSION_RANK_WEIGHT
+    }
+
+    internal fun packEffectiveTypoCandidatesForNative(
+        str: CharSequence,
+        allowOmissionCombo: Boolean,
+        spatialPriors: List<SpatialCharPrior?>?,
+        maxPenalty: Int = DEFAULT_MAX_TYPO_PENALTY,
+    ): Triple<IntArray, CharArray, IntArray> {
+        val len = str.length
+        val maxSlipBase = maxOf(maxPenalty, DEFAULT_MAX_SLIP_PENALTY)
+        val maxSlipSpatial = maxOf(maxSlipBase, DEFAULT_MAX_SLIP_PENALTY_SPATIAL)
+        val perPos = arrayOfNulls<List<EffectiveTypoCandidate>>(len)
+        val offsets = IntArray(len + 1)
+        var total = 0
+        for (i in 0 until len) {
+            offsets[i] = total
+            val cands = resolveEffectiveTypoCandidates(
+                ch = str[i],
+                allowOmissionCombo = allowOmissionCombo,
+                spatialPrior = spatialPriors?.getOrNull(i),
+                maxSlipPenalty = maxSlipSpatial,
+            )
+            perPos[i] = cands
+            total += cands.size
+        }
+        offsets[len] = total
+        val chars = CharArray(total)
+        val packed = IntArray(total)
+        var cursor = 0
+        for (i in 0 until len) {
+            val cands = perPos[i] ?: continue
+            for (k in cands.indices) {
+                val c = cands[k]
+                chars[cursor] = c.ch
+                packed[cursor] = (c.deltaOmission shl 16) or (c.deltaSlip shl 1) or (if (c.spatiallySupported) 1 else 0)
+                cursor++
+            }
+        }
+        return Triple(offsets, chars, packed)
     }
 
     private fun resolveEffectiveTypoCandidates(

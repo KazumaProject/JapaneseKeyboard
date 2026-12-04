@@ -4,6 +4,16 @@ import java.util.BitSet
 import kotlin.math.min
 
 abstract class SuccinctBitVector {
+    internal class NativeBitVectorSnapshot(
+        val words: LongArray,
+        val bitLen: Int,
+        val bigBlockRanks: IntArray,
+        val smallBlockRanks: ByteArray,
+        val totalOnes: Int,
+    )
+
+    internal open fun snapshotForNative(): NativeBitVectorSnapshot? = null
+
     abstract fun size(): Int
     abstract fun rank1(index: Int): Int
     abstract fun rank0(index: Int): Int
@@ -49,6 +59,9 @@ private class DenseBitVector(
     private val totalOnes: Int
 
     private val n: Int = bitSet.size()
+    // Word-aligned bit buffer for O(1) Long.bitCount / Long.numberOfTrailingZeros rank & select
+    private val words: LongArray = bitSet.toLongArray()
+    private val wordCount: Int = words.size
 
 
     init {
@@ -103,30 +116,35 @@ private class DenseBitVector(
 
     override fun size(): Int = n
 
+    override fun snapshotForNative(): NativeBitVectorSnapshot =
+        NativeBitVectorSnapshot(
+            words = words,
+            bitLen = n,
+            bigBlockRanks = bigBlockRanks,
+            smallBlockRanks = smallBlockRanks,
+            totalOnes = totalOnes,
+        )
+
     /**
      * rank1(index): 0〜index（index 含む）までの 1 の数を返す
      */
     override fun rank1(index: Int): Int {
         if (index < 0) return 0
-        val n = bitSet.size()
         if (index >= n) return totalOnes
 
-        val bigIndex = index / bigBlockSize
-        val offsetInBig = index % bigBlockSize
-        val smallIndex = offsetInBig / smallBlockSize
-        val offsetInSmall = offsetInBig % smallBlockSize
+        val bigIndex = index ushr 8
+        val offsetInBig = index and 0xFF
+        val smallIndex = offsetInBig ushr 3
+        val offsetInSmall = offsetInBig and 7
 
-        // 大ブロックの累積値 + 小ブロック内での差分
         val rankBase =
             bigBlockRanks[bigIndex] +
-                smallBlockRanks[bigIndex * numSmallBlocksPerBig + smallIndex].toInt().and(0xFF)
-        var additional = 0
-        val smallBlockStart = bigIndex * bigBlockSize + smallIndex * smallBlockSize
-        for (i in 0..offsetInSmall) {
-            if (smallBlockStart + i >= n) break
-            if (bitSet.get(smallBlockStart + i)) additional++
-        }
-        return rankBase + additional
+                (smallBlockRanks[(bigIndex shl 5) + smallIndex].toInt() and 0xFF)
+        val wordIdx = index ushr 6
+        if (wordIdx >= wordCount) return rankBase
+        val byteShift = (index and 0x38) // bit offset of the 8-bit small block within the 64-bit word
+        val byteVal = (words[wordIdx] ushr byteShift).toInt() and ((1 shl (offsetInSmall + 1)) - 1)
+        return rankBase + Integer.bitCount(byteVal)
     }
 
     /**
@@ -135,7 +153,6 @@ private class DenseBitVector(
      */
     override fun rank0(index: Int): Int {
         if (index < 0) return 0
-        val n = bitSet.size()
         if (index >= n) return n - totalOnes
         return (index + 1) - rank1(index)
     }
@@ -146,12 +163,11 @@ private class DenseBitVector(
     override fun select1(nodeId: Int): Int {
         if (nodeId < 1 || nodeId > totalOnes) return -1
 
-        // 大ブロック補助データに対する二分探索で対象の大ブロックを求める
         var lo = 0
         var hi = bigBlockRanks.size - 1
         var bigBlock = 0
         while (lo <= hi) {
-            val mid = (lo + hi) / 2
+            val mid = (lo + hi) ushr 1
             if (bigBlockRanks[mid] < nodeId) {
                 bigBlock = mid
                 lo = mid + 1
@@ -159,59 +175,55 @@ private class DenseBitVector(
                 hi = mid - 1
             }
         }
-        // 大ブロック開始までの 1 の数との差分が、この大ブロック内での目標となる
         val localTarget = nodeId - bigBlockRanks[bigBlock]
 
-        // 該当大ブロック内の小ブロックを線形探索
-        val baseSmallIndex = bigBlock * numSmallBlocksPerBig
+        // Binary search over up to 32 small blocks inside this 256-bit big block
+        val baseSmallIndex = bigBlock shl 5
+        val smallLimit = min(numSmallBlocksPerBig, smallBlockRanks.size - baseSmallIndex) - 1
+        var sLo = 0
+        var sHi = smallLimit
         var smallBlock = 0
-        while (smallBlock < numSmallBlocksPerBig - 1) {
-            val nextGlobalSmallIndex = baseSmallIndex + smallBlock + 1
-            if (nextGlobalSmallIndex >= smallBlockRanks.size) break
-
-            if (smallBlockRanks[nextGlobalSmallIndex].toInt().and(0xFF) < localTarget) {
-                smallBlock++
-
+        while (sLo <= sHi) {
+            val sMid = (sLo + sHi) ushr 1
+            if ((smallBlockRanks[baseSmallIndex + sMid].toInt() and 0xFF) < localTarget) {
+                smallBlock = sMid
+                sLo = sMid + 1
             } else {
-                break
+                sHi = sMid - 1
             }
         }
 
-        // 小ブロック内をビット単位に走査して正確な位置を求める
         val globalSmallIndex = baseSmallIndex + smallBlock
-        val offsetInSmallBlock =
-            localTarget - smallBlockRanks[globalSmallIndex].toInt().and(0xFF)
-        val smallBlockStart = bigBlock * bigBlockSize + smallBlock * smallBlockSize
-        var count = 0
-        for (i in 0 until smallBlockSize) {
-            val pos = smallBlockStart + i
-            if (pos >= bitSet.size()) break
-            if (bitSet.get(pos)) {
-                count++
-                if (count == offsetInSmallBlock) {
-                    return pos
-                }
+        var remaining = localTarget - (smallBlockRanks[globalSmallIndex].toInt() and 0xFF)
+        val smallBlockStart = (bigBlock shl 8) + (smallBlock shl 3)
+        val wordIdx = smallBlockStart ushr 6
+        if (wordIdx >= wordCount) return -1
+        var byteBits = ((words[wordIdx] ushr (smallBlockStart and 0x38)).toInt()) and 0xFF
+        while (byteBits != 0) {
+            val lsb = Integer.numberOfTrailingZeros(byteBits)
+            remaining--
+            if (remaining == 0) {
+                val pos = smallBlockStart + lsb
+                return if (pos < n) pos else -1
             }
+            byteBits = byteBits and (byteBits - 1)
         }
-        return -1 // 見つからなかった場合（通常はありえない）
+        return -1
     }
 
     /**
      * select0(nodeId): nodeId 番目の 0 のビットが現れる位置を返す（nodeId は 1 から始まる）
      */
     override fun select0(nodeId: Int): Int {
-        val n = bitSet.size()
         val totalZeros = n - totalOnes
         if (nodeId < 1 || nodeId > totalZeros) return -1
 
-        // 大ブロックに対する二分探索:
-        // 各大ブロック開始時までの 0 の数は、(bigBlockIndex * bigBlockSize) - bigBlockRanks[bigBlockIndex]
         var lo = 0
         var hi = bigBlockRanks.size - 1
         var bigBlock = 0
         while (lo <= hi) {
-            val mid = (lo + hi) / 2
-            val zerosBefore = mid * bigBlockSize - bigBlockRanks[mid]
+            val mid = (lo + hi) ushr 1
+            val zerosBefore = (mid shl 8) - bigBlockRanks[mid]
             if (zerosBefore < nodeId) {
                 bigBlock = mid
                 lo = mid + 1
@@ -219,41 +231,41 @@ private class DenseBitVector(
                 hi = mid - 1
             }
         }
-        val zerosBeforeBlock = bigBlock * bigBlockSize - bigBlockRanks[bigBlock]
-        val localTarget = nodeId - zerosBeforeBlock
+        val localTarget = nodeId - ((bigBlock shl 8) - bigBlockRanks[bigBlock])
 
-        // 大ブロック内での小ブロック線形探索:
-        val baseSmallIndex = bigBlock * numSmallBlocksPerBig
-        val smallBlocksInThisBig = min(numSmallBlocksPerBig, smallBlockRanks.size - baseSmallIndex)
+        // Binary search over up to 32 small blocks inside this 256-bit big block
+        val baseSmallIndex = bigBlock shl 5
+        val smallLimit = min(numSmallBlocksPerBig, smallBlockRanks.size - baseSmallIndex) - 1
+        var sLo = 0
+        var sHi = smallLimit
         var smallBlock = 0
-        while (smallBlock < smallBlocksInThisBig - 1) {
-            val nextZeros =
-                (smallBlock + 1) * smallBlockSize -
-                    smallBlockRanks[baseSmallIndex + smallBlock + 1].toInt().and(0xFF)
-            if (nextZeros < localTarget) {
-                smallBlock++
+        while (sLo <= sHi) {
+            val sMid = (sLo + sHi) ushr 1
+            val zerosBeforeSmall = (sMid shl 3) - (smallBlockRanks[baseSmallIndex + sMid].toInt() and 0xFF)
+            if (zerosBeforeSmall < localTarget) {
+                smallBlock = sMid
+                sLo = sMid + 1
             } else {
-                break
+                sHi = sMid - 1
             }
         }
         val globalSmallIndex = baseSmallIndex + smallBlock
-        val zerosBeforeSmall =
-            (smallBlock * smallBlockSize) - smallBlockRanks[globalSmallIndex].toInt().and(0xFF)
-        val offsetInSmallBlock = localTarget - zerosBeforeSmall
+        val zerosBeforeSmall = (smallBlock shl 3) - (smallBlockRanks[globalSmallIndex].toInt() and 0xFF)
+        var remaining = localTarget - zerosBeforeSmall
 
-        // 小ブロック内を 1 ビットずつ走査して目的の 0 を探す
-        val smallBlockStart = bigBlock * bigBlockSize + smallBlock * smallBlockSize
-        var count = 0
-        for (i in 0 until smallBlockSize) {
-            val pos = smallBlockStart + i
-            if (pos >= n) break
-            if (!bitSet.get(pos)) {
-                count++
-                if (count == offsetInSmallBlock) {
-                    return pos
-                }
+        val smallBlockStart = (bigBlock shl 8) + (smallBlock shl 3)
+        val wordIdx = smallBlockStart ushr 6
+        val word = if (wordIdx < wordCount) words[wordIdx] else 0L
+        var zeroBits = (((word ushr (smallBlockStart and 0x38)).toInt()).inv()) and 0xFF
+        while (zeroBits != 0) {
+            val lsb = Integer.numberOfTrailingZeros(zeroBits)
+            remaining--
+            if (remaining == 0) {
+                val pos = smallBlockStart + lsb
+                return if (pos < n) pos else -1
             }
+            zeroBits = zeroBits and (zeroBits - 1)
         }
-        return -1 // 見つからなかった場合
+        return -1
     }
 }

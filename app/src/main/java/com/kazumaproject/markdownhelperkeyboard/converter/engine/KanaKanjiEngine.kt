@@ -860,6 +860,28 @@ class KanaKanjiEngine {
         }
     }
 
+    /**
+     * Pre-loads `libconverter_native.so` and materializes the native ConnectionMatrix handle
+     * on a background thread so the very first keystroke incurs zero native setup latency.
+     * Safe no-op on Lite edition where `libconverter_native.so` is absent.
+     */
+    fun prewarmNativeEngine() {
+        val snapshot = runCatching { connectionMatrixSnapshot() }.getOrNull()
+        snapshot?.costTable?.nativeHandle
+        if (::systemYomiTrie.isInitialized && ::systemTangoTrie.isInitialized && ::systemTokenArray.isInitialized) {
+            com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+                .getOrCreateSystemDictionaryHandle(
+                    yomiTrie = systemYomiTrie,
+                    tangoTrie = systemTangoTrie,
+                    tokenArray = systemTokenArray,
+                    yomiLbs = systemSuccinctBitVectorLBSYomi,
+                    yomiLeaf = systemSuccinctBitVectorIsLeafYomi,
+                    tokenBv = systemSuccinctBitVectorTokenArray,
+                    tangoLbs = systemSuccinctBitVectorTangoLBS,
+                )
+        }
+    }
+
 
     suspend fun getCandidatesOriginal(
         input: String,

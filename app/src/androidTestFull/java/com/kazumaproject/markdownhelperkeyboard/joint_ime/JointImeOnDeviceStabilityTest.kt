@@ -463,7 +463,8 @@ class JointImeOnDeviceStabilityTest {
                             distinctUpdates++
                             lastTop1 = top1
                         }
-                        Log.i("PIXEL6_RAPID", "phrase=$phrase idx=$idx top1=$top1")
+                        val heapKb = Debug.getNativeHeapAllocatedSize() / 1024L
+                        Log.i("PIXEL6_RAPID", "phrase=$phrase idx=$idx top1=$top1 nativeHeapKb=$heapKb")
                     },
                 )
                 val totalMs = SystemClock.uptimeMillis() - tStart
