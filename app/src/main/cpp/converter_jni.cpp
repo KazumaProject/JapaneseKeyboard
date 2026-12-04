@@ -1,4 +1,5 @@
 #include "converter_native.h"
+#include "louds_native.h"
 
 #include <jni.h>
 
@@ -398,6 +399,263 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     if (!result) return nullptr;
     env->SetIntArrayRegion(result, 0, static_cast<jsize>(total_ints), packed.data());
     return result;
+}
+
+namespace {
+
+bool loadBvFromJni(
+    JNIEnv* env,
+    NativeSuccinctBitVector& dst,
+    jlongArray j_words,
+    jint bit_len,
+    jintArray j_big,
+    jbyteArray j_small,
+    jint total_ones
+) {
+    const jsize wlen = j_words ? env->GetArrayLength(j_words) : 0;
+    const jsize blen = j_big ? env->GetArrayLength(j_big) : 0;
+    const jsize slen = j_small ? env->GetArrayLength(j_small) : 0;
+    jlong* words = (wlen > 0) ? env->GetLongArrayElements(j_words, nullptr) : nullptr;
+    jint* big = (blen > 0) ? env->GetIntArrayElements(j_big, nullptr) : nullptr;
+    jbyte* small = (slen > 0) ? env->GetByteArrayElements(j_small, nullptr) : nullptr;
+    const bool ok = dst.load(
+        reinterpret_cast<const uint64_t*>(words),
+        static_cast<size_t>(wlen),
+        static_cast<int32_t>(bit_len),
+        reinterpret_cast<const int32_t*>(big),
+        static_cast<size_t>(blen),
+        reinterpret_cast<const uint8_t*>(small),
+        static_cast<size_t>(slen),
+        static_cast<int32_t>(total_ones)
+    );
+    if (words) env->ReleaseLongArrayElements(j_words, words, JNI_ABORT);
+    if (big) env->ReleaseIntArrayElements(j_big, big, JNI_ABORT);
+    if (small) env->ReleaseByteArrayElements(j_small, small, JNI_ABORT);
+    return ok;
+}
+
+bool loadPackedIntFromJni(
+    JNIEnv* env,
+    NativePackedIntArray& dst,
+    jintArray j_raw,
+    jint size,
+    jint minimum,
+    jint bit_width,
+    jlongArray j_words
+) {
+    if (j_raw) {
+        const jsize len = env->GetArrayLength(j_raw);
+        jint* ptr = (len > 0) ? env->GetIntArrayElements(j_raw, nullptr) : nullptr;
+        const bool ok = dst.loadRaw(reinterpret_cast<const int32_t*>(ptr), static_cast<size_t>(len));
+        if (ptr) env->ReleaseIntArrayElements(j_raw, ptr, JNI_ABORT);
+        return ok;
+    }
+    const jsize wlen = j_words ? env->GetArrayLength(j_words) : 0;
+    jlong* words = (wlen > 0) ? env->GetLongArrayElements(j_words, nullptr) : nullptr;
+    const bool ok = dst.loadPacked(
+        static_cast<int32_t>(size),
+        static_cast<int32_t>(minimum),
+        static_cast<int32_t>(bit_width),
+        reinterpret_cast<const uint64_t*>(words),
+        static_cast<size_t>(wlen)
+    );
+    if (words) env->ReleaseLongArrayElements(j_words, words, JNI_ABORT);
+    return ok;
+}
+
+bool loadPackedCharFromJni(
+    JNIEnv* env,
+    NativePackedCharArray& dst,
+    jcharArray j_raw,
+    jcharArray j_alphabet,
+    jint size,
+    jint minimum,
+    jint bit_width,
+    jlongArray j_words
+) {
+    if (j_raw) {
+        const jsize len = env->GetArrayLength(j_raw);
+        jchar* ptr = (len > 0) ? env->GetCharArrayElements(j_raw, nullptr) : nullptr;
+        const bool ok = dst.loadRaw(reinterpret_cast<const uint16_t*>(ptr), static_cast<size_t>(len));
+        if (ptr) env->ReleaseCharArrayElements(j_raw, ptr, JNI_ABORT);
+        return ok;
+    }
+    const jsize alen = j_alphabet ? env->GetArrayLength(j_alphabet) : 0;
+    const jsize wlen = j_words ? env->GetArrayLength(j_words) : 0;
+    jchar* alpha = (alen > 0) ? env->GetCharArrayElements(j_alphabet, nullptr) : nullptr;
+    jlong* words = (wlen > 0) ? env->GetLongArrayElements(j_words, nullptr) : nullptr;
+    const bool ok = dst.loadPacked(
+        reinterpret_cast<const uint16_t*>(alpha),
+        static_cast<size_t>(alen),
+        static_cast<int32_t>(size),
+        static_cast<int32_t>(minimum),
+        static_cast<int32_t>(bit_width),
+        reinterpret_cast<const uint64_t*>(words),
+        static_cast<size_t>(wlen)
+    );
+    if (alpha) env->ReleaseCharArrayElements(j_alphabet, alpha, JNI_ABORT);
+    if (words) env->ReleaseLongArrayElements(j_words, words, JNI_ABORT);
+    return ok;
+}
+
+void copyShortVec(JNIEnv* env, jshortArray j_arr, std::vector<int16_t>& dst) {
+    if (!j_arr) {
+        dst.clear();
+        return;
+    }
+    const jsize len = env->GetArrayLength(j_arr);
+    dst.resize(static_cast<size_t>(len));
+    if (len > 0) {
+        env->GetShortArrayRegion(j_arr, 0, len, reinterpret_cast<jshort*>(dst.data()));
+    }
+}
+
+} // namespace
+
+JNIEXPORT jlong JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeCreateSystemDictionary(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jintArray j_meta,
+    jlongArray yomi_lbs_words, jintArray yomi_lbs_big, jbyteArray yomi_lbs_small,
+    jlongArray yomi_leaf_words, jintArray yomi_leaf_big, jbyteArray yomi_leaf_small,
+    jcharArray yomi_labels_raw, jcharArray yomi_labels_alpha, jlongArray yomi_labels_words,
+    jintArray yomi_terms_raw, jlongArray yomi_terms_words,
+    jlongArray tok_bv_words, jintArray tok_bv_big, jbyteArray tok_bv_small,
+    jshortArray tok_pos, jshortArray tok_cost,
+    jintArray tok_nids_raw, jlongArray tok_nids_words,
+    jshortArray tok_left, jshortArray tok_right,
+    jlongArray tango_lbs_words, jintArray tango_lbs_big, jbyteArray tango_lbs_small,
+    jcharArray tango_labels_raw, jcharArray tango_labels_alpha, jlongArray tango_labels_words
+) {
+    if (!j_meta || env->GetArrayLength(j_meta) < 20) return 0L;
+    jint m[20];
+    env->GetIntArrayRegion(j_meta, 0, 20, m);
+
+    auto* dict = new NativeSystemDictionary();
+    bool ok = true;
+    ok = ok && loadBvFromJni(env, dict->yomi_lbs, yomi_lbs_words, m[0], yomi_lbs_big, yomi_lbs_small, m[1]);
+    ok = ok && loadBvFromJni(env, dict->yomi_is_leaf, yomi_leaf_words, m[2], yomi_leaf_big, yomi_leaf_small, m[3]);
+    ok = ok && loadPackedCharFromJni(env, dict->yomi_labels, yomi_labels_raw, yomi_labels_alpha, m[4], m[5], m[6], yomi_labels_words);
+    ok = ok && loadPackedIntFromJni(env, dict->yomi_term_ids, yomi_terms_raw, m[7], m[8], m[9], yomi_terms_words);
+    ok = ok && loadBvFromJni(env, dict->token_bv, tok_bv_words, m[10], tok_bv_big, tok_bv_small, m[11]);
+    copyShortVec(env, tok_pos, dict->token_pos_indices);
+    copyShortVec(env, tok_cost, dict->token_word_costs);
+    ok = ok && loadPackedIntFromJni(env, dict->token_node_ids, tok_nids_raw, m[12], m[13], m[14], tok_nids_words);
+    copyShortVec(env, tok_left, dict->token_left_ids);
+    copyShortVec(env, tok_right, dict->token_right_ids);
+    ok = ok && loadBvFromJni(env, dict->tango_lbs, tango_lbs_words, m[15], tango_lbs_big, tango_lbs_small, m[16]);
+    ok = ok && loadPackedCharFromJni(env, dict->tango_labels, tango_labels_raw, tango_labels_alpha, m[17], m[18], m[19], tango_labels_words);
+
+    if (!ok) {
+        delete dict;
+        return 0L;
+    }
+    return reinterpret_cast<jlong>(dict);
+}
+
+JNIEXPORT void JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeReleaseSystemDictionary(
+    JNIEnv* /* env */,
+    jobject /* thiz */,
+    jlong handle
+) {
+    delete reinterpret_cast<NativeSystemDictionary*>(handle);
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeSearchSystemGraph(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jlong handle,
+    jintArray j_params,
+    jcharArray j_input,
+    jbyteArray j_omission_skip,
+    jintArray j_typo_offsets,
+    jcharArray j_typo_ch,
+    jintArray j_typo_packed
+) {
+    auto* dict = reinterpret_cast<const NativeSystemDictionary*>(handle);
+    if (!dict || !j_params || !j_input) return nullptr;
+
+    jint p[8];
+    env->GetIntArrayRegion(j_params, 0, 8, p);
+    const jsize input_len = env->GetArrayLength(j_input);
+
+    jchar* input_ptr = env->GetCharArrayElements(j_input, nullptr);
+    jbyte* skip_ptr = j_omission_skip ? env->GetByteArrayElements(j_omission_skip, nullptr) : nullptr;
+    jint* toff_ptr = j_typo_offsets ? env->GetIntArrayElements(j_typo_offsets, nullptr) : nullptr;
+    jchar* tch_ptr = j_typo_ch ? env->GetCharArrayElements(j_typo_ch, nullptr) : nullptr;
+    jint* tpk_ptr = j_typo_packed ? env->GetIntArrayElements(j_typo_packed, nullptr) : nullptr;
+
+    SystemGraphSearchInput in;
+    in.input_utf16 = reinterpret_cast<const uint16_t*>(input_ptr);
+    in.input_len = static_cast<int32_t>(input_len);
+    in.reusable_prefix_len = p[0];
+    in.enable_typo = (p[1] != 0);
+    in.enable_omission = (p[2] != 0);
+    in.allow_single_char_grammar = (p[3] != 0);
+    in.typo_offset_score = p[4];
+    in.omission_offset_score = p[5];
+    in.max_typo_results = p[6];
+    in.max_typo_len = p[7];
+    in.omission_skip_flags = reinterpret_cast<const uint8_t*>(skip_ptr);
+    in.typo_cand_offsets = reinterpret_cast<const int32_t*>(toff_ptr);
+    in.typo_cand_ch = reinterpret_cast<const uint16_t*>(tch_ptr);
+    in.typo_cand_packed = reinterpret_cast<const int32_t*>(tpk_ptr);
+
+    SystemGraphSearchOutput out;
+    dict->searchSystemGraph(in, out);
+
+    env->ReleaseCharArrayElements(j_input, input_ptr, JNI_ABORT);
+    if (skip_ptr) env->ReleaseByteArrayElements(j_omission_skip, skip_ptr, JNI_ABORT);
+    if (toff_ptr) env->ReleaseIntArrayElements(j_typo_offsets, toff_ptr, JNI_ABORT);
+    if (tch_ptr) env->ReleaseCharArrayElements(j_typo_ch, tch_ptr, JNI_ABORT);
+    if (tpk_ptr) env->ReleaseIntArrayElements(j_typo_packed, tpk_ptr, JNI_ABORT);
+
+    const int32_t num_nodes = static_cast<int32_t>(out.nodes.size());
+    const int32_t meta_len = 2 + static_cast<int32_t>(input_len) + num_nodes * 7;
+    std::vector<jint> meta(static_cast<size_t>(meta_len));
+    int32_t c = 0;
+    meta[c++] = static_cast<jint>(input_len);
+    meta[c++] = num_nodes;
+    for (int32_t i = 0; i < input_len; ++i) {
+        meta[c++] = static_cast<jint>(out.found_at_start[static_cast<size_t>(i)]);
+    }
+    for (int32_t i = 0; i < num_nodes; ++i) {
+        const SystemGraphNodeRecord& rec = out.nodes[static_cast<size_t>(i)];
+        meta[c++] = (rec.kind << 24) | ((rec.s_pos & 0xFFF) << 12) | (rec.end_index & 0xFFF);
+        meta[c++] = (static_cast<int32_t>(rec.left_id) << 16) | (static_cast<int32_t>(rec.right_id) & 0xFFFF);
+        meta[c++] = rec.cost;
+        meta[c++] = rec.tango_off;
+        meta[c++] = rec.tango_len;
+        meta[c++] = rec.yomi_off;
+        meta[c++] = rec.yomi_len;
+    }
+
+    jintArray j_meta = env->NewIntArray(static_cast<jsize>(meta_len));
+    jcharArray j_utf16 = env->NewCharArray(static_cast<jsize>(out.utf16_buf.size()));
+    jclass obj_cls = env->FindClass("java/lang/Object");
+    if (!j_meta || !j_utf16 || !obj_cls) return nullptr;
+
+    env->SetIntArrayRegion(j_meta, 0, static_cast<jsize>(meta_len), meta.data());
+    if (!out.utf16_buf.empty()) {
+        env->SetCharArrayRegion(
+            j_utf16,
+            0,
+            static_cast<jsize>(out.utf16_buf.size()),
+            reinterpret_cast<const jchar*>(out.utf16_buf.data())
+        );
+    }
+
+    jobjectArray ret = env->NewObjectArray(2, obj_cls, nullptr);
+    if (!ret) return nullptr;
+    env->SetObjectArrayElement(ret, 0, j_meta);
+    env->SetObjectArrayElement(ret, 1, j_utf16);
+    env->DeleteLocalRef(j_meta);
+    env->DeleteLocalRef(j_utf16);
+    env->DeleteLocalRef(obj_cls);
+    return ret;
 }
 
 } // extern "C"
