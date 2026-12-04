@@ -40,7 +40,9 @@ import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcBoundaryMode
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTable
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ConstrainedDraftSearch
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.FindPath
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.LexicalEdgeScorer
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.BoundaryTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.CandidateTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.ConversionTrace
@@ -852,6 +854,34 @@ class KanaKanjiEngine {
 
     fun isSystemUserDictionaryInitialized(): Boolean = systemUserPredictionDictionary != null
 
+    fun configureLexicalEdgeScorer(scorer: LexicalEdgeScorer) {
+        if (::findPath.isInitialized) {
+            findPath.configureLexicalEdgeScorerProvider { scorer }
+        }
+    }
+
+    /**
+     * Pre-loads `libconverter_native.so` and materializes the native ConnectionMatrix handle
+     * on a background thread so the very first keystroke incurs zero native setup latency.
+     * Safe no-op on Lite edition where `libconverter_native.so` is absent.
+     */
+    fun prewarmNativeEngine() {
+        val snapshot = runCatching { connectionMatrixSnapshot() }.getOrNull()
+        snapshot?.costTable?.nativeHandle
+        if (::systemYomiTrie.isInitialized && ::systemTangoTrie.isInitialized && ::systemTokenArray.isInitialized) {
+            com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+                .getOrCreateSystemDictionaryHandle(
+                    yomiTrie = systemYomiTrie,
+                    tangoTrie = systemTangoTrie,
+                    tokenArray = systemTokenArray,
+                    yomiLbs = systemSuccinctBitVectorLBSYomi,
+                    yomiLeaf = systemSuccinctBitVectorIsLeafYomi,
+                    tokenBv = systemSuccinctBitVectorTokenArray,
+                    tangoLbs = systemSuccinctBitVectorTangoLBS,
+                )
+        }
+    }
+
 
     suspend fun getCandidatesOriginal(
         input: String,
@@ -870,6 +900,7 @@ class KanaKanjiEngine {
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         nBestCandidateCollector: NBestCandidateCollector? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
+        chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
 
@@ -924,6 +955,7 @@ class KanaKanjiEngine {
                 cancellationCheck = { conversionContext.ensureActive() },
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
+                chunkLatticeCollector = chunkLatticeCollector,
             )
             if (predictionConfig.japanesePredictionEnabled) {
                 TailPredictionPromotionPolicy.apply(input, rawNBest, predictionConfig.aggressiveness, n)
@@ -1370,6 +1402,7 @@ class KanaKanjiEngine {
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         nBestCandidateCollector: NBestCandidateCollector? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
+        chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
 
@@ -1426,6 +1459,7 @@ class KanaKanjiEngine {
                 cancellationCheck = { conversionContext.ensureActive() },
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
+                chunkLatticeCollector = chunkLatticeCollector,
             )
             if (predictionConfig.japanesePredictionEnabled) {
                 rawResult.copy(
@@ -1906,6 +1940,7 @@ class KanaKanjiEngine {
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         nBestCandidateCollector: NBestCandidateCollector? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
+        chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
 
@@ -1962,6 +1997,7 @@ class KanaKanjiEngine {
                 cancellationCheck = { conversionContext.ensureActive() },
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
+                chunkLatticeCollector = chunkLatticeCollector,
             )
             if (predictionConfig.japanesePredictionEnabled) {
                 rawResult.copy(
@@ -2425,6 +2461,7 @@ class KanaKanjiEngine {
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         nBestCandidateCollector: NBestCandidateCollector? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
+        chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
 
@@ -2479,6 +2516,7 @@ class KanaKanjiEngine {
                 cancellationCheck = { conversionContext.ensureActive() },
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
+                chunkLatticeCollector = chunkLatticeCollector,
             )
             if (predictionConfig.japanesePredictionEnabled) {
                 TailPredictionPromotionPolicy.apply(input, rawNBest, predictionConfig.aggressiveness, n)
@@ -2982,6 +3020,61 @@ class KanaKanjiEngine {
         spatialPriors = spatialPriors,
     )
 
+    /**
+     * Lightweight Viterbi-only N-best path search for Layer B reading verification.
+     * Skips emoji, emoticon, symbol, single-kanji, English, prefix-yomi, temporal, and number
+     * post-processing since [ViterbiCorrectionVerifier] only inspects exact-length lattice paths.
+     */
+    suspend fun getViterbiNBestOnly(
+        input: String,
+        n: Int,
+        enabledDictionaryCategories: Set<DictionaryCategory> = emptySet(),
+        userDictionaryRepository: UserDictionaryRepository,
+        learnRepository: LearnRepository? = null,
+        typoCorrectionOffsetScore: Int = 3000,
+        omissionSearchOffsetScore: Int = 1900,
+        beamWidth: Int = 6,
+        isOmissionSearchEnable: Boolean = false,
+        enableTypoCorrectionJapaneseFlick: Boolean = false,
+        spatialPriors: List<SpatialCharPrior?>? = null,
+    ): List<Candidate> {
+        val conversionContext = currentCoroutineContext()
+        val graph = buildWholeInputGraph(
+            input = input,
+            enabledDictionaryCategories = enabledDictionaryCategories,
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = learnRepository,
+            isOmissionSearchEnable = isOmissionSearchEnable,
+            enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+            omissionSearchOffsetScore = omissionSearchOffsetScore,
+            beamWidth = beamWidth,
+            graphState = null,
+            spatialPriors = spatialPriors,
+        )
+        if (graph.isEmpty()) {
+            return listOf(
+                Candidate(
+                    string = input,
+                    type = (1).toByte(),
+                    length = input.length.toUByte(),
+                    score = 4000,
+                )
+            )
+        }
+        val connectionMatrix = connectionMatrixSnapshot()
+        return findPath.backwardAStar(
+            originalInput = input,
+            graph = graph,
+            length = input.length,
+            connectionMatrix = connectionMatrix.costTable,
+            n = n,
+            beamWidth = beamWidth,
+            cancellationCheck = { conversionContext.ensureActive() },
+            sessionState = null,
+        )
+    }
+
     suspend fun getCandidatesWithoutPrediction(
         input: String,
         n: Int,
@@ -2998,6 +3091,7 @@ class KanaKanjiEngine {
         enableTypoCorrectionJapaneseFlick: Boolean = false,
         nBestCandidateCollector: NBestCandidateCollector? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
+        chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
 
@@ -3036,6 +3130,7 @@ class KanaKanjiEngine {
                 cancellationCheck = { conversionContext.ensureActive() },
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
+                chunkLatticeCollector = chunkLatticeCollector,
             )
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)
@@ -3468,6 +3563,7 @@ class KanaKanjiEngine {
         enableTypoCorrectionJapaneseFlick: Boolean = false,
         nBestCandidateCollector: NBestCandidateCollector? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
+        chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
 
@@ -3517,6 +3613,7 @@ class KanaKanjiEngine {
                 cancellationCheck = { conversionContext.ensureActive() },
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
+                chunkLatticeCollector = chunkLatticeCollector,
             )
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred.candidates)

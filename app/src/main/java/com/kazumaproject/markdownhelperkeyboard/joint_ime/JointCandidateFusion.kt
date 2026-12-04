@@ -52,7 +52,7 @@ object JointCandidateFusion {
     data class Config(
         val wLm: Float = 1.00f,
         val betaVitNoisy: Float = 1.00f,
-        val betaVitCleanSentence: Float = 0.50f,
+        val betaVitCleanSentence: Float = 0.40f,
         val betaVitWithContext: Float = 0.25f,
         val betaOmissionWithContext: Float = 0.0f,
         val betaFlickTypo: Float = 0.0f,
@@ -67,9 +67,26 @@ object JointCandidateFusion {
          * while broken clean segmentations (`て神を丁寧に書き目`) have higher Viterbi cost than
          * the true corrected reading (`手紙を丁寧に書きます`) and are still rescued.
          */
-        val cleanTypoMaxViterbiExcess: Int = 500,
+        val cleanTypoMaxViterbiExcess: Int = DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS,
         val minPromotionMarginNats: Float = 0.50f,
+        /**
+         * Stronger raw-nat hysteresis margin applied when Layer A's Rank #1 incumbent is already
+         * a clean exact-reading parse with no external context. Prevents small LM noise on proper
+         * nouns/surnames (`私の名前は中野です` vs `仲のです`) from displacing a valid clean Viterbi
+         * winner while preserving real semantic homophone wins (`風邪薬がよく効きます` +2.16 LM /
+         * +1.28 fused, `昨日は映画を見ました` +4.5 nats, `よろしくお願いします` +7.4 nats).
+         */
+        val cleanPromotionMarginNats: Float = 1.25f,
+        /**
+         * Minimum raw Nazuna LM advantage (nats) required alongside [cleanPromotionMarginNats]
+         * for a zero-context clean/same-reading swap. Guards against ARM64/KleidiAI Q4_K rounding
+         * variance on proper nouns (`仲のです` +1.56 nats) while passing all genuine zero-context
+         * semantic homophones (`風邪薬がよく効きます` +2.16 nats, `電車が遅れました` +3.28 nats).
+         */
+        val cleanMinLmAdvantageNats: Float = 1.80f,
     )
+
+    const val DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS: Int = 500
 
     data class FusedCandidate(
         val input: RerankCandidateInput,
@@ -201,12 +218,29 @@ object JointCandidateFusion {
             .toMutableList()
 
         // Pool-independent raw-nat hysteresis: keep Layer A's incumbent Rank #1 unless the top
-        // challenger beats it by at least `minPromotionMarginNats`.
-        if (config.minPromotionMarginNats > 0f && incumbentSurface != null && unProtected.size > 1) {
+        // challenger beats it by at least `effectivePromotionMargin`.
+        // Apply the stronger `cleanPromotionMarginNats` whenever there is no external context AND
+        // either Layer A's incumbent is clean OR the challenger has the exact same corrected reading
+        // as the incumbent (i.e. a same-reading homophone swap such as `中野です` vs `仲のです`
+        // inside a dakuten-omitted or typo-corrected sentence like `わたしのなまえはなかのてす`).
+        if (incumbentSurface != null && unProtected.size > 1) {
             val incIdx = unProtected.indexOfFirst { it.input.surface == incumbentSurface }
-            if (incIdx > 0 && unProtected[0].finalScore < unProtected[incIdx].finalScore + config.minPromotionMarginNats) {
-                val inc = unProtected.removeAt(incIdx)
-                unProtected.add(0, inc)
+            if (incIdx > 0) {
+                val sameReadingSwap = unProtected[0].input.reading == unProtected[incIdx].input.reading
+                val applyCleanGate = (incumbentIsClean || sameReadingSwap) && !hasExternalContext
+                val effectivePromotionMargin = if (applyCleanGate) {
+                    maxOf(config.minPromotionMarginNats, config.cleanPromotionMarginNats)
+                } else {
+                    config.minPromotionMarginNats
+                }
+                val rawLmDelta = unProtected[0].lmScore - unProtected[incIdx].lmScore
+                val failedLmFloor = applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats
+                if ((effectivePromotionMargin > 0f && unProtected[0].finalScore < unProtected[incIdx].finalScore + effectivePromotionMargin) ||
+                    failedLmFloor
+                ) {
+                    val inc = unProtected.removeAt(incIdx)
+                    unProtected.add(0, inc)
+                }
             }
         }
 

@@ -9,6 +9,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateComp
 import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateConfig
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
@@ -44,6 +45,7 @@ data class KanaKanjiQueryRequest(
     val beamWidth: Int,
     val predictionConfig: PredictionConfig = PredictionConfig(),
     val collectCandidateSegments: Boolean = false,
+    val collectChunkLattice: Boolean = false,
     val dateCandidateConfig: DateCandidateConfig = DateCandidateConfig(),
     val spatialPriors: List<SpatialCharPrior?>? = null,
 )
@@ -54,6 +56,7 @@ data class KanaKanjiQueryResult(
     val candidateSegmentsByString: Map<String, List<CandidateConversionSegment>> = emptyMap(),
     val bestNBestCandidate: Candidate? = null,
     val nBestSelectionNs: Long? = null,
+    val chunkLattice: ChunkLattice? = null,
 )
 
 /**
@@ -141,6 +144,12 @@ class KanaKanjiConversionSession(
 
     private suspend fun queryOriginal(request: KanaKanjiQueryRequest, nBestCollector: NBestCandidateCollector): KanaKanjiQueryResult {
         val segmentCollector = request.newCandidateSegmentCollector()
+        var capturedLattice: ChunkLattice? = null
+        val latticeCollector: ((ChunkLattice) -> Unit)? = if (request.collectChunkLattice) {
+            { capturedLattice = it }
+        } else {
+            null
+        }
         return if (request.bunsetsuSeparation) {
             engine.getCandidatesOriginalWithBunsetsu(
                 input = request.input,
@@ -159,7 +168,8 @@ class KanaKanjiConversionSession(
                 candidateSegmentCollector = segmentCollector,
                 nBestCandidateCollector = nBestCollector,
                 spatialPriors = request.spatialPriors,
-            ).asQueryResult(segmentCollector)
+                chunkLatticeCollector = latticeCollector,
+            ).asQueryResult(segmentCollector).copy(chunkLattice = capturedLattice)
         } else {
             KanaKanjiQueryResult(
                 candidates = engine.getCandidatesOriginal(
@@ -179,14 +189,22 @@ class KanaKanjiConversionSession(
                     candidateSegmentCollector = segmentCollector,
                     nBestCandidateCollector = nBestCollector,
                     spatialPriors = request.spatialPriors,
+                    chunkLatticeCollector = latticeCollector,
                 ),
                 candidateSegmentsByString = segmentCollector.orEmpty(),
+                chunkLattice = capturedLattice,
             )
         }
     }
 
     private suspend fun queryPrediction(request: KanaKanjiQueryRequest, nBestCollector: NBestCandidateCollector): KanaKanjiQueryResult {
         val segmentCollector = request.newCandidateSegmentCollector()
+        var capturedLattice: ChunkLattice? = null
+        val latticeCollector: ((ChunkLattice) -> Unit)? = if (request.collectChunkLattice) {
+            { capturedLattice = it }
+        } else {
+            null
+        }
         return if (request.bunsetsuSeparation) {
             engine.getCandidatesWithBunsetsuSeparation(
                 input = request.input,
@@ -205,7 +223,8 @@ class KanaKanjiConversionSession(
                 candidateSegmentCollector = segmentCollector,
                 nBestCandidateCollector = nBestCollector,
                 spatialPriors = request.spatialPriors,
-            ).asQueryResult(segmentCollector)
+                chunkLatticeCollector = latticeCollector,
+            ).asQueryResult(segmentCollector).copy(chunkLattice = capturedLattice)
         } else {
             KanaKanjiQueryResult(
                 candidates = engine.getCandidates(
@@ -225,8 +244,10 @@ class KanaKanjiConversionSession(
                     candidateSegmentCollector = segmentCollector,
                     nBestCandidateCollector = nBestCollector,
                     spatialPriors = request.spatialPriors,
+                    chunkLatticeCollector = latticeCollector,
                 ),
                 candidateSegmentsByString = segmentCollector.orEmpty(),
+                chunkLattice = capturedLattice,
             )
         }
     }

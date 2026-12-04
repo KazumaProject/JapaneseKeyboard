@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 
 /** Provenance bucket inside the unified Layer A + Layer B candidate pool (max K=12). */
 enum class CandidatePoolBucket {
@@ -84,6 +85,9 @@ interface CandidateReranker {
     /** Releases native model/KV memory immediately. */
     fun unload() {}
 
+    /** Dynamically updates CPU inference thread count (1..4) without reloading GGUF weights. */
+    fun setThreads(threads: Int) {}
+
     /**
      * Fast synchronous cache lookup for an identical `(leftContext, rightContext, rawInput, pool)`
      * query so repeat inputs and backspaces apply reranking immediately at 0ms with zero flicker.
@@ -105,6 +109,19 @@ interface CandidateReranker {
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     ): List<Candidate>?
 
+    /**
+     * Phase 1b (+0 MB): Optional left-to-right chunk-lattice beam decode using the already-loaded
+     * Nazuna LM. Lite Edition (`NO_OP`) and short inputs always return `emptyList()`.
+     */
+    suspend fun decodeChunkLattice(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String = "",
+        chunkLattice: ChunkLattice?,
+        timeoutMs: Long = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
+    ): List<Candidate> = emptyList()
+
     companion object {
         /**
          * Async/inline rerank safety ceiling (ms). Typical latency with K<=8 & prefix-tree sharing
@@ -113,6 +130,8 @@ interface CandidateReranker {
          * keystroke still supersedes/discards in-flight work immediately.
          */
         const val DEFAULT_TIMEOUT_MS: Long = 300L
+        /** Single-paint inline rerank ceiling (ms) so typing never stalls on thermal spikes. */
+        const val INLINE_TIMEOUT_MS: Long = 150L
         const val MAX_LEFT_CONTEXT_CHARS: Int = 64
         const val MAX_RIGHT_CONTEXT_CHARS: Int = 24
 
@@ -174,12 +193,67 @@ class ProseBayesianCandidateReranker(
             timeoutMs = timeoutMs,
         ) ?: return null
         if (result.timedOut || result.scores.size != candidates.size) return null
-        return JointCandidateFusion.fuseAndRank(
+        val hasExtCtx = clippedLeft.isNotEmpty() || clippedRight.isNotEmpty()
+        val fused = JointCandidateFusion.fuseAndRank(
             candidates = candidates,
             lmScores = result.scores,
             config = fusionConfig,
-            hasExternalContext = clippedLeft.isNotEmpty() || clippedRight.isNotEmpty(),
+            hasExternalContext = hasExtCtx,
             rawInputLength = rawInput.length,
-        )?.map { it.input.candidate }
+        ) ?: return null
+        if (com.kazumaproject.markdownhelperkeyboard.BuildConfig.DEBUG && fused.size >= 2) {
+            if (fused[0].input.surface != candidates.firstOrNull()?.surface) {
+                timber.log.Timber.d(
+                    "JointRerankerFlip: '%s' ctx=%b top1=%s(lm=%.2f,vit=%d,fin=%.2f,ch=%s) vs top2=%s(lm=%.2f,vit=%d,fin=%.2f,ch=%s)",
+                    rawInput,
+                    hasExtCtx,
+                    fused[0].input.surface,
+                    fused[0].lmScore,
+                    fused[0].input.viterbiCost,
+                    fused[0].finalScore,
+                    fused[0].channel,
+                    fused[1].input.surface,
+                    fused[1].lmScore,
+                    fused[1].input.viterbiCost,
+                    fused[1].finalScore,
+                    fused[1].channel,
+                )
+            } else if (fused[1].finalScore > fused[0].finalScore) {
+                timber.log.Timber.d(
+                    "JointRerankerHold: '%s' ctx=%b kept=%s(lm=%.2f,vit=%d,fin=%.2f) over=%s(lm=%.2f,vit=%d,fin=%.2f)",
+                    rawInput,
+                    hasExtCtx,
+                    fused[0].input.surface,
+                    fused[0].lmScore,
+                    fused[0].input.viterbiCost,
+                    fused[0].finalScore,
+                    fused[1].input.surface,
+                    fused[1].lmScore,
+                    fused[1].input.viterbiCost,
+                    fused[1].finalScore,
+                )
+            }
+        }
+        return fused.map { it.input.candidate }
+    }
+
+    override suspend fun decodeChunkLattice(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        chunkLattice: ChunkLattice?,
+        timeoutMs: Long,
+    ): List<Candidate> {
+        if (!scorer.isLoaded || chunkLattice == null) return emptyList()
+        return BunsetsuNazunaBeamDecoder.decode(
+            scorer = scorer,
+            lattice = chunkLattice,
+            leftContext = leftContext,
+            rightContext = rightContext,
+            rawInput = rawInput,
+            style = style,
+            timeoutMs = timeoutMs,
+        ).candidates
     }
 }

@@ -28,6 +28,7 @@ class LOUDS {
     var LBS: BitSet = BitSet()
     var labels: CharArray = charArrayOf()
     private var packedLabels: PackedCharArray? = null
+    internal val rawPackedLabels: PackedCharArray? get() = packedLabels
     val labelsTemp: MutableList<Char> = arrayListOf()
     var isLeaf: BitSet = BitSet()
     val isLeafTemp: MutableList<Boolean> = arrayListOf()

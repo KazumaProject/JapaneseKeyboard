@@ -373,15 +373,15 @@ internal object TailLatticePredictor {
 
             // 1a. Exact prefix matches
             var exactVisited = 0
-            yomiTrie.forEachPredictiveMatch(
+            yomiTrie.forEachPredictiveMatchUntil(
                 prefix = tail,
                 maxReadingLength = maxReadingLength,
                 lbsIndex = succinctBitVectorLBSYomi,
                 leafIndex = succinctBitVectorIsLeafYomi,
             ) { reading, termId ->
-                if (exactVisited >= MAX_EXACT_PREDICTIVE_LEAVES) return@forEachPredictiveMatch
+                if (exactVisited >= MAX_EXACT_PREDICTIVE_LEAVES) return@forEachPredictiveMatchUntil false
                 val extraChars = reading.length - tailLen
-                if (extraChars <= 0) return@forEachPredictiveMatch
+                if (extraChars <= 0) return@forEachPredictiveMatchUntil true
                 exactVisited++
                 val predPenalty = SYSTEM1_BASE_PENALTY + extraChars * SYSTEM1_PER_EXTRA_CHAR_COST
                 tokenArray.forEachDictionaryByYomiTermId(
@@ -417,6 +417,7 @@ internal object TailLatticePredictor {
                         SYSTEM1_EXACT_LIMIT,
                     )
                 }
+                exactVisited < MAX_EXACT_PREDICTIVE_LEAVES
             }
 
             // 1b. Bounded typo-tolerant prefix matches

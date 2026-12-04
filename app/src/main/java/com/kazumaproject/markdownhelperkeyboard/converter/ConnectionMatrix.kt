@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.converter
 
+import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -9,6 +10,7 @@ object ConnectionMatrix {
     interface CostTable {
         val matrixSize: Int
         val entryCount: Int
+        val nativeHandle: Long get() = 0L
         fun cost(rid: Int, lid: Int): Int
     }
 
@@ -45,6 +47,25 @@ object ConnectionMatrix {
         override val matrixSize: Int,
     ) : CostTable {
         override val entryCount: Int = connectionIds.size
+        @Volatile
+        private var nativeHandleInitialized: Boolean = false
+
+        @Volatile
+        private var cachedNativeHandle: Long = 0L
+
+        override val nativeHandle: Long
+            get() {
+                if (!ConverterNativeBridge.isAvailable) return 0L
+                if (nativeHandleInitialized) return cachedNativeHandle
+                synchronized(this) {
+                    if (nativeHandleInitialized) return cachedNativeHandle
+                    cachedNativeHandle = runCatching {
+                        ConverterNativeBridge.nativeCreateDenseConnectionMatrix(connectionIds, matrixSize)
+                    }.getOrDefault(0L)
+                    nativeHandleInitialized = true
+                    return cachedNativeHandle
+                }
+            }
 
         override fun cost(rid: Int, lid: Int): Int {
             val index = indexOf(rid, lid, matrixSize, entryCount)
@@ -78,6 +99,36 @@ object ConnectionMatrix {
 
         private val cacheKeys = IntArray(CACHE_SIZE) { -1 }
         private val cacheValues = IntArray(CACHE_SIZE)
+        @Volatile
+        private var nativeHandleInitialized: Boolean = false
+
+        @Volatile
+        private var cachedNativeHandle: Long = 0L
+
+        override val nativeHandle: Long
+            get() {
+                if (!ConverterNativeBridge.isAvailable) return 0L
+                if (nativeHandleInitialized) return cachedNativeHandle
+                synchronized(this) {
+                    if (nativeHandleInitialized) return cachedNativeHandle
+                    cachedNativeHandle = runCatching {
+                        ConverterNativeBridge.nativeCreateCompactConnectionMatrix(
+                            data = data,
+                            matrixSize = matrixSize,
+                            chunkBitsSize = chunkBitsSize,
+                            defaultCosts = defaultCosts,
+                            chunkBitsOffsets = chunkBitsOffsets,
+                            compactBitsOffsets = compactBitsOffsets,
+                            valuesOffsets = valuesOffsets,
+                            chunkRankStarts = chunkRankStarts,
+                            compactRankStarts = compactRankStarts,
+                            rankPrefixes = rankPrefixes,
+                        )
+                    }.getOrDefault(0L)
+                    nativeHandleInitialized = true
+                    return cachedNativeHandle
+                }
+            }
 
         init {
             require(data.size >= HEADER_SIZE) { "Compact connection matrix header is truncated" }

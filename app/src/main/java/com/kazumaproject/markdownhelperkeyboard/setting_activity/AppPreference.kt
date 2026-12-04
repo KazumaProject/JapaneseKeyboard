@@ -1022,6 +1022,12 @@ object AppPreference {
     private val JOINT_IME_RERANKER_STYLE =
         Pair("joint_ime_reranker_style_preference", "standard")
 
+    private val JOINT_IME_RERANKER_THREADS =
+        Pair("joint_ime_reranker_threads_preference", "2")
+
+    private val JOINT_IME_RERANKER_MAX_CANDIDATES =
+        Pair("joint_ime_reranker_max_candidates_preference", "5")
+
     private val NAZUNA_CUSTOM_MODEL_PATH =
         Pair("nazuna_custom_model_path_preference", "")
 
@@ -5126,6 +5132,38 @@ object AppPreference {
         ) ?: JOINT_IME_RERANKER_STYLE.second
         set(value) = preferences.edit {
             it.putString(JOINT_IME_RERANKER_STYLE.first, value)
+        }
+
+    var joint_ime_reranker_threads_preference: Int
+        get() {
+            val parsed = runCatching {
+                preferences.getString(
+                    JOINT_IME_RERANKER_THREADS.first,
+                    JOINT_IME_RERANKER_THREADS.second
+                )?.toIntOrNull()
+            }.getOrNull() ?: runCatching {
+                preferences.getInt(JOINT_IME_RERANKER_THREADS.first, 2)
+            }.getOrNull() ?: 2
+            return parsed.coerceIn(1, 4)
+        }
+        set(value) = preferences.edit {
+            it.putString(JOINT_IME_RERANKER_THREADS.first, value.coerceIn(1, 4).toString())
+        }
+
+    var joint_ime_reranker_max_candidates_preference: Int
+        get() {
+            val parsed = runCatching {
+                preferences.getString(
+                    JOINT_IME_RERANKER_MAX_CANDIDATES.first,
+                    JOINT_IME_RERANKER_MAX_CANDIDATES.second
+                )?.toIntOrNull()
+            }.getOrNull() ?: runCatching {
+                preferences.getInt(JOINT_IME_RERANKER_MAX_CANDIDATES.first, 5)
+            }.getOrNull() ?: 5
+            return parsed.coerceIn(2, 10)
+        }
+        set(value) = preferences.edit {
+            it.putString(JOINT_IME_RERANKER_MAX_CANDIDATES.first, value.coerceIn(2, 10).toString())
         }
 
     var nazuna_custom_model_path_preference: String

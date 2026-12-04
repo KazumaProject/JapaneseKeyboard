@@ -1,0 +1,218 @@
+package com.kazumaproject.markdownhelperkeyboard.joint_ime
+
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
+import kotlin.math.max
+
+/**
+ * Phase 1b (+0 MB): Left-to-right bunsetsu/chunk beam decoder powered by the already-loaded
+ * Nazuna [ProseLmScorer] (`RerankMode::PROSE`).
+ *
+ * Because `PROSE` mode scores `log P(prefix | [style] left)` directly with single-pass prefix-tree
+ * batched `llama_decode` (deduplicating all shared prefix tokens across up to 16 branches),
+ * expanding `W <= 4` beams over `M in 2..4` coarse chunks resolves both multi-clause homophone
+ * combinatorics (`大学` + `いる`, `機械` + `購入します`, `期限` + `納めます`, `十年` + `勤めています`)
+ * and local re-segmentations (`雨が降っています` vs `雨被っています`, `ハサミで` vs `挟みて`)
+ * without adding any extra model weights.
+ *
+ * Output candidates carry exact full-path Viterbi costs and `correctionMask`s and are merged back
+ * into [JointCandidatePoolBuilder] + [JointCandidateFusion], so every D5 clean-input guard,
+ * user-dictionary protection, and standalone unigram protection remains 100% enforced.
+ */
+object BunsetsuNazunaBeamDecoder {
+
+    const val DEFAULT_BEAM_WIDTH: Int = 3
+    const val DEFAULT_MAX_BRANCHES_PER_STEP: Int = 8
+    const val DEFAULT_TIMEOUT_MS: Long = 140L
+
+    data class BeamDecodeResult(
+        val candidates: List<Candidate>,
+        val elapsedMs: Double,
+        val timedOut: Boolean,
+    )
+
+    private data class BeamState(
+        val selectedIndices: IntArray,
+        val surface: String,
+        val vitCost: Int,
+        val lmScore: Float,
+        val combinedScore: Float,
+        val isTailPred: Boolean,
+    )
+
+    suspend fun decode(
+        scorer: ProseLmScorer,
+        lattice: ChunkLattice,
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String = "standard",
+        beamWidth: Int = DEFAULT_BEAM_WIDTH,
+        maxBranchesPerStep: Int = DEFAULT_MAX_BRANCHES_PER_STEP,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        betaVit: Float = 0.75f,
+    ): BeamDecodeResult {
+        if (!scorer.isLoaded || rawInput.length < 8 || !lattice.hasMultiChunkAmbiguity()) {
+            return BeamDecodeResult(emptyList(), 0.0, false)
+        }
+        val tStartNs = System.nanoTime()
+        val deadlineNs = tStartNs + (timeoutMs.coerceAtLeast(10L) * 1_000_000L)
+        val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
+        val clippedRight = CandidateReranker.clipRightContext(rightContext)
+        val chunkCount = lattice.chunks.size
+
+        var beams = listOf(
+            BeamState(
+                selectedIndices = IntArray(chunkCount),
+                surface = "",
+                vitCost = 0,
+                lmScore = 0f,
+                combinedScore = 0f,
+                isTailPred = false,
+            )
+        )
+
+        for (t in 0 until chunkCount) {
+            val remainingMs = ((deadlineNs - System.nanoTime()) / 1_000_000L)
+            if (remainingMs <= 2L) {
+                val elapsed = (System.nanoTime() - tStartNs) / 1e6
+                return BeamDecodeResult(emptyList(), elapsed, timedOut = true)
+            }
+
+            val chunkOpts = lattice.chunks[t]
+            val isFinal = (t == chunkCount - 1)
+
+            // 1. Expand all (beam x chunkOption) transitions with exact Viterbi boundary costs.
+            val expandedBySurface = LinkedHashMap<String, BeamState>(beams.size * chunkOpts.size * 2)
+            for (beam in beams) {
+                val prevIdx = if (t == 0) -1 else beam.selectedIndices[t - 1]
+                for (optIdx in chunkOpts.indices) {
+                    val opt = chunkOpts[optIdx]
+                    val edgeCost = if (t == 0) {
+                        lattice.bosCosts[optIdx]
+                    } else {
+                        lattice.boundaryCost(t - 1, prevIdx, optIdx)
+                    }
+                    val eosAdd = if (isFinal) lattice.eosCosts[optIdx] else 0
+                    val nextVit = beam.vitCost + edgeCost + opt.internalCost + eosAdd
+                    val nextSurface = beam.surface + opt.surface
+                    val existing = expandedBySurface[nextSurface]
+                    if (existing == null || nextVit < existing.vitCost) {
+                        val nextSel = beam.selectedIndices.copyOf()
+                        nextSel[t] = optIdx
+                        expandedBySurface[nextSurface] = BeamState(
+                            selectedIndices = nextSel,
+                            surface = nextSurface,
+                            vitCost = nextVit,
+                            lmScore = beam.lmScore,
+                            combinedScore = beam.combinedScore,
+                            isTailPred = beam.isTailPred || opt.isTailPred,
+                        )
+                    }
+                }
+            }
+
+            if (expandedBySurface.isEmpty()) {
+                val elapsed = (System.nanoTime() - tStartNs) / 1e6
+                return BeamDecodeResult(emptyList(), elapsed, timedOut = false)
+            }
+
+            var branches: List<BeamState> = ArrayList(expandedBySurface.values)
+
+            // 2. If all expanded branches on a non-final chunk already fit inside `beamWidth`,
+            //    skip redundant LM pruning — every branch survives into the next chunk at zero loss.
+            if (!isFinal && branches.size <= beamWidth) {
+                beams = branches
+                continue
+            }
+
+            // 3. Pre-prune expanded branches to fit inside `maxBranchesPerStep` (<= 16 for single-pass
+            //    prefix-tree decode), balancing tail-pred and non-pred on the final chunk.
+            if (branches.size > maxBranchesPerStep) {
+                val minVit = branches.minOf { it.vitCost }
+                val preSorted = branches.sortedByDescending { b ->
+                    b.lmScore - betaVit * ((b.vitCost - minVit).coerceAtLeast(0) / 1000.0f)
+                }
+                branches = if (isFinal && lattice.tailPredActive) {
+                    val half = maxBranchesPerStep / 2
+                    val tailPart = preSorted.filter { it.isTailPred }.take(half)
+                    val nonTailPart = preSorted.filterNot { it.isTailPred }.take(maxBranchesPerStep - tailPart.size)
+                    val chosen = LinkedHashSet<BeamState>(maxBranchesPerStep)
+                    chosen.addAll(tailPart)
+                    chosen.addAll(nonTailPart)
+                    for (b in preSorted) {
+                        if (chosen.size >= maxBranchesPerStep) break
+                        chosen.add(b)
+                    }
+                    ArrayList(chosen)
+                } else {
+                    preSorted.take(maxBranchesPerStep)
+                }
+            }
+
+            // 4. Score all branches in ONE single-pass prefix-tree batch via Nazuna PROSE LM.
+            val surfaces = branches.map { it.surface }
+            val scoreRes = scorer.scoreCandidates(
+                leftContext = clippedLeft,
+                rightContext = if (isFinal) clippedRight else "",
+                rawInput = rawInput,
+                candidates = surfaces,
+                style = style,
+                timeoutMs = max(5L, remainingMs),
+            )
+            if (scoreRes == null || scoreRes.timedOut || scoreRes.scores.size != branches.size) {
+                val elapsed = (System.nanoTime() - tStartNs) / 1e6
+                return BeamDecodeResult(emptyList(), elapsed, timedOut = scoreRes?.timedOut == true)
+            }
+
+            val minVit = branches.minOf { it.vitCost }
+            val scored = ArrayList<BeamState>(branches.size)
+            for (i in branches.indices) {
+                val b = branches[i]
+                val lm = scoreRes.scores[i]
+                if (lm.isNaN() || lm.isInfinite()) continue
+                val vitUnits = ((b.vitCost - minVit).coerceAtLeast(0)) / 1000.0f
+                val combined = lm - betaVit * vitUnits
+                scored.add(b.copy(lmScore = lm, combinedScore = combined))
+            }
+            if (scored.isEmpty()) {
+                val elapsed = (System.nanoTime() - tStartNs) / 1e6
+                return BeamDecodeResult(emptyList(), elapsed, timedOut = false)
+            }
+            scored.sortByDescending { it.combinedScore }
+
+            // 5. Prune to top `beamWidth` using orthography-skeleton diversity so tense/kana clones
+            //    do not monopolize the beam slots.
+            val nextBeams = ArrayList<BeamState>(beamWidth)
+            val seenSkeletons = HashSet<String>(beamWidth * 2)
+            val deferred = ArrayList<BeamState>(scored.size)
+            for (b in scored) {
+                if (nextBeams.size >= beamWidth) break
+                val skel = JointCandidatePoolBuilder.orthographySkeleton(b.surface)
+                if (seenSkeletons.add(skel)) {
+                    nextBeams.add(b)
+                } else {
+                    deferred.add(b)
+                }
+            }
+            for (b in deferred) {
+                if (nextBeams.size >= beamWidth) break
+                nextBeams.add(b)
+            }
+            beams = nextBeams
+        }
+
+        val candidates = beams.map { beam ->
+            lattice.toCandidate(
+                selectedIndices = beam.selectedIndices,
+                totalViterbiCost = beam.vitCost,
+            )
+        }
+        val elapsed = (System.nanoTime() - tStartNs) / 1e6
+        return BeamDecodeResult(
+            candidates = candidates,
+            elapsedMs = elapsed,
+            timedOut = false,
+        )
+    }
+}

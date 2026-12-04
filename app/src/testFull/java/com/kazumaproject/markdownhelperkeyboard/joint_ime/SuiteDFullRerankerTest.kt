@@ -6,6 +6,9 @@ import com.kazumaproject.ai.ImeRerankerEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.Int8BilinearLexicalEdgeScorer
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.LexicalEdgeScorer
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionAggressiveness
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCandidateMerger
@@ -113,6 +116,8 @@ class SuiteDFullRerankerTest {
 
         private fun assetFile(dir: String, name: String): File {
             val candidates = listOf(
+                File("src/full/assets/$dir/$name"),
+                File("app/src/full/assets/$dir/$name"),
                 File("src/main/assets/$dir/$name"),
                 File("app/src/main/assets/$dir/$name"),
             )
@@ -127,6 +132,31 @@ class SuiteDFullRerankerTest {
             userDict = mock()
             whenever(userDict.commonPrefixSearchInUserDict(any())).thenReturn(emptyList())
             if (System.getProperty("sumire.suited.enable") == "true") {
+                if (System.getProperty("sumire.lexical.enable") != "false") {
+                    val lexFile = listOf(
+                        File("src/full/assets/${Int8BilinearLexicalEdgeScorer.ASSET_PATH}"),
+                        File("app/src/full/assets/${Int8BilinearLexicalEdgeScorer.ASSET_PATH}"),
+                    ).firstOrNull { it.isFile }
+                    if (lexFile != null) {
+                        val costScale = System.getProperty("sumire.lexical.scale")?.toFloatOrNull()
+                            ?: Int8BilinearLexicalEdgeScorer.DEFAULT_COST_SCALE
+                        val neutralBias = System.getProperty("sumire.lexical.bias")?.toFloatOrNull()
+                            ?: Int8BilinearLexicalEdgeScorer.DEFAULT_NEUTRAL_BIAS
+                        val maxBonus = System.getProperty("sumire.lexical.maxBonus")?.toIntOrNull()
+                            ?: Int8BilinearLexicalEdgeScorer.DEFAULT_MAX_BONUS_COST
+                        val maxPenalty = System.getProperty("sumire.lexical.maxPenalty")?.toIntOrNull()
+                            ?: Int8BilinearLexicalEdgeScorer.DEFAULT_MAX_PENALTY_COST
+                        val lexScorer = Int8BilinearLexicalEdgeScorer.fromFile(
+                            file = lexFile,
+                            neutralBias = neutralBias,
+                            costScale = costScale,
+                            maxBonusCost = maxBonus,
+                            maxPenaltyCost = maxPenalty,
+                        )
+                        engine.configureLexicalEdgeScorer(lexScorer)
+                        println("SUITE_D_LEXICAL | loaded=${lexFile.name} V=${lexScorer.vocabSize} D=${lexScorer.dim} scale=$costScale bias=$neutralBias")
+                    }
+                }
                 val curBin = assetFile(KanaTypoCorrector.FLICK_V4_ASSET_DIR, KanaTypoCorrector.MODEL_BIN_FILENAME)
                 correctorCurrent = KanaTypoCorrector.fromFiles(
                     modelFile = curBin,
@@ -600,6 +630,7 @@ class SuiteDFullRerankerTest {
             for (c in cases) {
                 val tA0 = System.nanoTime()
                 // Ask for n=16 (matching production IME candidate strip) so homophone variants reach the K=12 rerank pool.
+                var capturedChunkLattice: ChunkLattice? = null
                 val layerACands = engine.getCandidates(
                     input = c.raw_input,
                     n = 16,
@@ -615,8 +646,26 @@ class SuiteDFullRerankerTest {
                         japanesePredictionEnabled = true,
                         aggressiveness = PredictionAggressiveness.STANDARD,
                     ),
+                    chunkLatticeCollector = { capturedChunkLattice = it },
                 )
                 val aMs = (System.nanoTime() - tA0) / 1e6
+
+                // Phase 1b (+0 MB): Run Nazuna chunk-lattice beam search on ambiguous multi-clause inputs.
+                val beamRes = if (capturedChunkLattice != null) {
+                    BunsetsuNazunaBeamDecoder.decode(
+                        scorer = scorer,
+                        lattice = capturedChunkLattice!!,
+                        leftContext = c.left_context,
+                        rightContext = c.right_context,
+                        rawInput = c.raw_input,
+                        style = style,
+                        timeoutMs = 150L,
+                    )
+                } else {
+                    BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
+                }
+                val beamCands = beamRes.candidates
+                val beamMs = beamRes.elapsedMs
 
                 val oracleSurf = oracleCache[c.target_reading] ?: c.target_reading
                 aRows.add(
@@ -638,11 +687,12 @@ class SuiteDFullRerankerTest {
                     )
                 )
 
-                // --- Mode AC: Layer A Pool + Layer C Reranker ---
+                // --- Mode AC: Layer A Pool + Phase 1b Beam + Layer C Reranker ---
                 val poolA = JointCandidatePoolBuilder.buildPool(
                     rawInput = c.raw_input,
                     layerACandidates = layerACands,
                     layerBVerified = emptyList(),
+                    beamCandidates = beamCands,
                 )
                 val acRes = if (poolA.size > 1) {
                     val rawScores = scorer.scoreCandidates(
@@ -687,8 +737,8 @@ class SuiteDFullRerankerTest {
                         top5 = acRes.first.take(5).map { it.toSnap() },
                         poolFeatures = acRes.second,
                         layerAMs = round3(aMs),
-                        rerankMs = round3(acRes.third),
-                        totalMs = round3(aMs + acRes.third),
+                        rerankMs = round3(beamMs + acRes.third),
+                        totalMs = round3(aMs + beamMs + acRes.third),
                     )
                 )
 
@@ -745,6 +795,7 @@ class SuiteDFullRerankerTest {
                     rawInput = c.raw_input,
                     layerACandidates = layerACands,
                     layerBVerified = verified,
+                    beamCandidates = beamCands,
                 )
                 val abcRes = if (poolABC.size > 1) {
                     val rawScores = scorer.scoreCandidates(
@@ -789,8 +840,8 @@ class SuiteDFullRerankerTest {
                         top5 = abcRes.first.take(5).map { it.toSnap() },
                         poolFeatures = abcRes.second,
                         layerAMs = round3(aMs),
-                        rerankMs = round3(abcRes.third),
-                        totalMs = round3(aMs + abcRes.third),
+                        rerankMs = round3(beamMs + abcRes.third),
+                        totalMs = round3(aMs + beamMs + abcRes.third),
                     )
                 )
             }

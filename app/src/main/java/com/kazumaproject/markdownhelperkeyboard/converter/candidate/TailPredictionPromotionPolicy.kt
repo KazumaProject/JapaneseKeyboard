@@ -26,6 +26,7 @@ internal object TailPredictionPromotionPolicy {
     const val AGGRESSIVE_STRONG_MARGIN: Int = 0
     const val MAX_SECONDARY_GAP: Int = 3500
     const val MAX_SECONDARY_TAIL_CANDIDATES: Int = 2
+    const val MAX_RESERVE_TAIL_CANDIDATES: Int = 4
 
     fun apply(
         input: String,
@@ -94,26 +95,56 @@ internal object TailPredictionPromotionPolicy {
                 }
                 addUnique(adjusted)
             }
-            for (c in nonPred) addUnique(c)
+            // Keep top non-pred candidates right behind for easy user recovery, then admit
+            // remaining diverse tail-prediction homophones before filling with deeper non-pred tail.
+            val recoveryNonPredCount = if (targetCount >= 8) minOf(4, nonPred.size) else nonPred.size
+            for (i in 0 until recoveryNonPredCount) addUnique(nonPred[i])
             for (c in tailPred) addUnique(c)
+            for (i in recoveryNonPredCount until nonPred.size) addUnique(nonPred[i])
         } else {
-            // Protect Rank #1 with non-prediction Top-1; place competitive tail predictions at Rank #2..#3
-            // with scores strictly above topNonPred.score so downstream sorting preserves Rank #1.
+            // Protect Rank #1 with non-prediction Top-1; place up to 2 competitive tail predictions
+            // at Rank #2..#3 with scores strictly above topNonPred.score so downstream sorting
+            // preserves Rank #1. Preserve additional competitive tail predictions at the end of the
+            // list (when targetCount >= 8) so diverse homophone tail predictions still reach Layer C
+            // without displacing visible non-prediction candidates on Lite Edition.
             addUnique(topNonPred)
-            var addedSecondary = 0
-            for (c in tailPred) {
-                if (addedSecondary >= MAX_SECONDARY_TAIL_CANDIDATES) break
-                if (c.score <= topNonPred.score + MAX_SECONDARY_GAP) {
-                    val guarded = if (c.score <= topNonPred.score) {
-                        c.copy(score = topNonPred.score + 1 + addedSecondary)
-                    } else {
-                        c
-                    }
-                    addUnique(guarded)
-                    addedSecondary++
-                }
+            val competitiveTails = tailPred.filter { c ->
+                c.score <= topNonPred.score + MAX_SECONDARY_GAP
             }
-            for (i in 1 until nonPred.size) addUnique(nonPred[i])
+            var addedSecondary = 0
+            for (c in competitiveTails) {
+                if (addedSecondary >= MAX_SECONDARY_TAIL_CANDIDATES) break
+                val guarded = if (c.score <= topNonPred.score) {
+                    c.copy(score = topNonPred.score + 1 + addedSecondary)
+                } else {
+                    c
+                }
+                addUnique(guarded)
+                addedSecondary++
+            }
+            val extraTails = if (targetCount >= 8 && competitiveTails.size > addedSecondary) {
+                competitiveTails.drop(addedSecondary).take(MAX_RESERVE_TAIL_CANDIDATES)
+            } else {
+                emptyList()
+            }
+            val nonPredLimit = (targetCount - extraTails.size).coerceAtLeast(out.size)
+            var nextNonPredIdx = 1
+            while (nextNonPredIdx < nonPred.size && out.size < nonPredLimit) {
+                addUnique(nonPred[nextNonPredIdx])
+                nextNonPredIdx++
+            }
+            for ((idx, c) in extraTails.withIndex()) {
+                val guarded = if (c.score <= topNonPred.score) {
+                    c.copy(score = topNonPred.score + 1 + addedSecondary + idx)
+                } else {
+                    c
+                }
+                addUnique(guarded)
+            }
+            while (nextNonPredIdx < nonPred.size && out.size < targetCount) {
+                addUnique(nonPred[nextNonPredIdx])
+                nextNonPredIdx++
+            }
         }
 
         return out

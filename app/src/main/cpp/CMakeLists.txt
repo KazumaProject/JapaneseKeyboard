@@ -13,7 +13,16 @@ add_library(kana_typo_neon SHARED
 
 target_include_directories(kana_typo_neon PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
+add_library(converter_native SHARED
+    converter_native.cpp
+    louds_native.cpp
+    converter_jni.cpp
+)
+
+target_include_directories(converter_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
 find_library(log-lib log)
 if(log-lib)
     target_link_libraries(kana_typo_neon PRIVATE ${log-lib})
+    target_link_libraries(converter_native PRIVATE ${log-lib})
 endif()

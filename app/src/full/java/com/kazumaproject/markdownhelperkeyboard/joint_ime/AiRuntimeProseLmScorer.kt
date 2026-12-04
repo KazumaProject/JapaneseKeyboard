@@ -1,9 +1,11 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
+import android.os.Process
 import com.kazumaproject.ai.ImeRerankerEngine
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -31,14 +33,27 @@ class AiRuntimeProseLmScorer(
     var loadedModelPath: String? = null
         private set
 
+    @Volatile
+    private var activeThreads: Int = defaultThreads.coerceAtLeast(1)
+
     override val isLoaded: Boolean
         get() = handle.get() != 0L
 
     fun effectiveMode(): Int = ImeRerankerEngine.effectiveMode(handle.get())
 
-    fun load(ggufPath: String, threads: Int = defaultThreads): Boolean {
+    fun setThreads(threads: Int) {
+        val clamped = threads.coerceIn(1, 8)
+        activeThreads = clamped
+        val h = handle.get()
+        if (h != 0L) {
+            ImeRerankerEngine.setThreads(h, clamped)
+        }
+    }
+
+    fun load(ggufPath: String, threads: Int = activeThreads): Boolean {
         val file = File(ggufPath)
         if (!file.isFile) return false
+        val clampedThreads = threads.coerceIn(1, 8)
         synchronized(lifecycleLock) {
             val prev = handle.getAndSet(0L)
             if (prev != 0L) {
@@ -47,11 +62,12 @@ class AiRuntimeProseLmScorer(
             }
             val next = ImeRerankerEngine.load(
                 ggufPath = file.absolutePath,
-                threads = threads,
+                threads = clampedThreads,
                 mode = preferredMode,
                 defaultStyle = defaultStyle,
             )
             if (next == 0L) return false
+            activeThreads = clampedThreads
             handle.set(next)
             loadedModelPath = file.absolutePath
             return true
@@ -70,6 +86,19 @@ class AiRuntimeProseLmScorer(
 
     override fun close() = unload()
 
+    private companion object {
+        // Dedicated interactive-priority thread for Nazuna inference so Android's EAS scheduler
+        // places thread 0 on big cores instead of background Dispatchers.Default LITTLE cores.
+        val nazunaDispatcher = Executors.newSingleThreadExecutor { runnable ->
+            Thread({
+                runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
+                runnable.run()
+            }, "NazunaInference").apply {
+                isDaemon = true
+            }
+        }.asCoroutineDispatcher()
+    }
+
     override suspend fun scoreCandidates(
         leftContext: String,
         rightContext: String,
@@ -80,7 +109,7 @@ class AiRuntimeProseLmScorer(
     ): ProseScoreResult? {
         val h = handle.get()
         if (h == 0L || candidates.isEmpty()) return null
-        return withContext(Dispatchers.Default) {
+        return withContext(nazunaDispatcher) {
             val out = ImeRerankerEngine.score(
                 handle = h,
                 leftContext = leftContext,
