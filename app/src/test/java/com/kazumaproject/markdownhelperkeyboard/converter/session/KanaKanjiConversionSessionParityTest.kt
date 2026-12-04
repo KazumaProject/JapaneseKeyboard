@@ -682,6 +682,78 @@ class KanaKanjiConversionSessionParityTest {
         )
     }
 
+    @Test
+    fun tailDakutenSubstitutionReusesPrefixAndMatchesLegacy() = runBlocking {
+        for (bunsetsu in listOf(false, true)) {
+            for (omissionAndFlick in listOf(false, true)) {
+                val legacy = KanaKanjiConversionSession(engine, ConversionBackend.LEGACY)
+                val incremental = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+                incremental.enablePerformanceProbe()
+
+                val sequence = listOf(
+                    "わたしのなま",
+                    "わたしのなまえ",
+                    "わたしのなまえは",
+                    "わたしのなまえはな",
+                    "わたしのなまえはなか",
+                    "わたしのなまえはなかの",
+                    "わたしのなまえはなかのて",
+                    "わたしのなまえはなかので", // dakuten swap て->で must reuse len=11 prefix & forwardDp
+                    "わたしのなまえはなかのです",
+                    "わたしのなまえはなかので", // 1-char backspace
+                    "わたしのなまえはなかのて", // swap back
+                )
+                for ((stepIndex, input) in sequence.withIndex()) {
+                    val req = request(input, CandidateQueryMode.NO_TAB_DEFAULT, bunsetsu).copy(
+                        n = 8,
+                        omissionSearchEnabled = omissionAndFlick,
+                        typoCorrectionJapaneseFlickEnabled = omissionAndFlick,
+                    )
+                    val legacyRes = legacy.query(req)
+                    val incRes = incremental.query(req)
+                    assertEquals(
+                        "Parity mismatch for '$input' (bunsetsu=$bunsetsu, corr=$omissionAndFlick)",
+                        legacyRes.candidates.fingerprint(),
+                        incRes.candidates.fingerprint(),
+                    )
+                    if (stepIndex == 7 && !bunsetsu) {
+                        val snap = incremental.performanceSnapshot()!!
+                        assertTrue("Expected graph append reuse on dakuten swap ($input)", snap.graphAppendReused)
+                        assertTrue("Expected forwardDp reuse on dakuten swap ($input)", snap.forwardDpReused)
+                    }
+                }
+
+                // Double-cycle は -> ば -> ぱ must keep reusing the len-1 prefix on both taps.
+                val haSeq = listOf(
+                    "わたしのなまえ",
+                    "わたしのなまえは",
+                    "わたしのなまえはは",
+                    "わたしのなまえはば",
+                    "わたしのなまえはぱ",
+                )
+                for (input in haSeq) {
+                    val req = request(input, CandidateQueryMode.NO_TAB_DEFAULT, bunsetsu).copy(
+                        n = 8,
+                        omissionSearchEnabled = omissionAndFlick,
+                        typoCorrectionJapaneseFlickEnabled = omissionAndFlick,
+                    )
+                    val legacyRes = legacy.query(req)
+                    val incRes = incremental.query(req)
+                    assertEquals(
+                        "Double-cycle parity mismatch for '$input' (bunsetsu=$bunsetsu, corr=$omissionAndFlick)",
+                        legacyRes.candidates.fingerprint(),
+                        incRes.candidates.fingerprint(),
+                    )
+                    if (input == "わたしのなまえはば" || input == "わたしのなまえはぱ") {
+                        val snap = incremental.performanceSnapshot()!!
+                        assertTrue("Expected graph reuse on '$input'", snap.graphAppendReused)
+                        assertTrue("Expected forwardDp reuse on '$input'", snap.forwardDpReused)
+                    }
+                }
+            }
+        }
+    }
+
     private fun request(
         input: String,
         mode: CandidateQueryMode,

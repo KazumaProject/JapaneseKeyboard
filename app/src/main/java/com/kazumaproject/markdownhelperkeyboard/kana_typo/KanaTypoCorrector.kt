@@ -4,6 +4,7 @@ import android.content.Context
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -115,6 +116,8 @@ class KanaTypoCorrector private constructor(
         mode: KanaTypoMode = KanaTypoMode.FLICK,
         maxPasses: Int = MAX_PASSES_V4,
         spatialPriors: List<SpatialCharPrior?>? = null,
+        maxPass2Candidates: Int = Int.MAX_VALUE,
+        maxReturnedCandidates: Int = Int.MAX_VALUE,
     ): KanaTypoTopKResult = withContext(dispatcher) {
         val startNs = System.nanoTime()
         val normalized = KanaInputNormalizer.normalize(rawReading)
@@ -126,7 +129,7 @@ class KanaTypoCorrector private constructor(
         lifecycleMutex.withLock {
             runtimeLock.lock()
             try {
-                if (closed) {
+                if (closed || !isActive) {
                     return@withLock emptyTopKResult(mode, rawReading, normalized, startNs)
                 }
                 val loaded = ensureLoadedLocked()
@@ -148,13 +151,13 @@ class KanaTypoCorrector private constructor(
                 var passesExecuted = 1
                 var guardrailReverted = pass1Out.guardrailReverted
 
-                if (pass1Out.candidates.isEmpty() || maxPasses < 2 || closed) {
+                if (pass1Out.candidates.isEmpty() || maxPasses < 2 || maxPass2Candidates <= 0 || closed || !isActive) {
                     val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
                     return@withLock KanaTypoTopKResult(
                         mode = mode,
                         originalInput = rawReading,
                         normalizedInput = normalized,
-                        candidates = pass1Out.candidates,
+                        candidates = pass1Out.candidates.take(maxReturnedCandidates),
                         passesExecuted = passesExecuted,
                         guardrailReverted = guardrailReverted,
                         latencyMs = elapsedMs,
@@ -164,18 +167,25 @@ class KanaTypoCorrector private constructor(
                 val refined = LinkedHashMap<String, ReadingCandidate>()
                 val pass2SpatialFallbacks = ArrayList<ReadingCandidate>()
                 val deferredFallbacks = ArrayList<ReadingCandidate>()
+                var pass2CandidatesRefined = 0
                 for (cand in pass1Out.candidates) {
-                    if (closed) break
+                    if (closed || !isActive) break
                     if (cand.viaSoftRescue) {
                         deferredFallbacks.add(cand)
                         continue
                     }
 
                     // Keep non-spatial exploratory single-edit branches as-is for downstream Viterbi verification.
-                    if (cand.viaBranch && !cand.viaTwoAxis && !cand.viaSpatialRescue) {
+                    // Also stop launching additional Pass-2 neural passes once maxPass2Candidates is reached
+                    // (keeps inline IME latency strictly bounded during rapid typing).
+                    if (
+                        (cand.viaBranch && !cand.viaTwoAxis && !cand.viaSpatialRescue) ||
+                        pass2CandidatesRefined >= maxPass2Candidates
+                    ) {
                         mergeReadingCandidate(refined, cand)
                         continue
                     }
+                    pass2CandidatesRefined++
 
                     var current = cand
                     val visited = HashSet<String>().apply {
@@ -184,7 +194,7 @@ class KanaTypoCorrector private constructor(
                     }
 
                     for (passNum in 2..maxPasses) {
-                        if (closed) break
+                        if (closed || !isActive) break
                         val curChars = splitCodePoints(current.reading)
                         if (curChars.size < MIN_INPUT_CHARS || curChars.size > MAX_V4_INPUT_CHARS) {
                             break
@@ -292,11 +302,12 @@ class KanaTypoCorrector private constructor(
                     mergeReadingCandidate(refined, fb)
                 }
 
-                val finalCap = if (spatialPriors != null) {
+                val defaultFinalCap = if (spatialPriors != null) {
                     decodeConfig.maxReadingCandidates + 4
                 } else {
                     decodeConfig.maxReadingCandidates
                 }
+                val finalCap = minOf(defaultFinalCap, maxReturnedCandidates)
                 val finalCandidates = refined.values
                     .take(finalCap)
                     .toList()

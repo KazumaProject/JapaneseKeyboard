@@ -395,12 +395,20 @@ class SettingHomeFragment : Fragment() {
 
             "setting_route_zenz_preferences" -> getString(
                 R.string.setting_home_status_summary,
-                statusLabel(appPreference.enable_zenz_preference),
+                statusLabel(
+                    appPreference.enable_zenz_preference &&
+                        !(com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider.isSupported &&
+                            appPreference.enable_joint_ime_reranker_preference)
+                ),
             )
 
             "setting_route_ai_conversion" -> getString(
                 R.string.setting_home_ai_status_summary,
-                statusLabel(appPreference.enable_zenz_preference),
+                statusLabel(
+                    appPreference.enable_zenz_preference &&
+                        !(com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider.isSupported &&
+                            appPreference.enable_joint_ime_reranker_preference)
+                ),
                 statusLabel(appPreference.enable_gemma_translation_preference),
             )
 

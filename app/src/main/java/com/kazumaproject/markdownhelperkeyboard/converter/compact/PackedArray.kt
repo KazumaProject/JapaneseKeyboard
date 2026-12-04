@@ -3,9 +3,9 @@ package com.kazumaproject.markdownhelperkeyboard.converter.compact
 /** Exact fixed-width storage for integer arrays whose value range is narrower than 32 bits. */
 class PackedIntArray private constructor(
     val size: Int,
-    private val minimum: Int,
-    private val bitWidth: Int,
-    private val words: LongArray,
+    internal val minimum: Int,
+    internal val bitWidth: Int,
+    internal val words: LongArray,
 ) {
     operator fun get(index: Int): Int {
         require(index in 0 until size) { "PackedIntArray index out of bounds: $index/$size" }
@@ -92,8 +92,8 @@ class PackedIntArray private constructor(
 
 /** Exact character storage using a per-array alphabet and packed alphabet indices. */
 class PackedCharArray private constructor(
-    private val alphabet: CharArray,
-    private val indices: PackedIntArray,
+    internal val alphabet: CharArray,
+    internal val indices: PackedIntArray,
 ) {
     val size: Int
         get() = indices.size

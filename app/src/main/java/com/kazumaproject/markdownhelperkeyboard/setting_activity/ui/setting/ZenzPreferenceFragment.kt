@@ -1,12 +1,16 @@
 package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.Preference
+import androidx.preference.PreferenceManager
+import androidx.preference.SwitchPreferenceCompat
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import dagger.hilt.android.AndroidEntryPoint
 import timber.log.Timber
@@ -21,6 +25,14 @@ class ZenzPreferenceFragment : AsyncPreferenceFragment() {
             onModelUriSelected(uri)
         }
 
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "enable_ai_conversion_zenz_preference" ||
+            key == "enable_joint_ime_reranker_preference"
+        ) {
+            syncZenzNazunaPrioritySummary()
+        }
+    }
+
     override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
 
         val modelPref = findPreference<Preference>("zenz_model_select_preference")
@@ -29,8 +41,53 @@ class ZenzPreferenceFragment : AsyncPreferenceFragment() {
             true
         }
 
+        findPreference<SwitchPreferenceCompat>("enable_ai_conversion_zenz_preference")?.setOnPreferenceChangeListener { _, newValue ->
+            val enableZenz = newValue as Boolean
+            if (enableZenz && CandidateRerankerProvider.isSupported) {
+                // Mutual exclusion: explicitly turning Zenz ON disables Nazuna so Zenz takes effect immediately.
+                PreferenceManager.getDefaultSharedPreferences(requireContext())
+                    .edit()
+                    .putBoolean("enable_joint_ime_reranker_preference", false)
+                    .apply()
+            }
+            true
+        }
+
         updateModelPrefSummary()
+        syncZenzNazunaPrioritySummary()
         applyLegacySearchResultFilterIfNeeded()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        PreferenceManager.getDefaultSharedPreferences(requireContext())
+            .registerOnSharedPreferenceChangeListener(prefListener)
+    }
+
+    override fun onStop() {
+        PreferenceManager.getDefaultSharedPreferences(requireContext())
+            .unregisterOnSharedPreferenceChangeListener(prefListener)
+        super.onStop()
+    }
+
+    override fun onPreferencesResumed() {
+        super.onPreferencesResumed()
+        syncZenzNazunaPrioritySummary()
+    }
+
+    private fun syncZenzNazunaPrioritySummary() {
+        val ctx = context ?: return
+        val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
+        val nazunaOn = CandidateRerankerProvider.isSupported &&
+            prefs.getBoolean("enable_joint_ime_reranker_preference", true)
+        val zenzOn = prefs.getBoolean("enable_ai_conversion_zenz_preference", false)
+        findPreference<SwitchPreferenceCompat>("enable_ai_conversion_zenz_preference")?.apply {
+            summary = if (nazunaOn && zenzOn) {
+                getString(R.string.zenz_overridden_by_nazuna_summary)
+            } else {
+                getString(R.string.enable_ai_preference_summary)
+            }
+        }
     }
 
     private fun hasBundledZenzAsset(): Boolean = runCatching {

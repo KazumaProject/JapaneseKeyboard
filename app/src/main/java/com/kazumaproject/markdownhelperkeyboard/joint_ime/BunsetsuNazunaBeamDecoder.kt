@@ -21,9 +21,9 @@ import kotlin.math.max
  */
 object BunsetsuNazunaBeamDecoder {
 
-    const val DEFAULT_BEAM_WIDTH: Int = 4
-    const val DEFAULT_MAX_BRANCHES_PER_STEP: Int = 12
-    const val DEFAULT_TIMEOUT_MS: Long = 80L
+    const val DEFAULT_BEAM_WIDTH: Int = 3
+    const val DEFAULT_MAX_BRANCHES_PER_STEP: Int = 8
+    const val DEFAULT_TIMEOUT_MS: Long = 140L
 
     data class BeamDecodeResult(
         val candidates: List<Candidate>,

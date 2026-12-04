@@ -120,6 +120,19 @@ Java_com_kazumaproject_ai_ImeRerankerEngine_nativeEffectiveMode(
     return static_cast<jint>(holder->reranker.effective_mode());
 }
 
+JNIEXPORT void JNICALL
+Java_com_kazumaproject_ai_ImeRerankerEngine_nativeSetThreads(
+    JNIEnv * /*env*/,
+    jobject /*thiz*/,
+    jlong handle_id,
+    jint n_threads
+) {
+    auto holder = get_handle(handle_id);
+    if (!holder) return;
+    std::lock_guard<std::mutex> lock(holder->mu);
+    holder->reranker.set_n_threads(static_cast<int32_t>(n_threads));
+}
+
 /**
  * Returns a flat float[] of length (2 + K):
  *   [0] = elapsed_ms (float)

@@ -17,6 +17,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfi
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.TripleDictionaryData
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTable
+import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.GraphNodeTrace
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHalfWidthAscii
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
@@ -41,6 +42,7 @@ class GraphBuilder {
         val systemUserPrefixStates: Map<Int, Int>,
         val classifiedPrefixStates: Map<DictionaryCategory, Map<Int, Int>>,
         val unprunedPositions: Map<Int, MutableList<Node>>?,
+        val spatialPriors: List<SpatialCharPrior?>? = null,
     )
 
     /**
@@ -51,6 +53,8 @@ class GraphBuilder {
      */
     class SessionState internal constructor() {
         internal var cachedGraph: CachedGraph? = null
+        /** 1-step prior prefix snapshot on the same [IncrementalGraph] for tail-char replacement (e.g. `て`->`で`, `は`->`ば`->`ぱ`). */
+        internal var previousCachedGraph: CachedGraph? = null
         internal var performanceProbeEnabled: Boolean = false
         internal var lastConstructGraphNs: Long = 0
         internal var lastAppendReused: Boolean = false
@@ -82,6 +86,7 @@ class GraphBuilder {
 
         private data class QueryTransaction(
             var committedCache: CachedGraph?,
+            var committedPreviousCache: CachedGraph?,
             var inPlaceAppendRollback: InPlaceAppendRollback? = null,
             var completedGraphRollback: CompletedGraphRollback? = null,
         )
@@ -92,14 +97,17 @@ class GraphBuilder {
         ) {
             fun restore() {
                 unprunedPositions.forEach { (position, nodes) ->
-                    graph[position] = nodes
+                    graph[position] = nodes.toMutableList()
                 }
             }
         }
 
         internal fun beginQueryTransaction() {
             check(queryTransaction == null) { "Graph query transaction is already active" }
-            queryTransaction = QueryTransaction(committedCache = cachedGraph)
+            queryTransaction = QueryTransaction(
+                committedCache = cachedGraph,
+                committedPreviousCache = previousCachedGraph,
+            )
         }
 
         internal fun registerInPlaceAppend(
@@ -132,10 +140,11 @@ class GraphBuilder {
          * If that later phase is cancelled, retain the new input frontier and only restore the
          * node lists that beam search may have pruned in place.
          */
-        internal fun commitCompletedGraph(cache: CachedGraph) {
+        internal fun commitCompletedGraph(cache: CachedGraph, previousCache: CachedGraph?) {
             val transaction = queryTransaction ?: return
             val graph = cache.graph as? IncrementalGraph ?: return
             transaction.committedCache = cache
+            transaction.committedPreviousCache = previousCache
             transaction.inPlaceAppendRollback = null
             transaction.completedGraphRollback = CompletedGraphRollback(
                 graph = graph,
@@ -150,12 +159,14 @@ class GraphBuilder {
             transaction.completedGraphRollback?.restore()
                 ?: transaction.inPlaceAppendRollback?.restore()
             cachedGraph = transaction.committedCache
+            previousCachedGraph = transaction.committedPreviousCache
             queryTransaction = null
         }
 
         internal fun reset() {
             queryTransaction = null
             cachedGraph = null
+            previousCachedGraph = null
             lastConstructGraphNs = 0
             lastAppendReused = false
         }
@@ -375,29 +386,39 @@ class GraphBuilder {
             beamWidth = beamWidth,
             graphNodeDedupMode = graphNodeDedupMode,
             mozcNodeAttributeTable = mozcNodeAttributeTable,
-            spatialPriors = spatialPriors,
             tailPredictionEnabled = predictionConfig?.japanesePredictionEnabled == true,
         )
-        val activeCache = if (sessionState != null) sessionState.cachedGraph else cachedGraph
-        val reusable = activeCache?.takeIf {
+        fun matchesAppendPrefix(candidate: CachedGraph): Boolean =
             graphNodeTrace == null &&
-                // Typo lookup starts only when a suffix has more than two characters. An
-                // append can therefore introduce corrected nodes inside the cached prefix,
-                // which the append frontier would skip. Rebuild this optional lattice.
-                !enableTypoCorrectionJapaneseFlick &&
-                it.signature == signature &&
+                // Typo lookup introduces single-char grammar matches once str.length >= 5 (and
+                // starts at len >= 2 for suffixes). Once the cached prefix already has length >= 5,
+                // every prefix position has valid TypoSearchProgress and advances identically char-by-char.
+                (!enableTypoCorrectionJapaneseFlick || candidate.input.length >= 5) &&
+                candidate.signature == signature &&
+                spatialPriorsPrefixMatches(candidate.spatialPriors, spatialPriors, candidate.input.length) &&
                 (
-                    sessionState != null && str.length > it.input.length ||
-                        sessionState == null && str.length == it.input.length + 1
+                    sessionState != null && str.length > candidate.input.length ||
+                        sessionState == null && str.length == candidate.input.length + 1
                 ) &&
-                str.startsWith(it.input) &&
+                str.startsWith(candidate.input) &&
                 // Appending within an alphabet token changes every maximal-run node that starts
                 // in that token.  The current append cache can only preserve a fully stable
                 // prefix, so rebuild this transition instead of publishing a stale short token.
-                str.substring((it.input.length - 1).coerceAtLeast(0))
+                str.substring((candidate.input.length - 1).coerceAtLeast(0))
                     .windowed(2)
                     .none { pair -> pair[0].isAsciiAlphabet() && pair[1].isAsciiAlphabet() }
+
+        val activeCache = if (sessionState != null) sessionState.cachedGraph else cachedGraph
+        val reusableFromActive = activeCache?.takeIf(::matchesAppendPrefix)
+        val reusableFromPrevious = if (reusableFromActive == null && sessionState != null) {
+            sessionState.previousCachedGraph?.takeIf { prev ->
+                prev.graph === activeCache?.graph && matchesAppendPrefix(prev)
+            }
+        } else {
+            null
         }
+        val reusingPreviousCache = reusableFromPrevious != null
+        val reusable = reusableFromActive ?: reusableFromPrevious
         if (sessionState?.performanceProbeEnabled == true) {
             sessionState.lastAppendReused = reusable != null
         }
@@ -547,32 +568,48 @@ class GraphBuilder {
                 // one-character append, so restore that position and keep older DP results.
                 // A catch-up append cannot use the one-step path cache and therefore restores the
                 // complete lattice before FindPath performs a full DP pass.
+                val rollbackInputLength = if (reusingPreviousCache) {
+                    activeCache?.input?.length ?: reusablePrefixLength
+                } else {
+                    reusablePrefixLength
+                }
+                val rollbackPositions = if (reusingPreviousCache) {
+                    (sessionGraph.keys + reusable.unprunedPositions?.keys.orEmpty()).toSet()
+                } else {
+                    reusable.unprunedPositions?.keys.orEmpty()
+                }
                 sessionState.registerInPlaceAppend(
                     graph = sessionGraph,
                     previousReusedThroughEndIndex = sessionGraph.reusedThroughEndIndex,
                     previousForwardDpReusableThroughEndIndex =
                         sessionGraph.forwardDpReusableThroughEndIndex,
-                    previousInputLength = reusablePrefixLength,
-                    positionsToRestore = reusable.unprunedPositions?.keys.orEmpty(),
-                    previousEosIndex = reusablePrefixLength + 1,
-                    previousEos = sessionGraph[reusablePrefixLength + 1],
+                    previousInputLength = rollbackInputLength,
+                    positionsToRestore = rollbackPositions,
+                    previousEosIndex = rollbackInputLength + 1,
+                    previousEos = sessionGraph[rollbackInputLength + 1],
                 )
                 sessionState.cachedGraph = null
+                val priorForwardDpThrough = sessionGraph.forwardDpReusableThroughEndIndex
                 sessionGraph.reusedThroughEndIndex = reusablePrefixLength
-                sessionGraph.remove(reusablePrefixLength + 1) // previous EOS
+                if (reusingPreviousCache) {
+                    sessionGraph.keys.removeAll { it > reusablePrefixLength }
+                } else {
+                    sessionGraph.remove(reusablePrefixLength + 1) // previous EOS
+                }
 
-                if (
+                val canReuseForwardDpThroughPrefix =
                     str.length == reusablePrefixLength + 1 &&
-                    !reusable.unprunedPositions.isNullOrEmpty()
-                ) {
+                        !reusable.unprunedPositions.isNullOrEmpty() &&
+                        (!reusingPreviousCache || priorForwardDpThrough == reusablePrefixLength)
+                if (canReuseForwardDpThroughPrefix) {
                     sessionGraph.forwardDpReusableThroughEndIndex = reusablePrefixLength
-                    reusable.unprunedPositions[reusablePrefixLength]?.let { frontierNodes ->
-                        sessionGraph[reusablePrefixLength] = frontierNodes
+                    reusable.unprunedPositions!![reusablePrefixLength]?.let { frontierNodes ->
+                        sessionGraph[reusablePrefixLength] = frontierNodes.toMutableList()
                     }
                 } else {
                     sessionGraph.forwardDpReusableThroughEndIndex = -1
                     reusable.unprunedPositions?.forEach { (position, nodes) ->
-                        sessionGraph[position] = nodes
+                        sessionGraph[position] = nodes.toMutableList()
                     }
                 }
                 sessionGraph
@@ -593,7 +630,7 @@ class GraphBuilder {
             val incrementalGraph = graph as? IncrementalGraph ?: return
             if (incrementalGraph.forwardDpReusableThroughEndIndex < 0) return
             reusable?.unprunedPositions?.forEach { (position, nodes) ->
-                incrementalGraph[position] = nodes
+                incrementalGraph[position] = nodes.toMutableList()
             }
             incrementalGraph.forwardDpReusableThroughEndIndex = -1
         }
@@ -612,6 +649,121 @@ class GraphBuilder {
                 mozcNodeType = MozcNodeType.EOS,
             )
         )
+
+        val nativeSystemDictHandle = if (graphNodeTrace == null && ConverterNativeBridge.isAvailable) {
+            ConverterNativeBridge.getOrCreateSystemDictionaryHandle(
+                yomiTrie = yomiTrie,
+                tangoTrie = tangoTrie,
+                tokenArray = tokenArray,
+                yomiLbs = succinctBitVectorLBSYomi,
+                yomiLeaf = succinctBitVectorIsLeafYomi,
+                tokenBv = succinctBitVectorTokenArray,
+                tangoLbs = succinctBitVectorTangoLBS,
+            )
+        } else {
+            0L
+        }
+        var nativeMeta: IntArray? = null
+        var nativeUtf16: CharArray? = null
+        var nativeNodeCount = 0
+        var nativeNodeBaseOffset = 0
+        var nativeNodeCursor = 0
+        if (nativeSystemDictHandle != 0L && str.isNotEmpty()) {
+            val inputChars = str.toCharArray()
+            val omissionSkipFlags = if (isOmissionSearchEnable) {
+                ByteArray(str.length) { pos ->
+                    if (str.substring(pos).hasNConsecutiveChars(4)) 1 else 0
+                }
+            } else {
+                null
+            }
+            val typoPacked = if (enableTypoCorrectionJapaneseFlick && str.length >= 2) {
+                yomiTrie.packEffectiveTypoCandidatesForNative(
+                    str = str,
+                    allowOmissionCombo = isOmissionSearchEnable,
+                    spatialPriors = spatialPriors,
+                )
+            } else {
+                null
+            }
+            val nativeParams = intArrayOf(
+                reusablePrefixLength,
+                if (enableTypoCorrectionJapaneseFlick) 1 else 0,
+                if (isOmissionSearchEnable) 1 else 0,
+                if (str.length >= 4) 1 else 0,
+                typoCorrectionOffsetScore,
+                omissionSearchOffSetScore,
+                LOUDSWithTermId.DEFAULT_MAX_TYPO_RESULTS_PER_DEPTH,
+                12,
+            )
+            val nativeResult = ConverterNativeBridge.nativeSearchSystemGraph(
+                handle = nativeSystemDictHandle,
+                params = nativeParams,
+                inputUtf16 = inputChars,
+                omissionSkipFlags = omissionSkipFlags,
+                typoOffsets = typoPacked?.first,
+                typoCh = typoPacked?.second,
+                typoPacked = typoPacked?.third,
+            )
+            if (nativeResult != null && nativeResult.size == 2) {
+                val m = nativeResult[0] as? IntArray
+                val u = nativeResult[1] as? CharArray
+                if (m != null && u != null && m.size >= 2 + str.length) {
+                    nativeMeta = m
+                    nativeUtf16 = u
+                    nativeNodeCount = m[1]
+                    nativeNodeBaseOffset = 2 + str.length
+                }
+            }
+        }
+        val useNativeSystemDict = nativeMeta != null && nativeUtf16 != null
+
+        fun emitNativeSystemNodes(startPos: Int, targetKind: Int, correctionMask: Int, traceSource: String) {
+            val m = nativeMeta ?: return
+            val u = nativeUtf16 ?: return
+            while (nativeNodeCursor < nativeNodeCount) {
+                val off = nativeNodeBaseOffset + nativeNodeCursor * 7
+                val w0 = m[off]
+                val sPos = (w0 ushr 12) and 0xFFF
+                if (sPos != startPos) break
+                val kind = (w0 ushr 24) and 0xFF
+                if (kind != targetKind) break
+                val endIndex = w0 and 0xFFF
+                val w1 = m[off + 1]
+                val leftId = (w1 ushr 16).toShort()
+                val rightId = (w1 and 0xFFFF).toShort()
+                val cost = m[off + 2]
+                val tangoOff = m[off + 3]
+                val tangoLen = m[off + 4]
+                val yomiOff = m[off + 5]
+                val yomiLen = m[off + 6]
+                val tango = String(u, tangoOff, tangoLen)
+                val yomiStr = if (tangoOff == yomiOff && tangoLen == yomiLen) tango else String(u, yomiOff, yomiLen)
+                addOrUpdateNode(
+                    graph,
+                    endIndex,
+                    Node(
+                        correctionMask = correctionMask,
+                        l = leftId,
+                        r = rightId,
+                        score = cost,
+                        f = cost,
+                        g = cost,
+                        tango = tango,
+                        yomiUsed = yomiStr,
+                        len = yomiLen.toShort(),
+                        sPos = sPos,
+                        mozcAttributes = mozcAttributesFor(leftId),
+                    ),
+                    graphNodeDedupMode,
+                    graphNodeTrace,
+                    str,
+                    traceSource,
+                )
+                nativeNodeCursor++
+            }
+        }
+
         for (i in str.indices) {
             currentCoroutineContext().ensureActive()
             var subStrCache: String? = null
@@ -894,6 +1046,10 @@ class GraphBuilder {
             }
 
             // 3. システム辞書 (通常検索)
+            if (useNativeSystemDict) {
+                if (nativeMeta!![2 + i] != 0) foundInAnyDictionary = true
+                emitNativeSystemNodes(i, targetKind = 0, correctionMask = ConversionCorrection.NONE, traceSource = "SYSTEM")
+            } else {
             val commonPrefixSearchSystem = prefixSearch(
                 trie = yomiTrie,
                 bitVector = succinctBitVectorLBSYomi,
@@ -937,6 +1093,7 @@ class GraphBuilder {
                         addOrUpdateNode(graph, endIndex, node, graphNodeDedupMode, graphNodeTrace, str, "SYSTEM")
                     }
                 }
+            }
             }
 
             // 3.1 英語読み辞書
@@ -1013,7 +1170,9 @@ class GraphBuilder {
             }
 
             // 3.x システム辞書 (Typo Correction Prefix)
-            if (enableTypoCorrectionJapaneseFlick && (subStr().length >= 2 || (str.length >= 5 && subStr().length == 1))) {
+            if (useNativeSystemDict) {
+                emitNativeSystemNodes(i, targetKind = 1, correctionMask = ConversionCorrection.JAPANESE_FLICK, traceSource = "SYSTEM_TYPO")
+            } else if (enableTypoCorrectionJapaneseFlick && (subStr().length >= 2 || (str.length >= 5 && subStr().length == 1))) {
                 val typoProgress = typoSearch(
                     trie = yomiTrie,
                     bitVector = succinctBitVectorLBSYomi,
@@ -1088,7 +1247,9 @@ class GraphBuilder {
             }
 
             // 4. システム辞書 (Omission Search)
-            if (isOmissionSearchEnable && !subStr().hasNConsecutiveChars(4)) {
+            if (useNativeSystemDict) {
+                emitNativeSystemNodes(i, targetKind = 2, correctionMask = ConversionCorrection.OMISSION, traceSource = "SYSTEM_OMISSION")
+            } else if (isOmissionSearchEnable && !subStr().hasNConsecutiveChars(4)) {
                 val omissionProgress = omissionSearch(
                     trie = yomiTrie,
                     bitVector = succinctBitVectorLBSYomi,
@@ -1285,10 +1446,17 @@ class GraphBuilder {
             } else {
                 null
             },
+            spatialPriors = spatialPriors?.toList(),
         )
         if (sessionState != null) {
+            val nextPreviousCache = if (reusable != null && reusable.graph === graph) {
+                reusable
+            } else {
+                null
+            }
             sessionState.cachedGraph = updatedCache
-            sessionState.commitCompletedGraph(updatedCache)
+            sessionState.previousCachedGraph = nextPreviousCache
+            sessionState.commitCompletedGraph(updatedCache, nextPreviousCache)
             if (performanceStartNs != 0L) {
                 sessionState.lastConstructGraphNs = System.nanoTime() - performanceStartNs
             }
@@ -1351,7 +1519,6 @@ class GraphBuilder {
         beamWidth: Int,
         graphNodeDedupMode: GraphNodeDedupMode,
         mozcNodeAttributeTable: MozcNodeAttributeTable?,
-        spatialPriors: List<SpatialCharPrior?>?,
         tailPredictionEnabled: Boolean = false,
     ): Int {
         var result = System.identityHashCode(yomiTrie)
@@ -1374,9 +1541,30 @@ class GraphBuilder {
         result = 31 * result + beamWidth
         result = 31 * result + graphNodeDedupMode.hashCode()
         result = 31 * result + System.identityHashCode(mozcNodeAttributeTable)
-        result = 31 * result + (spatialPriors?.hashCode() ?: 0)
         result = 31 * result + tailPredictionEnabled.hashCode()
         return result
+    }
+
+    private fun spatialPriorsPrefixMatches(
+        cached: List<SpatialCharPrior?>?,
+        current: List<SpatialCharPrior?>?,
+        prefixLen: Int,
+    ): Boolean {
+        if (cached == null && current == null) return true
+        if (cached == null || current == null) {
+            // Treat an all-null list as equivalent to null over the cached prefix.
+            val nonNull = cached ?: current ?: return true
+            val limit = minOf(prefixLen, nonNull.size)
+            for (k in 0 until limit) {
+                if (nonNull[k] != null) return false
+            }
+            return true
+        }
+        if (cached.size < prefixLen || current.size < prefixLen) return false
+        for (k in 0 until prefixLen) {
+            if (cached[k] != current[k]) return false
+        }
+        return true
     }
 
     private fun computeScaledTypoPenalty(

@@ -118,7 +118,7 @@ data class ChunkLattice(
 internal object ChunkLatticeExtractor {
 
     const val MIN_INPUT_LENGTH: Int = 8
-    private const val MAX_CHUNKS: Int = 4
+    private const val MAX_CHUNKS: Int = 3
     private const val MAX_CANDIDATES_PER_CHUNK: Int = 6
     private const val MAX_CANDIDATES_FINAL_TAIL_CHUNK: Int = 8
     private const val MAX_LOCAL_A_STAR_POPS: Int = 72

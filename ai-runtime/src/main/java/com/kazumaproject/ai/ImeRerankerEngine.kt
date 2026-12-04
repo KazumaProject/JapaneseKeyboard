@@ -75,6 +75,12 @@ object ImeRerankerEngine {
         return nativeEffectiveMode(handle)
     }
 
+    fun setThreads(handle: Long, threads: Int) {
+        if (handle == 0L) return
+        ensureLibraryLoaded()
+        nativeSetThreads(handle, threads.coerceAtLeast(1))
+    }
+
     fun score(
         handle: Long,
         leftContext: String,
@@ -121,6 +127,8 @@ object ImeRerankerEngine {
     ): Long
 
     private external fun nativeEffectiveMode(handle: Long): Int
+
+    private external fun nativeSetThreads(handle: Long, threads: Int)
 
     private external fun nativeScore(
         handle: Long,
