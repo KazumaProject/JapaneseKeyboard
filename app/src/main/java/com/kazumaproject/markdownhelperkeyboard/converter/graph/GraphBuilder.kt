@@ -52,6 +52,8 @@ class GraphBuilder {
      */
     class SessionState internal constructor() {
         internal var cachedGraph: CachedGraph? = null
+        /** 1-step prior prefix snapshot on the same [IncrementalGraph] for tail-char replacement (e.g. `て`->`で`, `は`->`ば`->`ぱ`). */
+        internal var previousCachedGraph: CachedGraph? = null
         internal var performanceProbeEnabled: Boolean = false
         internal var lastConstructGraphNs: Long = 0
         internal var lastAppendReused: Boolean = false
@@ -83,6 +85,7 @@ class GraphBuilder {
 
         private data class QueryTransaction(
             var committedCache: CachedGraph?,
+            var committedPreviousCache: CachedGraph?,
             var inPlaceAppendRollback: InPlaceAppendRollback? = null,
             var completedGraphRollback: CompletedGraphRollback? = null,
         )
@@ -93,14 +96,17 @@ class GraphBuilder {
         ) {
             fun restore() {
                 unprunedPositions.forEach { (position, nodes) ->
-                    graph[position] = nodes
+                    graph[position] = nodes.toMutableList()
                 }
             }
         }
 
         internal fun beginQueryTransaction() {
             check(queryTransaction == null) { "Graph query transaction is already active" }
-            queryTransaction = QueryTransaction(committedCache = cachedGraph)
+            queryTransaction = QueryTransaction(
+                committedCache = cachedGraph,
+                committedPreviousCache = previousCachedGraph,
+            )
         }
 
         internal fun registerInPlaceAppend(
@@ -133,10 +139,11 @@ class GraphBuilder {
          * If that later phase is cancelled, retain the new input frontier and only restore the
          * node lists that beam search may have pruned in place.
          */
-        internal fun commitCompletedGraph(cache: CachedGraph) {
+        internal fun commitCompletedGraph(cache: CachedGraph, previousCache: CachedGraph?) {
             val transaction = queryTransaction ?: return
             val graph = cache.graph as? IncrementalGraph ?: return
             transaction.committedCache = cache
+            transaction.committedPreviousCache = previousCache
             transaction.inPlaceAppendRollback = null
             transaction.completedGraphRollback = CompletedGraphRollback(
                 graph = graph,
@@ -151,12 +158,14 @@ class GraphBuilder {
             transaction.completedGraphRollback?.restore()
                 ?: transaction.inPlaceAppendRollback?.restore()
             cachedGraph = transaction.committedCache
+            previousCachedGraph = transaction.committedPreviousCache
             queryTransaction = null
         }
 
         internal fun reset() {
             queryTransaction = null
             cachedGraph = null
+            previousCachedGraph = null
             lastConstructGraphNs = 0
             lastAppendReused = false
         }
@@ -378,27 +387,37 @@ class GraphBuilder {
             mozcNodeAttributeTable = mozcNodeAttributeTable,
             tailPredictionEnabled = predictionConfig?.japanesePredictionEnabled == true,
         )
-        val activeCache = if (sessionState != null) sessionState.cachedGraph else cachedGraph
-        val reusable = activeCache?.takeIf {
+        fun matchesAppendPrefix(candidate: CachedGraph): Boolean =
             graphNodeTrace == null &&
                 // Typo lookup introduces single-char grammar matches once str.length >= 5 (and
                 // starts at len >= 2 for suffixes). Once the cached prefix already has length >= 5,
                 // every prefix position has valid TypoSearchProgress and advances identically char-by-char.
-                (!enableTypoCorrectionJapaneseFlick || it.input.length >= 5) &&
-                it.signature == signature &&
-                spatialPriorsPrefixMatches(it.spatialPriors, spatialPriors, it.input.length) &&
+                (!enableTypoCorrectionJapaneseFlick || candidate.input.length >= 5) &&
+                candidate.signature == signature &&
+                spatialPriorsPrefixMatches(candidate.spatialPriors, spatialPriors, candidate.input.length) &&
                 (
-                    sessionState != null && str.length > it.input.length ||
-                        sessionState == null && str.length == it.input.length + 1
+                    sessionState != null && str.length > candidate.input.length ||
+                        sessionState == null && str.length == candidate.input.length + 1
                 ) &&
-                str.startsWith(it.input) &&
+                str.startsWith(candidate.input) &&
                 // Appending within an alphabet token changes every maximal-run node that starts
                 // in that token.  The current append cache can only preserve a fully stable
                 // prefix, so rebuild this transition instead of publishing a stale short token.
-                str.substring((it.input.length - 1).coerceAtLeast(0))
+                str.substring((candidate.input.length - 1).coerceAtLeast(0))
                     .windowed(2)
                     .none { pair -> pair[0].isAsciiAlphabet() && pair[1].isAsciiAlphabet() }
+
+        val activeCache = if (sessionState != null) sessionState.cachedGraph else cachedGraph
+        val reusableFromActive = activeCache?.takeIf(::matchesAppendPrefix)
+        val reusableFromPrevious = if (reusableFromActive == null && sessionState != null) {
+            sessionState.previousCachedGraph?.takeIf { prev ->
+                prev.graph === activeCache?.graph && matchesAppendPrefix(prev)
+            }
+        } else {
+            null
         }
+        val reusingPreviousCache = reusableFromPrevious != null
+        val reusable = reusableFromActive ?: reusableFromPrevious
         if (sessionState?.performanceProbeEnabled == true) {
             sessionState.lastAppendReused = reusable != null
         }
@@ -548,32 +567,48 @@ class GraphBuilder {
                 // one-character append, so restore that position and keep older DP results.
                 // A catch-up append cannot use the one-step path cache and therefore restores the
                 // complete lattice before FindPath performs a full DP pass.
+                val rollbackInputLength = if (reusingPreviousCache) {
+                    activeCache?.input?.length ?: reusablePrefixLength
+                } else {
+                    reusablePrefixLength
+                }
+                val rollbackPositions = if (reusingPreviousCache) {
+                    (sessionGraph.keys + reusable.unprunedPositions?.keys.orEmpty()).toSet()
+                } else {
+                    reusable.unprunedPositions?.keys.orEmpty()
+                }
                 sessionState.registerInPlaceAppend(
                     graph = sessionGraph,
                     previousReusedThroughEndIndex = sessionGraph.reusedThroughEndIndex,
                     previousForwardDpReusableThroughEndIndex =
                         sessionGraph.forwardDpReusableThroughEndIndex,
-                    previousInputLength = reusablePrefixLength,
-                    positionsToRestore = reusable.unprunedPositions?.keys.orEmpty(),
-                    previousEosIndex = reusablePrefixLength + 1,
-                    previousEos = sessionGraph[reusablePrefixLength + 1],
+                    previousInputLength = rollbackInputLength,
+                    positionsToRestore = rollbackPositions,
+                    previousEosIndex = rollbackInputLength + 1,
+                    previousEos = sessionGraph[rollbackInputLength + 1],
                 )
                 sessionState.cachedGraph = null
+                val priorForwardDpThrough = sessionGraph.forwardDpReusableThroughEndIndex
                 sessionGraph.reusedThroughEndIndex = reusablePrefixLength
-                sessionGraph.remove(reusablePrefixLength + 1) // previous EOS
+                if (reusingPreviousCache) {
+                    sessionGraph.keys.removeAll { it > reusablePrefixLength }
+                } else {
+                    sessionGraph.remove(reusablePrefixLength + 1) // previous EOS
+                }
 
-                if (
+                val canReuseForwardDpThroughPrefix =
                     str.length == reusablePrefixLength + 1 &&
-                    !reusable.unprunedPositions.isNullOrEmpty()
-                ) {
+                        !reusable.unprunedPositions.isNullOrEmpty() &&
+                        (!reusingPreviousCache || priorForwardDpThrough == reusablePrefixLength)
+                if (canReuseForwardDpThroughPrefix) {
                     sessionGraph.forwardDpReusableThroughEndIndex = reusablePrefixLength
-                    reusable.unprunedPositions[reusablePrefixLength]?.let { frontierNodes ->
-                        sessionGraph[reusablePrefixLength] = frontierNodes
+                    reusable.unprunedPositions!![reusablePrefixLength]?.let { frontierNodes ->
+                        sessionGraph[reusablePrefixLength] = frontierNodes.toMutableList()
                     }
                 } else {
                     sessionGraph.forwardDpReusableThroughEndIndex = -1
                     reusable.unprunedPositions?.forEach { (position, nodes) ->
-                        sessionGraph[position] = nodes
+                        sessionGraph[position] = nodes.toMutableList()
                     }
                 }
                 sessionGraph
@@ -594,7 +629,7 @@ class GraphBuilder {
             val incrementalGraph = graph as? IncrementalGraph ?: return
             if (incrementalGraph.forwardDpReusableThroughEndIndex < 0) return
             reusable?.unprunedPositions?.forEach { (position, nodes) ->
-                incrementalGraph[position] = nodes
+                incrementalGraph[position] = nodes.toMutableList()
             }
             incrementalGraph.forwardDpReusableThroughEndIndex = -1
         }
@@ -1289,8 +1324,14 @@ class GraphBuilder {
             spatialPriors = spatialPriors?.toList(),
         )
         if (sessionState != null) {
+            val nextPreviousCache = if (reusable != null && reusable.graph === graph) {
+                reusable
+            } else {
+                null
+            }
             sessionState.cachedGraph = updatedCache
-            sessionState.commitCompletedGraph(updatedCache)
+            sessionState.previousCachedGraph = nextPreviousCache
+            sessionState.commitCompletedGraph(updatedCache, nextPreviousCache)
             if (performanceStartNs != 0L) {
                 sessionState.lastConstructGraphNs = System.nanoTime() - performanceStartNs
             }

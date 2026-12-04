@@ -517,6 +517,28 @@ class LOUDSWithTermId {
         leafIndex: SuccinctBitVector,
         block: (reading: String, termId: Int) -> Unit,
     ) {
+        forEachPredictiveMatchUntil(
+            prefix = prefix,
+            maxReadingLength = maxReadingLength,
+            lbsIndex = lbsIndex,
+            leafIndex = leafIndex,
+        ) { reading, termId ->
+            block(reading, termId)
+            true
+        }
+    }
+
+    /**
+     * Same as [forEachPredictiveMatch], but stops the trie DFS immediately when [block] returns
+     * `false`, avoiding traversing thousands of dead subtree nodes after a leaf budget is reached.
+     */
+    fun forEachPredictiveMatchUntil(
+        prefix: String,
+        maxReadingLength: Int,
+        lbsIndex: SuccinctBitVector,
+        leafIndex: SuccinctBitVector,
+        block: (reading: String, termId: Int) -> Boolean,
+    ) {
         if (maxReadingLength < prefix.length) return
         val reading = StringBuilder(prefix.length)
         var node = 0
@@ -527,28 +549,39 @@ class LOUDSWithTermId {
             if (index >= labelCount) return
             reading.append(labelAt(index))
         }
-        collectPredictiveMatches(node, reading, maxReadingLength, lbsIndex, leafIndex, block)
+        collectPredictiveMatchesUntil(node, reading, maxReadingLength, lbsIndex, leafIndex, block)
     }
 
-    private fun collectPredictiveMatches(
+    private fun collectPredictiveMatchesUntil(
         node: Int,
         reading: StringBuilder,
         maxReadingLength: Int,
         lbsIndex: SuccinctBitVector,
         leafIndex: SuccinctBitVector,
-        block: (String, Int) -> Unit,
-    ) {
-        if (isLeaf[node]) block(reading.toString(), getTermId(node, leafIndex))
-        if (reading.length >= maxReadingLength) return
+        block: (String, Int) -> Boolean,
+    ): Boolean {
+        if (isLeaf[node]) {
+            if (!block(reading.toString(), getTermId(node, leafIndex))) return false
+        }
+        if (reading.length >= maxReadingLength) return true
         var child = firstChild(node, lbsIndex)
         while (child >= 0 && LBS[child]) {
             val index = lbsIndex.rank1(child)
             if (index >= labelCount) break
             reading.append(labelAt(index))
-            collectPredictiveMatches(child, reading, maxReadingLength, lbsIndex, leafIndex, block)
+            val keepGoing = collectPredictiveMatchesUntil(
+                child,
+                reading,
+                maxReadingLength,
+                lbsIndex,
+                leafIndex,
+                block,
+            )
             reading.deleteCharAt(reading.length - 1)
+            if (!keepGoing) return false
             child++
         }
+        return true
     }
 
     /**

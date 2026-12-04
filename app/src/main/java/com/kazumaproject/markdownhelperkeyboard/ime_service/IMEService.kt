@@ -258,6 +258,7 @@ import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidatePoolBuil
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCorrector
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoDecodeConfig
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoMode
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoTopKResult
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoUserProtection
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.ShortWordDakutenRescue
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
@@ -476,6 +477,7 @@ import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -20775,6 +20777,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String,
         candidates: List<Candidate>,
         token: CandidateRequestToken? = null,
+        prefetchedKanaTypoTopK: Deferred<KanaTypoTopKResult?>? = null,
     ): List<Candidate>? {
         if (!shouldApplyCandidateResult(insertString, token)) {
             return null
@@ -20856,8 +20859,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 spatialSig = spatialSig,
                 originalDisplayedCandidates = displayedCandidates,
                 token = token,
+                prefetchedTopK = prefetchedKanaTypoTopK,
             )
         } else {
+            prefetchedKanaTypoTopK?.cancel()
             null
         }
         if (cachedResult == null && shouldRunLayerBInline && !shouldApplyCandidateResult(insertString, token)) {
@@ -21168,6 +21173,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         spatialSig: String,
         originalDisplayedCandidates: List<Candidate>,
         token: CandidateRequestToken?,
+        prefetchedTopK: Deferred<KanaTypoTopKResult?>? = null,
     ): CachedKanaTypoResult? {
         val omissionOffsetScore = appPreference.omission_search_offset_score_preference
         val flickOffsetScore =
@@ -21182,24 +21188,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }.getOrDefault(false)
         }
         if (protectedByUserOrLearned) {
+            prefetchedTopK?.cancel()
             val empty = CachedKanaTypoResult(emptyList(), emptyList())
             putCachedKanaTypoCorrections(mode, insertString, spatialSig, emptyList())
             return empty
         }
 
-        val topK = runCatching {
-            getOrCreateKanaTypoCorrector(mode).correctTopK(
-                rawReading = insertString,
-                mode = mode,
-                spatialPriors = spatialPriors,
-                maxPass2Candidates = 1,
-                maxReturnedCandidates = 3,
-            )
-        }.onFailure { error ->
-            if (error !is CancellationException) {
-                Timber.d(error, "KanaTypoCorrector skipped for mode=%s", mode)
-            }
-        }.getOrNull() ?: return null
+        val topK = if (prefetchedTopK != null) {
+            runCatching { prefetchedTopK.await() }.getOrNull()
+        } else {
+            runCatching {
+                getOrCreateKanaTypoCorrector(mode).correctTopK(
+                    rawReading = insertString,
+                    mode = mode,
+                    spatialPriors = spatialPriors,
+                    maxPass2Candidates = 1,
+                    maxReturnedCandidates = 3,
+                )
+            }.onFailure { error ->
+                if (error !is CancellationException) {
+                    Timber.d(error, "KanaTypoCorrector skipped for mode=%s", mode)
+                }
+            }.getOrNull()
+        } ?: return null
 
         if (!shouldApplyCandidateResult(insertString, token)) return null
 
@@ -29102,7 +29113,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String,
         mainView: MainLayoutBinding,
         token: CandidateRequestToken,
-    ) {
+    ) = coroutineScope {
         val requestToken = beginZenzRerankRequest()
         if (
             zenzEnableStatePreference == true &&
@@ -29110,6 +29121,45 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             zenzRerankPreference != true
         ) {
             emitZenzLiveRequest(insertString, token)
+        }
+        // Overlap Layer B neural typo inference (1-5ms on dedicated KanaTypoInference thread)
+        // with Layer A conversion so Layer B neural latency is hidden behind Layer A.
+        val prefetchedLayerBTopK: Deferred<KanaTypoTopKResult?>? = if (
+            currentInputModeForSession == InputMode.ModeJapanese &&
+            currentInputType !in passwordTypes &&
+            stringInTail.get().isEmpty() &&
+            !isHenkan.get() &&
+            CandidateRerankerProvider.isSupported &&
+            enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
+            insertString.length in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS &&
+            resolveKanaTypoMode() == KanaTypoMode.FLICK
+        ) {
+            val priors = spatialTouchBuffer.buildPriorsForReading(
+                normalizedReading = KanaInputNormalizer.normalize(insertString),
+                mode = KanaTypoMode.FLICK,
+            )
+            val omissionOn = appPreference.omission_search_preference == true
+            val sig = spatialTouchBuffer.spatialCacheSignature(priors) +
+                (if (omissionOn) "|O1" else "|O0") +
+                "|F1" +
+                "|U${userDictionaryRepository.conversionRevision}|L${learnRepository.conversionRevision}"
+            if (getCachedKanaTypoCorrections(KanaTypoMode.FLICK, insertString, sig) == null) {
+                async(kanaTypoDispatcher) {
+                    runCatching {
+                        getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).correctTopK(
+                            rawReading = insertString,
+                            mode = KanaTypoMode.FLICK,
+                            spatialPriors = priors,
+                            maxPass2Candidates = 1,
+                            maxReturnedCandidates = 3,
+                        )
+                    }.getOrNull()
+                }
+            } else {
+                null
+            }
+        } else {
+            null
         }
         val candidates = if (currentInputModeForSession == InputMode.ModeEnglish) {
             getSuggestionList(insertString, mainView, token)
@@ -29125,7 +29175,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val cachedReranked = rerankPlan?.let { getCachedZenzRerank(it.cacheKey) }
         val displayedCandidates = cachedReranked ?: filtered
         if (!shouldApplyCandidateResult(insertString, token)) {
-            return
+            prefetchedLayerBTopK?.cancel()
+            return@coroutineScope
         }
         val shouldApplyLiveConversion =
             shouldStartLiveConversion(insertString) && !hasConvertedKatakana
@@ -29137,7 +29188,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L && !jointRerankerMayReorder
         if (applyLiveConversionBeforeCandidateStrip) {
             delayBeforeApplyingLiveConversion()
-            if (!shouldApplyCandidateResult(insertString, token)) return
+            if (!shouldApplyCandidateResult(insertString, token)) {
+                prefetchedLayerBTopK?.cancel()
+                return@coroutineScope
+            }
             if (!applyFirstSuggestionOnMainIfCurrent(
                     insertString = insertString,
                     candidate = candidateForAutomaticApplication(
@@ -29146,18 +29200,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     ),
                     token = token,
                 )
-            ) return
+            ) {
+                prefetchedLayerBTopK?.cancel()
+                return@coroutineScope
+            }
         }
         val effectiveDisplayedCandidates = updateDisplayedCandidates(
             insertString = insertString,
             candidates = displayedCandidates,
             token = token,
-        ) ?: return
+            prefetchedKanaTypoTopK = prefetchedLayerBTopK,
+        ) ?: return@coroutineScope
 
         if (shouldApplyLiveConversion && !applyLiveConversionBeforeCandidateStrip) {
             delayBeforeApplyingLiveConversion()
             if (!shouldApplyCandidateResult(insertString, token)) {
-                return
+                return@coroutineScope
             }
             if (!applyFirstSuggestionOnMainIfCurrent(
                     insertString = insertString,
@@ -29168,11 +29226,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     token = token,
                 )
             ) {
-                return
+                return@coroutineScope
             }
         } else if (isLiveConversionEnable != true && !hasConvertedKatakana && henkanPressedWithBunsetsuDetect) {
             if (!shouldApplyCandidateResult(insertString, token)) {
-                return
+                return@coroutineScope
             }
             if (!applyFirstSuggestionOnMainIfCurrent(
                     insertString = insertString,
@@ -29183,7 +29241,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     token = token,
                 )
             ) {
-                return
+                return@coroutineScope
             }
         }
         Timber.d("setCandidates called: $bunsetusMultipleDetect $bunsetsuPositionList i:[$insertString] s:[$stringInTail]")

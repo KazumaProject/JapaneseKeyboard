@@ -87,6 +87,8 @@ class FindPath(
 
     class SessionState internal constructor() {
         internal var forwardDpCache: ForwardDpCache? = null
+        /** 1-step prior DP cache so tail-char replacements (e.g. `て`->`で`, `は`->`ば`->`ぱ`) reuse forward DP. */
+        internal var previousForwardDpCache: ForwardDpCache? = null
         internal var penaltyCache: PenaltyCache? = null
         internal val backwardSearchScratch = BackwardSearchScratch()
         internal var performanceProbeEnabled: Boolean = false
@@ -104,6 +106,7 @@ class FindPath(
 
         private data class QueryCheckpoint(
             val forwardDpCache: ForwardDpCache?,
+            val previousForwardDpCache: ForwardDpCache?,
             val penaltyCache: PenaltyCache?,
         )
 
@@ -111,6 +114,7 @@ class FindPath(
             check(queryCheckpoint == null) { "Path query transaction is already active" }
             queryCheckpoint = QueryCheckpoint(
                 forwardDpCache = forwardDpCache,
+                previousForwardDpCache = previousForwardDpCache,
                 penaltyCache = penaltyCache,
             )
         }
@@ -122,6 +126,7 @@ class FindPath(
         internal fun rollbackQueryTransaction() {
             val checkpoint = queryCheckpoint ?: return
             forwardDpCache = checkpoint.forwardDpCache
+            previousForwardDpCache = checkpoint.previousForwardDpCache
             penaltyCache = checkpoint.penaltyCache
             queryCheckpoint = null
             // Queue/path arenas are query-local. They are cleared at the next begin(), while
@@ -132,6 +137,7 @@ class FindPath(
         internal fun reset() {
             queryCheckpoint = null
             forwardDpCache = null
+            previousForwardDpCache = null
             penaltyCache = null
             backwardSearchScratch.reset()
             lastPenaltyNs = 0
@@ -144,6 +150,17 @@ class FindPath(
             lastForwardDpReused = false
             afterForwardDpForTest = null
         }
+
+        internal fun publishForwardDpCache(updated: ForwardDpCache?) {
+            val prior = forwardDpCache
+            previousForwardDpCache = when {
+                updated == null -> null
+                prior != null && updated.inputLength == prior.inputLength + 1 -> prior
+                previousForwardDpCache != null && updated.inputLength == previousForwardDpCache!!.inputLength + 1 -> previousForwardDpCache
+                else -> null
+            }
+            forwardDpCache = updated
+        }
     }
 
     @Volatile
@@ -153,6 +170,7 @@ class FindPath(
 
     internal class PathQueueElement {
         lateinit var node: Node
+        var nodeId: Int = -1
         var priorityCost: Int = 0
         var backwardCost: Int = 0
         var next: PathQueueElement? = null
@@ -167,8 +185,10 @@ class FindPath(
             next: PathQueueElement?,
             outputPathId: Int,
             sourceMask: Int,
+            nodeId: Int = -1,
         ): PathQueueElement {
             this.node = node
+            this.nodeId = nodeId
             this.priorityCost = priorityCost
             this.backwardCost = backwardCost
             this.next = next
@@ -450,6 +470,7 @@ class FindPath(
             next: PathQueueElement?,
             outputPathId: Int,
             sourceMask: Int,
+            nodeId: Int = nodeIds[node] ?: -1,
         ): PathQueueElement {
             val element = if (queueElementCount < queueElementPool.size) {
                 queueElementPool[queueElementCount]
@@ -457,7 +478,7 @@ class FindPath(
                 PathQueueElement().also(queueElementPool::add)
             }
             queueElementCount++
-            return element.set(node, priorityCost, backwardCost, next, outputPathId, sourceMask)
+            return element.set(node, priorityCost, backwardCost, next, outputPathId, sourceMask, nodeId)
         }
 
         fun prependOutput(segment: String, suffixId: Int): Int =
@@ -515,6 +536,7 @@ class FindPath(
         val previousNodes: Array<Node?>,
         val localCosts: IntArray,
         val size: Int,
+        val previousNodeIds: IntArray = IntArray(size) { -1 },
     )
 
     /**
@@ -1143,8 +1165,7 @@ class FindPath(
         val lexicalScorer = lexicalEdgeScorerProvider()
         val lexicalVersionHash = lexicalScorer.versionHash
         val incrementalMetadata = graph as? IncrementalGraphMetadata
-        val activeCache = if (sessionState != null) sessionState.forwardDpCache else forwardDpCache
-        val reusableForwardDp = activeCache?.takeIf { cached ->
+        fun matchesForwardDpCache(cached: ForwardDpCache): Boolean =
             incrementalMetadata != null &&
                 incrementalMetadata.forwardDpReusableThroughEndIndex == cached.inputLength &&
                 incrementalMetadata.conversionSignature == cached.conversionSignature &&
@@ -1152,7 +1173,10 @@ class FindPath(
                 cached.connectionMatrixIdentity == System.identityHashCode(connectionMatrix) &&
                 cached.beamWidth == effectiveBeamWidth &&
                 cached.lexicalVersionHash == lexicalVersionHash
-        }
+
+        val activeCache = if (sessionState != null) sessionState.forwardDpCache else forwardDpCache
+        val reusableForwardDp = activeCache?.takeIf(::matchesForwardDpCache)
+            ?: sessionState?.previousForwardDpCache?.takeIf(::matchesForwardDpCache)
         if (sessionState?.performanceProbeEnabled == true) {
             sessionState.lastForwardDpReused = reusableForwardDp != null
         }
@@ -1199,7 +1223,7 @@ class FindPath(
             )
         }
         if (sessionState != null) {
-            sessionState.forwardDpCache = updatedCache
+            sessionState.publishForwardDpCache(updatedCache)
         } else {
             forwardDpCache = updatedCache
         }
@@ -1408,6 +1432,7 @@ class FindPath(
                     for (index in 0 until expansions.size) {
                         enqueueBackwardExpansion(
                             previousNode = checkNotNull(expansions.previousNodes[index]),
+                            previousNodeId = expansions.previousNodeIds[index],
                             localCost = expansions.localCosts[index],
                             element = element,
                             scratch = searchScratch,
@@ -1640,20 +1665,20 @@ class FindPath(
     ): ExpansionList {
         val currentNode = element.node
         val nodeIds = scratch.nodeIds
-        val currentNodeId = nodeIds.getValue(currentNode)
+        val currentNodeId = if (element.nodeId >= 0) element.nodeId else nodeIds.getValue(currentNode)
         val suffixCount = scratch.requiredSuffixNodeCount
         val nextNode1Id = if (suffixCount >= 1) {
-            element.next?.node?.let(nodeIds::getValue) ?: -1
+            element.next?.nodeId ?: -1
         } else {
             -1
         }
         val nextNode2Id = if (suffixCount >= 2) {
-            element.next?.next?.node?.let(nodeIds::getValue) ?: -1
+            element.next?.next?.nodeId ?: -1
         } else {
             -1
         }
         val nextNode3Id = if (suffixCount >= 3) {
-            element.next?.next?.next?.node?.let(nodeIds::getValue) ?: -1
+            element.next?.next?.next?.nodeId ?: -1
         } else {
             -1
         }
@@ -1676,6 +1701,7 @@ class FindPath(
         scratch.expansionCacheMissCount++
 
         val cachedNodes = arrayOfNulls<Node>(previousNodes.size)
+        val cachedNodeIds = IntArray(previousNodes.size)
         val localCosts = IntArray(previousNodes.size)
         val currLexId = if (lexicalScorer.isReady && currentNode.tango != "EOS") {
             lexicalScorer.lookupId(currentNode.tango)
@@ -1698,6 +1724,7 @@ class FindPath(
                 0
             }
             cachedNodes[count] = previousNode
+            cachedNodeIds[count] = nodeIds.getValue(previousNode)
             localCosts[count] = getEdgeCost(
                 rid = previousNode.r.toInt(),
                 lid = currentNode.l.toInt(),
@@ -1711,7 +1738,7 @@ class FindPath(
             )
             count++
         }
-        return ExpansionList(cachedNodes, localCosts, count).also { result ->
+        return ExpansionList(cachedNodes, localCosts, count, cachedNodeIds).also { result ->
             scratch.expansionCache.put(
                 currentNode = currentNodeId,
                 nextNode1 = nextNode1Id,
@@ -1729,6 +1756,7 @@ class FindPath(
         localCost: Int,
         element: PathQueueElement,
         scratch: BackwardSearchScratch,
+        previousNodeId: Int = scratch.nodeIds.getValue(previousNode),
     ) {
         val backwardCost = element.backwardCost + localCost
         val outputPathId = if (previousNode.tango == "BOS") {
@@ -1737,13 +1765,12 @@ class FindPath(
             scratch.prependOutput(previousNode.tango, element.outputPathId)
         }
         val sourceMask = element.sourceMask or previousNode.candidateSource.toMask()
-        val nodeIds = scratch.nodeIds
         if (
             !scratch.bestBackwardCostByState.putIfLower(
-                nodeIdentity = nodeIds.getValue(previousNode),
-                nextIdentity1 = nodeIds.getValue(element.node),
-                nextIdentity2 = element.next?.node?.let(nodeIds::getValue) ?: -1,
-                nextIdentity3 = element.next?.next?.node?.let(nodeIds::getValue) ?: -1,
+                nodeIdentity = previousNodeId,
+                nextIdentity1 = element.nodeId,
+                nextIdentity2 = element.next?.nodeId ?: -1,
+                nextIdentity3 = element.next?.next?.nodeId ?: -1,
                 outputPathId = outputPathId,
                 sourceMask = sourceMask,
                 cost = backwardCost,
@@ -1761,6 +1788,7 @@ class FindPath(
                 next = element,
                 outputPathId = outputPathId,
                 sourceMask = sourceMask,
+                nodeId = previousNodeId,
             ),
         )
     }
@@ -1770,12 +1798,11 @@ class FindPath(
         scratch: BackwardSearchScratch,
     ): Boolean {
         val next = element.next ?: return true // The initial EOS element is not in the state table.
-        val nodeIds = scratch.nodeIds
         return scratch.bestBackwardCostByState.containsExactCost(
-            nodeIdentity = nodeIds.getValue(element.node),
-            nextIdentity1 = nodeIds.getValue(next.node),
-            nextIdentity2 = next.next?.node?.let(nodeIds::getValue) ?: -1,
-            nextIdentity3 = next.next?.next?.node?.let(nodeIds::getValue) ?: -1,
+            nodeIdentity = element.nodeId,
+            nextIdentity1 = next.nodeId,
+            nextIdentity2 = next.next?.nodeId ?: -1,
+            nextIdentity3 = next.next?.next?.nodeId ?: -1,
             outputPathId = element.outputPathId,
             sourceMask = element.sourceMask,
             cost = element.backwardCost,
@@ -1985,8 +2012,7 @@ class FindPath(
         val effectiveBeamWidth = beamWidth.coerceAtLeast(1)
         val lexicalScorer = lexicalEdgeScorerProvider()
         val lexicalVersionHash = lexicalScorer.versionHash
-        val activeCache = if (sessionState != null) sessionState.forwardDpCache else forwardDpCache
-        val reusableForwardDp = activeCache?.takeIf { cached ->
+        fun matchesBunsetsuForwardDpCache(cached: ForwardDpCache): Boolean =
             forwardDpTrace == null &&
                 incrementalMetadata != null &&
                 incrementalMetadata.forwardDpReusableThroughEndIndex == cached.inputLength &&
@@ -1995,7 +2021,10 @@ class FindPath(
                 cached.connectionMatrixIdentity == System.identityHashCode(connectionMatrix) &&
                 cached.beamWidth == effectiveBeamWidth &&
                 cached.lexicalVersionHash == lexicalVersionHash
-        }
+
+        val activeCache = if (sessionState != null) sessionState.forwardDpCache else forwardDpCache
+        val reusableForwardDp = activeCache?.takeIf(::matchesBunsetsuForwardDpCache)
+            ?: sessionState?.previousForwardDpCache?.takeIf(::matchesBunsetsuForwardDpCache)
         if (sessionState?.performanceProbeEnabled == true) {
             sessionState.lastForwardDpReused = reusableForwardDp != null
         }
@@ -2047,7 +2076,7 @@ class FindPath(
             null
         }
         if (sessionState != null) {
-            sessionState.forwardDpCache = updatedCache
+            sessionState.publishForwardDpCache(updatedCache)
         } else {
             forwardDpCache = updatedCache
         }
@@ -2364,6 +2393,7 @@ class FindPath(
                     for (index in 0 until expansions.size) {
                         enqueueBackwardExpansion(
                             previousNode = checkNotNull(expansions.previousNodes[index]),
+                            previousNodeId = expansions.previousNodeIds[index],
                             localCost = expansions.localCosts[index],
                             element = element,
                             scratch = searchScratch,

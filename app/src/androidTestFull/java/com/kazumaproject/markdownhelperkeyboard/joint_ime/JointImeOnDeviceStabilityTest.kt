@@ -5,10 +5,12 @@ import android.content.ComponentName
 import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Rect
+import android.os.Debug
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
+import java.io.File
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
@@ -435,6 +437,8 @@ class JointImeOnDeviceStabilityTest {
             // Warm up Layer B (>= 3 chars) & Layer C models once before rapid-typing measurement.
             typeHiragana("こんちは")
             SystemClock.sleep(500)
+            val memBefore = captureImeMemorySummary()
+            Log.i("PIXEL6_RAPID", "MEM_BEFORE $memBefore")
 
             for (phrase in listOf("わたしのなまえはなかのです", "わたしのなまえはなかなです")) {
                 onMain { host!!.restartEditor() }
@@ -479,6 +483,8 @@ class JointImeOnDeviceStabilityTest {
                     assertEquals("私の名前は中野です", finalTop1)
                 }
             }
+            val memAfter = captureImeMemorySummary()
+            Log.i("PIXEL6_RAPID", "MEM_AFTER $memAfter")
         } finally {
             onMain { host?.finish() }
             AppPreference.importAllFromJson(backup)
@@ -487,5 +493,18 @@ class JointImeOnDeviceStabilityTest {
             info.flags = oldFlags
             ui.serviceInfo = info
         }
+    }
+
+    private fun captureImeMemorySummary(): String {
+        val mi = Debug.MemoryInfo()
+        Debug.getMemoryInfo(mi)
+        val rssKb = runCatching {
+            File("/proc/self/status").readText().lineSequence()
+                .firstOrNull { it.startsWith("VmRSS:") }
+                ?.replace(Regex("[^0-9]"), "")?.toLongOrNull() ?: -1L
+        }.getOrDefault(-1L)
+        val nativeHeapKb = Debug.getNativeHeapAllocatedSize() / 1024L
+        val dalvikHeapKb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024L
+        return "totalPssKb=${mi.totalPss} nativePssKb=${mi.nativePss} dalvikPssKb=${mi.dalvikPss} vmRssKb=$rssKb nativeHeapKb=$nativeHeapKb dalvikHeapKb=$dalvikHeapKb"
     }
 }
