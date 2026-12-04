@@ -1,0 +1,445 @@
+package com.kazumaproject.markdownhelperkeyboard.joint_ime
+
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_HALF_WIDTH_KATAKANA
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_LITERAL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KATAKANA
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PARTIAL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PREDICTION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCandidateMerger
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.ReadingCandidate
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerifier
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class JointCandidateRerankerTest {
+
+    private fun cand(
+        surface: String,
+        score: Int,
+        yomi: String? = null,
+        length: Int = 4,
+        type: Byte = CANDIDATE_TYPE_CONVERSION,
+        mask: Int = 0,
+        standalone: Boolean = false,
+    ) = Candidate(
+        string = surface,
+        type = type,
+        length = length.toUByte(),
+        score = score,
+        yomi = yomi,
+        correctionMask = mask,
+        standaloneUnigramMatched = standalone,
+    )
+
+    @Test
+    fun noOpRerankerReturnsNullAndIsNotReady() = runBlocking {
+        assertFalse(CandidateReranker.NO_OP.isReady)
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "かつこえにいつてきめ",
+            layerACandidates = listOf(cand("学校に行ってきました", 20000, yomi = "がっこうにいってきました", length = 10, mask = ConversionCorrection.TAIL_PREDICTION)),
+        )
+        assertNull(
+            CandidateReranker.NO_OP.rerank(
+                leftContext = "",
+                rightContext = "",
+                rawInput = "かつこえにいつてきめ",
+                candidates = pool,
+            )
+        )
+    }
+
+    @Test
+    fun poolBuilderCapsAt12DeduplicatesAndTracksFeatures() {
+        val rawInput = "かつこえにいつてきめ"
+        val layerA = listOf(
+            cand("学校に言って決め", 21277, yomi = "がっこうにいってきめ", length = 10, mask = ConversionCorrection.OMISSION or ConversionCorrection.JAPANESE_FLICK),
+            cand("かつ声に言って決め", 21890, yomi = "かつこえにいってきめ", length = 10, mask = ConversionCorrection.OMISSION),
+            cand("かつこえにいつてきめ", 6000, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_KANA_LITERAL),
+            cand("カツコエニイツテキメ", 6000, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_KATAKANA),
+            cand("ｶﾂｺｴﾆｲﾂﾃｷﾒ", 6000, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_HALF_WIDTH_KATAKANA),
+            cand("部分候補", 500, yomi = "かつこえ", length = 4, type = CANDIDATE_TYPE_PARTIAL),
+            cand("ログイン後", 4500, yomi = "ろぐいんご", length = 5, type = CANDIDATE_TYPE_PREDICTION),
+            cand("汚染候補", Int.MIN_VALUE, yomi = "かつこえにいつてきめ", length = 10, type = CANDIDATE_TYPE_KANA_TYPO_CORRECTION),
+            cand("学校に言ってきました", 21100, yomi = "がっこうにいってきました", length = 10, mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK),
+            cand("学校に行ってきました", 21300, yomi = "がっこうにいってきました", length = 10, mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK),
+            cand("学校に行ってきます", 21350, yomi = "がっこうにいってきます", length = 10, mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK),
+        )
+        val layerB = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = cand("学校に行ってきました", Int.MIN_VALUE, yomi = "がっこうにいってきました", length = 10, type = CANDIDATE_TYPE_KANA_TYPO_CORRECTION),
+                readingCandidate = ReadingCandidate(
+                    reading = "がっこうにいってきました",
+                    confidence = 0.92f,
+                    maxKeepProbAtEdits = 0.05f,
+                    editCount = 5,
+                    isPrimary = true,
+                    viaTwoAxis = false,
+                    viaBranch = false,
+                ),
+                viterbiScore = 18500,
+                costImprovement = 2777,
+                combinedRankScore = 17120,
+            ),
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = cand("学校に行って決めた", Int.MIN_VALUE + 1, yomi = "がっこうにいってきめた", length = 10, type = CANDIDATE_TYPE_KANA_TYPO_CORRECTION),
+                readingCandidate = ReadingCandidate(
+                    reading = "がっこうにいってきめた",
+                    confidence = 0.70f,
+                    maxKeepProbAtEdits = 0.15f,
+                    editCount = 5,
+                    isPrimary = false,
+                    viaTwoAxis = false,
+                    viaBranch = true,
+                ),
+                viterbiScore = 19900,
+                costImprovement = 1377,
+                combinedRankScore = 18850,
+            ),
+        )
+
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = rawInput,
+            layerACandidates = layerA,
+            layerBVerified = layerB,
+        )
+
+        assertTrue("Pool size must be <= 12, got ${pool.size}", pool.size <= JointCandidatePoolBuilder.MAX_POOL_SIZE)
+        assertTrue("Partial candidate must be excluded", pool.none { it.surface == "部分候補" })
+        assertTrue("Prefix prediction must not hijack exact conversions in pool", pool.none { it.surface == "ログイン後" })
+        assertTrue("Synthetic Int.MIN_VALUE Layer B candidate in layerACandidates must be excluded", pool.none { it.surface == "汚染候補" })
+        assertTrue("Literal kana echo (score=6000) must be excluded from pool", pool.none { it.surface == "かつこえにいつてきめ" })
+        assertTrue("Katakana echo (score=6000) must be excluded from pool", pool.none { it.surface == "カツコエニイツテキメ" })
+        assertTrue("Half-width katakana echo must be excluded from pool", pool.none { it.surface == "ｶﾂｺｴﾆｲﾂﾃｷﾒ" })
+        assertEquals("Duplicate surface must be merged", 1, pool.count { it.surface == "学校に行ってきました" })
+
+        val merged = JointCandidatePoolBuilder.mergeRerankedWithRemainder(pool.map { it.candidate }, layerA)
+        assertTrue("Excluded display echoes must still be preserved after merge", merged.any { it.string == "カツコエニイツテキメ" })
+
+        val went = pool.first { it.surface == "学校に行ってきました" }
+        assertEquals("Layer A calibrated score (21300) should beat Layer B edit-penalized score (18500+9000)", 21300, went.viterbiCost)
+
+        val said = pool.first { it.surface == "学校に言ってきました" }
+        assertEquals(2, said.predictedExtraChars)
+        assertTrue("Typo channel cost should be > 0 for corrected tail candidate", said.typoChannelCost > 0f)
+    }
+
+    @Test
+    fun bayesianFusionResolvesHomophonesAndProtectsUserDictAndStandalone() = runBlocking {
+        // 1. Homophone resolution: PROSE LM prefers `学校に行ってきました` over `学校に言ってきました`
+        val went = RerankCandidateInput(
+            candidate = cand("学校に行ってきました", 21300, yomi = "がっこうにいってきました", length = 10, mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK),
+            surface = "学校に行ってきました",
+            reading = "がっこうにいってきました",
+            viterbiCost = 21300,
+            typoChannelCost = 1.5f,
+            predictedExtraChars = 2,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+            sourceBucket = CandidatePoolBucket.LAYER_A_TAIL_PREDICTION,
+        )
+        val said = RerankCandidateInput(
+            candidate = cand("学校に言ってきました", 21100, yomi = "がっこうにいってきました", length = 10, mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.JAPANESE_FLICK),
+            surface = "学校に言ってきました",
+            reading = "がっこうにいってきました",
+            viterbiCost = 21100,
+            typoChannelCost = 1.5f,
+            predictedExtraChars = 2,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+            sourceBucket = CandidatePoolBucket.LAYER_A_TAIL_PREDICTION,
+        )
+        val broken = RerankCandidateInput(
+            candidate = cand("学校に言って決め", 21277, yomi = "がっこうにいってきめ", length = 10, mask = ConversionCorrection.JAPANESE_FLICK),
+            surface = "学校に言って決め",
+            reading = "がっこうにいってきめ",
+            viterbiCost = 21277,
+            typoChannelCost = 1.5f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+            sourceBucket = CandidatePoolBucket.LAYER_A_BASE,
+        )
+
+        val fakeScorer = object : ProseLmScorer {
+            override val isLoaded: Boolean = true
+            override suspend fun scoreCandidates(
+                leftContext: String,
+                rightContext: String,
+                rawInput: String,
+                candidates: List<String>,
+                style: String,
+                timeoutMs: Long,
+            ): ProseScoreResult {
+                assertTrue(leftContext.length <= CandidateReranker.MAX_LEFT_CONTEXT_CHARS)
+                assertTrue(rightContext.length <= CandidateReranker.MAX_RIGHT_CONTEXT_CHARS)
+                // Higher log-likelihood = better
+                val scores = FloatArray(candidates.size) { idx ->
+                    when (candidates[idx]) {
+                        "学校に行ってきました" -> -1.2f
+                        "学校に言ってきました" -> -3.8f
+                        else -> -5.5f
+                    }
+                }
+                return ProseScoreResult(scores, elapsedMs = 8.4, timedOut = false)
+            }
+        }
+        val reranker = ProseBayesianCandidateReranker(fakeScorer)
+        val reranked = reranker.rerank(
+            leftContext = "あ".repeat(120),
+            rightContext = "い".repeat(50),
+            rawInput = "かつこえにいつてきめ",
+            candidates = listOf(said, broken, went),
+        )
+        assertEquals("学校に行ってきました", reranked?.first()?.string)
+
+        // 2. Timeout falls back cleanly to null (Phase 1 order)
+        val timedOutScorer = object : ProseLmScorer {
+            override val isLoaded: Boolean = true
+            override suspend fun scoreCandidates(
+                leftContext: String,
+                rightContext: String,
+                rawInput: String,
+                candidates: List<String>,
+                style: String,
+                timeoutMs: Long,
+            ) = ProseScoreResult(floatArrayOf(0f, 0f), elapsedMs = 36.0, timedOut = true)
+        }
+        assertNull(
+            ProseBayesianCandidateReranker(timedOutScorer).rerank(
+                leftContext = "",
+                rightContext = "",
+                rawInput = "かつこえにいつてきめ",
+                candidates = listOf(said, went),
+            )
+        )
+
+        // 3. UserDict exact match is ALWAYS pinned at Rank #1 even if LM prefers another candidate
+        val userWord = RerankCandidateInput(
+            candidate = cand("推しキャラ", 9000, yomi = "おしきゃら", length = 5, type = CANDIDATE_TYPE_USER_DICTIONARY),
+            surface = "推しキャラ",
+            reading = "おしきゃら",
+            viterbiCost = 9000,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = true,
+            isStandaloneUnigram = false,
+        )
+        val normalWord = RerankCandidateInput(
+            candidate = cand("押しキャラ", 4000, yomi = "おしきゃら", length = 5),
+            surface = "押しキャラ",
+            reading = "おしきゃら",
+            viterbiCost = 4000,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val fusedUser = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(normalWord, userWord),
+            lmScores = floatArrayOf(-1.0f, -6.0f),
+        )
+        assertEquals("推しキャラ", fusedUser?.first()?.input?.surface)
+
+        // 4. Standalone unigram match cannot be displaced by a tail prediction
+        val standalone = RerankCandidateInput(
+            candidate = cand("学校", 5000, yomi = "がっこう", length = 4, standalone = true),
+            surface = "学校",
+            reading = "がっこう",
+            viterbiCost = 5000,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = true,
+        )
+        val tailPred = RerankCandidateInput(
+            candidate = cand("学校教育", 4000, yomi = "がっこうきょういく", length = 4, mask = ConversionCorrection.TAIL_PREDICTION),
+            surface = "学校教育",
+            reading = "がっこうきょういく",
+            viterbiCost = 4000,
+            typoChannelCost = 0f,
+            predictedExtraChars = 4,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val fusedStandalone = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(standalone, tailPred),
+            lmScores = floatArrayOf(-3.0f, -1.0f),
+        )
+        assertEquals("学校", fusedStandalone?.first()?.input?.surface)
+
+        // 5. Rank #1 stability hysteresis prevents borderline jitter from displacing incumbent Rank #1
+        val incA = RerankCandidateInput(
+            candidate = cand("中野", 8000, yomi = "なかの", length = 3),
+            surface = "中野",
+            reading = "なかの",
+            viterbiCost = 8000,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val borderlineB = RerankCandidateInput(
+            candidate = cand("中の", 8050, yomi = "なかの", length = 3),
+            surface = "中の",
+            reading = "なかの",
+            viterbiCost = 8050,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val fusedHysteresis = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(incA, borderlineB),
+            lmScores = floatArrayOf(-10.05f, -10.00f),
+        )
+        assertEquals("Borderline LM margin must keep incumbent Rank #1", "中野", fusedHysteresis?.first()?.input?.surface)
+
+        // 6. Clean-input typo guard blocks high-frequency flick-typo hijack (`ぬので -> なので`)
+        //    while still rescuing genuinely broken clean segmentations (+18 nats).
+        val cleanNuno = RerankCandidateInput(
+            candidate = cand("布で", 7222, yomi = "ぬので", length = 3),
+            surface = "布で",
+            reading = "ぬので",
+            viterbiCost = 7222,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val typoNanode = RerankCandidateInput(
+            candidate = cand("なので", 8554, yomi = "なので", length = 3, mask = ConversionCorrection.JAPANESE_FLICK),
+            surface = "なので",
+            reading = "なので",
+            viterbiCost = 8554,
+            typoChannelCost = 0.75f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val fusedCleanGuard = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(cleanNuno, typoNanode),
+            lmScores = floatArrayOf(-14.35f, -9.29f),
+        )
+        assertEquals("Clean exact reading must not be hijacked by flick-typo challenger", "布で", fusedCleanGuard?.first()?.input?.surface)
+
+        // High-LM flick-typo (`平成` +10 nats) must STILL NOT hijack a clean low-cost word (`平米`)
+        val cleanHeibei = RerankCandidateInput(
+            candidate = cand("平米", 6200, yomi = "へいべい", length = 4),
+            surface = "平米",
+            reading = "へいべい",
+            viterbiCost = 6200,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val typoHeisei = RerankCandidateInput(
+            candidate = cand("平成", 8200, yomi = "へいせい", length = 4, mask = ConversionCorrection.JAPANESE_FLICK),
+            surface = "平成",
+            reading = "へいせい",
+            viterbiCost = 8200,
+            typoChannelCost = 0.75f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val fusedHeibeiGuard = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(cleanHeibei, typoHeisei),
+            lmScores = floatArrayOf(-15.0f, -5.0f),
+        )
+        assertEquals("Clean word 平米 must NEVER be hijacked by flick-typo 平成", "平米", fusedHeibeiGuard?.first()?.input?.surface)
+
+        val brokenClean = RerankCandidateInput(
+            candidate = cand("て神を丁寧に書き目", 22045, yomi = "てかみをていねいにかきめ", length = 12),
+            surface = "て神を丁寧に書き目",
+            reading = "てかみをていねいにかきめ",
+            viterbiCost = 22045,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val rescuedTypo = RerankCandidateInput(
+            candidate = cand("手紙を丁寧に書きます", 21436, yomi = "てがみをていねいにかきます", length = 13, mask = ConversionCorrection.OMISSION or ConversionCorrection.TAIL_PREDICTION),
+            surface = "手紙を丁寧に書きます",
+            reading = "てがみをていねいにかきます",
+            viterbiCost = 21436,
+            typoChannelCost = 1.20f,
+            predictedExtraChars = 1,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val fusedBrokenRescue = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(brokenClean, rescuedTypo),
+            lmScores = floatArrayOf(-47.42f, -29.12f),
+        )
+        assertEquals("Broken clean segmentation (+18.3 nats gap & lower Viterbi) must still be rescued", "手紙を丁寧に書きます", fusedBrokenRescue?.first()?.input?.surface)
+
+        // 7. Real CandidateDisplayMerger katakana conversion (leftId != null, score != 6000) stays in pool
+        val realKatakana = Candidate(
+            string = "ログイン",
+            type = CANDIDATE_TYPE_KATAKANA,
+            length = 4.toUByte(),
+            score = 5010,
+            leftId = 1841,
+            rightId = 1841,
+        )
+        val syntheticEcho = Candidate(
+            string = "ダミー",
+            type = CANDIDATE_TYPE_KATAKANA,
+            length = 3.toUByte(),
+            score = 6000,
+        )
+        val kataPool = JointCandidatePoolBuilder.buildPool("ろぐいん", listOf(realKatakana, syntheticEcho))
+        assertTrue("Real katakana conversion must enter pool", kataPool.any { it.surface == "ログイン" })
+        assertTrue("Synthetic score=6000 echo must be excluded", kataPool.none { it.surface == "ダミー" })
+
+        // 8. Raw-nat log-linear fusion is outlier-invariant (a -90 nat outlier never compresses clean margin)
+        val candWear = RerankCandidateInput(cand("着る", 6200, "きる", 2), "着る", "きる", 6200, 0f, 0, false, false)
+        val candCut = RerankCandidateInput(cand("切る", 5200, "きる", 2), "切る", "きる", 5200, 0f, 0, false, false)
+        val candOutlier = RerankCandidateInput(cand("ギル", 9000, "ぎる", 2), "ギル", "ぎる", 9000, 0f, 0, false, false)
+        val withoutOutlier = JointCandidateFusion.fuseAndRank(listOf(candCut, candWear), floatArrayOf(-8.3f, -5.6f), hasExternalContext = true)!!
+        val withOutlier = JointCandidateFusion.fuseAndRank(listOf(candCut, candWear, candOutlier), floatArrayOf(-8.3f, -5.6f, -95.0f), hasExternalContext = true)!!
+        assertEquals("着る", withoutOutlier.first().input.surface)
+        assertEquals("着る", withOutlier.first().input.surface)
+        assertEquals(
+            "Score margin between 着る and 切る must be invariant to extreme outliers",
+            withoutOutlier[0].finalScore - withoutOutlier[1].finalScore,
+            withOutlier[0].finalScore - withOutlier[1].finalScore,
+            1e-4f,
+        )
+    }
+
+    @Test
+    fun mergerProtectsPromotedLayerATailPredictionAtRank1() {
+        val tailPred = cand(
+            surface = "資料を確認してください",
+            score = 19000,
+            yomi = "しりょうをかくにんしてください",
+            length = 13,
+            mask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.OMISSION,
+        )
+        val neuralLegacy = cand(
+            surface = "思慮絵を確認してくれた",
+            score = KanaTypoCandidateMerger.SCORE_PRIMARY_CORRECTION_BASE,
+            yomi = "しりょえをかくにんしてくれた",
+            length = 13,
+            type = CANDIDATE_TYPE_KANA_TYPO_CORRECTION,
+        )
+        val merged = KanaTypoCandidateMerger.mergeWithOriginal(
+            originalCandidates = listOf(tailPred),
+            correctionCandidates = listOf(neuralLegacy),
+        )
+        assertEquals("資料を確認してください", merged.first().string)
+        assertEquals("思慮絵を確認してくれた", merged[1].string)
+    }
+}

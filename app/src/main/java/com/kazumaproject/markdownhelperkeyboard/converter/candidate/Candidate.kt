@@ -31,4 +31,6 @@ data class Candidate(
     val dictionaryCategories: Set<DictionaryCategory> = emptySet(),
     val dictionaryOrigins: Set<CandidateDictionaryOrigin> = dictionaryOriginsForType(type),
     val correctionMask: Int = 0,
+    /** True when the path ends with an incomplete/unnatural tail signal (high EOS cost, unknown, or tail typo). */
+    val tailIncompleteSignal: Boolean = false,
 )

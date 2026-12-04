@@ -252,9 +252,15 @@
         android:summary="@string/settings_engine_correction_summary">
 
         <SwitchPreferenceCompat
+            android:key="enable_smart_japanese_correction_preference"
+            android:title="@string/enable_smart_japanese_correction_preference_title"
+            app:defaultValue="true"
+            app:summary="@string/enable_smart_japanese_correction_preference_summary" />
+
+        <SwitchPreferenceCompat
             android:key="enable_typo_correction_japanese_flick_keyboard_preference"
             android:title="@string/enable_typo_correction_japanese_flick_keyboard_preference_title"
-            app:defaultValue="false"
+            app:defaultValue="true"
             app:summary="@string/enable_typo_correction_japanese_flick_keyboard_preference_sumary" />
 
         <SeekBarPreference
@@ -274,7 +280,7 @@
             app:summary="@string/enable_typo_correction_qwerty_english_keyboard_preference_summary" />
 
         <SwitchPreferenceCompat
-            android:defaultValue="false"
+            android:defaultValue="true"
             android:key="omission_search_preference"
             android:summaryOff="@string/omission_search_summary_off"
             android:summaryOn="@string/omission_search_summary_on"
@@ -289,6 +295,22 @@
             app:seekBarIncrement="10"
             app:showSeekBarValue="true"
             app:summary="@string/omission_search_preference_offset_score_preference_summary" />
+
+        <SwitchPreferenceCompat
+            android:key="enable_joint_ime_reranker_preference"
+            android:title="@string/enable_joint_ime_reranker_preference_title"
+            app:defaultValue="true"
+            app:summary="@string/enable_joint_ime_reranker_preference_summary" />
+
+        <ListPreference
+            android:defaultValue="standard"
+            android:dependency="enable_joint_ime_reranker_preference"
+            android:dialogTitle="@string/joint_ime_reranker_style_preference_title"
+            android:entries="@array/joint_ime_reranker_style_entries"
+            android:entryValues="@array/joint_ime_reranker_style_values"
+            android:key="joint_ime_reranker_style_preference"
+            android:title="@string/joint_ime_reranker_style_preference_title"
+            app:useSimpleSummaryProvider="true" />
 
     </com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CollapsiblePreferenceCategory>
 

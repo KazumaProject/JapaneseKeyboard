@@ -69,3 +69,6 @@
     long srcPos;
     long dstPos;
 }
+
+# Pure-C++ ARM NEON JNI engine used by the offline KanaTypoCorrector.
+-keep class com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoNativeEngine { *; }

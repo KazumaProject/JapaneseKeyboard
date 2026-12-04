@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory android:title="@string/settings_nazuna_conversion_category_title">
+
+        <SwitchPreferenceCompat
+            android:key="enable_joint_ime_reranker_preference"
+            android:title="@string/enable_joint_ime_reranker_preference_title"
+            app:defaultValue="true"
+            app:iconSpaceReserved="false"
+            app:summary="@string/enable_joint_ime_reranker_preference_summary" />
+
+        <ListPreference
+            android:defaultValue="standard"
+            android:dependency="enable_joint_ime_reranker_preference"
+            android:dialogTitle="@string/joint_ime_reranker_style_preference_title"
+            android:entries="@array/joint_ime_reranker_style_entries"
+            android:entryValues="@array/joint_ime_reranker_style_values"
+            android:key="joint_ime_reranker_style_preference"
+            android:title="@string/joint_ime_reranker_style_preference_title"
+            app:iconSpaceReserved="false"
+            app:useSimpleSummaryProvider="true" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/settings_nazuna_model_category_title">
+
+        <Preference
+            android:key="nazuna_model_select_preference"
+            android:title="@string/nazuna_model_select_title"
+            app:iconSpaceReserved="false" />
+
+        <Preference
+            android:key="nazuna_model_status_preference"
+            android:selectable="false"
+            android:title="@string/nazuna_model_status_title"
+            app:iconSpaceReserved="false"
+            app:summary="@string/nazuna_model_status_missing" />
+
+    </PreferenceCategory>
+
+</PreferenceScreen>

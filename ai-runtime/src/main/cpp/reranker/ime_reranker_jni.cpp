@@ -1,0 +1,211 @@
+#include <jni.h>
+#include "reranker.hpp"
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+struct RerankerHandle {
+    std::mutex mu;
+    ime::FimReranker reranker;
+};
+
+std::mutex g_registry_mutex;
+std::unordered_map<jlong, std::shared_ptr<RerankerHandle>> g_handles;
+std::atomic<jlong> g_next_handle{1};
+
+std::shared_ptr<RerankerHandle> get_handle(jlong id) {
+    std::lock_guard<std::mutex> lock(g_registry_mutex);
+    auto it = g_handles.find(id);
+    if (it == g_handles.end()) return nullptr;
+    return it->second;
+}
+
+std::string jstring_to_utf8(JNIEnv * env, jstring value) {
+    if (!value) return {};
+    const jsize len = env->GetStringLength(value);
+    if (len <= 0) return {};
+    const jchar * chars = env->GetStringChars(value, nullptr);
+    if (!chars) return {};
+    std::string out;
+    out.reserve(static_cast<size_t>(len) * 3);
+    for (jsize i = 0; i < len; ++i) {
+        uint32_t cp = chars[i];
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < len) {
+            uint32_t lo = chars[i + 1];
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000 + (((cp - 0xD800) << 10) | (lo - 0xDC00));
+                ++i;
+            }
+        }
+        if (cp < 0x80) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
+    env->ReleaseStringChars(value, chars);
+    return out;
+}
+
+ime::RerankMode to_rerank_mode(jint mode) {
+    switch (mode) {
+        case 1: return ime::RerankMode::FIM;
+        case 2: return ime::RerankMode::PROSE;
+        default: return ime::RerankMode::AUTO;
+    }
+}
+
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT jlong JNICALL
+Java_com_kazumaproject_ai_ImeRerankerEngine_nativeLoad(
+    JNIEnv * env,
+    jobject /*thiz*/,
+    jstring gguf_path,
+    jint n_threads,
+    jint mode,
+    jstring default_style
+) {
+    const std::string path = jstring_to_utf8(env, gguf_path);
+    if (path.empty()) return 0;
+
+    ime::RerankerOptions opts;
+    opts.n_threads = n_threads > 0 ? static_cast<int32_t>(n_threads) : 4;
+    opts.n_gpu_layers = 0;
+    opts.mode = to_rerank_mode(mode);
+    opts.default_style = jstring_to_utf8(env, default_style);
+    opts.quiet_logs = true;
+
+    auto holder = std::make_shared<RerankerHandle>();
+    if (!holder->reranker.load(path, opts)) {
+        return 0;
+    }
+
+    const jlong id = g_next_handle.fetch_add(1);
+    {
+        std::lock_guard<std::mutex> lock(g_registry_mutex);
+        g_handles.emplace(id, std::move(holder));
+    }
+    return id;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_kazumaproject_ai_ImeRerankerEngine_nativeEffectiveMode(
+    JNIEnv * /*env*/,
+    jobject /*thiz*/,
+    jlong handle_id
+) {
+    auto holder = get_handle(handle_id);
+    if (!holder) return -1;
+    std::lock_guard<std::mutex> lock(holder->mu);
+    return static_cast<jint>(holder->reranker.effective_mode());
+}
+
+/**
+ * Returns a flat float[] of length (2 + K):
+ *   [0] = elapsed_ms (float)
+ *   [1] = timed_out  (1.0f if timed out, 0.0f otherwise)
+ *   [2..2+K-1] = length-normalized log-likelihood scores for each candidate.
+ */
+JNIEXPORT jfloatArray JNICALL
+Java_com_kazumaproject_ai_ImeRerankerEngine_nativeScore(
+    JNIEnv * env,
+    jobject /*thiz*/,
+    jlong handle_id,
+    jstring left_context,
+    jstring right_context,
+    jstring reading,
+    jobjectArray candidates,
+    jfloat length_penalty,
+    jdouble timeout_ms,
+    jstring style
+) {
+    auto holder = get_handle(handle_id);
+    if (!holder || !candidates) return nullptr;
+
+    const jsize count = env->GetArrayLength(candidates);
+    if (count <= 0) return nullptr;
+
+    const std::string left = jstring_to_utf8(env, left_context);
+    const std::string right = jstring_to_utf8(env, right_context);
+    const std::string yomi = jstring_to_utf8(env, reading);
+    const std::string style_str = jstring_to_utf8(env, style);
+
+    std::vector<std::string> cands;
+    cands.reserve(static_cast<size_t>(count));
+    for (jsize i = 0; i < count; ++i) {
+        auto * elem = static_cast<jstring>(env->GetObjectArrayElement(candidates, i));
+        cands.push_back(jstring_to_utf8(env, elem));
+        if (elem) env->DeleteLocalRef(elem);
+    }
+
+    ime::ScoreResult res;
+    {
+        std::lock_guard<std::mutex> lock(holder->mu);
+        if (!holder->reranker.is_loaded()) return nullptr;
+        res = holder->reranker.score_with_metrics(
+            left,
+            right,
+            yomi,
+            cands,
+            static_cast<float>(length_penalty),
+            static_cast<double>(timeout_ms),
+            style_str
+        );
+    }
+
+    if (static_cast<jsize>(res.scores.size()) != count) return nullptr;
+
+    std::vector<jfloat> packed(static_cast<size_t>(count) + 2);
+    packed[0] = static_cast<jfloat>(res.elapsed_ms);
+    packed[1] = res.timed_out ? 1.0f : 0.0f;
+    for (jsize i = 0; i < count; ++i) {
+        packed[static_cast<size_t>(i) + 2] = static_cast<jfloat>(res.scores[static_cast<size_t>(i)]);
+    }
+
+    jfloatArray out = env->NewFloatArray(static_cast<jsize>(packed.size()));
+    if (!out) return nullptr;
+    env->SetFloatArrayRegion(out, 0, static_cast<jsize>(packed.size()), packed.data());
+    return out;
+}
+
+JNIEXPORT void JNICALL
+Java_com_kazumaproject_ai_ImeRerankerEngine_nativeUnload(
+    JNIEnv * /*env*/,
+    jobject /*thiz*/,
+    jlong handle_id
+) {
+    std::shared_ptr<RerankerHandle> holder;
+    {
+        std::lock_guard<std::mutex> lock(g_registry_mutex);
+        auto it = g_handles.find(handle_id);
+        if (it == g_handles.end()) return;
+        holder = std::move(it->second);
+        g_handles.erase(it);
+    }
+    if (holder) {
+        std::lock_guard<std::mutex> lock(holder->mu);
+        holder->reranker.unload();
+    }
+}
+
+}  // extern "C"

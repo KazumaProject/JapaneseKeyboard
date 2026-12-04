@@ -22,6 +22,7 @@
     <string name="candidate_label_correction">[Corrected]</string>
     <string name="candidate_label_ai">[AI]</string>
     <string name="candidate_label_translation">[Translated]</string>
+    <string name="candidate_label_kana_typo_correction">[校正]</string>
     <string name="candidate_indicator_settings">Character underline styles and colors</string>
     <string name="candidate_indicator_settings_summary">Customize katakana, full-width, half-width and half-width katakana.</string>
     <string name="candidate_indicator_katakana">Katakana</string>

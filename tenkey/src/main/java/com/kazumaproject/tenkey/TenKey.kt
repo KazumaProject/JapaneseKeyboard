@@ -47,6 +47,8 @@ import com.kazumaproject.core.domain.extensions.setDrawableAlpha
 import com.kazumaproject.core.domain.extensions.setDrawableSolidColor
 import com.kazumaproject.core.domain.key.Key
 import com.kazumaproject.core.domain.key.KeyInfo
+import com.kazumaproject.core.domain.spatial.SpatialKeyTouch
+import com.kazumaproject.core.domain.spatial.SpatialTouchEstimator
 import com.kazumaproject.core.domain.key.KeyMap
 import com.kazumaproject.core.domain.key.KeyRect
 import com.kazumaproject.core.domain.listener.FlickListener
@@ -243,6 +245,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
 
     // External listeners
     private var flickListener: FlickListener? = null
+    private var spatialTouchListener: ((SpatialKeyTouch) -> Unit)? = null
+    private var lastGestureDeltaX: Float = 0f
+    private var lastGestureDeltaY: Float = 0f
     private var longPressListener: LongPressListener? = null
     private var keyTouchCancelListener: KeyTouchCancelListener? = null
     private var inputModeChangedListener: ((InputMode) -> Unit)? = null
@@ -1534,6 +1539,10 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         this.flickListener = flickListener
     }
 
+    fun setOnSpatialTouchListener(listener: ((SpatialKeyTouch) -> Unit)?) {
+        this.spatialTouchListener = listener
+    }
+
     fun setOnFlickTextPreviewListener(listener: FlickTextPreviewListener?) {
         flickTextPreviewEmitter.listener = listener
     }
@@ -2267,22 +2276,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             )
         ) + sideKeySymbolModeKeyRects()
 
-        // If the touch falls inside any key's rectangle, return that enum
-        keyRects.forEach { rect ->
-            if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
-                return rect.key
-            }
-        }
-
-        // Otherwise return the nearest key by Euclidean distance
-        val nearest = keyRects.minByOrNull { rect ->
-            val centerX = (rect.left + rect.right) / 2
-            val centerY = (rect.top + rect.bottom) / 2
-            val dx = x - centerX
-            val dy = y - centerY
-            dx * dx + dy * dy
-        }
-        return nearest?.key ?: Key.NotSelected
+        return TenKeyHitTest.resolveKey(x, y, keyRects)
     }
 
     private fun sideKeySymbolModeKeyRects(): List<KeyRect> {
@@ -2507,6 +2501,8 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         val (distanceX, distanceY) = KeyboardGeometryMath.localDelta(
             finalX - pressedKey.initialX, finalY - pressedKey.initialY, anchor.rotation
         )
+        lastGestureDeltaX = distanceX
+        lastGestureDeltaY = distanceY
         return when (
             FlickGestureMath.cardinalDirection(
                 deltaX = distanceX,
@@ -2580,10 +2576,36 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
 
                 is KeyInfo.KeyTapFlickInfo -> {
                     if (gestureType != GestureType.Null && gestureType != GestureType.Down) {
+                        val committed = selection.text?.firstOrNull()
+                        if (committed != null) {
+                            val adjacentCandidates = if (spatialTouchListener != null) {
+                                resolveAdjacentSpatialCandidates(key, gestureType, committed)
+                            } else {
+                                emptyList()
+                            }
+                            val firstAdj = adjacentCandidates.firstOrNull()
+                            val extraAdj = if (adjacentCandidates.size > 1) adjacentCandidates.drop(1) else emptyList()
+                            spatialTouchListener?.invoke(
+                                SpatialTouchEstimator.estimateFlick12Key(
+                                    deltaX = lastGestureDeltaX,
+                                    deltaY = lastGestureDeltaY,
+                                    thresholdPx = flickThresholdPx,
+                                    tapChar = keyInfo.tap,
+                                    leftChar = keyInfo.flickLeft,
+                                    topChar = keyInfo.flickTop,
+                                    rightChar = keyInfo.flickRight,
+                                    bottomChar = keyInfo.flickBottom,
+                                    committedChar = committed,
+                                    adjacentKeyChar = firstAdj?.first,
+                                    adjacentBoundaryWeight = firstAdj?.second ?: 0f,
+                                    extraAdjacentCandidates = extraAdj,
+                                )
+                            )
+                        }
                         flickListener?.onFlick(
                             gestureType = gestureType,
                             key = key,
-                            char = selection.text?.firstOrNull()
+                            char = committed
                         )
                     }
                 }
@@ -2591,12 +2613,77 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         }
     }
 
+    /**
+     * Computes up to 2 physically adjacent 12-key character candidates when the initial touchdown
+     * landed near a key border (within 42% of key span from a neighbor key's bounds).
+     * Dead-center taps yield an empty list so clean input is never disturbed.
+     */
+    private fun resolveAdjacentSpatialCandidates(
+        pressed: Key,
+        gestureType: GestureType,
+        committedChar: Char,
+    ): List<Pair<Char, Float>> {
+        if (!::pressedKey.isInitialized || currentInputMode.value != InputMode.ModeJapanese) {
+            return emptyList()
+        }
+        val pressedView = getButtonFromKey(pressed) as? View ?: return emptyList()
+        val pWidth = pressedView.screenWidth().toFloat()
+        val pHeight = pressedView.screenHeight().toFloat()
+        val normSpan = minOf(pWidth, pHeight).coerceAtLeast(1f)
+        val downX = pressedKey.initialX
+        val downY = pressedKey.initialY
+
+        val borderBandRatio = 0.48f
+        val candidates = ArrayList<Pair<Char, Float>>(3)
+        for (neighborKey in SPATIAL_JAPANESE_CHARACTER_KEYS) {
+            if (neighborKey == pressed) continue
+            val nView = getButtonFromKey(neighborKey) as? View ?: continue
+            if (nView.visibility != View.VISIBLE) continue
+            val nLeft = nView.layoutXPosition().toFloat()
+            val nTop = nView.layoutYPosition().toFloat()
+            val nRight = nLeft + nView.screenWidth().toFloat()
+            val nBottom = nTop + nView.screenHeight().toFloat()
+            val dxRect = maxOf(0f, maxOf(nLeft - downX, downX - nRight))
+            val dyRect = maxOf(0f, maxOf(nTop - downY, downY - nBottom))
+            val borderDist = kotlin.math.hypot(dxRect.toDouble(), dyRect.toDouble()).toFloat()
+            val relDist = borderDist / normSpan
+            if (relDist > borderBandRatio) continue
+
+            val neighborInfo = currentInputMode.value.next(
+                keyMap = keyMap,
+                key = neighborKey,
+                isGojuon = false,
+            )
+            val neighborChar = resolveTextSelection(neighborInfo, gestureType).text?.firstOrNull() ?: continue
+            if (neighborChar == committedChar) continue
+            val proximity = (1f - relDist / borderBandRatio).coerceIn(0f, 1f)
+            val weight = (0.18f + 0.67f * proximity).coerceIn(0.18f, 0.85f)
+            candidates.add(neighborChar to weight)
+        }
+        if (candidates.size <= 1) return candidates
+        return candidates.sortedByDescending { it.second }.take(2)
+    }
+
+    private val SPATIAL_JAPANESE_CHARACTER_KEYS = listOf(
+        Key.KeyA,
+        Key.KeyKA,
+        Key.KeySA,
+        Key.KeyTA,
+        Key.KeyNA,
+        Key.KeyHA,
+        Key.KeyMA,
+        Key.KeyYA,
+        Key.KeyRA,
+        Key.KeyWA,
+        Key.KeyKutouten,
+    )
+
     private fun resolveFlickThresholdPx(sensitivity: Int): Float {
         return FlickGestureMath.thresholdPxForSensitivity(
             sensitivity = sensitivity,
             scaledTouchSlopPx = ViewConfiguration.get(context).scaledTouchSlop,
             sensitiveMultiplier = 1.5f,
-            normalMultiplier = 3.5f,
+            normalMultiplier = 2.5f,
             stableMultiplier = 4.25f
         )
     }

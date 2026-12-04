@@ -480,8 +480,8 @@ object AppPreference {
 
     private val FLICK_INPUT_ONLY = Pair("flick_input_only_preference", false)
     private val FLICK_EDITOR_PREVIEW = Pair(FLICK_EDITOR_PREVIEW_KEY, false)
-    private val OMISSION_SEARCH = Pair("omission_search_preference", false)
-    private val UNDO_ENABLE = Pair("undo_enable_preference", false)
+    private val OMISSION_SEARCH = Pair("omission_search_preference", true)
+    private val UNDO_ENABLE = Pair("undo_enable_preference", true)
     private val SPACE_HANKAKU_ENABLE = Pair("space_key_preference", false)
     private val CUSTOM_DIRECT_MODE_SPACE_HANKAKU_ENABLE =
         Pair("custom_direct_mode_space_hankaku_preference", true)
@@ -606,8 +606,8 @@ object AppPreference {
     private val CUSTOM_THEME_BORDER_COLOR = Pair("theme_custom_border_color", Color.BLACK)
 
     private val DELETE_KEY_LEFT_FLICK_PREFERENCE = Pair("delete_key_flick_left_preference", true)
-    private val DELETE_KEY_UP_FLICK_PREFERENCE = Pair("delete_key_flick_up_preference", false)
-    private val DELETE_KEY_DOWN_FLICK_PREFERENCE = Pair("delete_key_flick_down_preference", false)
+    private val DELETE_KEY_UP_FLICK_PREFERENCE = Pair("delete_key_flick_up_preference", true)
+    private val DELETE_KEY_DOWN_FLICK_PREFERENCE = Pair("delete_key_flick_down_preference", true)
     private val DEFAULT_CURSOR_MOVE_AFTER_COMMIT_TARGET_PAIRS = listOf(
         "()",
         "[]",
@@ -1002,7 +1002,7 @@ object AppPreference {
         Pair("enable_zenz_right_context_preference", false)
 
     private val TYPO_CORRECTION_JA_FLICK =
-        Pair("enable_typo_correction_japanese_flick_keyboard_preference", false)
+        Pair("enable_typo_correction_japanese_flick_keyboard_preference", true)
 
     private val TYPO_CORRECTION_EN_QWERTY =
         Pair("enable_typo_correction_qwerty_english_keyboard_preference", false)
@@ -1015,6 +1015,21 @@ object AppPreference {
 
     private val TYPO_CORRECTION_JA_FLICK_OFFSET_SCORE_PREFERENCE =
         Pair("enable_typo_correction_japanese_flick_keyboard_offset_score_preference", 3000)
+
+    private val ENABLE_JOINT_IME_RERANKER =
+        Pair("enable_joint_ime_reranker_preference", true)
+
+    private val JOINT_IME_RERANKER_STYLE =
+        Pair("joint_ime_reranker_style_preference", "standard")
+
+    private val NAZUNA_CUSTOM_MODEL_PATH =
+        Pair("nazuna_custom_model_path_preference", "")
+
+    private val NAZUNA_CUSTOM_MODEL_NAME =
+        Pair("nazuna_custom_model_name_preference", "")
+
+    private val ENABLE_SMART_JAPANESE_CORRECTION =
+        Pair("enable_smart_japanese_correction_preference", true)
 
     fun startInitialization(context: Context) {
         synchronized(initializationStartLock) {
@@ -5093,6 +5108,42 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(TYPO_CORRECTION_JA_FLICK.first, value)
+        }
+
+    var enable_joint_ime_reranker_preference: Boolean
+        get() = preferences.getBoolean(
+            ENABLE_JOINT_IME_RERANKER.first,
+            ENABLE_JOINT_IME_RERANKER.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(ENABLE_JOINT_IME_RERANKER.first, value)
+        }
+
+    var joint_ime_reranker_style_preference: String
+        get() = preferences.getString(
+            JOINT_IME_RERANKER_STYLE.first,
+            JOINT_IME_RERANKER_STYLE.second
+        ) ?: JOINT_IME_RERANKER_STYLE.second
+        set(value) = preferences.edit {
+            it.putString(JOINT_IME_RERANKER_STYLE.first, value)
+        }
+
+    var nazuna_custom_model_path_preference: String
+        get() = preferences.getString(
+            NAZUNA_CUSTOM_MODEL_PATH.first,
+            NAZUNA_CUSTOM_MODEL_PATH.second
+        ) ?: NAZUNA_CUSTOM_MODEL_PATH.second
+        set(value) = preferences.edit {
+            it.putString(NAZUNA_CUSTOM_MODEL_PATH.first, value)
+        }
+
+    var nazuna_custom_model_name_preference: String
+        get() = preferences.getString(
+            NAZUNA_CUSTOM_MODEL_NAME.first,
+            NAZUNA_CUSTOM_MODEL_NAME.second
+        ) ?: NAZUNA_CUSTOM_MODEL_NAME.second
+        set(value) = preferences.edit {
+            it.putString(NAZUNA_CUSTOM_MODEL_NAME.first, value)
         }
 
     var enable_typo_correction_qwerty_english_keyboard_preference: Boolean

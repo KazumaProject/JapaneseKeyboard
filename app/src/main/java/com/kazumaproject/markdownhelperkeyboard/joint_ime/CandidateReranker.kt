@@ -1,0 +1,185 @@
+package com.kazumaproject.markdownhelperkeyboard.joint_ime
+
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+
+/** Provenance bucket inside the unified Layer A + Layer B candidate pool (max K=12). */
+enum class CandidatePoolBucket {
+    LAYER_A_BASE,
+    LAYER_A_TAIL_PREDICTION,
+    LAYER_B_NEURAL,
+}
+
+/**
+ * Unified candidate feature record passed to Layer C ([CandidateReranker]) and [JointCandidateFusion].
+ */
+data class RerankCandidateInput(
+    val candidate: Candidate,
+    val surface: String,
+    val reading: String,
+    val viterbiCost: Int,
+    /** Normalized edit + spatial typo channel cost (clean exact = 0f). */
+    val typoChannelCost: Float,
+    /** Extra predicted characters beyond raw input length (non-prediction = 0). */
+    val predictedExtraChars: Int,
+    val isUserOrLearnedExact: Boolean,
+    val isStandaloneUnigram: Boolean,
+    val sourceBucket: CandidatePoolBucket = CandidatePoolBucket.LAYER_A_BASE,
+)
+
+/** Raw batch log-likelihood result returned by a PROSE LM scorer backend. */
+data class ProseScoreResult(
+    val scores: FloatArray,
+    val elapsedMs: Double,
+    val timedOut: Boolean,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ProseScoreResult) return false
+        return scores.contentEquals(other.scores) &&
+            elapsedMs == other.elapsedMs &&
+            timedOut == other.timedOut
+    }
+
+    override fun hashCode(): Int {
+        var result = scores.contentHashCode()
+        result = 31 * result + elapsedMs.hashCode()
+        result = 31 * result + timedOut.hashCode()
+        return result
+    }
+}
+
+/**
+ * Low-level batch PROSE scorer abstraction (implemented in Phase 2 via `ai-runtime` `llama.cpp` JNI).
+ */
+interface ProseLmScorer {
+    val isLoaded: Boolean
+
+    suspend fun scoreCandidates(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        candidates: List<String>,
+        style: String = "",
+        timeoutMs: Long = CandidateReranker.DEFAULT_TIMEOUT_MS,
+    ): ProseScoreResult?
+}
+
+/**
+ * Loosely-coupled Layer C candidate reranker interface (DESIGN.md Section 5.2).
+ *
+ * - Lite Edition always uses [NO_OP] (0 KB binary, 0 RAM, 0 CPU).
+ * - Full Edition uses [ProseBayesianCandidateReranker] when the user enables the PROSE reranker,
+ *   falling back cleanly to `null` (Phase 1 ordering) on timeout or error.
+ */
+interface CandidateReranker {
+    val isReady: Boolean
+
+    /**
+     * Synchronizes runtime lifecycle with the user preference flag.
+     * - When [enabled] is `false`, releases any loaded GGUF weights immediately (0 RAM).
+     * - When [enabled] is `true`, lazily loads the installed GGUF model on demand.
+     */
+    suspend fun syncEnabled(enabled: Boolean): Boolean = isReady
+
+    /** Releases native model/KV memory immediately. */
+    fun unload() {}
+
+    /**
+     * Fast synchronous cache lookup for an identical `(leftContext, rightContext, rawInput, pool)`
+     * query so repeat inputs and backspaces apply reranking immediately at 0ms with zero flicker.
+     */
+    fun getCachedRerank(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String = "standard",
+        candidates: List<RerankCandidateInput>,
+    ): List<Candidate>? = null
+
+    suspend fun rerank(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String = "",
+        candidates: List<RerankCandidateInput>,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): List<Candidate>?
+
+    companion object {
+        /**
+         * Async/inline rerank safety ceiling (ms). Typical latency with K<=8 & prefix-tree sharing
+         * on Pixel 6 is ~25-55ms, spiking to ~110-140ms when Tensor G1 clocks down to LITTLE cores.
+         * 300ms eliminates sporadic timeout fallbacks on identical readings, while any newer
+         * keystroke still supersedes/discards in-flight work immediately.
+         */
+        const val DEFAULT_TIMEOUT_MS: Long = 300L
+        const val MAX_LEFT_CONTEXT_CHARS: Int = 64
+        const val MAX_RIGHT_CONTEXT_CHARS: Int = 24
+
+        val NO_OP: CandidateReranker = object : CandidateReranker {
+            override val isReady: Boolean = false
+
+            override suspend fun rerank(
+                leftContext: String,
+                rightContext: String,
+                rawInput: String,
+                style: String,
+                candidates: List<RerankCandidateInput>,
+                timeoutMs: Long,
+            ): List<Candidate>? = null
+        }
+
+        fun clipLeftContext(text: String, maxChars: Int = MAX_LEFT_CONTEXT_CHARS): String {
+            if (text.length <= maxChars) return text
+            return text.substring(text.length - maxChars)
+        }
+
+        fun clipRightContext(text: String, maxChars: Int = MAX_RIGHT_CONTEXT_CHARS): String {
+            if (text.length <= maxChars) return text
+            return text.substring(0, maxChars)
+        }
+    }
+}
+
+/**
+ * Adapter combining any [ProseLmScorer] backend with context clipping, timeout fallback,
+ * and [JointCandidateFusion] Bayesian scoring + UserDict / standalone unigram protection.
+ */
+class ProseBayesianCandidateReranker(
+    private val scorer: ProseLmScorer,
+    private val fusionConfig: JointCandidateFusion.Config = JointCandidateFusion.Config(),
+) : CandidateReranker {
+
+    override val isReady: Boolean
+        get() = scorer.isLoaded
+
+    override suspend fun rerank(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        candidates: List<RerankCandidateInput>,
+        timeoutMs: Long,
+    ): List<Candidate>? {
+        if (!scorer.isLoaded || candidates.size <= 1) return null
+        val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
+        val clippedRight = CandidateReranker.clipRightContext(rightContext)
+        val surfaces = candidates.map { it.surface }
+        val result = scorer.scoreCandidates(
+            leftContext = clippedLeft,
+            rightContext = clippedRight,
+            rawInput = rawInput,
+            candidates = surfaces,
+            style = style,
+            timeoutMs = timeoutMs,
+        ) ?: return null
+        if (result.timedOut || result.scores.size != candidates.size) return null
+        return JointCandidateFusion.fuseAndRank(
+            candidates = candidates,
+            lmScores = result.scores,
+            config = fusionConfig,
+            hasExternalContext = clippedLeft.isNotEmpty() || clippedRight.isNotEmpty(),
+            rawInputLength = rawInput.length,
+        )?.map { it.input.candidate }
+    }
+}

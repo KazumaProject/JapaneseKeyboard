@@ -244,7 +244,21 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_UTILITY_LITERAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_TEMPLATE
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaInputNormalizer
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCandidateMerger
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidatePoolBuilder
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCorrector
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoDecodeConfig
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoMode
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoUserProtection
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.ShortWordDakutenRescue
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialTouchBuffer
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerifier
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ENGLISH
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ZENZ
@@ -1923,6 +1937,26 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val selectionActionRequestId = AtomicLong(0L)
     private val textMacroExecutionRequestId = AtomicLong(0L)
     private var selectionActionSession: SelectionActionSession? = null
+    @Volatile
+    private var flickTypoCorrectorInstance: KanaTypoCorrector? = null
+    private val candidateReranker: CandidateReranker by lazy {
+        CandidateRerankerProvider.create(applicationContext)
+    }
+    private val kanaTypoCorrectorLock = Any()
+    private var kanaTypoJob: Job? = null
+    private val kanaTypoRequestId = AtomicLong(0L)
+    private val kanaTypoCacheLock = Any()
+    private val spatialTouchBuffer = SpatialTouchBuffer()
+    private data class CachedKanaTypoResult(
+        val corrections: List<Candidate>,
+        val verified: List<ViterbiCorrectionVerifier.VerifiedCandidate>,
+    )
+
+    private val kanaTypoCache = object : LinkedHashMap<Triple<KanaTypoMode, String, String>, CachedKanaTypoResult>(32, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<Triple<KanaTypoMode, String, String>, CachedKanaTypoResult>?
+        ): Boolean = size > 64
+    }
 
     private var mainLayoutBinding: MainLayoutBinding? = null
     private var lastKeyboardLayoutRootView: View? = null
@@ -2214,8 +2248,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var clipboardPreviewVisibility: Boolean? = true
     private var clipboardPreviewTapToDelete: Boolean? = false
     private var isDeleteLeftFlickPreference: Boolean? = true
-    private var isDeleteUpFlickPreference: Boolean? = false
-    private var isDeleteDownFlickPreference: Boolean? = false
+    private var isDeleteUpFlickPreference: Boolean? = true
+    private var isDeleteDownFlickPreference: Boolean? = true
 
     @Volatile
     private var deleteKeyFlickTargetChars: Set<Char> = DEFAULT_DELETE_KEY_FLICK_TARGETS
@@ -2344,7 +2378,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var inputConversionBackgroundColor: Int? = "#55FF8800".toColorInt()
     private var inputConversionTextColor: Int? = Color.WHITE
 
-    private var enableTypoCorrectionJapaneseFlickKeyboardPreference: Boolean? = false
+    private var enableTypoCorrectionJapaneseFlickKeyboardPreference: Boolean? = true
     private var enableTypoCorrectionQwertyEnglishKeyboardPreference: Boolean? = false
 
     @Deprecated(
@@ -6790,6 +6824,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
                 ModeKeySizing.applyTenkey(floatingKeyboardLayoutBinding.keyboardViewFloating)
                 floatingKeyboardLayoutBinding.keyboardViewFloating.apply {
+                    setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
                     setOnFlickListener(object : FlickListener {
                         override fun onFlick(gestureType: GestureType, key: Key, char: Char?) {
                             if (isKeyboardLayoutEditModeActive()) return
@@ -6930,8 +6965,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 qwertyView.setNumberKeyFlickDownChars(qwertyNumberKeyFlickDownChars)
 
                 qwertyView.setDeleteLeftFlickEnabled(isDeleteLeftFlickPreference ?: true)
-                qwertyView.setDeleteUpFlickEnabled(isDeleteUpFlickPreference ?: false)
-                qwertyView.setDeleteDownFlickEnabled(isDeleteDownFlickPreference ?: false)
+                qwertyView.setDeleteUpFlickEnabled(isDeleteUpFlickPreference ?: true)
+                qwertyView.setDeleteDownFlickEnabled(isDeleteDownFlickPreference ?: true)
 
                 if (isKeyboardFloatingMode == true) {
                     suggestionRecyclerView.adapter = null
@@ -7115,6 +7150,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewSelection.publish(null)
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardLayoutInflation.clear(this)
         beginZenzRerankRequest()
+        candidateReranker.unload()
         clearEnglishCorrection()
         cancelMorseInputs(clearPattern = true)
         gemmaFloatingCoordinator?.destroy()
@@ -7160,6 +7196,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         gemmaMediaPanelController = null
         gemmaHandwritingController?.destroy()
         gemmaHandwritingController = null
+        cancelKanaTypoTask()
+        synchronized(kanaTypoCorrectorLock) {
+            flickTypoCorrectorInstance?.close()
+            flickTypoCorrectorInstance = null
+        }
         handwritingModeActive = false
         pendingGemmaPickedImagePath?.let { path ->
             runCatching { File(path).delete() }
@@ -11396,8 +11437,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun currentDeleteKeyFlickSettings(): DeleteKeyFlickSettings {
         return DeleteKeyFlickSettings(
             left = isDeleteLeftFlickPreference ?: true,
-            up = isDeleteUpFlickPreference ?: false,
-            down = isDeleteDownFlickPreference ?: false
+            up = isDeleteUpFlickPreference ?: true,
+            down = isDeleteDownFlickPreference ?: true
         )
     }
 
@@ -11912,6 +11953,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         ModeKeySizing.applyTenkey(floatingKeyboardLayoutBinding.keyboardViewFloating)
         floatingKeyboardLayoutBinding.keyboardViewFloating.apply {
+            setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
             setOnFlickListener(object : FlickListener {
                 override fun onFlick(gestureType: GestureType, key: Key, char: Char?) {
                     activateSplitView(floatingKeyboardLayoutBinding.keyboardViewFloating)
@@ -12116,6 +12158,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     cancelOngoingLongPressForKey(key)
                 }
             })
+            setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
             setOnFlickListener(object : FlickListener {
                 override fun onFlick(gestureType: GestureType, key: Key, char: Char?) {
                     if (isKeyboardLayoutEditModeActive()) return
@@ -20590,9 +20633,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String,
         candidates: List<Candidate>,
         token: CandidateRequestToken? = null,
-    ) {
+    ): List<Candidate>? {
         if (!shouldApplyCandidateResult(insertString, token)) {
-            return
+            return null
         }
         val localCandidates = candidates.withoutZenzLiveSlot(insertString)
         if (
@@ -20613,10 +20656,137 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             input = insertString,
             candidates = displayedCandidatesWithZenz,
         )
+        val fullCandidates = composeUtilityCandidates(insertString, localCandidates)
+
+        val kanaTypoEligible =
+            currentInputModeForSession == InputMode.ModeJapanese &&
+                currentInputType !in passwordTypes &&
+                stringInTail.get().isEmpty() &&
+                insertString.length in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS
+        val kanaTypoMode = if (kanaTypoEligible) resolveKanaTypoMode() else null
+        val spatialPriors = if (kanaTypoMode != null) {
+            spatialTouchBuffer.buildPriorsForReading(
+                normalizedReading = KanaInputNormalizer.normalize(insertString),
+                mode = kanaTypoMode,
+            )
+        } else {
+            null
+        }
+        val omissionEnabledForKanaTypo = appPreference.omission_search_preference == true
+        val flickTypoEnabledForKanaTypo =
+            kanaTypoMode == KanaTypoMode.FLICK && enableTypoCorrectionJapaneseFlickKeyboardPreference == true
+        // Confirmed design rule: 12-key Flick specialist on Full edition only (Lite/F-Droid stays
+        // pure JVM with 0 native AI libs); when Flick typo preference is OFF, disable neural model.
+        val neuralCorrectionActiveForMode =
+            CandidateRerankerProvider.isSupported &&
+                kanaTypoMode == KanaTypoMode.FLICK &&
+                flickTypoEnabledForKanaTypo
+        val spatialSig = spatialTouchBuffer.spatialCacheSignature(spatialPriors) +
+            (if (omissionEnabledForKanaTypo) "|O1" else "|O0") +
+            (if (flickTypoEnabledForKanaTypo) "|F1" else "|F0") +
+            "|U${userDictionaryRepository.conversionRevision}|L${learnRepository.conversionRevision}"
+        val jointRerankerEnabled = CandidateRerankerProvider.isSupported &&
+            appPreference.enable_joint_ime_reranker_preference
+        if (!jointRerankerEnabled) {
+            candidateReranker.unload()
+        }
+
+        val cachedResult = if (kanaTypoMode != null && neuralCorrectionActiveForMode) {
+            getCachedKanaTypoCorrections(kanaTypoMode, insertString, spatialSig)
+        } else {
+            null
+        }
+        val cachedCorrections = cachedResult?.corrections
+        val cachedVerified = cachedResult?.verified.orEmpty()
+
+        // When Layer C is active, avoid blindly pre-merging Layer B neural candidates at Rank #1
+        // before Layer C scores them (prevents cached hallucinations from flashing); keep pre-merge
+        // for non-Layer-C mode or ShortWordDakutenRescue (where verified is empty).
+        val shouldPreMergeCachedCorrections = !cachedCorrections.isNullOrEmpty() &&
+            (!jointRerankerEnabled || cachedVerified.isEmpty())
+        val baseDisplayedCandidates = if (shouldPreMergeCachedCorrections) {
+            KanaTypoCandidateMerger.mergeWithOriginal(displayedCandidates, cachedCorrections!!)
+        } else {
+            displayedCandidates
+        }
+        val baseFullCandidates = if (shouldPreMergeCachedCorrections) {
+            KanaTypoCandidateMerger.mergeWithOriginal(fullCandidates, cachedCorrections!!)
+        } else {
+            fullCandidates
+        }
+
+        // Deterministic Layer C rerank BEFORE updating the candidate strip (0ms cache hit or full
+        // DEFAULT_TIMEOUT_MS safety ceiling) so the same (left, right, reading) always produces
+        // the exact same candidate order in ONE single paint with zero coin-flip timeouts.
+        // Skip Layer C on short clean standalone words with NO external context (`ろく`, `ろぐ`, `きる`)
+        // so dictionary frequency ordering stays 100% deterministic at 0ms.
+        val rerankerEligibleForInput = jointRerankerEnabled &&
+            !isHenkan.get() &&
+            insertString.length >= 2 &&
+            displayedCandidates.size > 1
+        val rerankerContext = if (rerankerEligibleForInput) {
+            readRerankerContext(insertString)
+        } else {
+            "" to ""
+        }
+        val (lc, rc) = rerankerContext
+        val isZeroContextShortClean = lc.isEmpty() &&
+            rc.isEmpty() &&
+            insertString.length <= 3 &&
+            cachedVerified.isEmpty() &&
+            baseDisplayedCandidates.firstOrNull()?.let { it.correctionMask == 0 } == true
+
+        val inlineRerankPool = if (
+            rerankerEligibleForInput &&
+            !isZeroContextShortClean &&
+            candidateReranker.isReady
+        ) {
+            val syncPool = JointCandidatePoolBuilder.buildPool(
+                rawInput = insertString,
+                layerACandidates = baseDisplayedCandidates,
+                layerBVerified = cachedVerified,
+                maxPoolSize = 8,
+            )
+            if (syncPool.size > 1) {
+                val rerankerStyle = appPreference.joint_ime_reranker_style_preference
+                candidateReranker.getCachedRerank(lc, rc, insertString, rerankerStyle, syncPool)
+                    ?: withContext(Dispatchers.Default) {
+                        runCatching {
+                            candidateReranker.rerank(
+                                leftContext = lc,
+                                rightContext = rc,
+                                rawInput = insertString,
+                                style = rerankerStyle,
+                                candidates = syncPool,
+                                timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
+                            )
+                        }.getOrNull()
+                    }
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        if (inlineRerankPool != null && !shouldApplyCandidateResult(insertString, token)) {
+            return null
+        }
+        val inlineRerankApplied = inlineRerankPool != null || isZeroContextShortClean
+        val finalDisplayedCandidates = if (inlineRerankPool != null) {
+            JointCandidatePoolBuilder.mergeRerankedWithRemainder(inlineRerankPool, baseDisplayedCandidates)
+        } else {
+            baseDisplayedCandidates
+        }
+        val finalFullCandidates = if (inlineRerankPool != null) {
+            JointCandidatePoolBuilder.mergeRerankedWithRemainder(inlineRerankPool, baseFullCandidates)
+        } else {
+            baseFullCandidates
+        }
+
         if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
             if (!suppressSuggestions) {
                 updateFloatingCandidatesOnMain(
-                    candidates = displayedCandidates.map {
+                    candidates = finalDisplayedCandidates.map {
                         it.toFloatingCandidateItem()
                     },
                     insertString = insertString,
@@ -20626,18 +20796,67 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             if (!suppressSuggestions) {
                 updateSuggestionAdaptersOnMain(
-                    candidates = displayedCandidates,
+                    candidates = finalDisplayedCandidates,
                     insertString = insertString,
-                    fullCandidates = composeUtilityCandidates(insertString, localCandidates),
+                    fullCandidates = finalFullCandidates,
                     token = token,
                 )
             }
+        }
+
+        // For short 2-char inputs (e.g. `きる`), Layer A dual-budget already covers typos; bypass slow
+        // Layer B ONNX (~42ms) and run Layer C directly (~25ms) for snappy, stable homophone selection.
+        // Never asynchronously reshuffle candidates while user is actively cycling with Space/変換.
+        val shouldRunLayerB = kanaTypoMode != null &&
+            !isHenkan.get() &&
+            neuralCorrectionActiveForMode &&
+            cachedResult == null &&
+            (!jointRerankerEnabled || insertString.length >= 3)
+
+        if (shouldRunLayerB) {
+            schedulePreConversionKanaTypoCorrection(
+                insertString = insertString,
+                mode = kanaTypoMode!!,
+                omissionSearchEnabled = omissionEnabledForKanaTypo,
+                flickTypoEnabled = flickTypoEnabledForKanaTypo,
+                spatialPriors = spatialPriors,
+                spatialSig = spatialSig,
+                originalDisplayedCandidates = displayedCandidates,
+                originalFullCandidates = fullCandidates,
+                currentlyDisplayedCandidates = finalDisplayedCandidates,
+                token = token,
+                jointRerankerEnabled = jointRerankerEnabled,
+                inlineRerankAlreadyApplied = inlineRerankApplied,
+                capturedLeftContext = lc,
+                capturedRightContext = rc,
+            )
+        } else if (
+            rerankerEligibleForInput &&
+            !inlineRerankApplied &&
+            !isZeroContextShortClean
+        ) {
+            scheduleJointCandidateRerankOnly(
+                insertString = insertString,
+                originalDisplayedCandidates = baseDisplayedCandidates,
+                originalFullCandidates = baseFullCandidates,
+                currentlyDisplayedCandidates = finalDisplayedCandidates,
+                layerBVerified = cachedVerified,
+                token = token,
+                capturedLeftContext = lc,
+                capturedRightContext = rc,
+            )
+        } else if (!kanaTypoEligible || !neuralCorrectionActiveForMode) {
+            if (insertString.isEmpty()) {
+                spatialTouchBuffer.clear()
+            }
+            cancelKanaTypoTask()
         }
 
         if (zenzEnableStatePreference == true) {
             filteredCandidateList = localCandidates
             lastLocalUpdatedInput.emit(insertString)
         }
+        return finalDisplayedCandidates
     }
 
     private fun composeUtilityCandidates(
@@ -20718,6 +20937,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun clearSuggestionStateAfterCommit() {
+        cancelKanaTypoTask()
+        spatialTouchBuffer.clear()
         clearZenzLiveSlot("commit")
         setSuggestionAdaptersOnMain(emptyList())
         filteredCandidateList = emptyList()
@@ -20730,7 +20951,514 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         refreshReconversionUi()
     }
 
+    private fun getOrCreateKanaTypoCorrector(mode: KanaTypoMode): KanaTypoCorrector {
+        check(mode == KanaTypoMode.FLICK) { "Only FLICK mode is enabled in pure-C++ v4 runtime" }
+        flickTypoCorrectorInstance?.let { return it }
+        return synchronized(kanaTypoCorrectorLock) {
+            flickTypoCorrectorInstance ?: KanaTypoCorrector.fromContext(
+                context = applicationContext,
+                assetDir = KanaTypoCorrector.FLICK_V4_ASSET_DIR,
+                decodeConfig = KanaTypoDecodeConfig.v4FlickPreset(),
+            ).also { flickTypoCorrectorInstance = it }
+        }
+    }
+
+    private fun resolveKanaTypoMode(): KanaTypoMode {
+        val isQwertyRomaji =
+            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY && currentQwertyRomajiModeForSession) ||
+                (qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode) ||
+                (physicalKeyboardEnable.replayCache.firstOrNull() == true)
+        return if (isQwertyRomaji) KanaTypoMode.QWERTY else KanaTypoMode.FLICK
+    }
+
+    private fun getCachedKanaTypoCorrections(
+        mode: KanaTypoMode,
+        input: String,
+        spatialSig: String,
+    ): CachedKanaTypoResult? =
+        synchronized(kanaTypoCacheLock) { kanaTypoCache[Triple(mode, input, spatialSig)] }
+
+    private fun putCachedKanaTypoCorrections(
+        mode: KanaTypoMode,
+        input: String,
+        spatialSig: String,
+        candidates: List<Candidate>,
+        verified: List<ViterbiCorrectionVerifier.VerifiedCandidate> = emptyList(),
+    ) {
+        synchronized(kanaTypoCacheLock) {
+            kanaTypoCache[Triple(mode, input, spatialSig)] = CachedKanaTypoResult(candidates, verified)
+        }
+    }
+
+    private fun cancelKanaTypoTask() {
+        kanaTypoRequestId.incrementAndGet()
+        kanaTypoJob?.cancel()
+        kanaTypoJob = null
+    }
+
+    private fun hasVisibleCandidateOrderChange(
+        before: List<Candidate>,
+        after: List<Candidate>,
+        visibleWindow: Int = 6,
+    ): Boolean {
+        val count = minOf(visibleWindow, maxOf(before.size, after.size))
+        for (i in 0 until count) {
+            val a = before.getOrNull(i)?.string
+            val b = after.getOrNull(i)?.string
+            if (a != b) return true
+        }
+        return false
+    }
+
+    private fun scheduleJointCandidateRerankOnly(
+        insertString: String,
+        originalDisplayedCandidates: List<Candidate>,
+        originalFullCandidates: List<Candidate>,
+        currentlyDisplayedCandidates: List<Candidate> = originalDisplayedCandidates,
+        layerBVerified: List<ViterbiCorrectionVerifier.VerifiedCandidate> = emptyList(),
+        token: CandidateRequestToken?,
+        capturedLeftContext: String = "",
+        capturedRightContext: String = "",
+    ) {
+        kanaTypoJob?.cancel()
+        val requestId = kanaTypoRequestId.incrementAndGet()
+        kanaTypoJob = ioScope.launch {
+            if (!candidateReranker.syncEnabled(true)) return@launch
+            if (kanaTypoRequestId.get() != requestId) return@launch
+            val pool = JointCandidatePoolBuilder.buildPool(
+                rawInput = insertString,
+                layerACandidates = originalDisplayedCandidates,
+                layerBVerified = layerBVerified,
+                maxPoolSize = 8,
+            )
+            if (pool.size <= 1) return@launch
+            val rerankedPool = runCatching {
+                candidateReranker.rerank(
+                    leftContext = capturedLeftContext,
+                    rightContext = capturedRightContext,
+                    rawInput = insertString,
+                    style = appPreference.joint_ime_reranker_style_preference,
+                    candidates = pool,
+                    timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
+                )
+            }.getOrNull() ?: return@launch
+
+            if (kanaTypoRequestId.get() != requestId) return@launch
+            withContext(Dispatchers.Main) {
+                if (kanaTypoRequestId.get() != requestId) return@withContext
+                if (isHenkan.get()) return@withContext
+                if (!shouldApplyCandidateResult(insertString, token)) return@withContext
+                val mergedDisplayed = JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, originalDisplayedCandidates)
+                if (!hasVisibleCandidateOrderChange(currentlyDisplayedCandidates, mergedDisplayed)) return@withContext
+                val mergedFull = JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, originalFullCandidates)
+                if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
+                    if (!suppressSuggestions) {
+                        updateFloatingCandidatesOnMain(
+                            candidates = mergedDisplayed.map { it.toFloatingCandidateItem() },
+                            insertString = insertString,
+                            token = token,
+                        )
+                    }
+                } else {
+                    if (!suppressSuggestions) {
+                        updateSuggestionAdaptersOnMain(
+                            candidates = mergedDisplayed,
+                            insertString = insertString,
+                            fullCandidates = mergedFull,
+                            token = token,
+                        )
+                    }
+                }
+                if (
+                    shouldStartLiveConversion(insertString) &&
+                    !hasConvertedKatakana &&
+                    inputString.value == insertString &&
+                    mergedDisplayed.isNotEmpty()
+                ) {
+                    val topLiveCandidate = candidateForAutomaticApplication(insertString, mergedDisplayed.first())
+                    if (topLiveCandidate != null && getCandidateCommitString(topLiveCandidate) != lastCandidate) {
+                        applyFirstSuggestion(topLiveCandidate)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun readRerankerContext(insertString: String): Pair<String, String> {
+        val activeComposing = lastCandidate?.takeIf {
+            it.isNotEmpty() && (isHenkan.get() || shouldStartLiveConversion(insertString))
+        }
+        val extraStripLen = maxOf(insertString.length, activeComposing?.length ?: 0)
+        val leftRaw = runCatching {
+            currentInputConnection?.getTextBeforeCursor(
+                CandidateReranker.MAX_LEFT_CONTEXT_CHARS + extraStripLen,
+                0,
+            )?.toString().orEmpty()
+        }.getOrDefault("")
+        val strippedLeft = when {
+            leftRaw.endsWith(insertString) -> leftRaw.dropLast(insertString.length)
+            !activeComposing.isNullOrEmpty() && leftRaw.endsWith(activeComposing) ->
+                leftRaw.dropLast(activeComposing.length)
+            else -> leftRaw
+        }
+        val leftContext = strippedLeft.substringAfterLast('\n')
+        val rightContext = runCatching {
+            currentInputConnection?.getTextAfterCursor(
+                CandidateReranker.MAX_RIGHT_CONTEXT_CHARS,
+                0,
+            )?.toString().orEmpty()
+        }.getOrDefault("").substringBefore('\n')
+        return leftContext to rightContext
+    }
+
+    private fun schedulePreConversionKanaTypoCorrection(
+        insertString: String,
+        mode: KanaTypoMode,
+        omissionSearchEnabled: Boolean,
+        flickTypoEnabled: Boolean,
+        spatialPriors: List<SpatialCharPrior?>?,
+        spatialSig: String,
+        originalDisplayedCandidates: List<Candidate>,
+        originalFullCandidates: List<Candidate>,
+        currentlyDisplayedCandidates: List<Candidate> = originalDisplayedCandidates,
+        token: CandidateRequestToken?,
+        jointRerankerEnabled: Boolean = false,
+        inlineRerankAlreadyApplied: Boolean = false,
+        capturedLeftContext: String = "",
+        capturedRightContext: String = "",
+    ) {
+        kanaTypoJob?.cancel()
+        val requestId = kanaTypoRequestId.incrementAndGet()
+        val omissionOffsetScore = appPreference.omission_search_offset_score_preference
+        val flickOffsetScore =
+            enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 3000
+        kanaTypoJob = ioScope.launch {
+            // Brief typing-settle debounce so rapid continuous keystrokes don't burn Layer B ONNX
+            // CPU mid-word or produce delayed candidate bar flicker.
+            delay(65L)
+            if (kanaTypoRequestId.get() != requestId) return@launch
+            val totalStartNs = System.nanoTime()
+            val protectedByUserOrLearned =
+                KanaTypoUserProtection.isProtectedByOriginalCandidates(insertString, originalDisplayedCandidates) ||
+                    runCatching {
+                        userDictionaryRepository.exactMatchesForConversion(insertString).isNotEmpty() ||
+                            (learnedRepositoryForSuggestion()?.findExactMatchesForConversion(insertString)?.isNotEmpty() == true)
+                    }.getOrDefault(false)
+            if (protectedByUserOrLearned) {
+                putCachedKanaTypoCorrections(mode, insertString, spatialSig, emptyList())
+                return@launch
+            }
+            val topK = runCatching {
+                getOrCreateKanaTypoCorrector(mode).correctTopK(
+                    rawReading = insertString,
+                    mode = mode,
+                    spatialPriors = spatialPriors,
+                )
+            }.onFailure { error ->
+                if (error !is CancellationException) {
+                    Timber.d(error, "KanaTypoCorrector skipped for mode=%s", mode)
+                }
+            }.getOrNull() ?: return@launch
+
+            if (kanaTypoRequestId.get() != requestId) return@launch
+
+            // When Sumire's LOUDS omission search (修飾キー省略入力) is ON, it already covers
+            // isolated dakuten/handakuten/small-kana words across the full system dictionary.
+            val canTryShortWordFallback = !omissionSearchEnabled &&
+                mode == KanaTypoMode.FLICK &&
+                topK.normalizedInput.length in ShortWordDakutenRescue.MIN_LENGTH..ShortWordDakutenRescue.MAX_LENGTH
+
+            if (!topK.hasCorrections && (!canTryShortWordFallback || !ShortWordDakutenRescue.isEligible(topK.normalizedInput, originalDisplayedCandidates))) {
+                putCachedKanaTypoCorrections(mode, insertString, spatialSig, emptyList())
+                if (inlineRerankAlreadyApplied) {
+                    return@launch
+                }
+                if (jointRerankerEnabled && candidateReranker.syncEnabled(true)) {
+                    val pool = JointCandidatePoolBuilder.buildPool(
+                        rawInput = insertString,
+                        layerACandidates = originalDisplayedCandidates,
+                        layerBVerified = emptyList(),
+                        maxPoolSize = 8,
+                    )
+                    if (pool.size > 1) {
+                        val rerankedPool = runCatching {
+                            candidateReranker.rerank(
+                                leftContext = capturedLeftContext,
+                                rightContext = capturedRightContext,
+                                rawInput = insertString,
+                                style = appPreference.joint_ime_reranker_style_preference,
+                                candidates = pool,
+                                timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
+                            )
+                        }.getOrNull()
+                        if (rerankedPool != null && kanaTypoRequestId.get() == requestId) {
+                            withContext(Dispatchers.Main) {
+                                if (kanaTypoRequestId.get() != requestId) return@withContext
+                                if (isHenkan.get()) return@withContext
+                                if (!shouldApplyCandidateResult(insertString, token)) return@withContext
+                                val mergedDisplayed = JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, originalDisplayedCandidates)
+                                if (!hasVisibleCandidateOrderChange(currentlyDisplayedCandidates, mergedDisplayed)) return@withContext
+                                val mergedFull = JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, originalFullCandidates)
+                                if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
+                                    if (!suppressSuggestions) {
+                                        updateFloatingCandidatesOnMain(
+                                            candidates = mergedDisplayed.map { it.toFloatingCandidateItem() },
+                                            insertString = insertString,
+                                            token = token,
+                                        )
+                                    }
+                                } else if (!suppressSuggestions) {
+                                    updateSuggestionAdaptersOnMain(
+                                        candidates = mergedDisplayed,
+                                        insertString = insertString,
+                                        fullCandidates = mergedFull,
+                                        token = token,
+                                    )
+                                }
+                                if (
+                                    shouldStartLiveConversion(insertString) &&
+                                    !hasConvertedKatakana &&
+                                    inputString.value == insertString &&
+                                    mergedDisplayed.isNotEmpty()
+                                ) {
+                                    val topLiveCandidate = candidateForAutomaticApplication(insertString, mergedDisplayed.first())
+                                    if (topLiveCandidate != null && getCandidateCommitString(topLiveCandidate) != lastCandidate) {
+                                        applyFirstSuggestion(topLiveCandidate)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return@launch
+            }
+
+            val engine = awaitKanaKanjiEngineOrNull() ?: return@launch
+            if (kanaTypoRequestId.get() != requestId) return@launch
+
+            val (originalConverted, evaluatedReadings) = withContext(kanaKanjiConversionDispatcher) {
+                if (kanaTypoRequestId.get() != requestId) {
+                    return@withContext emptyList<Candidate>() to emptyList<ViterbiCorrectionVerifier.EvaluatedReading>()
+                }
+                val noPredictionConfig = predictionConfig.copy(japanesePredictionEnabled = false)
+                val baseConverted = runCatching {
+                    engine.getCandidatesWithoutPrediction(
+                        input = insertString,
+                        n = 1,
+                        enabledDictionaryCategories = enabledDictionaryCategories,
+                        userDictionaryRepository = userDictionaryRepository,
+                        learnRepository = null,
+                        isOmissionSearchEnable = omissionSearchEnabled,
+                        enableTypoCorrectionJapaneseFlick = flickTypoEnabled,
+                        typoCorrectionOffsetScore = flickOffsetScore,
+                        omissionSearchOffsetScore = omissionOffsetScore,
+                        beamWidth = conversionBeamWidth,
+                        incrementalSessionState = null,
+                        predictionConfig = noPredictionConfig,
+                        spatialPriors = if (flickTypoEnabled) spatialPriors else null,
+                    )
+                }.getOrDefault(emptyList())
+
+                val evaluated = ArrayList<ViterbiCorrectionVerifier.EvaluatedReading>(topK.candidates.size)
+                for (rc in topK.candidates) {
+                    if (kanaTypoRequestId.get() != requestId) {
+                        return@withContext emptyList<Candidate>() to emptyList<ViterbiCorrectionVerifier.EvaluatedReading>()
+                    }
+                    val converted = runCatching {
+                        engine.getCandidatesWithoutPrediction(
+                            input = rc.reading,
+                            n = KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES,
+                            enabledDictionaryCategories = enabledDictionaryCategories,
+                            userDictionaryRepository = userDictionaryRepository,
+                            learnRepository = null,
+                            isOmissionSearchEnable = omissionSearchEnabled,
+                            enableTypoCorrectionJapaneseFlick = false,
+                            typoCorrectionOffsetScore = 3000,
+                            omissionSearchOffsetScore = omissionOffsetScore,
+                            beamWidth = conversionBeamWidth,
+                            incrementalSessionState = null,
+                            predictionConfig = noPredictionConfig,
+                        )
+                    }.getOrDefault(emptyList())
+                    evaluated.add(
+                        ViterbiCorrectionVerifier.EvaluatedReading(
+                            readingCandidate = rc,
+                            convertedCandidates = converted,
+                        )
+                    )
+                }
+                baseConverted to evaluated
+            }
+
+            if (kanaTypoRequestId.get() != requestId) return@launch
+
+            val verified = ViterbiCorrectionVerifier.verifyAndSelect(
+                originalInput = insertString,
+                originalNormalized = topK.normalizedInput,
+                originalConverted = originalConverted,
+                evaluatedReadings = evaluatedReadings,
+            )
+            var correctionCandidates = verified.map { it.candidate }
+
+            // Dictionary-backed short-word dakuten/handakuten fallback (e.g. `ろくいん`->`ログイン`, `はすわーと`->`パスワード`)
+            if (correctionCandidates.isEmpty() &&
+                canTryShortWordFallback &&
+                ShortWordDakutenRescue.isEligible(topK.normalizedInput, originalConverted)
+            ) {
+                val shortReadings = ShortWordDakutenRescue.generateCandidateReadings(topK.normalizedInput)
+                if (shortReadings.isNotEmpty()) {
+                    val evaluatedShort = withContext(kanaKanjiConversionDispatcher) {
+                        val noPredictionConfig = predictionConfig.copy(japanesePredictionEnabled = false)
+                        val list = ArrayList<Pair<String, List<Candidate>>>(shortReadings.size)
+                        for (sr in shortReadings) {
+                            if (kanaTypoRequestId.get() != requestId) return@withContext emptyList()
+                            val conv = runCatching {
+                                engine.getCandidatesWithoutPrediction(
+                                    input = sr,
+                                    n = KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES,
+                                    enabledDictionaryCategories = enabledDictionaryCategories,
+                                    userDictionaryRepository = userDictionaryRepository,
+                                    learnRepository = null,
+                                    isOmissionSearchEnable = false,
+                                    enableTypoCorrectionJapaneseFlick = false,
+                                    typoCorrectionOffsetScore = 3000,
+                                    omissionSearchOffsetScore = 1900,
+                                    beamWidth = conversionBeamWidth,
+                                    incrementalSessionState = null,
+                                    predictionConfig = noPredictionConfig,
+                                )
+                            }.getOrDefault(emptyList())
+                            list.add(sr to conv)
+                        }
+                        list
+                    }
+                    if (kanaTypoRequestId.get() != requestId) return@launch
+                    correctionCandidates = ShortWordDakutenRescue.selectVerified(
+                        originalInput = insertString,
+                        originalConverted = originalConverted,
+                        evaluatedReadings = evaluatedShort,
+                    )
+                }
+            }
+
+            putCachedKanaTypoCorrections(mode, insertString, spatialSig, correctionCandidates, verified)
+
+            if (BuildConfig.DEBUG) {
+                val totalMs = (System.nanoTime() - totalStartNs) / 1_000_000L
+                Timber.d(
+                    "KanaTypo hybrid mode=%s onnx=%dms total=%dms branches=%d accepted=%d",
+                    mode,
+                    topK.latencyMs,
+                    totalMs,
+                    topK.candidates.size,
+                    correctionCandidates.size,
+                )
+            }
+
+            // If Layer B found nothing new and inline Layer C already painted the final reranked
+            // strip on this keystroke, exit immediately with zero extra work or repaint.
+            if (inlineRerankAlreadyApplied && correctionCandidates.isEmpty() && verified.isEmpty()) {
+                return@launch
+            }
+
+            val rerankedPool = if (jointRerankerEnabled && candidateReranker.syncEnabled(true)) {
+                val pool = JointCandidatePoolBuilder.buildPool(
+                    rawInput = insertString,
+                    layerACandidates = originalDisplayedCandidates,
+                    layerBVerified = verified,
+                    maxPoolSize = 8,
+                )
+                if (pool.size > 1) {
+                    runCatching {
+                        candidateReranker.rerank(
+                            leftContext = capturedLeftContext,
+                            rightContext = capturedRightContext,
+                            rawInput = insertString,
+                            style = appPreference.joint_ime_reranker_style_preference,
+                            candidates = pool,
+                            timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
+                        )
+                    }.getOrNull()
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+
+            if (kanaTypoRequestId.get() != requestId) return@launch
+            if (correctionCandidates.isEmpty() && rerankedPool == null) return@launch
+
+            withContext(Dispatchers.Main) {
+                if (kanaTypoRequestId.get() != requestId) return@withContext
+                if (isHenkan.get()) return@withContext
+                if (!shouldApplyCandidateResult(insertString, token)) return@withContext
+
+                val baseDisplayed = if (correctionCandidates.isNotEmpty()) {
+                    KanaTypoCandidateMerger.mergeWithOriginal(
+                        originalCandidates = originalDisplayedCandidates,
+                        correctionCandidates = correctionCandidates,
+                    )
+                } else {
+                    originalDisplayedCandidates
+                }
+                val baseFull = if (correctionCandidates.isNotEmpty()) {
+                    KanaTypoCandidateMerger.mergeWithOriginal(
+                        originalCandidates = originalFullCandidates,
+                        correctionCandidates = correctionCandidates,
+                    )
+                } else {
+                    originalFullCandidates
+                }
+                val mergedDisplayed = if (rerankedPool != null) {
+                    JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, baseDisplayed)
+                } else {
+                    baseDisplayed
+                }
+                if (!hasVisibleCandidateOrderChange(currentlyDisplayedCandidates, mergedDisplayed)) {
+                    return@withContext
+                }
+                val mergedFull = if (rerankedPool != null) {
+                    JointCandidatePoolBuilder.mergeRerankedWithRemainder(rerankedPool, baseFull)
+                } else {
+                    baseFull
+                }
+
+                if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
+                    if (!suppressSuggestions) {
+                        updateFloatingCandidatesOnMain(
+                            candidates = mergedDisplayed.map { it.toFloatingCandidateItem() },
+                            insertString = insertString,
+                            token = token,
+                        )
+                    }
+                } else if (!suppressSuggestions) {
+                    updateSuggestionAdaptersOnMain(
+                        candidates = mergedDisplayed,
+                        insertString = insertString,
+                        fullCandidates = mergedFull,
+                        token = token,
+                    )
+                }
+                if (
+                    shouldStartLiveConversion(insertString) &&
+                    !hasConvertedKatakana &&
+                    inputString.value == insertString &&
+                    mergedDisplayed.isNotEmpty()
+                ) {
+                    val topLiveCandidate = candidateForAutomaticApplication(insertString, mergedDisplayed.first())
+                    if (topLiveCandidate != null && getCandidateCommitString(topLiveCandidate) != lastCandidate) {
+                        applyFirstSuggestion(topLiveCandidate)
+                    }
+                }
+            }
+        }
+    }
+
     private fun clearSuggestionStateAfterEditorSelectionChange() {
+        cancelKanaTypoTask()
+        spatialTouchBuffer.clear()
         clearGemmaFloating()
         val hasStaleCandidateState =
             currentCandidateStripCandidates.isNotEmpty() ||
@@ -25683,8 +26411,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setNumberKeyFlickDownChars(qwertyNumberKeyFlickDownChars)
 
             setDeleteLeftFlickEnabled(isDeleteLeftFlickPreference ?: true)
-            setDeleteUpFlickEnabled(isDeleteUpFlickPreference ?: false)
-            setDeleteDownFlickEnabled(isDeleteDownFlickPreference ?: false)
+            setDeleteUpFlickEnabled(isDeleteUpFlickPreference ?: true)
+            setDeleteDownFlickEnabled(isDeleteDownFlickPreference ?: true)
             val glideCoordinator = qwertyGlideInputCoordinator
                 ?: QwertyGlideInputCoordinator(
                     scope = scope,
@@ -25743,6 +26471,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 isSpaceKeyLongPressed = false
             }
 
+            setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
             setOnQWERTYKeyListener(object : QWERTYKeyListener {
                 override fun onPressedQWERTYKey(qwertyKey: QWERTYKey) {
                     if (qwertyKey !in setOf(QWERTYKey.QWERTYKeyNotSelect, QWERTYKey.QWERTYKeyShift,
@@ -27413,6 +28142,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 commitUtilityCandidate(candidate.commitText)
             }
 
+            CANDIDATE_TYPE_KANA_TYPO_CORRECTION.toInt() -> {
+                cancelKanaTypoTask()
+                commitUtilityCandidate(candidate.string)
+            }
+
             15 -> {
                 val readingCorrection = candidate.string.correctReading()
                 commitAndClearInput(readingCorrection.first)
@@ -28399,8 +29133,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val shouldApplyLiveConversion =
             shouldStartLiveConversion(insertString) && !hasConvertedKatakana
+        val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
+            appPreference.enable_joint_ime_reranker_preference &&
+            candidateReranker.isReady &&
+            insertString.length >= 2
         val applyLiveConversionBeforeCandidateStrip =
-            shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L
+            shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L && !jointRerankerMayReorder
         if (applyLiveConversionBeforeCandidateStrip) {
             // This is the completed conversion candidate, not a raw composing fallback. Keep the
             // candidate-strip DiffUtil work out of the visible live-conversion critical path.
@@ -28416,11 +29154,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
             ) return
         }
-        updateDisplayedCandidates(
+        val effectiveDisplayedCandidates = updateDisplayedCandidates(
             insertString = insertString,
             candidates = displayedCandidates,
             token = token,
-        )
+        ) ?: return
 
         if (shouldApplyLiveConversion && !applyLiveConversionBeforeCandidateStrip) {
             delayBeforeApplyingLiveConversion()
@@ -28431,7 +29169,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     insertString = insertString,
                     candidate = candidateForAutomaticApplication(
                         insertString,
-                        displayedCandidates.firstOrNull(),
+                        effectiveDisplayedCandidates.firstOrNull(),
                     ),
                     token = token,
                 )
@@ -28446,7 +29184,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     insertString = insertString,
                     candidate = composeUtilityCandidates(
                         insertString,
-                        displayedCandidates,
+                        effectiveDisplayedCandidates,
                     ).firstOrNull(),
                     token = token,
                 )
@@ -28455,7 +29193,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         Timber.d("setCandidates called: $bunsetusMultipleDetect $bunsetsuPositionList i:[$insertString] s:[$stringInTail]")
-        updateBunsetsuSpaceKeyIfNeededOnMain(mainView, displayedCandidates, insertString)
+        updateBunsetsuSpaceKeyIfNeededOnMain(mainView, effectiveDisplayedCandidates, insertString)
 
         if (rerankPlan != null && cachedReranked == null) {
             maybeLaunchZenzRerank(
@@ -28501,8 +29239,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val shouldApplyLiveConversion =
             shouldStartLiveConversion(insertString) && !hasConvertedKatakana
+        val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
+            appPreference.enable_joint_ime_reranker_preference &&
+            candidateReranker.isReady &&
+            insertString.length >= 2
         val applyLiveConversionBeforeCandidateStrip =
-            shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L
+            shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L && !jointRerankerMayReorder
         if (applyLiveConversionBeforeCandidateStrip) {
             delayBeforeApplyingLiveConversion()
             if (!shouldApplyCandidateResult(insertString, token)) return
@@ -28516,11 +29258,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
             ) return
         }
-        updateDisplayedCandidates(
+        val effectiveDisplayedCandidates = updateDisplayedCandidates(
             insertString = insertString,
             candidates = displayedCandidates,
             token = token,
-        )
+        ) ?: return
 
         if (shouldApplyLiveConversion && !applyLiveConversionBeforeCandidateStrip) {
             delayBeforeApplyingLiveConversion()
@@ -28531,7 +29273,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     insertString = insertString,
                     candidate = candidateForAutomaticApplication(
                         insertString,
-                        displayedCandidates.firstOrNull(),
+                        effectiveDisplayedCandidates.firstOrNull(),
                     ),
                     token = token,
                 )
@@ -28546,7 +29288,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     insertString = insertString,
                     candidate = composeUtilityCandidates(
                         insertString,
-                        displayedCandidates,
+                        effectiveDisplayedCandidates,
                     ).firstOrNull(),
                     token = token,
                 )
@@ -28555,7 +29297,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         Timber.d("setCandidates called: $bunsetusMultipleDetect $bunsetsuPositionList i:[$insertString] s:[$stringInTail]")
-        updateBunsetsuSpaceKeyIfNeededOnMain(mainView, displayedCandidates, insertString)
+        updateBunsetsuSpaceKeyIfNeededOnMain(mainView, effectiveDisplayedCandidates, insertString)
 
         if (rerankPlan != null && cachedReranked == null) {
             maybeLaunchZenzRerank(
@@ -29145,6 +29887,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             englishQwertyEnabled = enableTypoCorrectionQwertyEnglishKeyboardPreference == true,
             qwertyRomajiMode = currentQwertyRomajiModeForSession,
         )
+        val flickSpatialPriors = if (corrections.japaneseFlickEnabled) {
+            spatialTouchBuffer.buildPriorsForReading(
+                normalizedReading = input,
+                mode = KanaTypoMode.FLICK,
+            )
+        } else {
+            null
+        }
+        val effectiveNBest = if (
+            CandidateRerankerProvider.isSupported &&
+            appPreference.enable_joint_ime_reranker_preference
+        ) {
+            maxOf(nBest ?: 4, 8)
+        } else {
+            nBest ?: 4
+        }
         val attachCandidateSegments = shouldCollectCandidateRubySegments() ||
             (currentInputModeForSession == InputMode.ModeJapanese && shouldStartLiveConversion(input))
         val result = session.query(
@@ -29152,7 +29910,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 input = input,
                 mode = mode,
                 bunsetsuSeparation = bunsetsuSeparation == true,
-                n = nBest ?: 4,
+                n = effectiveNBest,
                 enabledDictionaryCategories = enabledDictionaryCategories,
                 userDictionaryRepository = userDictionaryRepository,
                 learnRepository = learnRepository,
@@ -29168,6 +29926,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     appPreference.candidate_order_override_enable_preference == true ||
                         shouldUseBunsetsuCursorMoveSession() || attachCandidateSegments,
                 dateCandidateConfig = dateCandidateConfig,
+                spatialPriors = flickSpatialPriors,
             )
         )
         if (BuildConfig.DEBUG) {
@@ -32160,8 +32919,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 Timber.d("Zenz custom model prepared: %s", customFile.absolutePath)
                 return customFile.absolutePath
             } catch (e: Exception) {
-                Timber.e(e, "Failed to prepare custom Zenz model. Falling back to default.")
+                Timber.e(e, "Failed to prepare custom Zenz model.")
             }
+        }
+
+        val hasBundledAsset = runCatching {
+            assets.list("")?.contains(defaultAssetFileName) == true
+        }.getOrDefault(false)
+        if (!hasBundledAsset) {
+            Timber.i("Zenz model is not bundled and no external .gguf is selected.")
+            return null
         }
 
         return try {

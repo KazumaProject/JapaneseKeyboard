@@ -2,9 +2,16 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import timber.log.Timber
 import androidx.core.os.bundleOf
 import androidx.preference.Preference
 import androidx.appcompat.app.AppCompatActivity
@@ -12,7 +19,9 @@ import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceScreen
 import androidx.preference.PreferenceManager
 import androidx.preference.SeekBarPreference
+import androidx.preference.SwitchPreferenceCompat
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -28,6 +37,308 @@ class InputMethodPreferenceFragment : CommonPreferenceFragment() {
 @AndroidEntryPoint
 class CandidateConversionPreferenceFragment : CommonPreferenceFragment() {
     override val preferencesXmlRes: Int = R.xml.pref_candidate_conversion
+}
+
+private fun resolveNazunaRerankerSummary(context: Context): String {
+    val model = CandidateRerankerProvider.findInstalledModel(context)
+    if (model != null) {
+        val displayName = CandidateRerankerProvider.customModelDisplayName(context) ?: model.name
+        return context.getString(
+            R.string.enable_joint_ime_reranker_summary_ready,
+            displayName,
+            model.length() / (1024.0 * 1024.0),
+        )
+    }
+    if (CandidateRerankerProvider.hasBundledModelAsset(context)) {
+        val sizeBytes = CandidateRerankerProvider.bundledModelSizeBytes(context)
+        val sizeMb = if (sizeBytes > 0L) sizeBytes / (1024.0 * 1024.0) else 20.9
+        return context.getString(
+            R.string.enable_joint_ime_reranker_summary_ready,
+            CandidateRerankerProvider.TARGET_GGUF_FILENAME,
+            sizeMb,
+        )
+    }
+    return context.getString(R.string.enable_joint_ime_reranker_summary_missing)
+}
+
+@AndroidEntryPoint
+class NazunaPreferenceFragment : CommonPreferenceFragment() {
+    override val preferencesXmlRes: Int = R.xml.pref_nazuna
+
+    private var isImportingModel: Boolean = false
+
+    private val openNazunaModelLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                importCustomNazunaModel(uri)
+            }
+        }
+
+    private val nazunaListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "enable_joint_ime_reranker_preference" ||
+            key == "joint_ime_reranker_style_preference" ||
+            key == "nazuna_custom_model_path_preference" ||
+            key == "nazuna_custom_model_name_preference"
+        ) {
+            syncNazunaPreferences()
+        }
+    }
+
+    override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
+        super.onPreferencesReady(savedInstanceState, rootKey)
+        findPreference<Preference>("nazuna_model_select_preference")?.setOnPreferenceClickListener {
+            if (!isImportingModel) {
+                showNazunaModelSelectDialog()
+            }
+            true
+        }
+        syncNazunaPreferences()
+    }
+
+    override fun onPreferencesResumed() {
+        super.onPreferencesResumed()
+        syncNazunaPreferences()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        PreferenceManager.getDefaultSharedPreferences(requireContext())
+            .registerOnSharedPreferenceChangeListener(nazunaListener)
+    }
+
+    override fun onStop() {
+        PreferenceManager.getDefaultSharedPreferences(requireContext())
+            .unregisterOnSharedPreferenceChangeListener(nazunaListener)
+        super.onStop()
+    }
+
+    private fun showNazunaModelSelectDialog() {
+        val ctx = requireContext()
+        val hasBundled = CandidateRerankerProvider.hasBundledModelAsset(ctx)
+        val items = if (hasBundled) {
+            arrayOf(
+                getString(R.string.nazuna_model_option_bundled),
+                getString(R.string.nazuna_model_option_select_external),
+            )
+        } else {
+            arrayOf(
+                getString(R.string.nazuna_model_option_select_external),
+            )
+        }
+        AlertDialog.Builder(ctx)
+            .setTitle(getString(R.string.nazuna_model_dialog_title))
+            .setItems(items) { _, which ->
+                if (hasBundled && which == 0) {
+                    CandidateRerankerProvider.clearCustomModelSelection(ctx)
+                    Toast.makeText(
+                        ctx,
+                        getString(R.string.nazuna_model_reset_success),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    syncNazunaPreferences()
+                } else {
+                    openNazunaModelLauncher.launch(arrayOf("*/*"))
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun importCustomNazunaModel(uri: Uri) {
+        val appContext = requireContext().applicationContext
+        isImportingModel = true
+        findPreference<Preference>("nazuna_model_select_preference")?.apply {
+            isEnabled = false
+            summary = getString(R.string.nazuna_model_import_progress)
+        }
+        lifecycleScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    CandidateRerankerProvider.installCustomModelFromUri(appContext, uri)
+                }
+            }
+            isImportingModel = false
+            if (!isAdded) return@launch
+            result.onSuccess {
+                val name = CandidateRerankerProvider.customModelDisplayName(appContext) ?: it.name
+                Toast.makeText(
+                    requireContext(),
+                    getString(R.string.nazuna_model_import_success, name),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }.onFailure { t ->
+                Timber.e(t, "Failed to import custom Nazuna GGUF model from %s", uri)
+                Toast.makeText(
+                    requireContext(),
+                    getString(R.string.nazuna_model_import_failed),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+            syncNazunaPreferences()
+        }
+    }
+
+    private fun syncNazunaPreferences() {
+        val ctx = requireContext()
+        val preferences = PreferenceManager.getDefaultSharedPreferences(ctx)
+        val supported = CandidateRerankerProvider.isSupported
+        val rerankOn = supported &&
+            preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+        val model = if (supported) CandidateRerankerProvider.findInstalledModel(ctx) else null
+        val customName = if (supported) CandidateRerankerProvider.customModelDisplayName(ctx) else null
+        val hasBundled = supported && CandidateRerankerProvider.hasBundledModelAsset(ctx)
+        val bundledMb = if (hasBundled) {
+            val bytes = CandidateRerankerProvider.bundledModelSizeBytes(ctx)
+            if (bytes > 0L) bytes / (1024.0 * 1024.0) else 20.9
+        } else {
+            0.0
+        }
+
+        findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.apply {
+            conditionVisible = supported
+            if (supported) {
+                isChecked = rerankOn
+                summary = resolveNazunaRerankerSummary(ctx)
+            }
+        }
+        findPreference<Preference>("joint_ime_reranker_style_preference")?.apply {
+            conditionVisible = supported
+            isEnabled = rerankOn
+        }
+        findPreference<Preference>("nazuna_model_select_preference")?.apply {
+            conditionVisible = supported
+            isEnabled = supported && !isImportingModel
+            if (supported && !isImportingModel) {
+                summary = when {
+                    customName != null && model != null -> getString(
+                        R.string.nazuna_model_source_external,
+                        customName,
+                        model.length() / (1024.0 * 1024.0),
+                    )
+                    model != null -> getString(
+                        R.string.nazuna_model_source_bundled,
+                        model.name,
+                        model.length() / (1024.0 * 1024.0),
+                    )
+                    hasBundled -> getString(
+                        R.string.nazuna_model_source_bundled,
+                        CandidateRerankerProvider.TARGET_GGUF_FILENAME,
+                        bundledMb,
+                    )
+                    else -> getString(R.string.nazuna_model_status_missing)
+                }
+            }
+        }
+        findPreference<Preference>("nazuna_model_status_preference")?.apply {
+            conditionVisible = supported
+            if (supported) {
+                summary = when {
+                    model != null -> getString(
+                        R.string.nazuna_model_status_ready,
+                        customName ?: model.name,
+                        model.length() / (1024.0 * 1024.0),
+                        if (customName != null) "custom" else (model.parentFile?.name ?: "nazuna"),
+                    )
+                    hasBundled -> getString(
+                        R.string.nazuna_model_status_bundled_pending,
+                        CandidateRerankerProvider.TARGET_GGUF_FILENAME,
+                        bundledMb,
+                    )
+                    else -> getString(R.string.nazuna_model_status_missing)
+                }
+            }
+        }
+    }
+}
+
+@AndroidEntryPoint
+class OptimizationPreferenceFragment : CommonPreferenceFragment() {
+    override val preferencesXmlRes: Int = R.xml.pref_optimization
+
+    override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
+        super.onPreferencesReady(savedInstanceState, rootKey)
+        bindSmartCorrectionMasterSwitch()
+        syncSmartCorrectionPreferences()
+    }
+
+    override fun onPreferencesResumed() {
+        super.onPreferencesResumed()
+        syncSmartCorrectionPreferences()
+    }
+
+    private val optimizationListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "enable_typo_correction_japanese_flick_keyboard_preference" ||
+            key == "omission_search_preference" ||
+            key == "enable_joint_ime_reranker_preference"
+        ) {
+            syncSmartCorrectionPreferences()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        PreferenceManager.getDefaultSharedPreferences(requireContext())
+            .registerOnSharedPreferenceChangeListener(optimizationListener)
+    }
+
+    override fun onStop() {
+        PreferenceManager.getDefaultSharedPreferences(requireContext())
+            .unregisterOnSharedPreferenceChangeListener(optimizationListener)
+        super.onStop()
+    }
+
+    private fun bindSmartCorrectionMasterSwitch() {
+        findPreference<SwitchPreferenceCompat>("enable_smart_japanese_correction_preference")?.apply {
+            summary = getString(
+                if (CandidateRerankerProvider.isSupported) {
+                    R.string.enable_smart_japanese_correction_preference_summary
+                } else {
+                    R.string.enable_smart_japanese_correction_preference_summary_lite
+                }
+            )
+            setOnPreferenceChangeListener { _, newValue ->
+                val enabled = newValue as Boolean
+                val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
+                prefs.edit().apply {
+                    putBoolean("enable_typo_correction_japanese_flick_keyboard_preference", enabled)
+                    putBoolean("omission_search_preference", enabled)
+                    if (CandidateRerankerProvider.isSupported) {
+                        putBoolean("enable_joint_ime_reranker_preference", enabled)
+                    }
+                }.apply()
+                findPreference<SwitchPreferenceCompat>("enable_typo_correction_japanese_flick_keyboard_preference")?.isChecked = enabled
+                findPreference<SwitchPreferenceCompat>("omission_search_preference")?.isChecked = enabled
+                if (CandidateRerankerProvider.isSupported) {
+                    findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.isChecked = enabled
+                }
+                true
+            }
+        }
+    }
+
+    private fun syncSmartCorrectionPreferences() {
+        val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
+        val flickOn = preferences.getBoolean("enable_typo_correction_japanese_flick_keyboard_preference", true)
+        val omissionOn = preferences.getBoolean("omission_search_preference", true)
+        val rerankOn = CandidateRerankerProvider.isSupported &&
+            preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+        findPreference<SwitchPreferenceCompat>("enable_smart_japanese_correction_preference")?.isChecked =
+            flickOn || omissionOn || rerankOn
+        findPreference<SwitchPreferenceCompat>("enable_typo_correction_japanese_flick_keyboard_preference")?.isChecked = flickOn
+        findPreference<SwitchPreferenceCompat>("omission_search_preference")?.isChecked = omissionOn
+        findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.apply {
+            val supported = CandidateRerankerProvider.isSupported
+            conditionVisible = supported
+            if (supported) {
+                isChecked = rerankOn
+                summary = resolveNazunaRerankerSummary(requireContext())
+            }
+        }
+        findPreference<Preference>("joint_ime_reranker_style_preference")?.apply {
+            conditionVisible = CandidateRerankerProvider.isSupported
+            isEnabled = rerankOn
+        }
+    }
 }
 
 @AndroidEntryPoint
@@ -57,6 +368,32 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
                 true
             }
         }
+        findPreference<SwitchPreferenceCompat>("enable_smart_japanese_correction_preference")?.apply {
+            summary = getString(
+                if (CandidateRerankerProvider.isSupported) {
+                    R.string.enable_smart_japanese_correction_preference_summary
+                } else {
+                    R.string.enable_smart_japanese_correction_preference_summary_lite
+                }
+            )
+            setOnPreferenceChangeListener { _, newValue ->
+                val enabled = newValue as Boolean
+                val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
+                prefs.edit().apply {
+                    putBoolean("enable_typo_correction_japanese_flick_keyboard_preference", enabled)
+                    putBoolean("omission_search_preference", enabled)
+                    if (CandidateRerankerProvider.isSupported) {
+                        putBoolean("enable_joint_ime_reranker_preference", enabled)
+                    }
+                }.apply()
+                findPreference<SwitchPreferenceCompat>("enable_typo_correction_japanese_flick_keyboard_preference")?.isChecked = enabled
+                findPreference<SwitchPreferenceCompat>("omission_search_preference")?.isChecked = enabled
+                if (CandidateRerankerProvider.isSupported) {
+                    findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.isChecked = enabled
+                }
+                true
+            }
+        }
         syncDictionaryDependencies()
     }
 
@@ -66,7 +403,12 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
     }
 
     private val dictionaryListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "learn_dictionary_preference" || key == "user_dictionary_preference") {
+        if (key == "learn_dictionary_preference" ||
+            key == "user_dictionary_preference" ||
+            key == "enable_typo_correction_japanese_flick_keyboard_preference" ||
+            key == "omission_search_preference" ||
+            key == "enable_joint_ime_reranker_preference"
+        ) {
             syncDictionaryDependencies()
         }
     }
@@ -92,6 +434,24 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
         findPreference<Preference>("user_dictionary_prediction_candidate_limit_preference")?.isEnabled = userEnabled
         findPreference<Preference>("settings_engine_enable_learning_dictionary_link")?.conditionVisible = !learningEnabled
         findPreference<Preference>("settings_engine_enable_user_dictionary_link")?.conditionVisible = !userEnabled
+        findPreference<SwitchPreferenceCompat>("enable_smart_japanese_correction_preference")?.apply {
+            val flickOn = preferences.getBoolean("enable_typo_correction_japanese_flick_keyboard_preference", true)
+            val omissionOn = preferences.getBoolean("omission_search_preference", true)
+            val rerankOn = CandidateRerankerProvider.isSupported &&
+                preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+            isChecked = flickOn || omissionOn || rerankOn
+        }
+        findPreference<Preference>("enable_joint_ime_reranker_preference")?.apply {
+            val supported = CandidateRerankerProvider.isSupported
+            conditionVisible = supported
+            if (supported) {
+                summary = resolveNazunaRerankerSummary(requireContext())
+            }
+        }
+        findPreference<Preference>("joint_ime_reranker_style_preference")?.apply {
+            conditionVisible = CandidateRerankerProvider.isSupported
+            isEnabled = preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+        }
     }
 }
 

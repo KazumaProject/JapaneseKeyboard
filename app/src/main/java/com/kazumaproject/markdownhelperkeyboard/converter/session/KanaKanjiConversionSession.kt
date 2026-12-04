@@ -9,6 +9,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateComp
 import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateConfig
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
 import kotlinx.coroutines.CancellationException
@@ -44,6 +45,7 @@ data class KanaKanjiQueryRequest(
     val predictionConfig: PredictionConfig = PredictionConfig(),
     val collectCandidateSegments: Boolean = false,
     val dateCandidateConfig: DateCandidateConfig = DateCandidateConfig(),
+    val spatialPriors: List<SpatialCharPrior?>? = null,
 )
 
 data class KanaKanjiQueryResult(
@@ -156,6 +158,7 @@ class KanaKanjiConversionSession(
                 predictionConfig = request.predictionConfig,
                 candidateSegmentCollector = segmentCollector,
                 nBestCandidateCollector = nBestCollector,
+                spatialPriors = request.spatialPriors,
             ).asQueryResult(segmentCollector)
         } else {
             KanaKanjiQueryResult(
@@ -175,6 +178,7 @@ class KanaKanjiConversionSession(
                     predictionConfig = request.predictionConfig,
                     candidateSegmentCollector = segmentCollector,
                     nBestCandidateCollector = nBestCollector,
+                    spatialPriors = request.spatialPriors,
                 ),
                 candidateSegmentsByString = segmentCollector.orEmpty(),
             )
@@ -200,6 +204,7 @@ class KanaKanjiConversionSession(
                 predictionConfig = request.predictionConfig,
                 candidateSegmentCollector = segmentCollector,
                 nBestCandidateCollector = nBestCollector,
+                spatialPriors = request.spatialPriors,
             ).asQueryResult(segmentCollector)
         } else {
             KanaKanjiQueryResult(
@@ -219,6 +224,7 @@ class KanaKanjiConversionSession(
                     predictionConfig = request.predictionConfig,
                     candidateSegmentCollector = segmentCollector,
                     nBestCandidateCollector = nBestCollector,
+                    spatialPriors = request.spatialPriors,
                 ),
                 candidateSegmentsByString = segmentCollector.orEmpty(),
             )
@@ -243,6 +249,7 @@ class KanaKanjiConversionSession(
                 predictionConfig = request.predictionConfig.copy(japanesePredictionEnabled = false),
                 candidateSegmentCollector = segmentCollector,
                 nBestCandidateCollector = nBestCollector,
+                spatialPriors = request.spatialPriors,
             ).asQueryResult(segmentCollector)
         } else {
             KanaKanjiQueryResult(
@@ -261,6 +268,7 @@ class KanaKanjiConversionSession(
                     predictionConfig = request.predictionConfig.copy(japanesePredictionEnabled = false),
                     candidateSegmentCollector = segmentCollector,
                     nBestCandidateCollector = nBestCollector,
+                    spatialPriors = request.spatialPriors,
                 ),
                 candidateSegmentsByString = segmentCollector.orEmpty(),
             )

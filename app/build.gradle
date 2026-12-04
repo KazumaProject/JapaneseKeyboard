@@ -53,6 +53,19 @@ android {
         versionCode 894
         versionName "1.7.167"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+
+        externalNativeBuild {
+            cmake {
+                cppFlags "-std=c++17"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file("src/main/cpp/CMakeLists.txt")
+            version "3.22.1"
+        }
     }
 
     dependenciesInfo {
@@ -148,12 +161,24 @@ android {
         unitTests {
             includeAndroidResources = true
             all {
-                maxHeapSize = '2g'
+                maxHeapSize = '4g'
                 inputs.file(rootProject.file("tools/classified-dictionaries/distribution-manifest.json"))
                 def fixtureRoot = providers.gradleProperty('classifiedFixtureRoot').orNull
                 if (fixtureRoot != null) {
                     systemProperty 'classifiedFixtureRoot', fixtureRoot
                     outputs.upToDateWhen { false }
+                }
+                [
+                    'sumire.bench.enable', 'sumire.bench.tier2', 'sumire.bench.dir',
+                    'sumire.bench.reportDir', 'sumire.bench.mode', 'sumire.bench.candidateDir',
+                    'sumire.suited.enable', 'sumire.suited.file', 'sumire.suited.out', 'sumire.suited.tag',
+                    'sumire.reranker.gguf', 'sumire.reranker.style', 'sumire.reranker.mode', 'sumire.reranker.alpha',
+                ].each { key ->
+                    def val = providers.systemProperty(key).orNull
+                    if (val != null) {
+                        systemProperty key, val
+                        outputs.upToDateWhen { false }
+                    }
                 }
             }
         }
@@ -163,12 +188,15 @@ android {
         // Debug assets remain directly mappable. Release assets are already compressed
         // and mapped through verified private copies.
         noCompress += ['kdict', 'reading.compact', 'word.compact', 'token.compact',
-            'english.lookup.index', 'erol', 'xz', 'zst']
+            'english.lookup.index', 'erol', 'xz', 'zst', 'onnx', 'gguf']
     }
+
+    def generatedNazunaAssetsDir = layout.buildDirectory.dir("generated/assets/nazunaModel/full")
 
     sourceSets {
         main.assets.srcDir(layout.buildDirectory.dir("generated/compactConnectionMatrix/assets").get().asFile)
         main.assets.srcDir(generatedDictionaryAssets.get().asFile)
+        full.assets.srcDir(generatedNazunaAssetsDir.get().asFile)
     }
 
     applicationVariants.configureEach { variant ->
@@ -390,6 +418,10 @@ androidComponents {
             variant.sources.jniLibs.addGeneratedSourceDirectory(buildZstdAndroidLibraries) { it.jniLibraries }
             variant.packaging.jniLibs.pickFirsts.add("**/libzstd-jni-${zstdJniVersion}.so".toString())
         }
+    }
+    onVariants(selector().withFlavor("edition", "lite")) { variant ->
+        // Lite / F-Droid builds must not ship the neural typo native library.
+        variant.packaging.jniLibs.excludes.add("**/libkana_typo_neon.so")
     }
     onVariants(selector().withFlavor("edition", "full")) { variant ->
         // LiteRT-LM scans a filesystem directory for the Tensor dispatch library.
@@ -1577,4 +1609,103 @@ dependencies {
     implementation "com.afollestad.material-dialogs:color:3.3.0"
 
 //    debugImplementation("com.squareup.leakcanary:leakcanary-android:2.14")
+}
+
+def nazunaLocalProps = new Properties()
+def nazunaLocalPropsFile = rootProject.file("local.properties")
+if (nazunaLocalPropsFile.exists()) {
+    nazunaLocalPropsFile.withInputStream { nazunaLocalProps.load(it) }
+}
+def configuredNazunaModelPath = providers.gradleProperty("nazunaModelPath")
+        .orElse(nazunaLocalProps.getProperty("nazunaModelPath") ?: System.getenv("NAZUNA_MODEL_PATH") ?: "")
+        .get()
+def nazunaModelUrl = providers.gradleProperty("nazunaModelUrl")
+        .orElse(nazunaLocalProps.getProperty("nazunaModelUrl")
+                ?: System.getenv("NAZUNA_MODEL_URL")
+                ?: "https://huggingface.co/KazumaNaka/nazuna/resolve/main/gguf/nazuna-xsmall-q4_k_m.gguf")
+        .get()
+def nazunaModelSha256 = providers.gradleProperty("nazunaModelSha256")
+        .orElse(nazunaLocalProps.getProperty("nazunaModelSha256")
+                ?: System.getenv("NAZUNA_MODEL_SHA256")
+                ?: "7d0402f19eb824539d49b915a85145c5940190323a38aeaacc0dbb13d440e74b")
+        .get()
+def nazunaModelCacheDir = providers.gradleProperty("nazunaModelCacheDir")
+        .orElse(nazunaLocalProps.getProperty("nazunaModelCacheDir")
+                ?: System.getenv("NAZUNA_MODEL_CACHE_DIR")
+                ?: rootProject.layout.projectDirectory.dir(".gradle/nazuna-model-cache").asFile.absolutePath)
+        .get()
+def nazunaModelCandidates = [
+        configuredNazunaModelPath ? new File(configuredNazunaModelPath) : null,
+        new File(System.getProperty("user.home"), "JapaneseReranker/artifacts/gguf/nazuna-xsmall-q4_k_m.gguf"),
+        new File(nazunaModelCacheDir, "nazuna-xsmall-q4_k_m.gguf"),
+].findAll { it != null }
+def nazunaOutputDir = layout.buildDirectory.dir("generated/assets/nazunaModel/full/nazuna")
+
+def prepareNazunaModel = tasks.register("prepareNazunaModel") {
+    group = "nazuna"
+    description = "Packages nazuna-xsmall-q4_k_m.gguf into Full edition APK assets (auto-downloads from Hugging Face with SHA-256 verification; excluded from Lite)."
+    def outFile = nazunaOutputDir.map { it.file("nazuna-xsmall-q4_k_m.gguf").asFile }.get()
+    def outDir = nazunaOutputDir.get().asFile
+    def cacheFile = new File(nazunaModelCacheDir, "nazuna-xsmall-q4_k_m.gguf")
+    def candidatePaths = nazunaModelCandidates.collect { it.absolutePath }
+    def downloadUrl = nazunaModelUrl
+    def expectedSha256 = nazunaModelSha256
+
+    inputs.property("nazunaModelUrl", downloadUrl)
+    inputs.property("nazunaModelSha256", expectedSha256)
+    inputs.property("configuredNazunaModelPath", configuredNazunaModelPath)
+    outputs.file(outFile)
+
+    doLast {
+        def computeSha256 = { File f ->
+            def md = java.security.MessageDigest.getInstance("SHA-256")
+            f.withInputStream { is ->
+                byte[] buf = new byte[65536]
+                int n
+                while ((n = is.read(buf)) > 0) {
+                    md.update(buf, 0, n)
+                }
+            }
+            md.digest().collect { String.format("%02x", it) }.join("")
+        }
+
+        File sourceFile = candidatePaths.collect { new File(it) }.find { it.isFile() && it.length() > 0L }
+        if (sourceFile == null) {
+            cacheFile.parentFile.mkdirs()
+            def tmp = new File(cacheFile.parentFile, "nazuna-xsmall-q4_k_m.gguf.tmp")
+            logger.lifecycle("prepareNazunaModel: downloading {} -> {}", downloadUrl, cacheFile.absolutePath)
+            def conn = new URL(downloadUrl).openConnection()
+            conn.setInstanceFollowRedirects(true)
+            conn.setConnectTimeout(30_000)
+            conn.setReadTimeout(120_000)
+            conn.getInputStream().withCloseable { input ->
+                tmp.withOutputStream { output -> input.transferTo(output) }
+            }
+            if (expectedSha256) {
+                def actual = computeSha256(tmp)
+                if (!actual.equalsIgnoreCase(expectedSha256)) {
+                    tmp.delete()
+                    throw new GradleException("prepareNazunaModel: SHA-256 mismatch! expected=${expectedSha256}, actual=${actual}")
+                }
+            }
+            if (!tmp.renameTo(cacheFile)) {
+                java.nio.file.Files.copy(tmp.toPath(), cacheFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                tmp.delete()
+            }
+            sourceFile = cacheFile
+        }
+
+        outDir.mkdirs()
+        outDir.listFiles()?.findAll { it.name.endsWith(".gguf") && it.name != outFile.name }?.each { it.delete() }
+        if (!outFile.isFile() || outFile.length() != sourceFile.length()) {
+            java.nio.file.Files.copy(sourceFile.toPath(), outFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+
+tasks.matching { it.name.startsWith("mergeFull") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(prepareNazunaModel)
+}
+tasks.matching { it.name.startsWith("generateFull") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(prepareNazunaModel)
 }

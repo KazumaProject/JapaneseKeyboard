@@ -10,13 +10,16 @@ import com.kazumaproject.graph.MozcNodeAttributes
 import com.kazumaproject.graph.MozcNodeType
 import com.kazumaproject.graph.Node
 import com.kazumaproject.hiraToKata
+import com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix
 import com.kazumaproject.markdownhelperkeyboard.converter.Other.BOS
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.TripleDictionaryData
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTable
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.GraphNodeTrace
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHalfWidthAscii
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.PosMapper
@@ -340,6 +343,9 @@ class GraphBuilder {
         mozcNodeAttributeTable: MozcNodeAttributeTable? = null,
         graphNodeTrace: MutableList<GraphNodeTrace>? = null,
         sessionState: SessionState? = null,
+        spatialPriors: List<SpatialCharPrior?>? = null,
+        predictionConfig: PredictionConfig? = null,
+        connectionMatrix: ConnectionMatrix.CostTable? = null,
     ): MutableMap<Int, MutableList<Node>> {
         val performanceStartNs = if (sessionState?.performanceProbeEnabled == true) {
             System.nanoTime()
@@ -355,6 +361,7 @@ class GraphBuilder {
         fun mozcAttributesFor(leftId: Short): Int =
             mozcNodeAttributeTable?.attributesFor(leftId.toInt()) ?: MozcNodeAttributes.NONE
 
+        val tailPredictionActive = predictionConfig?.japanesePredictionEnabled == true && str.length >= 3
         val signature = conversionSignature(
             yomiTrie = yomiTrie,
             englishReadingYomiTrie = englishReadingYomiTrie,
@@ -368,6 +375,8 @@ class GraphBuilder {
             beamWidth = beamWidth,
             graphNodeDedupMode = graphNodeDedupMode,
             mozcNodeAttributeTable = mozcNodeAttributeTable,
+            spatialPriors = spatialPriors,
+            tailPredictionEnabled = predictionConfig?.japanesePredictionEnabled == true,
         )
         val activeCache = if (sessionState != null) sessionState.cachedGraph else cachedGraph
         val reusable = activeCache?.takeIf {
@@ -401,7 +410,7 @@ class GraphBuilder {
         val englishReadingPrefixStates = LinkedHashMap<Int, Int>()
         val systemUserPrefixStates = LinkedHashMap<Int, Int>()
         val classifiedPrefixStates = classifiedDictionaries.keys.associateWith { LinkedHashMap<Int, Int>() }
-        val typoTopTokenScratch = IntArray(5)
+        val typoTopTokenScratch = IntArray(8)
 
         fun prefixSearch(
             trie: LOUDSWithTermId,
@@ -452,13 +461,17 @@ class GraphBuilder {
             start: Int,
             previous: LOUDSWithTermId.TypoSearchProgress?,
         ): LOUDSWithTermId.TypoSearchProgress {
+            val allowTailSingleGrammar = (str.length >= 4)
             if (sessionState == null || reusable == null || previous == null) {
                 return trie.commonPrefixSearchWithTypoCorrectionProgress(
                     str = str,
                     startIndex = start,
                     succinctBitVector = bitVector,
-                    maxResults = 98,
+                    maxResults = LOUDSWithTermId.DEFAULT_MAX_TYPO_RESULTS_PER_DEPTH,
                     maxLen = 12,
+                    allowOmissionCombo = isOmissionSearchEnable,
+                    spatialPriors = spatialPriors,
+                    allowSingleCharGrammar = allowTailSingleGrammar,
                 )
             }
             var current: LOUDSWithTermId.TypoSearchProgress = checkNotNull(previous)
@@ -468,8 +481,11 @@ class GraphBuilder {
                     previous = current,
                     char = str[index],
                     succinctBitVector = bitVector,
-                    maxResults = 98,
+                    maxResults = LOUDSWithTermId.DEFAULT_MAX_TYPO_RESULTS_PER_DEPTH,
                     maxLen = 12,
+                    allowOmissionCombo = isOmissionSearchEnable,
+                    spatialPrior = spatialPriors?.getOrNull(index),
+                    allowSingleCharGrammar = allowTailSingleGrammar,
                 )
                 newResults.addAll(current.results)
                 if (current.terminalStates.isEmpty()) break
@@ -735,7 +751,7 @@ class GraphBuilder {
                 }
 
                 // 1.x システムユーザー辞書 (Typo Correction Prefix)
-                if (enableTypoCorrectionJapaneseFlick && subStr().length > 2) {
+                if (enableTypoCorrectionJapaneseFlick && (subStr().length >= 2 || (str.length >= 5 && subStr().length == 1))) {
                     val typoProgress = typoSearch(
                         trie = localSystemUserYomiTrie,
                         bitVector = localSystemUserLBSYomi,
@@ -748,6 +764,7 @@ class GraphBuilder {
 
                     for (typo in typoPrefixResults) {
                         if (typo.penaltyUsed == 0) continue
+                        if (typo.slipPenalty == 0 && isOmissionSearchEnable) continue
 
                         val yomiStr = typo.yomi
                         val nodeIndex = typo.nodeIndex
@@ -759,7 +776,13 @@ class GraphBuilder {
                         )
                         val endIndex = i + yomiStr.length
                         if (endIndex <= reusablePrefixLength) continue
-                        val penalty = typoCorrectionOffsetScore * typo.penaltyUsed
+                        val penalty = computeScaledTypoPenalty(
+                            typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+                            omissionSearchOffsetScore = omissionSearchOffSetScore,
+                            omissionCount = typo.omissionCount,
+                            slipPenalty = typo.slipPenalty,
+                            yomiLength = yomiStr.length,
+                        )
 
                         localSystemUserTokenArray.forEachLowestCostDictionaryByYomiTermId(
                             nodeId = termId,
@@ -832,7 +855,7 @@ class GraphBuilder {
                         val endIndex = i + yomiStr.length
                         if (endIndex <= reusablePrefixLength) continue
 
-                        listToken.sortedBy { it.wordCost }.take(5).forEach { token ->
+                        listToken.sortedBy { it.wordCost }.take(12).forEach { token ->
                             val tango = when (token.nodeId) {
                                 -2 -> yomiStr
                                 -1 -> yomiStr.hiraToKata()
@@ -990,7 +1013,7 @@ class GraphBuilder {
             }
 
             // 3.x システム辞書 (Typo Correction Prefix)
-            if (enableTypoCorrectionJapaneseFlick && subStr().length > 2) {
+            if (enableTypoCorrectionJapaneseFlick && (subStr().length >= 2 || (str.length >= 5 && subStr().length == 1))) {
                 val typoProgress = typoSearch(
                     trie = yomiTrie,
                     bitVector = succinctBitVectorLBSYomi,
@@ -1006,6 +1029,8 @@ class GraphBuilder {
                 for (typo in typoPrefixResults) {
                     // penaltyUsed==0 は通常検索と重複しやすいのでスキップ推奨
                     if (typo.penaltyUsed == 0) continue
+                    // Pure omission (slipPenalty==0) is already handled by omissionSearch when enabled.
+                    if (typo.slipPenalty == 0 && isOmissionSearchEnable) continue
 
                     val yomiStr = typo.yomi
                     val nodeIndex = typo.nodeIndex
@@ -1014,7 +1039,13 @@ class GraphBuilder {
                     val termId = yomiTrie.getTermId(nodeIndex, succinctBitVectorIsLeafYomi)
                     val endIndex = i + yomiStr.length
                     if (endIndex <= reusablePrefixLength) continue
-                    val penalty = typoCorrectionOffsetScore * typo.penaltyUsed
+                    val penalty = computeScaledTypoPenalty(
+                        typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+                        omissionSearchOffsetScore = omissionSearchOffSetScore,
+                        omissionCount = typo.omissionCount,
+                        slipPenalty = typo.slipPenalty,
+                        yomiLength = yomiStr.length,
+                    )
 
                     tokenArray.forEachLowestCostDictionaryByYomiTermId(
                         nodeId = termId,
@@ -1080,7 +1111,7 @@ class GraphBuilder {
                         )
                         val endIndex = i + yomiStr.length
                         if (endIndex <= reusablePrefixLength) continue
-                        listToken.sortedBy { it.wordCost }.take(5).forEach { token ->
+                        listToken.sortedBy { it.wordCost }.take(12).forEach { token ->
                             val tango = when (token.nodeId) {
                                 -2 -> yomiStr
                                 -1 -> yomiStr.hiraToKata()
@@ -1264,6 +1295,29 @@ class GraphBuilder {
         } else {
             cachedGraph = updatedCache
         }
+        // Append sentence-level tail prediction nodes AFTER snapshotting CachedGraph / unprunedPositions
+        // so incremental prefix reuse never retains stale tail predictions at interior positions.
+        if (tailPredictionActive && predictionConfig != null) {
+            TailLatticePredictor.appendTailPredictionNodes(
+                str = str,
+                graph = graph,
+                yomiTrie = yomiTrie,
+                tangoTrie = tangoTrie,
+                tokenArray = tokenArray,
+                succinctBitVectorLBSYomi = succinctBitVectorLBSYomi,
+                succinctBitVectorIsLeafYomi = succinctBitVectorIsLeafYomi,
+                succinctBitVectorTokenArray = succinctBitVectorTokenArray,
+                succinctBitVectorTangoLBS = succinctBitVectorTangoLBS,
+                connectionMatrix = connectionMatrix,
+                predictionConfig = predictionConfig,
+                isOmissionSearchEnable = isOmissionSearchEnable,
+                enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+                typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+                omissionSearchOffsetScore = omissionSearchOffSetScore,
+                mozcNodeAttributeTable = mozcNodeAttributeTable,
+                spatialPriors = spatialPriors,
+            )
+        }
         return graph
     }
 
@@ -1297,6 +1351,8 @@ class GraphBuilder {
         beamWidth: Int,
         graphNodeDedupMode: GraphNodeDedupMode,
         mozcNodeAttributeTable: MozcNodeAttributeTable?,
+        spatialPriors: List<SpatialCharPrior?>?,
+        tailPredictionEnabled: Boolean = false,
     ): Int {
         var result = System.identityHashCode(yomiTrie)
         result = 31 * result + System.identityHashCode(englishReadingYomiTrie)
@@ -1318,12 +1374,69 @@ class GraphBuilder {
         result = 31 * result + beamWidth
         result = 31 * result + graphNodeDedupMode.hashCode()
         result = 31 * result + System.identityHashCode(mozcNodeAttributeTable)
+        result = 31 * result + (spatialPriors?.hashCode() ?: 0)
+        result = 31 * result + tailPredictionEnabled.hashCode()
         return result
+    }
+
+    private fun computeScaledTypoPenalty(
+        typoCorrectionOffsetScore: Int,
+        omissionSearchOffsetScore: Int,
+        omissionCount: Int,
+        slipPenalty: Int,
+        yomiLength: Int,
+    ): Int {
+        // Pure flick-slip path (omissionCount == 0): keep exact v4.5 clean-word calibration.
+        if (omissionCount <= 0) {
+            val scaled =
+                (typoCorrectionOffsetScore.toLong() * slipPenalty / TypoCandidate.PENALTY_SCALE).toInt()
+            val shortWordExtra = when {
+                yomiLength == 1 && slipPenalty >= TypoCategory.TapKeyInFlick.penalty ->
+                    SINGLE_CHAR_GRAMMAR_EXTRA_PENALTY
+                yomiLength == 2 && slipPenalty >= TypoCategory.TapKeyInFlick.penalty ->
+                    SHORT_WORD_NON_SPATIAL_EXTRA_PENALTY
+                yomiLength == 3 && slipPenalty >= TypoCategory.TapKeyInFlick.penalty ->
+                    LEN3_NON_SPATIAL_EXTRA_PENALTY
+                yomiLength == 4 && slipPenalty >= TypoCategory.TapKeyInFlick.penalty ->
+                    LEN4_NON_SPATIAL_EXTRA_PENALTY
+                else -> 0
+            }
+            return scaled + shortWordExtra
+        }
+
+        // Sublinear diminishing omission cost (prevents linear explosion on multi-omission words).
+        val effectiveOmissionOffset = if (omissionSearchOffsetScore > 0) omissionSearchOffsetScore else 1900
+        val omissionCost = when (omissionCount) {
+            1 -> (effectiveOmissionOffset * 0.75).toInt()
+            2 -> (effectiveOmissionOffset * 1.15).toInt()
+            else -> (effectiveOmissionOffset * 1.45).toInt()
+        }
+        if (slipPenalty <= 0) {
+            return effectiveOmissionOffset
+        }
+
+        // Word-length normalized slip cost so 4+ char compound typos (`かつこえ -> がっこう`)
+        // land in the +4,400..+4,800 band (or ~+3,200 with spatial support) while short words stay guarded.
+        val rawSlipCost =
+            (typoCorrectionOffsetScore.toLong() * slipPenalty / TypoCandidate.PENALTY_SCALE).toInt()
+        val slipCost = when {
+            yomiLength >= 5 -> (rawSlipCost * 0.75).toInt()
+            yomiLength == 4 -> (rawSlipCost * 0.80).toInt()
+            yomiLength == 3 -> rawSlipCost + COMPOUND_LEN3_EXTRA_PENALTY
+            yomiLength == 2 -> rawSlipCost + SHORT_WORD_NON_SPATIAL_EXTRA_PENALTY
+            else -> rawSlipCost + SINGLE_CHAR_GRAMMAR_EXTRA_PENALTY
+        }
+        return omissionCost + slipCost
     }
 
     private companion object {
         // app/src/main/assets/id.def: 名詞,サ変接続,*,*,*,*,*
         const val MOZC_UNKNOWN_POS_ID: Short = 1841
         const val MOZC_MAX_WORD_COST = 32767
+        const val SHORT_WORD_NON_SPATIAL_EXTRA_PENALTY = 1600
+        const val LEN3_NON_SPATIAL_EXTRA_PENALTY = 1200
+        const val COMPOUND_LEN3_EXTRA_PENALTY = 600
+        const val LEN4_NON_SPATIAL_EXTRA_PENALTY = 750
+        const val SINGLE_CHAR_GRAMMAR_EXTRA_PENALTY = 2200
     }
 }

@@ -14,6 +14,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateConversionSegment
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.converter.graph.IncrementalGraphMetadata
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcBoundaryCheckResult
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcBoundaryChecker
@@ -1072,6 +1073,12 @@ class FindPath(
         private val defaultNgramRuleScorer: NgramRuleScorer = NgramRuleScorer.createDefault()
         private val bosNodes: List<Node> = listOf(BOS)
         private const val MAX_BUNSETSU_SPLIT_PATTERNS = 4
+        private const val MAX_TAIL_PRED_BEAM_AT_END = 12
+        private const val MAX_TAIL_PRED_A_STAR_RESULTS = 6
+        private const val MAX_TAIL_PRED_A_STAR_POPS = 24
+        private const val HIGH_EOS_COST_THRESHOLD = 1200
+        private const val SINGLE_CHAR_TAIL_EOS_THRESHOLD = 350
+        private const val HIGH_TAIL_WORD_COST_THRESHOLD = 6500
     }
 
     private var forwardDpTraceSink: MutableList<ForwardDpTrace>? = null
@@ -1180,13 +1187,37 @@ class FindPath(
         val dictionary = systemNgramDictionaryProvider()
         val standaloneMayMatch = graph[length]?.any { dictionary.matchesStandaloneNode(it, originalInput) } == true
         val matched = HashSet<String>()
-        val searchCount = if (standaloneMayMatch) maxOf(n * 4, 32).coerceAtMost(64) else n
+        val tailPredActive = graph[length]?.any {
+            (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
+        } == true
+        val searchCount = when {
+            standaloneMayMatch -> maxOf(n * 4, 32).coerceAtMost(64)
+            tailPredActive -> maxOf(n + 8, 16)
+            else -> n
+        }
         fun ranked(): MutableList<Candidate> {
-            if (!standaloneMayMatch) return resultFinal
-            return resultFinal.map {
-                if (it.string in matched) it.copy(standaloneUnigramMatched = true) else it
-            }.sortedWith(compareByDescending<Candidate> { it.standaloneUnigramMatched }.thenBy { it.score })
-                .take(n).toMutableList()
+            if (tailPredActive && resultFinal.none { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }) {
+                reconstructBestNonPredictionCandidate(
+                    graph = graph,
+                    length = length,
+                    connectionMatrix = connectionMatrix,
+                    originalInput = originalInput,
+                    dictionary = dictionary,
+                    candidateSegmentCollector = candidateSegmentCollector,
+                )?.let { fallback ->
+                    if (foundStrings.add(fallback.string)) {
+                        resultFinal.add(fallback)
+                    }
+                }
+            }
+            val ordered = if (!standaloneMayMatch) {
+                resultFinal
+            } else {
+                resultFinal.map {
+                    if (it.string in matched) it.copy(standaloneUnigramMatched = true) else it
+                }.sortedWith(compareByDescending<Candidate> { it.standaloneUnigramMatched }.thenBy { it.score })
+            }
+            return if (tailPredActive) ordered.toMutableList() else ordered.take(n).toMutableList()
         }
 
         val searchScratch = sessionState?.backwardSearchScratch ?: BackwardSearchScratch()
@@ -1214,6 +1245,11 @@ class FindPath(
         } ?: return ranked()
 
         var cancellationPollCounter = 0
+        var nonPredCount = 0
+        var tailPredCount = 0
+        var distinctBosPaths = 0
+        val minRequiredNonPred = if (tailPredActive) minOf(n, 3) else 0
+        val maxTailPredKept = maxOf(n, MAX_TAIL_PRED_A_STAR_RESULTS)
         while (pQueue.isNotEmpty()) {
             if (cancellationPollCounter++ and 0x3f == 0) cancellationCheck()
             val element = pQueue.poll() ?: break
@@ -1229,29 +1265,44 @@ class FindPath(
                     matched.add(stringFromNode)
                 }
                 if (foundStrings.add(stringFromNode)) {
-                    candidateSegmentCollector?.set(
-                        stringFromNode,
-                        getConversionSegmentsFromPath(element),
-                    )
-                    val candidate = Candidate(
-                        string = stringFromNode,
-                        type = resolveCandidateType(
+                    distinctBosPaths++
+                    val mask = correctionMaskFromPath(element)
+                    val isTailPred = (mask and ConversionCorrection.TAIL_PREDICTION) != 0
+                    val shouldKeep = !tailPredActive || !isTailPred || tailPredCount < maxTailPredKept
+                    if (shouldKeep) {
+                        candidateSegmentCollector?.set(
+                            stringFromNode,
+                            getConversionSegmentsFromPath(element),
+                        )
+                        val candidate = Candidate(
                             string = stringFromNode,
-                            sources = candidateSourcesFromMask(element.sourceMask),
-                        ),
-                        dictionaryOrigins = resolveDictionaryOrigins(candidateSourcesFromMask(element.sourceMask)),
-                        dictionaryCategories = categoriesFromPath(element),
-                        yomi = yomiUsedFromNode,
-                        correctionMask = correctionMaskFromPath(element),
-                        length = length.toUByte(),
-                        score = element.priorityCost,
-                        leftId = element.next?.node?.l,
-                        rightId = element.next?.node?.r,
-                    )
-                    resultFinal.add(candidate)
+                            type = resolveCandidateType(
+                                string = stringFromNode,
+                                sources = candidateSourcesFromMask(element.sourceMask),
+                            ),
+                            dictionaryOrigins = resolveDictionaryOrigins(candidateSourcesFromMask(element.sourceMask)),
+                            dictionaryCategories = categoriesFromPath(element),
+                            yomi = yomiUsedFromNode,
+                            correctionMask = mask,
+                            tailIncompleteSignal = !isTailPred &&
+                                hasTailIncompleteSignal(element, connectionMatrix),
+                            length = length.toUByte(),
+                            score = element.priorityCost,
+                            leftId = element.next?.node?.l,
+                            rightId = element.next?.node?.r,
+                        )
+                        resultFinal.add(candidate)
+                        if (isTailPred) tailPredCount++ else nonPredCount++
+                    }
                 }
 
-                if (resultFinal.size >= searchCount || (resultFinal.size >= n && matched.isNotEmpty())) {
+                val tailQuotaSatisfied = !tailPredActive ||
+                    nonPredCount >= minRequiredNonPred ||
+                    distinctBosPaths >= MAX_TAIL_PRED_A_STAR_POPS
+                if ((resultFinal.size >= searchCount && tailQuotaSatisfied) ||
+                    (tailPredActive && distinctBosPaths >= MAX_TAIL_PRED_A_STAR_POPS) ||
+                    (!tailPredActive && resultFinal.size >= n && matched.isNotEmpty())
+                ) {
                     return ranked()
                 }
             } else {
@@ -1337,8 +1388,31 @@ class FindPath(
             val traceSink = forwardDpTraceSink
             val beforePruning = traceSink?.let { nodes.toList() }
             if (i <= length && nodes.size > beamWidth) {
-                nodes.sortBy { it.f }
-                nodes.subList(beamWidth, nodes.size).clear()
+                val hasTailPred = i == length && nodes.any {
+                    (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
+                }
+                if (hasTailPred) {
+                    val nonPredNodes = ArrayList<Node>(nodes.size)
+                    val tailPredNodes = ArrayList<Node>()
+                    for (node in nodes) {
+                        if ((node.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0) {
+                            tailPredNodes.add(node)
+                        } else {
+                            nonPredNodes.add(node)
+                        }
+                    }
+                    nonPredNodes.sortBy { it.f }
+                    tailPredNodes.sortBy { it.f }
+                    val tailBeam = minOf(beamWidth, MAX_TAIL_PRED_BEAM_AT_END)
+                    nodes.clear()
+                    val nonPredKeep = minOf(nonPredNodes.size, beamWidth)
+                    for (k in 0 until nonPredKeep) nodes.add(nonPredNodes[k])
+                    val tailKeep = minOf(tailPredNodes.size, tailBeam)
+                    for (k in 0 until tailKeep) nodes.add(tailPredNodes[k])
+                } else {
+                    nodes.sortBy { it.f }
+                    nodes.subList(beamWidth, nodes.size).clear()
+                }
             }
             traceSink?.add(
                 ForwardDpTrace(
@@ -1889,16 +1963,25 @@ class FindPath(
                     length = length,
                     dictionary = systemNgramDictionary,
                 )
+        val tailPredActive = graph[length]?.any {
+            (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
+        } == true
         val systemNgramSafetyCandidateCount = if (systemNgramDictionary.ruleCount == 0) {
             n
         } else {
             maxOf(n * 4, 32).coerceAtMost(64)
         }
-        val internalCandidateCount = if (!systemNgramMayAffectCandidates) {
+        val baseCandidateCount = if (!systemNgramMayAffectCandidates) {
             n
         } else {
             systemNgramSafetyCandidateCount
         }
+        val internalCandidateCount = if (tailPredActive) {
+            maxOf(baseCandidateCount, n + 8, 16)
+        } else {
+            baseCandidateCount
+        }
+        val returnLimit = if (tailPredActive) internalCandidateCount else n
 
         val searchScratch = sessionState?.backwardSearchScratch ?: BackwardSearchScratch()
         searchScratch.begin(
@@ -1928,6 +2011,11 @@ class FindPath(
             }
 
         var cancellationPollCounter = 0
+        var nonPredCount = 0
+        var tailPredCount = 0
+        var distinctBosPaths = 0
+        val minRequiredNonPred = if (tailPredActive) minOf(n, 3) else 0
+        val maxTailPredKept = maxOf(n, MAX_TAIL_PRED_A_STAR_RESULTS)
         while (pQueue.isNotEmpty()) {
             if (cancellationPollCounter++ and 0x3f == 0) cancellationCheck()
             val element = pQueue.poll() ?: break
@@ -1957,46 +2045,58 @@ class FindPath(
                     systemNgramMatchedCandidates.add(stringFromNode)
                 }
                 if (foundStrings.add(stringFromNode)) {
-                    candidateSegmentCollector?.set(
-                        stringFromNode,
-                        getConversionSegmentsFromPath(element),
-                    )
-                    if (pathMatchesSystemNgram(element, systemNgramDictionary)) {
-                        systemNgramMatchedCandidates.add(stringFromNode)
-                    }
-                    val bunsetsuPositions = getBunsetsuPositionsFromPath(element)
-                    if (
-                        splitPatterns.none { it == bunsetsuPositions } &&
-                        splitPatterns.size < MAX_BUNSETSU_SPLIT_PATTERNS
-                    ) {
-                        splitPatterns.add(bunsetsuPositions)
-                    }
-                    splitPatternByCandidateString[stringFromNode] = bunsetsuPositions
+                    distinctBosPaths++
+                    val mask = correctionMaskFromPath(element)
+                    val isTailPred = (mask and ConversionCorrection.TAIL_PREDICTION) != 0
+                    val shouldKeep = !tailPredActive || !isTailPred || tailPredCount < maxTailPredKept
+                    if (shouldKeep) {
+                        candidateSegmentCollector?.set(
+                            stringFromNode,
+                            getConversionSegmentsFromPath(element),
+                        )
+                        if (pathMatchesSystemNgram(element, systemNgramDictionary)) {
+                            systemNgramMatchedCandidates.add(stringFromNode)
+                        }
+                        val bunsetsuPositions = getBunsetsuPositionsFromPath(element)
+                        if (
+                            splitPatterns.none { it == bunsetsuPositions } &&
+                            splitPatterns.size < MAX_BUNSETSU_SPLIT_PATTERNS
+                        ) {
+                            splitPatterns.add(bunsetsuPositions)
+                        }
+                        splitPatternByCandidateString[stringFromNode] = bunsetsuPositions
 
-                    val candidate = Candidate(
-                        string = stringFromNode,
-                        type = resolveCandidateType(
+                        val candidate = Candidate(
                             string = stringFromNode,
-                            sources = candidateSourcesFromMask(element.sourceMask),
-                        ),
-                        dictionaryOrigins = resolveDictionaryOrigins(candidateSourcesFromMask(element.sourceMask)),
-                        length = length.toUByte(),
-                        dictionaryCategories = categoriesFromPath(element),
-                        yomi = yomiUsedFromNode,
-                        correctionMask = correctionMaskFromPath(element),
-                        score = totalCost,
-                        leftId = element.next?.node?.l,
-                        rightId = element.next?.node?.r,
-                    )
-                    resultFinal.add(candidate)
+                            type = resolveCandidateType(
+                                string = stringFromNode,
+                                sources = candidateSourcesFromMask(element.sourceMask),
+                            ),
+                            dictionaryOrigins = resolveDictionaryOrigins(candidateSourcesFromMask(element.sourceMask)),
+                            length = length.toUByte(),
+                            dictionaryCategories = categoriesFromPath(element),
+                            yomi = yomiUsedFromNode,
+                            correctionMask = mask,
+                            tailIncompleteSignal = !isTailPred &&
+                                hasTailIncompleteSignal(element, connectionMatrix),
+                            score = totalCost,
+                            leftId = element.next?.node?.l,
+                            rightId = element.next?.node?.r,
+                        )
+                        resultFinal.add(candidate)
+                        if (isTailPred) tailPredCount++ else nonPredCount++
+                    }
                 }
 
-                val enoughCandidates = resultFinal.size >= n
+                val tailQuotaSatisfied = !tailPredActive ||
+                    nonPredCount >= minRequiredNonPred ||
+                    distinctBosPaths >= MAX_TAIL_PRED_A_STAR_POPS
+                val enoughCandidates = resultFinal.size >= returnLimit && tailQuotaSatisfied
                 val systemRuleAlreadyMatched = systemNgramMatchedCandidates.isNotEmpty()
                 if (
                     systemNgramDictionary.ruleCount != 0 && !systemNgramMayAffectCandidates
                 ) {
-                    if (enoughCandidates) {
+                    if (enoughCandidates || (tailPredActive && distinctBosPaths >= MAX_TAIL_PRED_A_STAR_POPS)) {
                         retainCurrentSearchCounters(searchScratch)
                         val preservedSplitPatterns = collectBunsetsuSplitPatterns(
                             graph = graph,
@@ -2011,9 +2111,19 @@ class FindPath(
                             cancellationCheck = cancellationCheck,
                         )
                         val ranked = rankSystemNgramCandidates(
-                            resultFinal,
+                            ensureNonPredictionFallback(
+                                resultFinal = resultFinal,
+                                foundStrings = foundStrings,
+                                tailPredActive = tailPredActive,
+                                graph = graph,
+                                length = length,
+                                connectionMatrix = connectionMatrix,
+                                originalInput = originalInput,
+                                dictionary = systemNgramDictionary,
+                                candidateSegmentCollector = candidateSegmentCollector,
+                            ),
                             systemNgramMatchedCandidates,
-                            n,
+                            returnLimit,
                         )
                         recordBackwardSearchDuration()
                         return BunsetsuCandidateResult(
@@ -2024,11 +2134,26 @@ class FindPath(
                         )
                     }
                 } else if (
-                    resultFinal.size >= internalCandidateCount ||
-                        (enoughCandidates && systemRuleAlreadyMatched &&
+                    (resultFinal.size >= internalCandidateCount && tailQuotaSatisfied) ||
+                        (tailPredActive && distinctBosPaths >= MAX_TAIL_PRED_A_STAR_POPS) ||
+                        (!tailPredActive && enoughCandidates && systemRuleAlreadyMatched &&
                             (!standaloneMayAffectCandidates || standaloneMatched))
                 ) {
-                    val ranked = rankSystemNgramCandidates(resultFinal, systemNgramMatchedCandidates, n)
+                    val ranked = rankSystemNgramCandidates(
+                        ensureNonPredictionFallback(
+                            resultFinal = resultFinal,
+                            foundStrings = foundStrings,
+                            tailPredActive = tailPredActive,
+                            graph = graph,
+                            length = length,
+                            connectionMatrix = connectionMatrix,
+                            originalInput = originalInput,
+                            dictionary = systemNgramDictionary,
+                            candidateSegmentCollector = candidateSegmentCollector,
+                        ),
+                        systemNgramMatchedCandidates,
+                        returnLimit,
+                    )
                     recordBackwardSearchDuration()
                     return BunsetsuCandidateResult(
                         candidates = ranked,
@@ -2684,6 +2809,145 @@ class FindPath(
             current = current.next
         }
         return mask
+    }
+
+    /**
+     * Detects whether a non-prediction path ends with an incomplete or unnatural tail signal
+     * (unknown node, tail typo/omission node, high EOS transition cost, or awkward 1-2 char fragment).
+     */
+    private fun hasTailIncompleteSignal(
+        path: PathQueueElement,
+        connectionMatrix: ConnectionMatrix.CostTable,
+    ): Boolean {
+        var lastReal: Node? = null
+        var current: PathQueueElement? = path
+        while (current != null) {
+            val node = current.node
+            if (node.tango != "BOS" && node.tango != "EOS") {
+                lastReal = node
+            }
+            current = current.next
+        }
+        val tail = lastReal ?: return false
+        if ((tail.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0) return false
+        if (tail.candidateSource == CandidateSource.UNKNOWN) return true
+        if ((tail.correctionMask and (ConversionCorrection.OMISSION or ConversionCorrection.JAPANESE_FLICK)) != 0) {
+            return true
+        }
+        val eosCost = connectionMatrix.cost(tail.r.toInt(), 0)
+        if (eosCost >= HIGH_EOS_COST_THRESHOLD) return true
+        if (tail.len.toInt() == 1 && eosCost >= SINGLE_CHAR_TAIL_EOS_THRESHOLD) return true
+        if (tail.len.toInt() <= 2 && tail.score >= HIGH_TAIL_WORD_COST_THRESHOLD) return true
+        return false
+    }
+
+    private fun ensureNonPredictionFallback(
+        resultFinal: MutableList<Candidate>,
+        foundStrings: MutableSet<String>,
+        tailPredActive: Boolean,
+        graph: MutableMap<Int, MutableList<Node>>,
+        length: Int,
+        connectionMatrix: ConnectionMatrix.CostTable,
+        originalInput: String?,
+        dictionary: SystemNgramDictionary,
+        candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
+    ): MutableList<Candidate> {
+        if (tailPredActive && resultFinal.none { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }) {
+            reconstructBestNonPredictionCandidate(
+                graph = graph,
+                length = length,
+                connectionMatrix = connectionMatrix,
+                originalInput = originalInput,
+                dictionary = dictionary,
+                candidateSegmentCollector = candidateSegmentCollector,
+            )?.let { fallback ->
+                if (foundStrings.add(fallback.string)) {
+                    resultFinal.add(fallback)
+                }
+            }
+        }
+        return resultFinal
+    }
+
+    /**
+     * Reconstructs the Viterbi-optimal non-prediction candidate in O(path_len) via forward-DP backpointers
+     * when A* pops are saturated by lower-cost tail prediction paths.
+     */
+    private fun reconstructBestNonPredictionCandidate(
+        graph: MutableMap<Int, MutableList<Node>>,
+        length: Int,
+        connectionMatrix: ConnectionMatrix.CostTable,
+        originalInput: String?,
+        dictionary: SystemNgramDictionary,
+        candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
+    ): Candidate? {
+        val endNodes = graph[length] ?: return null
+        var bestNode: Node? = null
+        var bestTotal = Int.MAX_VALUE
+        for (node in endNodes) {
+            if ((node.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0) continue
+            if (node.f >= Int.MAX_VALUE / 2) continue
+            val total = node.f + connectionMatrix.cost(node.r.toInt(), 0)
+            if (total < bestTotal) {
+                bestTotal = total
+                bestNode = node
+            }
+        }
+        val tail = bestNode ?: return null
+        val reversed = ArrayList<Node>(8)
+        var cur: Node? = tail
+        while (cur != null && cur.tango != "BOS") {
+            reversed.add(cur)
+            cur = cur.prev
+        }
+        if (reversed.isEmpty()) return null
+        reversed.reverse()
+
+        val output = StringBuilder()
+        val yomi = StringBuilder()
+        var mask = 0
+        var sourceMask = 0
+        val categories = LinkedHashSet<DictionaryCategory>()
+        val segments = if (candidateSegmentCollector != null) ArrayList<CandidateConversionSegment>(reversed.size) else null
+        var pos = 0
+        for (node in reversed) {
+            output.append(node.tango)
+            yomi.append(node.yomiUsed)
+            mask = mask or node.correctionMask
+            sourceMask = sourceMask or node.candidateSource.toMask()
+            categories.addAll(node.dictionaryCategories)
+            if (segments != null) {
+                val nextPos = pos + node.len.toInt()
+                segments.add(CandidateConversionSegment(pos, nextPos, node.tango))
+                pos = nextPos
+            }
+        }
+        val outStr = output.toString()
+        if (segments != null && candidateSegmentCollector != null) {
+            candidateSegmentCollector[outStr] = segments
+        }
+        val standalone = reversed.size == 1 && dictionary.matchesStandaloneNode(reversed[0], originalInput)
+        val eosCost = connectionMatrix.cost(tail.r.toInt(), 0)
+        val incomplete = tail.candidateSource == CandidateSource.UNKNOWN ||
+            (tail.correctionMask and (ConversionCorrection.OMISSION or ConversionCorrection.JAPANESE_FLICK)) != 0 ||
+            eosCost >= HIGH_EOS_COST_THRESHOLD ||
+            (tail.len.toInt() == 1 && eosCost >= SINGLE_CHAR_TAIL_EOS_THRESHOLD) ||
+            (tail.len.toInt() <= 2 && tail.score >= HIGH_TAIL_WORD_COST_THRESHOLD)
+
+        return Candidate(
+            string = outStr,
+            type = resolveCandidateType(outStr, candidateSourcesFromMask(sourceMask)),
+            dictionaryOrigins = resolveDictionaryOrigins(candidateSourcesFromMask(sourceMask)),
+            dictionaryCategories = categories,
+            yomi = yomi.toString(),
+            correctionMask = mask,
+            tailIncompleteSignal = incomplete,
+            standaloneUnigramMatched = standalone,
+            length = length.toUByte(),
+            score = bestTotal,
+            leftId = reversed.first().l,
+            rightId = reversed.first().r,
+        )
     }
 
     private fun correctionMaskFromNode(node: Node): Int {

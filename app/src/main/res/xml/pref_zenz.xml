@@ -40,8 +40,8 @@
     <PreferenceCategory android:title="@string/zenz_generation_category">
         <Preference
             android:key="zenz_model_select_preference"
-            android:title="モデルの読み込み元"
-            app:summary="デフォルト（Assets）" />
+            android:title="@string/zenz_model_select_title"
+            app:summary="@string/zenz_model_not_selected_summary" />
 
         <EditTextPreference
             android:key="zenz_profile_string_preference"

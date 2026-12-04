@@ -32,6 +32,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.transformLit
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.withLiteralText
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.withSymbolWidthType
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateConversionSegment
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.TailPredictionPromotionPolicy
 import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateProvider
 import com.kazumaproject.markdownhelperkeyboard.converter.graph.GraphBuilder
 import com.kazumaproject.markdownhelperkeyboard.converter.graph.GraphNodeDedupMode
@@ -43,6 +44,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.FindPat
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.BoundaryTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.CandidateTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.ConversionTrace
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.ForwardDpTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.GraphNodeTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.PenaltyTrace
@@ -867,9 +869,15 @@ class KanaKanjiEngine {
         predictionConfig: PredictionConfig = PredictionConfig(),
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         nBestCandidateCollector: NBestCandidateCollector? = null,
+        spatialPriors: List<SpatialCharPrior?>? = null,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
 
+        val tailConnMatrix = if (predictionConfig.japanesePredictionEnabled && ::connectionMatrix.isInitialized) {
+            connectionMatrixSnapshot().costTable
+        } else {
+            null
+        }
         val graph = graphBuilder.constructGraph(
             input,
             systemYomiTrie,
@@ -890,6 +898,9 @@ class KanaKanjiEngine {
             mozcNodeAttributeTable = mozcNodeAttributeTableForCurrentDictionary(),
             beamWidth = beamWidth,
             sessionState = incrementalSessionState?.graphState,
+            spatialPriors = spatialPriors,
+            predictionConfig = predictionConfig,
+            connectionMatrix = tailConnMatrix,
         )
 
         val resultNBestFinalDeferred: List<Candidate> = if (graph.isEmpty()) {
@@ -903,7 +914,7 @@ class KanaKanjiEngine {
             )
         } else {
             val connectionMatrix = connectionMatrixSnapshot()
-            findPath.backwardAStar(
+            val rawNBest = findPath.backwardAStar(
                 originalInput = input,
                 graph = graph,
                 length = input.length,
@@ -914,6 +925,11 @@ class KanaKanjiEngine {
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
             )
+            if (predictionConfig.japanesePredictionEnabled) {
+                TailPredictionPromotionPolicy.apply(input, rawNBest, predictionConfig.aggressiveness, n)
+            } else {
+                rawNBest
+            }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)
         conversionContext.ensureActive()
@@ -1353,9 +1369,15 @@ class KanaKanjiEngine {
         predictionConfig: PredictionConfig = PredictionConfig(),
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         nBestCandidateCollector: NBestCandidateCollector? = null,
+        spatialPriors: List<SpatialCharPrior?>? = null,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
 
+        val tailConnMatrix = if (predictionConfig.japanesePredictionEnabled && ::connectionMatrix.isInitialized) {
+            connectionMatrixSnapshot().costTable
+        } else {
+            null
+        }
         val graph = graphBuilder.constructGraph(
             input,
             systemYomiTrie,
@@ -1376,6 +1398,9 @@ class KanaKanjiEngine {
             mozcNodeAttributeTable = mozcNodeAttributeTableForCurrentDictionary(),
             beamWidth = beamWidth,
             sessionState = incrementalSessionState?.graphState,
+            spatialPriors = spatialPriors,
+            predictionConfig = predictionConfig,
+            connectionMatrix = tailConnMatrix,
         )
 
         val resultNBestFinalDeferred: BunsetsuCandidateResult = if (graph.isEmpty()) {
@@ -1391,7 +1416,7 @@ class KanaKanjiEngine {
             )
         } else {
             val connectionMatrix = connectionMatrixSnapshot()
-            findPath.backwardAStarWithBunsetsu(
+            val rawResult = findPath.backwardAStarWithBunsetsu(
                 originalInput = input,
                 graph = graph,
                 length = input.length,
@@ -1402,6 +1427,18 @@ class KanaKanjiEngine {
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
             )
+            if (predictionConfig.japanesePredictionEnabled) {
+                rawResult.copy(
+                    candidates = TailPredictionPromotionPolicy.apply(
+                        input,
+                        rawResult.candidates,
+                        predictionConfig.aggressiveness,
+                        n,
+                    )
+                )
+            } else {
+                rawResult
+            }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred.candidates)
         conversionContext.ensureActive()
@@ -1868,9 +1905,15 @@ class KanaKanjiEngine {
         predictionConfig: PredictionConfig = PredictionConfig(),
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         nBestCandidateCollector: NBestCandidateCollector? = null,
+        spatialPriors: List<SpatialCharPrior?>? = null,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
 
+        val tailConnMatrix = if (predictionConfig.japanesePredictionEnabled && ::connectionMatrix.isInitialized) {
+            connectionMatrixSnapshot().costTable
+        } else {
+            null
+        }
         val graph = graphBuilder.constructGraph(
             input,
             systemYomiTrie,
@@ -1891,6 +1934,9 @@ class KanaKanjiEngine {
             mozcNodeAttributeTable = mozcNodeAttributeTableForCurrentDictionary(),
             beamWidth = beamWidth,
             sessionState = incrementalSessionState?.graphState,
+            spatialPriors = spatialPriors,
+            predictionConfig = predictionConfig,
+            connectionMatrix = tailConnMatrix,
         )
 
         val resultNBestFinalDeferred: BunsetsuCandidateResult = if (graph.isEmpty()) {
@@ -1906,7 +1952,7 @@ class KanaKanjiEngine {
             )
         } else {
             val connectionMatrix = connectionMatrixSnapshot()
-            findPath.backwardAStarWithBunsetsu(
+            val rawResult = findPath.backwardAStarWithBunsetsu(
                 originalInput = input,
                 graph = graph,
                 length = input.length,
@@ -1917,6 +1963,18 @@ class KanaKanjiEngine {
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
             )
+            if (predictionConfig.japanesePredictionEnabled) {
+                rawResult.copy(
+                    candidates = TailPredictionPromotionPolicy.apply(
+                        input,
+                        rawResult.candidates,
+                        predictionConfig.aggressiveness,
+                        n,
+                    )
+                )
+            } else {
+                rawResult
+            }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred.candidates)
         conversionContext.ensureActive()
@@ -2366,9 +2424,15 @@ class KanaKanjiEngine {
         predictionConfig: PredictionConfig = PredictionConfig(),
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         nBestCandidateCollector: NBestCandidateCollector? = null,
+        spatialPriors: List<SpatialCharPrior?>? = null,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
 
+        val tailConnMatrix = if (predictionConfig.japanesePredictionEnabled && ::connectionMatrix.isInitialized) {
+            connectionMatrixSnapshot().costTable
+        } else {
+            null
+        }
         val graph = graphBuilder.constructGraph(
             input,
             systemYomiTrie,
@@ -2389,6 +2453,9 @@ class KanaKanjiEngine {
             mozcNodeAttributeTable = mozcNodeAttributeTableForCurrentDictionary(),
             beamWidth = beamWidth,
             sessionState = incrementalSessionState?.graphState,
+            spatialPriors = spatialPriors,
+            predictionConfig = predictionConfig,
+            connectionMatrix = tailConnMatrix,
         )
 
         val resultNBestFinalDeferred: List<Candidate> = if (graph.isEmpty()) {
@@ -2402,7 +2469,7 @@ class KanaKanjiEngine {
             )
         } else {
             val connectionMatrix = connectionMatrixSnapshot()
-            findPath.backwardAStar(
+            val rawNBest = findPath.backwardAStar(
                 originalInput = input,
                 graph = graph,
                 length = input.length,
@@ -2413,6 +2480,11 @@ class KanaKanjiEngine {
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
             )
+            if (predictionConfig.japanesePredictionEnabled) {
+                TailPredictionPromotionPolicy.apply(input, rawNBest, predictionConfig.aggressiveness, n)
+            } else {
+                rawNBest
+            }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)
         conversionContext.ensureActive()
@@ -2886,6 +2958,7 @@ class KanaKanjiEngine {
         omissionSearchOffsetScore: Int,
         beamWidth: Int,
         graphState: GraphBuilder.SessionState?,
+        spatialPriors: List<SpatialCharPrior?>? = null,
     ) = graphBuilder.constructGraph(
         input,
         systemYomiTrie,
@@ -2906,6 +2979,7 @@ class KanaKanjiEngine {
         mozcNodeAttributeTable = mozcNodeAttributeTableForCurrentDictionary(),
         beamWidth = beamWidth,
         sessionState = graphState,
+        spatialPriors = spatialPriors,
     )
 
     suspend fun getCandidatesWithoutPrediction(
@@ -2923,6 +2997,7 @@ class KanaKanjiEngine {
         isOmissionSearchEnable: Boolean = false,
         enableTypoCorrectionJapaneseFlick: Boolean = false,
         nBestCandidateCollector: NBestCandidateCollector? = null,
+        spatialPriors: List<SpatialCharPrior?>? = null,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
 
@@ -2937,6 +3012,7 @@ class KanaKanjiEngine {
             omissionSearchOffsetScore = omissionSearchOffsetScore,
             beamWidth = beamWidth,
             graphState = incrementalSessionState?.graphState,
+            spatialPriors = spatialPriors,
         )
 
         val resultNBestFinalDeferred: List<Candidate> = if (graph.isEmpty()) {
@@ -3391,6 +3467,7 @@ class KanaKanjiEngine {
         isOmissionSearchEnable: Boolean = false,
         enableTypoCorrectionJapaneseFlick: Boolean = false,
         nBestCandidateCollector: NBestCandidateCollector? = null,
+        spatialPriors: List<SpatialCharPrior?>? = null,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
 
@@ -3414,6 +3491,7 @@ class KanaKanjiEngine {
             mozcNodeAttributeTable = mozcNodeAttributeTableForCurrentDictionary(),
             beamWidth = beamWidth,
             sessionState = incrementalSessionState?.graphState,
+            spatialPriors = spatialPriors,
         )
 
         val resultNBestFinalDeferred: BunsetsuCandidateResult = if (graph.isEmpty()) {
@@ -3937,14 +4015,15 @@ class KanaKanjiEngine {
             input.isAllFullWidthAscii() -> input.toHankakuAlphabet()
             else -> null
         }
+        val fallback = if (legacyInput == null) createAsciiCaseCandidates(input) else emptyList()
         return englishEngine.getConversionCandidates(
             input = legacyInput ?: input.toHankakuAlphabet(),
             legacyInput = legacyInput,
             enableTypoCorrection = enableTypoCorrection,
             enablePrediction = enablePrediction,
             prefixMode = prefixMode,
-            fallback = if (legacyInput == null) createAsciiCaseCandidates(input) else emptyList(),
-        )
+            fallback = fallback,
+        ).ifEmpty { fallback }
     }
 
     private fun getEnglishCandidates(

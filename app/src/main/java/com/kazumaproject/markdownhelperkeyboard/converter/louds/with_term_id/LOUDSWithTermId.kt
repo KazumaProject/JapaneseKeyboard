@@ -18,6 +18,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.graph.OmissionSearchRe
 import com.kazumaproject.markdownhelperkeyboard.converter.graph.TypoCandidate
 import com.kazumaproject.markdownhelperkeyboard.converter.graph.TypoCategory
 import com.kazumaproject.markdownhelperkeyboard.converter.graph.TypoCorrectionResult
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
 import com.kazumaproject.toBitSet
 import com.kazumaproject.toByteArray
 import com.kazumaproject.toByteArrayFromListChar
@@ -56,10 +57,15 @@ class LOUDSWithTermId {
 
     data class TypoSearchState(
         val nodeIndex: Int,
-        val penaltyUsed: Int,
+        val omissionCount: Int,
+        val slipPenalty: Int,
         val depth: Int,
         val yomi: String = "",
-    )
+        val hasSpatialSupport: Boolean = false,
+    ) {
+        val rankKey: Int get() = slipPenalty + omissionCount * OMISSION_RANK_WEIGHT
+        val penaltyUsed: Int get() = rankKey
+    }
 
     data class TypoSearchProgress(
         val results: List<TypoCorrectionResult>,
@@ -77,7 +83,8 @@ class LOUDSWithTermId {
     private var packedTermIds: PackedIntArray? = null
     var isLeaf: BitSet = BitSet()
     val isLeafTemp: MutableList<Boolean> = arrayListOf()
-    private val typoCandidateCache = ConcurrentHashMap<Char, List<TypoCandidate>>(64)
+    private val typoCandidateCache = ConcurrentHashMap<Char, List<TypoCandidate>>(96)
+    private val typoCandidateWithOmissionCache = ConcurrentHashMap<Char, List<TypoCandidate>>(96)
 
     init {
         LBSTemp.apply {
@@ -544,6 +551,105 @@ class LOUDSWithTermId {
         }
     }
 
+    /**
+     * Bounded typo-tolerant predictive prefix search for Tail Lattice Prediction.
+     * Matches [prefix] allowing at most [maxOmissions] omissions and [maxSlipPenalty] flick slips
+     * (only emitting matches strictly longer than [prefix] where at least one typo/omission occurred).
+     */
+    fun forEachTypoPredictiveMatch(
+        prefix: String,
+        maxReadingLength: Int,
+        lbsIndex: SuccinctBitVector,
+        leafIndex: SuccinctBitVector,
+        allowOmissionCombo: Boolean = true,
+        allowFlickSlip: Boolean = true,
+        maxOmissions: Int = 1,
+        maxSlipPenalty: Int = TypoCategory.TapKeyInFlick.penalty,
+        spatialPriors: List<SpatialCharPrior?>? = null,
+        prefixStartIndex: Int = 0,
+        maxPrefixStates: Int = 12,
+        maxVisitedNodes: Int = 96,
+        block: (reading: String, termId: Int, omissionCount: Int, slipPenalty: Int) -> Unit,
+    ) {
+        if (prefix.isEmpty() || maxReadingLength <= prefix.length) return
+        val effMaxOm = if (allowOmissionCombo) maxOmissions else 0
+        val effMaxSlip = if (allowFlickSlip) maxSlipPenalty else 0
+        if (effMaxOm == 0 && effMaxSlip == 0) return
+
+        var frontier = listOf(TypoSearchState(nodeIndex = 0, omissionCount = 0, slipPenalty = 0, depth = 0, yomi = ""))
+        for (idx in prefix.indices) {
+            val ch = prefix[idx]
+            val cands = resolveEffectiveTypoCandidates(
+                ch = ch,
+                allowOmissionCombo = allowOmissionCombo,
+                spatialPrior = spatialPriors?.getOrNull(prefixStartIndex + idx),
+                maxSlipPenalty = effMaxSlip,
+            )
+            val nextMap = HashMap<Int, TypoSearchState>(frontier.size * 2)
+            for (state in frontier) {
+                for (c in cands) {
+                    val nOm = state.omissionCount + c.deltaOmission
+                    if (nOm > effMaxOm) continue
+                    val nSlip = state.slipPenalty + c.deltaSlip
+                    if (nSlip > effMaxSlip) continue
+                    val child = traverse(state.nodeIndex, c.ch, lbsIndex)
+                    if (child < 0) continue
+                    val nextState = TypoSearchState(
+                        nodeIndex = child,
+                        omissionCount = nOm,
+                        slipPenalty = nSlip,
+                        depth = state.depth + 1,
+                        yomi = state.yomi + c.ch,
+                        hasSpatialSupport = state.hasSpatialSupport || c.spatiallySupported,
+                    )
+                    val existing = nextMap[child]
+                    if (existing == null || nextState.rankKey < existing.rankKey) {
+                        nextMap[child] = nextState
+                    }
+                }
+            }
+            if (nextMap.isEmpty()) return
+            frontier = if (nextMap.size <= maxPrefixStates) {
+                ArrayList(nextMap.values)
+            } else {
+                ArrayList(nextMap.values).apply {
+                    sortWith(compareBy<TypoSearchState> { it.rankKey }.thenBy { it.nodeIndex })
+                }.subList(0, maxPrefixStates)
+            }
+        }
+
+        // Only expand prefix states that actually used at least one typo/omission
+        // (exact prefix expansion is handled separately by forEachPredictiveMatch).
+        val typoFrontiers = frontier
+            .filter { it.omissionCount > 0 || it.slipPenalty > 0 }
+            .sortedWith(compareBy<TypoSearchState> { it.rankKey }.thenBy { it.nodeIndex })
+        if (typoFrontiers.isEmpty()) return
+
+        var visited = 0
+        fun dfsExpand(node: Int, reading: StringBuilder, om: Int, slip: Int) {
+            if (visited >= maxVisitedNodes) return
+            visited++
+            if (reading.length > prefix.length && isLeaf[node]) {
+                block(reading.toString(), getTermId(node, leafIndex), om, slip)
+            }
+            if (reading.length >= maxReadingLength) return
+            var child = firstChild(node, lbsIndex)
+            while (child >= 0 && LBS[child] && visited < maxVisitedNodes) {
+                val index = lbsIndex.rank1(child)
+                if (index >= labelCount) break
+                reading.append(labelAt(index))
+                dfsExpand(child, reading, om, slip)
+                reading.deleteCharAt(reading.length - 1)
+                child++
+            }
+        }
+
+        for (st in typoFrontiers) {
+            if (visited >= maxVisitedNodes) break
+            dfsExpand(st.nodeIndex, StringBuilder(st.yomi), st.omissionCount, st.slipPenalty)
+        }
+    }
+
     fun predictiveSearch(prefix: String, succinctBitVector: SuccinctBitVector): List<String> =
         predictiveSearch(prefix, succinctBitVector, Int.MAX_VALUE)
 
@@ -939,9 +1045,11 @@ class LOUDSWithTermId {
     fun commonPrefixSearchWithTypoCorrectionPrefix(
         str: String,
         succinctBitVector: SuccinctBitVector,
-        maxPenalty: Int = 2,
+        maxPenalty: Int = DEFAULT_MAX_TYPO_PENALTY,
         maxLen: Int = 12,
-        maxResults: Int = 64, // 任意: 暴発防止
+        maxResults: Int = DEFAULT_MAX_TYPO_RESULTS_PER_DEPTH,
+        allowOmissionCombo: Boolean = false,
+        spatialPriors: List<SpatialCharPrior?>? = null,
     ): List<TypoCorrectionResult> = commonPrefixSearchWithTypoCorrectionProgress(
         str = str,
         startIndex = 0,
@@ -949,31 +1057,32 @@ class LOUDSWithTermId {
         maxPenalty = maxPenalty,
         maxLen = maxLen,
         maxResults = maxResults,
+        allowOmissionCombo = allowOmissionCombo,
+        spatialPriors = spatialPriors,
     ).results
 
     fun commonPrefixSearchWithTypoCorrectionProgress(
         str: CharSequence,
         startIndex: Int,
         succinctBitVector: SuccinctBitVector,
-        maxPenalty: Int = 2,
+        maxPenalty: Int = DEFAULT_MAX_TYPO_PENALTY,
         maxLen: Int = 12,
-        maxResults: Int = 64,
+        maxResults: Int = DEFAULT_MAX_TYPO_RESULTS_PER_DEPTH,
+        allowOmissionCombo: Boolean = false,
+        spatialPriors: List<SpatialCharPrior?>? = null,
+        allowSingleCharGrammar: Boolean = str.length >= 4,
     ): TypoSearchProgress {
         if (startIndex !in str.indices) {
             return TypoSearchProgress(emptyList(), emptyList(), emptyMap())
         }
 
-        // Use the exact same character-at-a-time transition as an incremental append. The old
-        // cold path used depth-first traversal while append used frontier traversal; once the
-        // bounded result set reached maxResults, they retained different typo paths and could
-        // produce different first candidates for the same input.
+        // Use the exact same character-at-a-time transition as an incremental append.
         var progress = TypoSearchProgress(
             results = emptyList(),
-            terminalStates = listOf(TypoSearchState(0, 0, 0, "")),
+            terminalStates = listOf(TypoSearchState(nodeIndex = 0, omissionCount = 0, slipPenalty = 0, depth = 0, yomi = "")),
             acceptedPenalties = emptyMap(),
         )
-        val acceptedResults = LinkedHashMap<String, Int>()
-        val acceptedNodeIndices = HashMap<String, Int>()
+        val acceptedResults = LinkedHashMap<String, TypoCorrectionResult>()
         val endExclusive = minOf(str.length, startIndex + maxLen)
         for (index in startIndex until endExclusive) {
             progress = advanceTypoCorrectionSearch(
@@ -983,30 +1092,25 @@ class LOUDSWithTermId {
                 maxPenalty = maxPenalty,
                 maxLen = maxLen,
                 maxResults = maxResults,
+                allowOmissionCombo = allowOmissionCombo,
+                spatialPrior = spatialPriors?.getOrNull(index),
+                allowSingleCharGrammar = allowSingleCharGrammar,
             )
             progress.results.forEach { result ->
-                val previousPenalty = acceptedResults[result.yomi]
-                if (previousPenalty == null || result.penaltyUsed < previousPenalty) {
-                    acceptedResults[result.yomi] = result.penaltyUsed
-                    acceptedNodeIndices[result.yomi] = result.nodeIndex
+                val prev = acceptedResults[result.yomi]
+                if (prev == null || result.penaltyUsed < prev.penaltyUsed) {
+                    acceptedResults[result.yomi] = result
                 }
             }
             if (progress.terminalStates.isEmpty()) break
         }
 
-        val results = acceptedResults.entries
+        val results = acceptedResults.values
             .sortedWith(
-                compareBy<Map.Entry<String, Int>> { it.value }
-                    .thenByDescending { it.key.length }
-                    .thenBy { it.key }
+                compareBy<TypoCorrectionResult> { it.penaltyUsed }
+                    .thenByDescending { it.yomi.length }
+                    .thenBy { it.yomi }
             )
-            .map {
-                TypoCorrectionResult(
-                    yomi = it.key,
-                    penaltyUsed = it.value,
-                    nodeIndex = checkNotNull(acceptedNodeIndices[it.key]),
-                )
-            }
         return progress.copy(results = results)
     }
 
@@ -1014,94 +1118,449 @@ class LOUDSWithTermId {
         previous: TypoSearchProgress,
         char: Char,
         succinctBitVector: SuccinctBitVector,
-        maxPenalty: Int = 2,
+        maxPenalty: Int = DEFAULT_MAX_TYPO_PENALTY,
         maxLen: Int = 12,
-        maxResults: Int = 64,
+        maxResults: Int = DEFAULT_MAX_TYPO_RESULTS_PER_DEPTH,
+        allowOmissionCombo: Boolean = false,
+        spatialPrior: SpatialCharPrior? = null,
+        allowSingleCharGrammar: Boolean = false,
     ): TypoSearchProgress {
-        if (previous.acceptedPenalties.size >= maxResults || previous.terminalStates.isEmpty()) {
+        if (previous.terminalStates.isEmpty()) {
             return TypoSearchProgress(emptyList(), emptyList(), previous.acceptedPenalties)
         }
-        val bestPenaltyByYomi = HashMap(previous.acceptedPenalties)
-        val terminalStates = ArrayList<TypoSearchState>()
-        val newResults = LinkedHashMap<String, Int>()
-        val newResultNodeIndices = HashMap<String, Int>()
-        val typoCandidates = getTypoCandidates(char)
+
+        val maxSlipBase = maxOf(maxPenalty, DEFAULT_MAX_SLIP_PENALTY)
+        val maxSlipSpatial = maxOf(maxSlipBase, DEFAULT_MAX_SLIP_PENALTY_SPATIAL)
+        val maxOmissionsCap = if (allowOmissionCombo) MAX_LONG_WORD_OMISSIONS else 0
+
+        val effectiveCandidates = resolveEffectiveTypoCandidates(
+            ch = char,
+            allowOmissionCombo = allowOmissionCombo,
+            spatialPrior = spatialPrior,
+            maxSlipPenalty = maxSlipSpatial,
+        )
+
+        val nextByNode = HashMap<Int, TypoSearchState>(previous.terminalStates.size * 2)
         for (state in previous.terminalStates) {
-            if (bestPenaltyByYomi.size >= maxResults) break
             if (state.depth >= maxLen) continue
-            for (candidate in typoCandidates) {
-                val nextPenalty = state.penaltyUsed + candidate.penalty
-                if (nextPenalty > maxPenalty) continue
-                val child = traverse(state.nodeIndex, candidate.ch, succinctBitVector)
+            val nextDepth = state.depth + 1
+            for (i in effectiveCandidates.indices) {
+                val cand = effectiveCandidates[i]
+                val nextOmission = state.omissionCount + cand.deltaOmission
+                if (nextOmission > maxOmissionsCap) continue
+                val nextSlip = state.slipPenalty + cand.deltaSlip
+                val nextSpatial = state.hasSpatialSupport || cand.spatiallySupported
+                val slipCap = if (nextSpatial) maxSlipSpatial else maxSlipBase
+                if (nextSlip > slipCap) continue
+                val child = traverse(state.nodeIndex, cand.ch, succinctBitVector)
                 if (child < 0) continue
-                val yomi = state.yomi + candidate.ch
-                terminalStates.add(TypoSearchState(child, nextPenalty, state.depth + 1, yomi))
-                if (!isLeaf[child]) continue
-                val oldPenalty = bestPenaltyByYomi[yomi]
-                if (oldPenalty == null || nextPenalty < oldPenalty) {
-                    bestPenaltyByYomi[yomi] = nextPenalty
-                    newResults[yomi] = nextPenalty
-                    newResultNodeIndices[yomi] = child
+                val candidateState = TypoSearchState(
+                    nodeIndex = child,
+                    omissionCount = nextOmission,
+                    slipPenalty = nextSlip,
+                    depth = nextDepth,
+                    yomi = state.yomi + cand.ch,
+                    hasSpatialSupport = nextSpatial,
+                )
+                val existing = nextByNode[child]
+                if (existing == null ||
+                    candidateState.rankKey < existing.rankKey ||
+                    (candidateState.rankKey == existing.rankKey && candidateState.slipPenalty < existing.slipPenalty)
+                ) {
+                    nextByNode[child] = candidateState
                 }
             }
         }
-        val results = newResults.entries
-            .sortedWith(
-                compareBy<Map.Entry<String, Int>> { it.value }
-                    .thenByDescending { it.key.length }
-                    .thenBy { it.key }
+
+        if (nextByNode.isEmpty()) {
+            return TypoSearchProgress(emptyList(), emptyList(), previous.acceptedPenalties)
+        }
+
+        // Collect leaf hits for THIS depth without starving deeper words,
+        // applying strict word-length dual-axis budgets (omissionCount x slipPenalty).
+        val depthLeafStates = ArrayList<TypoSearchState>()
+        for (state in nextByNode.values) {
+            if ((state.omissionCount == 0 && state.slipPenalty == 0) || !isLeaf[state.nodeIndex]) continue
+            val allowed = isLeafAllowedByDualBudget(
+                state = state,
+                allowSingleCharGrammar = allowSingleCharGrammar,
+                maxSlipBase = maxSlipBase,
+                maxSlipSpatial = maxSlipSpatial,
             )
-            .map {
-                TypoCorrectionResult(
-                    yomi = it.key,
-                    penaltyUsed = it.value,
-                    nodeIndex = checkNotNull(newResultNodeIndices[it.key]),
-                )
+            if (allowed) {
+                depthLeafStates.add(state)
             }
+        }
+
+        val bestPenaltyByYomi = HashMap(previous.acceptedPenalties)
+        val results = if (depthLeafStates.isEmpty()) {
+            emptyList()
+        } else {
+            depthLeafStates.sortWith(
+                compareBy<TypoSearchState> { it.rankKey }
+                    .thenBy { it.slipPenalty }
+                    .thenBy { it.yomi }
+            )
+            val limit = minOf(depthLeafStates.size, maxResults)
+            val out = ArrayList<TypoCorrectionResult>(limit)
+            for (idx in 0 until limit) {
+                val leaf = depthLeafStates[idx]
+                val rank = leaf.rankKey
+                val oldPenalty = bestPenaltyByYomi[leaf.yomi]
+                if (oldPenalty == null || rank < oldPenalty) {
+                    bestPenaltyByYomi[leaf.yomi] = rank
+                    out.add(
+                        TypoCorrectionResult(
+                            yomi = leaf.yomi,
+                            penaltyUsed = rank,
+                            nodeIndex = leaf.nodeIndex,
+                            omissionCount = leaf.omissionCount,
+                            slipPenalty = leaf.slipPenalty,
+                        )
+                    )
+                }
+            }
+            out
+        }
+
+        // Bound frontier size per depth while always preserving exact (0, 0) prefixes at the front.
+        val terminalStates: List<TypoSearchState> = if (nextByNode.size <= MAX_TYPO_STATES_PER_DEPTH) {
+            ArrayList(nextByNode.values)
+        } else {
+            val allStates = ArrayList(nextByNode.values)
+            allStates.sortWith(
+                compareBy<TypoSearchState> { it.rankKey }
+                    .thenBy { it.slipPenalty }
+                    .thenBy { it.nodeIndex }
+            )
+            allStates.subList(0, MAX_TYPO_STATES_PER_DEPTH).toList()
+        }
+
         return TypoSearchProgress(results, terminalStates, bestPenaltyByYomi)
     }
 
-    private fun getTypoCandidates(ch: Char): List<TypoCandidate> {
-        typoCandidateCache[ch]?.let { return it }
-        val key = KanaFlickLayout.keyOf(ch) ?: return listOf(
-            TypoCandidate(ch, TypoCategory.Exact)
-        ).also { typoCandidateCache[ch] = it }
+    private fun isLeafAllowedByDualBudget(
+        state: TypoSearchState,
+        allowSingleCharGrammar: Boolean,
+        maxSlipBase: Int,
+        maxSlipSpatial: Int,
+    ): Boolean {
+        val om = state.omissionCount
+        val slip = state.slipPenalty
+        return when (state.depth) {
+            1 -> allowSingleCharGrammar &&
+                om == 0 &&
+                slip in 1..TypoCategory.TapKeyInFlick.penalty &&
+                state.yomi.length == 1 &&
+                state.yomi[0] in SINGLE_CHAR_GRAMMAR_TARGETS
+            2 -> when (om) {
+                0 -> slip <= MAX_LEN2_SLIP_PENALTY
+                1 -> slip == 0 || (state.hasSpatialSupport && slip <= MAX_LEN2_OMISSION_SPATIAL_SLIP)
+                else -> false
+            }
+            3 -> when (om) {
+                0, 1 -> slip <= MAX_LEN3_SLIP_PENALTY
+                2 -> slip <= MAX_LEN3_OM2_SLIP_PENALTY
+                else -> false
+            }
+            4 -> om <= MAX_LEN4_OMISSIONS &&
+                slip <= if (state.hasSpatialSupport) maxSlipSpatial else maxSlipBase
+            else -> om <= MAX_LONG_WORD_OMISSIONS &&
+                slip <= if (state.hasSpatialSupport) maxSlipSpatial else maxSlipBase
+        }
+    }
 
-        val out = ArrayList<TypoCandidate>(16)
+    private data class EffectiveTypoCandidate(
+        val ch: Char,
+        val deltaOmission: Int,
+        val deltaSlip: Int,
+        val spatiallySupported: Boolean = false,
+    ) {
+        val rankKey: Int get() = deltaSlip + deltaOmission * OMISSION_RANK_WEIGHT
+    }
+
+    private fun resolveEffectiveTypoCandidates(
+        ch: Char,
+        allowOmissionCombo: Boolean,
+        spatialPrior: SpatialCharPrior?,
+        maxSlipPenalty: Int,
+    ): List<EffectiveTypoCandidate> {
+        val base = getTypoCandidates(ch, allowOmissionCombo)
+        val isUnvoicedSource = (ch == KanaFlickLayout.baseOf(ch))
+        if (spatialPrior == null) {
+            val out = ArrayList<EffectiveTypoCandidate>(base.size)
+            for (cand in base) {
+                val (dOm, dSlip) = when (cand.category) {
+                    TypoCategory.Exact -> 0 to 0
+                    TypoCategory.Omission -> 1 to 0
+                    TypoCategory.TapKeyInFlick -> 0 to TypoCategory.TapKeyInFlick.penalty
+                    TypoCategory.DistanceNear -> 0 to TypoCategory.DistanceNear.penalty
+                    TypoCategory.TapKeyInFlickWithOmission -> if (isUnvoicedSource) {
+                        1 to TypoCategory.TapKeyInFlick.penalty
+                    } else {
+                        // Stripping deliberate dakuten/handakuten stays on the slip axis to protect clean voiced words.
+                        0 to TypoCategory.TapKeyInFlickWithOmission.penalty
+                    }
+                    TypoCategory.DistanceMiddle, TypoCategory.DistanceFar -> 0 to cand.penalty
+                }
+                if (dSlip <= maxSlipPenalty) {
+                    out.add(EffectiveTypoCandidate(cand.ch, dOm, dSlip, spatiallySupported = false))
+                }
+            }
+            out.sortWith(compareBy<EffectiveTypoCandidate> { it.rankKey }.thenBy { it.ch })
+            return out
+        }
+
+        val bestByChar = LinkedHashMap<Char, EffectiveTypoCandidate>(base.size + 4)
+        val committedProb = spatialPrior.committedProb.coerceAtLeast(0.05f)
+
+        fun offer(cand: EffectiveTypoCandidate) {
+            if (cand.deltaSlip > maxSlipPenalty) return
+            val prev = bestByChar[cand.ch]
+            if (prev == null || cand.rankKey < prev.rankKey) {
+                bestByChar[cand.ch] = cand
+            }
+        }
+
+        for (cand in base) {
+            when (cand.category) {
+                TypoCategory.Exact -> offer(EffectiveTypoCandidate(cand.ch, 0, 0, false))
+                TypoCategory.Omission -> {
+                    val altProb = spatialPrior.alternatives[cand.ch.toString()]
+                    val supported = altProb != null && altProb >= SPATIAL_MIN_ALT_PROB
+                    offer(EffectiveTypoCandidate(cand.ch, 1, 0, supported))
+                }
+                TypoCategory.TapKeyInFlick -> {
+                    val altProb = spatialPrior.alternatives[cand.ch.toString()]
+                    if (altProb != null && altProb >= SPATIAL_MIN_ALT_PROB) {
+                        val discount = computeSpatialDiscount(altProb, committedProb)
+                        val eff = (TypoCategory.TapKeyInFlick.penalty - discount).coerceAtLeast(35)
+                        offer(EffectiveTypoCandidate(cand.ch, 0, eff, true))
+                    } else if (spatialPrior.isCleanCenter) {
+                        offer(EffectiveTypoCandidate(cand.ch, 0, TypoCategory.TapKeyInFlick.penalty + SPATIAL_CLEAN_CENTER_EXTRA_PENALTY, false))
+                    } else {
+                        offer(EffectiveTypoCandidate(cand.ch, 0, TypoCategory.TapKeyInFlick.penalty, false))
+                    }
+                }
+                TypoCategory.DistanceNear -> {
+                    val altProb = spatialPrior.alternatives[cand.ch.toString()]
+                    if (altProb != null && altProb >= SPATIAL_MIN_ALT_PROB) {
+                        val discount = computeSpatialDiscount(altProb, committedProb)
+                        val eff = (TypoCategory.TapKeyInFlick.penalty - discount).coerceAtLeast(45)
+                        offer(EffectiveTypoCandidate(cand.ch, 0, eff, true))
+                    } else if (spatialPrior.isCleanCenter) {
+                        offer(EffectiveTypoCandidate(cand.ch, 0, TypoCategory.DistanceNear.penalty + SPATIAL_CLEAN_CENTER_EXTRA_PENALTY, false))
+                    } else {
+                        offer(EffectiveTypoCandidate(cand.ch, 0, TypoCategory.DistanceNear.penalty, false))
+                    }
+                }
+                TypoCategory.TapKeyInFlickWithOmission -> {
+                    val directAltProb = spatialPrior.alternatives[cand.ch.toString()]
+                    val baseAltProb = spatialPrior.alternatives[KanaFlickLayout.baseOf(cand.ch).toString()]
+                    val altProb = maxOf(directAltProb ?: 0f, baseAltProb ?: 0f)
+                    if (isUnvoicedSource) {
+                        if (altProb >= SPATIAL_MIN_ALT_PROB) {
+                            val discount = computeSpatialDiscount(altProb, committedProb)
+                            val eff = (TypoCategory.TapKeyInFlick.penalty - discount).coerceAtLeast(45)
+                            offer(EffectiveTypoCandidate(cand.ch, 1, eff, true))
+                        } else if (spatialPrior.isCleanCenter) {
+                            offer(EffectiveTypoCandidate(cand.ch, 1, TypoCategory.TapKeyInFlick.penalty + SPATIAL_CLEAN_CENTER_EXTRA_PENALTY, false))
+                        } else {
+                            offer(EffectiveTypoCandidate(cand.ch, 1, TypoCategory.TapKeyInFlick.penalty, false))
+                        }
+                    } else {
+                        if (altProb >= SPATIAL_MIN_ALT_PROB) {
+                            val discount = computeSpatialDiscount(altProb, committedProb)
+                            val eff = (TypoCategory.TapKeyInFlickWithOmission.penalty - discount).coerceAtLeast(95)
+                            offer(EffectiveTypoCandidate(cand.ch, 0, eff, true))
+                        } else if (spatialPrior.isCleanCenter) {
+                            offer(EffectiveTypoCandidate(cand.ch, 0, TypoCategory.TapKeyInFlickWithOmission.penalty + SPATIAL_CLEAN_CENTER_EXTRA_PENALTY, false))
+                        } else {
+                            offer(EffectiveTypoCandidate(cand.ch, 0, TypoCategory.TapKeyInFlickWithOmission.penalty, false))
+                        }
+                    }
+                }
+                TypoCategory.DistanceMiddle, TypoCategory.DistanceFar -> {
+                    offer(EffectiveTypoCandidate(cand.ch, 0, cand.penalty, false))
+                }
+            }
+        }
+
+        // Also admit high-probability spatial alternatives not already covered (e.g. adjacent/border keys
+        // or punctuation-to-kana border grazes like `。` -> `を`), plus their voiced/handakuten/small-kana
+        // variants so border-crossed taps like `まねです` (な+right near た+right) recover `までです`.
+        for ((altStr, altProb) in spatialPrior.alternatives) {
+            if (altStr.length != 1 || altProb < SPATIAL_EXTRA_CANDIDATE_MIN_PROB) continue
+            val altCh = altStr[0]
+            if (KanaFlickLayout.isNonKanaSymbol(altCh)) continue
+            val discount = computeSpatialDiscount(altProb, committedProb)
+            val eff = (105 - discount).coerceIn(45, 95)
+            offer(EffectiveTypoCandidate(altCh, 0, eff, true))
+            if (allowOmissionCombo) {
+                for (variant in spatialVoicedOrSmallVariants(altCh)) {
+                    if (variant == ch) continue
+                    offer(EffectiveTypoCandidate(variant, 1, eff, true))
+                }
+            }
+        }
+
+        val out = ArrayList<EffectiveTypoCandidate>(bestByChar.values)
+        out.sortWith(compareBy<EffectiveTypoCandidate> { it.rankKey }.thenBy { it.ch })
+        return out
+    }
+
+    private fun spatialVoicedOrSmallVariants(base: Char): List<Char> = when (base) {
+        'か' -> listOf('が')
+        'き' -> listOf('ぎ')
+        'く' -> listOf('ぐ')
+        'け' -> listOf('げ')
+        'こ' -> listOf('ご')
+        'さ' -> listOf('ざ')
+        'し' -> listOf('じ')
+        'す' -> listOf('ず')
+        'せ' -> listOf('ぜ')
+        'そ' -> listOf('ぞ')
+        'た' -> listOf('だ')
+        'ち' -> listOf('ぢ')
+        'つ' -> listOf('っ', 'づ')
+        'て' -> listOf('で')
+        'と' -> listOf('ど')
+        'は' -> listOf('ば', 'ぱ')
+        'ひ' -> listOf('び', 'ぴ')
+        'ふ' -> listOf('ぶ', 'ぷ')
+        'へ' -> listOf('べ', 'ぺ')
+        'ほ' -> listOf('ぼ', 'ぽ')
+        'や' -> listOf('ゃ')
+        'ゆ' -> listOf('ゅ')
+        'よ' -> listOf('ょ')
+        'あ' -> listOf('ぁ')
+        'い' -> listOf('ぃ')
+        'う' -> listOf('ぅ', 'ゔ')
+        'え' -> listOf('ぇ')
+        'お' -> listOf('ぉ')
+        else -> emptyList()
+    }
+
+    private fun computeSpatialDiscount(altProb: Float, committedProb: Float): Int {
+        val ratio = (altProb / committedProb).coerceIn(0f, 1.5f)
+        return (ratio * 55f).toInt().coerceIn(20, 65)
+    }
+
+    private fun getTypoCandidates(ch: Char, allowOmissionCombo: Boolean = false): List<TypoCandidate> {
+        val cache = if (allowOmissionCombo) typoCandidateWithOmissionCache else typoCandidateCache
+        cache[ch]?.let { return it }
+
+        val baseCh = KanaFlickLayout.baseOf(ch)
+        val key = KanaFlickLayout.keyOf(baseCh) ?: return listOf(
+            TypoCandidate(ch, TypoCategory.Exact)
+        ).also { cache[ch] = it }
+
+        val out = ArrayList<TypoCandidate>(20)
 
         // 1) Exact
         out.add(TypoCandidate(ch, TypoCategory.Exact))
 
-        // 2) TapKeyInFlick: 同じgroup内の別dir
-        for (dir in FlickDir.entries) {
-            if (dir == key.dir) continue
-            val v = KanaFlickLayout.charOf(key.group, dir) ?: continue
-            out.add(TypoCandidate(v, TypoCategory.TapKeyInFlick))
-        }
-
-        // 3) DistanceNear/Middle/Far: 同dirのまま別groupへ
-        for (g in KanaFlickLayout.allGroups()) {
-            if (g == key.group) continue
-            val v = KanaFlickLayout.charOf(g, key.dir) ?: continue
-
-            val dist = KanaFlickLayout.manhattan(key.group, g)
-            val cat = when (dist) {
-                1 -> TypoCategory.DistanceNear
-                2 -> TypoCategory.DistanceMiddle
-                else -> TypoCategory.DistanceFar
+        if (ch == baseCh) {
+            // Unvoiced base character
+            if (allowOmissionCombo) {
+                for (om in KanaFlickLayout.omissionVariantsOf(ch)) {
+                    out.add(TypoCandidate(om, TypoCategory.Omission))
+                }
             }
-            out.add(TypoCandidate(v, cat))
+
+            // 2) TapKeyInFlick: same key group, different flick direction
+            for (dir in FlickDir.entries) {
+                if (dir == key.dir) continue
+                val v = KanaFlickLayout.charOf(key.group, dir) ?: continue
+                if (KanaFlickLayout.isNonKanaSymbol(v)) continue
+                out.add(TypoCandidate(v, TypoCategory.TapKeyInFlick))
+                if (allowOmissionCombo) {
+                    for (om in KanaFlickLayout.omissionVariantsOf(v)) {
+                        out.add(TypoCandidate(om, TypoCategory.TapKeyInFlickWithOmission))
+                    }
+                }
+            }
+
+            // 3) DistanceNear only (manhattan == 1): avoids frontier explosion from distant keys
+            for (g in KanaFlickLayout.allGroups()) {
+                if (g == key.group) continue
+                if (KanaFlickLayout.manhattan(key.group, g) != 1) continue
+                val v = KanaFlickLayout.charOf(g, key.dir) ?: continue
+                if (KanaFlickLayout.isNonKanaSymbol(v)) continue
+                out.add(TypoCandidate(v, TypoCategory.DistanceNear))
+            }
+        } else if (KanaFlickLayout.isVoiced(ch)) {
+            // Voiced character (e.g. び, ど, が): user deliberately pressed dakuten, so stripping
+            // dakuten (`ぎ->き`, `ぞ->そ`) or flipping to handakuten (`ぶ->ぷ`) is much rarer than
+            // omitting dakuten — give it a higher penalty to prevent clean-word hijacks.
+            out.add(TypoCandidate(baseCh, TypoCategory.TapKeyInFlickWithOmission))
+            KanaFlickLayout.handakutenOf(baseCh)?.let {
+                out.add(TypoCandidate(it, TypoCategory.DistanceNear))
+            }
+            for (dir in FlickDir.entries) {
+                if (dir == key.dir) continue
+                val v = KanaFlickLayout.charOf(key.group, dir) ?: continue
+                if (KanaFlickLayout.isNonKanaSymbol(v)) continue
+                KanaFlickLayout.voicedOf(v)?.let {
+                    out.add(TypoCandidate(it, TypoCategory.TapKeyInFlick))
+                }
+                if (allowOmissionCombo) {
+                    out.add(TypoCandidate(v, TypoCategory.TapKeyInFlickWithOmission))
+                }
+            }
+        } else if (KanaFlickLayout.isHandakuten(ch)) {
+            // Handakuten (`ぱ..ぽ`) requires an explicit double dakuten tap; penalize stripping heavily.
+            out.add(TypoCandidate(baseCh, TypoCategory.TapKeyInFlickWithOmission))
+            KanaFlickLayout.voicedOf(baseCh)?.let {
+                out.add(TypoCandidate(it, TypoCategory.DistanceNear))
+            }
+            for (dir in FlickDir.entries) {
+                if (dir == key.dir) continue
+                val v = KanaFlickLayout.charOf(key.group, dir) ?: continue
+                if (KanaFlickLayout.isNonKanaSymbol(v)) continue
+                KanaFlickLayout.handakutenOf(v)?.let {
+                    out.add(TypoCandidate(it, TypoCategory.TapKeyInFlick))
+                }
+            }
+        } else if (KanaFlickLayout.isSmallKana(ch)) {
+            out.add(TypoCandidate(baseCh, TypoCategory.DistanceNear))
+            for (dir in FlickDir.entries) {
+                if (dir == key.dir) continue
+                val v = KanaFlickLayout.charOf(key.group, dir) ?: continue
+                if (KanaFlickLayout.isNonKanaSymbol(v)) continue
+                KanaFlickLayout.smallKanaOf(v)?.let {
+                    out.add(TypoCandidate(it, TypoCategory.TapKeyInFlick))
+                }
+            }
         }
 
-        // 重複排除 + penalty昇順（探索枝刈りに効く）
+        // Keep lowest-penalty entry per char, sorted by penalty ascending for early break
         return out
-            .distinctBy { it.ch to it.category } // 同じ文字が複数カテゴリに入る設計にしたいならここは要調整
             .sortedWith(compareBy<TypoCandidate> { it.penalty }.thenBy { it.ch })
-            .also { typoCandidateCache[ch] = it }
+            .distinctBy { it.ch }
+            .also { cache[ch] = it }
     }
 
     companion object {
         private const val PACKED_ARRAY_THRESHOLD = 500_000
+        const val DEFAULT_MAX_TYPO_PENALTY: Int = 180
+        const val DEFAULT_MAX_SLIP_PENALTY: Int = 180
+        const val DEFAULT_MAX_SLIP_PENALTY_SPATIAL: Int = 200
+        const val DEFAULT_MAX_TYPO_RESULTS_PER_DEPTH: Int = 16
+        private const val MAX_TYPO_STATES_PER_DEPTH: Int = 64
+        private const val OMISSION_RANK_WEIGHT: Int = 45
+        private const val MAX_LEN2_SLIP_PENALTY: Int = 100
+        private const val MAX_LEN2_OMISSION_SPATIAL_SLIP: Int = 45
+        private const val MAX_LEN3_SLIP_PENALTY: Int = 140
+        private const val MAX_LEN3_OM2_SLIP_PENALTY: Int = 100
+        private const val MAX_LEN4_OMISSIONS: Int = 3
+        private const val MAX_LONG_WORD_OMISSIONS: Int = 4
+        private const val SPATIAL_MIN_ALT_PROB: Float = 0.08f
+        private const val SPATIAL_EXTRA_CANDIDATE_MIN_PROB: Float = 0.12f
+        private const val SPATIAL_CLEAN_CENTER_EXTRA_PENALTY: Int = 25
+        private val SINGLE_CHAR_GRAMMAR_TARGETS = setOf(
+            'て', 'で', 'に', 'を', 'は', 'が', 'も', 'の', 'と', 'る', 'く', 'い', 'う', 'た',
+        )
 
         fun fromPacked(
             LBS: BitSet,
