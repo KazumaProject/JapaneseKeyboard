@@ -245,7 +245,7 @@ object CandidateRerankerProvider {
  */
 private class LazyAiRuntimeCandidateReranker(
     private val appContext: Context,
-    private val threads: Int = 2,
+    private val threads: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 4),
     private val fusionConfig: JointCandidateFusion.Config = JointCandidateFusion.Config(),
 ) : CandidateReranker {
 

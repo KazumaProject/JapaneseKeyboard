@@ -248,8 +248,10 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaInputNormalizer
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCandidateMerger
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.BunsetsuNazunaBeamDecoder
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.LexicalEdgeScorerProvider
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLatticeExtractor
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidatePoolBuilder
@@ -3600,6 +3602,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         runtimeInputPreferenceListenerRegistered = true
         syncRuntimeInputPreferences()
         startKanaKanjiEngineLoad()
+        ioScope.launch {
+            runCatching { LexicalEdgeScorerProvider.get(applicationContext) }
+            if (CandidateRerankerProvider.isSupported && appPreference.enable_joint_ime_reranker_preference) {
+                runCatching { candidateReranker.syncEnabled(true) }
+            }
+        }
 
         if (AppVariantConfig.hasGemma) {
             scope.launch {
@@ -20742,6 +20750,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             cachedVerified.isEmpty() &&
             baseDisplayedCandidates.firstOrNull()?.let { it.correctionMask == 0 } == true
 
+        // 2-stage progressive display: on a 0ms rerank cache hit, apply the final Layer C order
+        // immediately in a single paint; on cache miss, publish Layer A (Phase 1a + Phase 2)
+        // immediately (~10-20ms) and run Layer B + Phase 1b chunk beam + Layer C sequentially
+        // after typing-settle debounce so rapid keystrokes never block on neural inference.
         val inlineRerankPool = if (
             rerankerEligibleForInput &&
             !isZeroContextShortClean &&
@@ -20754,56 +20766,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 layerBVerified = cachedVerified,
                 maxPoolSize = 8,
             )
-            val cached = if (basePool.size > 1) {
+            if (basePool.size > 1) {
                 candidateReranker.getCachedRerank(lc, rc, insertString, rerankerStyle, basePool)
             } else {
                 null
-            }
-            cached ?: run {
-                val activeChunkLattice = if (latestChunkLatticeInput == insertString) {
-                    latestChunkLattice
-                } else {
-                    null
-                }
-                withContext(Dispatchers.Default) {
-                    runCatching {
-                        val beamCandidates = if (activeChunkLattice != null) {
-                            candidateReranker.decodeChunkLattice(
-                                leftContext = lc,
-                                rightContext = rc,
-                                rawInput = insertString,
-                                style = rerankerStyle,
-                                chunkLattice = activeChunkLattice,
-                                timeoutMs = 80L,
-                            )
-                        } else {
-                            emptyList()
-                        }
-                        val syncPool = if (beamCandidates.isNotEmpty()) {
-                            JointCandidatePoolBuilder.buildPool(
-                                rawInput = insertString,
-                                layerACandidates = baseDisplayedCandidates,
-                                layerBVerified = cachedVerified,
-                                maxPoolSize = 10,
-                                beamCandidates = beamCandidates,
-                            )
-                        } else {
-                            basePool
-                        }
-                        if (syncPool.size > 1) {
-                            candidateReranker.rerank(
-                                leftContext = lc,
-                                rightContext = rc,
-                                rawInput = insertString,
-                                style = rerankerStyle,
-                                candidates = syncPool,
-                                timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
-                            )
-                        } else {
-                            null
-                        }
-                    }.getOrNull()
-                }
             }
         } else {
             null
@@ -21064,13 +21030,38 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         kanaTypoJob?.cancel()
         val requestId = kanaTypoRequestId.incrementAndGet()
         kanaTypoJob = ioScope.launch {
+            val settleDebounceMs = if (insertString.length <= 3) 20L else 90L
+            delay(settleDebounceMs)
+            if (kanaTypoRequestId.get() != requestId) return@launch
             if (!candidateReranker.syncEnabled(true)) return@launch
+            if (kanaTypoRequestId.get() != requestId) return@launch
+            val rerankerStyle = appPreference.joint_ime_reranker_style_preference
+            val activeChunkLattice = if (latestChunkLatticeInput == insertString) {
+                latestChunkLattice
+            } else {
+                null
+            }
+            val beamCandidates = if (activeChunkLattice != null) {
+                runCatching {
+                    candidateReranker.decodeChunkLattice(
+                        leftContext = capturedLeftContext,
+                        rightContext = capturedRightContext,
+                        rawInput = insertString,
+                        style = rerankerStyle,
+                        chunkLattice = activeChunkLattice,
+                        timeoutMs = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
+                    )
+                }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
             if (kanaTypoRequestId.get() != requestId) return@launch
             val pool = JointCandidatePoolBuilder.buildPool(
                 rawInput = insertString,
                 layerACandidates = originalDisplayedCandidates,
                 layerBVerified = layerBVerified,
-                maxPoolSize = 8,
+                maxPoolSize = if (beamCandidates.isNotEmpty()) 10 else 8,
+                beamCandidates = beamCandidates,
             )
             if (pool.size <= 1) return@launch
             val rerankedPool = runCatching {
@@ -21078,7 +21069,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     leftContext = capturedLeftContext,
                     rightContext = capturedRightContext,
                     rawInput = insertString,
-                    style = appPreference.joint_ime_reranker_style_preference,
+                    style = rerankerStyle,
                     candidates = pool,
                     timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
                 )
@@ -21174,9 +21165,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val flickOffsetScore =
             enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 3000
         kanaTypoJob = ioScope.launch {
-            // Brief typing-settle debounce so rapid continuous keystrokes don't burn Layer B ONNX
-            // CPU mid-word or produce delayed candidate bar flicker.
-            delay(65L)
+            // Adaptive typing-settle debounce: keep short contextual words crisp (40ms) while
+            // letting continuous multi-char typing settle (110ms) so Layer B ONNX + Phase 1b +
+            // Nazuna run sequentially with zero CPU contention mid-word.
+            val settleDebounceMs = if (insertString.length <= 3) 40L else 110L
+            delay(settleDebounceMs)
             if (kanaTypoRequestId.get() != requestId) return@launch
             val totalStartNs = System.nanoTime()
             val protectedByUserOrLearned =
@@ -21215,11 +21208,33 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     return@launch
                 }
                 if (jointRerankerEnabled && candidateReranker.syncEnabled(true)) {
+                    val rerankerStyle = appPreference.joint_ime_reranker_style_preference
+                    val activeChunkLattice = if (latestChunkLatticeInput == insertString) {
+                        latestChunkLattice
+                    } else {
+                        null
+                    }
+                    val beamCandidates = if (activeChunkLattice != null) {
+                        runCatching {
+                            candidateReranker.decodeChunkLattice(
+                                leftContext = capturedLeftContext,
+                                rightContext = capturedRightContext,
+                                rawInput = insertString,
+                                style = rerankerStyle,
+                                chunkLattice = activeChunkLattice,
+                                timeoutMs = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
+                            )
+                        }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                    if (kanaTypoRequestId.get() != requestId) return@launch
                     val pool = JointCandidatePoolBuilder.buildPool(
                         rawInput = insertString,
                         layerACandidates = originalDisplayedCandidates,
                         layerBVerified = emptyList(),
-                        maxPoolSize = 8,
+                        maxPoolSize = if (beamCandidates.isNotEmpty()) 10 else 8,
+                        beamCandidates = beamCandidates,
                     )
                     if (pool.size > 1) {
                         val rerankedPool = runCatching {
@@ -21227,7 +21242,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 leftContext = capturedLeftContext,
                                 rightContext = capturedRightContext,
                                 rawInput = insertString,
-                                style = appPreference.joint_ime_reranker_style_preference,
+                                style = rerankerStyle,
                                 candidates = pool,
                                 timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
                             )
@@ -21403,11 +21418,33 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             val rerankedPool = if (jointRerankerEnabled && candidateReranker.syncEnabled(true)) {
+                val rerankerStyle = appPreference.joint_ime_reranker_style_preference
+                val activeChunkLattice = if (latestChunkLatticeInput == insertString) {
+                    latestChunkLattice
+                } else {
+                    null
+                }
+                val beamCandidates = if (activeChunkLattice != null) {
+                    runCatching {
+                        candidateReranker.decodeChunkLattice(
+                            leftContext = capturedLeftContext,
+                            rightContext = capturedRightContext,
+                            rawInput = insertString,
+                            style = rerankerStyle,
+                            chunkLattice = activeChunkLattice,
+                            timeoutMs = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
+                        )
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                if (kanaTypoRequestId.get() != requestId) return@launch
                 val pool = JointCandidatePoolBuilder.buildPool(
                     rawInput = insertString,
                     layerACandidates = originalDisplayedCandidates,
                     layerBVerified = verified,
-                    maxPoolSize = 8,
+                    maxPoolSize = if (beamCandidates.isNotEmpty()) 10 else 8,
+                    beamCandidates = beamCandidates,
                 )
                 if (pool.size > 1) {
                     runCatching {
@@ -21415,7 +21452,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             leftContext = capturedLeftContext,
                             rightContext = capturedRightContext,
                             rawInput = insertString,
-                            style = appPreference.joint_ime_reranker_style_preference,
+                            style = rerankerStyle,
                             candidates = pool,
                             timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
                         )

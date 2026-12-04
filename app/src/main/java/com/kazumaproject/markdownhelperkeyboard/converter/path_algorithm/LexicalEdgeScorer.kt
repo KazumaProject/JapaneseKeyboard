@@ -145,7 +145,8 @@ class Int8BilinearLexicalEdgeScorer(
             }
         }
         val dot = rawDot(prevLexId, currLexId)
-        return if (dot > 0f) dot * svdFallbackWeight else 0f
+        val svdScore = dot * svdFallbackWeight
+        return if (svdScore >= DEFAULT_SVD_MIN_SCORE) svdScore else 0f
     }
 
     override fun edgeCost(prevLexId: Int, currLexId: Int): Int {
@@ -167,6 +168,8 @@ class Int8BilinearLexicalEdgeScorer(
         const val DEFAULT_MAX_BONUS_COST: Int = 1400
         const val DEFAULT_MAX_PENALTY_COST: Int = 0
         const val DEFAULT_SVD_FALLBACK_WEIGHT: Float = 0.5f
+        /** Minimum Tier-2 SVD score required to emit a bonus; suppresses low-rank noise (`名前->中` = 0.65). */
+        const val DEFAULT_SVD_MIN_SCORE: Float = 1.0f
 
         fun fromFile(
             file: File,

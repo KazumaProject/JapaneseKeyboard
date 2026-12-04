@@ -188,13 +188,35 @@ class ProseBayesianCandidateReranker(
             timeoutMs = timeoutMs,
         ) ?: return null
         if (result.timedOut || result.scores.size != candidates.size) return null
-        return JointCandidateFusion.fuseAndRank(
+        val hasExtCtx = clippedLeft.isNotEmpty() || clippedRight.isNotEmpty()
+        val fused = JointCandidateFusion.fuseAndRank(
             candidates = candidates,
             lmScores = result.scores,
             config = fusionConfig,
-            hasExternalContext = clippedLeft.isNotEmpty() || clippedRight.isNotEmpty(),
+            hasExternalContext = hasExtCtx,
             rawInputLength = rawInput.length,
-        )?.map { it.input.candidate }
+        ) ?: return null
+        if (com.kazumaproject.markdownhelperkeyboard.BuildConfig.DEBUG &&
+            fused.size >= 2 &&
+            fused[0].input.surface != candidates.firstOrNull()?.surface
+        ) {
+            timber.log.Timber.d(
+                "JointRerankerFlip: '%s' ctx=%b top1=%s(lm=%.2f,vit=%d,fin=%.2f,ch=%s) vs top2=%s(lm=%.2f,vit=%d,fin=%.2f,ch=%s)",
+                rawInput,
+                hasExtCtx,
+                fused[0].input.surface,
+                fused[0].lmScore,
+                fused[0].input.viterbiCost,
+                fused[0].finalScore,
+                fused[0].channel,
+                fused[1].input.surface,
+                fused[1].lmScore,
+                fused[1].input.viterbiCost,
+                fused[1].finalScore,
+                fused[1].channel,
+            )
+        }
+        return fused.map { it.input.candidate }
     }
 
     override suspend fun decodeChunkLattice(

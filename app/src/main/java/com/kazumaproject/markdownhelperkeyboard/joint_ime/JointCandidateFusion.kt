@@ -67,9 +67,19 @@ object JointCandidateFusion {
          * while broken clean segmentations (`て神を丁寧に書き目`) have higher Viterbi cost than
          * the true corrected reading (`手紙を丁寧に書きます`) and are still rescued.
          */
-        val cleanTypoMaxViterbiExcess: Int = 500,
+        val cleanTypoMaxViterbiExcess: Int = DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS,
         val minPromotionMarginNats: Float = 0.50f,
+        /**
+         * Stronger raw-nat hysteresis margin applied when Layer A's Rank #1 incumbent is already
+         * a clean exact-reading parse with no external context. Prevents small sub-1-nat LM noise
+         * on proper nouns/surnames (`私の名前は中野です` vs `仲のです`, `鈴木` vs `スズキ`) from
+         * displacing a valid clean Viterbi winner while preserving real semantic homophone wins
+         * (`昨日は映画を見ました` +4.5 nats, `風邪薬がよく効きます` +2.2 nats, `よろしくお願いします` +7.4 nats).
+         */
+        val cleanPromotionMarginNats: Float = 1.25f,
     )
+
+    const val DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS: Int = 500
 
     data class FusedCandidate(
         val input: RerankCandidateInput,
@@ -201,10 +211,15 @@ object JointCandidateFusion {
             .toMutableList()
 
         // Pool-independent raw-nat hysteresis: keep Layer A's incumbent Rank #1 unless the top
-        // challenger beats it by at least `minPromotionMarginNats`.
-        if (config.minPromotionMarginNats > 0f && incumbentSurface != null && unProtected.size > 1) {
+        // challenger beats it by at least `effectivePromotionMargin`.
+        val effectivePromotionMargin = if (incumbentIsClean && !hasExternalContext) {
+            maxOf(config.minPromotionMarginNats, config.cleanPromotionMarginNats)
+        } else {
+            config.minPromotionMarginNats
+        }
+        if (effectivePromotionMargin > 0f && incumbentSurface != null && unProtected.size > 1) {
             val incIdx = unProtected.indexOfFirst { it.input.surface == incumbentSurface }
-            if (incIdx > 0 && unProtected[0].finalScore < unProtected[incIdx].finalScore + config.minPromotionMarginNats) {
+            if (incIdx > 0 && unProtected[0].finalScore < unProtected[incIdx].finalScore + effectivePromotionMargin) {
                 val inc = unProtected.removeAt(incIdx)
                 unProtected.add(0, inc)
             }

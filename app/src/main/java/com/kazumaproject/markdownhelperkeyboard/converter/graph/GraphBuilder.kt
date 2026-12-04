@@ -41,6 +41,7 @@ class GraphBuilder {
         val systemUserPrefixStates: Map<Int, Int>,
         val classifiedPrefixStates: Map<DictionaryCategory, Map<Int, Int>>,
         val unprunedPositions: Map<Int, MutableList<Node>>?,
+        val spatialPriors: List<SpatialCharPrior?>? = null,
     )
 
     /**
@@ -375,17 +376,17 @@ class GraphBuilder {
             beamWidth = beamWidth,
             graphNodeDedupMode = graphNodeDedupMode,
             mozcNodeAttributeTable = mozcNodeAttributeTable,
-            spatialPriors = spatialPriors,
             tailPredictionEnabled = predictionConfig?.japanesePredictionEnabled == true,
         )
         val activeCache = if (sessionState != null) sessionState.cachedGraph else cachedGraph
         val reusable = activeCache?.takeIf {
             graphNodeTrace == null &&
-                // Typo lookup starts only when a suffix has more than two characters. An
-                // append can therefore introduce corrected nodes inside the cached prefix,
-                // which the append frontier would skip. Rebuild this optional lattice.
-                !enableTypoCorrectionJapaneseFlick &&
+                // Typo lookup introduces single-char grammar matches once str.length >= 5 (and
+                // starts at len >= 2 for suffixes). Once the cached prefix already has length >= 5,
+                // every prefix position has valid TypoSearchProgress and advances identically char-by-char.
+                (!enableTypoCorrectionJapaneseFlick || it.input.length >= 5) &&
                 it.signature == signature &&
+                spatialPriorsPrefixMatches(it.spatialPriors, spatialPriors, it.input.length) &&
                 (
                     sessionState != null && str.length > it.input.length ||
                         sessionState == null && str.length == it.input.length + 1
@@ -1285,6 +1286,7 @@ class GraphBuilder {
             } else {
                 null
             },
+            spatialPriors = spatialPriors?.toList(),
         )
         if (sessionState != null) {
             sessionState.cachedGraph = updatedCache
@@ -1351,7 +1353,6 @@ class GraphBuilder {
         beamWidth: Int,
         graphNodeDedupMode: GraphNodeDedupMode,
         mozcNodeAttributeTable: MozcNodeAttributeTable?,
-        spatialPriors: List<SpatialCharPrior?>?,
         tailPredictionEnabled: Boolean = false,
     ): Int {
         var result = System.identityHashCode(yomiTrie)
@@ -1374,9 +1375,30 @@ class GraphBuilder {
         result = 31 * result + beamWidth
         result = 31 * result + graphNodeDedupMode.hashCode()
         result = 31 * result + System.identityHashCode(mozcNodeAttributeTable)
-        result = 31 * result + (spatialPriors?.hashCode() ?: 0)
         result = 31 * result + tailPredictionEnabled.hashCode()
         return result
+    }
+
+    private fun spatialPriorsPrefixMatches(
+        cached: List<SpatialCharPrior?>?,
+        current: List<SpatialCharPrior?>?,
+        prefixLen: Int,
+    ): Boolean {
+        if (cached == null && current == null) return true
+        if (cached == null || current == null) {
+            // Treat an all-null list as equivalent to null over the cached prefix.
+            val nonNull = cached ?: current ?: return true
+            val limit = minOf(prefixLen, nonNull.size)
+            for (k in 0 until limit) {
+                if (nonNull[k] != null) return false
+            }
+            return true
+        }
+        if (cached.size < prefixLen || current.size < prefixLen) return false
+        for (k in 0 until prefixLen) {
+            if (cached[k] != current[k]) return false
+        }
+        return true
     }
 
     private fun computeScaledTypoPenalty(

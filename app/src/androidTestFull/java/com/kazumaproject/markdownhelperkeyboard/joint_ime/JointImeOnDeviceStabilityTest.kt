@@ -146,12 +146,35 @@ class JointImeOnDeviceStabilityTest {
                 'く' -> flick("key_2", 0, -1, jitterPxX, jitterPxY)
                 'け' -> flick("key_2", 1, 0, jitterPxX, jitterPxY)
                 'こ' -> flick("key_2", 0, 1, jitterPxX, jitterPxY)
+                'が' -> { flick("key_2", 0, 0, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
+                'ぎ' -> { flick("key_2", -1, 0, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
                 'ぐ' -> { flick("key_2", 0, -1, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
+                'げ' -> { flick("key_2", 1, 0, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
+                'ご' -> { flick("key_2", 0, 1, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
                 'さ' -> flick("key_3", 0, 0, jitterPxX, jitterPxY)
                 'し' -> flick("key_3", -1, 0, jitterPxX, jitterPxY)
                 'す' -> flick("key_3", 0, -1, jitterPxX, jitterPxY)
                 'せ' -> flick("key_3", 1, 0, jitterPxX, jitterPxY)
                 'そ' -> flick("key_3", 0, 1, jitterPxX, jitterPxY)
+                'ざ' -> { flick("key_3", 0, 0, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
+                'じ' -> { flick("key_3", -1, 0, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
+                'ず' -> { flick("key_3", 0, -1, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
+                'ぜ' -> { flick("key_3", 1, 0, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
+                'ぞ' -> { flick("key_3", 0, 1, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
+                'た' -> flick("key_4", 0, 0, jitterPxX, jitterPxY)
+                'ち' -> flick("key_4", -1, 0, jitterPxX, jitterPxY)
+                'つ' -> flick("key_4", 0, -1, jitterPxX, jitterPxY)
+                'て' -> flick("key_4", 1, 0, jitterPxX, jitterPxY)
+                'と' -> flick("key_4", 0, 1, jitterPxX, jitterPxY)
+                'だ' -> { flick("key_4", 0, 0, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
+                'っ' -> { flick("key_4", 0, -1, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
+                'で' -> { flick("key_4", 1, 0, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
+                'ど' -> { flick("key_4", 0, 1, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
+                'な' -> flick("key_5", 0, 0, jitterPxX, jitterPxY)
+                'に' -> flick("key_5", -1, 0, jitterPxX, jitterPxY)
+                'ぬ' -> flick("key_5", 0, -1, jitterPxX, jitterPxY)
+                'ね' -> flick("key_5", 1, 0, jitterPxX, jitterPxY)
+                'の' -> flick("key_5", 0, 1, jitterPxX, jitterPxY)
                 'は' -> flick("key_6", 0, 0, jitterPxX, jitterPxY)
                 'ひ' -> flick("key_6", -1, 0, jitterPxX, jitterPxY)
                 'ふ' -> flick("key_6", 0, -1, jitterPxX, jitterPxY)
@@ -163,6 +186,10 @@ class JointImeOnDeviceStabilityTest {
                 'む' -> flick("key_7", 0, -1, jitterPxX, jitterPxY)
                 'め' -> flick("key_7", 1, 0, jitterPxX, jitterPxY)
                 'も' -> flick("key_7", 0, 1, jitterPxX, jitterPxY)
+                'や' -> flick("key_8", 0, 0, jitterPxX, jitterPxY)
+                'ゆ' -> flick("key_8", 0, -1, jitterPxX, jitterPxY)
+                'よ' -> flick("key_8", 0, 1, jitterPxX, jitterPxY)
+                'ょ' -> { flick("key_8", 0, 1, jitterPxX, jitterPxY); flick("key_small_letter", 0, 0) }
                 'ら' -> flick("key_9", 0, 0, jitterPxX, jitterPxY)
                 'り' -> flick("key_9", -1, 0, jitterPxX, jitterPxY)
                 'る' -> flick("key_9", 0, -1, jitterPxX, jitterPxY)
@@ -202,18 +229,21 @@ class JointImeOnDeviceStabilityTest {
                 val leftText: String,
                 val rightText: String,
                 val reading: String,
-                val expectedTop1: String?, // null = assert 100% deterministic across all trials (any non-empty Top-1)
+                val expectedTop1s: Set<String>?, // null = assert 100% deterministic across all trials (any non-empty Top-1)
             )
 
             val specs = listOf(
-                TrialSpec("login_katakana", "", "", "ろぐいん", "ログイン"),
-                TrialSpec("heibei_clean", "", "", "へいべい", "平米"),
+                TrialSpec("login_katakana", "", "", "ろぐいん", setOf("ログイン")),
+                TrialSpec("heibei_clean", "", "", "へいべい", setOf("平米")),
                 TrialSpec("heihemai_noisy", "", "", "へいへまい", null),
-                TrialSpec("roku_short", "", "", "ろく", "録"),
-                TrialSpec("wear_left_ctx", "服を", "", "きる", "着る"),
-                TrialSpec("cut_left_ctx", "紙を", "", "きる", "切る"),
-                TrialSpec("total_right_omission", "", "金額", "こうけい", "合計"),
-                TrialSpec("view_left_ctx", "展望台からの", "", "こうけい", "光景"),
+                TrialSpec("roku_short", "", "", "ろく", setOf("録")),
+                TrialSpec("wear_left_ctx", "服を", "", "きる", setOf("着る")),
+                TrialSpec("cut_left_ctx", "紙を", "", "きる", setOf("切る")),
+                TrialSpec("total_right_omission", "", "金額", "こうけい", setOf("合計")),
+                TrialSpec("view_left_ctx", "展望台からの", "", "こうけい", setOf("光景")),
+                TrialSpec("nakano_clean", "", "", "わたしのなまえはなかのです", setOf("私の名前は中野です")),
+                TrialSpec("rain_lexical", "", "", "あめがふってきました", setOf("雨が降ってきました")),
+                TrialSpec("medicine_homophone", "", "", "かぜぐすりがよくききます", setOf("風邪薬がよく効きます", "風邪薬が良く効きます")),
             )
 
             val jitters = listOf(0f to 0f, -6f to -4f, 6f to 4f, -4f to 5f)
@@ -227,6 +257,7 @@ class JointImeOnDeviceStabilityTest {
                         .putBoolean("keyboard_floating_preference", false)
                         .putBoolean("flick_input_only_preference", true)
                         .putBoolean("live_conversion_preference", live)
+                        .putBoolean("incremental_conversion_session_preference", true)
                         .putInt("live_conversion_start_length_preference", 1)
                         .putBoolean("enable_smart_japanese_correction_preference", true)
                         .putBoolean("enable_typo_correction_japanese_flick_keyboard_preference", true)
@@ -291,17 +322,23 @@ class JointImeOnDeviceStabilityTest {
                         observedEditorTexts.add(editorText)
                         Log.i(
                             "PIXEL6_STABILITY",
-                            "live=$live case=${spec.label} trial=$trialIdx reading=${spec.reading} top1=$top1 expected=${spec.expectedTop1} editor=$editorText top5=$top5",
+                            "live=$live case=${spec.label} trial=$trialIdx reading=${spec.reading} top1=$top1 expected=${spec.expectedTop1s} editor=$editorText top5=$top5",
                         )
                     }
 
-                    val canonicalTop1 = spec.expectedTop1 ?: observedTop1s.first()
+                    val canonicalTop1 = observedTop1s.first()
                     assertTrue(
                         "Empty Top-1 on Pixel 6 (live=$live, case=${spec.label})",
                         canonicalTop1.isNotBlank(),
                     )
+                    if (spec.expectedTop1s != null) {
+                        assertTrue(
+                            "Unexpected Top-1 on Pixel 6 (live=$live, case=${spec.label}): $canonicalTop1 not in ${spec.expectedTop1s}",
+                            canonicalTop1 in spec.expectedTop1s,
+                        )
+                    }
                     assertEquals(
-                        "Non-deterministic or wrong Top-1 on Pixel 6 (live=$live, case=${spec.label}): $observedTop1s",
+                        "Non-deterministic Top-1 on Pixel 6 (live=$live, case=${spec.label}): $observedTop1s",
                         List(jitters.size) { canonicalTop1 },
                         observedTop1s,
                     )

@@ -146,8 +146,18 @@ object JointCandidatePoolBuilder {
         }
         val allLayerABase = eligibleLayerA
             .filter { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }
+        val incumbentBase = allLayerABase.firstOrNull()
+        val incumbentBaseIsClean = incumbentBase != null && incumbentBase.correctionMask == 0
+        val maxEligibleTailScore = if (incumbentBaseIsClean) {
+            incumbentBase!!.score + JointCandidateFusion.DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS
+        } else {
+            Int.MAX_VALUE
+        }
         val allLayerATail = eligibleLayerA
-            .filter { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0 }
+            .filter { cand ->
+                (cand.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0 &&
+                    cand.score <= maxEligibleTailScore
+            }
         val layerB = layerBVerified
             .filter { it.candidate.string.isNotBlank() }
             .take(maxPerBucket)
