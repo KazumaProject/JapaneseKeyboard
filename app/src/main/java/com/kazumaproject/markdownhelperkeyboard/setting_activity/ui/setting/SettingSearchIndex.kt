@@ -244,6 +244,10 @@ object SettingSearchIndex {
             }
         val xmlItems = legacySources(context).flatMap { source ->
             readLegacyPreferenceXml(context, source)
+        }.filterNot {
+            // Keep live conversion search results and saved shortcuts in the conversion engine tab.
+            it.legacyTarget?.tabKey == SettingTabRegistry.TAB_OPTIMIZATION &&
+                it.key in setOf("live_conversion_preference", "live_conversion_start_length_preference")
         }
         val feverItem = if (SettingDestinations.isFeverSelected(context)) SettingDestinations.destination(
             key = "fever_settings",
