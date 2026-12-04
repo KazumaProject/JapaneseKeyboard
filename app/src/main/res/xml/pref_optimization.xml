@@ -13,41 +13,6 @@
 
     </PreferenceCategory>
 
-    <PreferenceCategory android:title="@string/setting_category_input_method_title">
-
-        <SwitchPreferenceCompat
-            android:defaultValue="false"
-            android:key="flick_input_only_preference"
-            android:summaryOff="@string/flick_input_only_summary_off"
-            android:summaryOn="@string/flick_input_only_summary_on"
-            android:title="@string/flick_input_only_title"
-            app:iconSpaceReserved="false" />
-
-    </PreferenceCategory>
-
-    <PreferenceCategory android:title="@string/settings_engine_live_title">
-
-        <SwitchPreferenceCompat
-            android:defaultValue="false"
-            android:key="live_conversion_preference"
-            android:summaryOff="@string/live_conversion_summary_off"
-            android:summaryOn="@string/live_conversion_summary_on"
-            android:title="@string/live_conversion_title"
-            app:iconSpaceReserved="false" />
-
-        <SeekBarPreference
-            android:defaultValue="1"
-            android:dependency="live_conversion_preference"
-            android:key="live_conversion_start_length_preference"
-            android:max="10"
-            android:summary="@string/live_conversion_start_length_summary"
-            android:title="@string/live_conversion_start_length_title"
-            app:iconSpaceReserved="false"
-            app:min="1"
-            app:showSeekBarValue="true" />
-
-    </PreferenceCategory>
-
     <PreferenceCategory android:title="@string/settings_optimization_correction_category_title">
 
         <SwitchPreferenceCompat
@@ -83,6 +48,25 @@
             app:iconSpaceReserved="false"
             app:useSimpleSummaryProvider="true" />
 
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="live_conversion_preference"
+            android:summaryOff="@string/live_conversion_summary_off"
+            android:summaryOn="@string/live_conversion_summary_on"
+            android:title="@string/live_conversion_title"
+            app:iconSpaceReserved="false" />
+
+        <SeekBarPreference
+            android:defaultValue="1"
+            android:dependency="live_conversion_preference"
+            android:key="live_conversion_start_length_preference"
+            android:max="10"
+            android:summary="@string/live_conversion_start_length_summary"
+            android:title="@string/live_conversion_start_length_title"
+            app:iconSpaceReserved="false"
+            app:min="1"
+            app:showSeekBarValue="true" />
+
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/settings_optimization_editing_category_title">
@@ -113,6 +97,18 @@
             android:key="undo_enable_preference"
             android:summary="@string/undo_enable_summary"
             android:title="@string/undo_enable_title"
+            app:iconSpaceReserved="false" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/setting_category_input_method_title">
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="flick_input_only_preference"
+            android:summaryOff="@string/flick_input_only_summary_off"
+            android:summaryOn="@string/flick_input_only_summary_on"
+            android:title="@string/flick_input_only_title"
             app:iconSpaceReserved="false" />
 
     </PreferenceCategory>
