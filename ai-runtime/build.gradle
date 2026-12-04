@@ -2,6 +2,13 @@ plugins {
     id 'com.android.library'
 }
 
+def aiRuntimeDebugAbis = (
+    findProperty('aiRuntimeDebugAbis')
+        ?: System.getenv('AI_RUNTIME_DEBUG_ABIS')
+        ?: System.getenv('ZENZ_DEBUG_NATIVE_ABIS')
+        ?: 'arm64-v8a'
+).toString().split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+
 android {
     namespace 'com.kazumaproject.ai'
     compileSdk = 37
@@ -15,7 +22,7 @@ android {
         }
     }
     buildTypes {
-        debug { ndk { abiFilters.clear(); abiFilters 'arm64-v8a' } }
+        debug { ndk { abiFilters.clear(); abiFilters(*aiRuntimeDebugAbis) } }
     }
     externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt' } }
     compileOptions {
