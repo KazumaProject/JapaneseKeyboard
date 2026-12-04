@@ -1,0 +1,544 @@
+package com.kazumaproject.markdownhelperkeyboard.converter.candidate
+
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoUserProtection
+
+/**
+ * Normalizes Arabic vs Kanji numeral+counter notation in Layer A candidates and identifies
+ * semantically equivalent orthography pairs for Layer C (Nazuna) style-guided reranking.
+ *
+ * Why this is needed:
+ * 1. `FindPath` adds a flat `+2000` digit penalty to keep stray digits out of non-numeric prose,
+ *    while Mozc stores some compounds (`一週間`, `一年`, `一時間`, `一回`, `一個`) as single Kanji
+ *    unigrams (`standaloneUnigramMatched = true`) and others (`2週間`..`5週間`, `2年`..`3年`) as
+ *    2-word compositions. Without normalization, Layer A flickers unpredictably between Kanji and
+ *    Arabic across numbers (`一週間 / 二週間 / 三週間 / 4週間 / 5週間`).
+ * 2. Assimilated readings (`いっしゅうかん`, `いっかげつ`, `よじかん`, `いっかい`, `いっこ`,
+ *    `ごしゅうかん`) often emit only one notation, starving Nazuna of the style-matched sibling.
+ * 3. Aligning the counter set and idiomatic exclusions with Nazuna Tier 3 style training ensures
+ *    both notations reach Layer C with equalized Viterbi costs so `[表記:標準]` / `[表記:かな]` /
+ *    `[表記:硬め]` work consistently while keeping Lite Edition / Nazuna-OFF consistent too.
+ */
+object NumeralCounterOrthography {
+
+    /**
+     * Partial rebate against `FindPath`'s flat `+2000` digit penalty when every digit in a clean
+     * candidate belongs to a matched numeral+counter span. Keeps a conservative `+800` residual
+     * margin so genuine single-word homophones (`日本`, `誤解`) are never displaced while stopping
+     * 2-word garbage splits (`に習慣`, `ご習慣`) from beating `2週間` / `5週間`.
+     */
+    internal const val DIGIT_COUNTER_REBATE: Int = 1200
+
+    private const val MAX_PAIR_SCAN_INDEX: Int = 8
+    private const val MAX_SYNTHESIZED_CANDIDATES: Int = 4
+
+    // Longest-first counter alternation matching Nazuna Tier 3 (`style.py`).
+    // Deliberately excludes idiomatic/date counters (`人`, `日`, `時`, `番`, `部`, `般`, `緒`, `生`, `瞬`).
+    private const val COUNTER_ALTERNATION =
+        "週間|か月|ヶ月|カ月|箇月|年間|時間|分間|回目|万円|ページ|" +
+            "台|年|分|秒|回|個|本|枚|冊|件|社|名|円|ドル|万|億|度|階|歳|才|割|軒|匹|頭|羽|杯|袋|箱|足|着|曲|話|章|km|cm|mm|kg|%"
+
+    private val ARABIC_COUNTER_REGEX = Regex(
+        """(?<![0-9０-９〇一二三四五六七八九十百千万億])(10|[1-9])($COUNTER_ALTERNATION)""",
+    )
+    private val KANJI_COUNTER_REGEX = Regex(
+        """(?<![0-9０-９〇一二三四五六七八九十百千万億])([一二三四五六七八九十])($COUNTER_ALTERNATION)""",
+    )
+
+    private val ARABIC_TO_KANJI = mapOf(
+        "1" to "一",
+        "2" to "二",
+        "3" to "三",
+        "4" to "四",
+        "5" to "五",
+        "6" to "六",
+        "7" to "七",
+        "8" to "八",
+        "9" to "九",
+        "10" to "十",
+    )
+
+    private val KANJI_TO_ARABIC = mapOf(
+        "一" to "1",
+        "二" to "2",
+        "三" to "3",
+        "四" to "4",
+        "五" to "5",
+        "六" to "6",
+        "七" to "7",
+        "八" to "8",
+        "九" to "9",
+        "十" to "10",
+    )
+
+    private data class LexicalEquivRule(
+        val from: String,
+        val to: String,
+        val noAdjacentKanji: Boolean = false,
+    )
+
+    // Safe lexical orthography pairs aligned with Nazuna `[表記:標準]` / `[表記:かな]` / `[表記:硬め]`.
+    private val LEXICAL_EQUIVALENCES: Array<LexicalEquivRule> = arrayOf(
+        LexicalEquivRule("分かりやすい", "わかりやすい"),
+        LexicalEquivRule("分かりやすく", "わかりやすく"),
+        LexicalEquivRule("分かりにくい", "わかりにくい"),
+        LexicalEquivRule("折り畳んで", "折りたたんで"),
+        LexicalEquivRule("折り畳む", "折りたたむ"),
+        LexicalEquivRule("打ち合わせ", "打合せ"),
+        LexicalEquivRule("組み合わせ", "組合せ"),
+        LexicalEquivRule("問い合わせ", "問合せ"),
+        LexicalEquivRule("取り扱い", "取扱"),
+        LexicalEquivRule("申し込み", "申込"),
+        LexicalEquivRule("取り組み", "取組"),
+        LexicalEquivRule("手続き", "手続"),
+        LexicalEquivRule("片付ける", "片づける"),
+        LexicalEquivRule("片付け", "片づけ"),
+        LexicalEquivRule("出来ません", "できません"),
+        LexicalEquivRule("出来ました", "できました"),
+        LexicalEquivRule("出来ます", "できます"),
+        LexicalEquivRule("出来ない", "できない"),
+        LexicalEquivRule("出来れば", "できれば"),
+        LexicalEquivRule("出来た", "できた"),
+        LexicalEquivRule("出来て", "できて"),
+        LexicalEquivRule("出来る", "できる"),
+        LexicalEquivRule("頂いた", "いただいた"),
+        LexicalEquivRule("頂いて", "いただいて"),
+        LexicalEquivRule("頂く", "いただく"),
+        LexicalEquivRule("頂き", "いただき"),
+        LexicalEquivRule("貰った", "もらった"),
+        LexicalEquivRule("貰って", "もらって"),
+        LexicalEquivRule("貰える", "もらえる"),
+        LexicalEquivRule("貰う", "もらう"),
+        LexicalEquivRule("下さい", "ください"),
+        LexicalEquivRule("欲しい", "ほしい"),
+        LexicalEquivRule("欲しく", "ほしく"),
+        LexicalEquivRule("有難う", "ありがとう"),
+        LexicalEquivRule("宜しく", "よろしく"),
+        LexicalEquivRule("分かった", "わかった"),
+        LexicalEquivRule("分かる", "わかる"),
+        LexicalEquivRule("分かり", "わかり"),
+        LexicalEquivRule("美味しい", "おいしい"),
+        LexicalEquivRule("面白い", "おもしろい"),
+        LexicalEquivRule("難しい", "むずかしい"),
+        LexicalEquivRule("大丈夫", "だいじょうぶ"),
+        LexicalEquivRule("可愛い", "かわいい"),
+        LexicalEquivRule("嬉しい", "うれしい"),
+        LexicalEquivRule("楽しい", "たのしい"),
+        LexicalEquivRule("優しい", "やさしい"),
+        LexicalEquivRule("お願い", "おねがい"),
+        LexicalEquivRule("お勧め", "おすすめ"),
+        LexicalEquivRule("綺麗", "きれい"),
+        LexicalEquivRule("凄い", "すごい"),
+        LexicalEquivRule("大変", "たいへん"),
+        LexicalEquivRule("挨拶", "あいさつ"),
+        LexicalEquivRule("全て", "すべて"),
+        LexicalEquivRule("既に", "すでに"),
+        LexicalEquivRule("是非", "ぜひ"),
+        LexicalEquivRule("更に", "さらに"),
+        LexicalEquivRule("殆ど", "ほとんど"),
+        LexicalEquivRule("全く", "まったく"),
+        LexicalEquivRule("多分", "たぶん"),
+        LexicalEquivRule("上手く", "うまく"),
+        LexicalEquivRule("及び", "および"),
+        LexicalEquivRule("但し", "ただし"),
+        LexicalEquivRule("漸く", "ようやく"),
+        LexicalEquivRule("珈琲", "コーヒー"),
+        LexicalEquivRule("煙草", "タバコ"),
+        LexicalEquivRule("眼鏡", "メガネ"),
+        LexicalEquivRule("駄目", "ダメ"),
+        LexicalEquivRule("隙間", "すき間"),
+        LexicalEquivRule("友だち", "友達"),
+        LexicalEquivRule("良い", "いい"),
+        LexicalEquivRule("良く", "よく"),
+        LexicalEquivRule("鞄", "カバン"),
+        LexicalEquivRule("髭", "ヒゲ"),
+        LexicalEquivRule("嘘", "ウソ"),
+        LexicalEquivRule("噂", "ウワサ"),
+        LexicalEquivRule("無い", "ない", noAdjacentKanji = true),
+        LexicalEquivRule("無く", "なく", noAdjacentKanji = true),
+        LexicalEquivRule("無し", "なし", noAdjacentKanji = true),
+        LexicalEquivRule("事", "こと", noAdjacentKanji = true),
+        LexicalEquivRule("物", "もの", noAdjacentKanji = true),
+        LexicalEquivRule("為", "ため", noAdjacentKanji = true),
+        LexicalEquivRule("所", "ところ", noAdjacentKanji = true),
+        LexicalEquivRule("訳", "わけ", noAdjacentKanji = true),
+        LexicalEquivRule("程", "ほど", noAdjacentKanji = true),
+    )
+
+    private val ELIGIBLE_NORMALIZE_TYPES: Set<Byte> = setOf(
+        CANDIDATE_TYPE_CONVERSION,
+        CANDIDATE_TYPE_EXACT_DICTIONARY,
+        CANDIDATE_TYPE_READING_CORRECTION,
+    )
+
+    internal data class NumeralForms(
+        val arabic: String,
+        val kanji: String,
+        val allDigitsInMatchedCounters: Boolean,
+    )
+
+    /**
+     * Ultra-fast zero-allocation pre-filter: returns false for 95%+ of non-numeral candidates.
+     */
+    private fun mayContainNumeralChar(text: String): Boolean {
+        for (i in 0 until text.length) {
+            when (text[i]) {
+                in '1'..'9', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十' -> return true
+            }
+        }
+        return false
+    }
+
+    private fun isCjkIdeograph(ch: Char): Boolean =
+        ch in '\u4E00'..'\u9FFF' || ch == '々'
+
+    /**
+     * Returns true when a matched `(numeral, counter)` span is an idiomatic non-numeric Japanese
+     * compound whose Kanji notation must not be rewritten to Arabic digits.
+     */
+    private fun isIdiomaticException(
+        text: String,
+        numeralValue: String,
+        counter: String,
+        counterEnd: Int,
+        reading: String,
+    ): Boolean {
+        if (numeralValue == "1" && counter == "度") return true // 一度 (once)
+        if (numeralValue == "1" && counter == "杯") return true // 一杯 (full / a lot)
+        val nextChar = if (counterEnd < text.length) text[counterEnd] else '\u0000'
+        if (numeralValue == "2" && counter == "度" && nextChar == 'と') return true // 二度と
+        if (numeralValue == "10" && counter == "分") {
+            // Protect 十分 (じゅうぶん = enough); only treat as numeric when reading indicates minutes.
+            if (reading.isEmpty() || (!reading.contains("ぷん") && !reading.contains("ふん"))) {
+                return true
+            }
+        }
+        if (numeralValue == "1" && counter == "分") {
+            if (reading.contains("いちぶ")) return true
+        }
+        if (numeralValue == "5" && counter == "分") {
+            if (reading.contains("ごぶ") || text.startsWith("五分", counterEnd) || text.startsWith("5分", counterEnd)) {
+                return true
+            }
+        }
+        if (numeralValue == "1" && counter == "軒" && nextChar == '家') return true // 一軒家
+        if (numeralValue == "1" && counter == "件" && nextChar == '落') return true // 一件落着
+        if (numeralValue == "1" && counter == "足" && nextChar == '先') return true // 一足先
+        if (numeralValue == "1" && counter == "本" &&
+            (nextChar == '道' || nextChar == '化' || nextChar == '気' || nextChar == '調' || nextChar == '締')
+        ) {
+            return true // 一本道 / 一本化 / 一本気 / 一本調子 / 一本締め
+        }
+        return false
+    }
+
+    /**
+     * Extracts canonical `(arabic, kanji)` forms for [text] if it contains at least one
+     * non-idiomatic numeral+counter span (`1..10` / `一..十` + counter). Returns `null` otherwise.
+     */
+    internal fun extractNumeralForms(text: String, reading: String = ""): NumeralForms? {
+        if (text.length < 2 || !mayContainNumeralChar(text)) return null
+
+        data class Span(val start: Int, val end: Int, val arabic: String, val kanji: String)
+
+        val spans = ArrayList<Span>(2)
+
+        for (m in ARABIC_COUNTER_REGEX.findAll(text)) {
+            val num = m.groupValues[1]
+            val counter = m.groupValues[2]
+            val kanji = ARABIC_TO_KANJI[num] ?: continue
+            if (isIdiomaticException(text, num, counter, m.range.last + 1, reading)) continue
+            val numGroup = m.groups[1] ?: continue
+            spans.add(Span(numGroup.range.first, numGroup.range.last + 1, num, kanji))
+        }
+        for (m in KANJI_COUNTER_REGEX.findAll(text)) {
+            val kanji = m.groupValues[1]
+            val counter = m.groupValues[2]
+            val num = KANJI_TO_ARABIC[kanji] ?: continue
+            if (isIdiomaticException(text, num, counter, m.range.last + 1, reading)) continue
+            val numGroup = m.groups[1] ?: continue
+            spans.add(Span(numGroup.range.first, numGroup.range.last + 1, num, kanji))
+        }
+
+        if (spans.isEmpty()) return null
+        if (spans.size > 1) spans.sortBy { it.start }
+
+        val arabicSb = StringBuilder(text.length + 2)
+        val kanjiSb = StringBuilder(text.length + 2)
+        var cursor = 0
+        var matchedDigitCount = 0
+        for (span in spans) {
+            if (span.start < cursor) continue
+            arabicSb.append(text, cursor, span.start).append(span.arabic)
+            kanjiSb.append(text, cursor, span.start).append(span.kanji)
+            for (i in span.start until span.end) {
+                if (text[i].isDigit()) matchedDigitCount++
+            }
+            cursor = span.end
+        }
+        arabicSb.append(text, cursor, text.length)
+        kanjiSb.append(text, cursor, text.length)
+
+        val arabic = arabicSb.toString()
+        val kanji = kanjiSb.toString()
+        if (arabic == kanji) return null
+
+        var totalDigits = 0
+        for (i in 0 until text.length) {
+            if (text[i].isDigit()) totalDigits++
+        }
+        return NumeralForms(
+            arabic = arabic,
+            kanji = kanji,
+            allDigitsInMatchedCounters = totalDigits > 0 && totalDigits == matchedDigitCount,
+        )
+    }
+
+    /**
+     * Normalizes Layer A N-best candidates:
+     * - Equalizes scores & `standaloneUnigramMatched` between Arabic and Kanji numeral+counter pairs.
+     * - Applies a conservative digit-penalty rebate (`DIGIT_COUNTER_REBATE`) to clean Arabic
+     *   numeral+counter candidates that paid `FindPath`'s flat `+2000` digit penalty.
+     * - Synthesizes the missing Arabic or Kanji sibling for top numeral+counter candidates so both
+     *   forms consistently appear and reach Nazuna (Layer C) for style-guided ranking.
+     * - Never alters or displaces user/learned/template/macro exact candidates.
+     */
+    fun normalize(
+        input: String,
+        candidates: List<Candidate>,
+        preferKanji: Boolean = false,
+        maxSynthesized: Int = MAX_SYNTHESIZED_CANDIDATES,
+    ): List<Candidate> {
+        if (candidates.isEmpty() || input.isEmpty()) return candidates
+        // Skip pure-digit/ASCII inputs (handled by dedicated numeric/English generators).
+        var hasKana = false
+        for (i in 0 until input.length) {
+            val ch = input[i]
+            if (ch in '\u3041'..'\u3096' || ch in '\u30A1'..'\u30F6') {
+                hasKana = true
+                break
+            }
+        }
+        if (!hasKana) return candidates
+
+        var anyNumeral = false
+        for (c in candidates) {
+            if (mayContainNumeralChar(c.string)) {
+                anyNumeral = true
+                break
+            }
+        }
+        if (!anyNumeral) return candidates
+
+        // Map existing surface -> index in candidates.
+        val indexBySurface = HashMap<String, Int>(candidates.size * 2)
+        for (i in candidates.indices) {
+            indexBySurface.putIfAbsent(candidates[i].string, i)
+        }
+
+        val updated = candidates.toMutableList()
+        val additions = ArrayList<Candidate>(maxSynthesized)
+        val processedPairs = HashSet<String>(8)
+        var changed = false
+
+        val scanLimit = minOf(candidates.size, MAX_PAIR_SCAN_INDEX)
+        for (i in 0 until scanLimit) {
+            val cand = candidates[i]
+            if ((cand.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0) continue
+            val isProtected = KanaTypoUserProtection.isProtectedCandidate(cand)
+            if (!isProtected && cand.type !in ELIGIBLE_NORMALIZE_TYPES) continue
+
+            val reading = cand.yomi?.takeIf { it.isNotEmpty() } ?: input
+            val forms = extractNumeralForms(cand.string, reading) ?: continue
+            if (!processedPairs.add(forms.arabic)) continue
+
+            val arabicIdx = indexBySurface[forms.arabic]
+            val kanjiIdx = indexBySurface[forms.kanji]
+            val arabicCand = arabicIdx?.let { updated[it] }
+            val kanjiCand = kanjiIdx?.let { updated[it] }
+
+            val arabicProtected = arabicCand != null && KanaTypoUserProtection.isProtectedCandidate(arabicCand)
+            val kanjiProtected = kanjiCand != null && KanaTypoUserProtection.isProtectedCandidate(kanjiCand)
+
+            // If either member is user/learned protected, keep the protected candidate untouched
+            // and only synthesize its missing sibling below it so the user's learned choice stays #1.
+            if (arabicProtected || kanjiProtected) {
+                if (additions.size < maxSynthesized) {
+                    if (arabicCand == null && kanjiCand != null) {
+                        additions.add(
+                            kanjiCand.copy(
+                                string = forms.arabic,
+                                type = CANDIDATE_TYPE_CONVERSION,
+                                score = kanjiCand.score + 1,
+                                standaloneUnigramMatched = false,
+                            ),
+                        )
+                        changed = true
+                    } else if (kanjiCand == null && arabicCand != null) {
+                        additions.add(
+                            arabicCand.copy(
+                                string = forms.kanji,
+                                type = CANDIDATE_TYPE_CONVERSION,
+                                score = arabicCand.score + 1,
+                                standaloneUnigramMatched = false,
+                            ),
+                        )
+                        changed = true
+                    }
+                }
+                continue
+            }
+
+            // Compute canonical pair score, refunding part of FindPath's +2000 digit penalty on clean Arabic counters.
+            val arabicAdjustedScore = arabicCand?.let { ac ->
+                val acForms = extractNumeralForms(ac.string, ac.yomi?.takeIf { it.isNotEmpty() } ?: input)
+                if (acForms?.allDigitsInMatchedCounters == true && ac.correctionMask == 0) {
+                    (ac.score - DIGIT_COUNTER_REBATE).coerceAtLeast(0)
+                } else {
+                    ac.score
+                }
+            }
+            val kanjiScore = kanjiCand?.score
+            val baseScore = when {
+                arabicAdjustedScore != null && kanjiScore != null -> minOf(arabicAdjustedScore, kanjiScore)
+                arabicAdjustedScore != null -> arabicAdjustedScore
+                kanjiScore != null -> kanjiScore
+                else -> continue
+            }
+            val sharedStandalone =
+                (arabicCand?.standaloneUnigramMatched == true) ||
+                    (kanjiCand?.standaloneUnigramMatched == true)
+
+            val arabicFinalScore = if (preferKanji) baseScore + 1 else baseScore
+            val kanjiFinalScore = if (preferKanji) baseScore else baseScore + 1
+
+            if (arabicIdx != null && arabicCand != null) {
+                if (arabicCand.score != arabicFinalScore || arabicCand.standaloneUnigramMatched != sharedStandalone) {
+                    updated[arabicIdx] = arabicCand.copy(
+                        score = arabicFinalScore,
+                        standaloneUnigramMatched = sharedStandalone,
+                    )
+                    changed = true
+                }
+            } else if (kanjiCand != null && additions.size < maxSynthesized) {
+                additions.add(
+                    kanjiCand.copy(
+                        string = forms.arabic,
+                        type = CANDIDATE_TYPE_CONVERSION,
+                        score = arabicFinalScore,
+                        standaloneUnigramMatched = sharedStandalone,
+                    ),
+                )
+                changed = true
+            }
+
+            if (kanjiIdx != null && kanjiCand != null) {
+                if (kanjiCand.score != kanjiFinalScore || kanjiCand.standaloneUnigramMatched != sharedStandalone) {
+                    updated[kanjiIdx] = kanjiCand.copy(
+                        score = kanjiFinalScore,
+                        standaloneUnigramMatched = sharedStandalone,
+                    )
+                    changed = true
+                }
+            } else if (arabicCand != null && additions.size < maxSynthesized) {
+                additions.add(
+                    arabicCand.copy(
+                        string = forms.kanji,
+                        type = CANDIDATE_TYPE_CONVERSION,
+                        score = kanjiFinalScore,
+                        standaloneUnigramMatched = sharedStandalone,
+                    ),
+                )
+                changed = true
+            }
+        }
+
+        if (!changed) return candidates
+
+        if (additions.isNotEmpty()) {
+            updated.addAll(additions)
+        }
+        // Stable sort preserving protected Rank #1 precedence and standalone unigram priority.
+        return updated.sortedWith(
+            compareByDescending<Candidate> { KanaTypoUserProtection.isProtectedCandidate(it) }
+                .thenByDescending { it.standaloneUnigramMatched }
+                .thenBy { it.score },
+        )
+    }
+
+    /**
+     * Canonicalizes [text] across numeral+counter forms and safe lexical orthography rules so
+     * semantically identical style variants (`3週間`/`三週間`, `ください`/`下さい`, `良い`/`いい`)
+     * map to the exact same key.
+     */
+    internal fun canonicalOrthographyKey(text: String, reading: String = ""): String {
+        if (text.isEmpty()) return text
+        var norm = extractNumeralForms(text, reading)?.arabic ?: text
+        for (rule in LEXICAL_EQUIVALENCES) {
+            if (!norm.contains(rule.from)) continue
+            if (!rule.noAdjacentKanji) {
+                norm = norm.replace(rule.from, rule.to)
+            } else {
+                norm = replaceNoAdjacentKanji(norm, rule.from, rule.to)
+            }
+        }
+        return norm
+    }
+
+    private fun replaceNoAdjacentKanji(text: String, from: String, to: String): String {
+        var idx = text.indexOf(from)
+        if (idx < 0) return text
+        val sb = StringBuilder(text.length + 4)
+        var cursor = 0
+        while (idx >= 0) {
+            val end = idx + from.length
+            val prevKanji = idx > 0 && isCjkIdeograph(text[idx - 1])
+            val nextKanji = end < text.length && isCjkIdeograph(text[end])
+            if (!prevKanji && !nextKanji) {
+                sb.append(text, cursor, idx).append(to)
+                cursor = end
+            }
+            idx = text.indexOf(from, end)
+        }
+        if (cursor == 0) return text
+        sb.append(text, cursor, text.length)
+        return sb.toString()
+    }
+
+    /**
+     * Returns `true` when [surfaceA] and [surfaceB] are distinct spellings of the exact same
+     * meaning differing only in numeral+counter notation (`3週間` vs `三週間`, `1週間前` vs
+     * `一週間前`) or safe orthography style (`ください` vs `下さい`, `良い` vs `いい`).
+     *
+     * Excludes ambiguous surface `十分` vs `10分` because a surface-only PROSE LM cannot
+     * distinguish `十分` (`じゅうぶん` = enough) from `十分` (`じゅっぷん` = 10 minutes).
+     */
+    fun isOrthographyEquivalentPair(surfaceA: String, surfaceB: String, reading: String = ""): Boolean {
+        if (surfaceA == surfaceB || surfaceA.isEmpty() || surfaceB.isEmpty()) return false
+        if ((surfaceA.contains("十分") && surfaceB.contains("10分")) ||
+            (surfaceA.contains("10分") && surfaceB.contains("十分"))
+        ) {
+            return false
+        }
+        val numA = extractNumeralForms(surfaceA, reading)
+        val numB = extractNumeralForms(surfaceB, reading)
+        if (numA != null && numB != null && numA.arabic == numB.arabic) return true
+        return canonicalOrthographyKey(surfaceA, reading) == canonicalOrthographyKey(surfaceB, reading)
+    }
+
+    /**
+     * Returns `true` when the top candidate in [candidates] has an orthography-equivalent sibling
+     * within the first [limit] candidates (used to avoid bypassing Nazuna on short 2–3 char
+     * style-sensitive words like `にねん`, `いっこ`, `いい`, `こと`).
+     */
+    fun hasTopCandidateOrthographyPair(candidates: List<Candidate>, limit: Int = 5, reading: String = ""): Boolean {
+        if (candidates.size < 2) return false
+        val top = candidates[0].string
+        val end = minOf(candidates.size, limit)
+        for (i in 1 until end) {
+            if (isOrthographyEquivalentPair(top, candidates[i].string, reading)) {
+                return true
+            }
+        }
+        return false
+    }
+}

@@ -20979,10 +20979,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             "" to ""
         }
         val (lc, rc) = rerankerContext
+        val rerankerStyle = appPreference.joint_ime_reranker_style_preference
+        val hasStyleSensitiveTopPair = rerankerStyle != "none" &&
+            com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
+                .hasTopCandidateOrthographyPair(
+                    candidates = baseDisplayedCandidates,
+                    limit = 5,
+                    reading = insertString,
+                )
         val isZeroContextShortClean = lc.isEmpty() &&
             rc.isEmpty() &&
             insertString.length <= 3 &&
             resolvedVerified.isEmpty() &&
+            !hasStyleSensitiveTopPair &&
             baseDisplayedCandidates.firstOrNull()?.let { it.correctionMask == 0 } == true
 
         // Single-paint inline Layer C (Option 1): run Nazuna BEFORE drawing the candidate strip
@@ -21002,7 +21011,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !isZeroContextShortClean &&
             candidateReranker.isReady
         ) {
-            val rerankerStyle = appPreference.joint_ime_reranker_style_preference
             val basePool = JointCandidatePoolBuilder.buildPool(
                 rawInput = insertString,
                 layerACandidates = baseDisplayedCandidates,
