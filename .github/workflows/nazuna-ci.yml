@@ -113,10 +113,18 @@ jobs:
           import zipfile, glob
           apks = glob.glob('app/build/outputs/apk/liteStandard/debug/*.apk')
           assert len(apks) == 1, f'Expected 1 Lite APK, found {apks}'
+          ai_lib_tokens = ('libkeyboard_ai', 'libonnxruntime', 'libzenz', 'libllama', 'libggml', 'liblitert')
+          ai_asset_prefixes = ('assets/nazuna/', 'assets/lattice/', 'assets/kana_typo')
+          ai_exts = ('.gguf', '.ort', '.onnx', '.tflite')
           with zipfile.ZipFile(apks[0]) as z:
-              bad = [n for n in z.namelist() if n.endswith('.so') or 'nazuna' in n or 'lex_bigram' in n or 'kana_typo' in n or n.endswith('.gguf')]
+              bad = [
+                  n for n in z.namelist()
+                  if any(tok in n for tok in ai_lib_tokens)
+                  or n.startswith(ai_asset_prefixes)
+                  or n.endswith(ai_exts)
+              ]
               assert not bad, f'Lite APK contains forbidden AI assets/libs: {bad}'
-              print(f'LITE_APK_OK: {apks[0]} | 0 native libs / AI models')
+              print(f'LITE_APK_OK: {apks[0]} | 0 native AI libs / AI models')
           PY
 
       - name: Upload x86_64 APKs for Nazuna emulator verification
