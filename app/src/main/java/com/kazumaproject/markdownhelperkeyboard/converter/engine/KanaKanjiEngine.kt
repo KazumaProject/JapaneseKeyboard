@@ -860,6 +860,16 @@ class KanaKanjiEngine {
         }
     }
 
+    /**
+     * Pre-loads `libconverter_native.so` and materializes the native ConnectionMatrix handle
+     * on a background thread so the very first keystroke incurs zero native setup latency.
+     * Safe no-op on Lite edition where `libconverter_native.so` is absent.
+     */
+    fun prewarmNativeEngine() {
+        val snapshot = runCatching { connectionMatrixSnapshot() }.getOrNull() ?: return
+        snapshot.costTable.nativeHandle
+    }
+
 
     suspend fun getCandidatesOriginal(
         input: String,

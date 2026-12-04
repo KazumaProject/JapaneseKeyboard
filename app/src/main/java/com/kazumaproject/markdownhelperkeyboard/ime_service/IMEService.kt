@@ -3516,6 +3516,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     kanaKanjiEngine = engine
                 }
                 kanaKanjiEngineReady.complete(engine)
+                runCatching { engine.prewarmNativeEngine() }
                 Timber.d(
                     "KanaKanjiEngine core dictionary load complete: " +
                         "elapsed_ms=${(System.nanoTime() - startedAt) / 1_000_000.0} " +
@@ -3623,7 +3624,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         syncRuntimeInputPreferences()
         startKanaKanjiEngineLoad()
         ioScope.launch {
-            runCatching { LexicalEdgeScorerProvider.get(applicationContext) }
+            runCatching { LexicalEdgeScorerProvider.get(applicationContext).nativeHandle }
             if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true) {
                 runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK) }
             }
