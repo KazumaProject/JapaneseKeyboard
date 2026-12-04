@@ -112,10 +112,15 @@ private:
     int32_t bos_token_id_ = -1;
     int32_t unk_token_id_ = -1;
     std::vector<int32_t> byte_token_ids_;  // size 256 when byte fallback tokens exist
-    // Persistent prefix KV-cache state on seq_id=0 for cross-keystroke reuse.
-    std::vector<int32_t> cached_prefix_tokens_;
-    std::vector<float> cached_prefix_logits_;
-    double cached_prefix_lse_ = 0.0;
+    // Persistent seq_id=0 KV-cache state (prefix + candidate 0 spine) for cross-keystroke reuse,
+    // including partial-branch reuse when outlier candidates break all-K common prefix.
+    struct CachedLogitRow {
+        std::vector<float> logits;
+        double lse = 0.0;
+        bool valid = false;
+    };
+    std::vector<int32_t> cached_seq0_tokens_;
+    std::vector<CachedLogitRow> cached_seq0_rows_;
 };
 
 }  // namespace ime

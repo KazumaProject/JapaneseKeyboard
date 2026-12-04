@@ -166,6 +166,34 @@ class NazunaBundledModelInstrumentedTest {
             assertNotNull(shrunk)
             assertTrue("Expected 撮る > 取る after prefix shrink", shrunk!!.scores[0] > shrunk.scores[1])
 
+            // 2b. Verify partial-branch KV-cache equivalence when outlier candidates break common_c=0
+            // (e.g. `雨が降ってきまし` -> `雨が降ってきました` + outlier `天が降ってきました`, `アメが降ってきました`).
+            scorer.setThreads(2)
+            scorer.scoreCandidates("", "", "あめがふってきまし", listOf("雨が降ってきまし", "雨が降って来まし", "天が降ってきまし"), "standard", 5_000L)
+            val rainCands = listOf("雨が降ってきました", "雨が降って来ました", "雨が振ってきました", "天が降ってきました", "アメが降ってきました")
+            val rainWarm = scorer.scoreCandidates("", "", "あめがふってきました", rainCands, "standard", 5_000L)
+            assertNotNull(rainWarm)
+            // Force cold comparison via different left context then back
+            scorer.scoreCandidates("別の文脈", "", "きる", listOf("着る", "切る"), "standard", 5_000L)
+            val rainCold = scorer.scoreCandidates("", "", "あめがふってきました", rainCands, "standard", 5_000L)
+            assertNotNull(rainCold)
+            for (i in rainCands.indices) {
+                val diff = kotlin.math.abs(rainWarm!!.scores[i] - rainCold!!.scores[i])
+                assertTrue(
+                    "Partial-branch KV mismatch at idx=$i: warm=${rainWarm.scores[i]} cold=${rainCold.scores[i]} diff=$diff",
+                    diff < 0.02f,
+                )
+            }
+            Log.i(
+                "NAZUNA_BENCH",
+                String.format(
+                    Locale.US,
+                    "rain10 outlier(common_c=0) threads=2 K=5 warm=%.1fms cold=%.1fms",
+                    rainWarm!!.elapsedMs,
+                    rainCold!!.elapsedMs,
+                ),
+            )
+
             // 3. Verify dynamic setThreads(1..4) and benchmark real-device latency grid.
             val sentenceCands8 = listOf(
                 "私の名前は中野です",

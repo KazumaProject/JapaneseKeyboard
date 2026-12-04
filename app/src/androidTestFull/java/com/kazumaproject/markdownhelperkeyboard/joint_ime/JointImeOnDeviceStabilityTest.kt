@@ -234,6 +234,7 @@ class JointImeOnDeviceStabilityTest {
 
             val specs = listOf(
                 TrialSpec("login_katakana", "", "", "ろぐいん", setOf("ログイン")),
+                TrialSpec("konchiha_typo", "", "", "こんちは", setOf("こんにちは")),
                 TrialSpec("heibei_clean", "", "", "へいべい", setOf("平米")),
                 TrialSpec("heihemai_noisy", "", "", "へいへまい", null),
                 TrialSpec("roku_short", "", "", "ろく", setOf("録")),

@@ -28,6 +28,22 @@ import java.security.MessageDigest
 object CandidateRerankerProvider {
 
     const val isSupported: Boolean = true
+
+    /**
+     * Native `arm64-v8a` builds enable ARMv8.2 `dotprod` + `fp16` (`vdotq_s32` / FP16 NEON) for
+     * ~3x faster Nazuna inference (~7-10ms on Pixel 6). Guard legacy pre-2018 ARMv8.0 devices
+     * via `/proc/cpuinfo` before loading the native context so they never hit SIGILL.
+     */
+    internal fun isCpuSupported(): Boolean {
+        val abi = runCatching { android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty() }.getOrDefault("")
+        if (abi != "arm64-v8a") return true
+        return runCatching {
+            val features = File("/proc/cpuinfo")
+                .useLines { lines -> lines.firstOrNull { it.startsWith("Features") } }
+                .orEmpty()
+            features.isEmpty() || (features.contains("asimddp") && features.contains("asimdhp"))
+        }.getOrDefault(true)
+    }
     const val MODEL_NAME: String = "Nazuna"
     const val MODEL_SUBDIR: String = "nazuna"
     const val LEGACY_MODEL_SUBDIR: String = "ime_reranker"
@@ -337,6 +353,10 @@ private class LazyAiRuntimeCandidateReranker(
                 }
             }
             missingModelLogged = false
+            return false
+        }
+
+        if (!CandidateRerankerProvider.isCpuSupported()) {
             return false
         }
 
