@@ -1087,6 +1087,13 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
     }
 
     override fun onPreferencesResumed() {
+        // Another settings page can edit these values while this hierarchy is retained.
+        findPreference<SwitchPreferenceCompat>("flick_input_only_preference")?.isChecked =
+            appPreference.flick_input_only_preference == true
+        findPreference<SwitchPreferenceCompat>("live_conversion_preference")?.isChecked =
+            appPreference.live_conversion_preference == true
+        findPreference<SeekBarPreference>("live_conversion_start_length_preference")?.value =
+            appPreference.live_conversion_start_length_preference ?: 1
         val guideSettings = com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.ComposingGuideSettings(
             androidx.preference.PreferenceManager.getDefaultSharedPreferences(requireContext()))
         findPreference<ListPreference>("composing_guide_display_mode")?.isEnabled = guideSettings.textEnabled && guideSettings.enabled
