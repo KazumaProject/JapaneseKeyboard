@@ -44,6 +44,34 @@ object NumeralCounterOrthography {
         """(?<![0-9０-９〇一二三四五六七八九十百千万億])([一二三四五六七八九十])($COUNTER_ALTERNATION)""",
     )
 
+    // Clock-time hour (`0..24` / `零..二十四`) and minute (`1..59` / `一..五十九`) patterns.
+    private const val ARABIC_HOUR_PAT = """2[0-4]|1[0-9]|[0-9]"""
+    private const val KANJI_HOUR_PAT = """二十[一二三四]|二十|十[一二三四五六七八九]|十|[零一二三四五六七八九]"""
+    private const val ARABIC_MIN_PAT = """[1-5][0-9]|[1-9]"""
+    private const val KANJI_MIN_PAT = """[二三四五]十[一二三四五六七八九]|[二三四五]十|十[一二三四五六七八九]|十|[一二三四五六七八九]"""
+    private const val NUM_LOOKBEHIND = """(?<![0-9０-９〇一二三四五六七八九十百千万億])"""
+
+    // Compound clock times: `4時5分` / `四時五分`, `9時20分` / `九時二十分`, `1時半` / `一時半`.
+    private val TIME_COMPOUND_REGEX = Regex(
+        """$NUM_LOOKBEHIND($ARABIC_HOUR_PAT|$KANJI_HOUR_PAT)時(?:($ARABIC_MIN_PAT|$KANJI_MIN_PAT)分|(半))""",
+    )
+    // Prefixed hours: `午前9時` / `午前九時`, `午後1時` / `午後一時`.
+    private val TIME_AMPM_HOUR_REGEX = Regex(
+        """(午前|午後)($ARABIC_HOUR_PAT|$KANJI_HOUR_PAT)時""",
+    )
+    // Standalone hours `0時` or `2..24時` (excludes bare `1時`/`一時` to protect `一時`/`一時的`/`一時期`).
+    private val TIME_HOUR_REGEX = Regex(
+        """$NUM_LOOKBEHIND($ARABIC_HOUR_PAT|$KANJI_HOUR_PAT)時""",
+    )
+    // Multi-digit minutes `11..59分` (`十五分`/`15分`, `二十分`/`20分`, `三十分`/`30分`, ...).
+    private val TIME_MULTI_MIN_REGEX = Regex(
+        """$NUM_LOOKBEHIND([1-5][0-9]|[二三四五]十[一二三四五六七八九]|[二三四五]十|十[一二三四五六七八九])分""",
+    )
+
+    private val ALLOWED_HOUR_FOLLOWING_KANJI: Set<Char> = setOf(
+        '前', '後', '頃', '過', '台', '代', '半', '分', '間',
+    )
+
     private val ARABIC_TO_KANJI = mapOf(
         "1" to "一",
         "2" to "二",
@@ -182,10 +210,49 @@ object NumeralCounterOrthography {
     private fun mayContainNumeralChar(text: String): Boolean {
         for (i in 0 until text.length) {
             when (text[i]) {
-                in '1'..'9', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十' -> return true
+                in '0'..'9', '零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十' -> return true
             }
         }
         return false
+    }
+
+    private fun parseSmallNumeral(token: String): Int? {
+        token.toIntOrNull()?.let { return it }
+        if (token == "零") return 0
+        var total = 0
+        var idx = 0
+        val tenPos = token.indexOf('十')
+        if (tenPos >= 0) {
+            val tensDigit = if (tenPos == 0) {
+                1
+            } else {
+                KANJI_TO_ARABIC[token.substring(0, tenPos)]?.toIntOrNull() ?: return null
+            }
+            total += tensDigit * 10
+            idx = tenPos + 1
+        }
+        if (idx < token.length) {
+            val onesDigit = KANJI_TO_ARABIC[token.substring(idx)]?.toIntOrNull() ?: return null
+            total += onesDigit
+        }
+        return total
+    }
+
+    private fun intToKanji(n: Int): String {
+        if (n == 0) return "零"
+        val digits = arrayOf("", "一", "二", "三", "四", "五", "六", "七", "八", "九")
+        val tens = n / 10
+        val ones = n % 10
+        val sb = StringBuilder(3)
+        if (tens == 1) {
+            sb.append('十')
+        } else if (tens > 1) {
+            sb.append(digits[tens]).append('十')
+        }
+        if (ones > 0) {
+            sb.append(digits[ones])
+        }
+        return sb.toString()
     }
 
     private fun isCjkIdeograph(ch: Char): Boolean =
@@ -240,15 +307,62 @@ object NumeralCounterOrthography {
 
         data class Span(val start: Int, val end: Int, val arabic: String, val kanji: String)
 
-        val spans = ArrayList<Span>(2)
+        val spans = ArrayList<Span>(4)
+        val covered = BooleanArray(text.length)
 
+        fun tryAddSpan(start: Int, end: Int, arabic: String, kanji: String) {
+            if (start < 0 || end > text.length || start >= end) return
+            for (k in start until end) {
+                if (covered[k]) return
+            }
+            for (k in start until end) {
+                covered[k] = true
+            }
+            spans.add(Span(start, end, arabic, kanji))
+        }
+
+        // 1. Compound clock times (`4時5分`/`四時五分`, `9時20分`/`九時二十分`, `1時半`/`一時半`).
+        if (text.contains('時')) {
+            for (m in TIME_COMPOUND_REGEX.findAll(text)) {
+                val hourGroup = m.groups[1] ?: continue
+                val hourVal = parseSmallNumeral(hourGroup.value) ?: continue
+                if (hourVal !in 0..24) continue
+                tryAddSpan(hourGroup.range.first, hourGroup.range.last + 1, hourVal.toString(), intToKanji(hourVal))
+                val minGroup = m.groups[2]
+                if (minGroup != null) {
+                    val minVal = parseSmallNumeral(minGroup.value)
+                    if (minVal != null && minVal in 1..59) {
+                        tryAddSpan(minGroup.range.first, minGroup.range.last + 1, minVal.toString(), intToKanji(minVal))
+                    }
+                }
+            }
+            // 2. Prefixed hours (`午前9時`/`午前九時`, `午後1時`/`午後一時`).
+            for (m in TIME_AMPM_HOUR_REGEX.findAll(text)) {
+                val hourGroup = m.groups[2] ?: continue
+                val hourVal = parseSmallNumeral(hourGroup.value) ?: continue
+                if (hourVal !in 0..24) continue
+                tryAddSpan(hourGroup.range.first, hourGroup.range.last + 1, hourVal.toString(), intToKanji(hourVal))
+            }
+        }
+
+        // 3. Multi-digit minutes (`11..59分`, e.g. `15分`/`十五分`, `20分`/`二十分`, `30分`/`三十分`).
+        if (text.contains('分')) {
+            for (m in TIME_MULTI_MIN_REGEX.findAll(text)) {
+                val minGroup = m.groups[1] ?: continue
+                val minVal = parseSmallNumeral(minGroup.value) ?: continue
+                if (minVal !in 11..59) continue
+                tryAddSpan(minGroup.range.first, minGroup.range.last + 1, minVal.toString(), intToKanji(minVal))
+            }
+        }
+
+        // 4. Measurement counters (`1..10` / `一..十` + `週間`, `時間`, `ヶ月`, `年`, `分`, `回`, `個`, ...).
         for (m in ARABIC_COUNTER_REGEX.findAll(text)) {
             val num = m.groupValues[1]
             val counter = m.groupValues[2]
             val kanji = ARABIC_TO_KANJI[num] ?: continue
             if (isIdiomaticException(text, num, counter, m.range.last + 1, reading)) continue
             val numGroup = m.groups[1] ?: continue
-            spans.add(Span(numGroup.range.first, numGroup.range.last + 1, num, kanji))
+            tryAddSpan(numGroup.range.first, numGroup.range.last + 1, num, kanji)
         }
         for (m in KANJI_COUNTER_REGEX.findAll(text)) {
             val kanji = m.groupValues[1]
@@ -256,7 +370,24 @@ object NumeralCounterOrthography {
             val num = KANJI_TO_ARABIC[kanji] ?: continue
             if (isIdiomaticException(text, num, counter, m.range.last + 1, reading)) continue
             val numGroup = m.groups[1] ?: continue
-            spans.add(Span(numGroup.range.first, numGroup.range.last + 1, num, kanji))
+            tryAddSpan(numGroup.range.first, numGroup.range.last + 1, num, kanji)
+        }
+
+        // 5. Standalone hours (`0時`, `2..24時`; skips bare `1時`/`一時` and non-time compounds like `二時限`).
+        if (text.contains('時')) {
+            for (m in TIME_HOUR_REGEX.findAll(text)) {
+                val hourGroup = m.groups[1] ?: continue
+                val hourVal = parseSmallNumeral(hourGroup.value) ?: continue
+                if (hourVal !in 0..24 || hourVal == 1) continue
+                val afterJi = m.range.last + 1
+                if (afterJi < text.length) {
+                    val nextChar = text[afterJi]
+                    if (isCjkIdeograph(nextChar) && nextChar !in ALLOWED_HOUR_FOLLOWING_KANJI) {
+                        continue
+                    }
+                }
+                tryAddSpan(hourGroup.range.first, hourGroup.range.last + 1, hourVal.toString(), intToKanji(hourVal))
+            }
         }
 
         if (spans.isEmpty()) return null
@@ -514,8 +645,10 @@ object NumeralCounterOrthography {
      */
     fun isOrthographyEquivalentPair(surfaceA: String, surfaceB: String, reading: String = ""): Boolean {
         if (surfaceA == surfaceB || surfaceA.isEmpty() || surfaceB.isEmpty()) return false
-        if ((surfaceA.contains("十分") && surfaceB.contains("10分")) ||
-            (surfaceA.contains("10分") && surfaceB.contains("十分"))
+        val hasTimeTenMin = surfaceA.contains("時十分") || surfaceB.contains("時十分")
+        if (!hasTimeTenMin &&
+            ((surfaceA.contains("十分") && surfaceB.contains("10分")) ||
+                (surfaceA.contains("10分") && surfaceB.contains("十分")))
         ) {
             return false
         }

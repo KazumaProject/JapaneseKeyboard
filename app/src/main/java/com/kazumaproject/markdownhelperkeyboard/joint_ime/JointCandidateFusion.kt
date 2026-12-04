@@ -91,7 +91,7 @@ object JointCandidateFusion {
          * `ください` vs `下さい`). Allows Nazuna's style prefix (`[表記:標準]` / `[表記:かな]` /
          * `[表記:硬め]`) to govern spelling consistency without lowering the proper-noun guard.
          */
-        val orthographyPromotionMarginNats: Float = 0.25f,
+        val orthographyPromotionMarginNats: Float = 0.80f,
     )
 
     const val DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS: Int = 500

@@ -98,6 +98,8 @@ class NazunaNumeralOrthographyInstrumentedTest {
                 val reading: String,
                 val expectedArabic: String,
                 val expectedKanji: String,
+                /** Multi-digit times (`12時`, `9時20分`, `1時15分`) naturally stay Arabic even in `[表記:硬め]`. */
+                val formalAllowsArabicTop1: Boolean = false,
             )
 
             val numeralCases = listOf(
@@ -124,6 +126,26 @@ class NazunaNumeralOrthographyInstrumentedTest {
                 NumeralCase("", "いっかい", "1回", "一回"),
                 NumeralCase("", "いっこ", "1個", "一個"),
                 NumeralCase("", "じゅっぷん", "10分", "十分"),
+                NumeralCase("", "ごふん", "5分", "五分", formalAllowsArabicTop1 = true),
+                NumeralCase("", "ろくじ", "6時", "六時"),
+                NumeralCase("", "しちじ", "7時", "七時"),
+                NumeralCase("", "はちじ", "8時", "八時"),
+                NumeralCase("", "じゅういちじ", "11時", "十一時", formalAllowsArabicTop1 = true),
+                NumeralCase("", "じゅうにじ", "12時", "十二時", formalAllowsArabicTop1 = true),
+                NumeralCase("", "いちじはん", "1時半", "一時半"),
+                NumeralCase("", "よじはん", "4時半", "四時半"),
+                NumeralCase("", "くじはん", "9時半", "九時半"),
+                NumeralCase("", "じゅうにじはん", "12時半", "十二時半", formalAllowsArabicTop1 = true),
+                NumeralCase("", "よじごふん", "4時5分", "四時五分"),
+                NumeralCase("", "よじじゅっぷん", "4時10分", "四時十分"),
+                NumeralCase("", "さんじごふん", "3時5分", "三時五分"),
+                NumeralCase("", "くじにじゅっぷん", "9時20分", "九時二十分", formalAllowsArabicTop1 = true),
+                NumeralCase("", "いちじじゅうごふん", "1時15分", "一時十五分", formalAllowsArabicTop1 = true),
+                NumeralCase("", "ごぜんくじ", "午前9時", "午前九時"),
+                NumeralCase("", "ごごよじ", "午後4時", "午後四時"),
+                NumeralCase("", "ごごさんじはん", "午後3時半", "午後三時半"),
+                NumeralCase("", "よじごふんにおきる", "4時5分に起きる", "四時五分に起きる"),
+                NumeralCase("", "よじにいきます", "4時に行きます", "四時に行きます"),
                 NumeralCase("", "いっしゅうかんまえ", "1週間前", "一週間前"),
                 NumeralCase("", "にしゅうかんかかります", "2週間かかります", "二週間かかります"),
                 NumeralCase("あと", "いっしゅうかん", "1週間", "一週間"),
@@ -146,7 +168,12 @@ class NazunaNumeralOrthographyInstrumentedTest {
 
                 val okStd = stdTop.firstOrNull() == c.expectedArabic && c.expectedKanji in stdTop.take(5)
                 val okKana = kanaTop.firstOrNull() == c.expectedArabic
-                val okFormal = formalTop.firstOrNull() == c.expectedKanji && c.expectedArabic in formalTop.take(5)
+                val okFormal = if (c.formalAllowsArabicTop1) {
+                    (formalTop.firstOrNull() == c.expectedKanji || formalTop.firstOrNull() == c.expectedArabic) &&
+                        c.expectedKanji in formalTop.take(5)
+                } else {
+                    formalTop.firstOrNull() == c.expectedKanji && c.expectedArabic in formalTop.take(5)
+                }
                 if (okStd) stdPass++
                 if (okKana) kanaPass++
                 if (okFormal) formalPass++
@@ -184,6 +211,15 @@ class NazunaNumeralOrthographyInstrumentedTest {
                 "いっぽんみち" to "一本道",
                 "にほんにいきました" to "日本に行きました",
                 "ごかいしました" to "誤解しました",
+                "いちじ" to "一時",
+                "にじ" to "虹",
+                "ごじ" to "誤字",
+                "くじ" to "くじ",
+                "いちじてき" to "一時的",
+                "いちじき" to "一時期",
+                "にじげん" to "二次元",
+                "よじじゅくご" to "四字熟語",
+                "ごじだつじ" to "誤字脱字",
                 "わたしのなまえはなかのです" to "私の名前は中野です",
             )
             var safePass = 0
