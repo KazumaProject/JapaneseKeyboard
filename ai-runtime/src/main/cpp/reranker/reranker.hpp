@@ -19,9 +19,9 @@ enum class RerankMode : int32_t {
 struct RerankerOptions {
     int32_t n_threads = 4;
     int32_t n_gpu_layers = 0;
-    int32_t n_ctx = 1024;
-    int32_t n_batch = 512;
-    int32_t n_seq_max = 16;
+    int32_t n_ctx = 384;
+    int32_t n_batch = 192;
+    int32_t n_seq_max = 8;
     int32_t max_seq_len = 192;
     int32_t max_left_chars = 64;
     int32_t max_right_chars = 32;

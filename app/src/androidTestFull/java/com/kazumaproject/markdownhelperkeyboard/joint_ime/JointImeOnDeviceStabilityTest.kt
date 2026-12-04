@@ -486,6 +486,20 @@ class JointImeOnDeviceStabilityTest {
             }
             val memAfter = captureImeMemorySummary()
             Log.i("PIXEL6_RAPID", "MEM_AFTER $memAfter")
+
+            // Verify idle resident memory release when keyboard closes & OS trims UI-hidden memory
+            val liveIme = onMain { service() }
+            onMain { host?.finish() }
+            host = null
+            SystemClock.sleep(400)
+            onMain {
+                liveIme?.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            }
+            SystemClock.sleep(800)
+            System.gc()
+            SystemClock.sleep(300)
+            val memIdle = captureImeMemorySummary()
+            Log.i("PIXEL6_RAPID", "MEM_IDLE_AFTER_TRIM $memIdle")
         } finally {
             onMain { host?.finish() }
             AppPreference.importAllFromJson(backup)

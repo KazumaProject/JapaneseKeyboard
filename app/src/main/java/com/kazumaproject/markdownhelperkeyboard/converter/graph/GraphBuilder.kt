@@ -650,25 +650,12 @@ class GraphBuilder {
             )
         )
 
-        val nativeSystemDictHandle = if (graphNodeTrace == null && ConverterNativeBridge.isAvailable) {
-            ConverterNativeBridge.getOrCreateSystemDictionaryHandle(
-                yomiTrie = yomiTrie,
-                tangoTrie = tangoTrie,
-                tokenArray = tokenArray,
-                yomiLbs = succinctBitVectorLBSYomi,
-                yomiLeaf = succinctBitVectorIsLeafYomi,
-                tokenBv = succinctBitVectorTokenArray,
-                tangoLbs = succinctBitVectorTangoLBS,
-            )
-        } else {
-            0L
-        }
         var nativeMeta: IntArray? = null
         var nativeUtf16: CharArray? = null
         var nativeNodeCount = 0
         var nativeNodeBaseOffset = 0
         var nativeNodeCursor = 0
-        if (nativeSystemDictHandle != 0L && str.isNotEmpty()) {
+        if (graphNodeTrace == null && ConverterNativeBridge.isAvailable && str.isNotEmpty()) {
             val inputChars = str.toCharArray()
             val omissionSkipFlags = if (isOmissionSearchEnable) {
                 ByteArray(str.length) { pos ->
@@ -696,8 +683,14 @@ class GraphBuilder {
                 LOUDSWithTermId.DEFAULT_MAX_TYPO_RESULTS_PER_DEPTH,
                 12,
             )
-            val nativeResult = ConverterNativeBridge.nativeSearchSystemGraph(
-                handle = nativeSystemDictHandle,
+            val nativeResult = ConverterNativeBridge.searchSystemGraphSafe(
+                yomiTrie = yomiTrie,
+                tangoTrie = tangoTrie,
+                tokenArray = tokenArray,
+                yomiLbs = succinctBitVectorLBSYomi,
+                yomiLeaf = succinctBitVectorIsLeafYomi,
+                tokenBv = succinctBitVectorTokenArray,
+                tangoLbs = succinctBitVectorTangoLBS,
                 params = nativeParams,
                 inputUtf16 = inputChars,
                 omissionSkipFlags = omissionSkipFlags,

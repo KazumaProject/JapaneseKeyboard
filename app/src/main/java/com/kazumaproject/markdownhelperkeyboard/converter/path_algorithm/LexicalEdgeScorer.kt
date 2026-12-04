@@ -88,13 +88,13 @@ class Int8BilinearLexicalEdgeScorer(
     val dim: Int,
     private val hashTable: LongArray,
     private val idTable: ShortArray,
-    private val exactKeys: IntArray,
-    private val exactVals: ByteArray,
+    private var exactKeys: IntArray,
+    private var exactVals: ByteArray,
     private val maxPpmi: Float,
-    private val uQuant: ByteArray,
-    private val uScale: FloatArray,
-    private val vQuant: ByteArray,
-    private val vScale: FloatArray,
+    private var uQuant: ByteArray,
+    private var uScale: FloatArray,
+    private var vQuant: ByteArray,
+    private var vScale: FloatArray,
     private val neutralBias: Float = DEFAULT_NEUTRAL_BIAS,
     private val costScale: Float = DEFAULT_COST_SCALE,
     private val maxBonusCost: Int = DEFAULT_MAX_BONUS_COST,
@@ -121,7 +121,7 @@ class Int8BilinearLexicalEdgeScorer(
             if (nativeHandleInitialized) return cachedNativeHandle
             synchronized(this) {
                 if (nativeHandleInitialized) return cachedNativeHandle
-                cachedNativeHandle = runCatching {
+                val handle = runCatching {
                     ConverterNativeBridge.nativeCreateLexicalScorer(
                         vocabSize = vocabSize,
                         dim = dim,
@@ -140,7 +140,17 @@ class Int8BilinearLexicalEdgeScorer(
                         svdMinScore = DEFAULT_SVD_MIN_SCORE,
                     )
                 }.getOrDefault(0L)
+                cachedNativeHandle = handle
                 nativeHandleInitialized = true
+                if (handle != 0L && !ConverterNativeBridge.keepJavaCopiesForTest) {
+                    // Release duplicate Java scoring arrays now that C++ owns them.
+                    exactKeys = IntArray(0)
+                    exactVals = ByteArray(0)
+                    uQuant = ByteArray(0)
+                    uScale = FloatArray(0)
+                    vQuant = ByteArray(0)
+                    vScale = FloatArray(0)
+                }
                 return cachedNativeHandle
             }
         }
@@ -191,6 +201,10 @@ class Int8BilinearLexicalEdgeScorer(
 
     override fun edgeCost(prevLexId: Int, currLexId: Int): Int {
         if (prevLexId < 0 || currLexId < 0) return 0
+        val h = if (nativeHandleInitialized) cachedNativeHandle else 0L
+        if (h != 0L && (!ConverterNativeBridge.forceKotlinFallbackForTest || uQuant.isEmpty())) {
+            return ConverterNativeBridge.nativeLexicalEdgeCost(h, prevLexId, currLexId)
+        }
         val ppmi = scorePpmi(prevLexId, currLexId)
         val shifted = ppmi - neutralBias
         if (shifted <= 0f && maxPenaltyCost <= 0) return 0
