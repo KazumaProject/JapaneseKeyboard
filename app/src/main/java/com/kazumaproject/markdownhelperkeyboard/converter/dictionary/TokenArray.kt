@@ -22,6 +22,10 @@ class TokenArray {
     private var wordCostList: ShortArray = shortArrayOf()
     private var nodeIdList: IntArray = intArrayOf()
     private var packedNodeIds: PackedIntArray? = null
+    internal val rawPosTableIndices: ShortArray get() = posTableIndexList
+    internal val rawWordCosts: ShortArray get() = wordCostList
+    internal val rawPackedNodeIds: PackedIntArray? get() = packedNodeIds
+    internal val rawNodeIds: IntArray get() = nodeIdList
     private val posTableIndexListTemp: MutableList<Short> = arrayListOf()
     private val wordCostListTemp: MutableList<Short> = arrayListOf()
     private val nodeIdListTemp: MutableList<Int> = arrayListOf()

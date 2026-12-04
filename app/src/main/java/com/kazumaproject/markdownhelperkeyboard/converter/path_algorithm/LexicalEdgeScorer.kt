@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm
 
+import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.File
@@ -22,6 +23,9 @@ interface LexicalEdgeScorer {
 
     /** Identity/version signature folded into `ForwardDpCache` so swaps invalidate safely. */
     val versionHash: Int
+
+    /** Optional native C++ handle for zero-JNI-overhead scoring inside `NativeViterbiAStar`. */
+    val nativeHandle: Long get() = 0L
 
     /** Zero-allocation vocabulary lookup; returns `-1` for OOV / functional words. */
     fun lookupId(surface: String): Int
@@ -104,6 +108,42 @@ class Int8BilinearLexicalEdgeScorer(
     override val isReady: Boolean = vocabSize > 0 && dim > 0
     override val versionHash: Int =
         (((vocabSize * 31 + dim) * 31 + exactKeys.size) * 31 + neutralBias.toBits()) * 31 + costScale.toBits()
+
+    @Volatile
+    private var nativeHandleInitialized: Boolean = false
+
+    @Volatile
+    private var cachedNativeHandle: Long = 0L
+
+    override val nativeHandle: Long
+        get() {
+            if (!isReady || !ConverterNativeBridge.isAvailable) return 0L
+            if (nativeHandleInitialized) return cachedNativeHandle
+            synchronized(this) {
+                if (nativeHandleInitialized) return cachedNativeHandle
+                cachedNativeHandle = runCatching {
+                    ConverterNativeBridge.nativeCreateLexicalScorer(
+                        vocabSize = vocabSize,
+                        dim = dim,
+                        exactKeys = exactKeys,
+                        exactVals = exactVals,
+                        maxPpmi = maxPpmi,
+                        uQuant = uQuant,
+                        uScale = uScale,
+                        vQuant = vQuant,
+                        vScale = vScale,
+                        neutralBias = neutralBias,
+                        costScale = costScale,
+                        maxBonusCost = maxBonusCost,
+                        maxPenaltyCost = maxPenaltyCost,
+                        svdFallbackWeight = svdFallbackWeight,
+                        svdMinScore = DEFAULT_SVD_MIN_SCORE,
+                    )
+                }.getOrDefault(0L)
+                nativeHandleInitialized = true
+                return cachedNativeHandle
+            }
+        }
 
     override fun lookupId(surface: String): Int {
         if (surface.isEmpty() || surface.length > 8) return -1
