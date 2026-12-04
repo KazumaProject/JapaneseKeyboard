@@ -2998,6 +2998,61 @@ class KanaKanjiEngine {
         spatialPriors = spatialPriors,
     )
 
+    /**
+     * Lightweight Viterbi-only N-best path search for Layer B reading verification.
+     * Skips emoji, emoticon, symbol, single-kanji, English, prefix-yomi, temporal, and number
+     * post-processing since [ViterbiCorrectionVerifier] only inspects exact-length lattice paths.
+     */
+    suspend fun getViterbiNBestOnly(
+        input: String,
+        n: Int,
+        enabledDictionaryCategories: Set<DictionaryCategory> = emptySet(),
+        userDictionaryRepository: UserDictionaryRepository,
+        learnRepository: LearnRepository? = null,
+        typoCorrectionOffsetScore: Int = 3000,
+        omissionSearchOffsetScore: Int = 1900,
+        beamWidth: Int = 6,
+        isOmissionSearchEnable: Boolean = false,
+        enableTypoCorrectionJapaneseFlick: Boolean = false,
+        spatialPriors: List<SpatialCharPrior?>? = null,
+    ): List<Candidate> {
+        val conversionContext = currentCoroutineContext()
+        val graph = buildWholeInputGraph(
+            input = input,
+            enabledDictionaryCategories = enabledDictionaryCategories,
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = learnRepository,
+            isOmissionSearchEnable = isOmissionSearchEnable,
+            enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+            omissionSearchOffsetScore = omissionSearchOffsetScore,
+            beamWidth = beamWidth,
+            graphState = null,
+            spatialPriors = spatialPriors,
+        )
+        if (graph.isEmpty()) {
+            return listOf(
+                Candidate(
+                    string = input,
+                    type = (1).toByte(),
+                    length = input.length.toUByte(),
+                    score = 4000,
+                )
+            )
+        }
+        val connectionMatrix = connectionMatrixSnapshot()
+        return findPath.backwardAStar(
+            originalInput = input,
+            graph = graph,
+            length = input.length,
+            connectionMatrix = connectionMatrix.costTable,
+            n = n,
+            beamWidth = beamWidth,
+            cancellationCheck = { conversionContext.ensureActive() },
+            sessionState = null,
+        )
+    }
+
     suspend fun getCandidatesWithoutPrediction(
         input: String,
         n: Int,

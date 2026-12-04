@@ -70,6 +70,37 @@ public:
     bool infer(const int32_t* input_ids, uint32_t seq_len, std::vector<float>& out_logits) const;
 
 private:
+    struct ScratchBuffers {
+        std::vector<float> x;
+        std::vector<float> h;
+        std::vector<float> q;
+        std::vector<float> k;
+        std::vector<float> v;
+        std::vector<float> ctx;
+        std::vector<float> delta;
+        std::vector<float> ffn;
+        std::vector<float> attn_scores;
+        std::vector<int8_t> x_q;
+        std::vector<float> x_scales;
+
+        void ensureCapacity(uint32_t seq_len, uint32_t d_model, uint32_t d_ff) {
+            const size_t td = static_cast<size_t>(seq_len) * d_model;
+            const size_t t_ff = static_cast<size_t>(seq_len) * d_ff;
+            const size_t max_q = static_cast<size_t>(seq_len) * (d_model > d_ff ? d_model : d_ff);
+            if (x.size() < td) x.resize(td);
+            if (h.size() < td) h.resize(td);
+            if (q.size() < td) q.resize(td);
+            if (k.size() < td) k.resize(td);
+            if (v.size() < td) v.resize(td);
+            if (ctx.size() < td) ctx.resize(td);
+            if (delta.size() < td) delta.resize(td);
+            if (ffn.size() < t_ff) ffn.resize(t_ff);
+            if (attn_scores.size() < seq_len) attn_scores.resize(seq_len);
+            if (x_q.size() < max_q) x_q.resize(max_q);
+            if (x_scales.size() < seq_len) x_scales.resize(seq_len);
+        }
+    };
+
     bool loaded_ = false;
     ModelConfig cfg_;
     std::vector<float> char_emb_; // [vocab_size * d_model]
@@ -77,6 +108,7 @@ private:
     std::vector<EncoderLayerParams> layers_;
     LayerNormParams final_norm_;
     QuantizedLinear classifier_;
+    mutable ScratchBuffers scratch_;
 };
 
 } // namespace kana_typo

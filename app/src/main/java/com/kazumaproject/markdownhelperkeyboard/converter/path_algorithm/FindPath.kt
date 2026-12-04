@@ -1164,6 +1164,7 @@ class FindPath(
         } else {
             1
         }
+        val forwardDpStartNs = if (sessionState?.performanceProbeEnabled == true) System.nanoTime() else 0L
         forwardDp(
             graph = graph,
             length = length,
@@ -1173,6 +1174,10 @@ class FindPath(
             cancellationCheck = cancellationCheck,
             lexicalScorer = lexicalScorer,
         )
+        if (sessionState?.performanceProbeEnabled == true) {
+            sessionState.lastForwardDpNs = System.nanoTime() - forwardDpStartNs
+        }
+        val backwardStartNs = if (sessionState?.performanceProbeEnabled == true) System.nanoTime() else 0L
         sessionState?.afterForwardDpForTest?.invoke()
         val updatedCache = incrementalMetadata?.let {
             ForwardDpCache(
@@ -1215,6 +1220,9 @@ class FindPath(
             else -> n
         }
         fun ranked(): MutableList<Candidate> {
+            if (sessionState?.performanceProbeEnabled == true) {
+                sessionState.lastBackwardSearchNs = System.nanoTime() - backwardStartNs
+            }
             if (tailPredActive && resultFinal.none { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }) {
                 reconstructBestNonPredictionCandidate(
                     graph = graph,

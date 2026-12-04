@@ -1036,6 +1036,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             "KanaKanjiConversion",
         ).apply { isDaemon = true }
     }.asCoroutineDispatcher()
+
+    private val kanaTypoDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread(
+            {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+                runnable.run()
+            },
+            "KanaTypoInference",
+        ).apply { isDaemon = true }
+    }.asCoroutineDispatcher()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var imeWindowManager: WindowManager? = null
     private var crossWindowBlurEnabled: Boolean = false
@@ -21082,6 +21092,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             flickTypoCorrectorInstance ?: KanaTypoCorrector.fromContext(
                 context = applicationContext,
                 assetDir = KanaTypoCorrector.FLICK_V4_ASSET_DIR,
+                dispatcher = kanaTypoDispatcher,
                 decodeConfig = KanaTypoDecodeConfig.v4FlickPreset(),
             ).also { flickTypoCorrectorInstance = it }
         }
@@ -21176,19 +21187,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return empty
         }
 
-        val topK = withContext(Dispatchers.Default) {
-            runCatching {
-                getOrCreateKanaTypoCorrector(mode).correctTopK(
-                    rawReading = insertString,
-                    mode = mode,
-                    spatialPriors = spatialPriors,
-                )
-            }.onFailure { error ->
-                if (error !is CancellationException) {
-                    Timber.d(error, "KanaTypoCorrector skipped for mode=%s", mode)
-                }
-            }.getOrNull()
-        } ?: return null
+        val topK = runCatching {
+            getOrCreateKanaTypoCorrector(mode).correctTopK(
+                rawReading = insertString,
+                mode = mode,
+                spatialPriors = spatialPriors,
+                maxPass2Candidates = 1,
+                maxReturnedCandidates = 3,
+            )
+        }.onFailure { error ->
+            if (error !is CancellationException) {
+                Timber.d(error, "KanaTypoCorrector skipped for mode=%s", mode)
+            }
+        }.getOrNull() ?: return null
 
         if (!shouldApplyCandidateResult(insertString, token)) return null
 
@@ -21212,15 +21223,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val cachedExactOriginal = originalDisplayedCandidates
             .filter { it.length.toInt() == insertString.length && it.type != 9.toByte() }
             .take(1)
+        val hasCleanNonHiraganaOriginal = cachedExactOriginal.firstOrNull()?.let { cand ->
+            cand.correctionMask == 0 && cand.string.any { ch -> ch !in '\u3040'..'\u309F' && ch != 'ー' }
+        } == true
+        val inlineBranchCap = if (hasCleanNonHiraganaOriginal) 2 else 3
+        val inlineBranchCandidates = topK.candidates.take(inlineBranchCap)
+        val inlineVerifyBeamWidth = minOf(conversionBeamWidth, 6)
 
         val (originalConverted, evaluatedReadings) = withContext(kanaKanjiConversionDispatcher) {
             if (!shouldApplyCandidateResult(insertString, token)) {
                 return@withContext emptyList<Candidate>() to emptyList<ViterbiCorrectionVerifier.EvaluatedReading>()
             }
-            val noPredictionConfig = predictionConfig.copy(japanesePredictionEnabled = false)
             val baseConverted = cachedExactOriginal.ifEmpty {
                 runCatching {
-                    engine.getCandidatesWithoutPrediction(
+                    engine.getViterbiNBestOnly(
                         input = insertString,
                         n = 1,
                         enabledDictionaryCategories = enabledDictionaryCategories,
@@ -21230,33 +21246,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         enableTypoCorrectionJapaneseFlick = flickTypoEnabled,
                         typoCorrectionOffsetScore = flickOffsetScore,
                         omissionSearchOffsetScore = omissionOffsetScore,
-                        beamWidth = conversionBeamWidth,
-                        incrementalSessionState = null,
-                        predictionConfig = noPredictionConfig,
+                        beamWidth = inlineVerifyBeamWidth,
                         spatialPriors = if (flickTypoEnabled) spatialPriors else null,
                     )
                 }.getOrDefault(emptyList())
             }
 
-            val evaluated = ArrayList<ViterbiCorrectionVerifier.EvaluatedReading>(topK.candidates.size)
-            for (rc in topK.candidates) {
+            val evaluated = ArrayList<ViterbiCorrectionVerifier.EvaluatedReading>(inlineBranchCandidates.size)
+            for (rc in inlineBranchCandidates) {
                 if (!shouldApplyCandidateResult(insertString, token)) {
                     return@withContext emptyList<Candidate>() to emptyList<ViterbiCorrectionVerifier.EvaluatedReading>()
                 }
                 val converted = runCatching {
-                    engine.getCandidatesWithoutPrediction(
+                    engine.getViterbiNBestOnly(
                         input = rc.reading,
                         n = KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES,
                         enabledDictionaryCategories = enabledDictionaryCategories,
                         userDictionaryRepository = userDictionaryRepository,
                         learnRepository = null,
-                        isOmissionSearchEnable = omissionSearchEnabled,
+                        isOmissionSearchEnable = false,
                         enableTypoCorrectionJapaneseFlick = false,
                         typoCorrectionOffsetScore = 3000,
                         omissionSearchOffsetScore = omissionOffsetScore,
-                        beamWidth = conversionBeamWidth,
-                        incrementalSessionState = null,
-                        predictionConfig = noPredictionConfig,
+                        beamWidth = inlineVerifyBeamWidth,
                     )
                 }.getOrDefault(emptyList())
                 evaluated.add(
@@ -21287,12 +21299,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val shortReadings = ShortWordDakutenRescue.generateCandidateReadings(topK.normalizedInput)
             if (shortReadings.isNotEmpty()) {
                 val evaluatedShort = withContext(kanaKanjiConversionDispatcher) {
-                    val noPredictionConfig = predictionConfig.copy(japanesePredictionEnabled = false)
                     val list = ArrayList<Pair<String, List<Candidate>>>(shortReadings.size)
                     for (sr in shortReadings) {
                         if (!shouldApplyCandidateResult(insertString, token)) return@withContext emptyList()
                         val conv = runCatching {
-                            engine.getCandidatesWithoutPrediction(
+                            engine.getViterbiNBestOnly(
                                 input = sr,
                                 n = KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES,
                                 enabledDictionaryCategories = enabledDictionaryCategories,
@@ -21302,9 +21313,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 enableTypoCorrectionJapaneseFlick = false,
                                 typoCorrectionOffsetScore = 3000,
                                 omissionSearchOffsetScore = 1900,
-                                beamWidth = conversionBeamWidth,
-                                incrementalSessionState = null,
-                                predictionConfig = noPredictionConfig,
+                                beamWidth = inlineVerifyBeamWidth,
                             )
                         }.getOrDefault(emptyList())
                         list.add(sr to conv)
@@ -28326,6 +28335,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         scope.cancel()
         ioScope.cancel()
         kanaKanjiConversionDispatcher.close()
+        kanaTypoDispatcher.close()
     }
 
     private fun resetFlagsSuggestionClick() {
@@ -29331,36 +29341,42 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String,
         mainView: MainLayoutBinding,
         token: CandidateRequestToken,
-    ): List<Candidate> {
-        val resultFromUserDictionary = if (isUserDictionaryEnable == true) {
-            withContext(Dispatchers.IO) {
+    ): List<Candidate> = coroutineScope {
+        // Run Room / template lookups concurrently with KanaKanjiEngine conversion (matching
+        // getSuggestionList) instead of paying serial IO latency before conversion starts.
+        val userDictionaryDeferred = async(Dispatchers.IO) {
+            if (isUserDictionaryEnable == true) {
                 val prefixMatchNumber = (userDictionaryPrefixMatchNumber ?: 2) - 1
-                if (insertString.length <= prefixMatchNumber) return@withContext emptyList<Candidate>()
-                userDictionaryRepository.searchByReadingPrefixSuspend(
-                    prefix = insertString, limit = userDictionaryPredictionCandidateLimit
-                ).map {
-                    Candidate(
-                        string = it.word,
-                        type = CANDIDATE_TYPE_USER_DICTIONARY,
-                        length = (it.reading.length).toUByte(),
-                        score = it.posScore
-                    )
-                }.sortedBy { it.score }
+                if (insertString.length <= prefixMatchNumber) {
+                    emptyList()
+                } else {
+                    userDictionaryRepository.searchByReadingPrefixSuspend(
+                        prefix = insertString, limit = userDictionaryPredictionCandidateLimit
+                    ).map {
+                        Candidate(
+                            string = it.word,
+                            type = CANDIDATE_TYPE_USER_DICTIONARY,
+                            length = (it.reading.length).toUByte(),
+                            score = it.posScore
+                        )
+                    }.sortedBy { it.score }
+                }
+            } else {
+                emptyList()
             }
-        } else {
-            emptyList()
         }
 
-        val resultFromUserTemplate = getUserTemplateCandidates(insertString)
+        val userTemplateDeferred = async { getUserTemplateCandidates(insertString) }
 
         val suggestionLearnRepository = learnedRepositoryForSuggestion()
-        val resultFromLearnDictionary =
+        val learnDictionaryDeferred = async(Dispatchers.IO) {
             if (enablePredictionSearchLearnDictionaryPreference == true &&
                 suggestionLearnRepository != null
             ) {
-                withContext(Dispatchers.IO) {
-                    val prefixMatchNumber = (learnPredictionPreference ?: 4) - 1
-                    if (insertString.length <= prefixMatchNumber) return@withContext emptyList<Candidate>()
+                val prefixMatchNumber = (learnPredictionPreference ?: 4) - 1
+                if (insertString.length <= prefixMatchNumber) {
+                    emptyList()
+                } else {
                     suggestionLearnRepository.predictiveSearchByInput(
                         prefix = insertString, limit = learnDictionaryPredictionCandidateLimit
                     ).map {
@@ -29376,6 +29392,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else {
                 emptyList()
             }
+        }
 
         val ngWords: List<NgWord> =
             if (isNgWordEnable == true) ngWordsList.value else emptyList()
@@ -29391,6 +29408,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         recordZenzReading(insertString, token, zenzContext, coreResult)
         val engineResult = coreResult.bunsetsuResult
         val engineCandidates = coreResult.candidates
+        val resultFromUserDictionary = userDictionaryDeferred.await()
+        val resultFromUserTemplate = userTemplateDeferred.await()
+        val resultFromLearnDictionary = learnDictionaryDeferred.await()
 
         val result = if (conversionCandidatesRomajiEnablePreference == true) {
             val romajiConversionResultList: List<Candidate> = withContext(Dispatchers.Default) {
@@ -29420,7 +29440,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
         }
 
-        return orderedCandidates
+        orderedCandidates
     }
 
     private suspend fun getSuggestionList(
@@ -29759,6 +29779,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             engine = engine,
             backend = conversionBackend,
         ).also {
+            if (BuildConfig.DEBUG) {
+                it.enablePerformanceProbe()
+            }
             kanaKanjiConversionSession = it
         }
         val corrections = CandidateCorrectionPolicy.resolve(
