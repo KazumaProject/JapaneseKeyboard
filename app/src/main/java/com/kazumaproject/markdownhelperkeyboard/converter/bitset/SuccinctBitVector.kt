@@ -39,7 +39,7 @@ private data class Precomputed(
 )
 
 private class DenseBitVector(
-    private val bitSet: BitSet,
+    bitSet: BitSet,
     precomputed: Precomputed?,
 ) : SuccinctBitVector() {
     // 定数: 大ブロックサイズ = 256ビット、 小ブロックサイズ = 8ビット

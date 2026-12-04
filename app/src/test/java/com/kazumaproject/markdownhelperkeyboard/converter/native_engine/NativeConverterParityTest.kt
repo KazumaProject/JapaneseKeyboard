@@ -22,6 +22,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
@@ -41,9 +42,72 @@ import java.util.Random
 @Config(sdk = [35])
 class NativeConverterParityTest {
 
+    @Before
+    fun keepJavaCopiesForParity() {
+        ConverterNativeBridge.keepJavaCopiesForTest = true
+    }
+
     @After
     fun resetToggle() {
         ConverterNativeBridge.forceKotlinFallbackForTest = false
+        ConverterNativeBridge.keepJavaCopiesForTest = false
+    }
+
+    @Test
+    fun releasingDuplicateJavaCopiesAndIdleSystemDictPreservesExactResults() = runBlocking {
+        ConverterNativeBridge.keepJavaCopiesForTest = false
+        ConverterNativeBridge.forceKotlinFallbackForTest = false
+        assumeTrue("Host libconverter_native not built", ConverterNativeBridge.isAvailable)
+
+        val matrix = productionDictionaryReader().loadConnectionMatrix(DictionaryFileKey.CONNECTION_ID)
+        // First query triggers native handle creation and releases duplicate Java arrays
+        assertTrue(matrix.nativeHandle != 0L)
+        assertEquals(ConverterNativeBridge.nativeConnectionCost(matrix.nativeHandle, 0, 0), matrix.cost(0, 0))
+        assertEquals(ConverterNativeBridge.nativeConnectionCost(matrix.nativeHandle, 826, 1331), matrix.cost(826, 1331))
+
+        val lexFile = resolveLexBigramFile()
+        val lexScorer = lexFile?.let { Int8BilinearLexicalEdgeScorer.fromFile(it) }
+        if (lexScorer != null) {
+            assertTrue(lexScorer.nativeHandle != 0L)
+            val idA = lexScorer.lookupId("雨")
+            val idB = lexScorer.lookupId("降っ")
+            if (idA >= 0 && idB >= 0) {
+                assertEquals(
+                    ConverterNativeBridge.nativeLexicalEdgeCost(lexScorer.nativeHandle, idA, idB),
+                    lexScorer.edgeCost(idA, idB),
+                )
+            }
+        }
+
+        val engine = TestEngineFactory.create(connectionMatrix = matrix)
+        if (lexScorer != null) engine.configureLexicalEdgeScorer(lexScorer)
+        val userDictionaryRepository = mock<UserDictionaryRepository>()
+        whenever(userDictionaryRepository.commonPrefixSearchInUserDict(any())).thenReturn(emptyList())
+        whenever(userDictionaryRepository.exactMatchesForConversion(any())).thenReturn(emptyList())
+
+        val req = KanaKanjiQueryRequest(
+            input = "わたしのなまえはなかのです",
+            mode = CandidateQueryMode.NO_TAB_DEFAULT,
+            bunsetsuSeparation = false,
+            n = 16,
+            enabledDictionaryCategories = emptySet(),
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = null,
+            omissionSearchEnabled = true,
+            typoCorrectionJapaneseFlickEnabled = true,
+            typoCorrectionQwertyEnglishEnabled = false,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+            beamWidth = 32,
+            collectCandidateSegments = false,
+        )
+        val beforeRelease = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+            .query(req).candidates.fingerprint()
+        val releasedCount = ConverterNativeBridge.releaseAllSystemDictionaries()
+        assertTrue("Expected cached native system dictionary to be released", releasedCount >= 1)
+        val afterReload = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+            .query(req).candidates.fingerprint()
+        assertEquals("Conversion after idle dictionary release & reload must stay identical", beforeRelease, afterReload)
     }
 
     @Test

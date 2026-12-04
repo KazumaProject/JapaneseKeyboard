@@ -8,6 +8,9 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.WeakHashMap
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /**
  * JNI bridge to `libconverter_native.so` (pure C++17 Layer A ConnectionMatrix + LexicalScorer +
@@ -29,6 +32,14 @@ object ConverterNativeBridge {
     /** Test/benchmark toggle to force pure-Kotlin path for A/B parity & latency comparisons. */
     @Volatile
     var forceKotlinFallbackForTest: Boolean = false
+
+    /**
+     * When true (unit tests toggling [forceKotlinFallbackForTest]), retains duplicate Java arrays
+     * on ConnectionMatrix / LexicalEdgeScorer after native upload. In production (false), Java
+     * copies are released once copied into C++ to avoid duplicate RAM residency.
+     */
+    @Volatile
+    var keepJavaCopiesForTest: Boolean = false
 
     val isAvailable: Boolean
         get() {
@@ -166,13 +177,93 @@ object ConverterNativeBridge {
         typoPacked: IntArray?,
     ): Array<Any>?
 
+    external fun nativeTrimMemory()
+
+    /** Returns freed native allocator pages back to the OS kernel (Scudo `M_PURGE`). */
+    fun trimNativeAllocator() {
+        if (!isAvailable) return
+        runCatching { nativeTrimMemory() }
+    }
+
     private class CachedDictHandle(
         val tokenArray: TokenArray,
         val tangoTrie: LOUDS,
         val handle: Long,
     )
 
+    private val systemDictLock = ReentrantReadWriteLock()
     private val systemDictCache = WeakHashMap<LOUDSWithTermId, CachedDictHandle>()
+
+    private fun getOrCreateSystemDictionaryHandleLocked(
+        yomiTrie: LOUDSWithTermId,
+        tangoTrie: LOUDS,
+        tokenArray: TokenArray,
+        yomiLbs: SuccinctBitVector,
+        yomiLeaf: SuccinctBitVector,
+        tokenBv: SuccinctBitVector,
+        tangoLbs: SuccinctBitVector,
+    ): Long {
+        val existing = systemDictCache[yomiTrie]
+        if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
+            return existing.handle
+        }
+        val yLbs = yomiLbs.snapshotForNative() ?: return 0L
+        val yLeaf = yomiLeaf.snapshotForNative() ?: return 0L
+        val tBv = tokenBv.snapshotForNative() ?: return 0L
+        val gLbs = tangoLbs.snapshotForNative() ?: return 0L
+
+        val yPackedLabels = yomiTrie.rawPackedLabels
+        val yPackedTerms = yomiTrie.rawPackedTermIds
+        val tokPackedNids = tokenArray.rawPackedNodeIds
+        val gPackedLabels = tangoTrie.rawPackedLabels
+
+        val meta = intArrayOf(
+            yLbs.bitLen, yLbs.totalOnes,
+            yLeaf.bitLen, yLeaf.totalOnes,
+            yPackedLabels?.indices?.size ?: yomiTrie.labels.size,
+            yPackedLabels?.indices?.minimum ?: 0,
+            yPackedLabels?.indices?.bitWidth ?: 0,
+            yPackedTerms?.size ?: yomiTrie.termIdsSaved.size,
+            yPackedTerms?.minimum ?: 0,
+            yPackedTerms?.bitWidth ?: 0,
+            tBv.bitLen, tBv.totalOnes,
+            tokPackedNids?.size ?: tokenArray.rawNodeIds.size,
+            tokPackedNids?.minimum ?: 0,
+            tokPackedNids?.bitWidth ?: 0,
+            gLbs.bitLen, gLbs.totalOnes,
+            gPackedLabels?.indices?.size ?: tangoTrie.labels.size,
+            gPackedLabels?.indices?.minimum ?: 0,
+            gPackedLabels?.indices?.bitWidth ?: 0,
+        )
+
+        val handle = runCatching {
+            nativeCreateSystemDictionary(
+                meta = meta,
+                yomiLbsWords = yLbs.words, yomiLbsBig = yLbs.bigBlockRanks, yomiLbsSmall = yLbs.smallBlockRanks,
+                yomiLeafWords = yLeaf.words, yomiLeafBig = yLeaf.bigBlockRanks, yomiLeafSmall = yLeaf.smallBlockRanks,
+                yomiLabelsRaw = if (yPackedLabels == null) yomiTrie.labels else null,
+                yomiLabelsAlpha = yPackedLabels?.alphabet,
+                yomiLabelsWords = yPackedLabels?.indices?.words,
+                yomiTermsRaw = if (yPackedTerms == null) yomiTrie.termIdsSaved else null,
+                yomiTermsWords = yPackedTerms?.words,
+                tokBvWords = tBv.words, tokBvBig = tBv.bigBlockRanks, tokBvSmall = tBv.smallBlockRanks,
+                tokPos = tokenArray.rawPosTableIndices, tokCost = tokenArray.rawWordCosts,
+                tokNidsRaw = if (tokPackedNids == null) tokenArray.rawNodeIds else null,
+                tokNidsWords = tokPackedNids?.words,
+                tokLeft = tokenArray.leftIds, tokRight = tokenArray.rightIds,
+                tangoLbsWords = gLbs.words, tangoLbsBig = gLbs.bigBlockRanks, tangoLbsSmall = gLbs.smallBlockRanks,
+                tangoLabelsRaw = if (gPackedLabels == null) tangoTrie.labels else null,
+                tangoLabelsAlpha = gPackedLabels?.alphabet,
+                tangoLabelsWords = gPackedLabels?.indices?.words,
+            )
+        }.getOrDefault(0L)
+
+        if (existing != null && existing.handle != 0L) {
+            runCatching { nativeReleaseSystemDictionary(existing.handle) }
+        }
+        systemDictCache[yomiTrie] = CachedDictHandle(tokenArray, tangoTrie, handle)
+        return handle
+    }
 
     fun getOrCreateSystemDictionaryHandle(
         yomiTrie: LOUDSWithTermId,
@@ -184,64 +275,98 @@ object ConverterNativeBridge {
         tangoLbs: SuccinctBitVector,
     ): Long {
         if (!isAvailable) return 0L
-        synchronized(systemDictCache) {
+        systemDictLock.read {
             val existing = systemDictCache[yomiTrie]
             if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
                 return existing.handle
             }
-            val yLbs = yomiLbs.snapshotForNative() ?: return 0L
-            val yLeaf = yomiLeaf.snapshotForNative() ?: return 0L
-            val tBv = tokenBv.snapshotForNative() ?: return 0L
-            val gLbs = tangoLbs.snapshotForNative() ?: return 0L
-
-            val yPackedLabels = yomiTrie.rawPackedLabels
-            val yPackedTerms = yomiTrie.rawPackedTermIds
-            val tokPackedNids = tokenArray.rawPackedNodeIds
-            val gPackedLabels = tangoTrie.rawPackedLabels
-
-            val meta = intArrayOf(
-                yLbs.bitLen, yLbs.totalOnes,
-                yLeaf.bitLen, yLeaf.totalOnes,
-                yPackedLabels?.indices?.size ?: yomiTrie.labels.size,
-                yPackedLabels?.indices?.minimum ?: 0,
-                yPackedLabels?.indices?.bitWidth ?: 0,
-                yPackedTerms?.size ?: yomiTrie.termIdsSaved.size,
-                yPackedTerms?.minimum ?: 0,
-                yPackedTerms?.bitWidth ?: 0,
-                tBv.bitLen, tBv.totalOnes,
-                tokPackedNids?.size ?: tokenArray.rawNodeIds.size,
-                tokPackedNids?.minimum ?: 0,
-                tokPackedNids?.bitWidth ?: 0,
-                gLbs.bitLen, gLbs.totalOnes,
-                gPackedLabels?.indices?.size ?: tangoTrie.labels.size,
-                gPackedLabels?.indices?.minimum ?: 0,
-                gPackedLabels?.indices?.bitWidth ?: 0,
-            )
-
-            val handle = runCatching {
-                nativeCreateSystemDictionary(
-                    meta = meta,
-                    yomiLbsWords = yLbs.words, yomiLbsBig = yLbs.bigBlockRanks, yomiLbsSmall = yLbs.smallBlockRanks,
-                    yomiLeafWords = yLeaf.words, yomiLeafBig = yLeaf.bigBlockRanks, yomiLeafSmall = yLeaf.smallBlockRanks,
-                    yomiLabelsRaw = if (yPackedLabels == null) yomiTrie.labels else null,
-                    yomiLabelsAlpha = yPackedLabels?.alphabet,
-                    yomiLabelsWords = yPackedLabels?.indices?.words,
-                    yomiTermsRaw = if (yPackedTerms == null) yomiTrie.termIdsSaved else null,
-                    yomiTermsWords = yPackedTerms?.words,
-                    tokBvWords = tBv.words, tokBvBig = tBv.bigBlockRanks, tokBvSmall = tBv.smallBlockRanks,
-                    tokPos = tokenArray.rawPosTableIndices, tokCost = tokenArray.rawWordCosts,
-                    tokNidsRaw = if (tokPackedNids == null) tokenArray.rawNodeIds else null,
-                    tokNidsWords = tokPackedNids?.words,
-                    tokLeft = tokenArray.leftIds, tokRight = tokenArray.rightIds,
-                    tangoLbsWords = gLbs.words, tangoLbsBig = gLbs.bigBlockRanks, tangoLbsSmall = gLbs.smallBlockRanks,
-                    tangoLabelsRaw = if (gPackedLabels == null) tangoTrie.labels else null,
-                    tangoLabelsAlpha = gPackedLabels?.alphabet,
-                    tangoLabelsWords = gPackedLabels?.indices?.words,
-                )
-            }.getOrDefault(0L)
-
-            systemDictCache[yomiTrie] = CachedDictHandle(tokenArray, tangoTrie, handle)
-            return handle
         }
+        return systemDictLock.write {
+            getOrCreateSystemDictionaryHandleLocked(
+                yomiTrie, tangoTrie, tokenArray, yomiLbs, yomiLeaf, tokenBv, tangoLbs,
+            )
+        }
+    }
+
+    /**
+     * Thread-safely searches the cached C++ system dictionary under a shared read lock so
+     * [releaseAllSystemDictionaries] can never free a handle mid-search.
+     */
+    fun searchSystemGraphSafe(
+        yomiTrie: LOUDSWithTermId,
+        tangoTrie: LOUDS,
+        tokenArray: TokenArray,
+        yomiLbs: SuccinctBitVector,
+        yomiLeaf: SuccinctBitVector,
+        tokenBv: SuccinctBitVector,
+        tangoLbs: SuccinctBitVector,
+        params: IntArray,
+        inputUtf16: CharArray,
+        omissionSkipFlags: ByteArray?,
+        typoOffsets: IntArray?,
+        typoCh: CharArray?,
+        typoPacked: IntArray?,
+    ): Array<Any>? {
+        if (!isAvailable) return null
+        // Fast path: handle already materialized
+        var handle = 0L
+        systemDictLock.read {
+            val existing = systemDictCache[yomiTrie]
+            if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
+                handle = existing.handle
+                if (handle != 0L) {
+                    return nativeSearchSystemGraph(
+                        handle = handle,
+                        params = params,
+                        inputUtf16 = inputUtf16,
+                        omissionSkipFlags = omissionSkipFlags,
+                        typoOffsets = typoOffsets,
+                        typoCh = typoCh,
+                        typoPacked = typoPacked,
+                    )
+                }
+                return null
+            }
+        }
+        // Slow path: materialize once under write lock, then search under read lock
+        systemDictLock.write {
+            getOrCreateSystemDictionaryHandleLocked(
+                yomiTrie, tangoTrie, tokenArray, yomiLbs, yomiLeaf, tokenBv, tangoLbs,
+            )
+        }
+        return systemDictLock.read {
+            val h = systemDictCache[yomiTrie]
+                ?.takeIf { it.tokenArray === tokenArray && it.tangoTrie === tangoTrie }
+                ?.handle ?: 0L
+            if (h == 0L) return null
+            nativeSearchSystemGraph(
+                handle = h,
+                params = params,
+                inputUtf16 = inputUtf16,
+                omissionSkipFlags = omissionSkipFlags,
+                typoOffsets = typoOffsets,
+                typoCh = typoCh,
+                typoPacked = typoPacked,
+            )
+        }
+    }
+
+    /**
+     * Releases all cached native system dictionary copies (~15 MiB) when the IME goes idle.
+     * Re-materializes automatically (~5 ms) on next keyboard open or conversion.
+     */
+    fun releaseAllSystemDictionaries(): Int {
+        if (!isAvailable) return 0
+        var released = 0
+        systemDictLock.write {
+            for (entry in systemDictCache.values) {
+                if (entry.handle != 0L) {
+                    runCatching { nativeReleaseSystemDictionary(entry.handle) }
+                    released++
+                }
+            }
+            systemDictCache.clear()
+        }
+        return released
     }
 }

@@ -1968,6 +1968,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     @Volatile
     private var latestChunkLattice: ChunkLattice? = null
     private val kanaTypoCorrectorLock = Any()
+    private var idleMemoryReleaseJob: Job? = null
     private var kanaTypoJob: Job? = null
     private val kanaTypoRequestId = AtomicLong(0L)
     private val kanaTypoCacheLock = Any()
@@ -2588,6 +2589,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     companion object {
         private const val LONG_DELAY_TIME = 64L
         private const val DEFAULT_DELAY_MS = 1000L
+        private const val IDLE_MEMORY_RELEASE_DELAY_MS = 30_000L
         private const val DEFAULT_LIVE_CONVERSION_APPLY_DELAY_MS = 120L
         private const val PAGE_SIZE: Int = 5
         private const val ZENZ_LIVE_SLOT_EMPTY_TEXT = "..."
@@ -3630,6 +3632,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             if (CandidateRerankerProvider.isSupported && appPreference.enable_joint_ime_reranker_preference) {
                 runCatching { candidateReranker.syncEnabled(true) }
+            }
+            if (!isInputViewActive && !isInputViewShown) {
+                scheduleIdleMemoryRelease()
             }
         }
 
@@ -6710,6 +6715,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         syncQwertyEnglishDirectInputPreference()
         syncNgramDictionaryPreferences()
         isInputViewActive = true
+        cancelIdleMemoryReleaseAndPrewarm()
         refreshFever()
         refreshFloatingCursor()
         startComposingGuide()
@@ -7051,6 +7057,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun onWindowShown() {
         super.onWindowShown()
+        cancelIdleMemoryReleaseAndPrewarm()
         window.window?.decorView?.post {
             refreshPhysicalToolbar()
             if (isInputViewShown && isKeyboardFloatingMode == true && splitController == null && floatingKeyboardView?.isShowing != true) {
@@ -7155,6 +7162,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingModeSwitchWindow = null
         floatingKeyboardView = null
         finishKeyboardTrial()
+        scheduleIdleMemoryRelease()
     }
 
     override fun onWindowHidden() {
@@ -7183,13 +7191,82 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         gemmaHandwritingController?.onInputViewHidden()
         clearAndPauseSuminagashiInkEffects()
         super.onWindowHidden()
+        scheduleIdleMemoryRelease()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val hidden = !isInputViewActive && !isInputViewShown
+        val critical = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        if ((hidden && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) || critical) {
+            idleMemoryReleaseJob?.cancel()
+            idleMemoryReleaseJob = ioScope.launch {
+                releaseIdleMemoryNow("trim_memory_$level")
+            }
+        }
+    }
+
+    private fun scheduleIdleMemoryRelease() {
+        idleMemoryReleaseJob?.cancel()
+        idleMemoryReleaseJob = ioScope.launch {
+            delay(IDLE_MEMORY_RELEASE_DELAY_MS)
+            if (!isInputViewActive && !isInputViewShown) {
+                releaseIdleMemoryNow("idle_timeout")
+            }
+        }
+    }
+
+    private fun cancelIdleMemoryReleaseAndPrewarm() {
+        idleMemoryReleaseJob?.cancel()
+        idleMemoryReleaseJob = null
+        ioScope.launch {
+            if (CandidateRerankerProvider.isSupported &&
+                appPreference.enable_joint_ime_reranker_preference &&
+                !candidateReranker.isReady
+            ) {
+                runCatching { candidateReranker.syncEnabled(true) }
+            }
+            if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
+                flickTypoCorrectorInstance == null
+            ) {
+                runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK) }
+            }
+            if (::kanaKanjiEngine.isInitialized) {
+                runCatching { kanaKanjiEngine.prewarmNativeEngine() }
+            }
+        }
+    }
+
+    private suspend fun releaseIdleMemoryNow(reason: String) {
+        Timber.i("IMEService: releasing idle resident memory (reason=%s)", reason)
+        if (CandidateRerankerProvider.isSupported && candidateReranker.isReady) {
+            runCatching { candidateReranker.syncEnabled(false) }
+        }
+        synchronized(kanaTypoCorrectorLock) {
+            flickTypoCorrectorInstance?.close()
+            flickTypoCorrectorInstance = null
+        }
+        synchronized(kanaTypoCacheLock) {
+            kanaTypoCache.clear()
+        }
+        if (AppVariantConfig.hasZenz) {
+            runCatching { zenzRuntimeClient.close() }
+        }
+        com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+            .releaseAllSystemDictionaries()
+        com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+            .trimNativeAllocator()
     }
 
     override fun onDestroy() {
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewSelection.publish(null)
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardLayoutInflation.clear(this)
+        idleMemoryReleaseJob?.cancel()
+        idleMemoryReleaseJob = null
         beginZenzRerankRequest()
         candidateReranker.unload()
+        com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+            .releaseAllSystemDictionaries()
         clearEnglishCorrection()
         cancelMorseInputs(clearPattern = true)
         gemmaFloatingCoordinator?.destroy()

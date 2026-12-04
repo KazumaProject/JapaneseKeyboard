@@ -237,8 +237,8 @@ bool FimReranker::load(const std::string & gguf_path, const RerankerOptions & op
 
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = static_cast<uint32_t>(std::max<int32_t>(options.n_ctx, 256));
-    cparams.n_batch = static_cast<uint32_t>(std::max<int32_t>(options.n_batch, 256));
-    cparams.n_ubatch = cparams.n_batch;
+    cparams.n_batch = static_cast<uint32_t>(std::max<int32_t>(options.n_batch, 128));
+    cparams.n_ubatch = std::min<uint32_t>(cparams.n_batch, 128u);
     cparams.n_seq_max = static_cast<uint32_t>(std::max<int32_t>(options.n_seq_max, 2));
     cparams.n_threads = std::max<int32_t>(options.n_threads, 1);
     cparams.n_threads_batch = std::max<int32_t>(options.n_threads, 1);

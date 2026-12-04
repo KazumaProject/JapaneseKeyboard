@@ -5,6 +5,10 @@
 
 #include <cstdint>
 #include <vector>
+#if defined(__ANDROID__)
+#include <dlfcn.h>
+#include <malloc.h>
+#endif
 
 namespace {
 
@@ -656,6 +660,25 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     env->DeleteLocalRef(j_utf16);
     env->DeleteLocalRef(obj_cls);
     return ret;
+}
+
+JNIEXPORT void JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeTrimMemory(
+    JNIEnv* /* env */,
+    jobject /* thiz */
+) {
+#if defined(__ANDROID__)
+    using MalloptFn = int (*)(int, int);
+    static MalloptFn fn = reinterpret_cast<MalloptFn>(dlsym(RTLD_DEFAULT, "mallopt"));
+    if (fn != nullptr) {
+        // Bionic/Scudo constants: M_PURGE_ALL = -104 (API 34+), M_PURGE = -101 (API 30+)
+        constexpr int kMPurgeAll = -104;
+        constexpr int kMPurge = -101;
+        if (fn(kMPurgeAll, 0) == 0) {
+            fn(kMPurge, 0);
+        }
+    }
+#endif
 }
 
 } // extern "C"
