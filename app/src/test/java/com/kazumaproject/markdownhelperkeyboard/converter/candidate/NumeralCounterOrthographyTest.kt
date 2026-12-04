@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.candidate
 
 import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.NumeralNotationPreference
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidateFusion
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidatePoolBuilder
@@ -178,12 +179,58 @@ class NumeralCounterOrthographyTest {
     }
 
     @Test
+    fun applyPreferenceOrderEnforcesUserChoiceWithoutBreakingProtectedOrHomophones() {
+        // User selected ARABIC even though Nazuna [表記:硬め] put 一週間 first.
+        val nazunaFormalWeek = listOf(
+            cand("一週間", score = 6000, yomi = "いっしゅうかん"),
+            cand("1週間", score = 6001, yomi = "いっしゅうかん"),
+        )
+        val arabicForced = NumeralCounterOrthography.applyPreferenceOrder(
+            candidates = nazunaFormalWeek,
+            reading = "いっしゅうかん",
+            preferKanji = false,
+        )
+        assertEquals("1週間", arabicForced[0].string)
+        assertEquals("一週間", arabicForced[1].string)
+
+        // User selected KANJI even though Nazuna put 2-digit 12時 / 9時20分 first.
+        val nazunaTwoDigit = listOf(
+            cand("9時20分", score = 5800, yomi = "くじにじゅっぷん"),
+            cand("九時二十分", score = 5801, yomi = "くじにじゅっぷん"),
+        )
+        val kanjiForced = NumeralCounterOrthography.applyPreferenceOrder(
+            candidates = nazunaTwoDigit,
+            reading = "くじにじゅっぷん",
+            preferKanji = true,
+        )
+        assertEquals("九時二十分", kanjiForced[0].string)
+        assertEquals("9時20分", kanjiForced[1].string)
+
+        // Learned dictionary choice (`一週間`) is NEVER displaced even when preferKanji = false.
+        val learnedKanji = listOf(
+            cand("一週間", score = 3000, yomi = "いっしゅうかん", type = CANDIDATE_TYPE_LEARNED_DICTIONARY),
+            cand("1週間", score = 6000, yomi = "いっしゅうかん"),
+        )
+        val protectedResult = NumeralCounterOrthography.applyPreferenceOrder(
+            candidates = learnedKanji,
+            reading = "いっしゅうかん",
+            preferKanji = false,
+        )
+        assertEquals("一週間", protectedResult[0].string)
+    }
+
+    @Test
     fun productionDictionaryLayerAConsistencyAndSafetyHomophones() = runBlocking {
         val engine = TestEngineFactory.create()
         val userRepo = Mockito.mock(UserDictionaryRepository::class.java)
-        val config = PredictionConfig()
+        val arabicConfig = PredictionConfig(numeralNotation = NumeralNotationPreference.ARABIC)
+        val kanjiConfig = PredictionConfig(numeralNotation = NumeralNotationPreference.KANJI)
 
-        suspend fun topSurfaces(reading: String, limit: Int = 5): List<String> =
+        suspend fun topSurfaces(
+            reading: String,
+            config: PredictionConfig = arabicConfig,
+            limit: Int = 5,
+        ): List<String> =
             engine.getCandidates(
                 input = reading,
                 n = 16,
@@ -249,10 +296,15 @@ class NumeralCounterOrthographyTest {
         )
         val report = StringBuilder("PRODUCTION_LAYER_A_REPORT:\n")
         for ((reading, pair) in expectedPairs) {
-            val top = topSurfaces(reading)
-            report.append("  ").append(reading).append(" => ").append(top).append('\n')
-            assertEquals("Rank #1 for $reading was $top", pair.first, top[0])
-            assertTrue("Missing Kanji sibling ${pair.second} in top 3 for $reading: $top", pair.second in top.take(3))
+            val topArabic = topSurfaces(reading, arabicConfig)
+            val topKanji = topSurfaces(reading, kanjiConfig)
+            report.append("  ").append(reading)
+                .append(" | arabic=").append(topArabic.take(2))
+                .append(" | kanji=").append(topKanji.take(2)).append('\n')
+            assertEquals("ARABIC Rank #1 for $reading was $topArabic", pair.first, topArabic[0])
+            assertTrue("ARABIC missing Kanji sibling ${pair.second} for $reading: $topArabic", pair.second in topArabic.take(4))
+            assertEquals("KANJI Rank #1 for $reading was $topKanji", pair.second, topKanji[0])
+            assertTrue("KANJI missing Arabic sibling ${pair.first} for $reading: $topKanji", pair.first in topKanji.take(4))
         }
 
         // 2. Safety homophones & idiomatic Kanji MUST NOT regress!

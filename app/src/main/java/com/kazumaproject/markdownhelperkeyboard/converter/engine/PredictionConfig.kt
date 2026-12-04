@@ -11,6 +11,17 @@ enum class PredictionAggressiveness(val preferenceValue: String) {
     }
 }
 
+/** User preference for Arabic (`1週間`, `4時5分`) vs Kanji (`一週間`, `四時五分`) numeral+counter/time notation. */
+enum class NumeralNotationPreference(val preferenceValue: String) {
+    ARABIC("arabic"),
+    KANJI("kanji");
+
+    companion object {
+        fun fromPreference(value: String?): NumeralNotationPreference =
+            entries.firstOrNull { it.preferenceValue == value } ?: ARABIC
+    }
+}
+
 /** Runtime settings for dictionary-based completion candidates. */
 data class PredictionConfig(
     val japanesePredictionEnabled: Boolean = true,
@@ -28,6 +39,7 @@ data class PredictionConfig(
     val showSymbolCandidates: Boolean = true,
     val showEmojiCandidates: Boolean = true,
     val showEmoticonCandidates: Boolean = true,
+    val numeralNotation: NumeralNotationPreference = NumeralNotationPreference.ARABIC,
 ) {
     val normalizedMinimumInputLength: Int
         get() = minimumInputLength.coerceIn(MIN_INPUT_LENGTH, MAX_INPUT_LENGTH)

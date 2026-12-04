@@ -19591,7 +19591,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             null
         }
-        val mergedDisplayed = when {
+        val preferKanjiNumerals =
+            com.kazumaproject.markdownhelperkeyboard.converter.engine.NumeralNotationPreference
+                .fromPreference(appPreference.numeral_notation_preference) ==
+                com.kazumaproject.markdownhelperkeyboard.converter.engine.NumeralNotationPreference.KANJI
+        val mergedDisplayedRaw = when {
             !reranked.isNullOrEmpty() -> JointCandidatePoolBuilder.mergeRerankedWithRemainder(
                 reranked,
                 existingDisplayed.ifEmpty { baseCandidates },
@@ -19602,6 +19606,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
             else -> return
         }
+        val mergedDisplayed = com.kazumaproject.markdownhelperkeyboard.converter.candidate
+            .NumeralCounterOrthography.applyPreferenceOrder(
+                candidates = mergedDisplayedRaw,
+                reading = displayInput,
+                preferKanji = preferKanjiNumerals,
+            )
         if (mergedDisplayed.isEmpty()) return
 
         withContext(Dispatchers.Main) {
@@ -21038,15 +21048,45 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (inlineRerankPool != null && !shouldApplyCandidateResult(insertString, token)) {
             return null
         }
+        val preferKanjiNumerals =
+            com.kazumaproject.markdownhelperkeyboard.converter.engine.NumeralNotationPreference
+                .fromPreference(appPreference.numeral_notation_preference) ==
+                com.kazumaproject.markdownhelperkeyboard.converter.engine.NumeralNotationPreference.KANJI
         val finalDisplayedCandidates = if (inlineRerankPool != null) {
-            JointCandidatePoolBuilder.mergeRerankedWithRemainder(inlineRerankPool, baseDisplayedCandidates)
+            com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
+                .applyPreferenceOrder(
+                    candidates = JointCandidatePoolBuilder.mergeRerankedWithRemainder(
+                        inlineRerankPool,
+                        baseDisplayedCandidates,
+                    ),
+                    reading = insertString,
+                    preferKanji = preferKanjiNumerals,
+                )
         } else {
-            baseDisplayedCandidates
+            com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
+                .applyPreferenceOrder(
+                    candidates = baseDisplayedCandidates,
+                    reading = insertString,
+                    preferKanji = preferKanjiNumerals,
+                )
         }
         val finalFullCandidates = if (inlineRerankPool != null) {
-            JointCandidatePoolBuilder.mergeRerankedWithRemainder(inlineRerankPool, baseFullCandidates)
+            com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
+                .applyPreferenceOrder(
+                    candidates = JointCandidatePoolBuilder.mergeRerankedWithRemainder(
+                        inlineRerankPool,
+                        baseFullCandidates,
+                    ),
+                    reading = insertString,
+                    preferKanji = preferKanjiNumerals,
+                )
         } else {
-            baseFullCandidates
+            com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
+                .applyPreferenceOrder(
+                    candidates = baseFullCandidates,
+                    reading = insertString,
+                    preferKanji = preferKanjiNumerals,
+                )
         }
 
         if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {

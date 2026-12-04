@@ -1022,6 +1022,9 @@ object AppPreference {
     private val JOINT_IME_RERANKER_STYLE =
         Pair("joint_ime_reranker_style_preference", "standard")
 
+    private val NUMERAL_NOTATION_PREFERENCE =
+        Pair("numeral_notation_preference", "arabic")
+
     private val JOINT_IME_RERANKER_THREADS =
         Pair("joint_ime_reranker_threads_preference", "2")
 
@@ -5143,6 +5146,15 @@ object AppPreference {
         ) ?: JOINT_IME_RERANKER_STYLE.second
         set(value) = preferences.edit {
             it.putString(JOINT_IME_RERANKER_STYLE.first, value)
+        }
+
+    var numeral_notation_preference: String
+        get() = preferences.getString(
+            NUMERAL_NOTATION_PREFERENCE.first,
+            NUMERAL_NOTATION_PREFERENCE.second
+        ) ?: NUMERAL_NOTATION_PREFERENCE.second
+        set(value) = preferences.edit {
+            it.putString(NUMERAL_NOTATION_PREFERENCE.first, value)
         }
 
     var joint_ime_reranker_threads_preference: Int

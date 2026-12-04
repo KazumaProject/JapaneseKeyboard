@@ -48,6 +48,16 @@
             app:iconSpaceReserved="false"
             app:useSimpleSummaryProvider="true" />
 
+        <ListPreference
+            android:defaultValue="arabic"
+            android:dialogTitle="@string/numeral_notation_preference_title"
+            android:entries="@array/numeral_notation_entries"
+            android:entryValues="@array/numeral_notation_values"
+            android:key="numeral_notation_preference"
+            android:title="@string/numeral_notation_preference_title"
+            app:iconSpaceReserved="false"
+            app:useSimpleSummaryProvider="true" />
+
         <SwitchPreferenceCompat
             android:defaultValue="false"
             android:key="live_conversion_preference"

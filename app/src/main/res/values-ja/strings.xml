@@ -1165,6 +1165,9 @@
     <string name="joint_ime_reranker_style_formal">漢字多め（硬め）</string>
     <string name="joint_ime_reranker_style_kana">かな多め（やわらかめ）</string>
     <string name="joint_ime_reranker_style_none">指定なし（自然な文脈優先）</string>
+    <string name="numeral_notation_preference_title">数字・時刻の優先表記</string>
+    <string name="numeral_notation_arabic">アラビア数字を優先（例: 1週間・4時5分）</string>
+    <string name="numeral_notation_kanji">漢数字を優先（例: 一週間・四時五分）</string>
     <string name="joint_ime_reranker_threads_preference_title">推論スレッド数</string>
     <string name="joint_ime_reranker_threads_1">1 スレッド（省電力）</string>
     <string name="joint_ime_reranker_threads_2">2 スレッド（推奨・高速）</string>

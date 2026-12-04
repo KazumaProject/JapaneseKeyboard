@@ -659,6 +659,59 @@ object NumeralCounterOrthography {
     }
 
     /**
+     * Reorders non-protected numeral+counter/time pairs in a post-rerank candidate list so the
+     * user's explicit [preferKanji] preference (`numeral_notation_preference`) always governs
+     * Arabic vs Kanji numeral ordering without disturbing Nazuna's semantic ranking, lexical
+     * orthography style (`ください`/`下さい`, `良い`/`いい`), or protected user/learned entries.
+     */
+    fun applyPreferenceOrder(
+        candidates: List<Candidate>,
+        reading: String,
+        preferKanji: Boolean,
+    ): List<Candidate> {
+        if (candidates.size < 2) return candidates
+        var anyNumeral = false
+        for (c in candidates) {
+            if (mayContainNumeralChar(c.string)) {
+                anyNumeral = true
+                break
+            }
+        }
+        if (!anyNumeral) return candidates
+
+        val indexBySurface = HashMap<String, Int>(candidates.size * 2)
+        for (i in candidates.indices) {
+            indexBySurface.putIfAbsent(candidates[i].string, i)
+        }
+
+        var result: MutableList<Candidate>? = null
+        val visited = HashSet<String>(8)
+        for (i in candidates.indices) {
+            val cand = (result ?: candidates)[i]
+            if (KanaTypoUserProtection.isProtectedCandidate(cand)) continue
+            val effReading = cand.yomi?.takeIf { it.isNotEmpty() } ?: reading
+            val forms = extractNumeralForms(cand.string, effReading) ?: continue
+            if (!visited.add(forms.arabic)) continue
+
+            val preferredSurface = if (preferKanji) forms.kanji else forms.arabic
+            val alternateSurface = if (preferKanji) forms.arabic else forms.kanji
+            val prefIdx = indexBySurface[preferredSurface] ?: continue
+            val altIdx = indexBySurface[alternateSurface] ?: continue
+            if (prefIdx <= altIdx) continue
+
+            val current = result ?: candidates.toMutableList().also { result = it }
+            if (KanaTypoUserProtection.isProtectedCandidate(current[altIdx])) continue
+            val prefCand = current[prefIdx]
+            val altCand = current[altIdx]
+            current[altIdx] = prefCand
+            current[prefIdx] = altCand
+            indexBySurface[preferredSurface] = altIdx
+            indexBySurface[alternateSurface] = prefIdx
+        }
+        return result ?: candidates
+    }
+
+    /**
      * Returns `true` when the top candidate in [candidates] has an orthography-equivalent sibling
      * within the first [limit] candidates (used to avoid bypassing Nazuna on short 2–3 char
      * style-sensitive words like `にねん`, `いっこ`, `いい`, `こと`).

@@ -439,6 +439,16 @@
         <item>none</item>
     </string-array>
 
+    <string-array name="numeral_notation_entries">
+        <item>@string/numeral_notation_arabic</item>
+        <item>@string/numeral_notation_kanji</item>
+    </string-array>
+
+    <string-array name="numeral_notation_values">
+        <item>arabic</item>
+        <item>kanji</item>
+    </string-array>
+
     <string-array name="joint_ime_reranker_threads_entries">
         <item>@string/joint_ime_reranker_threads_1</item>
         <item>@string/joint_ime_reranker_threads_2</item>

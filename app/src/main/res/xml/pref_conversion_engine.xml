@@ -313,6 +313,15 @@
             app:useSimpleSummaryProvider="true" />
 
         <ListPreference
+            android:defaultValue="arabic"
+            android:dialogTitle="@string/numeral_notation_preference_title"
+            android:entries="@array/numeral_notation_entries"
+            android:entryValues="@array/numeral_notation_values"
+            android:key="numeral_notation_preference"
+            android:title="@string/numeral_notation_preference_title"
+            app:useSimpleSummaryProvider="true" />
+
+        <ListPreference
             android:defaultValue="2"
             android:dependency="enable_joint_ime_reranker_preference"
             android:dialogTitle="@string/joint_ime_reranker_threads_preference_title"

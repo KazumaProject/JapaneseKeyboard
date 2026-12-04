@@ -1290,6 +1290,9 @@
     <string name="joint_ime_reranker_style_formal">Formal (More Kanji)</string>
     <string name="joint_ime_reranker_style_kana">Soft (More Hiragana)</string>
     <string name="joint_ime_reranker_style_none">Neutral (Context Only)</string>
+    <string name="numeral_notation_preference_title">Numeral &amp; Time Notation</string>
+    <string name="numeral_notation_arabic">Prefer Arabic numerals (e.g. 1週間, 4時5分)</string>
+    <string name="numeral_notation_kanji">Prefer Kanji numerals (e.g. 一週間, 四時五分)</string>
     <string name="joint_ime_reranker_threads_preference_title">Inference Threads</string>
     <string name="joint_ime_reranker_threads_1">1 thread (Power saver)</string>
     <string name="joint_ime_reranker_threads_2">2 threads (Recommended)</string>

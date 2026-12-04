@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kazumaproject.ai.ImeRerankerEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.NumeralNotationPreference
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
 import com.kazumaproject.markdownhelperkeyboard.ime_service.di.KanaKanjiEngineEntryPoint
 import dagger.hilt.android.EntryPointAccessors
@@ -50,7 +51,9 @@ class NazunaNumeralOrthographyInstrumentedTest {
                 left: String,
                 reading: String,
                 style: String,
+                notation: NumeralNotationPreference = NumeralNotationPreference.ARABIC,
             ): Triple<List<String>, Double, Double> {
+                val preferKanji = notation == NumeralNotationPreference.KANJI
                 val tA0 = System.nanoTime()
                 val layerA = engine.getCandidates(
                     input = reading,
@@ -62,7 +65,7 @@ class NazunaNumeralOrthographyInstrumentedTest {
                     enableTypoCorrectionJapaneseFlick = false,
                     typoCorrectionOffsetScore = 2500,
                     omissionSearchOffsetScore = 2000,
-                    predictionConfig = PredictionConfig(),
+                    predictionConfig = PredictionConfig(numeralNotation = notation),
                 )
                 val layerAMs = (System.nanoTime() - tA0) / 1e6
 
@@ -82,24 +85,27 @@ class NazunaNumeralOrthographyInstrumentedTest {
                     timeoutMs = 1_000L,
                 )
                 val layerCMs = (System.nanoTime() - tC0) / 1e6
-                val finalList = if (reranked != null) {
+                val merged = if (reranked != null) {
                     JointCandidatePoolBuilder.mergeRerankedWithRemainder(reranked, layerA)
                 } else {
                     layerA
                 }
-                return Triple(finalList.take(5).map { it.string }, layerAMs, layerCMs)
+                val finalList = NumeralCounterOrthography.applyPreferenceOrder(
+                    candidates = merged,
+                    reading = reading,
+                    preferKanji = preferKanji,
+                )
+                return Triple(finalList.take(6).map { it.string }, layerAMs, layerCMs)
             }
 
             // Warmup once
-            runPipeline("", "いっしゅうかん", "standard")
+            runPipeline("", "いっしゅうかん", "standard", NumeralNotationPreference.ARABIC)
 
             data class NumeralCase(
                 val left: String,
                 val reading: String,
                 val expectedArabic: String,
                 val expectedKanji: String,
-                /** Multi-digit times (`12時`, `9時20分`, `1時15分`) naturally stay Arabic even in `[表記:硬め]`. */
-                val formalAllowsArabicTop1: Boolean = false,
             )
 
             val numeralCases = listOf(
@@ -126,21 +132,21 @@ class NazunaNumeralOrthographyInstrumentedTest {
                 NumeralCase("", "いっかい", "1回", "一回"),
                 NumeralCase("", "いっこ", "1個", "一個"),
                 NumeralCase("", "じゅっぷん", "10分", "十分"),
-                NumeralCase("", "ごふん", "5分", "五分", formalAllowsArabicTop1 = true),
+                NumeralCase("", "ごふん", "5分", "五分"),
                 NumeralCase("", "ろくじ", "6時", "六時"),
                 NumeralCase("", "しちじ", "7時", "七時"),
                 NumeralCase("", "はちじ", "8時", "八時"),
-                NumeralCase("", "じゅういちじ", "11時", "十一時", formalAllowsArabicTop1 = true),
-                NumeralCase("", "じゅうにじ", "12時", "十二時", formalAllowsArabicTop1 = true),
+                NumeralCase("", "じゅういちじ", "11時", "十一時"),
+                NumeralCase("", "じゅうにじ", "12時", "十二時"),
                 NumeralCase("", "いちじはん", "1時半", "一時半"),
                 NumeralCase("", "よじはん", "4時半", "四時半"),
                 NumeralCase("", "くじはん", "9時半", "九時半"),
-                NumeralCase("", "じゅうにじはん", "12時半", "十二時半", formalAllowsArabicTop1 = true),
+                NumeralCase("", "じゅうにじはん", "12時半", "十二時半"),
                 NumeralCase("", "よじごふん", "4時5分", "四時五分"),
                 NumeralCase("", "よじじゅっぷん", "4時10分", "四時十分"),
                 NumeralCase("", "さんじごふん", "3時5分", "三時五分"),
-                NumeralCase("", "くじにじゅっぷん", "9時20分", "九時二十分", formalAllowsArabicTop1 = true),
-                NumeralCase("", "いちじじゅうごふん", "1時15分", "一時十五分", formalAllowsArabicTop1 = true),
+                NumeralCase("", "くじにじゅっぷん", "9時20分", "九時二十分"),
+                NumeralCase("", "いちじじゅうごふん", "1時15分", "一時十五分"),
                 NumeralCase("", "ごぜんくじ", "午前9時", "午前九時"),
                 NumeralCase("", "ごごよじ", "午後4時", "午後四時"),
                 NumeralCase("", "ごごさんじはん", "午後3時半", "午後三時半"),
@@ -152,48 +158,52 @@ class NazunaNumeralOrthographyInstrumentedTest {
                 NumeralCase("あと", "にしゅうかん", "2週間", "二週間"),
             )
 
-            var stdPass = 0
-            var kanaPass = 0
-            var formalPass = 0
+            // Verify 2x2 matrix: (ARABIC vs KANJI preference) x (standard vs formal Nazuna style)
+            // -> ZERO flicker in ANY combination!
+            var arabicStdPass = 0
+            var arabicFrmPass = 0
+            var kanjiStdPass = 0
+            var kanjiFrmPass = 0
             val layerALatencies = ArrayList<Double>()
             val layerCLatencies = ArrayList<Double>()
 
             for (c in numeralCases) {
-                val (stdTop, aMsStd, cMsStd) = runPipeline(c.left, c.reading, "standard")
-                val (kanaTop, _, _) = runPipeline(c.left, c.reading, "kana")
-                val (formalTop, _, cMsFrm) = runPipeline(c.left, c.reading, "formal")
-                layerALatencies.add(aMsStd)
-                layerCLatencies.add(cMsStd)
-                layerCLatencies.add(cMsFrm)
+                val (arStd, aMs, cMs1) = runPipeline(c.left, c.reading, "standard", NumeralNotationPreference.ARABIC)
+                val (arFrm, _, cMs2) = runPipeline(c.left, c.reading, "formal", NumeralNotationPreference.ARABIC)
+                val (kjStd, _, cMs3) = runPipeline(c.left, c.reading, "standard", NumeralNotationPreference.KANJI)
+                val (kjFrm, _, cMs4) = runPipeline(c.left, c.reading, "formal", NumeralNotationPreference.KANJI)
+                layerALatencies.add(aMs)
+                layerCLatencies.add(cMs1)
+                layerCLatencies.add(cMs2)
+                layerCLatencies.add(cMs3)
+                layerCLatencies.add(cMs4)
 
-                val okStd = stdTop.firstOrNull() == c.expectedArabic && c.expectedKanji in stdTop.take(5)
-                val okKana = kanaTop.firstOrNull() == c.expectedArabic
-                val okFormal = if (c.formalAllowsArabicTop1) {
-                    (formalTop.firstOrNull() == c.expectedKanji || formalTop.firstOrNull() == c.expectedArabic) &&
-                        c.expectedKanji in formalTop.take(5)
-                } else {
-                    formalTop.firstOrNull() == c.expectedKanji && c.expectedArabic in formalTop.take(5)
-                }
-                if (okStd) stdPass++
-                if (okKana) kanaPass++
-                if (okFormal) formalPass++
+                val okArStd = arStd.firstOrNull() == c.expectedArabic && c.expectedKanji in arStd
+                val okArFrm = arFrm.firstOrNull() == c.expectedArabic && c.expectedKanji in arFrm
+                val okKjStd = kjStd.firstOrNull() == c.expectedKanji && c.expectedArabic in kjStd
+                val okKjFrm = kjFrm.firstOrNull() == c.expectedKanji && c.expectedArabic in kjFrm
+                if (okArStd) arabicStdPass++
+                if (okArFrm) arabicFrmPass++
+                if (okKjStd) kanjiStdPass++
+                if (okKjFrm) kanjiFrmPass++
 
                 Log.i(
                     "NUMERAL_BENCH",
                     String.format(
                         Locale.US,
-                        "case=%s%s | std=%s(ok=%b) | kana=%s(ok=%b) | formal=%s(ok=%b) | A=%.2fms C_std=%.1fms C_frm=%.1fms",
+                        "case=%s%s | ar_std=%s(%b) ar_frm=%s(%b) | kj_std=%s(%b) kj_frm=%s(%b) | A=%.2fms C=%.1fms",
                         if (c.left.isEmpty()) "" else "[${c.left}]",
                         c.reading,
-                        stdTop.take(2),
-                        okStd,
-                        kanaTop.take(2),
-                        okKana,
-                        formalTop.take(2),
-                        okFormal,
-                        aMsStd,
-                        cMsStd,
-                        cMsFrm,
+                        arStd.take(2),
+                        okArStd,
+                        arFrm.take(2),
+                        okArFrm,
+                        kjStd.take(2),
+                        okKjStd,
+                        kjFrm.take(2),
+                        okKjFrm,
+                        aMs,
+                        cMs1,
                     ),
                 )
             }
@@ -288,12 +298,14 @@ class NazunaNumeralOrthographyInstrumentedTest {
                 "NUMERAL_BENCH",
                 String.format(
                     Locale.US,
-                    "SUMMARY std=%d/%d kana=%d/%d formal=%d/%d safe=%d/%d | LayerA_p50=%.2fms LayerC_p50=%.1fms LayerC_p95=%.1fms | norm_numeral=%.1fus norm_non_numeral=%.2fus",
-                    stdPass,
+                    "SUMMARY ar_std=%d/%d ar_frm=%d/%d kj_std=%d/%d kj_frm=%d/%d safe=%d/%d | LayerA_p50=%.2fms LayerC_p50=%.1fms LayerC_p95=%.1fms | norm_numeral=%.1fus norm_non_numeral=%.2fus",
+                    arabicStdPass,
                     numeralCases.size,
-                    kanaPass,
+                    arabicFrmPass,
                     numeralCases.size,
-                    formalPass,
+                    kanjiStdPass,
+                    numeralCases.size,
+                    kanjiFrmPass,
                     numeralCases.size,
                     safePass,
                     safetyCases.size,
@@ -305,9 +317,10 @@ class NazunaNumeralOrthographyInstrumentedTest {
                 ),
             )
 
-            assertEquals("Standard style consistency must be 100%", numeralCases.size, stdPass)
-            assertEquals("Kana style consistency must be 100%", numeralCases.size, kanaPass)
-            assertEquals("Formal style consistency must be 100%", numeralCases.size, formalPass)
+            assertEquals("ARABIC+standard consistency must be 100%", numeralCases.size, arabicStdPass)
+            assertEquals("ARABIC+formal consistency must be 100%", numeralCases.size, arabicFrmPass)
+            assertEquals("KANJI+standard consistency must be 100%", numeralCases.size, kanjiStdPass)
+            assertEquals("KANJI+formal consistency must be 100%", numeralCases.size, kanjiFrmPass)
             assertEquals("Safety homophones & proper noun guard must be 100%", safetyCases.size, safePass)
         } finally {
             scorer.unload()

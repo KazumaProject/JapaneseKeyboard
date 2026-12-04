@@ -441,6 +441,9 @@ data class ImePreferencesSnapshot(
                         appPreference.emoji_candidate_enable_preference,
                     showEmoticonCandidates =
                         appPreference.emoticon_candidate_enable_preference,
+                    numeralNotation =
+                        com.kazumaproject.markdownhelperkeyboard.converter.engine.NumeralNotationPreference
+                            .fromPreference(appPreference.numeral_notation_preference),
                 ),
                 flickSensitivityPreferenceValue = appPreference.flick_sensitivity_preference ?: 100,
                 flickThresholdShapePreferenceValue =

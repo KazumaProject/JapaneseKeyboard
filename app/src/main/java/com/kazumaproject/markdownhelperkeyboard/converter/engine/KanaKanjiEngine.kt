@@ -963,7 +963,11 @@ class KanaKanjiEngine {
             } else {
                 rawNBest
             }
-            NumeralCounterOrthography.normalize(input, promotedNBest)
+            NumeralCounterOrthography.normalize(
+                input = input,
+                candidates = promotedNBest,
+                preferKanji = predictionConfig.numeralNotation == NumeralNotationPreference.KANJI,
+            )
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)
         conversionContext.ensureActive()
@@ -1474,7 +1478,11 @@ class KanaKanjiEngine {
                 rawResult.candidates
             }
             rawResult.copy(
-                candidates = NumeralCounterOrthography.normalize(input, promotedCandidates),
+                candidates = NumeralCounterOrthography.normalize(
+                    input = input,
+                    candidates = promotedCandidates,
+                    preferKanji = predictionConfig.numeralNotation == NumeralNotationPreference.KANJI,
+                ),
             )
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred.candidates)
@@ -2013,7 +2021,11 @@ class KanaKanjiEngine {
                 rawResult.candidates
             }
             rawResult.copy(
-                candidates = NumeralCounterOrthography.normalize(input, promotedCandidates),
+                candidates = NumeralCounterOrthography.normalize(
+                    input = input,
+                    candidates = promotedCandidates,
+                    preferKanji = predictionConfig.numeralNotation == NumeralNotationPreference.KANJI,
+                ),
             )
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred.candidates)
@@ -2527,7 +2539,11 @@ class KanaKanjiEngine {
             } else {
                 rawNBest
             }
-            NumeralCounterOrthography.normalize(input, promotedNBest)
+            NumeralCounterOrthography.normalize(
+                input = input,
+                candidates = promotedNBest,
+                preferKanji = predictionConfig.numeralNotation == NumeralNotationPreference.KANJI,
+            )
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)
         conversionContext.ensureActive()
@@ -3621,7 +3637,11 @@ class KanaKanjiEngine {
                 chunkLatticeCollector = chunkLatticeCollector,
             )
             rawResult.copy(
-                candidates = NumeralCounterOrthography.normalize(input, rawResult.candidates),
+                candidates = NumeralCounterOrthography.normalize(
+                    input = input,
+                    candidates = rawResult.candidates,
+                    preferKanji = predictionConfig.numeralNotation == NumeralNotationPreference.KANJI,
+                ),
             )
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred.candidates)
