@@ -87,6 +87,7 @@ public:
 
     int32_t vocab_size() const;
     int32_t n_threads() const { return options_.n_threads; }
+    void set_n_threads(int32_t n_threads);
     RerankMode effective_mode() const { return effective_mode_; }
 
     /// Normalize a style alias or extensible prefix tag (e.g. "standard" -> "[表記:標準]").
@@ -111,6 +112,10 @@ private:
     int32_t bos_token_id_ = -1;
     int32_t unk_token_id_ = -1;
     std::vector<int32_t> byte_token_ids_;  // size 256 when byte fallback tokens exist
+    // Persistent prefix KV-cache state on seq_id=0 for cross-keystroke reuse.
+    std::vector<int32_t> cached_prefix_tokens_;
+    std::vector<float> cached_prefix_logits_;
+    double cached_prefix_lse_ = 0.0;
 };
 
 }  // namespace ime

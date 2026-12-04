@@ -205,6 +205,14 @@ class NazunaPreferenceFragment : CommonPreferenceFragment() {
             conditionVisible = supported
             isEnabled = rerankOn
         }
+        findPreference<Preference>("joint_ime_reranker_threads_preference")?.apply {
+            conditionVisible = supported
+            isEnabled = rerankOn
+        }
+        findPreference<Preference>("joint_ime_reranker_max_candidates_preference")?.apply {
+            conditionVisible = supported
+            isEnabled = rerankOn
+        }
         findPreference<Preference>("nazuna_model_select_preference")?.apply {
             conditionVisible = supported
             isEnabled = supported && !isImportingModel
@@ -449,6 +457,14 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
             }
         }
         findPreference<Preference>("joint_ime_reranker_style_preference")?.apply {
+            conditionVisible = CandidateRerankerProvider.isSupported
+            isEnabled = preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+        }
+        findPreference<Preference>("joint_ime_reranker_threads_preference")?.apply {
+            conditionVisible = CandidateRerankerProvider.isSupported
+            isEnabled = preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+        }
+        findPreference<Preference>("joint_ime_reranker_max_candidates_preference")?.apply {
             conditionVisible = CandidateRerankerProvider.isSupported
             isEnabled = preferences.getBoolean("enable_joint_ime_reranker_preference", true)
         }

@@ -85,6 +85,9 @@ interface CandidateReranker {
     /** Releases native model/KV memory immediately. */
     fun unload() {}
 
+    /** Dynamically updates CPU inference thread count (1..4) without reloading GGUF weights. */
+    fun setThreads(threads: Int) {}
+
     /**
      * Fast synchronous cache lookup for an identical `(leftContext, rightContext, rawInput, pool)`
      * query so repeat inputs and backspaces apply reranking immediately at 0ms with zero flicker.
@@ -127,6 +130,8 @@ interface CandidateReranker {
          * keystroke still supersedes/discards in-flight work immediately.
          */
         const val DEFAULT_TIMEOUT_MS: Long = 300L
+        /** Single-paint inline rerank ceiling (ms) so typing never stalls on thermal spikes. */
+        const val INLINE_TIMEOUT_MS: Long = 150L
         const val MAX_LEFT_CONTEXT_CHARS: Int = 64
         const val MAX_RIGHT_CONTEXT_CHARS: Int = 24
 
@@ -196,25 +201,38 @@ class ProseBayesianCandidateReranker(
             hasExternalContext = hasExtCtx,
             rawInputLength = rawInput.length,
         ) ?: return null
-        if (com.kazumaproject.markdownhelperkeyboard.BuildConfig.DEBUG &&
-            fused.size >= 2 &&
-            fused[0].input.surface != candidates.firstOrNull()?.surface
-        ) {
-            timber.log.Timber.d(
-                "JointRerankerFlip: '%s' ctx=%b top1=%s(lm=%.2f,vit=%d,fin=%.2f,ch=%s) vs top2=%s(lm=%.2f,vit=%d,fin=%.2f,ch=%s)",
-                rawInput,
-                hasExtCtx,
-                fused[0].input.surface,
-                fused[0].lmScore,
-                fused[0].input.viterbiCost,
-                fused[0].finalScore,
-                fused[0].channel,
-                fused[1].input.surface,
-                fused[1].lmScore,
-                fused[1].input.viterbiCost,
-                fused[1].finalScore,
-                fused[1].channel,
-            )
+        if (com.kazumaproject.markdownhelperkeyboard.BuildConfig.DEBUG && fused.size >= 2) {
+            if (fused[0].input.surface != candidates.firstOrNull()?.surface) {
+                timber.log.Timber.d(
+                    "JointRerankerFlip: '%s' ctx=%b top1=%s(lm=%.2f,vit=%d,fin=%.2f,ch=%s) vs top2=%s(lm=%.2f,vit=%d,fin=%.2f,ch=%s)",
+                    rawInput,
+                    hasExtCtx,
+                    fused[0].input.surface,
+                    fused[0].lmScore,
+                    fused[0].input.viterbiCost,
+                    fused[0].finalScore,
+                    fused[0].channel,
+                    fused[1].input.surface,
+                    fused[1].lmScore,
+                    fused[1].input.viterbiCost,
+                    fused[1].finalScore,
+                    fused[1].channel,
+                )
+            } else if (fused[1].finalScore > fused[0].finalScore) {
+                timber.log.Timber.d(
+                    "JointRerankerHold: '%s' ctx=%b kept=%s(lm=%.2f,vit=%d,fin=%.2f) over=%s(lm=%.2f,vit=%d,fin=%.2f)",
+                    rawInput,
+                    hasExtCtx,
+                    fused[0].input.surface,
+                    fused[0].lmScore,
+                    fused[0].input.viterbiCost,
+                    fused[0].finalScore,
+                    fused[1].input.surface,
+                    fused[1].lmScore,
+                    fused[1].input.viterbiCost,
+                    fused[1].finalScore,
+                )
+            }
         }
         return fused.map { it.input.candidate }
     }

@@ -245,9 +245,30 @@ object CandidateRerankerProvider {
  */
 private class LazyAiRuntimeCandidateReranker(
     private val appContext: Context,
-    private val threads: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 4),
+    @Volatile
+    private var threads: Int = DEFAULT_NAZUNA_THREADS,
     private val fusionConfig: JointCandidateFusion.Config = JointCandidateFusion.Config(),
 ) : CandidateReranker {
+
+    private companion object {
+        const val PREF_THREADS: String = "joint_ime_reranker_threads_preference"
+        const val DEFAULT_NAZUNA_THREADS: Int = 2
+    }
+
+    private fun readConfiguredThreads(): Int {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(appContext)
+        val raw = runCatching { prefs.getString(PREF_THREADS, null)?.toIntOrNull() }.getOrNull()
+            ?: runCatching { prefs.getInt(PREF_THREADS, DEFAULT_NAZUNA_THREADS) }.getOrNull()
+            ?: threads
+        return raw.coerceIn(1, 4)
+    }
+
+    override fun setThreads(threads: Int) {
+        val clamped = threads.coerceIn(1, 4)
+        if (this.threads == clamped) return
+        this.threads = clamped
+        scorer.setThreads(clamped)
+    }
 
     private val lifecycleMutex = Mutex()
     private val scorer = AiRuntimeProseLmScorer(defaultThreads = threads)
@@ -319,12 +340,17 @@ private class LazyAiRuntimeCandidateReranker(
             return false
         }
 
+        val configuredThreads = readConfiguredThreads()
+        setThreads(configuredThreads)
+
         val quickTarget = CandidateRerankerProvider.findInstalledModel(appContext)
         if (scorer.isLoaded && quickTarget != null && scorer.loadedModelPath == quickTarget.absolutePath) {
             return true
         }
 
         return lifecycleMutex.withLock {
+            val activeThreads = readConfiguredThreads()
+            setThreads(activeThreads)
             val modelFile = withContext(Dispatchers.IO) {
                 CandidateRerankerProvider.ensureModelReady(appContext)
             }
@@ -345,7 +371,7 @@ private class LazyAiRuntimeCandidateReranker(
             synchronized(cacheLock) { rerankCache.clear() }
             val t0 = System.nanoTime()
             val ok = withContext(Dispatchers.IO) {
-                scorer.load(modelFile.absolutePath, threads = threads)
+                scorer.load(modelFile.absolutePath, threads = activeThreads)
             }
             val loadMs = (System.nanoTime() - t0) / 1e6
             if (ok) {
@@ -354,7 +380,7 @@ private class LazyAiRuntimeCandidateReranker(
                     modelFile.name,
                     modelFile.length() / (1024.0 * 1024.0),
                     loadMs,
-                    threads,
+                    activeThreads,
                     scorer.effectiveMode(),
                 )
             } else {

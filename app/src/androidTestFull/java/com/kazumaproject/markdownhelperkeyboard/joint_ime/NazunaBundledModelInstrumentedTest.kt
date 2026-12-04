@@ -125,4 +125,108 @@ class NazunaBundledModelInstrumentedTest {
             scorer.close()
         }
     }
+
+    @Test
+    fun prefixKvCacheAndDynamicThreadsStayAccurateAndFast() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val modelFile = CandidateRerankerProvider.ensureModelReady(context)
+        assertNotNull("Failed to extract bundled Nazuna GGUF", modelFile)
+
+        val scorer = AiRuntimeProseLmScorer(
+            defaultThreads = 2,
+            preferredMode = ImeRerankerEngine.MODE_AUTO,
+            defaultStyle = "standard",
+        )
+        try {
+            assertTrue(scorer.load(modelFile!!.absolutePath, threads = 2))
+
+            // 1. Verify persistent prefix KV-cache matches cold scoring within < 0.02 nat.
+            val left = "カメラで"
+            val cands = listOf("写真を撮ります", "写真を取ります", "写真を採ります", "写真を捕ります", "写真を摂ります")
+            // Cold prefix evaluation
+            val cold = scorer.scoreCandidates(left, "", "しゃしんをとります", cands, "standard", 5_000L)
+            assertNotNull(cold)
+            // Warm exact-prefix hit (same left context)
+            val warm = scorer.scoreCandidates(left, "", "しゃしんをとります", cands, "standard", 5_000L)
+            assertNotNull(warm)
+            for (i in cands.indices) {
+                val diff = kotlin.math.abs(cold!!.scores[i] - warm!!.scores[i])
+                assertTrue(
+                    "KV-cache mismatch at idx=$i: cold=${cold.scores[i]} warm=${warm.scores[i]} diff=$diff",
+                    diff < 0.02f,
+                )
+            }
+            assertTrue("Expected 写真を撮ります to beat 写真を取ります", warm!!.scores[0] > warm.scores[1])
+
+            // 2. Verify prefix shrink & growth after warm hit stays accurate.
+            val grown = scorer.scoreCandidates("カメラで綺麗な", "", "とる", listOf("撮る", "取る"), "standard", 5_000L)
+            assertNotNull(grown)
+            assertTrue("Expected 撮る > 取る after prefix growth", grown!!.scores[0] > grown.scores[1])
+            val shrunk = scorer.scoreCandidates("カメラで", "", "とる", listOf("撮る", "取る"), "standard", 5_000L)
+            assertNotNull(shrunk)
+            assertTrue("Expected 撮る > 取る after prefix shrink", shrunk!!.scores[0] > shrunk.scores[1])
+
+            // 3. Verify dynamic setThreads(1..4) and benchmark real-device latency grid.
+            val sentenceCands8 = listOf(
+                "私の名前は中野です",
+                "私の名前は仲のです",
+                "私の名前は中のデス",
+                "私の名前は中のです",
+                "私の名前は長野です",
+                "わたしの名前は中野です",
+                "私のなまえは中野です",
+                "私の名前はなかの です",
+            )
+            val shortCands5 = listOf("着る", "切る", "斬る", "キル", "きる")
+            for (t in intArrayOf(1, 2, 3, 4)) {
+                scorer.setThreads(t)
+                // Warm up cache for empty-left and "服を"-left
+                scorer.scoreCandidates("", "", "わたしのなまえはなかのです", sentenceCands8.take(5), "standard", 5_000L)
+                for (k in intArrayOf(3, 5, 8)) {
+                    val samples = DoubleArray(5)
+                    for (r in 0 until 5) {
+                        val res = scorer.scoreCandidates("", "", "わたしのなまえはなかのです", sentenceCands8.take(k), "standard", 5_000L)
+                        assertNotNull(res)
+                        assertTrue(!res!!.timedOut)
+                        samples[r] = res.elapsedMs
+                    }
+                    samples.sort()
+                    Log.i(
+                        "NAZUNA_BENCH",
+                        String.format(
+                            Locale.US,
+                            "sentence12 warm threads=%d K=%d min=%.1fms p50=%.1fms max=%.1fms",
+                            t,
+                            k,
+                            samples.first(),
+                            samples[samples.size / 2],
+                            samples.last(),
+                        ),
+                    )
+                }
+                // Short contextual word (cached prefix hit!)
+                scorer.scoreCandidates("服を", "", "きる", shortCands5, "standard", 5_000L)
+                val shortSamples = DoubleArray(5)
+                for (r in 0 until 5) {
+                    val res = scorer.scoreCandidates("服を", "", "きる", shortCands5, "standard", 5_000L)
+                    assertNotNull(res)
+                    shortSamples[r] = res!!.elapsedMs
+                }
+                shortSamples.sort()
+                Log.i(
+                    "NAZUNA_BENCH",
+                    String.format(
+                        Locale.US,
+                        "shortWord2 warm threads=%d K=5 min=%.1fms p50=%.1fms max=%.1fms",
+                        t,
+                        shortSamples.first(),
+                        shortSamples[shortSamples.size / 2],
+                        shortSamples.last(),
+                    ),
+                )
+            }
+        } finally {
+            scorer.close()
+        }
+    }
 }

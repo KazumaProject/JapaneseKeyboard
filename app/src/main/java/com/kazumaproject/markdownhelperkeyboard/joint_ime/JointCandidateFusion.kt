@@ -52,7 +52,7 @@ object JointCandidateFusion {
     data class Config(
         val wLm: Float = 1.00f,
         val betaVitNoisy: Float = 1.00f,
-        val betaVitCleanSentence: Float = 0.50f,
+        val betaVitCleanSentence: Float = 0.40f,
         val betaVitWithContext: Float = 0.25f,
         val betaOmissionWithContext: Float = 0.0f,
         val betaFlickTypo: Float = 0.0f,
@@ -71,12 +71,19 @@ object JointCandidateFusion {
         val minPromotionMarginNats: Float = 0.50f,
         /**
          * Stronger raw-nat hysteresis margin applied when Layer A's Rank #1 incumbent is already
-         * a clean exact-reading parse with no external context. Prevents small sub-1-nat LM noise
-         * on proper nouns/surnames (`私の名前は中野です` vs `仲のです`, `鈴木` vs `スズキ`) from
-         * displacing a valid clean Viterbi winner while preserving real semantic homophone wins
-         * (`昨日は映画を見ました` +4.5 nats, `風邪薬がよく効きます` +2.2 nats, `よろしくお願いします` +7.4 nats).
+         * a clean exact-reading parse with no external context. Prevents small LM noise on proper
+         * nouns/surnames (`私の名前は中野です` vs `仲のです`) from displacing a valid clean Viterbi
+         * winner while preserving real semantic homophone wins (`風邪薬がよく効きます` +2.16 LM /
+         * +1.28 fused, `昨日は映画を見ました` +4.5 nats, `よろしくお願いします` +7.4 nats).
          */
         val cleanPromotionMarginNats: Float = 1.25f,
+        /**
+         * Minimum raw Nazuna LM advantage (nats) required alongside [cleanPromotionMarginNats]
+         * for a zero-context clean/same-reading swap. Guards against ARM64/KleidiAI Q4_K rounding
+         * variance on proper nouns (`仲のです` +1.56 nats) while passing all genuine zero-context
+         * semantic homophones (`風邪薬がよく効きます` +2.16 nats, `電車が遅れました` +3.28 nats).
+         */
+        val cleanMinLmAdvantageNats: Float = 1.80f,
     )
 
     const val DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS: Int = 500
@@ -220,12 +227,17 @@ object JointCandidateFusion {
             val incIdx = unProtected.indexOfFirst { it.input.surface == incumbentSurface }
             if (incIdx > 0) {
                 val sameReadingSwap = unProtected[0].input.reading == unProtected[incIdx].input.reading
-                val effectivePromotionMargin = if ((incumbentIsClean || sameReadingSwap) && !hasExternalContext) {
+                val applyCleanGate = (incumbentIsClean || sameReadingSwap) && !hasExternalContext
+                val effectivePromotionMargin = if (applyCleanGate) {
                     maxOf(config.minPromotionMarginNats, config.cleanPromotionMarginNats)
                 } else {
                     config.minPromotionMarginNats
                 }
-                if (effectivePromotionMargin > 0f && unProtected[0].finalScore < unProtected[incIdx].finalScore + effectivePromotionMargin) {
+                val rawLmDelta = unProtected[0].lmScore - unProtected[incIdx].lmScore
+                val failedLmFloor = applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats
+                if ((effectivePromotionMargin > 0f && unProtected[0].finalScore < unProtected[incIdx].finalScore + effectivePromotionMargin) ||
+                    failedLmFloor
+                ) {
                     val inc = unProtected.removeAt(incIdx)
                     unProtected.add(0, inc)
                 }
