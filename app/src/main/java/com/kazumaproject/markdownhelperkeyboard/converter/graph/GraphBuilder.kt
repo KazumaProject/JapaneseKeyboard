@@ -17,6 +17,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfi
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.TripleDictionaryData
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTable
+import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.GraphNodeTrace
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHalfWidthAscii
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
@@ -648,6 +649,121 @@ class GraphBuilder {
                 mozcNodeType = MozcNodeType.EOS,
             )
         )
+
+        val nativeSystemDictHandle = if (graphNodeTrace == null && ConverterNativeBridge.isAvailable) {
+            ConverterNativeBridge.getOrCreateSystemDictionaryHandle(
+                yomiTrie = yomiTrie,
+                tangoTrie = tangoTrie,
+                tokenArray = tokenArray,
+                yomiLbs = succinctBitVectorLBSYomi,
+                yomiLeaf = succinctBitVectorIsLeafYomi,
+                tokenBv = succinctBitVectorTokenArray,
+                tangoLbs = succinctBitVectorTangoLBS,
+            )
+        } else {
+            0L
+        }
+        var nativeMeta: IntArray? = null
+        var nativeUtf16: CharArray? = null
+        var nativeNodeCount = 0
+        var nativeNodeBaseOffset = 0
+        var nativeNodeCursor = 0
+        if (nativeSystemDictHandle != 0L && str.isNotEmpty()) {
+            val inputChars = str.toCharArray()
+            val omissionSkipFlags = if (isOmissionSearchEnable) {
+                ByteArray(str.length) { pos ->
+                    if (str.substring(pos).hasNConsecutiveChars(4)) 1 else 0
+                }
+            } else {
+                null
+            }
+            val typoPacked = if (enableTypoCorrectionJapaneseFlick && str.length >= 2) {
+                yomiTrie.packEffectiveTypoCandidatesForNative(
+                    str = str,
+                    allowOmissionCombo = isOmissionSearchEnable,
+                    spatialPriors = spatialPriors,
+                )
+            } else {
+                null
+            }
+            val nativeParams = intArrayOf(
+                reusablePrefixLength,
+                if (enableTypoCorrectionJapaneseFlick) 1 else 0,
+                if (isOmissionSearchEnable) 1 else 0,
+                if (str.length >= 4) 1 else 0,
+                typoCorrectionOffsetScore,
+                omissionSearchOffSetScore,
+                LOUDSWithTermId.DEFAULT_MAX_TYPO_RESULTS_PER_DEPTH,
+                12,
+            )
+            val nativeResult = ConverterNativeBridge.nativeSearchSystemGraph(
+                handle = nativeSystemDictHandle,
+                params = nativeParams,
+                inputUtf16 = inputChars,
+                omissionSkipFlags = omissionSkipFlags,
+                typoOffsets = typoPacked?.first,
+                typoCh = typoPacked?.second,
+                typoPacked = typoPacked?.third,
+            )
+            if (nativeResult != null && nativeResult.size == 2) {
+                val m = nativeResult[0] as? IntArray
+                val u = nativeResult[1] as? CharArray
+                if (m != null && u != null && m.size >= 2 + str.length) {
+                    nativeMeta = m
+                    nativeUtf16 = u
+                    nativeNodeCount = m[1]
+                    nativeNodeBaseOffset = 2 + str.length
+                }
+            }
+        }
+        val useNativeSystemDict = nativeMeta != null && nativeUtf16 != null
+
+        fun emitNativeSystemNodes(startPos: Int, targetKind: Int, correctionMask: Int, traceSource: String) {
+            val m = nativeMeta ?: return
+            val u = nativeUtf16 ?: return
+            while (nativeNodeCursor < nativeNodeCount) {
+                val off = nativeNodeBaseOffset + nativeNodeCursor * 7
+                val w0 = m[off]
+                val sPos = (w0 ushr 12) and 0xFFF
+                if (sPos != startPos) break
+                val kind = (w0 ushr 24) and 0xFF
+                if (kind != targetKind) break
+                val endIndex = w0 and 0xFFF
+                val w1 = m[off + 1]
+                val leftId = (w1 ushr 16).toShort()
+                val rightId = (w1 and 0xFFFF).toShort()
+                val cost = m[off + 2]
+                val tangoOff = m[off + 3]
+                val tangoLen = m[off + 4]
+                val yomiOff = m[off + 5]
+                val yomiLen = m[off + 6]
+                val tango = String(u, tangoOff, tangoLen)
+                val yomiStr = if (tangoOff == yomiOff && tangoLen == yomiLen) tango else String(u, yomiOff, yomiLen)
+                addOrUpdateNode(
+                    graph,
+                    endIndex,
+                    Node(
+                        correctionMask = correctionMask,
+                        l = leftId,
+                        r = rightId,
+                        score = cost,
+                        f = cost,
+                        g = cost,
+                        tango = tango,
+                        yomiUsed = yomiStr,
+                        len = yomiLen.toShort(),
+                        sPos = sPos,
+                        mozcAttributes = mozcAttributesFor(leftId),
+                    ),
+                    graphNodeDedupMode,
+                    graphNodeTrace,
+                    str,
+                    traceSource,
+                )
+                nativeNodeCursor++
+            }
+        }
+
         for (i in str.indices) {
             currentCoroutineContext().ensureActive()
             var subStrCache: String? = null
@@ -930,6 +1046,10 @@ class GraphBuilder {
             }
 
             // 3. システム辞書 (通常検索)
+            if (useNativeSystemDict) {
+                if (nativeMeta!![2 + i] != 0) foundInAnyDictionary = true
+                emitNativeSystemNodes(i, targetKind = 0, correctionMask = ConversionCorrection.NONE, traceSource = "SYSTEM")
+            } else {
             val commonPrefixSearchSystem = prefixSearch(
                 trie = yomiTrie,
                 bitVector = succinctBitVectorLBSYomi,
@@ -973,6 +1093,7 @@ class GraphBuilder {
                         addOrUpdateNode(graph, endIndex, node, graphNodeDedupMode, graphNodeTrace, str, "SYSTEM")
                     }
                 }
+            }
             }
 
             // 3.1 英語読み辞書
@@ -1049,7 +1170,9 @@ class GraphBuilder {
             }
 
             // 3.x システム辞書 (Typo Correction Prefix)
-            if (enableTypoCorrectionJapaneseFlick && (subStr().length >= 2 || (str.length >= 5 && subStr().length == 1))) {
+            if (useNativeSystemDict) {
+                emitNativeSystemNodes(i, targetKind = 1, correctionMask = ConversionCorrection.JAPANESE_FLICK, traceSource = "SYSTEM_TYPO")
+            } else if (enableTypoCorrectionJapaneseFlick && (subStr().length >= 2 || (str.length >= 5 && subStr().length == 1))) {
                 val typoProgress = typoSearch(
                     trie = yomiTrie,
                     bitVector = succinctBitVectorLBSYomi,
@@ -1124,7 +1247,9 @@ class GraphBuilder {
             }
 
             // 4. システム辞書 (Omission Search)
-            if (isOmissionSearchEnable && !subStr().hasNConsecutiveChars(4)) {
+            if (useNativeSystemDict) {
+                emitNativeSystemNodes(i, targetKind = 2, correctionMask = ConversionCorrection.OMISSION, traceSource = "SYSTEM_OMISSION")
+            } else if (isOmissionSearchEnable && !subStr().hasNConsecutiveChars(4)) {
                 val omissionProgress = omissionSearch(
                     trie = yomiTrie,
                     bitVector = succinctBitVectorLBSYomi,

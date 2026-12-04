@@ -866,8 +866,20 @@ class KanaKanjiEngine {
      * Safe no-op on Lite edition where `libconverter_native.so` is absent.
      */
     fun prewarmNativeEngine() {
-        val snapshot = runCatching { connectionMatrixSnapshot() }.getOrNull() ?: return
-        snapshot.costTable.nativeHandle
+        val snapshot = runCatching { connectionMatrixSnapshot() }.getOrNull()
+        snapshot?.costTable?.nativeHandle
+        if (::systemYomiTrie.isInitialized && ::systemTangoTrie.isInitialized && ::systemTokenArray.isInitialized) {
+            com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+                .getOrCreateSystemDictionaryHandle(
+                    yomiTrie = systemYomiTrie,
+                    tangoTrie = systemTangoTrie,
+                    tokenArray = systemTokenArray,
+                    yomiLbs = systemSuccinctBitVectorLBSYomi,
+                    yomiLeaf = systemSuccinctBitVectorIsLeafYomi,
+                    tokenBv = systemSuccinctBitVectorTokenArray,
+                    tangoLbs = systemSuccinctBitVectorTangoLBS,
+                )
+        }
     }
 
 

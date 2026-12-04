@@ -4,6 +4,16 @@ import java.util.BitSet
 import kotlin.math.min
 
 abstract class SuccinctBitVector {
+    internal class NativeBitVectorSnapshot(
+        val words: LongArray,
+        val bitLen: Int,
+        val bigBlockRanks: IntArray,
+        val smallBlockRanks: ByteArray,
+        val totalOnes: Int,
+    )
+
+    internal open fun snapshotForNative(): NativeBitVectorSnapshot? = null
+
     abstract fun size(): Int
     abstract fun rank1(index: Int): Int
     abstract fun rank0(index: Int): Int
@@ -105,6 +115,15 @@ private class DenseBitVector(
     }
 
     override fun size(): Int = n
+
+    override fun snapshotForNative(): NativeBitVectorSnapshot =
+        NativeBitVectorSnapshot(
+            words = words,
+            bitLen = n,
+            bigBlockRanks = bigBlockRanks,
+            smallBlockRanks = smallBlockRanks,
+            totalOnes = totalOnes,
+        )
 
     /**
      * rank1(index): 0〜index（index 含む）までの 1 の数を返す
