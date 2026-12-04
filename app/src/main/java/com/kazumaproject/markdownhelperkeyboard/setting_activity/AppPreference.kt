@@ -1093,6 +1093,7 @@ object AppPreference {
                 appContext.codeCacheDir.setReadOnly()
                 isTabletDevice = context.resources.getBoolean(CoreR.bool.isTablet)
                 loadedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
+                initializeShortcutToolbarForNewUsers()
                 CustomQwertyPopupPreferences.migrate(preferences)
                 com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizePreferences.migrate(preferences)
                 migrateCandidateHeightDefaultsIfNeeded()
@@ -1111,6 +1112,16 @@ object AppPreference {
             } finally {
                 initializingThread = null
             }
+        }
+    }
+
+    private fun initializeShortcutToolbarForNewUsers() {
+        val visibilityKey = SHORTCUT_TOOLBAR_VISIBILITY_PREFERENCE.first
+        // Check before migrations populate a new store. Older stores may omit both switches.
+        if (preferences.contains(visibilityKey) || preferences.all.isNotEmpty()) return
+        preferences.edit {
+            it.putBoolean(visibilityKey, true)
+            it.putBoolean(SHORTCUT_TOOLBAR_INTEGRATED_IN_SUGGESTION_PREFERENCE.first, true)
         }
     }
 
