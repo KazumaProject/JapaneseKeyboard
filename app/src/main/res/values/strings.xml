@@ -242,9 +242,9 @@
     <string name="category_template_title">Templates</string>
     <string name="category_gemma_translation_title">AI</string>
 
-    <string name="flick_input_only_title">Flick/Toggle Input</string>
+    <string name="flick_input_only_title">Use flick input only</string>
     <string name="flick_input_only_summary_on">Use only flick input and disable toggle input</string>
-    <string name="flick_input_only_summary_off">Enable toggle input</string>
+    <string name="flick_input_only_summary_off">Use flick input or toggle input (repeated taps on the same key)</string>
     <string name="flick_editor_preview_title">Preview flick characters in the text field</string>
     <string name="flick_editor_preview_summary_off">Enter the character when you release the key</string>
     <string name="flick_editor_preview_summary_on">Preview the selected tap or flick text while holding a TenKey or Sumire key</string>
@@ -1259,7 +1259,7 @@
     <string name="omission_search_preference_offset_score_preference_title">Modifier Key Omission Correction Threshold</string>
     <string name="omission_search_preference_offset_score_preference_summary">Sets the correction strength for input entered without modifier keys. Higher values make the correction less aggressive. (Default: 1900)</string>
     <string name="setting_category_optimization_title">Optimization</string>
-    <string name="setting_category_optimization_summary">Configure typo correction, omission search, Nazuna context reranking, and delete flicks together</string>
+    <string name="setting_category_optimization_summary">Configure flick and toggle input, live conversion, typo correction, omission search, Nazuna context reranking, and delete flicks</string>
     <string name="setting_category_nazuna_title">Nazuna</string>
     <string name="setting_category_nazuna_summary">Configure Nazuna on-device context conversion, notation style, and model status</string>
     <string name="settings_nazuna_conversion_category_title">Nazuna Context Conversion</string>

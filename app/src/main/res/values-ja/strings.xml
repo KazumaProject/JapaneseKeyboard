@@ -246,7 +246,7 @@
 
     <string name="flick_input_only_title">フリック入力だけを使う</string>
     <string name="flick_input_only_summary_on">フリック入力のみを使用し、トグル入力を無効にする</string>
-    <string name="flick_input_only_summary_off">トグル入力を有効にします</string>
+    <string name="flick_input_only_summary_off">フリック入力と、同じキーを繰り返しタップするトグル入力が使えます</string>
     <string name="flick_editor_preview_title">入力欄でフリック文字をプレビュー</string>
     <string name="flick_editor_preview_summary_off">従来方式：指を離したときに文字を入力します</string>
     <string name="flick_editor_preview_summary_on">TenKey・Sumireで、選択中のタップ／フリック文字を入力欄に仮表示します</string>
@@ -1134,7 +1134,7 @@
     <string name="omission_search_preference_offset_score_preference_title">修飾キー省略入力のしきい値</string>
     <string name="omission_search_preference_offset_score_preference_summary">修飾キー省略入力補正の強さを設定します。数値を大きくするほど、補正は弱くなります。(デフォルト: 1900)</string>
     <string name="setting_category_optimization_title">最適化</string>
-    <string name="setting_category_optimization_summary">誤字補正・省略検索・Nazuna（なずな）・削除フリックなどの最適化をまとめて設定</string>
+    <string name="setting_category_optimization_summary">トグル入力・フリック入力、ライブ変換、誤字補正、省略検索、Nazuna（なずな）、削除フリックを設定</string>
     <string name="setting_category_nazuna_title">Nazuna（なずな）</string>
     <string name="setting_category_nazuna_summary">文脈変換モデル Nazuna（なずな）の有効化・表記スタイル・モデル状態を設定</string>
     <string name="settings_nazuna_conversion_category_title">Nazuna（なずな）文脈変換</string>

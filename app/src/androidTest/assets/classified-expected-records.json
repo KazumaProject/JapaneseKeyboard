@@ -632,24 +632,24 @@
     }
   },
   "term/general/food_drink_cooking": {
-    "count": 4077,
-    "digestSum": "16fbd0d41fa6a6feec1ca8224a8bebe9cd2897eb9f23447f0b9c5b2ec59515c0",
+    "count": 4079,
+    "digestSum": "07ac213931b3d34b8af329f420dc2356f7b278890417f4e3e5961992dbe07a8a",
     "sample": {
       "reading": "あじさい",
       "surface": "味狭藍"
     }
   },
   "term/general/internet_slang_culture": {
-    "count": 580,
-    "digestSum": "c07ee990699feb7bf1b8998267bb977e574b49e4c601114a48eb002fca3b0547",
+    "count": 581,
+    "digestSum": "7869f3707883e2758ceed775b3047d0732e2ee0a334c7758d6a4af3c13467618",
     "sample": {
       "reading": "あちぇけ",
       "surface": "アチェケ"
     }
   },
   "term/general/neologisms_trends_youth_language": {
-    "count": 488,
-    "digestSum": "6a13b6036266b9646631894af8e0f15ff5ee905b2e26649dafdcd86d17fccc50",
+    "count": 497,
+    "digestSum": "23c7dc155bcfffc00eff49f36b1509d39961f24acd73d0d56fb8436090e83fde",
     "sample": {
       "reading": "おれっこ",
       "surface": "オレっ娘"
@@ -712,8 +712,8 @@
     }
   },
   "term/specialist/law_politics": {
-    "count": 5728,
-    "digestSum": "af0bc043ee0e7d3b2e3688cd6b492fe32780aa236e040b62901793825d04c0aa",
+    "count": 5731,
+    "digestSum": "1d69210234a9103302050a6fb4fa1e59d3721c01683e74f27da81d20314126b1",
     "sample": {
       "reading": "ぎいんせき",
       "surface": "議院石"
