@@ -180,5 +180,5 @@ jobs:
             adb logcat -c;
             adb shell am instrument -w -e class com.kazumaproject.markdownhelperkeyboard.joint_ime.NazunaBundledModelInstrumentedTest com.kazumaproject.markdownhelperkeyboard.test/androidx.test.runner.AndroidJUnitRunner | tee nazuna-instrument.log;
             adb logcat -d -s NAZUNA_CI:I;
-            grep -q "OK (1 test)" nazuna-instrument.log
+            grep -Eq "^OK \([1-9][0-9]* tests?\)[[:space:]]*$" nazuna-instrument.log
             '
