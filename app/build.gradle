@@ -420,8 +420,9 @@ androidComponents {
         }
     }
     onVariants(selector().withFlavor("edition", "lite")) { variant ->
-        // Lite / F-Droid builds must not ship the neural typo native library.
+        // Lite / F-Droid builds must not ship native AI / accelerator libraries.
         variant.packaging.jniLibs.excludes.add("**/libkana_typo_neon.so")
+        variant.packaging.jniLibs.excludes.add("**/libconverter_native.so")
     }
     onVariants(selector().withFlavor("edition", "full")) { variant ->
         // LiteRT-LM scans a filesystem directory for the Tensor dispatch library.

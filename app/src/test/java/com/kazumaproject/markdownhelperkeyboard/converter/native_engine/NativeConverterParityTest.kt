@@ -1,0 +1,239 @@
+package com.kazumaproject.markdownhelperkeyboard.converter.native_engine
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.Int8BilinearLexicalEdgeScorer
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.LexicalEdgeScorer
+import com.kazumaproject.markdownhelperkeyboard.converter.session.CandidateQueryMode
+import com.kazumaproject.markdownhelperkeyboard.converter.session.ConversionBackend
+import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiConversionSession
+import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiQueryRequest
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryBinaryReader
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryFileKey
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideStore
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideValidator
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionarySourceResolver
+import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.Random
+
+/**
+ * Strict bit-exact parity test proving that the C++ Layer A engine (`libconverter_native`)
+ * produces 100% identical outputs (ConnectionMatrix, Int8BilinearLexicalEdgeScorer, and full
+ * Viterbi Forward DP + Backward K-Best A* candidates & scores) as the pure-Kotlin implementation.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class NativeConverterParityTest {
+
+    @After
+    fun resetToggle() {
+        ConverterNativeBridge.forceKotlinFallbackForTest = false
+    }
+
+    @Test
+    fun compactConnectionMatrixMatchesKotlinBitForBit() {
+        ConverterNativeBridge.forceKotlinFallbackForTest = false
+        assumeTrue("Host libconverter_native not built", ConverterNativeBridge.isAvailable)
+
+        val matrix = productionDictionaryReader().loadConnectionMatrix(DictionaryFileKey.CONNECTION_ID)
+        val nativeHandle = matrix.nativeHandle
+        assertTrue("Expected non-zero native ConnectionMatrix handle", nativeHandle != 0L)
+
+        val rng = Random(20261204L)
+        val size = matrix.matrixSize
+        for (i in 0 until minOf(100, size)) {
+            for (j in 0 until minOf(100, size)) {
+                val expected = matrix.cost(i, j)
+                val actual = ConverterNativeBridge.nativeConnectionCost(nativeHandle, i, j)
+                assertEquals("Mismatch at ($i, $j)", expected, actual)
+            }
+        }
+        for (trial in 0 until 50_000) {
+            val rid = rng.nextInt(size)
+            val lid = rng.nextInt(size)
+            val expected = matrix.cost(rid, lid)
+            val actual = ConverterNativeBridge.nativeConnectionCost(nativeHandle, rid, lid)
+            assertEquals("Mismatch at random ($rid, $lid)", expected, actual)
+        }
+    }
+
+    @Test
+    fun lexicalEdgeScorerMatchesKotlinBitForBit() {
+        val assetFile = resolveLexBigramFile() ?: return
+        ConverterNativeBridge.forceKotlinFallbackForTest = false
+        assumeTrue("Host libconverter_native not built", ConverterNativeBridge.isAvailable)
+
+        val scorer = Int8BilinearLexicalEdgeScorer.fromFile(assetFile)
+        val nativeHandle = scorer.nativeHandle
+        assertTrue("Expected non-zero native LexicalEdgeScorer handle", nativeHandle != 0L)
+
+        val rng = Random(20261205L)
+        val vocab = scorer.vocabSize
+        var nonZeroMatches = 0
+        for (trial in 0 until 40_000) {
+            val prev = rng.nextInt(vocab)
+            val curr = rng.nextInt(vocab)
+            val expected = scorer.edgeCost(prev, curr)
+            val actual = ConverterNativeBridge.nativeLexicalEdgeCost(nativeHandle, prev, curr)
+            assertEquals("Lexical mismatch at ($prev, $curr)", expected, actual)
+            if (expected != 0) nonZeroMatches++
+        }
+        val collocations = listOf(
+            "雨" to "降っ",
+            "風邪" to "治し",
+            "薬" to "効き",
+            "地震" to "起き",
+            "名前" to "中野",
+        )
+        for ((a, b) in collocations) {
+            val idA = scorer.lookupId(a)
+            val idB = scorer.lookupId(b)
+            if (idA >= 0 && idB >= 0) {
+                val expected = scorer.edgeCost(idA, idB)
+                val actual = ConverterNativeBridge.nativeLexicalEdgeCost(nativeHandle, idA, idB)
+                assertEquals("Collocation mismatch ($a -> $b)", expected, actual)
+            }
+        }
+        assertTrue("Expected non-zero lexical scores to be exercised", nonZeroMatches > 0)
+    }
+
+    @Test
+    fun fullConversionMatchesKotlinBitForBitWithAndWithoutLexicalScorer() = runBlocking {
+        ConverterNativeBridge.forceKotlinFallbackForTest = false
+        assumeTrue("Host libconverter_native not built", ConverterNativeBridge.isAvailable)
+
+        val productionMatrix = productionDictionaryReader().loadConnectionMatrix(DictionaryFileKey.CONNECTION_ID)
+        val engine: KanaKanjiEngine = TestEngineFactory.create(connectionMatrix = productionMatrix)
+        val userDictionaryRepository = mock<UserDictionaryRepository>()
+        whenever(userDictionaryRepository.commonPrefixSearchInUserDict(any())).thenReturn(emptyList())
+        whenever(userDictionaryRepository.exactMatchesForConversion(any())).thenReturn(emptyList())
+
+        val lexScorer = resolveLexBigramFile()?.let { Int8BilinearLexicalEdgeScorer.fromFile(it) }
+        val scorers: List<Pair<String, LexicalEdgeScorer>> = buildList {
+            add("NO_OP" to LexicalEdgeScorer.NO_OP)
+            if (lexScorer != null) add("SLXB_V2" to lexScorer)
+        }
+
+        val sentences = listOf(
+            "わたしのなまえはなかのです",
+            "わたしのなまえはなかなです",
+            "きょうはいいてんきですね",
+            "あめがふってきたのでかさをさす",
+            "かぜをはやくなおしたい",
+            "じしんがおきたらにげる",
+            "せんせあ",
+            "かつこう",
+            "とえけい",
+            "にほんごのにゅうりょくをこうそくかする",
+            "ぺんをかう",
+            "ありがとう",
+            "な",
+        )
+
+        fun buildRequest(input: String, mode: CandidateQueryMode, n: Int) = KanaKanjiQueryRequest(
+            input = input,
+            mode = mode,
+            bunsetsuSeparation = false,
+            n = n,
+            enabledDictionaryCategories = emptySet(),
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = null,
+            omissionSearchEnabled = true,
+            typoCorrectionJapaneseFlickEnabled = true,
+            typoCorrectionQwertyEnglishEnabled = false,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+            beamWidth = 32,
+            collectCandidateSegments = false,
+        )
+
+        for ((scorerName, scorer) in scorers) {
+            engine.configureLexicalEdgeScorer(scorer)
+            for (backend in ConversionBackend.entries) {
+                val dakutenSteps = listOf(
+                    "わ", "わた", "わたし", "わたしの", "わたしのな", "わたしのなま",
+                    "わたしのなまえ", "わたしのなまえは", "わたしのなまえはな", "わたしのなまえはなか",
+                    "わたしのなまえはなかの", "わたしのなまえはなかのて", "わたしのなまえはなかので",
+                    "わたしのなまえはなかのです", "わたしのなまえはなかので", "わたしのなまえはなかの",
+                    "わたしのなまえは", "わたしのなまえば", "わたしのなまえぱ",
+                )
+                val kotlinSession = KanaKanjiConversionSession(engine, backend)
+                val cppSession = KanaKanjiConversionSession(engine, backend)
+
+                for ((stepIdx, input) in dakutenSteps.withIndex()) {
+                    val req = buildRequest(input, CandidateQueryMode.NO_TAB_DEFAULT, n = 16)
+                    ConverterNativeBridge.forceKotlinFallbackForTest = true
+                    val kotlinResult = kotlinSession.query(req).candidates.fingerprint()
+
+                    ConverterNativeBridge.forceKotlinFallbackForTest = false
+                    val cppResult = cppSession.query(req).candidates.fingerprint()
+
+                    assertEquals(
+                        "Mismatch on step=$stepIdx input='$input' scorer=$scorerName backend=$backend",
+                        kotlinResult,
+                        cppResult,
+                    )
+                }
+
+                for (sentence in sentences) {
+                    for (mode in listOf(
+                        CandidateQueryMode.NO_TAB_DEFAULT,
+                        CandidateQueryMode.CONVERSION,
+                        CandidateQueryMode.PREDICTION,
+                    )) {
+                        val req = buildRequest(sentence, mode, n = 24)
+                        ConverterNativeBridge.forceKotlinFallbackForTest = true
+                        val kotlinRes = KanaKanjiConversionSession(engine, backend).query(req).candidates.fingerprint()
+
+                        ConverterNativeBridge.forceKotlinFallbackForTest = false
+                        val cppRes = KanaKanjiConversionSession(engine, backend).query(req).candidates.fingerprint()
+
+                        assertEquals(
+                            "Mismatch on sentence='$sentence' mode=$mode scorer=$scorerName backend=$backend",
+                            kotlinRes,
+                            cppRes,
+                        )
+                    }
+                }
+            }
+        }
+        engine.configureLexicalEdgeScorer(LexicalEdgeScorer.NO_OP)
+    }
+
+    private fun List<Candidate>.fingerprint(): List<String> = map {
+        "${it.string}|${it.type}|${it.length}|${it.score}|${it.yomi}|${it.leftId}|${it.rightId}|${it.correctionMask}|${it.tailIncompleteSignal}"
+    }
+
+    private fun productionDictionaryReader(): DictionaryBinaryReader {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+        return DictionaryBinaryReader(
+            resolver = DictionarySourceResolver(context, store),
+            store = store,
+        )
+    }
+
+    private fun resolveLexBigramFile(): File? {
+        val candidates = listOf(
+            File("src/full/assets/lattice/lex_bigram_int8.bin"),
+            File("app/src/full/assets/lattice/lex_bigram_int8.bin"),
+        )
+        return candidates.firstOrNull { it.isFile }
+    }
+}
