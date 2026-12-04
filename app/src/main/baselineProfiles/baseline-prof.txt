@@ -1,11 +1,47 @@
-# Kana-kanji conversion hot path. These rules are compiled into assets/dexopt/baseline.prof.
+# Kana-kanji conversion hot path (Layer A: LOUDS dictionary lookup + GraphBuilder + Viterbi/A*).
+# These rules are compiled into assets/dexopt/baseline.prof for zero-JIT-warmup cold-start conversion.
+
+# Engine entrypoints
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/engine/KanaKanjiEngine;->getCandidatesOriginal(**)**
 HSPLcom/kazumaproject/markdownhelperkeyboard/converter/engine/KanaKanjiEngine;->getCandidatesWithBunsetsuSeparation(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/engine/KanaKanjiEngine;->getViterbiNBestOnly(**)**
+
+# Graph construction & tail prediction
 HSPLcom/kazumaproject/markdownhelperkeyboard/converter/graph/GraphBuilder;->constructGraph(**)**
 HSPLcom/kazumaproject/markdownhelperkeyboard/converter/graph/GraphBuilder;->addOrUpdateNode(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/graph/TailLatticePredictor;->appendTailPredictions(**)**
+
+# LOUDS tries, TokenArray & SuccinctBitVector (main dictionary lookup hot loop)
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/bitset/SuccinctBitVector;->**(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/bitset/SuccinctBitVector$DenseBitVector;->**(**)**
+HSPLcom/kazumaproject/Louds/with_term_id/LOUDSWithTermId;->commonPrefixSearchWithNodeIndex(**)**
+HSPLcom/kazumaproject/Louds/with_term_id/LOUDSWithTermId;->commonPrefixSearchWithProgress(**)**
+HSPLcom/kazumaproject/Louds/with_term_id/LOUDSWithTermId;->commonPrefixSearchWithTypoCorrectionProgress(**)**
+HSPLcom/kazumaproject/Louds/with_term_id/LOUDSWithTermId;->commonPrefixSearchWithOmissionProgress(**)**
+HSPLcom/kazumaproject/Louds/with_term_id/LOUDSWithTermId;->forEachPredictiveMatchUntil(**)**
+HSPLcom/kazumaproject/Louds/with_term_id/LOUDSWithTermId;->getTermId(**)**
+HSPLcom/kazumaproject/Louds/with_term_id/LOUDSWithTermId;->getNodeIndex(**)**
+HSPLcom/kazumaproject/Louds/with_term_id/LOUDSWithTermId;->getLetter(**)**
+HSPLcom/kazumaproject/Louds/LOUDS;->getLetter(**)**
+HSPLcom/kazumaproject/Louds/LOUDS;->getLetterByNodeId(**)**
+HSPLcom/kazumaproject/dictionary/TokenArray;->forEachDictionaryByYomiTermId(**)**
+HSPLcom/kazumaproject/dictionary/TokenArray;->forEachLowestCostDictionaryByYomiTermId(**)**
+HSPLcom/kazumaproject/dictionary/TokenArray;->getListDictionaryByYomiTermId(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/compact/PackedCharArray;->get(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/compact/PackedIntArray;->get(**)**
+
+# Path search & scoring (Native bridge + Kotlin fallback)
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/path_algorithm/FindPath;->backwardAStar(**)**
 HSPLcom/kazumaproject/markdownhelperkeyboard/converter/path_algorithm/FindPath;->backwardAStarWithBunsetsu(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/path_algorithm/FindPath;->trySolveNativeViterbiAStar(**)**
 HSPLcom/kazumaproject/markdownhelperkeyboard/converter/path_algorithm/FindPath;->forwardDp(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/path_algorithm/Int8BilinearLexicalEdgeScorer;->lookupId(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/path_algorithm/Int8BilinearLexicalEdgeScorer;->isBridgeToken(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/path_algorithm/Int8BilinearLexicalEdgeScorer;->edgeCost(**)**
 HSPLcom/kazumaproject/markdownhelperkeyboard/converter/path_algorithm/NgramRuleScorer;->score(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/path_algorithm/NgramRuleScorer;->wordClass(**)**
 HSPLcom/kazumaproject/markdownhelperkeyboard/converter/mozc/MozcBoundaryChecker;->check(**)**
 HSPLcom/kazumaproject/markdownhelperkeyboard/converter/ConnectionMatrix$CostTable;->cost(**)**
-HSPLcom/kazumaproject/dictionary/TokenArray;->forEachDictionaryByYomiTermId(**)**
-HSPLcom/kazumaproject/Louds/with_term_id/LOUDSWithTermId;->commonPrefixSearchWithNodeIndex(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/ConnectionMatrix$CompactCostTable;->cost(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/ConnectionMatrix$CompactCostTable;->lookupCost(**)**
+HSPLcom/kazumaproject/markdownhelperkeyboard/converter/ConnectionMatrix$CompactCostTable;->rank1(**)**

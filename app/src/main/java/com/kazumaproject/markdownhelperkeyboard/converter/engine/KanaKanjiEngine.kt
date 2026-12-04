@@ -870,6 +870,58 @@ class KanaKanjiEngine {
         snapshot.costTable.nativeHandle
     }
 
+    /**
+     * Runs an isolated, zero-side-effect startup warmup over the LOUDS dictionary lookup,
+     * `GraphBuilder` (including omission + flick typo + tail prediction), and `FindPath` hot paths
+     * so ART JIT compiles the Kotlin graph-building loops before the user's first keystroke.
+     */
+    suspend fun prewarmStartupHotPath() {
+        prewarmNativeEngine()
+        if (!::graphBuilder.isInitialized || !::findPath.isInitialized || !::connectionMatrix.isInitialized) {
+            return
+        }
+        val connSnapshot = runCatching { connectionMatrixSnapshot() }.getOrNull() ?: return
+        val warmupGraphSession = GraphBuilder.SessionState()
+        val warmupFindPathSession = FindPath.SessionState()
+        val warmupPredConfig = PredictionConfig(japanesePredictionEnabled = true)
+        val warmupInputs = arrayOf("こんちは", "きょうはいい")
+        for (sample in warmupInputs) {
+            val graph = graphBuilder.constructGraph(
+                str = sample,
+                yomiTrie = systemYomiTrie,
+                tangoTrie = systemTangoTrie,
+                tokenArray = systemTokenArray,
+                succinctBitVectorLBSYomi = systemSuccinctBitVectorLBSYomi,
+                succinctBitVectorIsLeafYomi = systemSuccinctBitVectorIsLeafYomi,
+                succinctBitVectorTokenArray = systemSuccinctBitVectorTokenArray,
+                succinctBitVectorTangoLBS = systemSuccinctBitVectorTangoLBS,
+                userDictionaryRepository = null,
+                learnRepository = null,
+                isOmissionSearchEnable = true,
+                enableTypoCorrectionJapaneseFlick = true,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffSetScore = 1900,
+                graphNodeDedupMode = graphNodeDedupModeForCurrentDictionary(),
+                mozcNodeAttributeTable = mozcNodeAttributeTableForCurrentDictionary(),
+                beamWidth = 20,
+                sessionState = warmupGraphSession,
+                predictionConfig = warmupPredConfig,
+                connectionMatrix = connSnapshot.costTable,
+            )
+            if (graph.isNotEmpty()) {
+                findPath.backwardAStar(
+                    graph = graph,
+                    length = sample.length,
+                    connectionMatrix = connSnapshot.costTable,
+                    n = 4,
+                    beamWidth = 20,
+                    sessionState = warmupFindPathSession,
+                    originalInput = sample,
+                )
+            }
+        }
+    }
+
 
     suspend fun getCandidatesOriginal(
         input: String,

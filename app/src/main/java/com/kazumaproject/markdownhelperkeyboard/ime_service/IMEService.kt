@@ -3516,11 +3516,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     kanaKanjiEngine = engine
                 }
                 kanaKanjiEngineReady.complete(engine)
-                runCatching { engine.prewarmNativeEngine() }
                 Timber.d(
                     "KanaKanjiEngine core dictionary load complete: " +
                         "elapsed_ms=${(System.nanoTime() - startedAt) / 1_000_000.0} " +
                         "thread=${Thread.currentThread().name}"
+                )
+                val warmupStartedAt = System.nanoTime()
+                runCatching { engine.prewarmStartupHotPath() }
+                Timber.d(
+                    "KanaKanjiEngine startup hot-path warmup complete: " +
+                        "elapsed_ms=${(System.nanoTime() - warmupStartedAt) / 1_000_000.0}"
                 )
             } catch (cancellation: CancellationException) {
                 throw cancellation
