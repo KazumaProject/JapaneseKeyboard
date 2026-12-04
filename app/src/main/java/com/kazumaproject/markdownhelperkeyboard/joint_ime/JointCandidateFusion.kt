@@ -212,16 +212,23 @@ object JointCandidateFusion {
 
         // Pool-independent raw-nat hysteresis: keep Layer A's incumbent Rank #1 unless the top
         // challenger beats it by at least `effectivePromotionMargin`.
-        val effectivePromotionMargin = if (incumbentIsClean && !hasExternalContext) {
-            maxOf(config.minPromotionMarginNats, config.cleanPromotionMarginNats)
-        } else {
-            config.minPromotionMarginNats
-        }
-        if (effectivePromotionMargin > 0f && incumbentSurface != null && unProtected.size > 1) {
+        // Apply the stronger `cleanPromotionMarginNats` whenever there is no external context AND
+        // either Layer A's incumbent is clean OR the challenger has the exact same corrected reading
+        // as the incumbent (i.e. a same-reading homophone swap such as `中野です` vs `仲のです`
+        // inside a dakuten-omitted or typo-corrected sentence like `わたしのなまえはなかのてす`).
+        if (incumbentSurface != null && unProtected.size > 1) {
             val incIdx = unProtected.indexOfFirst { it.input.surface == incumbentSurface }
-            if (incIdx > 0 && unProtected[0].finalScore < unProtected[incIdx].finalScore + effectivePromotionMargin) {
-                val inc = unProtected.removeAt(incIdx)
-                unProtected.add(0, inc)
+            if (incIdx > 0) {
+                val sameReadingSwap = unProtected[0].input.reading == unProtected[incIdx].input.reading
+                val effectivePromotionMargin = if ((incumbentIsClean || sameReadingSwap) && !hasExternalContext) {
+                    maxOf(config.minPromotionMarginNats, config.cleanPromotionMarginNats)
+                } else {
+                    config.minPromotionMarginNats
+                }
+                if (effectivePromotionMargin > 0f && unProtected[0].finalScore < unProtected[incIdx].finalScore + effectivePromotionMargin) {
+                    val inc = unProtected.removeAt(incIdx)
+                    unProtected.add(0, inc)
+                }
             }
         }
 

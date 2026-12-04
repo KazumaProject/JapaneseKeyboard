@@ -242,6 +242,7 @@ class JointImeOnDeviceStabilityTest {
                 TrialSpec("total_right_omission", "", "金額", "こうけい", setOf("合計")),
                 TrialSpec("view_left_ctx", "展望台からの", "", "こうけい", setOf("光景")),
                 TrialSpec("nakano_clean", "", "", "わたしのなまえはなかのです", setOf("私の名前は中野です")),
+                TrialSpec("nakano_omission", "", "", "わたしのなまえはなかのてす", setOf("私の名前は中野です")),
                 TrialSpec("rain_lexical", "", "", "あめがふってきました", setOf("雨が降ってきました")),
                 TrialSpec("medicine_homophone", "", "", "かぜぐすりがよくききます", setOf("風邪薬がよく効きます", "風邪薬が良く効きます")),
             )

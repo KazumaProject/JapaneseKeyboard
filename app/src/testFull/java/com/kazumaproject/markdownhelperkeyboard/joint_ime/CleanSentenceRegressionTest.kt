@@ -107,6 +107,14 @@ class CleanSentenceRegressionTest {
         val reranker = ProseBayesianCandidateReranker(scorer, JointCandidateFusion.Config())
 
         val cases = listOf(
+            // Dakuten omission sentences (pure omission without external context)
+            "わたしのなまえはなかのてす" to setOf("私の名前は中野です"),
+            "きょうはいいてんきてすね" to setOf("今日はいい天気ですね", "今日は良い天気ですね"),
+            "よろしくおねかいします" to setOf("よろしくお願いします", "宜しくお願いします"),
+            "あしたかいきかあります" to setOf("明日会議があります"),
+            "あめかふってきました" to setOf("雨が降ってきました"),
+            "てんしゃかおくれました" to setOf("電車が遅れました"),
+
             // Proper names & self-introductions
             "わたしのなまえはなかのです" to setOf("私の名前は中野です"),
             "わたしのなまえはたなかです" to setOf("私の名前は田中です"),
@@ -259,6 +267,7 @@ class CleanSentenceRegressionTest {
             // Verify user-reported surname sentences explicitly stay Rank #1
             for ((reading, expectedTop1) in listOf(
                 "わたしのなまえはなかのです" to "私の名前は中野です",
+                "わたしのなまえはなかのてす" to "私の名前は中野です",
                 "わたしのなまえはたなかです" to "私の名前は田中です",
                 "わたしのなまえはすずきです" to "私の名前は鈴木です",
                 "わたしのなまえはやまだです" to "私の名前は山田です",
