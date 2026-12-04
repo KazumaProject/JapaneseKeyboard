@@ -1,7 +1,7 @@
 {
   "personSourceSha256": "f012781c9077679da2267dff02b440a310dc9d10875756d2caee9566b77f524a",
-  "revision": "177ff3c721d6bf81ac9a315a25411ccaac5228ae",
-  "version": "v1.7.287",
+  "revision": "64b88e64216ab61beb9b7feb20ea66d69b9f1478",
+  "version": "v1.7.288",
   "inputSha256": {
     "src/main/bin/names.txt": "20562a407ab185c53ade0f3818a36ed310ff730f02718e99f200392b963ce58a",
     "src/main/bin/only_neologd.txt.zip": "64222fa806e424556b662619fb7cba9ac9683f89959afee909dadb112027458e",
@@ -163,9 +163,10 @@
     "src/main/classification/reviews/2026-11-26-open-candidate-issues_demographics.jsonl": "87dcca0c0b72e279cea4ee864c4abadfa68ad1b01e40c332c1c5f62b18b679a1",
     "src/main/classification/reviews/2026-11-26-open-candidate-issues_media-followup.jsonl": "5238b686b2339ccd2a4ad2d7c294acbb45c3ccb578d34b02559f5d22ee656273",
     "src/main/classification/reviews/2026-11-26-open-candidate-issues_recheck.jsonl": "f805ae1cc4f282cef88afa778582fa4c071de6839aeedbc7bfbd1210376920a5",
+    "src/main/classification/reviews/2026-12-03-japanese-neologisms.jsonl": "300bd1d6519b86a34a028cb0faf1bb5fa5ebc1aaa1b9003ca86b661ab8ba286a",
     "src/main/classification/reviews/collection-cf7e87c20f1b1c28.jsonl": "0b871422af9c55e7d172b5b0bd9efcfcbae45bdcdebce43bfece67875732addb"
   },
-  "decisionSha256": "c94c5432d976a45d1d2ed8e8dc0f8dfcdb691c2047460e602babb308e4e04001",
+  "decisionSha256": "d9687a6fd0595c9adfeb28fadf23bf3089523474eb85e4eecad53e1d8c3c610e",
   "categorySourcePairs": {
     "address": {
       "place": 147777,
@@ -1006,1022 +1007,33 @@
     }
   },
   "releaseReview": {
-    "addedPairs": 113,
-    "alreadyRegisteredPairs": 8,
-    "baseArchiveSha256": "1ebcf5520b83ce4c1d36a4a4d3db24bf5daa2bc0b9d29c64a6d6d2286c143b48",
-    "baseRelease": "v1.7.286",
-    "builderBaseRevision": "2d33bf0ff8e13095c53cb3347c9cc2585c7786d4",
-    "builderRevision": "177ff3c721d6bf81ac9a315a25411ccaac5228ae",
-    "classificationManifestSha256": "05dd1370bfbe17d4d297b5db6e014f6ca14a4b9f5d6d5eeccf0e2ac677f26e5c",
-    "declinedPairs": 2,
-    "reclassifiedPairs": 1,
+    "addedHeadwords": 10,
+    "addedInflectionStems": 5,
+    "addedPairs": 15,
+    "alreadyRegisteredPairs": 1,
+    "baseArchiveSha256": "9ecae91a46f1b50dc297c3eceb2d67a33265f02b35fd07ae7493a40ceec0ea01",
+    "baseRelease": "v1.7.287",
+    "builderRevision": "64b88e64216ab61beb9b7feb20ea66d69b9f1478",
+    "classificationManifestSha256": "5ff966127bc8875f7f2d17c7c6a816227f285d175e3f6da9d0f99b1b325af917",
     "reviewFiles": {
-      "src/main/classification/reviews/2026-11-26-open-candidate-issues.jsonl": "af52be4f7eae868f0b26ee95b4e7299b3dc42f13cbbccc76018a418677da975a",
-      "src/main/classification/reviews/2026-11-26-open-candidate-issues_demographics.jsonl": "87dcca0c0b72e279cea4ee864c4abadfa68ad1b01e40c332c1c5f62b18b679a1",
-      "src/main/classification/reviews/2026-11-26-open-candidate-issues_media-followup.jsonl": "5238b686b2339ccd2a4ad2d7c294acbb45c3ccb578d34b02559f5d22ee656273",
-      "src/main/classification/reviews/2026-11-26-open-candidate-issues_recheck.jsonl": "f805ae1cc4f282cef88afa778582fa4c071de6839aeedbc7bfbd1210376920a5"
+      "src/main/classification/reviews/2026-12-03-japanese-neologisms.jsonl": "300bd1d6519b86a34a028cb0faf1bb5fa5ebc1aaa1b9003ca86b661ab8ba286a"
     },
-    "reviewPath": "src/main/classification/reviews/2026-11-26-open-candidate-issues.jsonl",
-    "reviewSha256": "af52be4f7eae868f0b26ee95b4e7299b3dc42f13cbbccc76018a418677da975a",
-    "reviewedCandidates": 124,
-    "reviewedIssues": 55,
-    "standalonePreferences": [
-      {
-        "formatVersion": 5,
-        "reading": "のみに",
-        "surface": "のみに"
-      }
-    ],
-    "verificationScope": "Category binary readback and CLI ranking; JapaneseKeyboard bundled conversion engine verified in a JVM test with the rebuilt v5 asset",
+    "reviewedCandidates": 11,
+    "reviewedIssues": 6,
+    "specialistManifestSha256": "0087e13ef35e50a2e460dc757fe0941085c6c3b60fe2d04d3188492bc7c2a105",
+    "verificationScope": "Packaged category binary readback and conversion CLI; Android IME behavior, predictions, and UI ranking were not tested.",
+    "reviewPath": "src/main/classification/reviews/2026-12-03-japanese-neologisms.jsonl",
+    "reviewSha256": "300bd1d6519b86a34a028cb0faf1bb5fa5ebc1aaa1b9003ca86b661ab8ba286a",
     "records": [
       {
         "action": "add",
         "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
+          "cost": 7200,
+          "left_id": 837,
+          "right_id": 837
         },
         "baseline": null,
-        "candidate_key": "f556b20077c403fe4a4af2fa2896e50b5885392753b13f589f2cb867bdcc57f9",
-        "categories": [
-          "work_manga"
-        ],
-        "evidence": {
-          "categories": [
-            "work_manga"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/425",
-          "kind": "independent_source",
-          "reading": "かくなるうえは",
-          "reference": "https://www.hakusensha.co.jp/comicslist/78240/",
-          "related_references": [
-            "https://kakunaru-anime.com/news/251121_01.html",
-            "https://kakunaru-anime.com/",
-            "https://mantan-web.jp/anime/archive/20261125.html"
-          ],
-          "source_note": "白泉社の書誌読みから巻数を除いた。慣用表現と同音のため低優先。",
-          "source_sha256": "d7018b699e21d13fb5d23b9aea20b0c88ebb341095459354cb31665a82bda676",
-          "surface": "描くなるうえは"
-        },
-        "reading": "かくなるうえは",
-        "reason": "Issue #425。白泉社の書誌読みから巻数を除いた。慣用表現と同音のため低優先。",
-        "surface": "描くなるうえは"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "e46dd4aced20f9f5fbc094c3bda2358fa24f539a522e1a28bd6c69bcdc098503",
-        "categories": [
-          "work_anime"
-        ],
-        "evidence": {
-          "categories": [
-            "work_anime"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/425",
-          "kind": "independent_source",
-          "reading": "きどうけいさつぱとれいばーいずぃー",
-          "reference": "https://ezy.patlabor.tokyo/news/theatrical-release-from-may-2026/",
-          "related_references": [
-            "https://ezy.patlabor.tokyo/news/819/",
-            "https://ezy.patlabor.tokyo/"
-          ],
-          "source_note": "公式のEZY読みと通常の語の読みを連結。劇場公開のアニメシリーズ名として空白を保持。",
-          "source_sha256": "8a64bef144e046e1e262c346c75bbbce511d78e79a94e258e2223810684859c1",
-          "surface": "機動警察パトレイバー EZY"
-        },
-        "reading": "きどうけいさつぱとれいばーいずぃー",
-        "reason": "Issue #425。公式のEZY読みと通常の語の読みを連結。劇場公開のアニメシリーズ名として空白を保持。",
-        "surface": "機動警察パトレイバー EZY"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "6712559af3cfe3dacfcf3b62b1bb1a72b7eff0abd38c8b64e4d80d16ce55f7ee",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/425",
-          "kind": "independent_source",
-          "reading": "めたるゔぁーす",
-          "reference": "https://www.amuse.co.jp/artist/A9070/",
-          "related_references": [
-            "https://www.sonymusic.co.jp/Music/Info/METALVERSE/ShootShootShoot/"
-          ],
-          "source_note": "所属事務所が示す音楽グループ名。楽曲名と区別し、組織に分類。",
-          "source_sha256": "fd1f1ef435b47314fd454667ad7ed9ba20490b971984e2c8b309e7cd8124ec64",
-          "surface": "METALVERSE"
-        },
-        "reading": "めたるゔぁーす",
-        "reason": "Issue #425。所属事務所が示す音楽グループ名。楽曲名と区別し、組織に分類。",
-        "surface": "METALVERSE"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "48b54035871c206ae6b9b2290e0314e3e6d1ab49b2e45a53d43aad92261daea7",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/424",
-          "kind": "independent_source",
-          "reading": "いんふぉばーぜろ",
-          "reference": "https://newsroom.kddi.com/news/detail/kddi_nr-1245_4832.html",
-          "related_references": [],
-          "source_note": "KDDIの端末名。公式の英字と空白を保持。",
-          "source_sha256": "acc644ff1a1e9b965d8e8ae0bd622b8f59358b29f010018f89240baf8375e5d6",
-          "surface": "INFOBAR ZERO"
-        },
-        "reading": "いんふぉばーぜろ",
-        "reason": "Issue #424。KDDIの端末名。公式の英字と空白を保持。",
-        "surface": "INFOBAR ZERO"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "7e4046c72c3dccc88cffcbf9ca00f8181542fc1d806587e1929d327516da529f",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/424",
-          "kind": "independent_source",
-          "reading": "てぃーぼーんすらいど",
-          "reference": "https://converse.co.jp/collections/t-boneslide/products/33600552",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000233.000010657.html"
-          ],
-          "source_note": "コンバースの商品名。ハイフンと連結表記を保持。",
-          "source_sha256": "e82cd446903677763c674c14a1b6230dda26d976fa15b7c8062479a666b8caf0",
-          "surface": "T-BONESLIDE"
-        },
-        "reading": "てぃーぼーんすらいど",
-        "reason": "Issue #424。コンバースの商品名。ハイフンと連結表記を保持。",
-        "surface": "T-BONESLIDE"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "a80f84e9a0d3ede1c7ed710a06ccb4a1bf1fab929278c1cf67d7d9b80c6909cd",
-        "categories": [
-          "term/specialist/economics_management"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/economics_management"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/422",
-          "kind": "independent_source",
-          "reading": "えーじぇんてぃっくこまーす",
-          "reference": "https://www.hakuhodo.co.jp/news/newsrelease/267297/",
-          "related_references": [
-            "https://www.bcg.com/ja-jp/press/12november2026-the-future-of-agentic-commerce",
-            "https://www.dentsudigital.co.jp/news/release/services/2026-0915-000348",
-            "https://www.commercepick.com/archives/104928"
-          ],
-          "source_note": "商取引の方式を指す。中黒を含む表記を採用。",
-          "source_sha256": "e6eec70707ba2056e5ec3217f5cd96f5d42ee1a53c70621aee6e80076a408103",
-          "surface": "エージェンティック・コマース"
-        },
-        "reading": "えーじぇんてぃっくこまーす",
-        "reason": "Issue #422。商取引の方式を指す。中黒を含む表記を採用。",
-        "surface": "エージェンティック・コマース"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "980b52321b3acf7a4cfe7743d8a1686e581ec69f336c5951ce80378785e23a5f",
-        "categories": [
-          "term/specialist/information_communications"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/information_communications"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/422",
-          "kind": "independent_source",
-          "reading": "ちりくうかんえーあい",
-          "reference": "https://www.shingi.jst.go.jp/list/list_2026/2026_nict.html",
-          "related_references": [
-            "https://blog.esrij.com/archives/73197",
-            "https://www.dynamic-maps.co.jp/news/news-1687/",
-            "https://www.esri.com/ja-jp/capabilities/geoai/overview"
-          ],
-          "source_note": "地理空間情報へのAI適用を指す技術用語。地理空間の通常読みとAIの字母読みを連結。",
-          "source_sha256": "e9597aaddd03c00004059963d079ad30248026f1b954aa5d5b58546c9ae0dcfd",
-          "surface": "地理空間AI"
-        },
-        "reading": "ちりくうかんえーあい",
-        "reason": "Issue #422。地理空間情報へのAI適用を指す技術用語。地理空間の通常読みとAIの字母読みを連結。",
-        "surface": "地理空間AI"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "1acda5edd7926419cac941f36328db98b300a2f4d546ecc44bf660423291bf63",
-        "categories": [
-          "facility/residential/mixed_use_building"
-        ],
-        "evidence": {
-          "categories": [
-            "facility/residential/mixed_use_building"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/421",
-          "kind": "independent_source",
-          "reading": "えむてぃーじーぱーく",
-          "reference": "https://www.mtg.gr.jp/news/detail/2026/11/article_2688.html",
-          "related_references": [
-            "https://www.mtg.gr.jp/news/detail/2026/04/article_2527.html",
-            "https://www.mtg.gr.jp/news/detail/2026/11/article_2687.html",
-            "https://park.mtg.gr.jp/"
-          ],
-          "source_note": "施設運営者が発表した来訪拠点の名称。空白を保持。",
-          "source_sha256": "618efc5a014790b4806f54fd0d673585733a1e4b129ee7215ba7c17811e2763e",
-          "surface": "MTG PARK"
-        },
-        "reading": "えむてぃーじーぱーく",
-        "reason": "Issue #421。施設運営者が発表した来訪拠点の名称。空白を保持。",
-        "surface": "MTG PARK"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "1ced4044ab8576f38890cbeb61817f14092fe035792fcaf1594304764c131931",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/420",
-          "kind": "independent_source",
-          "reading": "じふしー",
-          "reference": "https://jiffcy.com/news/2026-03-12",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000023.000036471.html",
-            "https://prtimes.jp/main/html/rd/p/000000092.000036471.html"
-          ],
-          "source_note": "運営元のテキスト通話サービス名。独自のローマ字綴りを保持。",
-          "source_sha256": "66b004385353ba8b8dfb8ead9fd77f5bd441df41ee86615470f70e7a415979cd",
-          "surface": "Jiffcy"
-        },
-        "reading": "じふしー",
-        "reason": "Issue #420。運営元のテキスト通話サービス名。独自のローマ字綴りを保持。",
-        "surface": "Jiffcy"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "d898bd7deb6304ed4d228ccec53cd2e6af9c2b5182e6eb9766f0b490ca66087c",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/420",
-          "kind": "independent_source",
-          "reading": "せっとろぐ",
-          "reference": "https://apps.apple.com/jp/app/setlog/id6587576438",
-          "related_references": [
-            "https://play.google.com/store/apps/details?hl=ja&id=com.newchat.setlog",
-            "https://www.itmedia.co.jp/mobile/amp/2609/22/news004.html"
-          ],
-          "source_note": "開発元の配布ページに沿った動画共有サービス名。小文字を保持。",
-          "source_sha256": "fe23aa863d0bfdd263fb744ef74aed6e085bd80c8bb0c20183767f49751ed8c1",
-          "surface": "setlog"
-        },
-        "reading": "せっとろぐ",
-        "reason": "Issue #420。開発元の配布ページに沿った動画共有サービス名。小文字を保持。",
-        "surface": "setlog"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "39bcc5bd2a5d3bad178b2fd697c172f2bf466ce9250a2e3014a1c02dd8ec43b8",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/420",
-          "kind": "independent_source",
-          "reading": "らんがく",
-          "reference": "https://mantra.co.jp/ja/news/manga-based-english-learning-app-langaku-surpasses-1-million-downloads",
-          "related_references": [
-            "https://mantra.co.jp/ja/news/mantra-launches-first-overseas-expansion-of-manga-language-learning-app-langaku/",
-            "https://mantra.co.jp/ja/news/manga-based-english-reading-app-langaku-wins-double-honors-at-the-23rd-japan-e-learning-awards"
-          ],
-          "source_note": "運営元が示す学習サービス名。一般語「蘭学」と同音のため低優先。",
-          "source_sha256": "7c30093de577efc7cd39fcbc3924466344db22d5fb2f3484cabe6d353c7e3b8d",
-          "surface": "Langaku"
-        },
-        "reading": "らんがく",
-        "reason": "Issue #420。運営元が示す学習サービス名。一般語「蘭学」と同音のため低優先。",
-        "surface": "Langaku"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "32edf8f2ea3b1dbad691b69b32112515049c5d6351343081e493c4d2980b654c",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/420",
-          "kind": "independent_source",
-          "reading": "とぅーぐっどとぅごー",
-          "reference": "https://www.toogoodtogo.com/ja/press/1",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000017.000168555.html",
-            "https://prtimes.jp/main/html/rd/p/000000031.000168555.html"
-          ],
-          "source_note": "日本提供開始時の公式アプリ名に併記された「トゥー・グッド・トゥ・ゴー」の区切り記号を除いて読みを設定。",
-          "surface": "Too Good To Go"
-        },
-        "reading": "とぅーぐっどとぅごー",
-        "reason": "Issue #420。公式の食品ロス削減サービス名。大小文字と空白を保持。",
-        "surface": "Too Good To Go"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "f04b31879a3a427ab91e73c48a894d4c840c82f936ef32d3f86ccba4c3c7dca3",
-        "categories": [
-          "character"
-        ],
-        "evidence": {
-          "categories": [
-            "character"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/419",
-          "kind": "independent_source",
-          "reading": "ぜんいんなおや",
-          "reference": "https://jujutsukaisen.jp/character/",
-          "related_references": [
-            "https://jujutsukaisen.jp/news/20251107_01.php",
-            "https://jujutsukaisen.jp/news/20260713_01.php"
-          ],
-          "source_note": "制作公式の Naoya Zen'in を姓・名順に読み、姓の旧字体を保持。",
-          "surface": "禪院直哉"
-        },
-        "reading": "ぜんいんなおや",
-        "reason": "Issue #419。制作公式の Naoya Zen'in を姓・名順に読み、姓の旧字体を保持。",
-        "surface": "禪院直哉"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "729388779a58d6c9aac09510dae2132815633c9d862c56ee35ca0ce17a530218",
-        "categories": [
-          "character"
-        ],
-        "evidence": {
-          "categories": [
-            "character"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/419",
-          "kind": "independent_source",
-          "reading": "ひぐるまひろみ",
-          "reference": "https://jujutsukaisen.jp/character/",
-          "related_references": [
-            "https://jujutsukaisen.jp/news/20260225_02.php",
-            "https://jujutsukaisen.jp/news/20260305_02.php",
-            "https://jujutsukaisen.jp/news/20261111_02.php"
-          ],
-          "source_note": "制作公式の Hiromi Higuruma を姓・名順に読み、制作公式の「寛」を保持。",
-          "surface": "日車寛見"
-        },
-        "reading": "ひぐるまひろみ",
-        "reason": "Issue #419。制作公式の Hiromi Higuruma を姓・名順に読み、制作公式の「寛」を保持。",
-        "surface": "日車寛見"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "435510e891bfdc9190a93df6518e771d858f889977e2d927c2781c85193bf4d0",
-        "categories": [
-          "character"
-        ],
-        "evidence": {
-          "categories": [
-            "character"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/419",
-          "kind": "independent_source",
-          "reading": "きゅああるかなしゃどう",
-          "reference": "https://www.toei-anim.co.jp/tv/precure/",
-          "related_references": [
-            "https://www.toei-anim.co.jp/tv/precure/news/2026040901.php"
-          ],
-          "source_note": "制作公式のキャラクター名。中黒を保持。",
-          "source_sha256": "107013391540141cc0b80dd12362a988ad9dff399175527ad905c103ecc05cf6",
-          "surface": "キュアアルカナ・シャドウ"
-        },
-        "reading": "きゅああるかなしゃどう",
-        "reason": "Issue #419。制作公式のキャラクター名。中黒を保持。",
-        "surface": "キュアアルカナ・シャドウ"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "0645d6688dcb9af474f7f492d5a710f16dadbe5702baa262c653fdddbde6a582",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/418",
-          "kind": "independent_source",
-          "reading": "ぜろひーと",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000029.000083264.html",
-          "related_references": [],
-          "source_note": "メーカー発表の暖房機器シリーズ名。記号や型番を追加しない。",
-          "source_sha256": "55dc197a7c5a4a03628d2ac8562f5337ae5d788bc998c9f94978a2887178d2aa",
-          "surface": "ZEROHEAT"
-        },
-        "reading": "ぜろひーと",
-        "reason": "Issue #418。メーカー発表の暖房機器シリーズ名。記号や型番を追加しない。",
-        "surface": "ZEROHEAT"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "65e8df7c5c7e6768e947105d479dbf0e20669c1c7d31aa2e6771e4ac938593ad",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/418",
-          "kind": "independent_source",
-          "reading": "ぷれみお",
-          "reference": "https://www.glico.com/jp/newscenter/pressrelease/47947/",
-          "related_references": [],
-          "source_note": "メーカーが明示したアイスクリームのシリーズ名。同音の既存車名等を考慮し低優先。",
-          "source_sha256": "df20c37031fdfca30e7291a16d11456d42a1e5341c193122297f0f416c78fa84",
-          "surface": "Premio"
-        },
-        "reading": "ぷれみお",
-        "reason": "Issue #418。メーカーが明示したアイスクリームのシリーズ名。同音の既存車名等を考慮し低優先。",
-        "surface": "Premio"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "aa013ef479f4cbc52d7df7322975cb8b4dfdd03e891942d3f48409a0ec3bc2f7",
-        "categories": [
-          "term/specialist/economics_management"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/economics_management"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/417",
-          "kind": "independent_source",
-          "reading": "ぎるてぃしょうひ",
-          "reference": "https://www.suntory.co.jp/softdrink/news/pr/article/2026/SBF1734.html",
-          "related_references": [
-            "https://trilltrill.jp/articles/5158853",
-            "https://www.advertimes.com/20261105/article563228/"
-          ],
-          "source_note": "調査で定義されたマーケティング用語。カナ・漢字の複合を一語にする。",
-          "surface": "ギルティ消費"
-        },
-        "reading": "ぎるてぃしょうひ",
-        "reason": "Issue #417。調査で定義されたマーケティング用語。カナ・漢字の複合を一語にする。",
-        "surface": "ギルティ消費"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "e67e793f5200853c061abfe7ca987962b4ef18f93dbaca4eb3eb21965b4a79c1",
-        "categories": [
-          "term/specialist/information_communications"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/information_communications"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/417",
-          "kind": "independent_source",
-          "reading": "うちゅうでーたせんたー",
-          "reference": "https://www.ntt.com/about-us/press-releases/news/article/2026/1109.html",
-          "related_references": [
-            "https://www.tel.co.jp/museum/magazine/report/202611_01/",
-            "https://k-tai.watch.impress.co.jp/docs/news/2156875.html"
-          ],
-          "source_note": "各語の通常読みを連結。宇宙でのデータ処理基盤を指す複合語。",
-          "source_sha256": "25349b871425285377b60df4aec27cf51351c4981e1ce99c44bd35b9cbde1645",
-          "surface": "宇宙データセンター"
-        },
-        "reading": "うちゅうでーたせんたー",
-        "reason": "Issue #417。各語の通常読みを連結。宇宙でのデータ処理基盤を指す複合語。",
-        "surface": "宇宙データセンター"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "310e521998dbc4ab0d1d1e417b04897f06ab23c7259858a93b56f8b8c6628697",
-        "categories": [
-          "facility/commercial/shopping"
-        ],
-        "evidence": {
-          "categories": [
-            "facility/commercial/shopping"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/416",
-          "kind": "independent_source",
-          "reading": "りびっと",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000310.000146951.html",
-          "related_references": [
-            "https://www.livit.jregroup.ne.jp/company/index.html",
-            "https://www.livit.jregroup.ne.jp/detail/2260"
-          ],
-          "source_note": "運営会社が発表した駅直結商業施設の新名称。会社名として重複登録しない。",
-          "source_sha256": "0b40f378fc32e1629ca0cb7dafe947c6399817a971ff61b5ba5c8b1e55ea7589",
-          "surface": "LiViT"
-        },
-        "reading": "りびっと",
-        "reason": "Issue #416。運営会社が発表した駅直結商業施設の新名称。会社名として重複登録しない。",
-        "surface": "LiViT"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "7e5a3451598b01819d1d65c872f25e3535e5eff2abbd3c13fd3e2ae597e990e8",
-        "categories": [
-          "facility/commercial/shopping"
-        ],
-        "evidence": {
-          "categories": [
-            "facility/commercial/shopping"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/416",
-          "kind": "independent_source",
-          "reading": "ひびえさかいひがし",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000114.000076595.html",
-          "related_references": [
-            "https://www.nankai.co.jp/news/241203.html",
-            "https://www.nankai.co.jp/news/260224_1.html",
-            "https://hivie-sakaihigashi.jp/"
-          ],
-          "source_note": "運営会社の商業施設名。堺東の読みは南海電鉄の駅案内に従う。",
-          "source_sha256": "1b1c4571ed38ddeb485062f390ece5f80b1b09102db72b2634c0606d040f0507",
-          "surface": "HiViE堺東"
-        },
-        "reading": "ひびえさかいひがし",
-        "reason": "Issue #416。運営会社の商業施設名。堺東の読みは南海電鉄の駅案内に従う。",
-        "surface": "HiViE堺東"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "f3fff483f91b0ca87cbfd4d31b0b1899c022e5b172a5d2f1027a717f0fd99a40",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/415",
-          "kind": "independent_source",
-          "reading": "どんど",
-          "reference": "https://stract.co.jp/business/dondo",
-          "related_references": [
-            "https://stract.co.jp/news/detail/pr81Dndo",
-            "https://stract.co.jp/news/detail/pr79Dndo"
-          ],
-          "source_note": "運営元が示したアプリの改称後の名称。大文字を保持。",
-          "source_sha256": "062f4475951fb68d4585988607d0efc2e24d5fed3b9643adfb4735e068ea89c6",
-          "surface": "DONDO"
-        },
-        "reading": "どんど",
-        "reason": "Issue #415。運営元が示したアプリの改称後の名称。大文字を保持。",
-        "surface": "DONDO"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "6247d2148fbb4f8791dbb9e28cf86e207d4536167c351068a9b534181ed7636a",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/415",
-          "kind": "independent_source",
-          "reading": "うれてくえーあい",
-          "reference": "https://stract.co.jp/news/detail/pr82Urtk",
-          "related_references": [
-            "https://stract.co.jp/business/ureteku-ai",
-            "https://stract.co.jp/news/detail/pr79Dndo"
-          ],
-          "source_note": "運営元が示したEC向けサービス名。大小文字と空白を保持。",
-          "source_sha256": "6913ea4bf1a332711035ac84feb782d0b1507279b12266bb81d48c70f82e9b3a",
-          "surface": "ureteku AI"
-        },
-        "reading": "うれてくえーあい",
-        "reason": "Issue #415。運営元が示したEC向けサービス名。大小文字と空白を保持。",
-        "surface": "ureteku AI"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "65c7b95c74d0aac878eb34f18d7bd20061d6f00182e45d3bc4d3776220b39b29",
-        "categories": [
-          "work_game"
-        ],
-        "evidence": {
-          "categories": [
-            "work_game"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/414",
-          "kind": "independent_source",
-          "reading": "しのびねくさす",
-          "reference": "https://corp.marv.jp/pr/20260803-001846.html",
-          "related_references": [
-            "https://hpgames.jp/shinovi-nexus/",
-            "https://prtimes.jp/main/html/rd/p/000002312.000016719.html",
-            "https://prtimes.jp/main/html/rd/p/000002302.000016719.html"
-          ],
-          "source_note": "公式が単独でも使う作品名。副題や略称の補完は行わない。",
-          "source_sha256": "76d0c08701e56937cc58444b239a24b1195a51c075b582a125dba575b8c1b1b1",
-          "surface": "シノビNEXUS"
-        },
-        "reading": "しのびねくさす",
-        "reason": "Issue #414。公式が単独でも使う作品名。副題や略称の補完は行わない。",
-        "surface": "シノビNEXUS"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "a81d21c9c61f05828c162ea40a965501878958248da92dce99e95c40181a1ecf",
-        "categories": [
-          "work_anime"
-        ],
-        "evidence": {
-          "categories": [
-            "work_anime"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/414",
-          "kind": "independent_source",
-          "reading": "むるしえらご",
-          "reference": "https://www.satelight.co.jp/works/murcielago-%E3%83%A0%E3%83%AB%E3%82%B7%E3%82%A8%E3%83%A9%E3%82%B4/",
-          "related_references": [
-            "https://murcielago-anime.com/news/index00020000.html",
-            "https://nbcuni.co.jp/anime/lineup/2025/index05440000.html",
-            "https://magazine.jp.square-enix.com/top/comics/detail/9784757542907/"
-          ],
-          "source_note": "制作会社のアニメ題名。アクセント記号と前後のハイフンを保持。",
-          "source_sha256": "9c0f9b4954c404c43e9f0386cc057ea7ec703a22cbee3576730da3cb9ff18bc2",
-          "surface": "MURCIÉLAGO-ムルシエラゴ-"
-        },
-        "reading": "むるしえらご",
-        "reason": "Issue #414。制作会社のアニメ題名。アクセント記号と前後のハイフンを保持。",
-        "surface": "MURCIÉLAGO-ムルシエラゴ-"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "ba72a2096bf445377c01f886197d903f27816a2f5477f4fcb5233112384a3294",
-        "categories": [
-          "character"
-        ],
-        "evidence": {
-          "categories": [
-            "character"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/414",
-          "kind": "independent_source",
-          "reading": "こうこう",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000390.000096124.html",
-          "related_references": [
-            "https://www.youtube.com/watch?v=W32xgxaPwsQ",
-            "https://prtimes.jp/main/html/rd/p/000000462.000096124.html"
-          ],
-          "source_note": "ゲームの公式キャラクター名。一般語「高校」「航行」などを考慮し低優先。 カナ読みは公式キャラクター動画のタイトルも参照。",
-          "source_sha256": "aa6abc37d2724bed66023a551f34d3f80a1792bbd62795d5d339557ffcfbd729",
-          "surface": "爻光"
-        },
-        "reading": "こうこう",
-        "reason": "Issue #414。ゲームの公式キャラクター名。一般語「高校」「航行」などを考慮し低優先。",
-        "surface": "爻光"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "9da9121c9817e9355afd22e1613fd3be25f2d2a39b6d2caecfd9db87c7af7463",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/413",
-          "kind": "independent_source",
-          "reading": "ぱすばびーぷり",
-          "reference": "https://global.yamaha-motor.com/jp/news/2026/1112/babbypri.html",
-          "related_references": [],
-          "source_note": "ヤマハ発動機の商品シリーズ名。大小文字と空白を保持。",
-          "source_sha256": "a6cc7bc3ad2f537aa7ab397f5f7afddd56de03e95097b6ec48ea7a39be42d24d",
-          "surface": "PAS babby pri"
-        },
-        "reading": "ぱすばびーぷり",
-        "reason": "Issue #413。ヤマハ発動機の商品シリーズ名。大小文字と空白を保持。",
-        "surface": "PAS babby pri"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "509db4c666ed0dcd4010a97ef553c3f549d483cc5c01a01ff4bf795151859700",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/413",
-          "kind": "independent_source",
-          "reading": "あいすあにまるあんどこ",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000215.000021190.html",
-          "related_references": [
-            "https://deagostini.jp/sn/ice/pekets/",
-            "https://deagostini.jp/post/faq-202610151642"
-          ],
-          "source_note": "メーカーが示した玩具シリーズ名。全角記号と末尾のピリオドを保持。",
-          "source_sha256": "b5e81214d3bce84a592c44348c173c20cd73d1a1a9f997869f15cc511bb3ada2",
-          "surface": "アイスアニマル＆Co."
-        },
-        "reading": "あいすあにまるあんどこ",
-        "reason": "Issue #413。メーカーが示した玩具シリーズ名。全角記号と末尾のピリオドを保持。",
-        "surface": "アイスアニマル＆Co."
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "ef1b9416e73fa74253242678fe93426f08d5cf83d2c7957c07fbb83435475013",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/413",
-          "kind": "independent_source",
-          "reading": "いっつそーみー",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000107.000066939.html/",
-          "related_references": [
-            "https://hallmark.jp/collections/its-so-me",
-            "https://hallmark.jp/products/852580"
-          ],
-          "source_note": "発売元が示したチャームシリーズ名。アポストロフィ・空白・感嘆符を保持。",
-          "source_sha256": "f7e40c3ac6bfa7ccc3b8e58aeb15d951339243233f62b765bd9ee3fea3bd9204",
-          "surface": "It's So Me!"
-        },
-        "reading": "いっつそーみー",
-        "reason": "Issue #413。発売元が示したチャームシリーズ名。アポストロフィ・空白・感嘆符を保持。",
-        "surface": "It's So Me!"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "9e87e06feb852ed1ef96a2992fa6618f13258daf89745623986547e2cbc81598",
-        "categories": [
-          "term/specialist/economics_management"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/economics_management"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/412",
-          "kind": "independent_source",
-          "reading": "こどもにーさ",
-          "reference": "https://info.monex.co.jp/nisa/kodomo-nisa/guide/index.html",
-          "related_references": [
-            "https://info.monex.co.jp/news/2026/20260929_02.html",
-            "https://info.monex.co.jp/news/2026/20261001_04.html",
-            "https://www.fsa.go.jp/policy/nisa2/know/index.html"
-          ],
-          "source_note": "証券会社が使う少額投資非課税制度の通称。NISAの慣用読みを連結。",
-          "surface": "こどもNISA"
-        },
-        "reading": "こどもにーさ",
-        "reason": "Issue #412。証券会社が使う少額投資非課税制度の通称。NISAの慣用読みを連結。",
-        "surface": "こどもNISA"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "a41d02e621a41e87d7330abedada1714067825223a6c443c8d4de30ac7cefede",
+        "candidate_key": "ca67c34ac13d488be9b3a6d5f82deb89ff5793a89c1bcc47c4459ffe9c4f709d",
         "categories": [
           "term/general/neologisms_trends_youth_language"
         ],
@@ -2029,182 +1041,163 @@
           "categories": [
             "term/general/neologisms_trends_youth_language"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/412",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/454",
           "kind": "independent_source",
-          "reading": "あてんしょんでとっくす",
-          "reference": "https://www.shibuya109.co.jp/shibuya109lab/reports/20251209/",
-          "related_references": [
-            "https://www.shibuya109.co.jp/news/z%E4%B8%96%E4%BB%A3%E3%81%AE%E3%82%A2%E3%83%86%E3%83%B3%E3%82%B7%E3%83%A7%E3%83%B3%E3%83%BB%E3%83%87%E3%83%88%E3%83%83%E3%82%AF%E3%82%B9%E3%81%AB%E9%96%A2%E3%81%99%E3%82%8B%E8%AA%BF%E6%9F%BB/",
-            "https://www.shibuya109.co.jp/shibuya109lab/reports/20260601/",
-            "https://www.itmedia.co.jp/mobile/articles/2607/29/news028_2.html"
-          ],
-          "source_note": "若者の生活・消費動向を表す語。中黒を含む表記を採用。",
-          "source_sha256": "7f1c99f880e58f3fb09dfc5b93801075e7e1bda0dc675961280e7492024c8dee",
-          "surface": "アテンション・デトックス"
+          "reading": "どぱる",
+          "reference": "https://dictionary.sanseido-publ.co.jp/shingo/2026/best10/Preferenceall.html",
+          "source_note": "三省堂の選評で自動詞五段と明記。Mozcの「ググる」「ミスる」と同じ五段動詞の接続を使う。",
+          "source_sha256": "3af3fa5c5069a2dbc58e6b8c67e9daaec293269c5a58c92aa7b11cb62052eb9b",
+          "surface": "ドパる"
         },
-        "reading": "あてんしょんでとっくす",
-        "reason": "Issue #412。若者の生活・消費動向を表す語。中黒を含む表記を採用。",
-        "surface": "アテンション・デトックス"
+        "reading": "どぱる",
+        "reason": "Issue #454。三省堂の選評で自動詞五段と明記。Mozcの「ググる」「ミスる」と同じ五段動詞の接続を使う。",
+        "surface": "ドパる"
       },
       {
         "action": "add",
         "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
+          "cost": 7400,
+          "left_id": 841,
+          "right_id": 841
         },
         "baseline": null,
-        "candidate_key": "9235f2a02a04e6c0c042202edc2ba73c25c299e3db48ecff4b8e94acbfe6bfda",
+        "candidate_key": "593511fde47199342686bbce846443ea6cd8ad85bfeb567a2e199c8e8d43c286",
         "categories": [
-          "facility/residential/mixed_use_building"
+          "term/general/neologisms_trends_youth_language"
         ],
         "evidence": {
           "categories": [
-            "facility/residential/mixed_use_building"
+            "term/general/neologisms_trends_youth_language"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/411",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/454",
           "kind": "independent_source",
-          "reading": "ここぞ",
-          "reference": "https://www.city.kumagaya.lg.jp/kurashi/shimin/daini/chuosyogaikatsudo.html",
-          "related_references": [
-            "https://www.city.kumagaya.lg.jp/shicho/kaiken/r8/R80731kishakaiken.html",
-            "https://www.city.kumagaya.lg.jp/kurashi/shimin/daini/dai2chuoaisyo.html"
-          ],
-          "source_note": "熊谷市の生涯活動センターの愛称。「ここぞ」と同音のため低優先。",
-          "surface": "COCOZO"
+          "reading": "どぱっ",
+          "reference": "https://dictionary.sanseido-publ.co.jp/shingo/2026/best10/Preferenceall.html",
+          "source_note": "「ドパる」のラ行五段の促音便。「た」「て」の接続用。",
+          "source_sha256": "3af3fa5c5069a2dbc58e6b8c67e9daaec293269c5a58c92aa7b11cb62052eb9b",
+          "surface": "ドパっ"
         },
-        "reading": "ここぞ",
-        "reason": "Issue #411。熊谷市の生涯活動センターの愛称。「ここぞ」と同音のため低優先。",
-        "surface": "COCOZO"
+        "reading": "どぱっ",
+        "reason": "Issue #454。「ドパる」のラ行五段の促音便。「た」「て」の接続用。",
+        "surface": "ドパっ"
       },
       {
         "action": "add",
         "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
+          "cost": 7400,
+          "left_id": 839,
+          "right_id": 839
         },
         "baseline": null,
-        "candidate_key": "3afe3752f86669fa21020f2c4fb164323c85cc0785b137fae29901a2c2ca51f0",
+        "candidate_key": "cf89ed764e180f9cef763f9cc0dfbf53876e1afd040e14910ac607803963ae17",
         "categories": [
-          "organization"
+          "term/general/neologisms_trends_youth_language"
         ],
         "evidence": {
           "categories": [
-            "organization"
+            "term/general/neologisms_trends_youth_language"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/410",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/454",
           "kind": "independent_source",
-          "reading": "たばやほーるでぃんぐす",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000528.000003197.html",
-          "related_references": [
-            "https://www.tabaya-holdings.co.jp/corporate-profile/message/"
-          ],
-          "source_note": "公式発表にある改称後の企業名。英字の大小を保持。",
-          "source_sha256": "4f120d036950b808987b1f97e03a1b814e50dcd78372fbf44e8eaac20a5c894b",
-          "surface": "TABAYAホールディングス"
+          "reading": "どぱら",
+          "reference": "https://dictionary.sanseido-publ.co.jp/shingo/2026/best10/Preferenceall.html",
+          "source_note": "「ドパる」のラ行五段の未然形。「ない」などの接続用。",
+          "source_sha256": "3af3fa5c5069a2dbc58e6b8c67e9daaec293269c5a58c92aa7b11cb62052eb9b",
+          "surface": "ドパら"
         },
-        "reading": "たばやほーるでぃんぐす",
-        "reason": "Issue #410。公式発表にある改称後の企業名。英字の大小を保持。",
-        "surface": "TABAYAホールディングス"
+        "reading": "どぱら",
+        "reason": "Issue #454。「ドパる」のラ行五段の未然形。「ない」などの接続用。",
+        "surface": "ドパら"
       },
       {
         "action": "add",
         "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
+          "cost": 7400,
+          "left_id": 842,
+          "right_id": 842
         },
         "baseline": null,
-        "candidate_key": "88a708f264120ab13382fa6b2d45d1b35adc62ec9f3027fb79d69f5111be6eee",
+        "candidate_key": "0e18e0a453f6bd832d9eb3894a03f9433224274499d5555b97f655ecfdf4f419",
         "categories": [
-          "product"
+          "term/general/neologisms_trends_youth_language"
         ],
         "evidence": {
           "categories": [
-            "product"
+            "term/general/neologisms_trends_youth_language"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/410",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/454",
           "kind": "independent_source",
-          "reading": "りるぶらいと",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000021.000175182.html",
-          "related_references": [],
-          "source_note": "メーカー名から独立した白衣・ユニフォームのブランド名。商品辞書に収録。",
-          "source_sha256": "a81bdc55c7f3cad845fa5ef50ab84df639bcba9769907b028884f7f47384f1ee",
-          "surface": "Lilbright"
+          "reading": "どぱり",
+          "reference": "https://dictionary.sanseido-publ.co.jp/shingo/2026/best10/Preferenceall.html",
+          "source_note": "「ドパる」のラ行五段の連用形。「ます」などの接続用。",
+          "source_sha256": "3af3fa5c5069a2dbc58e6b8c67e9daaec293269c5a58c92aa7b11cb62052eb9b",
+          "surface": "ドパり"
         },
-        "reading": "りるぶらいと",
-        "reason": "Issue #410。メーカー名から独立した白衣・ユニフォームのブランド名。商品辞書に収録。",
-        "surface": "Lilbright"
+        "reading": "どぱり",
+        "reason": "Issue #454。「ドパる」のラ行五段の連用形。「ます」などの接続用。",
+        "surface": "ドパり"
       },
       {
         "action": "add",
         "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
+          "cost": 7400,
+          "left_id": 833,
+          "right_id": 833
         },
         "baseline": null,
-        "candidate_key": "2f66008f0dbb5c5f30e801151c64b44653101e6f8bfabcf25ffb376ef159aeff",
+        "candidate_key": "56264fb37b1a0d70a944e4680c008c5a4ea9297582d9145403ec5b523773a42a",
         "categories": [
-          "organization"
+          "term/general/neologisms_trends_youth_language"
         ],
         "evidence": {
           "categories": [
-            "organization"
+            "term/general/neologisms_trends_youth_language"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/410",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/454",
           "kind": "independent_source",
-          "reading": "しんじょるて",
-          "reference": "https://www.atpress.ne.jp/news/604783",
-          "related_references": [
-            "https://www.jorte.com/shin/"
-          ],
-          "source_note": "公式のカレンダーサービス名。中黒を保持。",
-          "source_sha256": "93a431ecd3a0f92e157534491c7e75d528c65dad0bf975d6be1ff6cffca8b1d0",
-          "surface": "シン・ジョルテ"
+          "reading": "どぱれ",
+          "reference": "https://dictionary.sanseido-publ.co.jp/shingo/2026/best10/Preferenceall.html",
+          "source_note": "「ドパる」のラ行五段の仮定形。「ば」の接続用。",
+          "source_sha256": "3af3fa5c5069a2dbc58e6b8c67e9daaec293269c5a58c92aa7b11cb62052eb9b",
+          "surface": "ドパれ"
         },
-        "reading": "しんじょるて",
-        "reason": "Issue #410。公式のカレンダーサービス名。中黒を保持。",
-        "surface": "シン・ジョルテ"
+        "reading": "どぱれ",
+        "reason": "Issue #454。「ドパる」のラ行五段の仮定形。「ば」の接続用。",
+        "surface": "ドパれ"
       },
       {
         "action": "add",
         "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
+          "cost": 7400,
+          "left_id": 838,
+          "right_id": 838
         },
         "baseline": null,
-        "candidate_key": "1ca00aa817f3d97d3b3cab9d0d8ba958ff558fc8e73d9bcc2e26651350e6af94",
+        "candidate_key": "81eab151f7ebaabec667c8748b551b1995d2b0d41c0571354100adceee8eb5ce",
         "categories": [
-          "organization"
+          "term/general/neologisms_trends_youth_language"
         ],
         "evidence": {
           "categories": [
-            "organization"
+            "term/general/neologisms_trends_youth_language"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/410",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/454",
           "kind": "independent_source",
-          "reading": "ぜゔぉ",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000196.000056138.html",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000334.000085339.html",
-            "https://www.lgsta.jp/zevo/index.html"
-          ],
-          "source_note": "公式発表の行政向けサービス名。小文字と公式カナの「ヴォ」を保持。",
-          "source_sha256": "98eadeba30ff8afac943118e77acdb0c54afa3a877d6d82cd2d21663121110e0",
-          "surface": "zevo"
+          "reading": "どぱろ",
+          "reference": "https://dictionary.sanseido-publ.co.jp/shingo/2026/best10/Preferenceall.html",
+          "source_note": "「ドパる」のラ行五段の未然形。「う」の接続用。",
+          "source_sha256": "3af3fa5c5069a2dbc58e6b8c67e9daaec293269c5a58c92aa7b11cb62052eb9b",
+          "surface": "ドパろ"
         },
-        "reading": "ぜゔぉ",
-        "reason": "Issue #410。公式発表の行政向けサービス名。小文字と公式カナの「ヴォ」を保持。",
-        "surface": "zevo"
+        "reading": "どぱろ",
+        "reason": "Issue #454。「ドパる」のラ行五段の未然形。「う」の接続用。",
+        "surface": "ドパろ"
       },
       {
         "action": "add",
@@ -2214,27 +1207,26 @@
           "right_id": 1851
         },
         "baseline": null,
-        "candidate_key": "f261593778468f7542dbb3b452832b5600e28c93ea25f1e8a20f1d4b0e14d0da",
+        "candidate_key": "3842fc7e2eaed38a8d99ccfd1b7e41511cce5b6f45141f30f2013c85749b8d32",
         "categories": [
-          "vehicle"
+          "term/general/food_drink_cooking"
         ],
         "evidence": {
           "categories": [
-            "vehicle"
+            "term/general/food_drink_cooking"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/408",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/454",
           "kind": "independent_source",
-          "reading": "あゔぁんしあ",
-          "reference": "https://global.honda/jp/news/2026/4261120.html",
-          "related_references": [],
-          "source_note": "ホンダの車名。公式カナの「ヴァ」を保持。",
-          "source_sha256": "ed73556ae5f583d30c1714d7d40dddf94e142374aeddc7fd6def5d9c0b252b57",
-          "surface": "AVANCIER"
+          "reading": "はいとくぐるめ",
+          "reference": "https://corporate.gnavi.co.jp/release/2026/gztd6exqxd/",
+          "source_note": "ぐるなびの「今年の一皿」で食ジャンルの表記を確認。「背徳」と「グルメ」の読みを連結。",
+          "source_sha256": "22b506d2a8e06a2043fd02f2f3a1196ee346365bdc89955fe9ca224ce38bee0e",
+          "surface": "背徳グルメ"
         },
-        "reading": "あゔぁんしあ",
-        "reason": "Issue #408。ホンダの車名。公式カナの「ヴァ」を保持。",
-        "surface": "AVANCIER"
+        "reading": "はいとくぐるめ",
+        "reason": "Issue #454。ぐるなびの「今年の一皿」で食ジャンルの表記を確認。「背徳」と「グルメ」の読みを連結。",
+        "surface": "背徳グルメ"
       },
       {
         "action": "add",
@@ -2244,30 +1236,84 @@
           "right_id": 1851
         },
         "baseline": null,
-        "candidate_key": "2f17d89be12adfe73e163e7c813c95f89b1dd18279e2939c06a50c37bfb67391",
+        "candidate_key": "0df32fc63a452bb4b87d20282cc7779256e3cc7224913e507601a80dac401959",
         "categories": [
-          "term/specialist/chemistry_life_sciences"
+          "term/general/neologisms_trends_youth_language"
         ],
         "evidence": {
           "categories": [
-            "term/specialist/chemistry_life_sciences"
+            "term/general/neologisms_trends_youth_language"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/407",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/448",
           "kind": "independent_source",
-          "reading": "ろんぐりーどしーけんしんぐ",
-          "reference": "https://www.nagoya-u.ac.jp/researchinfo/result/2026/10/rna-2.html",
-          "related_references": [
-            "https://www.ncchd.go.jp/press/2025/1121.html",
-            "https://www3.kufm.kagoshima-u.ac.jp/intmed3/info/380-2026-06-20-19-19-10.html"
-          ],
-          "source_note": "大学・医療研究機関で定着した解析技術の表記を一語にする。",
-          "source_sha256": "5441c14eb161fef42f536a94de41bf0e3a4deb1d5d5b928e54b6351eda861c5b",
-          "surface": "ロングリードシーケンシング"
+          "reading": "めつぽーず",
+          "reference": "https://prtimes.jp/main/html/rd/p/000000226.000026876.html",
+          "source_note": "渋谷トレンドリサーチでポーズの名称を確認。元の掛け声「滅（めつ）」に「ポーズ」を連結。",
+          "source_sha256": "5db07138abb777d7b3c32dfde1a3974f0680e6530a2933f18ed3e49537bfa3dd",
+          "surface": "滅ポーズ"
         },
-        "reading": "ろんぐりーどしーけんしんぐ",
-        "reason": "Issue #407。大学・医療研究機関で定着した解析技術の表記を一語にする。",
-        "surface": "ロングリードシーケンシング"
+        "reading": "めつぽーず",
+        "reason": "Issue #448。渋谷トレンドリサーチでポーズの名称を確認。元の掛け声「滅（めつ）」に「ポーズ」を連結。",
+        "surface": "滅ポーズ"
+      },
+      {
+        "action": "add",
+        "added_record": {
+          "cost": 8800,
+          "left_id": 1851,
+          "right_id": 1851
+        },
+        "baseline": null,
+        "candidate_key": "41d7057fc945972f488d8a8d34d9926838b43ad13bebaee7d2a3018685eb9591",
+        "categories": [
+          "term/general/food_drink_cooking"
+        ],
+        "evidence": {
+          "categories": [
+            "term/general/food_drink_cooking"
+          ],
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/448",
+          "kind": "independent_source",
+          "reading": "どばいちょこもち",
+          "reference": "https://corp.every.tv/news/20260618",
+          "source_note": "デリッシュキッチンの料理名を採用。ユーザー指定の漢字表記を登録。",
+          "source_sha256": "f5bd50416a3d659d1857e10cc27c24f588306641ab8f599cae7ca019f785194f",
+          "surface": "ドバイチョコ餅"
+        },
+        "reading": "どばいちょこもち",
+        "reason": "Issue #448。デリッシュキッチンの料理名を採用。ユーザー指定の漢字表記を登録。",
+        "surface": "ドバイチョコ餅"
+      },
+      {
+        "action": "add",
+        "added_record": {
+          "cost": 9400,
+          "left_id": 1920,
+          "right_id": 1920
+        },
+        "baseline": null,
+        "candidate_key": "cf359e169b407f12fe438e9d1b743e224491257bd61a021bb18148a6cce4e1b4",
+        "categories": [
+          "term/general/neologisms_trends_youth_language"
+        ],
+        "evidence": {
+          "categories": [
+            "term/general/neologisms_trends_youth_language"
+          ],
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/448",
+          "kind": "independent_source",
+          "reading": "りくりゅう",
+          "reference": "https://newsdig.tbs.co.jp/articles/-/3124269?display=1",
+          "source_note": "フィギュアスケートのペアの愛称。ユーザー指定により、ひらがな同形を一語として登録。",
+          "source_sha256": "f273f404365972307e66f03f3d3025e29ec75fe5e102b8135a126ac6c1be1d57",
+          "surface": "りくりゅう"
+        },
+        "reading": "りくりゅう",
+        "reason": "Issue #448。フィギュアスケートのペアの愛称。ユーザー指定により、ひらがな同形を一語として登録。",
+        "surface": "りくりゅう"
       },
       {
         "action": "add",
@@ -2277,31 +1323,26 @@
           "right_id": 1851
         },
         "baseline": null,
-        "candidate_key": "036b1235e51c16dc28683465a14aa69249b1594f050d05a3da352d197a699055",
+        "candidate_key": "4f64bec8233ffcf99bcfb2bb1556b81f91176a42f485840421935807f9648b0c",
         "categories": [
-          "term/specialist/chemistry_life_sciences"
+          "term/general/internet_slang_culture"
         ],
         "evidence": {
           "categories": [
-            "term/specialist/chemistry_life_sciences"
+            "term/general/internet_slang_culture"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/407",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/443",
           "kind": "independent_source",
-          "reading": "ひかりきんせつひょうしきほう",
-          "reference": "https://www.riken.jp/press/2026/20261119_1/index.html",
-          "related_references": [
-            "https://www.jst.go.jp/pr/announce/20261119/index.html",
-            "https://cir.nii.ac.jp/crid/1390869150136372864",
-            "https://media.raxus.inc/news/riken-optical-photocatalyst-labeling/"
-          ],
-          "source_note": "研究機関が用いる手法名。各構成語の通常読みを連結。",
-          "source_sha256": "425577d459f5bc125b899f4735631576b74ce49b65a4db54400ae212214bde48",
-          "surface": "光近接標識法"
+          "reading": "せろがき",
+          "reference": "https://prtimes.jp/main/html/rd/p/000000035.000017469.html",
+          "source_note": "AMFの調査に掲載された俗語の表記。カタカナ表記から読みを確認。",
+          "source_sha256": "dff07f63a621c0b0797839556235a9e3d2fd54d8cb3a538ac78d1d4d66613136",
+          "surface": "セロガキ"
         },
-        "reading": "ひかりきんせつひょうしきほう",
-        "reason": "Issue #407。研究機関が用いる手法名。各構成語の通常読みを連結。",
-        "surface": "光近接標識法"
+        "reading": "せろがき",
+        "reason": "Issue #443。AMFの調査に掲載された俗語の表記。カタカナ表記から読みを確認。",
+        "surface": "セロガキ"
       },
       {
         "action": "add",
@@ -2311,2237 +1352,36 @@
           "right_id": 1851
         },
         "baseline": null,
-        "candidate_key": "b0f096b1cf3172990f9d35ea1c8e228c585892ea0c884422dc752d9c3f60ea8c",
+        "candidate_key": "17a674b45e28a7b3fd8d8c9087915c074f55eca9d1fde104d2667d8924a46501",
         "categories": [
-          "facility/recreation/outdoor_nature"
+          "term/general/neologisms_trends_youth_language"
         ],
         "evidence": {
           "categories": [
-            "facility/recreation/outdoor_nature"
+            "term/general/neologisms_trends_youth_language"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/406",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/443",
           "kind": "independent_source",
-          "reading": "こうべねっとじゃんぐる",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000009.000111517.html",
-          "related_references": [
-            "https://kobeagripark.jp/event/%E3%80%90kobe-net-jungle%E3%80%91-2026%E5%B9%B411%E6%9C%8821%E6%97%A5-open/"
-          ],
-          "source_note": "常設の屋外アスレチック施設名。英大文字と空白を保持。",
-          "source_sha256": "9f8b59b43ab65ec40d97051a0b697d2f0ab9e27ac4295f78635356199ed761dd",
-          "surface": "KOBE NET JUNGLE"
-        },
-        "reading": "こうべねっとじゃんぐる",
-        "reason": "Issue #406。常設の屋外アスレチック施設名。英大文字と空白を保持。",
-        "surface": "KOBE NET JUNGLE"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "366f4acf1296b9acfdbf04b771ff61883a8996147391844abcd507ee29850f7c",
-        "categories": [
-          "facility/sports/gymnasium"
-        ],
-        "evidence": {
-          "categories": [
-            "facility/sports/gymnasium"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/406",
-          "kind": "independent_source",
-          "reading": "ちくまあくてぃおありーな",
-          "reference": "https://www.city.chikuma.lg.jp/kanko_bunka_sports/kihonkousou/12715.html",
-          "related_references": [
-            "https://www.aktio.co.jp/news/2026/1104_1.html",
-            "https://www.city.chikuma.lg.jp/kosodate_kyoiku/kenzenikusei_seishonen/3333.html"
-          ],
-          "source_note": "市の新体育館の公式愛称。地名とネーミングライツ名を合わせて収録。",
-          "source_sha256": "f26ffa34b08683b126fc9a331bc370cd2b485ebc5cbf8fe48af4dbfffd9482f0",
-          "surface": "千曲AKTIOアリーナ"
-        },
-        "reading": "ちくまあくてぃおありーな",
-        "reason": "Issue #406。市の新体育館の公式愛称。地名とネーミングライツ名を合わせて収録。",
-        "surface": "千曲AKTIOアリーナ"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "aa930991252d85f557f7339ecb0aa56adf6770d2fcaf1cf9ab7cbcc8a8d23bd7",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/405",
-          "kind": "independent_source",
-          "reading": "ばふみー",
-          "reference": "https://newsroom.kddi.com/news/detail/kddi_nr-1103_4633.html",
-          "related_references": [],
-          "source_note": "KDDIが発表した対話サービス名。公式カナを採用。",
-          "source_sha256": "668afcba6be50ea1ba03a76db99b803d43293c48910b174b54c2c62aa5439ee4",
-          "surface": "Buffmee"
-        },
-        "reading": "ばふみー",
-        "reason": "Issue #405。KDDIが発表した対話サービス名。公式カナを採用。",
-        "surface": "Buffmee"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "2acd29b0947c972155e07a62ee5433f123e01b89e215e97f5f991e9f70db2450",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/405",
-          "kind": "independent_source",
-          "reading": "はびー",
-          "reference": "https://momentia.jp/app/habee/",
-          "related_references": [
-            "https://www.jti.co.jp/investors/library/press_releases/20261015_J01.html",
-            "https://goodpatch.com/ja/news/20261015_habee"
-          ],
-          "source_note": "提供元のアプリ名とカナを採用。短い読みのため低優先。",
-          "source_sha256": "1a33941c18078646f235fe2734b55018431f4645e5a9f68c0759ebb830e83d02",
-          "surface": "Habee"
-        },
-        "reading": "はびー",
-        "reason": "Issue #405。提供元のアプリ名とカナを採用。短い読みのため低優先。",
-        "surface": "Habee"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "0792adc72b4c523520c719ed23e111c12666db67e34b09ceeb14876a672b276a",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/405",
-          "kind": "independent_source",
-          "reading": "おふりー",
-          "reference": "https://momentia.jp/app/offly/",
-          "related_references": [
-            "https://www.jti.co.jp/investors/library/press_releases/20261015_J01.html"
-          ],
-          "source_note": "提供元のアプリ名とカナを採用。",
-          "source_sha256": "3f31b9bc944758e27bb49405d16a84272a920a28726b9682b7385878fca5b955",
-          "surface": "Offly"
-        },
-        "reading": "おふりー",
-        "reason": "Issue #405。提供元のアプリ名とカナを採用。",
-        "surface": "Offly"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "0b797e85c072bf4a1f841a52c9892b4d18523eb4cd186b03e5bb2a1458b9da25",
-        "categories": [
-          "work_game"
-        ],
-        "evidence": {
-          "categories": [
-            "work_game"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/404",
-          "kind": "independent_source",
-          "reading": "さいくりあじゃーにー",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000174.000012970.html",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000160.000012970.html"
-          ],
-          "source_note": "発売元が示すゲーム名。大文字と空白を保持。",
-          "source_sha256": "3bc561ec535e74f51047450bc4d8273581e65c773512f59e44a5b44ebb9b3c17",
-          "surface": "CYCLIA JOURNEY"
-        },
-        "reading": "さいくりあじゃーにー",
-        "reason": "Issue #404。発売元が示すゲーム名。大文字と空白を保持。",
-        "surface": "CYCLIA JOURNEY"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "2336ecae78b8c9585e05a8f592e666ca058db37beb4390b2e7e8d47abeef9393",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/403",
-          "kind": "independent_source",
-          "reading": "ぽっけ",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000521.000043019.html",
-          "related_references": [
-            "https://www.1101.com/store/pocke/index.html"
-          ],
-          "source_note": "公式のバッテリー製品名。アクセント記号を保持し「ぽっけ」と同音のため低優先。",
-          "source_sha256": "b97d464905779bbfaa5af3d22c6de12ad43f8552e06812e4dac3bd96612f4997",
-          "surface": "POCKé"
-        },
-        "reading": "ぽっけ",
-        "reason": "Issue #403。公式のバッテリー製品名。アクセント記号を保持し「ぽっけ」と同音のため低優先。",
-        "surface": "POCKé"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "b30c6a69ee25c79fa38c95fa64575379f0f7c41361df52495ed93636f802bbf0",
-        "categories": [
-          "term/specialist/mathematics_physics"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/mathematics_physics"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/402",
-          "kind": "independent_source",
-          "reading": "りょうしじょうたいすむーじんぐ",
-          "reference": "https://www.riken.jp/press/2026/20261030_2/index.html",
-          "related_references": [
-            "https://optronics-media.com/news/20261102/113697/",
-            "https://www.t.u-tokyo.ac.jp/press/pr2026-10-30-001"
-          ],
-          "source_note": "研究機関が用いる量子情報の手法名。量子状態の通常読みを連結。",
-          "source_sha256": "e4fb9848537514a0af30b33c7c3bd8ec7c0c533ec6cc27435bca2ecb6892e252",
-          "surface": "量子状態スムージング"
-        },
-        "reading": "りょうしじょうたいすむーじんぐ",
-        "reason": "Issue #402。研究機関が用いる量子情報の手法名。量子状態の通常読みを連結。",
-        "surface": "量子状態スムージング"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "f71ff00e8f777fd2fd77005ff8b52be46c4bae296c9ce5c0968afbe4f90cbd21",
-        "categories": [
-          "term/specialist/mathematics_physics"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/mathematics_physics"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/402",
-          "kind": "independent_source",
-          "reading": "ひせんけいほーるじょうたい",
-          "reference": "https://www.tohoku.ac.jp/japanese/2026/11/press20261105-02-nonlinear.html",
-          "related_references": [
-            "https://www.jaea.go.jp/02/press2026/p26110501/",
-            "https://doi.org/10.1016/j.newton.2026.100722"
-          ],
-          "source_note": "研究機関が用いる物性の術語。各構成語の通常読みを連結。",
-          "source_sha256": "d83b4258a6ae4a0cf2ecc4383f9eaab4cb0b63a7df99ebaeeefa1479ac244e91",
-          "surface": "非線形ホール状態"
-        },
-        "reading": "ひせんけいほーるじょうたい",
-        "reason": "Issue #402。研究機関が用いる物性の術語。各構成語の通常読みを連結。",
-        "surface": "非線形ホール状態"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "127a4fb2ee9bb35dc812cb3b23c1a52dd410933417dd3b7d0122bc299fc71dee",
-        "categories": [
-          "station"
-        ],
-        "evidence": {
-          "categories": [
-            "station"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/401",
-          "kind": "independent_source",
-          "reading": "じぇいあーるかいづか",
-          "reference": "https://prtimes.jp/main/html/rd/p/000001021.000037933.html",
-          "related_references": [],
-          "source_note": "JR九州が読み付きで公表した駅名。公式の全角字形を採用。",
-          "source_sha256": "49890c62c01bf45da88cdb23f57e0940bb5dd2b6eaab52b9be6a43bc0e5c47e1",
-          "surface": "ＪＲ貝塚"
-        },
-        "reading": "じぇいあーるかいづか",
-        "reason": "Issue #401。JR九州が読み付きで公表した駅名。公式の全角字形を採用。",
-        "surface": "ＪＲ貝塚"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "0f8cf0023e6718f40c6ede55d36ab9200fce92ad3d5db6960003902ea0cc563e",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/400",
-          "kind": "independent_source",
-          "reading": "にあ",
-          "reference": "https://corporate.jp.sharp/news/260901-b.html",
-          "related_references": [
-            "https://jp.sharp/ai_smartlife/"
-          ],
-          "source_note": "シャープのサービス名。短い読みのため低優先。",
-          "source_sha256": "fe3555e51f3590276971f0b576d3a4a3828d87c11f6288d76f19deeb3a52ef80",
-          "surface": "NIAH"
-        },
-        "reading": "にあ",
-        "reason": "Issue #400。シャープのサービス名。短い読みのため低優先。",
-        "surface": "NIAH"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "ada9a9bccc960dbffb1783e2dca34c43bebfe97997c878a047ef1ad5c13ee32d",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/400",
-          "kind": "independent_source",
-          "reading": "せれんでぃおーとめーしょん",
-          "reference": "https://www.mitsubishielectric.co.jp/fa/news/2026/news_20261118.pdf",
-          "related_references": [
-            "https://www.mitsubishielectric.co.jp/fa/solutions/serendie-automation/index.html"
-          ],
-          "source_note": "三菱電機が示した産業向けソリューション名。大小文字と空白を保持。",
-          "source_sha256": "b1f0165da9ce067799ad58c52656a47bd2eab2cf3fb754f9ab20f26b28819b34",
-          "surface": "Serendie Automation"
-        },
-        "reading": "せれんでぃおーとめーしょん",
-        "reason": "Issue #400。三菱電機が示した産業向けソリューション名。大小文字と空白を保持。",
-        "surface": "Serendie Automation"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "b1eae1b97a0f6904d2bf1d526e86e5dba118bc5ec756b6f0d5e9259e0c4b352d",
-        "categories": [
-          "work_game"
-        ],
-        "evidence": {
-          "categories": [
-            "work_game"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/399",
-          "kind": "independent_source",
-          "reading": "しかい",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000269.000046985.html",
-          "related_references": [
-            "https://game.mages.co.jp/shikai/"
-          ],
-          "source_note": "公式のゲーム名。一般語「司会」「視界」などを考慮し低優先。",
-          "source_sha256": "c08112bcb31295d8c81374fe935d08ce6b26db96791568f09417e6e508c32e11",
-          "surface": "覗怪"
-        },
-        "reading": "しかい",
-        "reason": "Issue #399。公式のゲーム名。一般語「司会」「視界」などを考慮し低優先。",
-        "surface": "覗怪"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "e99746099e3c7e261b00a650820131022e253520fcdd93189b2ed7752b928d47",
-        "categories": [
-          "work_music"
-        ],
-        "evidence": {
-          "categories": [
-            "work_music"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/399",
-          "kind": "independent_source",
-          "reading": "さいあのたいぷ",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000046.000012222.html",
-          "related_references": [
-            "https://store.umaa.net/items/165536331"
-          ],
-          "source_note": "発売元が示したアルバム名。英字の綴りを保持。",
-          "source_sha256": "0c8897d4bf422c456b9c72fad85599fd9ec8cdd94ac4de035adbd1b1d8553fc6",
-          "surface": "Cyanotype"
-        },
-        "reading": "さいあのたいぷ",
-        "reason": "Issue #399。発売元が示したアルバム名。英字の綴りを保持。",
-        "surface": "Cyanotype"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "22961ca23bb11ef99dd687f35ed3c2a6b1e3f164f763ad425573f6202034230f",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/398",
-          "kind": "independent_source",
-          "reading": "ててん",
-          "reference": "https://nolty.jp/teten/",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000563.000082530.html"
-          ],
-          "source_note": "公式の文具シリーズ名。大文字を保持。",
-          "source_sha256": "466683c34dbebc9c6aa4f0a44eb13c4a9422315f51e10e294b35a58a3adf2c03",
-          "surface": "TETEN"
-        },
-        "reading": "ててん",
-        "reason": "Issue #398。公式の文具シリーズ名。大文字を保持。",
-        "surface": "TETEN"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "7e1828f52bfab21c32663049867acecbd187ff838f0966ee2c870760e8cb7df1",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/398",
-          "kind": "independent_source",
-          "reading": "おっとせーふのぶ",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000091.000102847.html",
-          "related_references": [],
-          "source_note": "発売元が示したコントローラー名。英語の大小文字と空白を保持。",
-          "source_sha256": "de795b3eb90e2f46f249c7bfa97d7af909766167f25b6b8cc27ccebae07805d3",
-          "surface": "OttoSafe Knob"
-        },
-        "reading": "おっとせーふのぶ",
-        "reason": "Issue #398。発売元が示したコントローラー名。英語の大小文字と空白を保持。",
-        "surface": "OttoSafe Knob"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "4ecb0218c336be02b5a6acc4570c9b82e14c59738a18e6af3532ddfd9dedfbab",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/398",
-          "kind": "independent_source",
-          "reading": "わいどれすと",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000179.000120309.html",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000135.000120309.html"
-          ],
-          "source_note": "メーカーのチェアシリーズ名。スラッシュを保持。",
-          "source_sha256": "65f0090265e7984681372103ea205c9d5fe0418315dd2dc5b64ddf6aabaecd46",
-          "surface": "WIDE/REST"
-        },
-        "reading": "わいどれすと",
-        "reason": "Issue #398。メーカーのチェアシリーズ名。スラッシュを保持。",
-        "surface": "WIDE/REST"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "1b95bfc84e2e27480b5d5ac08bb389e02ef054acccc589330ae2ec95a7d37b8f",
-        "categories": [
-          "term/specialist/information_communications"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/information_communications"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/397",
-          "kind": "independent_source",
-          "reading": "えんぼでぃどえーあい",
-          "reference": "https://tier4.co.jp/updates/press-release/20250425",
-          "related_references": [
-            "https://spap.jst.go.jp/china/news/261101/rtopic_4_01.html",
-            "https://spap.jst.go.jp/china/news/260502/topic_3_05.html"
-          ],
-          "source_note": "身体性を伴うAIの技術用語。カナと英字を保持。",
-          "source_sha256": "fba75e49013a3f050f25b4fa032a0022538ee0d5eb0bc9e36619219778665838",
-          "surface": "エンボディドAI"
-        },
-        "reading": "えんぼでぃどえーあい",
-        "reason": "Issue #397。身体性を伴うAIの技術用語。カナと英字を保持。",
-        "surface": "エンボディドAI"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "b1e389c2491ed136f20dd67396bbe41faa0ba6d93000601cfc7db8c5190719f8",
-        "categories": [
-          "term/specialist/earth_environment_resources"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/earth_environment_resources"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/397",
-          "kind": "independent_source",
-          "reading": "おふさいとぴーぴーえー",
-          "reference": "https://www.city.ogaki.lg.jp/0000070313.html",
-          "related_references": [
-            "https://www.rikuden.co.jp/press/eigyo.html",
-            "https://release.itmedia.co.jp/release/sj/2026/03/30/26f2f7062fa90f0267936ee129c81095.html"
-          ],
-          "source_note": "再エネ由来電力の調達方式。PPAの字母読みを連結。",
-          "source_sha256": "47f465114dd43b65413e998b37dd5543d69aae2cd7afc0ba5db44fdae6ea0613",
-          "surface": "オフサイトPPA"
-        },
-        "reading": "おふさいとぴーぴーえー",
-        "reason": "Issue #397。再エネ由来電力の調達方式。PPAの字母読みを連結。",
-        "surface": "オフサイトPPA"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "1f7c5b29179385a4c73c5b2d180b2cae2860158b429ebb3bc0fcf07daf4233c3",
-        "categories": [
-          "facility/recreation/park_garden"
-        ],
-        "evidence": {
-          "categories": [
-            "facility/recreation/park_garden"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/396",
-          "kind": "independent_source",
-          "reading": "るふとばうむ",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000226.000003279.html",
-          "related_references": [
-            "https://www.newoman.jp/takanawa/about/",
-            "https://prtimes.jp/main/html/rd/p/000000293.000003279.html"
-          ],
-          "source_note": "常設の屋内庭園・展望空間の固有名称。一般の施設名と区別。",
-          "source_sha256": "3a1d470b69827ef9c7ab5a3538d9c4d1f07aabbdef7c05ce4d3090006a5668f9",
-          "surface": "LUFTBAUM"
-        },
-        "reading": "るふとばうむ",
-        "reason": "Issue #396。常設の屋内庭園・展望空間の固有名称。一般の施設名と区別。",
-        "surface": "LUFTBAUM"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "436bff4bff90c2ed313b45648ccbe62252892ade8824087d2802ed0de5eaf1a8",
-        "categories": [
-          "facility/residential/mixed_use_building"
-        ],
-        "evidence": {
-          "categories": [
-            "facility/residential/mixed_use_building"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/396",
-          "kind": "independent_source",
-          "reading": "おくどあ",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000001.000192893.html",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000003.000192893.html"
-          ],
-          "source_note": "常設地域交流拠点の公式名称。大小文字を保持。",
-          "source_sha256": "b8b7033867819459608468930e210e7e4e750638c3d5974ec770ef6be6243529",
-          "surface": "OkuDoor"
-        },
-        "reading": "おくどあ",
-        "reason": "Issue #396。常設地域交流拠点の公式名称。大小文字を保持。",
-        "surface": "OkuDoor"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "c8456d390fde6813e00f4274f5f22759123e48a1146b14dba2c9daa10c3c297d",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/395",
-          "kind": "independent_source",
-          "reading": "やぎっしゅ",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000044.000101585.html",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000052.000101585.html"
-          ],
-          "source_note": "履歴書作成サービスの運営元表記を採用。",
-          "source_sha256": "6147b60548f37600193ccdac4322b9f5093be51cce859ebf6a6799e082abba48",
-          "surface": "yagish"
-        },
-        "reading": "やぎっしゅ",
-        "reason": "Issue #395。履歴書作成サービスの運営元表記を採用。",
-        "surface": "yagish"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "89307b7539d4f1915d4f9cdf1b7827875d7085dcef925c298e20fcf5ca5f6ad1",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/395",
-          "kind": "independent_source",
-          "reading": "とーふ",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000005.000181227.html",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000016.000181227.html"
-          ],
-          "source_note": "自動記帳サービスの提供元表記を採用。食品名を考慮し低優先。",
-          "source_sha256": "8e8e25d433c9124f6b12467f4599be5e855ee4b9a188373393ba897eab845714",
-          "surface": "tofu"
-        },
-        "reading": "とーふ",
-        "reason": "Issue #395。自動記帳サービスの提供元表記を採用。食品名を考慮し低優先。",
-        "surface": "tofu"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "8022134f042fef852f982df9680b18972da4b77e1254ea418f1cd5effb029512",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/395",
-          "kind": "independent_source",
-          "reading": "みみてぃ",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000025.000166096.html",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000017.000166096.html"
-          ],
-          "source_note": "提供元が示した応対品質評価サービス名。小文字を保持。",
-          "source_sha256": "a2089047d706ab52a0437d00235888314e39f3760e1f6d14d5ff97dbd75cf81c",
-          "surface": "mimity"
-        },
-        "reading": "みみてぃ",
-        "reason": "Issue #395。提供元が示した応対品質評価サービス名。小文字を保持。",
-        "surface": "mimity"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "5e608890f6d619dfdc175affd88504ebe8e9f6d9ddbd6c385e613e723e940131",
-        "categories": [
-          "work_game"
-        ],
-        "evidence": {
-          "categories": [
-            "work_game"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/394",
-          "kind": "independent_source",
-          "reading": "あずーるぷろみりあ",
-          "reference": "https://azurpromilia.jp/",
-          "related_references": [
-            "https://azurpromilia.jp/pre-register",
-            "https://www.4gamer.net/games/784/G078489/20261023011/index_2.html"
-          ],
-          "source_note": "日本公式の英字併記名。大小文字と空白を保持。",
-          "source_sha256": "3ec5159151d975a4cea92c902ebb2835269ad6b3f21879731502b825d4941c5f",
-          "surface": "Azur Promilia"
-        },
-        "reading": "あずーるぷろみりあ",
-        "reason": "Issue #394。日本公式の英字併記名。大小文字と空白を保持。",
-        "surface": "Azur Promilia"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "0e8864e94c4dc6d4a268448efc69a91a485add485f0f1fdbd53f3dc64ed8337e",
-        "categories": [
-          "work_music"
-        ],
-        "evidence": {
-          "categories": [
-            "work_music"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/394",
-          "kind": "independent_source",
-          "reading": "めでぃしねおん",
-          "reference": "https://prtimes.jp/main/html/rd/p/000001945.000055377.html",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000001981.000055377.html"
-          ],
-          "source_note": "発売元が示した作品名。公式の大小文字を保持。",
-          "source_sha256": "4d2eaa7af9c73c3ed4a2aabc4af9626672a1c34897e910d861770cf435172be4",
-          "surface": "MEDiCiNEON"
-        },
-        "reading": "めでぃしねおん",
-        "reason": "Issue #394。発売元が示した作品名。公式の大小文字を保持。",
-        "surface": "MEDiCiNEON"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "d216c951f385a5b8099f84b9e3c88620b760d68d387b52c57c4d64197f8d7ca9",
-        "categories": [
-          "vehicle"
-        ],
-        "evidence": {
-          "categories": [
-            "vehicle"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/393",
-          "kind": "independent_source",
-          "reading": "ろっくくりーく",
-          "reference": "https://global.nissannews.com/ja-JP/releases/release-c5a0ff62941ac0c52350a63ad436790e",
-          "related_references": [
-            "https://blog.nissan.co.jp/DEALER/0114/entry12745"
-          ],
-          "source_note": "日産の複数車種で使う車両グレード名。大文字と空白を保持。",
-          "source_sha256": "f8fc1df4121ee9a20d0142b790bb96e9629b188b6c59dede7a520f4427e090de",
-          "surface": "ROCK CREEK"
-        },
-        "reading": "ろっくくりーく",
-        "reason": "Issue #393。日産の複数車種で使う車両グレード名。大文字と空白を保持。",
-        "surface": "ROCK CREEK"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "ddd90b1d3351b9a83eb40d1fb8aa056588f70b1bb8dce2f85c7e7cc3ed84088b",
-        "categories": [
-          "vehicle"
-        ],
-        "evidence": {
-          "categories": [
-            "vehicle"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/393",
-          "kind": "independent_source",
-          "reading": "らっこ",
-          "reference": "https://byd-pr.jp/press/260727-press/",
-          "related_references": [
-            "https://byd.co.jp/news/2026_0216_303.html",
-            "https://byd-pr.jp/press/%E3%80%90%E9%80%9F%E5%A0%B1%E3%80%91byd%E3%80%81%E6%96%B0%E5%9E%8B-%E8%BB%BDev%E3%80%8Cracco%E3%80%8D%E7%99%BA%E5%A3%B2%EF%BC%92%E9%80%B1%E9%96%93%E3%81%A7%E7%B4%AF%E8%A8%88%E5%8F%97%E6%B3%A81000/"
-          ],
-          "source_note": "BYDの車名。動物名「ラッコ」と同音のため低優先。",
-          "source_sha256": "f159c590068bef4a2d9330b40e2d3ce4b4f97d886e712953548c5f7db95d9037",
-          "surface": "RACCO"
-        },
-        "reading": "らっこ",
-        "reason": "Issue #393。BYDの車名。動物名「ラッコ」と同音のため低優先。",
-        "surface": "RACCO"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "2a251e85066199ae71d9eb3b311307adb5192c9c44c81b30a0ad9416fb7f7a27",
-        "categories": [
-          "term/specialist/economics_management"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/economics_management"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/392",
-          "kind": "independent_source",
-          "reading": "ねいちゃーふぁいなんす",
-          "reference": "https://www.env.go.jp/press/press_05516.html",
-          "related_references": [
-            "https://www.env.go.jp/press/press_05777.html",
-            "https://www.kankyo-business.jp/news/da90f57a-42b6-49ca-b513-f4de4015d769"
-          ],
-          "source_note": "環境省の資料で用いる自然資本関連の金融用語。公式表記を一語にする。",
-          "source_sha256": "f3f64774aebd5d1ad46ab5d1e8d89ed1ee2f049e4bb21ba5d842712db0d785d3",
-          "surface": "ネイチャーファイナンス"
-        },
-        "reading": "ねいちゃーふぁいなんす",
-        "reason": "Issue #392。環境省の資料で用いる自然資本関連の金融用語。公式表記を一語にする。",
-        "surface": "ネイチャーファイナンス"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "c12900df16f12613671934f75cdf06cced6d667fc6ce439325fb01517692de3b",
-        "categories": [
-          "term/specialist/chemistry_life_sciences"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/chemistry_life_sciences"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/392",
-          "kind": "independent_source",
-          "reading": "くうかんとらんすくりぷとみくす",
-          "reference": "https://www.se.kanazawa-u.ac.jp/news/12408",
-          "related_references": [
-            "https://jp.illumina.com/company/news-center/press-releases/2026/582e652d-8a03-475c-87da-db84a18b0b1a.html",
-            "https://kiko-tech.co.jp/news/quanterix-webinar-261106/"
-          ],
-          "source_note": "研究機関が用いる空間オミクスの術語。読みは空間の通常読みを連結。",
-          "source_sha256": "cf2585010a15b837978db6f798e4deef4cac18f722e8fd545a5a34f5ad57e931",
-          "surface": "空間トランスクリプトミクス"
-        },
-        "reading": "くうかんとらんすくりぷとみくす",
-        "reason": "Issue #392。研究機関が用いる空間オミクスの術語。読みは空間の通常読みを連結。",
-        "surface": "空間トランスクリプトミクス"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "a69b086cabbc4716f3c1a8ae68cb0a39d1c7b63a8740b64842d073fe35960f37",
-        "categories": [
-          "facility/entertainment/theater"
-        ],
-        "evidence": {
-          "categories": [
-            "facility/entertainment/theater"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/391",
-          "kind": "independent_source",
-          "reading": "むーむ",
-          "reference": "https://www.city.minato.tokyo.jp/bungeiseibitan/aisyou/aissyou.html",
-          "related_references": [
-            "https://www.minatoartscenter.jp/about/"
-          ],
-          "source_note": "港区の公演・芸術施設の公式愛称。半角チルダを保持。",
-          "source_sha256": "802e5a4548c31ef089a1cb3fd5d58b111ce26095abe17fdfdc8f3be64c362567",
-          "surface": "m~m"
-        },
-        "reading": "むーむ",
-        "reason": "Issue #391。港区の公演・芸術施設の公式愛称。半角チルダを保持。",
-        "surface": "m~m"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "1a37d5eaf2207cd9fffdd3a8b9ebd26432b88d80a17a1209d56aab8bb43fb7c2",
-        "categories": [
-          "facility/cultural/library"
-        ],
-        "evidence": {
-          "categories": [
-            "facility/cultural/library"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/391",
-          "kind": "independent_source",
-          "reading": "りぼん",
-          "reference": "https://www.onomichi-u.ac.jp/docs/2026092800029/",
-          "related_references": [],
-          "source_note": "大学の附属図書館の愛称。一般語「リボン」と同音のため低優先。",
-          "source_sha256": "6e7c4e99c0d5daef545e185de24c0095a7ab63363cee0d039159e4b36f673f14",
-          "surface": "LibOn"
-        },
-        "reading": "りぼん",
-        "reason": "Issue #391。大学の附属図書館の愛称。一般語「リボン」と同音のため低優先。",
-        "surface": "LibOn"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "e24a4bbf802939730f379b016d7705c123918877be7e202df93e1c476b759376",
-        "categories": [
-          "place"
-        ],
-        "evidence": {
-          "categories": [
-            "place"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/391",
-          "kind": "independent_source",
-          "reading": "きょうとここしてぃ",
-          "reference": "https://www.keihan-kiss.co.jp/assets/pdf/news/news-2026-10-26.pdf",
-          "related_references": [],
-          "source_note": "公式に命名された街区。行政上の住所として扱わず地名に収録。",
-          "source_sha256": "36deb2d697cf0fd15054af4fcc3745557e01db0e47a6ddfae4b94d70c5f28577",
-          "surface": "KYOTO COCO CITY"
-        },
-        "reading": "きょうとここしてぃ",
-        "reason": "Issue #391。公式に命名された街区。行政上の住所として扱わず地名に収録。",
-        "surface": "KYOTO COCO CITY"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "a4cf3f2ca6433f0f5c435c7e587a371f1253cd25a088f304654a0984e4d48199",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/390",
-          "kind": "independent_source",
-          "reading": "さくらら",
-          "reference": "https://www.hitachi.com/ja-jp/products/digital/highlights/usecases/others/17725232/",
-          "related_references": [
-            "https://www.tobu.co.jp/cms-pdf/releases/20261110105740_ATGo38Nm0d1sXdtQfMRXg.pdf",
-            "https://www.tobu.co.jp/sakulala/tobudepart/"
-          ],
-          "source_note": "提供元が示した生体認証サービスの正式綴りを採用。",
-          "source_sha256": "5a4bb6c6a5282d59dd23409838e941014497fc4310137fcf2c9bf5c6a9ab1bcf",
-          "surface": "SAKULaLa"
-        },
-        "reading": "さくらら",
-        "reason": "Issue #390。提供元が示した生体認証サービスの正式綴りを採用。",
-        "surface": "SAKULaLa"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "aec396218f7d91455104b0ff5bb7a97497cebb913383ff0151fa32ad1ddc966e",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/390",
-          "kind": "independent_source",
-          "reading": "りきっどいーけーわいしー",
-          "reference": "https://liquidinc.asia/news/2026-11-19",
-          "related_references": [
-            "https://liquidinc.asia/liquid-ekyc/"
-          ],
-          "source_note": "提供元が示した本人確認サービス名。大小文字と空白を保持。",
-          "source_sha256": "ab5098da8fee57347ce6d13112ad2c664fa58ea85d48a0bd7692b2014a879d31",
-          "surface": "LIQUID eKYC"
-        },
-        "reading": "りきっどいーけーわいしー",
-        "reason": "Issue #390。提供元が示した本人確認サービス名。大小文字と空白を保持。",
-        "surface": "LIQUID eKYC"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "72cf77ad602a1ae5b6df8347bc400138856871d2de0b159933e795b671043048",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/390",
-          "kind": "independent_source",
-          "reading": "とーちーず",
-          "reference": "https://www.torches.fund/news/1855",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000003.000168373.html",
-            "https://liquidinc.asia/news/2026-11-19",
-            "https://prtimes.jp/main/html/rd/p/000000019.000168373.html"
-          ],
-          "source_note": "運営元が示した不動産サービスの正式綴りを採用。",
-          "source_sha256": "498bedacff688ee040e39387694da39e833bc0e9306c7383ad4da723716d5f60",
-          "surface": "TORCHES"
-        },
-        "reading": "とーちーず",
-        "reason": "Issue #390。運営元が示した不動産サービスの正式綴りを採用。",
-        "surface": "TORCHES"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "7288db2a5d9c6ca9a79006cf5e40b1f1beb09d9bfa9e5c9b5686515c3e1733b8",
-        "categories": [
-          "work_game"
-        ],
-        "evidence": {
-          "categories": [
-            "work_game"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/389",
-          "kind": "independent_source",
-          "reading": "がぶる",
-          "reference": "https://nippon1.jp/consumer/gobble/",
-          "related_references": [
-            "https://nippon1.jp/consumer/gobble/information/patch_04.html"
-          ],
-          "source_note": "公式の作品名。読みは「ガブル」。",
-          "source_sha256": "1a2ef41df7ca020e869780954eaee03c019eab880626d80836f74c222baed2fc",
-          "surface": "GOBBLE"
-        },
-        "reading": "がぶる",
-        "reason": "Issue #389。公式の作品名。読みは「ガブル」。",
-        "surface": "GOBBLE"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "b0cb7eff7d10ea78656ad6ec93986431fef68e06c41f2c2625951a1aaacaf619",
-        "categories": [
-          "work_game"
-        ],
-        "evidence": {
-          "categories": [
-            "work_game"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/389",
-          "kind": "independent_source",
-          "reading": "ぐーねくとるーとつー",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000247.000112870.html",
-          "related_references": [
-            "https://phoenixx.ne.jp/%E3%80%8E%E3%82%BC%E3%83%AD%E3%82%AD%E3%83%A7%E3%83%AA%E3%82%B3%E3%83%8D%E3%82%AF%E3%83%88-no-1-%EF%BD%9E%E3%82%A4%E3%83%B3%E3%83%87%E3%82%A3%E3%83%BC%E3%82%B2%E3%83%BC%E3%83%A0%E7%B7%A8%EF%BD%9E-supp/",
-            "https://www.bs-asahi.co.jp/ambergames/news/260904.html"
-          ],
-          "source_note": "発売元の作品名。ルート記号と大小文字を保持。",
-          "source_sha256": "bb11cb849f61443997fa1aa3299233160ce3ad81eb5f3725a4d6c15a382c72fe",
-          "surface": "GooNECT√2"
-        },
-        "reading": "ぐーねくとるーとつー",
-        "reason": "Issue #389。発売元の作品名。ルート記号と大小文字を保持。",
-        "surface": "GooNECT√2"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "9b39810df8983968bfe0ff3699c18644aba58c184fe5ebda80a69ed94b49982f",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/388",
-          "kind": "independent_source",
-          "reading": "きらりー",
-          "reference": "https://www.puri.furyu.jp/allnews/press/202610_kirary/",
-          "related_references": [
-            "https://www.furyu.jp/news/2026/10/kirary/",
-            "https://www.furyu.jp/news/2026/11/amusement_expo/"
-          ],
-          "source_note": "メーカー発表のプリントシール機名。大小文字を保持。",
-          "source_sha256": "e71ab6894bf5b99c92f8ef2b2c7322c3633ce063a344254dcb3d262f3f284e1b",
-          "surface": "Kirary"
-        },
-        "reading": "きらりー",
-        "reason": "Issue #388。メーカー発表のプリントシール機名。大小文字を保持。",
-        "surface": "Kirary"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "51c995dddf83cd5cbc5c9df3785bfe32970746e8d3ca9ed03f723955785b5f19",
-        "categories": [
-          "term/specialist/mathematics_physics"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/mathematics_physics"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/387",
-          "kind": "independent_source",
-          "reading": "ぱーしすてんとほもろじー",
-          "reference": "https://www.tohoku.ac.jp/japanese/2026/11/press20261117-01-AI.html",
-          "related_references": [
-            "https://www.ms.u-tokyo.ac.jp/seminar/2026/sem26-208.html",
-            "https://ashbi.kyoto-u.ac.jp/ja/news_research/22362/",
-            "https://www.jstage.jst.go.jp/browse/jtappij/80/9/_contents/-char/ja"
-          ],
-          "source_note": "数学研究とデータ解析で定着した手法名。カナ表記を一語にする。",
-          "source_sha256": "17772685c131978448cd4045717203a1982773fea0305cfc928b1494f39f5db7",
-          "surface": "パーシステントホモロジー"
-        },
-        "reading": "ぱーしすてんとほもろじー",
-        "reason": "Issue #387。数学研究とデータ解析で定着した手法名。カナ表記を一語にする。",
-        "surface": "パーシステントホモロジー"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "184ddd73c7f9994eb443cdfda778d84a2056ea9491333d1b6e54a0221dbdd0fd",
-        "categories": [
-          "term/specialist/chemistry_life_sciences"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/chemistry_life_sciences"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/387",
-          "kind": "independent_source",
-          "reading": "のうおるがのいど",
-          "reference": "https://www.riken.jp/press/2026/20261114_1/index.html",
-          "related_references": [
-            "https://www.kyoto-u.ac.jp/ja/research-news/2026-11-16-1",
-            "https://www.natureasia.com/ja-jp/nature/657/8132/s41586-026-10877-x/%E3%83%92%E3%83%88%E8%84%B3%E3%82%AA%E3%83%AB%E3%82%AC%E3%83%8E%E3%82%A4%E3%83%89%E3%81%AF%E8%A4%87%E6%95%B0%E5%B9%B4%E3%81%AB%E3%82%8F%E3%81%9F%E3%82%8B%E6%99%82%E9%96%93%E7%B5%8C%E9%81%8E%E3%82%92%E8%A8%98%E9%8C%B2%E3%81%97%E3%81%A6%E3%81%84%E3%82%8B"
-          ],
-          "source_note": "複数の研究機関が使用する生命科学用語。脳の通常読みを連結。",
-          "source_sha256": "52f81371874fac32da235e5ac7829a589c96facea1227dfad526709cf268fe08",
-          "surface": "脳オルガノイド"
-        },
-        "reading": "のうおるがのいど",
-        "reason": "Issue #387。複数の研究機関が使用する生命科学用語。脳の通常読みを連結。",
-        "surface": "脳オルガノイド"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "7698e28ab472145b6a3395902be6d3c46867970588e2021db2a2497066a201fe",
-        "categories": [
-          "term/specialist/chemistry_life_sciences"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/chemistry_life_sciences"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/387",
-          "kind": "independent_source",
-          "reading": "あせんぶろいど",
-          "reference": "https://www.riken.jp/press/2026/20261114_1/index.html",
-          "related_references": [
-            "https://www.nagoya-u.ac.jp/researchinfo/result/2025/11/post-902.html",
-            "https://www.natureasia.com/ja-jp/nature/639/8054/s41586-024-08487-6/%E7%A5%9E%E7%B5%8C%E7%B3%BB%E3%81%AE%E3%82%AA%E3%83%AB%E3%82%AC%E3%83%8E%E3%82%A4%E3%83%89%E3%80%81%E3%82%A2%E3%82%BB%E3%83%B3%E3%83%96%E3%83%AD%E3%82%A4%E3%83%89%E3%80%81%E7%A7%BB%E6%A4%8D%E7%A0%94%E7%A9%B6%E3%81%AE%E3%81%9F%E3%82%81%E3%81%AE%E6%9E%A0%E7%B5%84%E3%81%BF"
-          ],
-          "source_note": "複数の研究機関が使用する専門語。カナ表記を採用。",
-          "source_sha256": "52f81371874fac32da235e5ac7829a589c96facea1227dfad526709cf268fe08",
-          "surface": "アセンブロイド"
-        },
-        "reading": "あせんぶろいど",
-        "reason": "Issue #387。複数の研究機関が使用する専門語。カナ表記を採用。",
-        "surface": "アセンブロイド"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "02adab9e57d0501ac3d881c1cb8e4521d938b8538197de4b7e4bc6c88fd6cd68",
-        "categories": [
-          "facility/residential/mixed_use_building"
-        ],
-        "evidence": {
-          "categories": [
-            "facility/residential/mixed_use_building"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/386",
-          "kind": "independent_source",
-          "reading": "はちてらす",
-          "reference": "https://www.city.hachimantai.lg.jp/soshiki/shokanka/32078.html",
-          "related_references": [
-            "https://www.city.hachimantai.lg.jp/soshiki/shokanka/26724.html"
-          ],
-          "source_note": "市が発表した公共複合施設の愛称。数字表記を保持。",
-          "source_sha256": "118336f1601ab4ef34e031e1fb66051b20d5343902a2ff136d862fe7ae647a70",
-          "surface": "8テラス"
-        },
-        "reading": "はちてらす",
-        "reason": "Issue #386。市が発表した公共複合施設の愛称。数字表記を保持。",
-        "surface": "8テラス"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "bc07fd34fc81f6d48c1fdf0e5475004ee16a109aaaee565611b86ab2e214b043",
-        "categories": [
-          "facility/cultural/library"
-        ],
-        "evidence": {
-          "categories": [
-            "facility/cultural/library"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/386",
-          "kind": "independent_source",
-          "reading": "にこのわ",
-          "reference": "https://www.city.katsuragi.nara.jp/soshiki/choshakinousaihensuisinsitsu/osirase/9667.html",
-          "related_references": [
-            "https://www.city.katsuragi.nara.jp/soshiki/choshakinousaihensuisinsitsu/osirase/11019.html",
-            "https://www.city.katsuragi.nara.jp/kosodate_kyoiku/toshokan/11041.html"
-          ],
-          "source_note": "市が発表した図書館を核とする施設名。英字小文字を保持。",
-          "source_sha256": "51fcc3fea30a62f357b35fd12914d3e6b2368bc6509dad20584a3ad29634be79",
-          "surface": "niconowa"
-        },
-        "reading": "にこのわ",
-        "reason": "Issue #386。市が発表した図書館を核とする施設名。英字小文字を保持。",
-        "surface": "niconowa"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "b1d70382016e6dbd922c1bb08e2f7ef2c544f079830b687095df9b82a21f2c0c",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/385",
-          "kind": "independent_source",
-          "reading": "ひろしあ",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000001.000192295.html",
-          "related_references": [
-            "https://hiroxia.co.jp/"
-          ],
-          "source_note": "企業の公式発表にあるグループブランド名。大文字を保持。",
-          "source_sha256": "d51443c82288594618e42c4a2d95045f5ecee3916703f7ab93baa9c86e5c8ea3",
-          "surface": "HIROXIA"
-        },
-        "reading": "ひろしあ",
-        "reason": "Issue #385。企業の公式発表にあるグループブランド名。大文字を保持。",
-        "surface": "HIROXIA"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "520a68937601dbafe3cdd5966bbcec5b757063d6fc41fcf969e98220fd8ed82b",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/385",
-          "kind": "independent_source",
-          "reading": "らんぐりっち",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000065.000005763.html",
-          "related_references": [
-            "https://ja.langrich.com/japanese"
-          ],
-          "source_note": "提供元が示した語学研修サービス名。大小文字を保持。",
-          "source_sha256": "21c195d5da16be84cf4f8dffc89e67728c7978c60e39043c5bc85e0cb737c8ff",
-          "surface": "LangRich"
-        },
-        "reading": "らんぐりっち",
-        "reason": "Issue #385。提供元が示した語学研修サービス名。大小文字を保持。",
-        "surface": "LangRich"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "eade7771fae870f920552a922fab268f73b3f7f5dc58a16d740147c49f0b3f32",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/385",
-          "kind": "independent_source",
-          "reading": "しふてる",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000087.000037421.html",
-          "related_references": [],
-          "source_note": "提供元が示した音声AIサービスのブランド名。小文字を保持。",
-          "source_sha256": "dc9ea49b0abf7a0e4d099486dfb20a7c2c4049ef12c484345d2e27a3af3aee0f",
-          "surface": "shiftel"
-        },
-        "reading": "しふてる",
-        "reason": "Issue #385。提供元が示した音声AIサービスのブランド名。小文字を保持。",
-        "surface": "shiftel"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "338bbe2b861d27db4170c804002d02075c25571fa507b42f3f4fc7ec2c1e0b3d",
-        "categories": [
-          "work_manga"
-        ],
-        "evidence": {
-          "categories": [
-            "work_manga"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/384",
-          "kind": "independent_source",
-          "reading": "じゅろ",
-          "reference": "https://e-comi.shogakukan.co.jp/books/091542600000d0000000",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000002400.000002734.html"
-          ],
-          "source_note": "小学館が示した作品名と読み。短い読みを考慮し低優先。",
-          "source_sha256": "d712da008a1d4e00f067507a1655caeb2b484f934512fb7004764bde6074c6fb",
-          "surface": "呪ロ"
-        },
-        "reading": "じゅろ",
-        "reason": "Issue #384。小学館が示した作品名と読み。短い読みを考慮し低優先。",
-        "surface": "呪ロ"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "e7b4ba338442091b764aea9a7aadc7179fddfb02c6330d218b5c8f5198aeccce",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/383",
-          "kind": "independent_source",
-          "reading": "あくおすせんすいれぶん",
-          "reference": "https://www.softbank.jp/corp/news/press/sbkk/2026/20261117_01/",
-          "related_references": [
-            "https://corporate.jp.sharp/news/261117-b.html",
-            "https://www.softbank.jp/mobile/products/smartphone/aquos-sense11/"
-          ],
-          "source_note": "メーカー発表の機種名。大小文字と空白を保持。",
-          "source_sha256": "3821da501190e38aa2ca55457cdf45716f792c5eb9fa319bae19994fe3b69ce6",
-          "surface": "AQUOS sense11"
-        },
-        "reading": "あくおすせんすいれぶん",
-        "reason": "Issue #383。メーカー発表の機種名。大小文字と空白を保持。",
-        "surface": "AQUOS sense11"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "abdc9e30ba4b21626c7e2ac2d8a584247f5be6e09b0f4e9f7dc53de8a22f9cd5",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/383",
-          "kind": "independent_source",
-          "reading": "るみどりーむ",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000072.000079661.html",
-          "related_references": [
-            "https://ec.ed-inter.co.jp/f/lumidream",
-            "https://ec.ed-inter.co.jp/c/gr1/SERIES/lumidream/829783"
-          ],
-          "source_note": "メーカー発表の知育玩具シリーズ名。大小文字と空白を保持。",
-          "source_sha256": "a4ffba4892cb644d4aa58f8d97e8c8a2a6f9a22dd627a604c983e47270075f34",
-          "surface": "Lumi Dream"
-        },
-        "reading": "るみどりーむ",
-        "reason": "Issue #383。メーカー発表の知育玩具シリーズ名。大小文字と空白を保持。",
-        "surface": "Lumi Dream"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "1186e5d7ed30380c4dcdff7f596fd1cd19c62b805ff696383bfd6da7c84b20ff",
-        "categories": [
-          "term/specialist/earth_environment_resources"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/earth_environment_resources"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/382",
-          "kind": "independent_source",
-          "reading": "ぐりっどえっじ",
-          "reference": "https://mypage.otsuka-shokai.co.jp/contents/business-oyakudachi/words/grid-edge.html",
-          "related_references": [
-            "https://www.mitsubishielectric.co.jp/ja/pr/2026/0127-c/"
-          ],
-          "source_note": "複数事業者が用いる分散型エネルギー分野の用語。",
-          "source_sha256": "236bc520c42718fd7565638d89eab0fbcf937f2972a4d948f63952ead731c011",
-          "surface": "グリッドエッジ"
-        },
-        "reading": "ぐりっどえっじ",
-        "reason": "Issue #382。複数事業者が用いる分散型エネルギー分野の用語。",
-        "surface": "グリッドエッジ"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "cef42f31ceda8fd00aa1a511b24bcc75770eae5617e16b044b41555441df91a5",
-        "categories": [
-          "term/specialist/chemistry_life_sciences"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/chemistry_life_sciences"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/382",
-          "kind": "independent_source",
-          "reading": "ぷらにまるさいぼう",
-          "reference": "https://www.qst.go.jp/site/press/20261112.html",
-          "related_references": [
-            "https://www.jst.go.jp/pr/announce/20261112-4/index.html",
-            "https://www.kanagawa-u.ac.jp/pressrelease/article0101_04834",
-            "https://kumanichi.com/articles/2057114"
-          ],
-          "source_note": "研究機関が名称として用いた複合語。細胞の通常読みを連結。",
-          "source_sha256": "da235347174a77359dcb4db61399d1b6139fb48ea33488e8c35846252808e87d",
-          "surface": "プラニマル細胞"
-        },
-        "reading": "ぷらにまるさいぼう",
-        "reason": "Issue #382。研究機関が名称として用いた複合語。細胞の通常読みを連結。",
-        "surface": "プラニマル細胞"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "3025593d80c96888b006a0956fa4ddaaf3d5e07c1d45f5850161f1ec69d58da0",
-        "categories": [
-          "facility/residential/mixed_use_building"
-        ],
-        "evidence": {
-          "categories": [
-            "facility/residential/mixed_use_building"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/381",
-          "kind": "independent_source",
-          "reading": "ここのわおおぶ",
-          "reference": "https://www.city.obu.aichi.jp/kenko/kenko_shisetsu/1039537/1039539/1040197/index.html",
-          "related_references": [
-            "https://www.city.obu.aichi.jp/shisei/koho/pressrelease/1003447/1040585/1040763.html",
-            "https://www.city.obu.aichi.jp/shisei/koho/pressrelease/1003433/1037389/1040043/1040241.html",
-            "https://www.city.obu.aichi.jp/shisei/koho/camera_news/1038028/1040821.html"
-          ],
-          "source_note": "大府市の健康づくり総合支援施設の公式愛称。小文字と空白を保持。",
-          "surface": "coconowa obu"
-        },
-        "reading": "ここのわおおぶ",
-        "reason": "Issue #381。大府市の健康づくり総合支援施設の公式愛称。小文字と空白を保持。",
-        "surface": "coconowa obu"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "7a405eb677b0a961c9814247e2d29cce27247a8a5b4c2615a5fe1972c58c8f20",
-        "categories": [
-          "facility/cultural/library"
-        ],
-        "evidence": {
-          "categories": [
-            "facility/cultural/library"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/381",
-          "kind": "independent_source",
-          "reading": "ほんてらっせながよ",
-          "reference": "https://webtown.nagayo.jp/kiji0034934/index.html",
-          "related_references": [
-            "https://webtown.nagayo.jp/kiji0036178/index.html",
-            "https://webtown.nagayo.jp/kiji0036084/index.html"
-          ],
-          "source_note": "長与町の図書館・健康センター複合施設の公式愛称。地名込みの読みを使用。",
-          "source_sha256": "555718b5e4887ebd7c4ee08b557aed53ddae2dfd43a823531e6ff254b68506b9",
-          "surface": "ホンテラッセ長与"
-        },
-        "reading": "ほんてらっせながよ",
-        "reason": "Issue #381。長与町の図書館・健康センター複合施設の公式愛称。地名込みの読みを使用。",
-        "surface": "ホンテラッセ長与"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "f8eaebaf41aacdbad00fcdb5c8b30bf4d77787cea52809285e777b5c37ebd4d6",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/380",
-          "kind": "independent_source",
-          "reading": "おどぅー",
-          "reference": "https://www.odoo.com/ja_JP",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000000016.000181227.html"
-          ],
-          "source_note": "提供元の日本語サイトにある統合業務サービス名。正式な英字綴りを採用。",
-          "source_sha256": "d09e5b0db553e251a9bd0582b95b2b20d4919fb9fe3cb566645872922492c6e8",
-          "surface": "Odoo"
-        },
-        "reading": "おどぅー",
-        "reason": "Issue #380。提供元の日本語サイトにある統合業務サービス名。正式な英字綴りを採用。",
-        "surface": "Odoo"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "59b61cdac130d2544b879a4f262573f9c118005fb92be6981dd0440f216b13cd",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/380",
-          "kind": "independent_source",
-          "reading": "あいぼう",
-          "reference": "https://ewell.co.jp/news/ewell2026/index.html",
-          "related_references": [
-            "https://ewell.co.jp/news/ibow_1_1/index.html"
-          ],
-          "source_note": "提供元の訪問看護サービス名。一般語「相棒」と同音のため低優先。",
-          "source_sha256": "5f9c1a823d846f71d41c96ef4f96b6601fd0c2a584b430e19e5e350f15202d20",
-          "surface": "iBow"
-        },
-        "reading": "あいぼう",
-        "reason": "Issue #380。提供元の訪問看護サービス名。一般語「相棒」と同音のため低優先。",
-        "surface": "iBow"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "c5d71c3c33ed73ddac7f9b8a7718eb34476d2d9201094218a14a306ef7239daf",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/380",
-          "kind": "independent_source",
-          "reading": "わぐびーいれぶん",
-          "reference": "https://www.atpress.ne.jp/news/647232",
-          "related_references": [
-            "https://wagby.com/"
-          ],
-          "source_note": "開発元がサービスとして発表したバージョン名。公式の空白と数字を保持。",
-          "source_sha256": "481ac0ec1e782f41068e2fd40c7900e908458a89986158a1a6950d66ee39e301",
-          "surface": "Wagby 11"
-        },
-        "reading": "わぐびーいれぶん",
-        "reason": "Issue #380。開発元がサービスとして発表したバージョン名。公式の空白と数字を保持。",
-        "surface": "Wagby 11"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "f5db64c74edb95e9b0e14873f618eaa67efad555f6bbcba5a67b9df40194ffb3",
-        "categories": [
-          "work_music"
-        ],
-        "evidence": {
-          "categories": [
-            "work_music"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/379",
-          "kind": "independent_source",
-          "reading": "いま",
-          "reference": "https://www.sixtones.jp/news/480/",
-          "related_references": [
-            "https://www.sixtones.jp/discography/d032/"
-          ],
-          "source_note": "レーベルのアルバム表記。曲がりアポストロフィを保持し「今」と同音のため低優先。",
-          "source_sha256": "8ef36ee54e24b3d42408b580923b8ba1c7f0ac437030e4f03fc67f4bb05ac53c",
-          "surface": "I’MMA"
-        },
-        "reading": "いま",
-        "reason": "Issue #379。レーベルのアルバム表記。曲がりアポストロフィを保持し「今」と同音のため低優先。",
-        "surface": "I’MMA"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "42827882af4975ef7a8e0eabc786cd8f4ceead289cb7305290993ce7a850e023",
-        "categories": [
-          "work_anime"
-        ],
-        "evidence": {
-          "categories": [
-            "work_anime"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/379",
-          "kind": "independent_source",
-          "reading": "ろな",
-          "reference": "https://lona-animation.com/news/0001/",
-          "related_references": [
-            "https://lona-animation.com/"
-          ],
-          "source_note": "制作公式の作品名。短い読みのため低優先。",
-          "source_sha256": "899237c95c51eaea3a399c2995173ef7e0a275afe937e542be5ddac93b6d913a",
-          "surface": "LONA"
-        },
-        "reading": "ろな",
-        "reason": "Issue #379。制作公式の作品名。短い読みのため低優先。",
-        "surface": "LONA"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "2db5fea2ef3d760c0b478acdc8a1eae5038b5cf6dc0257ea8644680b6417729b",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/378",
-          "kind": "independent_source",
-          "reading": "やまうさんぽ",
-          "reference": "https://www.dod.camp/news/release/101486/",
-          "related_references": [],
-          "source_note": "提供元が示したアウトドア用品のシリーズ名。",
-          "source_sha256": "8069cbce6e885e6f227a55395548d2cd835a491a927a8ec8c970ed4edcdef76c",
-          "surface": "ヤマウサンポ"
-        },
-        "reading": "やまうさんぽ",
-        "reason": "Issue #378。提供元が示したアウトドア用品のシリーズ名。",
-        "surface": "ヤマウサンポ"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "7ca6af94b2fb5f7ecd548ce5b0170df12591fe46e1d2ee1a4e81df994baa8acf",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/378",
-          "kind": "independent_source",
-          "reading": "すーぴー",
-          "reference": "https://www.sharkninja.jp/blogs/news/news260825-01",
-          "related_references": [
-            "https://www.sharkninja.jp/pages/ninja-blenders-soupi",
-            "https://www.sharkninja.jp/collections/soupi"
-          ],
-          "source_note": "メーカーが示したスープメーカー名。大小文字を保持。",
-          "source_sha256": "b3c978b9212831559d32e811679ea5e2644e4a683a1bc667d0cf4d0ea146f7a9",
-          "surface": "SOUPi"
-        },
-        "reading": "すーぴー",
-        "reason": "Issue #378。メーカーが示したスープメーカー名。大小文字を保持。",
-        "surface": "SOUPi"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "cdbb23de4e6861792612cae224a066956a23d3ff545759a976ae6f0c8c14a655",
-        "categories": [
-          "term/specialist/information_communications"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/information_communications"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/377",
-          "kind": "independent_source",
-          "reading": "えーじぇんとはーねす",
-          "reference": "https://crecer-consult.co.jp/2026/03/11/%E3%82%A8%E3%83%BC%E3%82%B8%E3%82%A7%E3%83%B3%E3%83%88%E3%83%8F%E3%83%BC%E3%83%8D%E3%82%B9%E3%81%A8%E3%81%AF%EF%BC%9F%E6%A6%82%E8%A6%81%EF%BC%9Aai%E3%82%A8%E3%83%BC%E3%82%B8%E3%82%A7%E3%83%B3%E3%83%88/",
-          "related_references": [
-            "https://www.langchain.com/blog/how-to-build-a-custom-agent-harness",
-            "https://www.langchain.com/blog/how-to-build-a-model-router-in-the-harness",
-            "https://kdot.co.jp/handbook/glossary/agent-harness"
-          ],
-          "source_note": "開発元の英語用例と国内の技術解説に現れる日本語表記を照合。",
-          "source_sha256": "2adf0776205191036ceacf32693cf23bc32cb341e9579db92eb118ae5532fea4",
-          "surface": "エージェントハーネス"
-        },
-        "reading": "えーじぇんとはーねす",
-        "reason": "Issue #377。開発元の英語用例と国内の技術解説に現れる日本語表記を照合。",
-        "surface": "エージェントハーネス"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "8d06a5c75df24348473cd03cf20dcc3426547058b23e52402cf7e0fe25db6c2d",
-        "categories": [
-          "term/specialist/information_communications"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/information_communications"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/377",
-          "kind": "independent_source",
-          "reading": "えーじぇんとすきるず",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000026.000116826.html",
-          "related_references": [
-            "https://www.anthropic.com/news/donating-agent-skills-to-the-agentic-ai-foundation",
-            "https://dot-ai.myuuu.co.jp/times/articles/1735"
-          ],
-          "source_note": "開発元の規格名と日本語の実務発表にある読みを照合。空白と複数形を保持。",
-          "source_sha256": "37005555165eac3949a0cb54c01fdd3373fd5ba5cba38334292a46071746186f",
-          "surface": "Agent Skills"
-        },
-        "reading": "えーじぇんとすきるず",
-        "reason": "Issue #377。開発元の規格名と日本語の実務発表にある読みを照合。空白と複数形を保持。",
-        "surface": "Agent Skills"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "bf03f03b188ad8fb3c5631c54988ac24c04013a6d7c0cbae6d89f1c12ccc7ad4",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/375",
-          "kind": "independent_source",
-          "reading": "らーの",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000212.000004876.html",
-          "related_references": [
-            "https://learno.jp/",
-            "https://prtimes.jp/main/html/rd/p/000000192.000004876.html",
-            "https://www.mogic.jp/member/"
-          ],
-          "source_note": "提供元が示したeラーニングサービス名。大小文字を保持。",
-          "source_sha256": "be1f51928b320b30e0aa8eb2aafc49e19ed4da7eae4f962e5e8c3d7087f1d44d",
-          "surface": "LearnO"
-        },
-        "reading": "らーの",
-        "reason": "Issue #375。提供元が示したeラーニングサービス名。大小文字を保持。",
-        "surface": "LearnO"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "44a850c73e9b5582f83faad6f2374782a7f2c5a48da9373538089e3a7cb43345",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/375",
-          "kind": "independent_source",
-          "reading": "きゃすとくろーん",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000076.000033337.html",
-          "related_references": [
-            "https://www.clone.qast.jp/"
-          ],
-          "source_note": "提供元が示したサービス名。固有綴りと空白を保持。",
-          "source_sha256": "b90ba11a62d341a4a3972cf0113d160b1fa88ed399fb5a87f1381536dddc9d80",
-          "surface": "Qast Clone"
-        },
-        "reading": "きゃすとくろーん",
-        "reason": "Issue #375。提供元が示したサービス名。固有綴りと空白を保持。",
-        "surface": "Qast Clone"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "9bcceac7e93c89594881123d6bbcbfe5be6a63d74f265671eafa2ccec201b15f",
-        "categories": [
-          "organization"
-        ],
-        "evidence": {
-          "categories": [
-            "organization"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/375",
-          "kind": "independent_source",
-          "reading": "あいあーるぽーと",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000157.000089303.html",
-          "related_references": [
-            "https://wills-net.co.jp/service/ir-csr-esg/irport/",
-            "https://prtimes.jp/main/html/rd/p/000000146.000089303.html"
-          ],
-          "source_note": "提供元が示したIR向けサービス名。大小文字とハイフンを保持。",
-          "source_sha256": "7935000741c4e8f75c700ac50824afea6e915375839040d65600e2276404df25",
-          "surface": "IR-port"
-        },
-        "reading": "あいあーるぽーと",
-        "reason": "Issue #375。提供元が示したIR向けサービス名。大小文字とハイフンを保持。",
-        "surface": "IR-port"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "1a021832f410ff203aba7fb8dccc44b4dfdf5da57b5efb09bbe9760d77f47f90",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/373",
-          "kind": "independent_source",
-          "reading": "らくーた",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000257.000020472.html",
-          "related_references": [
-            "https://www.haier.com/jp/washing-machines/jw-ad10a.shtml"
-          ],
-          "source_note": "メーカーの洗濯機シリーズ名。公式の非規則な英字綴りを採用。",
-          "source_sha256": "011c716e6ac747fc715e3b9a86cf61fcb6f9e18bd5c587d155f52f25de70bc14",
-          "surface": "RAKOOTA"
-        },
-        "reading": "らくーた",
-        "reason": "Issue #373。メーカーの洗濯機シリーズ名。公式の非規則な英字綴りを採用。",
-        "surface": "RAKOOTA"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "c25fbd17096bdb7ea1260e85f7fea0b4778b82a46837644741add38be1c4cc08",
-        "categories": [
-          "product"
-        ],
-        "evidence": {
-          "categories": [
-            "product"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/373",
-          "kind": "independent_source",
-          "reading": "まいぬっく",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000489.000013288.html",
-          "related_references": [
-            "https://www.bellemaison.jp/cpg/interior/nook/nook_index.html"
-          ],
-          "source_note": "販売元が示した家具シリーズ名。カタカナ表記を一語にする。",
-          "source_sha256": "2b127b396a3f5a6d936a3a8d62b27f23593db63ac2dad71b55569441ab5c67e7",
-          "surface": "マイヌック"
-        },
-        "reading": "まいぬっく",
-        "reason": "Issue #373。販売元が示した家具シリーズ名。カタカナ表記を一語にする。",
-        "surface": "マイヌック"
-      },
-      {
-        "action": "add",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "32325dfac151b0887c979bad604cea57dbaa71189a4b75329ac40efda6d14f94",
-        "categories": [
-          "term/specialist/economics_management"
-        ],
-        "evidence": {
-          "categories": [
-            "term/specialist/economics_management"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/372",
-          "kind": "independent_source",
-          "reading": "さすてなびりてぃほしょう",
-          "reference": "https://jicpa.or.jp/specialized_field/20260323jdf.html",
-          "related_references": [
-            "https://www.fsa.go.jp/news/r8/shouken/20261113/20261113.html",
-            "https://kpmg.com/jp/ja/media/press-releases/2025/06/sus-assurance.html",
-            "https://kpmg.com/jp/ja/media/press-releases/2026/03/ai-sustainability-assurance.html"
-          ],
-          "source_note": "開示情報を対象とする会計・監査分野の用語。カナと漢字を組み合わせた表記を保持。",
-          "source_sha256": "2c2337ca0d80bfc11c67840cceaae2c3efec3891cc9c47b2101ab9489f69ce25",
-          "surface": "サステナビリティ保証"
+          "reading": "うぃっしゅこあ",
+          "reference": "https://prtimes.jp/main/html/rd/p/000000035.000017469.html",
+          "source_note": "AMFの調査に掲載されたファッション様式。カタカナ表記から読みを確認。",
+          "source_sha256": "dff07f63a621c0b0797839556235a9e3d2fd54d8cb3a538ac78d1d4d66613136",
+          "surface": "ウィッシュコア"
         },
-        "reading": "さすてなびりてぃほしょう",
-        "reason": "Issue #372。開示情報を対象とする会計・監査分野の用語。カナと漢字を組み合わせた表記を保持。",
-        "surface": "サステナビリティ保証"
+        "reading": "うぃっしゅこあ",
+        "reason": "Issue #443。AMFの調査に掲載されたファッション様式。カタカナ表記から読みを確認。",
+        "surface": "ウィッシュコア"
       },
       {
         "action": "add",
         "added_record": {
-          "cost": 9400,
+          "cost": 8800,
           "left_id": 1851,
           "right_id": 1851
         },
         "baseline": null,
-        "candidate_key": "c608841287a0727f7914f4217ca1d945f8e0097d09985e8c2afa6bfd5cbd2932",
+        "candidate_key": "52d6ea5eba58db20130b89464e02593f33b85369a2d50a567877d207ade83e68",
         "categories": [
           "term/specialist/law_politics"
         ],
@@ -4549,23 +1389,18 @@
           "categories": [
             "term/specialist/law_politics"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/372",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/439",
           "kind": "independent_source",
-          "reading": "とくていひざいむじょうほう",
-          "reference": "https://www.fsa.go.jp/news/r8/shouken/20261113/02.pdf",
-          "related_references": [
-            "https://www.fsa.go.jp/news/r8/shouken/20261113/20261113.html",
-            "https://laws.e-gov.go.jp/law/323AC0000000025/20270401_508AC0000000064",
-            "https://abe-legal.jp/ja/news/fsa-sustainability-assurance-startup-financing-ordinance-drafts-2026"
-          ],
-          "source_note": "公的資料の制度用語。各構成語の通常読みを連結。",
-          "source_sha256": "00df7d111b3ea20e2ddd7b19c0e0e37f20ae707b30927443ae0336dba83bdf63",
-          "surface": "特定非財務情報"
+          "reading": "いとまとくれい",
+          "reference": "https://www.cfa.go.jp/assets/contents/node/basic_page/field_ref_resources/57f4ac43-5298-44b0-b892-c5805634ea52/b4b56b73/20250822_councils_koseibo-jumbi_57f4ac43_02.pdf",
+          "source_note": "こども家庭庁の資料にある特例の名称。ひらがなを保持して「特例」の読みを連結。",
+          "source_sha256": "2123e3a1efe68c151fd900675da10717b27c2cf88af1c21397b63344624ee43b",
+          "surface": "いとま特例"
         },
-        "reading": "とくていひざいむじょうほう",
-        "reason": "Issue #372。公的資料の制度用語。各構成語の通常読みを連結。",
-        "surface": "特定非財務情報"
+        "reading": "いとまとくれい",
+        "reason": "Issue #439。こども家庭庁の資料にある特例の名称。ひらがなを保持して「特例」の読みを連結。",
+        "surface": "いとま特例"
       },
       {
         "action": "add",
@@ -4575,29 +1410,26 @@
           "right_id": 1851
         },
         "baseline": null,
-        "candidate_key": "fc952ae5c80da3b80d83443a0e16a99a12d9f7664af420315f274fed5a976f24",
+        "candidate_key": "500c5b1e5c8a2df5aaaafc16b40769853d6385e7a4c03c406a7bf0bb13f8a6bf",
         "categories": [
-          "product"
+          "term/specialist/law_politics"
         ],
         "evidence": {
           "categories": [
-            "product"
+            "term/specialist/law_politics"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/368",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/435",
           "kind": "independent_source",
-          "reading": "ぽけとも",
-          "reference": "https://corporate.jp.sharp/news/261112-a.html",
-          "related_references": [
-            "https://corporate.jp.sharp/news/251027-a.html"
-          ],
-          "source_note": "シャープが示した対話AIロボット名。カタカナとひらがなの混在を保持。",
-          "source_sha256": "1aff5858ddd9ddaa53d4b7f8e937e41287224dbe37d8bd8ed62322488762d52e",
-          "surface": "ポケとも"
+          "reading": "だんたいとうけんてい",
+          "reference": "https://www.mhlw.go.jp/stf/seisakunitsuite/bunya/koyou_roudou/jinzaikaihatsu/ability_skill/dantaitou/index.html",
+          "source_note": "厚生労働省が示す職業能力評価制度の名称。構成語の読みを連結。",
+          "source_sha256": "7ee73d2ccaea5e9db5e33d010a78bfe1ad76351facd0a132026eec7665998dbb",
+          "surface": "団体等検定"
         },
-        "reading": "ぽけとも",
-        "reason": "Issue #368。シャープが示した対話AIロボット名。カタカナとひらがなの混在を保持。",
-        "surface": "ポケとも"
+        "reading": "だんたいとうけんてい",
+        "reason": "Issue #435。厚生労働省が示す職業能力評価制度の名称。構成語の読みを連結。",
+        "surface": "団体等検定"
       },
       {
         "action": "add",
@@ -4607,330 +1439,25 @@
           "right_id": 1851
         },
         "baseline": null,
-        "candidate_key": "0acf3a0fa3f82780ddbf16fa447a8279a278d2238be31a35faf978c8562f650d",
+        "candidate_key": "f1cf6b3e1a6d94c69156f85867f1c12f9246b4379271a41ef3213ea994992b92",
         "categories": [
-          "product"
+          "term/specialist/law_politics"
         ],
         "evidence": {
           "categories": [
-            "product"
+            "term/specialist/law_politics"
           ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/368",
+          "checked_on": "2026-12-03",
+          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/431",
           "kind": "independent_source",
-          "reading": "うるとらぐらいど",
-          "reference": "https://prtimes.jp/main/html/rd/p/000000011.000178928.html",
-          "related_references": [
-            "https://balega.ca/collections/ultraglide"
-          ],
-          "source_note": "メーカーのランニング用品シリーズ名。公式の連結と大小文字を保持。",
-          "source_sha256": "3b9c2d01e3cd43780183781c77ae73f8088a7b2b084f1304b6e1f418b71e80b4",
-          "surface": "UltraGlide"
+          "reading": "ぶつりゅうとうかつかんりしゃ",
+          "reference": "https://www.meti.go.jp/policy/economy/distribution/logistics_efficiency/bukkouhougaiyou.html",
+          "source_note": "経済産業省が示す正式な役職名。「統括」の表記を保持し構成語の読みを連結。",
+          "surface": "物流統括管理者"
         },
-        "reading": "うるとらぐらいど",
-        "reason": "Issue #368。メーカーのランニング用品シリーズ名。公式の連結と大小文字を保持。",
-        "surface": "UltraGlide"
-      }
-    ],
-    "followupPath": "src/main/classification/reviews/2026-11-26-open-candidate-issues_demographics.jsonl",
-    "followupRecords": [
-      {
-        "action": "reclassify",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "f556b20077c403fe4a4af2fa2896e50b5885392753b13f589f2cb867bdcc57f9",
-        "categories": [
-          "work_manga",
-          "media_demographic/audience/seinen"
-        ],
-        "classification_origin": "verified",
-        "evidence": {
-          "categories": [
-            "work_manga",
-            "media_demographic/audience/seinen"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/425",
-          "kind": "media_demographic_source",
-          "reading": "かくなるうえは",
-          "reference": "https://www.hakusensha.co.jp/comicslist/78240/",
-          "related_references": [
-            "https://kakunaru-anime.com/news/251121_01.html",
-            "https://kakunaru-anime.com/",
-            "https://mantan-web.jp/anime/archive/20261125.html",
-            "https://www.hakusensha.co.jp/recruit2027/interview04/"
-          ],
-          "source_note": "白泉社の青年誌「ヤングアニマル」掲載作品。",
-          "source_sha256": "d7018b699e21d13fb5d23b9aea20b0c88ebb341095459354cb31665a82bda676",
-          "surface": "描くなるうえは"
-        },
-        "media_demographic": "seinen",
-        "reading": "かくなるうえは",
-        "reason": "白泉社の青年誌「ヤングアニマル」掲載作品。",
-        "surface": "描くなるうえは"
-      },
-      {
-        "action": "reclassify",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "e46dd4aced20f9f5fbc094c3bda2358fa24f539a522e1a28bd6c69bcdc098503",
-        "categories": [
-          "work_anime",
-          "media_demographic/audience/unspecified"
-        ],
-        "classification_origin": "verified",
-        "evidence": {
-          "categories": [
-            "work_anime",
-            "media_demographic/audience/unspecified"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/425",
-          "kind": "media_demographic_source",
-          "reading": "きどうけいさつぱとれいばーいずぃー",
-          "reference": "https://ezy.patlabor.tokyo/news/theatrical-release-from-may-2026/",
-          "related_references": [
-            "https://ezy.patlabor.tokyo/news/819/",
-            "https://ezy.patlabor.tokyo/"
-          ],
-          "source_note": "独立したアニメシリーズの新作で、公式案内では対象層の指定を確認できない。",
-          "source_sha256": "8a64bef144e046e1e262c346c75bbbce511d78e79a94e258e2223810684859c1",
-          "surface": "機動警察パトレイバー EZY"
-        },
-        "media_demographic": "unspecified",
-        "reading": "きどうけいさつぱとれいばーいずぃー",
-        "reason": "独立したアニメシリーズの新作で、公式案内では対象層の指定を確認できない。",
-        "surface": "機動警察パトレイバー EZY"
-      },
-      {
-        "action": "reclassify",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "f04b31879a3a427ab91e73c48a894d4c840c82f936ef32d3f86ccba4c3c7dca3",
-        "categories": [
-          "character",
-          "media_demographic/audience/shonen"
-        ],
-        "classification_origin": "verified",
-        "evidence": {
-          "categories": [
-            "character",
-            "media_demographic/audience/shonen"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/419",
-          "kind": "media_demographic_source",
-          "reading": "ぜんいんなおや",
-          "reference": "https://jujutsukaisen.jp/character/",
-          "related_references": [
-            "https://jujutsukaisen.jp/news/20251107_01.php",
-            "https://jujutsukaisen.jp/news/20260713_01.php",
-            "https://jujutsukaisen.jp/"
-          ],
-          "source_note": "少年ジャンプ連載の原作に登場するキャラクター。",
-          "surface": "禪院直哉"
-        },
-        "media_demographic": "shonen",
-        "reading": "ぜんいんなおや",
-        "reason": "少年ジャンプ連載の原作に登場するキャラクター。",
-        "surface": "禪院直哉"
-      },
-      {
-        "action": "reclassify",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "729388779a58d6c9aac09510dae2132815633c9d862c56ee35ca0ce17a530218",
-        "categories": [
-          "character",
-          "media_demographic/audience/shonen"
-        ],
-        "classification_origin": "verified",
-        "evidence": {
-          "categories": [
-            "character",
-            "media_demographic/audience/shonen"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/419",
-          "kind": "media_demographic_source",
-          "reading": "ひぐるまひろみ",
-          "reference": "https://jujutsukaisen.jp/character/",
-          "related_references": [
-            "https://jujutsukaisen.jp/news/20260225_02.php",
-            "https://jujutsukaisen.jp/news/20260305_02.php",
-            "https://jujutsukaisen.jp/news/20261111_02.php",
-            "https://jujutsukaisen.jp/"
-          ],
-          "source_note": "少年ジャンプ連載の原作に登場するキャラクター。",
-          "surface": "日車寛見"
-        },
-        "media_demographic": "shonen",
-        "reading": "ひぐるまひろみ",
-        "reason": "少年ジャンプ連載の原作に登場するキャラクター。",
-        "surface": "日車寛見"
-      },
-      {
-        "action": "reclassify",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "435510e891bfdc9190a93df6518e771d858f889977e2d927c2781c85193bf4d0",
-        "categories": [
-          "character",
-          "media_demographic/audience/kids"
-        ],
-        "classification_origin": "verified",
-        "evidence": {
-          "categories": [
-            "character",
-            "media_demographic/audience/kids"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/419",
-          "kind": "media_demographic_source",
-          "reading": "きゅああるかなしゃどう",
-          "reference": "https://www.toei-anim.co.jp/tv/precure/",
-          "related_references": [
-            "https://www.toei-anim.co.jp/tv/precure/news/2026040901.php",
-            "https://toy.bandai.co.jp/manuals/files/2874841.pdf?ver=tofmuj"
-          ],
-          "source_note": "子ども向けテレビアニメのキャラクター。",
-          "source_sha256": "107013391540141cc0b80dd12362a988ad9dff399175527ad905c103ecc05cf6",
-          "surface": "キュアアルカナ・シャドウ"
-        },
-        "media_demographic": "kids",
-        "reading": "きゅああるかなしゃどう",
-        "reason": "子ども向けテレビアニメのキャラクター。",
-        "surface": "キュアアルカナ・シャドウ"
-      },
-      {
-        "action": "reclassify",
-        "added_record": {
-          "cost": 9400,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "a81d21c9c61f05828c162ea40a965501878958248da92dce99e95c40181a1ecf",
-        "categories": [
-          "work_anime",
-          "media_demographic/audience/seinen"
-        ],
-        "classification_origin": "verified",
-        "evidence": {
-          "categories": [
-            "work_anime",
-            "media_demographic/audience/seinen"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/414",
-          "kind": "media_demographic_source",
-          "reading": "むるしえらご",
-          "reference": "https://www.satelight.co.jp/works/murcielago-%E3%83%A0%E3%83%AB%E3%82%B7%E3%82%A8%E3%83%A9%E3%82%B4/",
-          "related_references": [
-            "https://murcielago-anime.com/news/index00020000.html",
-            "https://nbcuni.co.jp/anime/lineup/2025/index05440000.html",
-            "https://magazine.jp.square-enix.com/top/comics/detail/9784757542907/"
-          ],
-          "source_note": "青年誌ヤングガンガンで連載された同名の原作に基づくアニメ。",
-          "source_sha256": "9c0f9b4954c404c43e9f0386cc057ea7ec703a22cbee3576730da3cb9ff18bc2",
-          "surface": "MURCIÉLAGO-ムルシエラゴ-"
-        },
-        "media_demographic": "seinen",
-        "reading": "むるしえらご",
-        "reason": "青年誌ヤングガンガンで連載された同名の原作に基づくアニメ。",
-        "surface": "MURCIÉLAGO-ムルシエラゴ-"
-      },
-      {
-        "action": "reclassify",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "338bbe2b861d27db4170c804002d02075c25571fa507b42f3f4fc7ec2c1e0b3d",
-        "categories": [
-          "work_manga",
-          "media_demographic/audience/kids"
-        ],
-        "classification_origin": "verified",
-        "evidence": {
-          "categories": [
-            "work_manga",
-            "media_demographic/audience/kids"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/384",
-          "kind": "media_demographic_source",
-          "reading": "じゅろ",
-          "reference": "https://e-comi.shogakukan.co.jp/books/091542600000d0000000",
-          "related_references": [
-            "https://prtimes.jp/main/html/rd/p/000002400.000002734.html"
-          ],
-          "source_note": "小学生向けコロコロの漫画作品。",
-          "source_sha256": "d712da008a1d4e00f067507a1655caeb2b484f934512fb7004764bde6074c6fb",
-          "surface": "呪ロ"
-        },
-        "media_demographic": "kids",
-        "reading": "じゅろ",
-        "reason": "小学生向けコロコロの漫画作品。",
-        "surface": "呪ロ"
-      },
-      {
-        "action": "reclassify",
-        "added_record": {
-          "cost": 12000,
-          "left_id": 1851,
-          "right_id": 1851
-        },
-        "baseline": null,
-        "candidate_key": "42827882af4975ef7a8e0eabc786cd8f4ceead289cb7305290993ce7a850e023",
-        "categories": [
-          "work_anime",
-          "media_demographic/audience/unspecified"
-        ],
-        "classification_origin": "verified",
-        "evidence": {
-          "categories": [
-            "work_anime",
-            "media_demographic/audience/unspecified"
-          ],
-          "checked_on": "2026-11-26",
-          "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/379",
-          "kind": "media_demographic_source",
-          "reading": "ろな",
-          "reference": "https://lona-animation.com/news/0001/",
-          "related_references": [
-            "https://lona-animation.com/"
-          ],
-          "source_note": "オリジナルアニメで、公式案内では対象層の指定を確認できない。",
-          "source_sha256": "899237c95c51eaea3a399c2995173ef7e0a275afe937e542be5ddac93b6d913a",
-          "surface": "LONA"
-        },
-        "media_demographic": "unspecified",
-        "reading": "ろな",
-        "reason": "オリジナルアニメで、公式案内では対象層の指定を確認できない。",
-        "surface": "LONA"
+        "reading": "ぶつりゅうとうかつかんりしゃ",
+        "reason": "Issue #431。経済産業省が示す正式な役職名。「統括」の表記を保持し構成語の読みを連結。",
+        "surface": "物流統括管理者"
       }
     ]
   },
@@ -132953,7 +129480,7 @@
     },
     "classificationExclusionsSha256": "817c83f5354730c9e1f8a2c327a8e724f20a4f96928aacc4ffb690c09eea0e83",
     "idDefSha256": "07a05a268c3783b7e02b36e4aa591555a2dd19a1f3c93891576740761c154f2d",
-    "existingInventorySha256": "cb3c2884de664c0a4f4b14f26401fe5a7721216649cf851f384003fedc5fef05",
+    "existingInventorySha256": "7850ee55e202988b1b890011ec01dc2defdcdece4092a200dcea00718195ca5d",
     "existingDictionaryIds": [
       "categories/address",
       "categories/agreement",
@@ -133075,7 +129602,7 @@
       "symbol",
       "system"
     ],
-    "existingUniquePairs": 1866245,
+    "existingUniquePairs": 1866260,
     "sourceRows": {
       "collected/collected-terms/cf7e87c20f1b1c28.jsonl": {
         "rows": 2,
@@ -133250,8 +129777,8 @@
       "surface": "桂枝茯苓丸加薏苡仁"
     }
   ],
-  "surfaceOverridesSha256": "c53a53240025db9d114858ca34c172e1953ad4c466eff51c5a4724ec0593e5cb",
+  "surfaceOverridesSha256": "2d943e89bbcac8323979bb88e5e95a5fc2dfc77e31e6bdb6a8b1f2034d18d881",
   "englishCatalogSha256": "dd49edb7e2e106ad683426e3fe97f538fd4d8be5fddedbe0169e8280311c694e",
-  "englishFixtureSha256": "2bbca035ce9c7bfae141da5c1d119b0544687f8bd0f16471458d06a5b52c1e2b",
-  "classifiedFixtureSha256": "b4c3c1c92e88016581cdfb8a5df11817b3b0bb166a4bf564ee526df293a6ef7a"
+  "englishFixtureSha256": "3a93029ec09913419b168e7c1b407b5807c954fbacd420b6d5df3520b5d3e329",
+  "classifiedFixtureSha256": "9111c34dcc3be97a7388ac201c17d891db62b433e4594f43e8f8c63c2ddb4420"
 }

@@ -273,9 +273,17 @@ def provenance(root, distribution, previous, raw):
     updates = distribution.get('dictionaryUpdates')
     if updates:
         assert sha(fetch(raw + 'src/main/classification/distribution-manifest.json')) == updates['classificationManifestSha256']
-        review = fetch(raw + updates['reviewPath'], updates['reviewSha256'])
-        result['releaseReview'] = dict(updates, records=[json.loads(line) for line in review.decode().splitlines()])
-        followup_path = updates['reviewPath'].removesuffix('.jsonl') + '_demographics.jsonl'
+        if 'reviewPath' in updates:
+            review_path, review_sha = updates['reviewPath'], updates['reviewSha256']
+        else:
+            review_files = updates['reviewFiles']
+            if len(review_files) != 1:
+                raise ValueError('Expected a single review file or an explicit reviewPath')
+            review_path, review_sha = next(iter(review_files.items()))
+        review = fetch(raw + review_path, review_sha)
+        result['releaseReview'] = {**updates, 'reviewPath': review_path, 'reviewSha256': review_sha,
+                                   'records': [json.loads(line) for line in review.decode().splitlines()]}
+        followup_path = review_path.removesuffix('.jsonl') + '_demographics.jsonl'
         if followup_path in manifest['inputs']:
             followup = fetch(raw + followup_path, manifest['inputs'][followup_path])
             result['releaseReview'].update(followupPath=followup_path,
