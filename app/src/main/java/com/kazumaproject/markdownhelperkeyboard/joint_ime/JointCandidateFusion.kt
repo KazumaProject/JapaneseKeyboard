@@ -93,6 +93,15 @@ object JointCandidateFusion {
          */
         val orthographyPromotionMarginNats: Float = 0.80f,
         /**
+         * Moderate promotion margin and raw LM floor when Layer A's clean Rank #1 incumbent is a
+         * short literal-hiragana word (length <= [SHORT_KANA_GUARD_MAX_LENGTH], e.g. `はい`, `はし`,
+         * `いく`) with no right context. Guards against sub-1-nat PROSE coin-flip jitter while still
+         * permitting normal contextual kanji switches (`ご飯を` + `はし` -> `箸` +1.39 LM / +1.12 fused,
+         * `川に` + `はし` -> `橋` +1.77 LM / +1.65 fused, `学校に` + `いく` -> `行く` +1.63 LM / +1.51 fused).
+         */
+        val shortLiteralHiraganaPromotionMarginNats: Float = 0.95f,
+        val shortLiteralHiraganaMinLmAdvantageNats: Float = 1.15f,
+        /**
          * Hysteresis margin and raw LM advantage required when a `PURE_OMISSION` (dakuten/sokuon
          * omission) candidate challenges a clean exact-reading Layer A Rank #1 incumbent under
          * left-only context (normal live typing, `hasRightContext == false`).
@@ -115,6 +124,38 @@ object JointCandidateFusion {
     )
 
     const val DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS: Int = 500
+
+    const val SHORT_KANA_GUARD_MAX_LENGTH: Int = 3
+
+    private val WEAK_LEFT_BOUNDARY_CHARS: Set<Char> = hashSetOf(
+        '。', '、', '．', '，', '.', ',', '！', '!', '？', '?',
+        '：', ':', '；', ';', '・', '…',
+        '「', '『', '（', '(', '[', '［', '【', '<', '＜', '{', '｛',
+        '"', '“', '”', '\'',
+    )
+
+    /**
+     * Returns `true` when [leftContext] or [rightContext] provides direct semantic attachment for
+     * the current input.
+     *
+     * Non-blank [rightContext] always counts as effective context. When [rightContext] is blank,
+     * a [leftContext] ending at a sentence/clause boundary or opening delimiter (`。`, `、`, `！`,
+     * `？`, `「`, `(`, whitespace) behaves like line-start so short clean words do not wobble
+     * between empty-line and post-punctuation positions.
+     */
+    fun hasEffectiveExternalContext(
+        leftContext: String,
+        rightContext: String,
+    ): Boolean {
+        if (rightContext.isNotBlank()) return true
+        if (leftContext.isBlank()) return false
+        val lastChar = leftContext.last()
+        if (lastChar.isWhitespace()) return false
+        return lastChar !in WEAK_LEFT_BOUNDARY_CHARS
+    }
+
+    internal fun isAllHiragana(text: String): Boolean =
+        text.isNotEmpty() && text.all { ch -> ch in '\u3041'..'\u3096' || ch == 'ー' }
 
     data class FusedCandidate(
         val input: RerankCandidateInput,
@@ -263,6 +304,7 @@ object JointCandidateFusion {
                         incumbentIsClean = incumbentIsClean,
                         hasExternalContext = hasExternalContext,
                         hasRightContext = hasRightContext,
+                        rawInputLength = rawInputLength,
                         config = config,
                     )
                 }
@@ -311,6 +353,7 @@ object JointCandidateFusion {
         incumbentIsClean: Boolean,
         hasExternalContext: Boolean,
         hasRightContext: Boolean,
+        rawInputLength: Int,
         config: Config,
     ): Boolean {
         val sameReadingSwap = challenger.input.reading == incumbent.input.reading
@@ -322,6 +365,12 @@ object JointCandidateFusion {
         val applyCleanGate = (incumbentIsClean || sameReadingSwap) &&
             !hasExternalContext &&
             !isOrthographyPair
+        val isShortLiteralHiraganaIncumbent = incumbentIsClean &&
+            !hasRightContext &&
+            !isOrthographyPair &&
+            rawInputLength in 1..SHORT_KANA_GUARD_MAX_LENGTH &&
+            incumbent.input.surface == incumbent.input.reading &&
+            isAllHiragana(incumbent.input.surface)
         val applyPureOmissionGuard = incumbentIsClean &&
             hasExternalContext &&
             !isOrthographyPair &&
@@ -335,6 +384,12 @@ object JointCandidateFusion {
             effectivePromotionMargin = maxOf(
                 effectivePromotionMargin,
                 config.cleanPromotionMarginNats,
+            )
+        }
+        if (isShortLiteralHiraganaIncumbent) {
+            effectivePromotionMargin = maxOf(
+                effectivePromotionMargin,
+                config.shortLiteralHiraganaPromotionMarginNats,
             )
         }
         if (applyPureOmissionGuard) {
@@ -352,6 +407,7 @@ object JointCandidateFusion {
             config.pureOmissionLeftOnlyMinLmAdvantageNats
         }
         val failedLmFloor = (applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats) ||
+            (isShortLiteralHiraganaIncumbent && rawLmDelta < config.shortLiteralHiraganaMinLmAdvantageNats) ||
             (applyPureOmissionGuard && rawLmDelta < pureOmissionMinLm)
         if (failedLmFloor) return false
         return !(effectivePromotionMargin > 0f && challenger.finalScore < incumbent.finalScore + effectivePromotionMargin)

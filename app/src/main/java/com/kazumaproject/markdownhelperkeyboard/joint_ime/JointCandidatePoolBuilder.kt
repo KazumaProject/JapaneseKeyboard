@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BigramContextReranker
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EXACT_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_LITERAL
@@ -11,6 +12,8 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_TEMPLATE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ExactInputCandidatePromotionPolicy
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoUserProtection
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerifier
 
@@ -286,6 +289,71 @@ object JointCandidatePoolBuilder {
             if (seen.add(c.string)) out.add(c)
         }
         return out
+    }
+
+    /**
+     * Merges Layer C reranked candidates with the remainder, applies numeral-counter orthography
+     * preferences, and optionally re-applies [ExactInputCandidatePromotionPolicy] so whole-input
+     * literal-kana policies (e.g. `はい`) are not overridden by weak contextual reranking.
+     *
+     * Exact-input promotion is skipped when:
+     * - [applyExactInputPromotion] is `false` (e.g. multi-segment bunsetsu conversion),
+     * - [hasRightContext] is `true` (mid-sentence editing where right context such as `が痛い`
+     *   supports contextual kanji like `肺`), or
+     * - [originalCandidates] already ranked a non-protected candidate ahead of [reading]
+     *   (e.g. user-saved candidate order overrides or bigram context promotion).
+     */
+    fun finalizeRerankedCandidates(
+        reading: String,
+        rerankedPool: List<Candidate>,
+        originalCandidates: List<Candidate>,
+        preferKanjiNumerals: Boolean = false,
+        applyExactInputPromotion: Boolean = true,
+        hasRightContext: Boolean = false,
+        bigramContextBonuses: Map<String, Int> = emptyMap(),
+    ): List<Candidate> {
+        val merged = mergeRerankedWithRemainder(rerankedPool, originalCandidates)
+        val orthographyOrdered = NumeralCounterOrthography.applyPreferenceOrder(
+            candidates = merged,
+            reading = reading,
+            preferKanji = preferKanjiNumerals,
+        )
+        val promoted = if (
+            applyExactInputPromotion &&
+            !hasRightContext &&
+            wasExactInputAheadOfNonProtected(reading, originalCandidates)
+        ) {
+            ExactInputCandidatePromotionPolicy.promote(
+                input = reading,
+                candidates = orthographyOrdered,
+            )
+        } else {
+            orthographyOrdered
+        }
+        return if (bigramContextBonuses.isNotEmpty()) {
+            BigramContextReranker.preserveBoostedOrderAfterRerank(
+                input = reading,
+                candidates = promoted,
+                contextBonuses = bigramContextBonuses,
+            )
+        } else {
+            promoted
+        }
+    }
+
+    private fun wasExactInputAheadOfNonProtected(
+        reading: String,
+        originalCandidates: List<Candidate>,
+    ): Boolean {
+        if (originalCandidates.isEmpty()) return true
+        val exactIndex = originalCandidates.indexOfFirst { it.string == reading }
+        if (exactIndex < 0) return true
+        for (i in 0 until exactIndex) {
+            if (!ExactInputCandidatePromotionPolicy.isUserPrioritized(originalCandidates[i])) {
+                return false
+            }
+        }
+        return true
     }
 
     private fun fromLayerACandidate(

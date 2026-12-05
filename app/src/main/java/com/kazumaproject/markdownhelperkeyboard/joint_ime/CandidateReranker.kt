@@ -193,7 +193,7 @@ class ProseBayesianCandidateReranker(
             timeoutMs = timeoutMs,
         ) ?: return null
         if (result.timedOut || result.scores.size != candidates.size) return null
-        val hasExtCtx = clippedLeft.isNotEmpty() || clippedRight.isNotEmpty()
+        val hasExtCtx = JointCandidateFusion.hasEffectiveExternalContext(clippedLeft, clippedRight)
         val fused = JointCandidateFusion.fuseAndRank(
             candidates = candidates,
             lmScores = result.scores,
