@@ -13,6 +13,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.compact.BundledEnglish
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactEnglishDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemDictionaryReader
+import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
 import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.LOUDS as EnglishWordTrie
 import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.louds_with_term_id.LOUDSWithTermId as EnglishReadingTrie
 import com.kazumaproject.markdownhelperkeyboard.converter.english.tokenArray.TokenArray as EnglishTokenArray
@@ -149,8 +150,8 @@ class DictionaryBinaryReader @Inject constructor(
         bundledCompactDictionary(key)?.tokenArray
 
     internal fun loadBundledPosTable(): Pair<ShortArray, ShortArray>? =
-        compactBundledSystemDictionary()?.get(CompactDictionaryKind.SYSTEM)?.tokenArray?.let {
-            it.leftIds to it.rightIds
+        compactBundledSystemDictionary()?.let {
+            it.sharedLeftIds to it.sharedRightIds
         }
 
     internal fun loadBundledConnectionMatrixSize(): Int? =
@@ -442,14 +443,34 @@ class DictionaryBinaryReader @Inject constructor(
 
     private fun bundledCompactDictionary(key: DictionaryFileKey): CompactDictionaryTriple? {
         val kind = compactKindForCategory(DictionaryFileSpecs.get(key).category) ?: return null
-        return compactBundledSystemDictionary()?.dictionaries?.get(kind)
+        val triple = compactBundledSystemDictionary()?.get(kind) ?: return null
+        if (kind == CompactDictionaryKind.SYSTEM) {
+            registerNativeSystemMmapOpener(triple)
+        }
+        return triple
     }
 
     private fun compactBundledDictionary(key: DictionaryFileKey): CompactDictionaryTriple? {
         val category = DictionaryFileSpecs.get(key).category
         val kind = compactKindForCategory(category) ?: return null
         if (resolver.shouldUseOverrideCategory(category)) return null
-        return compactBundledSystemDictionary()?.dictionaries?.get(kind)
+        val triple = compactBundledSystemDictionary()?.get(kind) ?: return null
+        if (kind == CompactDictionaryKind.SYSTEM) {
+            registerNativeSystemMmapOpener(triple)
+        }
+        return triple
+    }
+
+    private fun registerNativeSystemMmapOpener(triple: CompactDictionaryTriple) {
+        ConverterNativeBridge.registerBundledSystemMmapOpener(triple.yomiTrie) {
+            resolver.openBundledAssetMmapDescriptor(COMPACT_SYSTEM_DICTIONARY_ASSET)?.use { desc ->
+                ConverterNativeBridge.nativeOpenMappedSystemDictionary(
+                    fd = desc.fd,
+                    offset = desc.offset,
+                    length = desc.length,
+                )
+            } ?: 0L
+        }
     }
 
     private data class ConnectionMatrixCache(

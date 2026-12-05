@@ -13,7 +13,7 @@ import zipfile
 
 
 MAPPED_ASSETS = {
-    'system/system.compact.kdict': b'KDS1',
+    'system/system.compact.kdict': b'KDS2',
     'english/reading.compact': b'KER2',
     'english/word.compact': b'KEW2',
     'english/token.compact': b'KET1',

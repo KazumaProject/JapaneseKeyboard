@@ -83,6 +83,10 @@ class LOUDSWithTermId {
     var termIdsSaved: IntArray = intArrayOf()
     private var packedTermIds: PackedIntArray? = null
     internal val rawPackedTermIds: PackedIntArray? get() = packedTermIds
+    internal var identityTermIdCount: Int = -1
+        private set
+    internal var hasSortedSiblings: Boolean = false
+        private set
     var isLeaf: BitSet = BitSet()
     val isLeafTemp: MutableList<Boolean> = arrayListOf()
     private val typoCandidateCache = ConcurrentHashMap<Char, List<TypoCandidate>>(96)
@@ -150,7 +154,7 @@ class LOUDSWithTermId {
         get() = packedLabels?.size ?: labels.size
 
     private val termIdCount: Int
-        get() = packedTermIds?.size ?: termIdsSaved.size
+        get() = if (identityTermIdCount >= 0) identityTermIdCount else packedTermIds?.size ?: termIdsSaved.size
 
     private fun labelAt(index: Int): Char = packedLabels?.get(index) ?: labels[index]
 
@@ -166,9 +170,12 @@ class LOUDSWithTermId {
         }
     }
 
-    private fun termIdAt(index: Int): Int = packedTermIds?.get(index) ?: termIdsSaved[index]
+    private fun termIdAt(index: Int): Int =
+        if (identityTermIdCount >= 0) index + 1 else packedTermIds?.get(index) ?: termIdsSaved[index]
 
-    private fun allTermIds(): IntArray = packedTermIds?.toIntArray() ?: termIdsSaved
+    private fun allTermIds(): IntArray =
+        if (identityTermIdCount >= 0) IntArray(identityTermIdCount) { it + 1 }
+        else packedTermIds?.toIntArray() ?: termIdsSaved
 
     fun getAllLabels(): CharArray = allLabels()
 
@@ -383,6 +390,21 @@ class LOUDSWithTermId {
         if (labelIndex < 0 || labelIndex >= maxLabel) return -1
         val endDelim = succinctBitVector.nextZero(childStart + 1)
         val childEnd = minOf(if (endDelim >= 0) endDelim else LBS.size(), childStart + (maxLabel - labelIndex))
+        val degree = childEnd - childStart
+        if (hasSortedSiblings && degree > 12) {
+            var lo = 0
+            var hi = degree - 1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                val midChar = labelAt(labelIndex + mid)
+                when {
+                    midChar == c -> return childStart + mid
+                    midChar < c -> lo = mid + 1
+                    else -> hi = mid - 1
+                }
+            }
+            return -1
+        }
         var childPos = childStart
         while (childPos < childEnd) {
             if (c == labelAt(labelIndex)) {
@@ -1787,7 +1809,9 @@ class LOUDSWithTermId {
             LBS: BitSet,
             labels: PackedCharArray,
             isLeaf: BitSet,
-            termIds: PackedIntArray,
+            termIds: PackedIntArray?,
+            identityTermIdCount: Int = -1,
+            sortedSiblings: Boolean = false,
         ): LOUDSWithTermId = LOUDSWithTermId().apply {
             this.LBS = LBS
             this.labels = charArrayOf()
@@ -1796,6 +1820,8 @@ class LOUDSWithTermId {
             this.termIds = arrayListOf()
             this.termIdsSaved = intArrayOf()
             this.packedTermIds = termIds
+            this.identityTermIdCount = identityTermIdCount
+            this.hasSortedSiblings = sortedSiblings
         }
     }
 }
