@@ -24,6 +24,13 @@ STREAMED_ASSETS = ('connection/connection.compact', 'connection/connection.compa
 LEGACY_ASSETS = (
     'system/tango.dat.zip', 'system/yomi.dat.zip', 'system/token.dat.zip',
     'english/reading.dat.zip', 'english/word.dat', 'english/token.dat.zip',
+    'connectionId.dat.zip', 'pos_table.dat',
+    'single_kanji/tango_singleKanji.dat', 'single_kanji/yomi_singleKanji.dat', 'single_kanji/token_singleKanji.dat',
+    'emoji/tango_emoji.dat', 'emoji/yomi_emoji.dat', 'emoji/token_emoji.dat',
+    'emoticon/tango_emoticon.dat', 'emoticon/yomi_emoticon.dat', 'emoticon/token_emoticon.dat',
+    'symbol/tango_symbol.dat', 'symbol/yomi_symbol.dat', 'symbol/token_symbol.dat',
+    'reading_correction/tango_reading_correction.dat', 'reading_correction/yomi_reading_correction.dat', 'reading_correction/token_reading_correction.dat',
+    'kotowaza/tango_kotowaza.dat', 'kotowaza/yomi_kotowaza.dat', 'kotowaza/token_kotowaza.dat',
 )
 
 

@@ -1,7 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace converter_native {
@@ -55,13 +57,43 @@ public:
         return (index + 1) - rank1(index);
     }
 
+    inline int32_t nextZero(int32_t from_pos) const {
+        if (from_pos < 0) from_pos = 0;
+        if (from_pos >= bit_len_) return -1;
+        size_t w = static_cast<size_t>(from_pos >> 6);
+        const int32_t bit = from_pos & 63;
+        const size_t wcount = words_.size();
+        if (w < wcount) {
+            const uint64_t inv = (~words_[w]) >> bit;
+            if (inv != 0ULL) {
+                const int32_t pos = from_pos + __builtin_ctzll(inv);
+                return (pos < bit_len_) ? pos : -1;
+            }
+            ++w;
+            while (w < wcount) {
+                const uint64_t inv2 = ~words_[w];
+                if (inv2 != 0ULL) {
+                    const int32_t pos = static_cast<int32_t>(w << 6) + __builtin_ctzll(inv2);
+                    return (pos < bit_len_) ? pos : -1;
+                }
+                ++w;
+            }
+        }
+        const int32_t tail_start = std::max(from_pos, static_cast<int32_t>(wcount << 6));
+        return (tail_start < bit_len_) ? tail_start : -1;
+    }
+
     int32_t select1(int32_t node_id) const;
     int32_t select0(int32_t node_id) const;
 
 private:
+    void buildSelectSamples();
+
     std::vector<uint64_t> words_;
     std::vector<int32_t> big_block_ranks_;
     std::vector<uint8_t> small_block_ranks_;
+    std::vector<int32_t> select1_samples_;
+    std::vector<int32_t> select0_samples_;
     int32_t bit_len_ = 0;
     int32_t total_ones_ = 0;
 };
@@ -188,11 +220,23 @@ public:
     NativeSuccinctBitVector tango_lbs;
     NativePackedCharArray tango_labels;
 
+    void finalizeIndex();
+
+    int32_t yomiTraverseRoot(uint16_t ch) const;
+    bool yomiChildrenRange(int32_t pos, int32_t& child_start, int32_t& child_end, int32_t& first_label) const;
     int32_t yomiTraverse(int32_t pos, uint16_t ch) const;
     int32_t yomiGetTermId(int32_t node_index) const;
     void tangoGetLetter(int32_t token_node_id, std::vector<uint16_t>& out) const;
 
     void searchSystemGraph(const SystemGraphSearchInput& in, SystemGraphSearchOutput& out) const;
+
+private:
+    static constexpr uint16_t kRootLutMin = 0x3040;
+    static constexpr uint16_t kRootLutMax = 0x30FF;
+    static constexpr size_t kRootLutSize = (kRootLutMax - kRootLutMin) + 1;
+    bool root_index_ready_ = false;
+    int32_t root_kana_lut_[kRootLutSize];
+    std::vector<std::pair<uint16_t, int32_t>> root_other_children_;
 };
 
 } // namespace converter_native

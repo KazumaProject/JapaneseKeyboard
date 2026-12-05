@@ -19,6 +19,12 @@ abstract class SuccinctBitVector {
     abstract fun rank0(index: Int): Int
     abstract fun select1(nodeId: Int): Int
     abstract fun select0(nodeId: Int): Int
+    open fun nextZero(fromPos: Int): Int {
+        val pos = if (fromPos < 0) 0 else fromPos
+        if (pos >= size()) return -1
+        val zerosBefore = if (pos == 0) 0 else rank0(pos - 1)
+        return select0(zerosBefore + 1)
+    }
 
     companion object {
         operator fun invoke(bitSet: BitSet): SuccinctBitVector = DenseBitVector(bitSet, null)
@@ -62,6 +68,8 @@ private class DenseBitVector(
     // Word-aligned bit buffer for O(1) Long.bitCount / Long.numberOfTrailingZeros rank & select
     private val words: LongArray = bitSet.toLongArray()
     private val wordCount: Int = words.size
+    private val select1Samples: IntArray
+    private val select0Samples: IntArray
 
 
     init {
@@ -112,6 +120,33 @@ private class DenseBitVector(
             }
             totalOnes = rank
         }
+        select1Samples = buildSelect1Samples(bigBlockRanks, totalOnes)
+        select0Samples = buildSelect0Samples(bigBlockRanks, n - totalOnes)
+    }
+
+    override fun nextZero(fromPos: Int): Int {
+        val start = if (fromPos < 0) 0 else fromPos
+        if (start >= n) return -1
+        var w = start ushr 6
+        val bit = start and 63
+        if (w < wordCount) {
+            val inv = words[w].inv() ushr bit
+            if (inv != 0L) {
+                val pos = start + java.lang.Long.numberOfTrailingZeros(inv)
+                return if (pos < n) pos else -1
+            }
+            w++
+            while (w < wordCount) {
+                val inv2 = words[w].inv()
+                if (inv2 != 0L) {
+                    val pos = (w shl 6) + java.lang.Long.numberOfTrailingZeros(inv2)
+                    return if (pos < n) pos else -1
+                }
+                w++
+            }
+        }
+        val tailStart = maxOf(start, wordCount shl 6)
+        return if (tailStart < n) tailStart else -1
     }
 
     override fun size(): Int = n
@@ -165,7 +200,14 @@ private class DenseBitVector(
 
         var lo = 0
         var hi = bigBlockRanks.size - 1
-        var bigBlock = 0
+        if (select1Samples.isNotEmpty()) {
+            val bucket = (nodeId - 1) ushr SELECT_SAMPLE_SHIFT
+            if (bucket + 1 < select1Samples.size) {
+                lo = select1Samples[bucket]
+                hi = select1Samples[bucket + 1]
+            }
+        }
+        var bigBlock = lo
         while (lo <= hi) {
             val mid = (lo + hi) ushr 1
             if (bigBlockRanks[mid] < nodeId) {
@@ -175,38 +217,29 @@ private class DenseBitVector(
                 hi = mid - 1
             }
         }
-        val localTarget = nodeId - bigBlockRanks[bigBlock]
-
-        // Binary search over up to 32 small blocks inside this 256-bit big block
-        val baseSmallIndex = bigBlock shl 5
-        val smallLimit = min(numSmallBlocksPerBig, smallBlockRanks.size - baseSmallIndex) - 1
-        var sLo = 0
-        var sHi = smallLimit
-        var smallBlock = 0
-        while (sLo <= sHi) {
-            val sMid = (sLo + sHi) ushr 1
-            if ((smallBlockRanks[baseSmallIndex + sMid].toInt() and 0xFF) < localTarget) {
-                smallBlock = sMid
-                sLo = sMid + 1
-            } else {
-                sHi = sMid - 1
+        var remaining = nodeId - bigBlockRanks[bigBlock]
+        val baseWord = bigBlock shl 2
+        for (k in 0 until 4) {
+            val wi = baseWord + k
+            if (wi >= wordCount) return -1
+            val posBase = wi shl 6
+            val validBits = min(64, n - posBase)
+            if (validBits <= 0) return -1
+            var w = words[wi]
+            if (validBits < 64) {
+                w = w and ((1L shl validBits) - 1L)
             }
-        }
-
-        val globalSmallIndex = baseSmallIndex + smallBlock
-        var remaining = localTarget - (smallBlockRanks[globalSmallIndex].toInt() and 0xFF)
-        val smallBlockStart = (bigBlock shl 8) + (smallBlock shl 3)
-        val wordIdx = smallBlockStart ushr 6
-        if (wordIdx >= wordCount) return -1
-        var byteBits = ((words[wordIdx] ushr (smallBlockStart and 0x38)).toInt()) and 0xFF
-        while (byteBits != 0) {
-            val lsb = Integer.numberOfTrailingZeros(byteBits)
-            remaining--
-            if (remaining == 0) {
-                val pos = smallBlockStart + lsb
-                return if (pos < n) pos else -1
+            val cnt = java.lang.Long.bitCount(w)
+            if (remaining <= cnt) {
+                while (w != 0L) {
+                    val tz = java.lang.Long.numberOfTrailingZeros(w)
+                    remaining--
+                    if (remaining == 0) return posBase + tz
+                    w = w and (w - 1L)
+                }
+                return -1
             }
-            byteBits = byteBits and (byteBits - 1)
+            remaining -= cnt
         }
         return -1
     }
@@ -220,7 +253,14 @@ private class DenseBitVector(
 
         var lo = 0
         var hi = bigBlockRanks.size - 1
-        var bigBlock = 0
+        if (select0Samples.isNotEmpty()) {
+            val bucket = (nodeId - 1) ushr SELECT_SAMPLE_SHIFT
+            if (bucket + 1 < select0Samples.size) {
+                lo = select0Samples[bucket]
+                hi = select0Samples[bucket + 1]
+            }
+        }
+        var bigBlock = lo
         while (lo <= hi) {
             val mid = (lo + hi) ushr 1
             val zerosBefore = (mid shl 8) - bigBlockRanks[mid]
@@ -231,41 +271,65 @@ private class DenseBitVector(
                 hi = mid - 1
             }
         }
-        val localTarget = nodeId - ((bigBlock shl 8) - bigBlockRanks[bigBlock])
-
-        // Binary search over up to 32 small blocks inside this 256-bit big block
-        val baseSmallIndex = bigBlock shl 5
-        val smallLimit = min(numSmallBlocksPerBig, smallBlockRanks.size - baseSmallIndex) - 1
-        var sLo = 0
-        var sHi = smallLimit
-        var smallBlock = 0
-        while (sLo <= sHi) {
-            val sMid = (sLo + sHi) ushr 1
-            val zerosBeforeSmall = (sMid shl 3) - (smallBlockRanks[baseSmallIndex + sMid].toInt() and 0xFF)
-            if (zerosBeforeSmall < localTarget) {
-                smallBlock = sMid
-                sLo = sMid + 1
-            } else {
-                sHi = sMid - 1
+        var remaining = nodeId - ((bigBlock shl 8) - bigBlockRanks[bigBlock])
+        val baseWord = bigBlock shl 2
+        for (k in 0 until 4) {
+            val wi = baseWord + k
+            val posBase = wi shl 6
+            val validBits = min(64, n - posBase)
+            if (validBits <= 0) return -1
+            val ones = if (wi < wordCount) words[wi] else 0L
+            val mask = if (validBits < 64) ((1L shl validBits) - 1L) else -1L
+            var zeros = ones.inv() and mask
+            val cnt = java.lang.Long.bitCount(zeros)
+            if (remaining <= cnt) {
+                while (zeros != 0L) {
+                    val tz = java.lang.Long.numberOfTrailingZeros(zeros)
+                    remaining--
+                    if (remaining == 0) return posBase + tz
+                    zeros = zeros and (zeros - 1L)
+                }
+                return -1
             }
-        }
-        val globalSmallIndex = baseSmallIndex + smallBlock
-        val zerosBeforeSmall = (smallBlock shl 3) - (smallBlockRanks[globalSmallIndex].toInt() and 0xFF)
-        var remaining = localTarget - zerosBeforeSmall
-
-        val smallBlockStart = (bigBlock shl 8) + (smallBlock shl 3)
-        val wordIdx = smallBlockStart ushr 6
-        val word = if (wordIdx < wordCount) words[wordIdx] else 0L
-        var zeroBits = (((word ushr (smallBlockStart and 0x38)).toInt()).inv()) and 0xFF
-        while (zeroBits != 0) {
-            val lsb = Integer.numberOfTrailingZeros(zeroBits)
-            remaining--
-            if (remaining == 0) {
-                val pos = smallBlockStart + lsb
-                return if (pos < n) pos else -1
-            }
-            zeroBits = zeroBits and (zeroBits - 1)
+            remaining -= cnt
         }
         return -1
+    }
+
+    private companion object {
+        private const val SELECT_SAMPLE_SHIFT = 9
+        private const val SELECT_SAMPLE_STRIDE = 1 shl SELECT_SAMPLE_SHIFT
+
+        private fun buildSelect1Samples(bigBlockRanks: IntArray, totalOnes: Int): IntArray {
+            val numBig = bigBlockRanks.size
+            if (numBig <= 0 || totalOnes <= 0) return IntArray(0)
+            val count = ((totalOnes - 1) ushr SELECT_SAMPLE_SHIFT) + 2
+            val samples = IntArray(count) { numBig - 1 }
+            var nextBucket = 0
+            for (big in 0 until numBig) {
+                val onesBefore = bigBlockRanks[big]
+                while (nextBucket < count - 1 && onesBefore >= (nextBucket shl SELECT_SAMPLE_SHIFT) + 1) {
+                    samples[nextBucket] = if (big > 0) big - 1 else 0
+                    nextBucket++
+                }
+            }
+            return samples
+        }
+
+        private fun buildSelect0Samples(bigBlockRanks: IntArray, totalZeros: Int): IntArray {
+            val numBig = bigBlockRanks.size
+            if (numBig <= 0 || totalZeros <= 0) return IntArray(0)
+            val count = ((totalZeros - 1) ushr SELECT_SAMPLE_SHIFT) + 2
+            val samples = IntArray(count) { numBig - 1 }
+            var nextBucket = 0
+            for (big in 0 until numBig) {
+                val zerosBefore = (big shl 8) - bigBlockRanks[big]
+                while (nextBucket < count - 1 && zerosBefore >= (nextBucket shl SELECT_SAMPLE_SHIFT) + 1) {
+                    samples[nextBucket] = if (big > 0) big - 1 else 0
+                    nextBucket++
+                }
+            }
+            return samples
+        }
     }
 }
