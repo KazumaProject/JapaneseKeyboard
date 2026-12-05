@@ -626,7 +626,7 @@ class JointCandidateRerankerTest {
             ) = ProseScoreResult(
                 scores = when (leftContext) {
                     "あと、" -> floatArrayOf(-9.45f, -8.15f, -7.91f)
-                    "今日は" -> floatArrayOf(-10.58f, -8.31f, -8.47f)
+                    "今日は" -> floatArrayOf(-10.50f, -9.85f, -9.60f)
                     else -> floatArrayOf(-10.50f, -9.80f, -6.50f)
                 },
                 elapsedMs = 4.0,
@@ -640,7 +640,7 @@ class JointCandidateRerankerTest {
             reranker.rerank("あと、", "", "はい", candidates = listOf(hai, haiKata, lung))?.first()?.string,
         )
         assertEquals(
-            "Generic left context without right context must not flip はい on moderate PROSE bias (+2.26 nats)",
+            "Small noisy PROSE jitter (<1.15 nats) must not flip short literal hiragana はい",
             "はい",
             reranker.rerank("今日は", "", "はい", candidates = listOf(hai, haiKata, lung))?.first()?.string,
         )
@@ -650,7 +650,31 @@ class JointCandidateRerankerTest {
             reranker.rerank("右の", "が痛い", "はい", candidates = listOf(hai, haiKata, lung))?.first()?.string,
         )
 
-        // 2. Decisive contextual hit (`入場料は` + `ただ` -> `無料`, +6.89 nats) still promotes
+        // 2. Normal contextual kanji switches on short literal hiragana incumbents MUST still work
+        // (`ご飯を` + `はし` -> `箸`, `川に` + `はし` -> `橋`, `学校に` + `いく` -> `行く`)
+        val hashiHira = RerankCandidateInput(cand("はし", 4900, "はし", 2), "はし", "はし", 4900, 0f, 0, false, false)
+        val chopsticks = RerankCandidateInput(cand("箸", 5980, "はし", 2), "箸", "はし", 5980, 0f, 0, false, false)
+        val fusedChopsticks = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(hashiHira, chopsticks),
+            lmScores = floatArrayOf(-10.50f, -9.11f), // +1.39 LM, +1.12 fused
+            hasExternalContext = true,
+            rawInputLength = 2,
+            hasRightContext = false,
+        )
+        assertEquals("箸", fusedChopsticks?.first()?.input?.surface)
+
+        val ikuHira = RerankCandidateInput(cand("いく", 4800, "いく", 2), "いく", "いく", 4800, 0f, 0, false, false)
+        val ikuKanji = RerankCandidateInput(cand("行く", 5280, "いく", 2), "行く", "いく", 5280, 0f, 0, false, false)
+        val fusedIku = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(ikuHira, ikuKanji),
+            lmScores = floatArrayOf(-9.80f, -8.17f), // +1.63 LM, +1.51 fused
+            hasExternalContext = true,
+            rawInputLength = 2,
+            hasRightContext = false,
+        )
+        assertEquals("行く", fusedIku?.first()?.input?.surface)
+
+        // 3. Decisive contextual hit (`入場料は` + `ただ` -> `無料`, +6.89 nats) still promotes
         val tada = RerankCandidateInput(cand("ただ", 5000, "ただ", 2), "ただ", "ただ", 5000, 0f, 0, false, false)
         val free = RerankCandidateInput(cand("無料", 5900, "ただ", 2), "無料", "ただ", 5900, 0f, 0, false, false)
         val fusedFree = JointCandidateFusion.fuseAndRank(
@@ -662,7 +686,7 @@ class JointCandidateRerankerTest {
         )
         assertEquals("無料", fusedFree?.first()?.input?.surface)
 
-        // 3. Kanji incumbent homophones (`端` -> `橋`, `切る` -> `着る`) remain unaffected
+        // 4. Kanji incumbent homophones (`端` -> `橋`, `切る` -> `着る`) remain unaffected
         val edge = RerankCandidateInput(cand("端", 5200, "はし", 2), "端", "はし", 5200, 0f, 0, false, false)
         val bridge = RerankCandidateInput(cand("橋", 5500, "はし", 2), "橋", "はし", 5500, 0f, 0, false, false)
         val fusedBridge = JointCandidateFusion.fuseAndRank(

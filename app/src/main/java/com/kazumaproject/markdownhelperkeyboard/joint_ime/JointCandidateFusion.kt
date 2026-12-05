@@ -93,15 +93,14 @@ object JointCandidateFusion {
          */
         val orthographyPromotionMarginNats: Float = 0.80f,
         /**
-         * Stronger promotion margin and raw LM floor when Layer A's clean Rank #1 incumbent is a
-         * short literal-hiragana word (length <= [SHORT_KANA_GUARD_MAX_LENGTH], e.g. `はい`, `ただ`,
-         * `あと`) with no right context. In PROSE mode without an end-of-word boundary, single-token
-         * kanji candidates (`肺`, `無料`, `後`) absorb continuation mass from longer compounds
-         * (`肺炎`, `肺がん`), creating spurious `+1..+2.5 nat` flips after generic left context.
-         * Decisive contextual hits (e.g. `入場料は` + `ただ` -> `無料`, +6.89 nats) still promote.
+         * Moderate promotion margin and raw LM floor when Layer A's clean Rank #1 incumbent is a
+         * short literal-hiragana word (length <= [SHORT_KANA_GUARD_MAX_LENGTH], e.g. `はい`, `はし`,
+         * `いく`) with no right context. Guards against sub-1-nat PROSE coin-flip jitter while still
+         * permitting normal contextual kanji switches (`ご飯を` + `はし` -> `箸` +1.39 LM / +1.12 fused,
+         * `川に` + `はし` -> `橋` +1.77 LM / +1.65 fused, `学校に` + `いく` -> `行く` +1.63 LM / +1.51 fused).
          */
-        val shortLiteralHiraganaPromotionMarginNats: Float = 2.75f,
-        val shortLiteralHiraganaMinLmAdvantageNats: Float = 3.00f,
+        val shortLiteralHiraganaPromotionMarginNats: Float = 0.95f,
+        val shortLiteralHiraganaMinLmAdvantageNats: Float = 1.15f,
     )
 
     const val DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS: Int = 500
@@ -289,17 +288,24 @@ object JointCandidateFusion {
                     !hasRightContext &&
                     !isOrthographyPair &&
                     rawInputLength in 1..SHORT_KANA_GUARD_MAX_LENGTH &&
-                    incumbent != null &&
                     incumbent.surface == incumbent.reading &&
                     isAllHiragana(incumbent.surface)
-                val effectivePromotionMargin = when {
-                    isOrthographyPair -> config.orthographyPromotionMarginNats
-                    isShortLiteralHiraganaIncumbent -> maxOf(
-                        config.minPromotionMarginNats,
+                var effectivePromotionMargin = if (isOrthographyPair) {
+                    config.orthographyPromotionMarginNats
+                } else {
+                    config.minPromotionMarginNats
+                }
+                if (applyCleanGate) {
+                    effectivePromotionMargin = maxOf(
+                        effectivePromotionMargin,
+                        config.cleanPromotionMarginNats,
+                    )
+                }
+                if (isShortLiteralHiraganaIncumbent) {
+                    effectivePromotionMargin = maxOf(
+                        effectivePromotionMargin,
                         config.shortLiteralHiraganaPromotionMarginNats,
                     )
-                    applyCleanGate -> maxOf(config.minPromotionMarginNats, config.cleanPromotionMarginNats)
-                    else -> config.minPromotionMarginNats
                 }
                 val rawLmDelta = unProtected[0].lmScore - unProtected[incIdx].lmScore
                 val failedLmFloor = (applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats) ||
