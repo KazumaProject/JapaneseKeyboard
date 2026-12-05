@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
 import kotlin.math.sqrt
 
 /**
@@ -84,6 +85,13 @@ object JointCandidateFusion {
          * semantic homophones (`風邪薬がよく効きます` +2.16 nats, `電車が遅れました` +3.28 nats).
          */
         val cleanMinLmAdvantageNats: Float = 1.80f,
+        /**
+         * Lightweight promotion margin (nats) when the top challenger and Layer A incumbent are
+         * semantically equivalent orthography variants (e.g. `3週間` vs `三週間`, `1回` vs `一回`,
+         * `ください` vs `下さい`). Allows Nazuna's style prefix (`[表記:標準]` / `[表記:かな]` /
+         * `[表記:硬め]`) to govern spelling consistency without lowering the proper-noun guard.
+         */
+        val orthographyPromotionMarginNats: Float = 0.80f,
     )
 
     const val DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS: Int = 500
@@ -227,11 +235,18 @@ object JointCandidateFusion {
             val incIdx = unProtected.indexOfFirst { it.input.surface == incumbentSurface }
             if (incIdx > 0) {
                 val sameReadingSwap = unProtected[0].input.reading == unProtected[incIdx].input.reading
-                val applyCleanGate = (incumbentIsClean || sameReadingSwap) && !hasExternalContext
-                val effectivePromotionMargin = if (applyCleanGate) {
-                    maxOf(config.minPromotionMarginNats, config.cleanPromotionMarginNats)
-                } else {
-                    config.minPromotionMarginNats
+                val isOrthographyPair = NumeralCounterOrthography.isOrthographyEquivalentPair(
+                    surfaceA = unProtected[0].input.surface,
+                    surfaceB = unProtected[incIdx].input.surface,
+                    reading = unProtected[0].input.reading,
+                )
+                val applyCleanGate = (incumbentIsClean || sameReadingSwap) &&
+                    !hasExternalContext &&
+                    !isOrthographyPair
+                val effectivePromotionMargin = when {
+                    isOrthographyPair -> config.orthographyPromotionMarginNats
+                    applyCleanGate -> maxOf(config.minPromotionMarginNats, config.cleanPromotionMarginNats)
+                    else -> config.minPromotionMarginNats
                 }
                 val rawLmDelta = unProtected[0].lmScore - unProtected[incIdx].lmScore
                 val failedLmFloor = applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats
