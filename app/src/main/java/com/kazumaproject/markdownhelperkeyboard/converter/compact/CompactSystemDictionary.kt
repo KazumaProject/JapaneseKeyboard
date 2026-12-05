@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.util.BitSet
+import java.util.concurrent.ConcurrentHashMap
 
 enum class CompactDictionaryKind(val id: Int) {
     SYSTEM(0),
@@ -38,23 +39,42 @@ data class CompactDictionaryTriple(
     val tangoLbsIndex: SuccinctBitVector,
 )
 
-data class CompactSystemDictionary(
-    val dictionaries: Map<CompactDictionaryKind, CompactDictionaryTriple>,
+class CompactSystemDictionary internal constructor(
+    val sharedLeftIds: ShortArray,
+    val sharedRightIds: ShortArray,
+    private val loader: (CompactDictionaryKind) -> CompactDictionaryTriple,
 ) {
+    private val loaded = ConcurrentHashMap<CompactDictionaryKind, CompactDictionaryTriple>(
+        CompactDictionaryKind.entries.size,
+    )
+
     fun get(kind: CompactDictionaryKind): CompactDictionaryTriple =
-        dictionaries[kind] ?: error("Compact dictionary is missing: $kind")
+        loaded.computeIfAbsent(kind) { loader(it) }
+
+    val dictionaries: Map<CompactDictionaryKind, CompactDictionaryTriple>
+        get() = CompactDictionaryKind.entries.associateWith { get(it) }
 }
 
 /**
- * Loads the bundled system dictionary in its final runtime representation.
- *
- * The asset is generated at build time and stored uncompressed in the APK. Runtime loading maps
- * the asset and bulk-copies already packed primitive sections; it never uses ObjectInputStream,
- * inflates ZIP entries, or scans unpacked label/node arrays to pack them again.
+ * Loads the bundled system dictionary in its KDS2 runtime representation (Little-Endian,
+ * 8-byte aligned sections, directory-indexed for lazy per-dictionary loading and C++ mmap
+ * zero-copy).
  */
 object CompactSystemDictionaryReader {
-    private const val MAGIC = 0x4B445331 // KDS1
-    private const val VERSION = 3
+    private const val MAGIC_BYTES_0 = 0x4B.toByte() // 'K'
+    private const val MAGIC_BYTES_1 = 0x44.toByte() // 'D'
+    private const val MAGIC_BYTES_2 = 0x53.toByte() // 'S'
+    private const val MAGIC_BYTES_3 = 0x32.toByte() // '2'
+    private const val VERSION = 4
+
+    internal const val FLAG_IDENTITY_TERM_IDS = 1
+    internal const val FLAG_SORTED_YOMI_SIBLINGS = 2
+
+    private data class DirectoryEntry(
+        val flags: Int,
+        val offset: Int,
+        val length: Int,
+    )
 
     fun read(descriptor: AssetFileDescriptor): CompactSystemDictionary {
         require(descriptor.length > 0L) {
@@ -73,139 +93,246 @@ object CompactSystemDictionaryReader {
     }
 
     internal fun read(source: ByteBuffer): CompactSystemDictionary {
-        val input = Cursor(source.duplicate().order(ByteOrder.BIG_ENDIAN))
-        require(input.readInt() == MAGIC) { "Invalid compact system dictionary magic" }
-        require(input.readInt() == VERSION) {
-            "Unsupported compact system dictionary version"
+        val base = source.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        val totalBytes = base.remaining()
+        require(totalBytes >= 24) { "Truncated compact system dictionary header: $totalBytes" }
+        require(
+            base.get() == MAGIC_BYTES_0 &&
+                base.get() == MAGIC_BYTES_1 &&
+                base.get() == MAGIC_BYTES_2 &&
+                base.get() == MAGIC_BYTES_3,
+        ) { "Invalid compact system dictionary magic" }
+        val version = base.int
+        require(version == VERSION) {
+            "Unsupported compact system dictionary version: $version"
         }
-
-        val dictionaryCount = input.readInt()
+        val dictionaryCount = base.int
         require(dictionaryCount == CompactDictionaryKind.entries.size) {
             "Unexpected compact dictionary count: $dictionaryCount"
         }
-        val dictionaries = LinkedHashMap<CompactDictionaryKind, CompactDictionaryTriple>(dictionaryCount)
+        val posTableCount = base.int
+        val posLeftOffset = base.int
+        val posRightOffset = base.int
+        require(posTableCount >= 0) { "Invalid POS table count: $posTableCount" }
+        val posByteLen = posTableCount * Short.SIZE_BYTES
+        require(posLeftOffset >= 0 && posLeftOffset + posByteLen <= totalBytes) {
+            "Invalid POS left table range"
+        }
+        require(posRightOffset >= 0 && posRightOffset + posByteLen <= totalBytes) {
+            "Invalid POS right table range"
+        }
+
+        val directory = LinkedHashMap<CompactDictionaryKind, DirectoryEntry>(dictionaryCount)
         repeat(dictionaryCount) {
-            val kind = CompactDictionaryKind.fromId(input.readInt())
-            require(kind !in dictionaries) { "Duplicate compact dictionary: $kind" }
-            dictionaries[kind] = input.readDictionaryTriple()
+            val kind = CompactDictionaryKind.fromId(base.int)
+            val flags = base.int
+            val offset = base.int
+            val length = base.int
+            require(kind !in directory) { "Duplicate compact dictionary: $kind" }
+            require(offset >= 0 && length > 0 && offset + length <= totalBytes) {
+                "Invalid section range for $kind: offset=$offset length=$length total=$totalBytes"
+            }
+            directory[kind] = DirectoryEntry(flags = flags, offset = offset, length = length)
         }
-        require(input.remaining == 0) {
-            "Compact system dictionary has ${input.remaining} trailing bytes"
+
+        val sharedLeftIds = readShortSlice(base, posLeftOffset, posTableCount)
+        val sharedRightIds = readShortSlice(base, posRightOffset, posTableCount)
+
+        // Retain a read-only base buffer so the 6 small dictionaries are decoded lazily on demand.
+        val retained = source.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        return CompactSystemDictionary(
+            sharedLeftIds = sharedLeftIds,
+            sharedRightIds = sharedRightIds,
+        ) { kind ->
+            val entry = directory[kind] ?: error("Compact dictionary is missing: $kind")
+            val slice = retained.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+            slice.position(entry.offset)
+            slice.limit(entry.offset + entry.length)
+            Cursor(slice.slice().order(ByteOrder.LITTLE_ENDIAN)).readDictionaryTriple(
+                flags = entry.flags,
+                sharedLeftIds = sharedLeftIds,
+                sharedRightIds = sharedRightIds,
+            )
         }
-        return CompactSystemDictionary(dictionaries)
+    }
+
+    private fun readShortSlice(source: ByteBuffer, offset: Int, count: Int): ShortArray {
+        val dup = source.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        dup.position(offset)
+        dup.limit(offset + count * Short.SIZE_BYTES)
+        return ShortArray(count).also { dup.asShortBuffer().get(it) }
     }
 
     private class Cursor(private val buffer: ByteBuffer) {
-        val remaining: Int
-            get() = buffer.remaining()
-
         fun readInt(): Int {
             requireRemaining(Int.SIZE_BYTES)
             return buffer.int
         }
 
-        fun readDictionaryTriple(): CompactDictionaryTriple {
+        fun align8() {
+            val rem = buffer.position() and 7
+            if (rem != 0) {
+                val pad = 8 - rem
+                requireRemaining(pad)
+                buffer.position(buffer.position() + pad)
+            }
+        }
+
+        fun readDictionaryTriple(
+            flags: Int,
+            sharedLeftIds: ShortArray,
+            sharedRightIds: ShortArray,
+        ): CompactDictionaryTriple {
+            val (tangoLbsBitSet, tangoLbsIndex) = readSuccinctSection()
+            val tangoLabels = readPackedCharSection()
             val tangoTrie = LOUDS.fromPacked(
-                LBS = readBitSet(),
-                isLeaf = readBitSet(),
-                labels = readPackedCharArray(),
+                LBS = tangoLbsBitSet,
+                isLeaf = BitSet(),
+                labels = tangoLabels,
             )
-            val yomiTrie = LOUDSWithTermId.fromPacked(
-                LBS = readBitSet(),
-                isLeaf = readBitSet(),
-                labels = readPackedCharArray(),
-                termIds = readPackedIntArray(),
-            )
+
+            val (yomiLbsBitSet, yomiLbsIndex) = readSuccinctSection()
+            val (yomiLeafBitSet, yomiLeafIndex) = readSuccinctSection()
+            val yomiLabels = readPackedCharSection()
+
+            val identityTermIds = (flags and FLAG_IDENTITY_TERM_IDS) != 0
+            val sortedSiblings = (flags and FLAG_SORTED_YOMI_SIBLINGS) != 0
+            val yomiTrie = if (identityTermIds) {
+                val termIdCount = readInt()
+                readInt() // pad4
+                require(termIdCount >= 0) { "Invalid identity termIdCount: $termIdCount" }
+                LOUDSWithTermId.fromPacked(
+                    LBS = yomiLbsBitSet,
+                    isLeaf = yomiLeafBitSet,
+                    labels = yomiLabels,
+                    termIds = null,
+                    identityTermIdCount = termIdCount,
+                    sortedSiblings = sortedSiblings,
+                )
+            } else {
+                LOUDSWithTermId.fromPacked(
+                    LBS = yomiLbsBitSet,
+                    isLeaf = yomiLeafBitSet,
+                    labels = yomiLabels,
+                    termIds = readPackedIntSection(),
+                    identityTermIdCount = -1,
+                    sortedSiblings = sortedSiblings,
+                )
+            }
+
+            val (tokenBitSet, tokenIndex) = readSuccinctSection()
+            val posTableIndices = readShortArraySection()
+            val wordCosts = readShortArraySection()
+            val nodeIds = readPackedIntSection()
             val tokenArray = TokenArray.fromPacked(
-                posTableIndices = readShortArray(),
-                wordCosts = readShortArray(),
-                nodeIds = readPackedIntArray(),
-                bitvector = readBitSet(),
-                leftIds = readShortArray(),
-                rightIds = readShortArray(),
+                posTableIndices = posTableIndices,
+                wordCosts = wordCosts,
+                nodeIds = nodeIds,
+                bitvector = tokenBitSet,
+                leftIds = sharedLeftIds,
+                rightIds = sharedRightIds,
             )
+
+            require(buffer.remaining() == 0) {
+                "Compact dictionary section has ${buffer.remaining()} trailing bytes"
+            }
+
             return CompactDictionaryTriple(
                 tangoTrie = tangoTrie,
                 yomiTrie = yomiTrie,
                 tokenArray = tokenArray,
-                yomiLbsIndex = readSuccinctBitVector(yomiTrie.LBS),
-                yomiLeafIndex = readSuccinctBitVector(yomiTrie.isLeaf),
-                tokenIndex = readSuccinctBitVector(tokenArray.bitvector),
-                tangoLbsIndex = readSuccinctBitVector(tangoTrie.LBS),
+                yomiLbsIndex = yomiLbsIndex,
+                yomiLeafIndex = yomiLeafIndex,
+                tokenIndex = tokenIndex,
+                tangoLbsIndex = tangoLbsIndex,
             )
         }
 
-        fun readBitSet(): BitSet = BitSet.valueOf(readLongArray())
-
-        fun readSuccinctBitVector(bitSet: BitSet): SuccinctBitVector {
+        private fun readSuccinctSection(): Pair<BitSet, SuccinctBitVector> {
+            val wordCount = readInt()
             val totalOnes = readInt()
-            val bigBlockRanks = readIntArray()
-            val smallBlockRanks = readByteArray()
-            return SuccinctBitVector.fromPrecomputed(
-                bitSet,
-                bigBlockRanks,
-                smallBlockRanks,
-                totalOnes,
-            )
+            val bigBlockCount = readInt()
+            readInt() // pad4
+            val words = readLongArrayExact(wordCount)
+            val bigBlockRanks = readIntArrayExact(bigBlockCount)
+            align8()
+            val bitSet = BitSet.valueOf(words)
+            val sbv = SuccinctBitVector.fromPrecomputed(bitSet, bigBlockRanks, totalOnes)
+            return bitSet to sbv
         }
 
-        fun readPackedCharArray(): PackedCharArray {
-            val alphabet = readCharArray()
-            return PackedCharArray.fromEncoded(alphabet, readPackedIntArray())
-        }
-
-        fun readPackedIntArray(): PackedIntArray {
+        private fun readPackedCharSection(): PackedCharArray {
+            val alphabetLen = readInt()
             val size = readInt()
             val minimum = readInt()
             val bitWidth = readInt()
-            val words = readLongArray()
+            val wordCount = readInt()
+            readInt() // pad4
+            val alphabet = readCharArrayExact(alphabetLen)
+            align8()
+            val words = readLongArrayExact(wordCount)
+            return PackedCharArray.fromEncoded(
+                alphabet,
+                PackedIntArray.fromEncoded(size, minimum, bitWidth, words),
+            )
+        }
+
+        private fun readPackedIntSection(): PackedIntArray {
+            val size = readInt()
+            val minimum = readInt()
+            val bitWidth = readInt()
+            val wordCount = readInt()
+            val words = readLongArrayExact(wordCount)
             return PackedIntArray.fromEncoded(size, minimum, bitWidth, words)
         }
 
-        fun readShortArray(): ShortArray {
-            val size = readSizedCount(Short.SIZE_BYTES)
+        private fun readShortArraySection(): ShortArray {
+            val count = readInt()
+            readInt() // pad4
+            val values = readShortArrayExact(count)
+            align8()
+            return values
+        }
+
+        private fun readShortArrayExact(size: Int): ShortArray {
+            require(size >= 0 && size <= buffer.remaining() / Short.SIZE_BYTES) {
+                "Invalid short array size: $size"
+            }
             return ShortArray(size).also { values ->
                 take(size * Short.SIZE_BYTES).asShortBuffer().get(values)
             }
         }
 
-        private fun readIntArray(): IntArray {
-            val size = readSizedCount(Int.SIZE_BYTES)
+        private fun readIntArrayExact(size: Int): IntArray {
+            require(size >= 0 && size <= buffer.remaining() / Int.SIZE_BYTES) {
+                "Invalid int array size: $size"
+            }
             return IntArray(size).also { values ->
                 take(size * Int.SIZE_BYTES).asIntBuffer().get(values)
             }
         }
 
-        private fun readByteArray(): ByteArray {
-            val size = readSizedCount(Byte.SIZE_BYTES)
-            return ByteArray(size).also { values -> buffer.get(values) }
-        }
-
-        private fun readCharArray(): CharArray {
-            val size = readSizedCount(Char.SIZE_BYTES)
+        private fun readCharArrayExact(size: Int): CharArray {
+            require(size >= 0 && size <= buffer.remaining() / Char.SIZE_BYTES) {
+                "Invalid char array size: $size"
+            }
             return CharArray(size).also { values ->
                 take(size * Char.SIZE_BYTES).asCharBuffer().get(values)
             }
         }
 
-        private fun readLongArray(): LongArray {
-            val size = readSizedCount(Long.SIZE_BYTES)
+        private fun readLongArrayExact(size: Int): LongArray {
+            require(size >= 0 && size <= buffer.remaining() / Long.SIZE_BYTES) {
+                "Invalid long array size: $size"
+            }
             return LongArray(size).also { values ->
                 take(size * Long.SIZE_BYTES).asLongBuffer().get(values)
             }
         }
 
-        private fun readSizedCount(elementBytes: Int): Int {
-            val size = readInt()
-            require(size >= 0 && size <= remaining / elementBytes) {
-                "Invalid compact dictionary array size: $size elements of $elementBytes bytes"
-            }
-            return size
-        }
-
         private fun take(byteCount: Int): ByteBuffer {
             requireRemaining(byteCount)
-            val result = buffer.slice().order(buffer.order())
+            val result = buffer.slice().order(ByteOrder.LITTLE_ENDIAN)
             result.limit(byteCount)
             buffer.position(buffer.position() + byteCount)
             return result

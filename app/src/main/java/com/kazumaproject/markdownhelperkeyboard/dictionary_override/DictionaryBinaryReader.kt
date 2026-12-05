@@ -13,6 +13,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.compact.BundledEnglish
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactEnglishDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemDictionaryReader
+import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
 import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.LOUDS as EnglishWordTrie
 import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.louds_with_term_id.LOUDSWithTermId as EnglishReadingTrie
 import com.kazumaproject.markdownhelperkeyboard.converter.english.tokenArray.TokenArray as EnglishTokenArray
@@ -112,7 +113,7 @@ class DictionaryBinaryReader @Inject constructor(
 
     fun loadLouds(key: DictionaryFileKey): LOUDS {
         compactBundledDictionary(key)?.tangoTrie?.let { return it }
-        return loadWithBundledFallback(key, { bundledSystemDictionary(key)?.tangoTrie }) { input ->
+        return loadWithBundledFallback(key, { bundledCompactDictionary(key)?.tangoTrie }) { input ->
             openZipAwareObjectInputStream(input, key.name).use {
                 LOUDS().readExternalNotCompress(it)
             }
@@ -121,7 +122,7 @@ class DictionaryBinaryReader @Inject constructor(
 
     fun loadLoudsWithTermId(key: DictionaryFileKey): LOUDSWithTermId {
         compactBundledDictionary(key)?.yomiTrie?.let { return it }
-        return loadWithBundledFallback(key, { bundledSystemDictionary(key)?.yomiTrie }) { input ->
+        return loadWithBundledFallback(key, { bundledCompactDictionary(key)?.yomiTrie }) { input ->
             openZipAwareObjectInputStream(input, key.name).use {
                 LOUDSWithTermId().readExternalNotCompress(it)
             }
@@ -132,7 +133,7 @@ class DictionaryBinaryReader @Inject constructor(
         compactBundledDictionary(key)?.tokenArray?.let { return it }
         val (tokenArray, needsPosTable) = loadWithBundledFallback(
             key,
-            { bundledSystemDictionary(key)?.tokenArray?.let { it to false } },
+            { bundledCompactDictionary(key)?.tokenArray?.let { it to false } },
         ) { input ->
             TokenArray().also { tokenArray ->
                 openZipAwareObjectInputStream(input, key.name).use(tokenArray::readExternal)
@@ -143,7 +144,24 @@ class DictionaryBinaryReader @Inject constructor(
     }
 
     internal fun loadBundledSystemTokenArray(): TokenArray? =
-        bundledSystemDictionary(DictionaryFileKey.SYSTEM_TOKEN)?.tokenArray
+        bundledCompactDictionary(DictionaryFileKey.SYSTEM_TOKEN)?.tokenArray
+
+    internal fun loadBundledCompactTokenArray(key: DictionaryFileKey): TokenArray? =
+        bundledCompactDictionary(key)?.tokenArray
+
+    internal fun loadBundledPosTable(): Pair<ShortArray, ShortArray>? =
+        compactBundledSystemDictionary()?.let {
+            it.sharedLeftIds to it.sharedRightIds
+        }
+
+    internal fun loadBundledConnectionMatrixSize(): Int? =
+        runCatching {
+            resolver.openBundledAsset(COMPACT_CONNECTION_MATRIX_ASSET).use { data ->
+                resolver.openBundledAsset(COMPACT_CONNECTION_MATRIX_INDEX_ASSET).use { index ->
+                    ConnectionMatrix.fromCompactInputStreams(data, index).matrixSize
+                }
+            }
+        }.getOrNull()
 
     fun loadSystemYomiLbsIndex(yomiTrie: LOUDSWithTermId): SuccinctBitVector =
         loadYomiLbsIndex(DictionaryFileKey.SYSTEM_YOMI, yomiTrie)
@@ -301,7 +319,18 @@ class DictionaryBinaryReader @Inject constructor(
         return synchronized(this) {
             posTableCache
                 ?.takeIf { it.revision == revision }
-                ?: loadWithBundledFallback(DictionaryFileKey.POS_TABLE) { input ->
+                ?: loadWithBundledFallback(
+                    DictionaryFileKey.POS_TABLE,
+                    bundledValue = {
+                        loadBundledPosTable()?.let { (leftIds, rightIds) ->
+                            PosTableCache(
+                                revision = revision,
+                                leftIds = leftIds,
+                                rightIds = rightIds,
+                            )
+                        }
+                    },
+                ) { input ->
                     openZipAwareObjectInputStream(input, DictionaryFileKey.POS_TABLE.name).use { objectInput ->
                         PosTableCache(
                             revision = revision,
@@ -400,16 +429,8 @@ class DictionaryBinaryReader @Inject constructor(
         }
     }
 
-    private fun bundledSystemDictionary(key: DictionaryFileKey): CompactDictionaryTriple? =
-        if (DictionaryFileSpecs.get(key).category == DictionaryCategory.SYSTEM) {
-            compactBundledSystemDictionary()?.get(CompactDictionaryKind.SYSTEM)
-        } else {
-            null
-        }
-
-    private fun compactBundledDictionary(key: DictionaryFileKey): CompactDictionaryTriple? {
-        val category = DictionaryFileSpecs.get(key).category
-        val kind = when (category) {
+    private fun compactKindForCategory(category: DictionaryCategory): CompactDictionaryKind? =
+        when (category) {
             DictionaryCategory.SYSTEM -> CompactDictionaryKind.SYSTEM
             DictionaryCategory.SINGLE_KANJI -> CompactDictionaryKind.SINGLE_KANJI
             DictionaryCategory.EMOJI -> CompactDictionaryKind.EMOJI
@@ -417,10 +438,39 @@ class DictionaryBinaryReader @Inject constructor(
             DictionaryCategory.SYMBOL -> CompactDictionaryKind.SYMBOL
             DictionaryCategory.READING_CORRECTION -> CompactDictionaryKind.READING_CORRECTION
             DictionaryCategory.KOTOWAZA -> CompactDictionaryKind.KOTOWAZA
-            else -> return null
+            else -> null
         }
+
+    private fun bundledCompactDictionary(key: DictionaryFileKey): CompactDictionaryTriple? {
+        val kind = compactKindForCategory(DictionaryFileSpecs.get(key).category) ?: return null
+        val triple = compactBundledSystemDictionary()?.get(kind) ?: return null
+        if (kind == CompactDictionaryKind.SYSTEM) {
+            registerNativeSystemMmapOpener(triple)
+        }
+        return triple
+    }
+
+    private fun compactBundledDictionary(key: DictionaryFileKey): CompactDictionaryTriple? {
+        val category = DictionaryFileSpecs.get(key).category
+        val kind = compactKindForCategory(category) ?: return null
         if (resolver.shouldUseOverrideCategory(category)) return null
-        return compactBundledSystemDictionary()?.dictionaries?.get(kind)
+        val triple = compactBundledSystemDictionary()?.get(kind) ?: return null
+        if (kind == CompactDictionaryKind.SYSTEM) {
+            registerNativeSystemMmapOpener(triple)
+        }
+        return triple
+    }
+
+    private fun registerNativeSystemMmapOpener(triple: CompactDictionaryTriple) {
+        ConverterNativeBridge.registerBundledSystemMmapOpener(triple.yomiTrie) {
+            resolver.openBundledAssetMmapDescriptor(COMPACT_SYSTEM_DICTIONARY_ASSET)?.use { desc ->
+                ConverterNativeBridge.nativeOpenMappedSystemDictionary(
+                    fd = desc.fd,
+                    offset = desc.offset,
+                    length = desc.length,
+                )
+            } ?: 0L
+        }
     }
 
     private data class ConnectionMatrixCache(

@@ -32,6 +32,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.transformLit
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.withLiteralText
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.withSymbolWidthType
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateConversionSegment
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.TailPredictionPromotionPolicy
 import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateProvider
 import com.kazumaproject.markdownhelperkeyboard.converter.graph.GraphBuilder
@@ -957,11 +958,12 @@ class KanaKanjiEngine {
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
             )
-            if (predictionConfig.japanesePredictionEnabled) {
+            val promotedNBest = if (predictionConfig.japanesePredictionEnabled) {
                 TailPredictionPromotionPolicy.apply(input, rawNBest, predictionConfig.aggressiveness, n)
             } else {
                 rawNBest
             }
+            NumeralCounterOrthography.normalize(input, promotedNBest)
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)
         conversionContext.ensureActive()
@@ -1461,18 +1463,19 @@ class KanaKanjiEngine {
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
             )
-            if (predictionConfig.japanesePredictionEnabled) {
-                rawResult.copy(
-                    candidates = TailPredictionPromotionPolicy.apply(
-                        input,
-                        rawResult.candidates,
-                        predictionConfig.aggressiveness,
-                        n,
-                    )
+            val promotedCandidates = if (predictionConfig.japanesePredictionEnabled) {
+                TailPredictionPromotionPolicy.apply(
+                    input,
+                    rawResult.candidates,
+                    predictionConfig.aggressiveness,
+                    n,
                 )
             } else {
-                rawResult
+                rawResult.candidates
             }
+            rawResult.copy(
+                candidates = NumeralCounterOrthography.normalize(input, promotedCandidates),
+            )
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred.candidates)
         conversionContext.ensureActive()
@@ -1999,18 +2002,19 @@ class KanaKanjiEngine {
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
             )
-            if (predictionConfig.japanesePredictionEnabled) {
-                rawResult.copy(
-                    candidates = TailPredictionPromotionPolicy.apply(
-                        input,
-                        rawResult.candidates,
-                        predictionConfig.aggressiveness,
-                        n,
-                    )
+            val promotedCandidates = if (predictionConfig.japanesePredictionEnabled) {
+                TailPredictionPromotionPolicy.apply(
+                    input,
+                    rawResult.candidates,
+                    predictionConfig.aggressiveness,
+                    n,
                 )
             } else {
-                rawResult
+                rawResult.candidates
             }
+            rawResult.copy(
+                candidates = NumeralCounterOrthography.normalize(input, promotedCandidates),
+            )
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred.candidates)
         conversionContext.ensureActive()
@@ -2518,11 +2522,12 @@ class KanaKanjiEngine {
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
             )
-            if (predictionConfig.japanesePredictionEnabled) {
+            val promotedNBest = if (predictionConfig.japanesePredictionEnabled) {
                 TailPredictionPromotionPolicy.apply(input, rawNBest, predictionConfig.aggressiveness, n)
             } else {
                 rawNBest
             }
+            NumeralCounterOrthography.normalize(input, promotedNBest)
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)
         conversionContext.ensureActive()
@@ -3603,7 +3608,7 @@ class KanaKanjiEngine {
             )
         } else {
             val connectionMatrix = connectionMatrixSnapshot()
-            findPath.backwardAStarWithBunsetsu(
+            val rawResult = findPath.backwardAStarWithBunsetsu(
                 originalInput = input,
                 graph = graph,
                 length = input.length,
@@ -3614,6 +3619,9 @@ class KanaKanjiEngine {
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
+            )
+            rawResult.copy(
+                candidates = NumeralCounterOrthography.normalize(input, rawResult.candidates),
             )
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred.candidates)

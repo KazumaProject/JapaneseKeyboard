@@ -1,5 +1,10 @@
 #include "louds_native.h"
 
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <cstring>
 #include <unordered_map>
@@ -219,6 +224,7 @@ struct SearchScratch {
     std::unordered_set<uint64_t> om_seen_keys;
 
     std::vector<uint16_t> tango_tmp;
+    std::vector<uint16_t> child_chars_overflow;
 };
 
 inline uint64_t hashU16SpanWithFlag(const uint16_t* data, int32_t len, bool flag) {
@@ -242,66 +248,144 @@ bool NativeSuccinctBitVector::load(
     int32_t bit_len,
     const int32_t* big_block_ranks,
     size_t big_count,
-    const uint8_t* small_block_ranks,
-    size_t small_count,
+    const uint8_t* /* small_block_ranks */,
+    size_t /* small_count */,
     int32_t total_ones
 ) {
     if (bit_len < 0) return false;
     bit_len_ = bit_len;
     total_ones_ = total_ones;
-    if (words && word_count > 0) words_.assign(words, words + word_count);
-    else words_.clear();
-    if (big_block_ranks && big_count > 0) big_block_ranks_.assign(big_block_ranks, big_block_ranks + big_count);
-    else big_block_ranks_.clear();
-    if (small_block_ranks && small_count > 0) small_block_ranks_.assign(small_block_ranks, small_block_ranks + small_count);
-    else small_block_ranks_.clear();
+    if (words && word_count > 0) {
+        words_owned_.assign(words, words + word_count);
+        words_ptr_ = reinterpret_cast<const uint8_t*>(words_owned_.data());
+        word_count_ = word_count;
+    } else {
+        words_owned_.clear();
+        words_ptr_ = nullptr;
+        word_count_ = 0;
+    }
+    if (big_block_ranks && big_count > 0) {
+        big_ranks_owned_.assign(big_block_ranks, big_block_ranks + big_count);
+        big_ranks_ptr_ = reinterpret_cast<const uint8_t*>(big_ranks_owned_.data());
+        big_count_ = big_count;
+    } else {
+        big_ranks_owned_.clear();
+        big_ranks_ptr_ = nullptr;
+        big_count_ = 0;
+    }
+    buildSelectSamples();
     return true;
+}
+
+bool NativeSuccinctBitVector::attachView(
+    const uint8_t* words_bytes,
+    size_t word_count,
+    int32_t bit_len,
+    const uint8_t* big_ranks_bytes,
+    size_t big_count,
+    int32_t total_ones
+) {
+    if (bit_len < 0) return false;
+    words_owned_.clear();
+    big_ranks_owned_.clear();
+    bit_len_ = bit_len;
+    total_ones_ = total_ones;
+    words_ptr_ = (word_count > 0) ? words_bytes : nullptr;
+    word_count_ = word_count;
+    big_ranks_ptr_ = (big_count > 0) ? big_ranks_bytes : nullptr;
+    big_count_ = big_count;
+    buildSelectSamples();
+    return true;
+}
+
+void NativeSuccinctBitVector::buildSelectSamples() {
+    constexpr int32_t kStride = 512;
+    const int32_t num_big = static_cast<int32_t>(big_count_);
+    select1_samples_.clear();
+    select0_samples_.clear();
+    if (num_big <= 0) return;
+
+    if (total_ones_ > 0) {
+        const size_t s1_count = static_cast<size_t>((total_ones_ - 1) / kStride) + 2;
+        select1_samples_.assign(s1_count, num_big - 1);
+        int32_t next_b = 0;
+        for (int32_t big = 0; big < num_big; ++big) {
+            const int32_t ones_before = detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big));
+            while (next_b < static_cast<int32_t>(s1_count) - 1 &&
+                   ones_before >= next_b * kStride + 1) {
+                select1_samples_[static_cast<size_t>(next_b)] = (big > 0) ? (big - 1) : 0;
+                ++next_b;
+            }
+        }
+        while (next_b < static_cast<int32_t>(s1_count)) {
+            select1_samples_[static_cast<size_t>(next_b)] = num_big - 1;
+            ++next_b;
+        }
+    }
+
+    const int32_t total_zeros = bit_len_ - total_ones_;
+    if (total_zeros > 0) {
+        const size_t s0_count = static_cast<size_t>((total_zeros - 1) / kStride) + 2;
+        select0_samples_.assign(s0_count, num_big - 1);
+        int32_t next_b = 0;
+        for (int32_t big = 0; big < num_big; ++big) {
+            const int32_t zeros_before = (big << 8) - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big));
+            while (next_b < static_cast<int32_t>(s0_count) - 1 &&
+                   zeros_before >= next_b * kStride + 1) {
+                select0_samples_[static_cast<size_t>(next_b)] = (big > 0) ? (big - 1) : 0;
+                ++next_b;
+            }
+        }
+        while (next_b < static_cast<int32_t>(s0_count)) {
+            select0_samples_[static_cast<size_t>(next_b)] = num_big - 1;
+            ++next_b;
+        }
+    }
 }
 
 int32_t NativeSuccinctBitVector::select1(int32_t node_id) const {
     if (node_id < 1 || node_id > total_ones_) return -1;
-    const int32_t num_big = static_cast<int32_t>(big_block_ranks_.size());
+    const int32_t num_big = static_cast<int32_t>(big_count_);
     int32_t low = 0;
     int32_t high = num_big - 1;
+    if (!select1_samples_.empty()) {
+        const size_t bucket = static_cast<size_t>((node_id - 1) >> 9);
+        if (bucket + 1 < select1_samples_.size()) {
+            low = select1_samples_[bucket];
+            high = select1_samples_[bucket + 1];
+        }
+    }
     while (low <= high) {
         const int32_t mid = (low + high) >> 1;
-        if (big_block_ranks_[static_cast<size_t>(mid)] < node_id) {
+        if (detail::loadI32(big_ranks_ptr_, static_cast<size_t>(mid)) < node_id) {
             low = mid + 1;
         } else {
             high = mid - 1;
         }
     }
     const int32_t big_idx = high;
-    const int32_t big_rank = big_block_ranks_[static_cast<size_t>(big_idx)];
-    const int32_t target_in_big = node_id - big_rank;
-    const int32_t small_base = big_idx << 5;
-    const int32_t max_small = std::min<int32_t>(32, static_cast<int32_t>(small_block_ranks_.size()) - small_base);
-
-    int32_t s_low = 0;
-    int32_t s_high = max_small - 1;
-    while (s_low <= s_high) {
-        const int32_t s_mid = (s_low + s_high) >> 1;
-        if (static_cast<int32_t>(small_block_ranks_[static_cast<size_t>(small_base + s_mid)]) < target_in_big) {
-            s_low = s_mid + 1;
-        } else {
-            s_high = s_mid - 1;
+    int32_t remaining = node_id - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big_idx));
+    const size_t base_word = static_cast<size_t>(big_idx) << 2;
+    for (size_t k = 0; k < 4; ++k) {
+        const size_t wi = base_word + k;
+        if (wi >= word_count_) return -1;
+        uint64_t w = detail::loadU64(words_ptr_, wi);
+        const int32_t pos_base = static_cast<int32_t>(wi << 6);
+        const int32_t valid_bits = std::min<int32_t>(64, bit_len_ - pos_base);
+        if (valid_bits <= 0) return -1;
+        if (valid_bits < 64) {
+            w &= (1ULL << valid_bits) - 1ULL;
         }
-    }
-    const int32_t small_idx = s_high;
-    int32_t remaining = target_in_big - static_cast<int32_t>(small_block_ranks_[static_cast<size_t>(small_base + small_idx)]);
-    const int32_t pos_base = (big_idx << 8) + (small_idx << 3);
-    const size_t word_idx = static_cast<size_t>(pos_base >> 6);
-    if (word_idx >= words_.size()) return -1;
-    const int32_t byte_shift = pos_base & 0x38;
-    uint32_t byte_val = static_cast<uint32_t>(words_[word_idx] >> byte_shift) & 0xFFu;
-    const int32_t valid_bits = std::min<int32_t>(8, bit_len_ - pos_base);
-    if (valid_bits < 8) {
-        byte_val &= (1u << valid_bits) - 1u;
-    }
-    while (byte_val != 0u) {
-        const int32_t tz = __builtin_ctz(byte_val);
-        if (--remaining == 0) return pos_base + tz;
-        byte_val &= (byte_val - 1u);
+        const int32_t cnt = __builtin_popcountll(w);
+        if (remaining <= cnt) {
+            while (w != 0ULL) {
+                const int32_t tz = __builtin_ctzll(w);
+                if (--remaining == 0) return pos_base + tz;
+                w &= (w - 1ULL);
+            }
+            return -1;
+        }
+        remaining -= cnt;
     }
     return -1;
 }
@@ -309,12 +393,19 @@ int32_t NativeSuccinctBitVector::select1(int32_t node_id) const {
 int32_t NativeSuccinctBitVector::select0(int32_t node_id) const {
     const int32_t total_zeros = bit_len_ - total_ones_;
     if (node_id < 1 || node_id > total_zeros) return -1;
-    const int32_t num_big = static_cast<int32_t>(big_block_ranks_.size());
+    const int32_t num_big = static_cast<int32_t>(big_count_);
     int32_t low = 0;
     int32_t high = num_big - 1;
+    if (!select0_samples_.empty()) {
+        const size_t bucket = static_cast<size_t>((node_id - 1) >> 9);
+        if (bucket + 1 < select0_samples_.size()) {
+            low = select0_samples_[bucket];
+            high = select0_samples_[bucket + 1];
+        }
+    }
     while (low <= high) {
         const int32_t mid = (low + high) >> 1;
-        const int32_t zeros_before_big = (mid << 8) - big_block_ranks_[static_cast<size_t>(mid)];
+        const int32_t zeros_before_big = (mid << 8) - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(mid));
         if (zeros_before_big < node_id) {
             low = mid + 1;
         } else {
@@ -322,38 +413,27 @@ int32_t NativeSuccinctBitVector::select0(int32_t node_id) const {
         }
     }
     const int32_t big_idx = high;
-    const int32_t zeros_before_big = (big_idx << 8) - big_block_ranks_[static_cast<size_t>(big_idx)];
-    const int32_t target_in_big = node_id - zeros_before_big;
-    const int32_t small_base = big_idx << 5;
-    const int32_t max_small = std::min<int32_t>(32, static_cast<int32_t>(small_block_ranks_.size()) - small_base);
-
-    int32_t s_low = 0;
-    int32_t s_high = max_small - 1;
-    while (s_low <= s_high) {
-        const int32_t s_mid = (s_low + s_high) >> 1;
-        const int32_t zeros_in_small =
-            (s_mid << 3) - static_cast<int32_t>(small_block_ranks_[static_cast<size_t>(small_base + s_mid)]);
-        if (zeros_in_small < target_in_big) {
-            s_low = s_mid + 1;
-        } else {
-            s_high = s_mid - 1;
+    const int32_t zeros_before_big = (big_idx << 8) - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big_idx));
+    int32_t remaining = node_id - zeros_before_big;
+    const size_t base_word = static_cast<size_t>(big_idx) << 2;
+    for (size_t k = 0; k < 4; ++k) {
+        const size_t wi = base_word + k;
+        const int32_t pos_base = static_cast<int32_t>(wi << 6);
+        const int32_t valid_bits = std::min<int32_t>(64, bit_len_ - pos_base);
+        if (valid_bits <= 0) return -1;
+        const uint64_t ones = (wi < word_count_) ? detail::loadU64(words_ptr_, wi) : 0ULL;
+        const uint64_t mask = (valid_bits < 64) ? ((1ULL << valid_bits) - 1ULL) : ~0ULL;
+        uint64_t zeros = (~ones) & mask;
+        const int32_t cnt = __builtin_popcountll(zeros);
+        if (remaining <= cnt) {
+            while (zeros != 0ULL) {
+                const int32_t tz = __builtin_ctzll(zeros);
+                if (--remaining == 0) return pos_base + tz;
+                zeros &= (zeros - 1ULL);
+            }
+            return -1;
         }
-    }
-    const int32_t small_idx = s_high;
-    const int32_t zeros_before_small =
-        (small_idx << 3) - static_cast<int32_t>(small_block_ranks_[static_cast<size_t>(small_base + small_idx)]);
-    int32_t remaining = target_in_big - zeros_before_small;
-    const int32_t pos_base = (big_idx << 8) + (small_idx << 3);
-    const size_t word_idx = static_cast<size_t>(pos_base >> 6);
-    const uint32_t ones_byte = (word_idx < words_.size())
-        ? (static_cast<uint32_t>(words_[word_idx] >> (pos_base & 0x38)) & 0xFFu)
-        : 0u;
-    const int32_t valid_bits = std::min<int32_t>(8, bit_len_ - pos_base);
-    uint32_t zeros_byte = (~ones_byte) & ((valid_bits < 8) ? ((1u << valid_bits) - 1u) : 0xFFu);
-    while (zeros_byte != 0u) {
-        const int32_t tz = __builtin_ctz(zeros_byte);
-        if (--remaining == 0) return pos_base + tz;
-        zeros_byte &= (zeros_byte - 1u);
+        remaining -= cnt;
     }
     return -1;
 }
@@ -373,18 +453,47 @@ bool NativePackedIntArray::loadPacked(
     minimum_ = minimum;
     bit_width_ = bit_width;
     mask_ = (bit_width == 64) ? ~0ULL : ((1ULL << bit_width) - 1ULL);
-    raw_.clear();
-    if (words && word_count > 0) words_.assign(words, words + word_count);
-    else words_.clear();
+    raw_owned_.clear();
+    if (words && word_count > 0) {
+        words_owned_.assign(words, words + word_count);
+        words_ptr_ = reinterpret_cast<const uint8_t*>(words_owned_.data());
+        word_count_ = word_count;
+    } else {
+        words_owned_.clear();
+        words_ptr_ = nullptr;
+        word_count_ = 0;
+    }
+    return true;
+}
+
+bool NativePackedIntArray::attachPackedView(
+    int32_t size,
+    int32_t minimum,
+    int32_t bit_width,
+    const uint8_t* words_bytes,
+    size_t word_count
+) {
+    if (size < 0 || bit_width < 0 || bit_width > 32) return false;
+    is_raw_ = false;
+    size_ = size;
+    minimum_ = minimum;
+    bit_width_ = bit_width;
+    mask_ = (bit_width == 64) ? ~0ULL : ((1ULL << bit_width) - 1ULL);
+    raw_owned_.clear();
+    words_owned_.clear();
+    words_ptr_ = (word_count > 0) ? words_bytes : nullptr;
+    word_count_ = word_count;
     return true;
 }
 
 bool NativePackedIntArray::loadRaw(const int32_t* values, size_t size) {
     is_raw_ = true;
     size_ = static_cast<int32_t>(size);
-    words_.clear();
-    if (values && size > 0) raw_.assign(values, values + size);
-    else raw_.clear();
+    words_owned_.clear();
+    words_ptr_ = nullptr;
+    word_count_ = 0;
+    if (values && size > 0) raw_owned_.assign(values, values + size);
+    else raw_owned_.clear();
     return true;
 }
 
@@ -400,37 +509,323 @@ bool NativePackedCharArray::loadPacked(
     size_t word_count
 ) {
     is_raw_ = false;
-    raw_.clear();
-    if (alphabet && alphabet_size > 0) alphabet_.assign(alphabet, alphabet + alphabet_size);
-    else alphabet_.clear();
+    raw_owned_.clear();
+    if (alphabet && alphabet_size > 0) {
+        alphabet_owned_.assign(alphabet, alphabet + alphabet_size);
+        alphabet_ptr_ = reinterpret_cast<const uint8_t*>(alphabet_owned_.data());
+        alphabet_size_ = alphabet_size;
+    } else {
+        alphabet_owned_.clear();
+        alphabet_ptr_ = nullptr;
+        alphabet_size_ = 0;
+    }
     return indices_.loadPacked(size, minimum, bit_width, words, word_count);
+}
+
+bool NativePackedCharArray::attachPackedView(
+    const uint8_t* alphabet_bytes,
+    size_t alphabet_size,
+    int32_t size,
+    int32_t minimum,
+    int32_t bit_width,
+    const uint8_t* words_bytes,
+    size_t word_count
+) {
+    is_raw_ = false;
+    raw_owned_.clear();
+    alphabet_owned_.clear();
+    alphabet_ptr_ = (alphabet_size > 0) ? alphabet_bytes : nullptr;
+    alphabet_size_ = alphabet_size;
+    return indices_.attachPackedView(size, minimum, bit_width, words_bytes, word_count);
 }
 
 bool NativePackedCharArray::loadRaw(const uint16_t* values, size_t size) {
     is_raw_ = true;
-    alphabet_.clear();
-    if (values && size > 0) raw_.assign(values, values + size);
-    else raw_.clear();
+    alphabet_owned_.clear();
+    alphabet_ptr_ = nullptr;
+    alphabet_size_ = 0;
+    if (values && size > 0) raw_owned_.assign(values, values + size);
+    else raw_owned_.clear();
     return true;
 }
 
 // --- NativeSystemDictionary ---
 
-int32_t NativeSystemDictionary::yomiTraverse(int32_t pos, uint16_t ch) const {
-    if (pos < 0) return -1;
-    const int32_t delim = yomi_lbs.select0(yomi_lbs.rank1(pos));
-    if (delim < 0) return -1;
-    int32_t child = delim + 1;
-    if (child <= pos || !yomi_lbs.getBit(child)) return -1;
-    int32_t label_idx = yomi_lbs.rank1(child);
+NativeSystemDictionary::~NativeSystemDictionary() {
+    releaseMmap();
+}
+
+void NativeSystemDictionary::releaseMmap() {
+    if (mmap_addr_ != nullptr && mmap_len_ > 0) {
+        munmap(mmap_addr_, mmap_len_);
+    }
+    mmap_addr_ = nullptr;
+    mmap_len_ = 0;
+}
+
+bool NativeSystemDictionary::loadFromMappedPath(const char* path, int32_t target_kind) {
+    if (!path || path[0] == '\0') return false;
+    const int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+    struct stat st {};
+    const bool stat_ok = (fstat(fd, &st) == 0 && st.st_size > 0);
+    const bool ok = stat_ok && loadFromMappedFd(fd, 0, static_cast<int64_t>(st.st_size), target_kind);
+    close(fd);
+    return ok;
+}
+
+bool NativeSystemDictionary::loadFromMappedFd(int fd, int64_t offset, int64_t length, int32_t target_kind) {
+    releaseMmap();
+    if (fd < 0 || offset < 0 || length < 24) return false;
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) page_size = 4096;
+    const int64_t aligned_off = offset & ~(static_cast<int64_t>(page_size) - 1);
+    const size_t delta = static_cast<size_t>(offset - aligned_off);
+    const size_t map_len = static_cast<size_t>(length) + delta;
+    void* addr = mmap(nullptr, map_len, PROT_READ, MAP_SHARED, fd, static_cast<off_t>(aligned_off));
+    if (addr == MAP_FAILED) return false;
+    madvise(addr, map_len, MADV_RANDOM);
+    mmap_addr_ = addr;
+    mmap_len_ = map_len;
+
+    const uint8_t* data = static_cast<const uint8_t*>(addr) + delta;
+    if (!parseKds2Buffer(data, static_cast<size_t>(length), target_kind)) {
+        releaseMmap();
+        return false;
+    }
+    finalizeIndex();
+    return true;
+}
+
+bool NativeSystemDictionary::parseKds2Buffer(const uint8_t* data, size_t total_len, int32_t target_kind) {
+    if (!data || total_len < 24) return false;
+    if (data[0] != 'K' || data[1] != 'D' || data[2] != 'S' || data[3] != '2') return false;
+
+    const int32_t version = detail::loadI32(data, 1);
+    const int32_t dict_count = detail::loadI32(data, 2);
+    const int32_t pos_count = detail::loadI32(data, 3);
+    const int32_t pos_left_off = detail::loadI32(data, 4);
+    const int32_t pos_right_off = detail::loadI32(data, 5);
+    if (version != 4 || dict_count <= 0 || pos_count < 0) return false;
+
+    const size_t pos_bytes = static_cast<size_t>(pos_count) * sizeof(int16_t);
+    if (pos_left_off < 0 || static_cast<size_t>(pos_left_off) + pos_bytes > total_len) return false;
+    if (pos_right_off < 0 || static_cast<size_t>(pos_right_off) + pos_bytes > total_len) return false;
+
+    const size_t dir_end = 24u + static_cast<size_t>(dict_count) * 16u;
+    if (dir_end > total_len) return false;
+
+    bool found = false;
+    int32_t sec_flags = 0;
+    size_t sec_off = 0;
+    size_t sec_len = 0;
+    for (int32_t i = 0; i < dict_count; ++i) {
+        const uint8_t* entry = data + 24u + static_cast<size_t>(i) * 16u;
+        const int32_t kind = detail::loadI32(entry, 0);
+        if (kind == target_kind) {
+            sec_flags = detail::loadI32(entry, 1);
+            const int32_t off = detail::loadI32(entry, 2);
+            const int32_t len = detail::loadI32(entry, 3);
+            if (off < 0 || len <= 0 || static_cast<size_t>(off) + static_cast<size_t>(len) > total_len) {
+                return false;
+            }
+            sec_off = static_cast<size_t>(off);
+            sec_len = static_cast<size_t>(len);
+            found = true;
+            break;
+        }
+    }
+    if (!found) return false;
+
+    token_left_ids.attachView(data + static_cast<size_t>(pos_left_off), static_cast<size_t>(pos_count));
+    token_right_ids.attachView(data + static_cast<size_t>(pos_right_off), static_cast<size_t>(pos_count));
+
+    const uint8_t* sec = data + sec_off;
+    size_t cur = 0;
+
+    auto readI32 = [&](int32_t& out_val) -> bool {
+        if (cur + 4u > sec_len) return false;
+        out_val = detail::loadI32(sec + cur, 0);
+        cur += 4u;
+        return true;
+    };
+    auto align8 = [&]() -> bool {
+        const size_t rem = cur & 7u;
+        if (rem != 0) {
+            const size_t pad = 8u - rem;
+            if (cur + pad > sec_len) return false;
+            cur += pad;
+        }
+        return true;
+    };
+    auto readSuccinct = [&](NativeSuccinctBitVector& dst) -> bool {
+        int32_t wcount = 0, total_ones = 0, bcount = 0, pad4 = 0;
+        if (!readI32(wcount) || !readI32(total_ones) || !readI32(bcount) || !readI32(pad4)) return false;
+        if (wcount < 0 || bcount < 0) return false;
+        const size_t wbytes = static_cast<size_t>(wcount) * 8u;
+        const size_t bbytes = static_cast<size_t>(bcount) * 4u;
+        if (cur + wbytes + bbytes > sec_len) return false;
+        const uint8_t* wptr = sec + cur;
+        cur += wbytes;
+        const uint8_t* bptr = sec + cur;
+        cur += bbytes;
+        if (!align8()) return false;
+        const int32_t bit_len = wcount * 64;
+        return dst.attachView(wptr, static_cast<size_t>(wcount), bit_len, bptr, static_cast<size_t>(bcount), total_ones);
+    };
+    auto readPackedInt = [&](NativePackedIntArray& dst) -> bool {
+        int32_t sz = 0, min_v = 0, bw = 0, wcount = 0;
+        if (!readI32(sz) || !readI32(min_v) || !readI32(bw) || !readI32(wcount)) return false;
+        if (sz < 0 || wcount < 0) return false;
+        const size_t wbytes = static_cast<size_t>(wcount) * 8u;
+        if (cur + wbytes > sec_len) return false;
+        const uint8_t* wptr = sec + cur;
+        cur += wbytes;
+        return dst.attachPackedView(sz, min_v, bw, wptr, static_cast<size_t>(wcount));
+    };
+    auto readPackedChar = [&](NativePackedCharArray& dst) -> bool {
+        int32_t alen = 0, sz = 0, min_v = 0, bw = 0, wcount = 0, pad4 = 0;
+        if (!readI32(alen) || !readI32(sz) || !readI32(min_v) || !readI32(bw) || !readI32(wcount) || !readI32(pad4)) return false;
+        if (alen < 0 || sz < 0 || wcount < 0) return false;
+        const size_t abytes = static_cast<size_t>(alen) * 2u;
+        if (cur + abytes > sec_len) return false;
+        const uint8_t* aptr = sec + cur;
+        cur += abytes;
+        if (!align8()) return false;
+        const size_t wbytes = static_cast<size_t>(wcount) * 8u;
+        if (cur + wbytes > sec_len) return false;
+        const uint8_t* wptr = sec + cur;
+        cur += wbytes;
+        return dst.attachPackedView(aptr, static_cast<size_t>(alen), sz, min_v, bw, wptr, static_cast<size_t>(wcount));
+    };
+    auto readShortSpan = [&](NativeInt16Span& dst) -> bool {
+        int32_t cnt = 0, pad4 = 0;
+        if (!readI32(cnt) || !readI32(pad4)) return false;
+        if (cnt < 0) return false;
+        const size_t bytes = static_cast<size_t>(cnt) * 2u;
+        if (cur + bytes > sec_len) return false;
+        const uint8_t* ptr = sec + cur;
+        cur += bytes;
+        if (!align8()) return false;
+        dst.attachView(ptr, static_cast<size_t>(cnt));
+        return true;
+    };
+
+    if (!readSuccinct(tango_lbs)) return false;
+    if (!readPackedChar(tango_labels)) return false;
+    if (!readSuccinct(yomi_lbs)) return false;
+    if (!readSuccinct(yomi_is_leaf)) return false;
+    if (!readPackedChar(yomi_labels)) return false;
+
+    identity_term_ids = (sec_flags & 1) != 0;
+    sorted_yomi_siblings = (sec_flags & 2) != 0;
+    if (identity_term_ids) {
+        int32_t tcount = 0, pad4 = 0;
+        if (!readI32(tcount) || !readI32(pad4) || tcount < 0) return false;
+        identity_term_id_count = tcount;
+    } else {
+        identity_term_id_count = 0;
+        if (!readPackedInt(yomi_term_ids)) return false;
+    }
+
+    if (!readSuccinct(token_bv)) return false;
+    if (!readShortSpan(token_pos_indices)) return false;
+    if (!readShortSpan(token_word_costs)) return false;
+    if (!readPackedInt(token_node_ids)) return false;
+    return cur == sec_len;
+}
+
+void NativeSystemDictionary::finalizeIndex() {
+    std::fill_n(root_kana_lut_, kRootLutSize, -1);
+    root_other_children_.clear();
+    root_index_ready_ = false;
+    int32_t cs = 0, ce = 0, fl = 0;
+    if (!yomiChildrenRange(0, cs, ce, fl)) {
+        root_index_ready_ = true;
+        return;
+    }
+    for (int32_t child = cs, lidx = fl; child < ce; ++child, ++lidx) {
+        const uint16_t ch = yomi_labels.get(lidx);
+        if (ch >= kRootLutMin && ch <= kRootLutMax) {
+            if (root_kana_lut_[ch - kRootLutMin] < 0) {
+                root_kana_lut_[ch - kRootLutMin] = child;
+            }
+        } else {
+            root_other_children_.emplace_back(ch, child);
+        }
+    }
+    std::stable_sort(
+        root_other_children_.begin(),
+        root_other_children_.end(),
+        [](const auto& a, const auto& b) { return a.first < b.first; }
+    );
+    root_index_ready_ = true;
+}
+
+int32_t NativeSystemDictionary::yomiTraverseRoot(uint16_t ch) const {
+    if (ch >= kRootLutMin && ch <= kRootLutMax) {
+        return root_kana_lut_[ch - kRootLutMin];
+    }
+    auto it = std::lower_bound(
+        root_other_children_.begin(),
+        root_other_children_.end(),
+        ch,
+        [](const auto& kv, uint16_t target) { return kv.first < target; }
+    );
+    if (it != root_other_children_.end() && it->first == ch) {
+        return it->second;
+    }
+    return -1;
+}
+
+bool NativeSystemDictionary::yomiChildrenRange(
+    int32_t pos,
+    int32_t& child_start,
+    int32_t& child_end,
+    int32_t& first_label
+) const {
+    if (pos < 0) return false;
+    const int32_t r = yomi_lbs.rank1(pos);
+    const int32_t delim = yomi_lbs.select0(r);
+    if (delim < 0) return false;
+    const int32_t cs = delim + 1;
+    if (cs <= pos || !yomi_lbs.getBit(cs)) return false;
+    const int32_t fl = delim - r + 2;
     const int32_t max_label = yomi_labels.size();
-    while (yomi_lbs.getBit(child)) {
-        if (label_idx < 0 || label_idx >= max_label) return -1;
-        if (yomi_labels.get(label_idx) == ch) {
+    if (fl < 0 || fl >= max_label) return false;
+    const int32_t end_delim = yomi_lbs.nextZero(cs + 1);
+    int32_t ce = (end_delim >= 0) ? end_delim : yomi_lbs.size();
+    const int32_t max_ce = cs + (max_label - fl);
+    if (ce > max_ce) ce = max_ce;
+    child_start = cs;
+    child_end = ce;
+    first_label = fl;
+    return cs < ce;
+}
+
+int32_t NativeSystemDictionary::yomiTraverse(int32_t pos, uint16_t ch) const {
+    if (pos == 0 && root_index_ready_) {
+        return yomiTraverseRoot(ch);
+    }
+    int32_t cs = 0, ce = 0, fl = 0;
+    if (!yomiChildrenRange(pos, cs, ce, fl)) return -1;
+    const int32_t deg = ce - cs;
+    if (sorted_yomi_siblings && deg > 12) {
+        int32_t lo = 0;
+        int32_t hi = deg - 1;
+        while (lo <= hi) {
+            const int32_t mid = (lo + hi) >> 1;
+            const uint16_t mch = yomi_labels.get(fl + mid);
+            if (mch == ch) return cs + mid;
+            if (mch < ch) lo = mid + 1;
+            else hi = mid - 1;
+        }
+        return -1;
+    }
+    for (int32_t child = cs, lidx = fl; child < ce; ++child, ++lidx) {
+        if (yomi_labels.get(lidx) == ch) {
             return child;
         }
-        ++child;
-        ++label_idx;
     }
     return -1;
 }
@@ -440,6 +835,9 @@ int32_t NativeSystemDictionary::yomiGetTermId(int32_t node_index) const {
         return -1;
     }
     const int32_t first_node_id = yomi_is_leaf.rank1(node_index) - 1;
+    if (identity_term_ids) {
+        return (first_node_id >= 0 && first_node_id < identity_term_id_count) ? (first_node_id + 1) : -1;
+    }
     if (first_node_id < 0 || first_node_id >= yomi_term_ids.size()) return -1;
     return yomi_term_ids.get(first_node_id);
 }
@@ -524,9 +922,14 @@ void NativeSystemDictionary::searchSystemGraph(
         if (term_id < 1) return false;
         const int32_t start_sel0 = token_bv.select0(term_id);
         if (start_sel0 < 0) return false;
-        const int32_t end_sel0 = token_bv.select0(term_id + 1);
-        start_rank = token_bv.rank1(start_sel0);
-        end_rank = (end_sel0 < 0) ? total_tokens : token_bv.rank1(end_sel0);
+        start_rank = (start_sel0 + 1) - term_id;
+        const int32_t end_sel0 = token_bv.nextZero(start_sel0 + 1);
+        if (end_sel0 < 0) {
+            end_rank = total_tokens;
+        } else {
+            end_rank = start_rank + (end_sel0 - start_sel0 - 1);
+            if (end_rank > total_tokens) end_rank = total_tokens;
+        }
         return start_rank < end_rank;
     };
 
@@ -628,8 +1031,63 @@ void NativeSystemDictionary::searchSystemGraph(
                 for (const TypoState& st : scratch.typo_cur) {
                     if (st.depth >= in.max_typo_len) continue;
                     const int32_t next_depth = st.depth + 1;
+                    if (st.node_index == 0 && root_index_ready_) {
+                        for (int32_t ci = c_start; ci < c_end; ++ci) {
+                            const int32_t packed = in.typo_cand_packed[ci];
+                            const int32_t d_om = (packed >> 16) & 0xFFFF;
+                            const int32_t d_slip = (packed >> 1) & 0x7FFF;
+                            const bool c_spatial = (packed & 1) != 0;
+
+                            const int32_t next_om = st.omission_count + d_om;
+                            if (next_om > max_omissions_cap) continue;
+                            const int32_t next_slip = st.slip_penalty + d_slip;
+                            const bool next_spatial = st.has_spatial_support || c_spatial;
+                            const int32_t slip_cap = next_spatial ? max_slip_spatial : max_slip_base;
+                            if (next_slip > slip_cap) continue;
+
+                            const uint16_t cch = in.typo_cand_ch[ci];
+                            const int32_t child = yomiTraverseRoot(cch);
+                            if (child < 0) continue;
+
+                            TypoState cand{};
+                            cand.node_index = child;
+                            cand.omission_count = next_om;
+                            cand.slip_penalty = next_slip;
+                            cand.depth = next_depth;
+                            cand.has_spatial_support = next_spatial;
+                            cand.yomi[0] = cch;
+
+                            auto it = scratch.node_to_next_idx.find(child);
+                            if (it == scratch.node_to_next_idx.end()) {
+                                const int32_t new_idx = static_cast<int32_t>(scratch.typo_next.size());
+                                scratch.node_to_next_idx.emplace(child, new_idx);
+                                scratch.typo_next.push_back(cand);
+                            } else {
+                                TypoState& existing = scratch.typo_next[static_cast<size_t>(it->second)];
+                                const int32_t cr = cand.rankKey();
+                                const int32_t er = existing.rankKey();
+                                if (cr < er || (cr == er && cand.slip_penalty < existing.slip_penalty)) {
+                                    existing = cand;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    int32_t cs = 0, ce = 0, fl = 0;
+                    if (!yomiChildrenRange(st.node_index, cs, ce, fl)) continue;
+                    const int32_t deg = ce - cs;
+                    uint16_t stack_chars[64];
+                    uint16_t* child_chars = stack_chars;
+                    if (deg > 64) {
+                        scratch.child_chars_overflow.resize(static_cast<size_t>(deg));
+                        child_chars = scratch.child_chars_overflow.data();
+                    }
+                    for (int32_t k = 0; k < deg; ++k) {
+                        child_chars[k] = yomi_labels.get(fl + k);
+                    }
+
                     for (int32_t ci = c_start; ci < c_end; ++ci) {
-                        const uint16_t cch = in.typo_cand_ch[ci];
                         const int32_t packed = in.typo_cand_packed[ci];
                         const int32_t d_om = (packed >> 16) & 0xFFFF;
                         const int32_t d_slip = (packed >> 1) & 0x7FFF;
@@ -642,7 +1100,14 @@ void NativeSystemDictionary::searchSystemGraph(
                         const int32_t slip_cap = next_spatial ? max_slip_spatial : max_slip_base;
                         if (next_slip > slip_cap) continue;
 
-                        const int32_t child = yomiTraverse(st.node_index, cch);
+                        const uint16_t cch = in.typo_cand_ch[ci];
+                        int32_t child = -1;
+                        for (int32_t k = 0; k < deg; ++k) {
+                            if (child_chars[k] == cch) {
+                                child = cs + k;
+                                break;
+                            }
+                        }
                         if (child < 0) continue;
 
                         TypoState cand{};
@@ -777,10 +1242,69 @@ void NativeSystemDictionary::searchSystemGraph(
                 scratch.om_next.clear();
 
                 for (const OmissionState& st : scratch.om_cur) {
-                    for (int32_t vi = 0; vi < vcount; ++vi) {
-                        const uint16_t vch = vars[vi];
-                        const int32_t child = yomiTraverse(st.node_index, vch);
+                    if (st.node_index == 0 && root_index_ready_) {
+                        for (int32_t vi = 0; vi < vcount; ++vi) {
+                            const uint16_t vch = vars[vi];
+                            const int32_t child = yomiTraverseRoot(vch);
+                            if (child < 0) continue;
+                            const int32_t new_off = static_cast<int32_t>(scratch.om_yomi_pool.size());
+                            scratch.om_yomi_pool.push_back(vch);
+                            scratch.om_next.push_back(OmissionState{
+                                child,
+                                st.omission_occurred || (vch != ch),
+                                new_off,
+                                1,
+                            });
+                        }
+                        continue;
+                    }
+                    int32_t cs = 0, ce = 0, fl = 0;
+                    if (!yomiChildrenRange(st.node_index, cs, ce, fl)) continue;
+                    const int32_t deg = ce - cs;
+                    if (vcount == 1) {
+                        const uint16_t vch = vars[0];
+                        int32_t child = -1;
+                        for (int32_t k = 0; k < deg; ++k) {
+                            if (yomi_labels.get(fl + k) == vch) {
+                                child = cs + k;
+                                break;
+                            }
+                        }
                         if (child < 0) continue;
+                        const int32_t new_off = static_cast<int32_t>(scratch.om_yomi_pool.size());
+                        scratch.om_yomi_pool.resize(static_cast<size_t>(new_off + st.yomi_len + 1));
+                        if (st.yomi_len > 0) {
+                            std::memcpy(
+                                scratch.om_yomi_pool.data() + new_off,
+                                scratch.om_yomi_pool.data() + st.yomi_off,
+                                static_cast<size_t>(st.yomi_len) * sizeof(uint16_t)
+                            );
+                        }
+                        scratch.om_yomi_pool[static_cast<size_t>(new_off + st.yomi_len)] = vch;
+                        scratch.om_next.push_back(OmissionState{
+                            child,
+                            st.omission_occurred,
+                            new_off,
+                            st.yomi_len + 1,
+                        });
+                        continue;
+                    }
+                    int32_t matched_child[3] = {-1, -1, -1};
+                    int32_t found_cnt = 0;
+                    for (int32_t k = 0; k < deg; ++k) {
+                        const uint16_t lbl = yomi_labels.get(fl + k);
+                        for (int32_t vi = 0; vi < vcount; ++vi) {
+                            if (matched_child[vi] < 0 && lbl == vars[vi]) {
+                                matched_child[vi] = cs + k;
+                                ++found_cnt;
+                            }
+                        }
+                        if (found_cnt == vcount) break;
+                    }
+                    for (int32_t vi = 0; vi < vcount; ++vi) {
+                        const int32_t child = matched_child[vi];
+                        if (child < 0) continue;
+                        const uint16_t vch = vars[vi];
                         const int32_t new_off = static_cast<int32_t>(scratch.om_yomi_pool.size());
                         scratch.om_yomi_pool.resize(static_cast<size_t>(new_off + st.yomi_len + 1));
                         if (st.yomi_len > 0) {

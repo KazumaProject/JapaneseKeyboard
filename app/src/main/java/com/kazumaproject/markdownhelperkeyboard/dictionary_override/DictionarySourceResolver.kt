@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.dictionary_override
 
 import android.content.Context
 import android.content.res.AssetFileDescriptor
+import android.os.ParcelFileDescriptor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.InputStream
 import java.io.File
@@ -37,6 +38,45 @@ class DictionarySourceResolver @Inject constructor(
         for (path in paths) {
             if (cache.contains(path)) cache.fileFor(path)
         }
+    }
+
+    internal class MappedAssetDescriptor(
+        private val closeable: java.io.Closeable,
+        val fd: Int,
+        val offset: Long,
+        val length: Long,
+    ) : java.io.Closeable {
+        override fun close() = closeable.close()
+    }
+
+    internal fun openBundledAssetMmapDescriptor(path: String): MappedAssetDescriptor? {
+        val cache = mappedDictionaryCache
+        if (cache != null && cache.contains(path)) {
+            val file = try {
+                cache.fileFor(path)
+            } catch (error: IOException) {
+                Timber.w(error, "Cannot cache bundled dictionary for mmap: %s", path)
+                return null
+            }
+            val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            return MappedAssetDescriptor(
+                closeable = pfd,
+                fd = pfd.fd,
+                offset = 0L,
+                length = file.length(),
+            )
+        }
+        val afd = runCatching { openBundledAssetFileDescriptor(path) }.getOrNull() ?: return null
+        if (afd.length <= 0L) {
+            runCatching { afd.close() }
+            return null
+        }
+        return MappedAssetDescriptor(
+            closeable = afd,
+            fd = afd.parcelFileDescriptor.fd,
+            offset = afd.startOffset,
+            length = afd.length,
+        )
     }
 
     internal fun <T> readBundledAssetBuffer(path: String, read: (ByteBuffer) -> T): T {
