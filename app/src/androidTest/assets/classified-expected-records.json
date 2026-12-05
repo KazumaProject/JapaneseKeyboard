@@ -3,64 +3,64 @@
     "count": 6862,
     "digestSum": "f95d022a12a42a58ecfea85ecd3f6e2fb0083e656a02a1ca59318b9fc4cad114",
     "sample": {
-      "reading": "あかざあかね",
-      "surface": "赤座あかね"
+      "reading": "ああいいちろう",
+      "surface": "亜愛一郎"
     }
   },
   "mythological_figure": {
     "count": 3436,
     "digestSum": "69e050cfa5faefdf917e5b98d2c66ab0969ce006031ca0ee9b6da4100181cc30",
     "sample": {
-      "reading": "あくしゃ",
-      "surface": "アクシャ"
+      "reading": "あいえーてーす",
+      "surface": "アイエーテース"
     }
   },
   "place": {
     "count": 45095,
     "digestSum": "79202baae3c16ba170cba9a313fb3e1b99bb31faf14932ae7c5b52b8c891b731",
     "sample": {
-      "reading": "かろけん",
-      "surface": "カロ県"
+      "reading": "あいあいみさき",
+      "surface": "愛逢岬"
     }
   },
   "address": {
     "count": 152875,
     "digestSum": "e73aa0ac770b83dbc02c00d649aea5d8a816593ce7c7b2aad91e247c5240bf46",
     "sample": {
-      "reading": "すえつね",
-      "surface": "末恒"
+      "reading": "あいおいしあさひ",
+      "surface": "相生市旭"
     }
   },
   "station": {
     "count": 12761,
     "digestSum": "8d5d7139afb3b4becd262e1d750d068941f7728b08ad1dd54f792cc7456ef203",
     "sample": {
-      "reading": "あおえき",
-      "surface": "阿保駅"
+      "reading": "あいかわえき",
+      "surface": "合川駅"
     }
   },
   "facility/religious/shrine": {
     "count": 3824,
     "digestSum": "2adb1b789c0a86dc8f8af8028fbdcff5f4dfb0f16ce06af6c4ad74586cc36b59",
     "sample": {
-      "reading": "きたから",
-      "surface": "KITAcolor"
+      "reading": "あえくにじんじゃ",
+      "surface": "敢国神社"
     }
   },
   "facility/religious/temple": {
     "count": 4004,
     "digestSum": "c2c52cb7635c8335ba415f4271a9fa5f28cfca880d4e25644f2e5008ac300003",
     "sample": {
-      "reading": "うゆうじ",
-      "surface": "烏尤寺"
+      "reading": "あいぜんいん",
+      "surface": "愛染院"
     }
   },
   "facility/religious/church": {
     "count": 368,
     "digestSum": "80a8b9541b49ec72a5c4b43ac83f4597673a166f500dfe308c4320863f2128a5",
     "sample": {
-      "reading": "かとりしゃ",
-      "surface": "香取社"
+      "reading": "あさくさもすく",
+      "surface": "浅草モスク"
     }
   },
   "facility/religious/monastery": {
@@ -75,40 +75,40 @@
     "count": 603,
     "digestSum": "3db4dca74a94bb12682555bb1383475739712eec72bc1016c9aa8bb8f7bdb8d9",
     "sample": {
-      "reading": "ぎうんいん",
-      "surface": "義雲院"
+      "reading": "あいのうがくえん",
+      "surface": "愛農学園"
     }
   },
   "facility/education/preschool": {
     "count": 94,
     "digestSum": "0e1cf589fbc20d7cfea86fd8e05095c4f74dcfe334d41223d68f8d0feb43af23",
     "sample": {
-      "reading": "ちばようちえん",
-      "surface": "千葉幼稚園"
+      "reading": "あさひようちえん",
+      "surface": "あさひ幼稚園"
     }
   },
   "facility/education/university": {
     "count": 63,
     "digestSum": "22318de404f5d357880bc3613092662b45668d8be86abf87288abd37c92a2942",
     "sample": {
-      "reading": "ごこくいん",
-      "surface": "護国院"
+      "reading": "おおさかたわー",
+      "surface": "大阪タワー"
     }
   },
   "facility/education/research": {
     "count": 80,
     "digestSum": "946f4c1731dc59aa2d1068922876ebbb5bde166214e0eea7b104fa5f99b2827e",
     "sample": {
-      "reading": "いなっせ",
-      "surface": "いなっせ"
+      "reading": "いなあさひざ",
+      "surface": "伊那旭座"
     }
   },
   "facility/healthcare/hospital": {
     "count": 1013,
     "digestSum": "8ddde3fd21200486e8047e2a09bcad8a02afcb254d17ac7cbe9abd72c27cddd6",
     "sample": {
-      "reading": "じきしんあん",
-      "surface": "直心庵"
+      "reading": "あきたびょういん",
+      "surface": "あきた病院"
     }
   },
   "facility/healthcare/clinic": {
@@ -123,128 +123,128 @@
     "count": 95,
     "digestSum": "9f8c5d209c2ab3530b1d90dcfc4bf63134770b57ebab96cf1902f89fc7957bb9",
     "sample": {
-      "reading": "きたから",
-      "surface": "キタカラ"
+      "reading": "いけだけぼしょ",
+      "surface": "池田家墓所"
     }
   },
   "facility/public/government": {
     "count": 541,
     "digestSum": "507032895be4dd059fd573e0bf521ca01cd0fad2db35791c6017f0c0757e244e",
     "sample": {
-      "reading": "いぬたま",
-      "surface": "いぬたま"
+      "reading": "あだちくやくしょ",
+      "surface": "足立区役所"
     }
   },
   "facility/public/police_fire": {
     "count": 1299,
     "digestSum": "63b3ae1e117ac6d565ca77fbfbf543cca6a454c3de432805b0fb921f1a82a30c",
     "sample": {
-      "reading": "いしかわじんや",
-      "surface": "石河陣屋"
+      "reading": "あそけいさつしょ",
+      "surface": "阿蘇警察署"
     }
   },
   "facility/public/judicial": {
     "count": 137,
     "digestSum": "81144935544546c94ae0b3874ee3a0de6959a59f9df0242824949f32e8c9973f",
     "sample": {
-      "reading": "ほごぼう",
-      "surface": "保護房"
+      "reading": "あきたけいむしょ",
+      "surface": "秋田刑務所"
     }
   },
   "facility/public/postal": {
     "count": 1626,
     "digestSum": "39956aa7442db8781f117bbc7112a1a332f3579361ba7a7b3e800d63865d6d92",
     "sample": {
-      "reading": "べちのうしょ",
-      "surface": "別納所"
+      "reading": "くっくらひるがの",
+      "surface": "クックラひるがの"
     }
   },
   "facility/cultural/museum": {
     "count": 1193,
     "digestSum": "d8188c8c2a33a50ce2f87ae7ea89ca0b3fbdcc16406c50c8780fbc8c7e901238",
     "sample": {
-      "reading": "うしてんじん",
-      "surface": "牛天神"
+      "reading": "あずまずし",
+      "surface": "あずまずし"
     }
   },
   "facility/cultural/art_museum": {
     "count": 382,
     "digestSum": "1a49bb3bdbb33224d9a74496769da3808502a8a13a7da52c5d9c3fc386c30e82",
     "sample": {
-      "reading": "えろーら",
-      "surface": "エローラ"
+      "reading": "うーびじゅつかん",
+      "surface": "Ў美術館"
     }
   },
   "facility/cultural/library": {
     "count": 753,
     "digestSum": "a4f1a7cb21d16f067fa889ef3b63c9ddfe7dad58adba3018f1086531e86f5f31",
     "sample": {
-      "reading": "りょくいんぶんこ",
-      "surface": "緑陰文庫"
+      "reading": "あけのとしょかん",
+      "surface": "明野図書館"
     }
   },
   "facility/cultural/memorial": {
     "count": 1184,
     "digestSum": "54b7c85722443c37a2a4154a0feea07e4a0b5b83113d0fe3642f3f44c9d75c6e",
     "sample": {
-      "reading": "えくらほーる",
-      "surface": "エクラホール"
+      "reading": "あいすのやかた",
+      "surface": "愛洲の館"
     }
   },
   "facility/entertainment/theater": {
     "count": 416,
     "digestSum": "77dc11d315a90aee1053df86c02306887a76e4477300f50aa3d01581ff3acc32",
     "sample": {
-      "reading": "むらくにざ",
-      "surface": "村国座"
+      "reading": "あいおいざ",
+      "surface": "相生座"
     }
   },
   "facility/entertainment/cinema": {
     "count": 149,
     "digestSum": "a96a30fe8bb960121c657f1d1027d133463265bf0d8d3ca83c66fcbd1e38d5d4",
     "sample": {
-      "reading": "がんじゃ",
-      "surface": "頑者"
+      "reading": "あいしてぃしねま",
+      "surface": "アイシティシネマ"
     }
   },
   "facility/entertainment/live_venue": {
     "count": 149,
     "digestSum": "3d2e6f3c20e48185adc328147eadade52ef405cdfb62744cdae32fce31eaefdc",
     "sample": {
-      "reading": "しぶちか",
-      "surface": "しぶちか"
+      "reading": "かめいどてんじん",
+      "surface": "亀戸天神"
     }
   },
   "facility/entertainment/amusement": {
     "count": 142,
     "digestSum": "167cf6089aafe7acf783f5e7cf0931453f958660be3395434061161add8e0e89",
     "sample": {
-      "reading": "とうげき",
-      "surface": "東劇"
+      "reading": "あすけじんや",
+      "surface": "足助陣屋"
     }
   },
   "facility/sports/stadium": {
     "count": 626,
     "digestSum": "0268d0f9bd9fd19f867117778a7e0b71c662d09724da0d068cf680df9136352e",
     "sample": {
-      "reading": "よこすた",
-      "surface": "横スタ"
+      "reading": "あさぎりありーな",
+      "surface": "朝霧アリーナ"
     }
   },
   "facility/sports/gymnasium": {
     "count": 451,
     "digestSum": "5a6026e6cfa922005bb4f7107cbd8aef31cb70a908bafd4e0877414584805132",
     "sample": {
-      "reading": "ときわざ",
-      "surface": "ときわ座"
+      "reading": "いのきどうじょう",
+      "surface": "猪木道場"
     }
   },
   "facility/sports/golf": {
     "count": 47,
     "digestSum": "a5e11835e46442e7b7cda908d386537479c688c1472beeaee1f15470cc18d70d",
     "sample": {
-      "reading": "ならふぁ",
-      "surface": "ならファ"
+      "reading": "あじふぃにし",
+      "surface": "味フィ西"
     }
   },
   "facility/sports/ski": {
@@ -259,88 +259,88 @@
     "count": 11,
     "digestSum": "4c2fdfb2a2f193cb0f39923b8f8ba81130d3d29852dbc04286c482655cfc74d2",
     "sample": {
-      "reading": "ぷーるぴあ",
-      "surface": "ぷーるぴあ"
+      "reading": "あるかさーる",
+      "surface": "アルカサール"
     }
   },
   "facility/commercial/shopping": {
     "count": 1305,
     "digestSum": "cda3124b05872e1750f3c36b9f334e9bdabe4d8c26195f66fbb088eb3e3adf08",
     "sample": {
-      "reading": "きくのま",
-      "surface": "菊の間"
+      "reading": "あくうぇるもーる",
+      "surface": "アクウェルモール"
     }
   },
   "facility/commercial/restaurant": {
     "count": 542,
     "digestSum": "12654fb744b2ebd5848b09e70f5991763c5b5dd358ee5a0f303c0b76b9a06d36",
     "sample": {
-      "reading": "きつねむら",
-      "surface": "キツネ村"
+      "reading": "あいてむえひめ",
+      "surface": "アイテムえひめ"
     }
   },
   "facility/commercial/market": {
     "count": 158,
     "digestSum": "0eab9b2fb503b010811256687a05bd02fa6564a80b00036230722985846899b0",
     "sample": {
-      "reading": "おおたこ",
-      "surface": "大たこ"
+      "reading": "あだちしじょう",
+      "surface": "足立市場"
     }
   },
   "facility/hospitality/hotel": {
     "count": 803,
     "digestSum": "a6b5e9be8c45deaa2d1085d414d9390ad751d0bbf62435c38131f2faae646000",
     "sample": {
-      "reading": "あるますたわー",
-      "surface": "アルマスタワー"
+      "reading": "あおいほてる",
+      "surface": "葵ホテル"
     }
   },
   "facility/hospitality/inn": {
     "count": 118,
     "digestSum": "798846e3ca60832e2160468bd10ee089ed5557d4b20f446ce439f03a15b96f4f",
     "sample": {
-      "reading": "ゆのはなごや",
-      "surface": "湯の花小屋"
+      "reading": "あさまさんそう",
+      "surface": "あさま山荘"
     }
   },
   "facility/hospitality/hot_spring": {
     "count": 638,
     "digestSum": "8480bbaae564216538c1d9e4f159afe3e292ff4e1f5f48cc4ec31a884ef27676",
     "sample": {
-      "reading": "すしはん",
-      "surface": "すし半"
+      "reading": "あいおおんせん",
+      "surface": "秋穂温泉"
     }
   },
   "facility/transport/airport": {
     "count": 463,
     "digestSum": "628b4dd5b799f849c3581b6718399e3999dac32a1513dfc3dc5a604b1760be8f",
     "sample": {
-      "reading": "えうあくうこう",
-      "surface": "エウア空港"
+      "reading": "あぐにくうこう",
+      "surface": "粟国空港"
     }
   },
   "facility/transport/harbor": {
     "count": 704,
     "digestSum": "d83b5169e8fdbc96a1dc86278524228bb8c6d96c707fe2153282c8eac26f80ed",
     "sample": {
-      "reading": "ねじめこう",
-      "surface": "根占港"
+      "reading": "あいおいこう",
+      "surface": "相生港"
     }
   },
   "facility/transport/railway_facility": {
     "count": 550,
     "digestSum": "0efe2cc79beed7d09d45a87c8ee8e96e560190edc4be9244a0355af5f135f781",
     "sample": {
-      "reading": "うずらや",
-      "surface": "うずら屋"
+      "reading": "あいちきかんく",
+      "surface": "愛知機関区"
     }
   },
   "facility/transport/road_facility": {
     "count": 1638,
     "digestSum": "ff56afc62353b741053a9e4bf51bd59f18fe9e056428c6b8a7ed325162e71746",
     "sample": {
-      "reading": "ちちぶしやかた",
-      "surface": "秩父氏館"
+      "reading": "あいなでいりぐち",
+      "surface": "藍那出入口"
     }
   },
   "facility/transport/parking": {
@@ -355,152 +355,152 @@
     "count": 1469,
     "digestSum": "6b3ab455ae745fa4177970634592a545108d9bf13f3e96668a86d069f5e7b394",
     "sample": {
-      "reading": "あでばし",
-      "surface": "安諦橋"
+      "reading": "あいかわばし",
+      "surface": "相川橋"
     }
   },
   "facility/infrastructure/tunnel": {
     "count": 371,
     "digestSum": "ad722c128d282b7a973facb16233d6e164f98f83fd429b5c0c80c2ae77ff9766",
     "sample": {
-      "reading": "いとくいん",
-      "surface": "医徳院"
+      "reading": "あいもととんねる",
+      "surface": "愛本トンネル"
     }
   },
   "facility/infrastructure/dam": {
     "count": 93,
     "digestSum": "a948c857443d127d56b5685e165d3fa89f705f474e9ca96087feb77d738760fc",
     "sample": {
-      "reading": "はたせぎ",
-      "surface": "波田堰"
+      "reading": "いわぐまいぜき",
+      "surface": "岩熊井堰"
     }
   },
   "facility/infrastructure/water_control": {
     "count": 107,
     "digestSum": "7adb7d62abb2ba57838ab6bacd5a24676d6d9bd563bd3d19f446ff33cd5e93e9",
     "sample": {
-      "reading": "ほりかわ",
-      "surface": "ほり川"
+      "reading": "あさしおすいもん",
+      "surface": "朝潮水門"
     }
   },
   "facility/industrial/factory": {
     "count": 391,
     "digestSum": "5b3005b96de118f90911b11df504dc320bf00fa98b1b8ffab39011234084229a",
     "sample": {
-      "reading": "えるてにえんて",
-      "surface": "エルテニエンテ"
+      "reading": "あきうこうざん",
+      "surface": "秋保鉱山"
     }
   },
   "facility/industrial/power": {
     "count": 432,
     "digestSum": "f51fcac9302c16d605faf2a0a0c19884f9b1a45a7c3342cba934dff403d3f419",
     "sample": {
-      "reading": "おにのま",
-      "surface": "鬼の間"
+      "reading": "あいえすえす",
+      "surface": "ISS"
     }
   },
   "facility/industrial/logistics": {
     "count": 97,
     "digestSum": "7c00a000a894424d1aa3f5c0c58dcf219fb131f5760f3eaf0214bf2c8578dbea",
     "sample": {
-      "reading": "でわのき",
-      "surface": "出羽柵"
+      "reading": "あきたかもつえき",
+      "surface": "秋田貨物駅"
     }
   },
   "facility/industrial/communications": {
     "count": 517,
     "digestSum": "a8211398853d9b1ec65da00bd818489c5133ab1741d0f19f069f2e606090df54",
     "sample": {
-      "reading": "えんらく",
-      "surface": "延楽"
+      "reading": "あすてぃとくしま",
+      "surface": "アスティとくしま"
     }
   },
   "facility/recreation/park_garden": {
     "count": 1568,
     "digestSum": "9ae3d150ec006787a9740ee115c8d5aef64ec34f7a5bdf9b41552c408ff9845b",
     "sample": {
-      "reading": "えこすた",
-      "surface": "エコスタ"
+      "reading": "あいあいらんど",
+      "surface": "あいあいらんど"
     }
   },
   "facility/recreation/zoo_aquarium": {
     "count": 155,
     "digestSum": "1d6114ad698e94f60236448c6489a1253d22b0b372677c59793f77e4b898449b",
     "sample": {
-      "reading": "すきでん",
-      "surface": "主基殿"
+      "reading": "かいげんいん",
+      "surface": "開元院"
     }
   },
   "facility/recreation/outdoor_nature": {
     "count": 237,
     "digestSum": "42a47f4fea6aad6c52328e0196290363b60ce1ba7c47a08306c79265392cecac",
     "sample": {
-      "reading": "こうみぼう",
-      "surface": "広味坊"
+      "reading": "あさひしぜんかん",
+      "surface": "Asahi自然観"
     }
   },
   "facility/heritage/castle": {
     "count": 1528,
     "digestSum": "f4d18b3567db14e4d8d69f9d0b16da343ac5f8031d74ef59b72a763146e1cdf2",
     "sample": {
-      "reading": "にっかもん",
-      "surface": "日華門"
+      "reading": "あいづむら",
+      "surface": "会津村"
     }
   },
   "facility/heritage/archaeological_site": {
     "count": 232,
     "digestSum": "31283366876651fe25980f111e7648ec13a9fa4f512c14201a8f2b595ea0fa1f",
     "sample": {
-      "reading": "いーたー",
-      "surface": "ITER"
+      "reading": "ああいせっくつ",
+      "surface": "アアイ石窟"
     }
   },
   "facility/heritage/historic_residence": {
     "count": 504,
     "digestSum": "2d257bbcad7ebe1c961a3e763f7c71311999341f114ed30ce012afc6fa527c9b",
     "sample": {
-      "reading": "きっちんなんかい",
-      "surface": "キッチン南海"
+      "reading": "あいづぶけやしき",
+      "surface": "会津武家屋敷"
     }
   },
   "facility/residential/housing_complex": {
     "count": 120,
     "digestSum": "d720204bc6e961ab6317b739b58b499de3ba67d5d2b1eba13ff4793b4d2e6f7c",
     "sample": {
-      "reading": "しがだんち",
-      "surface": "志賀団地"
+      "reading": "あけのだんち",
+      "surface": "明野団地"
     }
   },
   "facility/residential/condominium": {
     "count": 409,
     "digestSum": "493d1f1b335be28f9211705f902ca0f620118d2830f974c7eeb87a56df5c3400",
     "sample": {
-      "reading": "あいのら",
-      "surface": "アイノラ"
+      "reading": "あいないだて",
+      "surface": "相内館"
     }
   },
   "facility/residential/mixed_use_building": {
     "count": 103,
     "digestSum": "404a8c845206d4aaa97549feec5c2e836fe462571b00d4beba8ce0c4458c4531",
     "sample": {
-      "reading": "ここのわおおぶ",
-      "surface": "coconowa obu"
+      "reading": "いしのくら",
+      "surface": "石の蔵"
     }
   },
   "facility/military/base": {
     "count": 348,
     "digestSum": "661269d53d249f3301431899313faa03e72643e872b9c8918ee1eb0316f1b819",
     "sample": {
-      "reading": "なはきち",
-      "surface": "那覇基地"
+      "reading": "あさみやごてん",
+      "surface": "朝宮御殿"
     }
   },
   "facility/military/garrison": {
     "count": 16,
     "digestSum": "c027258aaa42ea39059882266c3eb95c84ee261d18233e9ccd09747db3dc6159",
     "sample": {
-      "reading": "いすたな",
-      "surface": "イスタナ"
+      "reading": "ありまますいけ",
+      "surface": "有馬ます池"
     }
   },
   "facility/military/training_ground": {
@@ -523,48 +523,48 @@
     "count": 47555,
     "digestSum": "8ecbbbdb8cdec8a63e9a0163338829ddc491bba15aeaaccda3c2ea15a8557fa4",
     "sample": {
-      "reading": "にいだほんけ",
-      "surface": "仁井田本家"
+      "reading": "あいあいえふ",
+      "surface": "IIF"
     }
   },
   "lineage": {
     "count": 2019,
     "digestSum": "50cf329bb98757091c88d6393f1e458b521ac10f233c1efedec60a0023ece8b8",
     "sample": {
-      "reading": "あきしのうじ",
-      "surface": "秋篠氏"
+      "reading": "あいあこすちょう",
+      "surface": "アイアコス朝"
     }
   },
   "product": {
     "count": 10241,
     "digestSum": "c5d516376663bb15148eeb71e63cfbeca6e563e3d4026377e93c58b26bd4e9ab",
     "sample": {
-      "reading": "のるもなーる",
-      "surface": "ノルモナール"
+      "reading": "あいあいえす",
+      "surface": "IIS"
     }
   },
   "vehicle": {
     "count": 2584,
     "digestSum": "f7b201202369bf7ec6f841abb4835319afcfe41890be7e555ff4e79103e0d919",
     "sample": {
-      "reading": "あくせら",
-      "surface": "AXELA"
+      "reading": "あいおわきゅう",
+      "surface": "アイオワ級"
     }
   },
   "event/occasion/organized_event": {
     "count": 4412,
     "digestSum": "c7bdcba5139d1c1359f6f13a0bcf347e4e40b304ba416368f1ba72d1990b04ec",
     "sample": {
-      "reading": "あまはげ",
-      "surface": "あまはげ"
+      "reading": "あいしーゆーさい",
+      "surface": "ICU祭"
     }
   },
   "event/occasion/observance": {
     "count": 901,
     "digestSum": "a8c9d464e04de5286aeccc8a9882b8ed5804b4512f0d51f18b5879ab31a54833",
     "sample": {
-      "reading": "あにわら",
-      "surface": "アニワラ"
+      "reading": "あいさいのひ",
+      "surface": "愛妻の日"
     }
   },
   "event/occasion/exam_qualification": {
@@ -579,232 +579,232 @@
     "count": 482,
     "digestSum": "b9b45333f8ae38de85890d42318ba52b1ec3d3e181d11fff150af499f99f6057",
     "sample": {
-      "reading": "るびーかいぎ",
-      "surface": "Ruby会議"
+      "reading": "あいおんたいふう",
+      "surface": "アイオン台風"
     }
   },
   "event/incident/social_issue_litigation": {
     "count": 783,
     "digestSum": "e6e747f4e171bf7cbbe2737290bc8b847246a1a702cd8647b2d554016ccd4bf1",
     "sample": {
-      "reading": "おきひき",
-      "surface": "御木曳"
+      "reading": "あいづそうどう",
+      "surface": "会津騒動"
     }
   },
   "event/history/conflict": {
     "count": 1762,
     "digestSum": "f2140f9bad7c7008abe94df48789cfb752b7361201be5e25ed9267c419f59a7f",
     "sample": {
-      "reading": "えきべんきねんび",
-      "surface": "駅弁記念日"
+      "reading": "あいざわじけん",
+      "surface": "相沢事件"
     }
   },
   "award": {
     "count": 1163,
     "digestSum": "c11548c23afd74df4cf69cdbfb818878430d048d6f72a77a977ecf3f45b86b82",
     "sample": {
-      "reading": "きおうい",
-      "surface": "棋王位"
+      "reading": "あいあんくろす",
+      "surface": "アイアンクロス"
     }
   },
   "agreement": {
     "count": 426,
     "digestSum": "e8c60def681d0054395bc79d0f0bdbbec0afe33a703c76711b800e7b451fa919",
     "sample": {
-      "reading": "あんくろす",
-      "surface": "UNCLOS"
+      "reading": "あるてみすごうい",
+      "surface": "アルテミス合意"
     }
   },
   "initiative": {
     "count": 1063,
     "digestSum": "69b0f66a0728f763c1847d81e9f2efda6f02263171e3254f0008e92498c0b5e2",
     "sample": {
-      "reading": "くるみん",
-      "surface": "くるみん"
+      "reading": "あかりのもりびと",
+      "surface": "燈の守り人"
     }
   },
   "term/general/products_daily_goods": {
     "count": 1157,
     "digestSum": "ae6d20f640dee5c4ff2114bb322c20ed3fa1e485044b644672ae6349b82a9792",
     "sample": {
-      "reading": "あけがい",
-      "surface": "朱貝"
+      "reading": "あいおいのまつ",
+      "surface": "相生の松"
     }
   },
   "term/general/food_drink_cooking": {
     "count": 4079,
     "digestSum": "07ac213931b3d34b8af329f420dc2356f7b278890417f4e3e5961992dbe07a8a",
     "sample": {
-      "reading": "あじさい",
-      "surface": "味狭藍"
+      "reading": "あいがな",
+      "surface": "鮎河菜"
     }
   },
   "term/general/internet_slang_culture": {
     "count": 581,
     "digestSum": "7869f3707883e2758ceed775b3047d0732e2ee0a334c7758d6a4af3c13467618",
     "sample": {
-      "reading": "あちぇけ",
-      "surface": "アチェケ"
+      "reading": "あいしーせつぞく",
+      "surface": "IC接続"
     }
   },
   "term/general/neologisms_trends_youth_language": {
     "count": 497,
     "digestSum": "23c7dc155bcfffc00eff49f36b1509d39961f24acd73d0d56fb8436090e83fde",
     "sample": {
-      "reading": "おれっこ",
-      "surface": "オレっ娘"
+      "reading": "あいこら",
+      "surface": "アイコラ"
     }
   },
   "term/general/other_general": {
     "count": 20499,
     "digestSum": "296ed2c4c3cbac880d438bcca1812b76c39bbfe147f8c816a21013da473912d7",
     "sample": {
-      "reading": "あいやや",
-      "surface": "あいやや"
+      "reading": "ああしまーる",
+      "surface": "アアシマール"
     }
   },
   "term/specialist/information_communications": {
     "count": 6100,
     "digestSum": "047f85b0bce34e966705692b0cd7ba2d8792c81e5d75196a3809a2f27ba32431",
     "sample": {
-      "reading": "あいじつり",
-      "surface": "I字吊り"
+      "reading": "あいあいえす",
+      "surface": "IIS"
     }
   },
   "term/specialist/mathematics_physics": {
     "count": 4177,
     "digestSum": "34dd3b1235af7077324fc1a48351280e5b45b37b39e0f2a79b17ecd6d02705e1",
     "sample": {
-      "reading": "あれふすう",
-      "surface": "アレフ数"
+      "reading": "あいこさすろん",
+      "surface": "アイコサスロン"
     }
   },
   "term/specialist/chemistry_life_sciences": {
     "count": 27583,
     "digestSum": "0bc4cd0b814665c9d42659b83265a9ebf977d79ff0d25bee76b31da97c4ccd87",
     "sample": {
-      "reading": "あかひめ",
-      "surface": "赤姫"
+      "reading": "あいあーしぇっけ",
+      "surface": "アイアーシェッケ"
     }
   },
   "term/specialist/engineering_technology": {
     "count": 3525,
     "digestSum": "16405db6209f1bded833df75cd9cf271e9d1f372b610f4e429052ce0ba9def55",
     "sample": {
-      "reading": "あおひげ",
-      "surface": "青髭"
+      "reading": "あいあんかーてん",
+      "surface": "アイアンカーテン"
     }
   },
   "term/specialist/earth_environment_resources": {
     "count": 2120,
     "digestSum": "1693c3fba1da76efb8a914a0cd7dbcfc95d71a4321279eea5f6ef157278e910e",
     "sample": {
-      "reading": "あなはぜ",
-      "surface": "孔鯊"
+      "reading": "あいくちにつば",
+      "surface": "匕首に鍔"
     }
   },
   "term/specialist/economics_management": {
     "count": 5918,
     "digestSum": "a52e7f9f4fde2440d875312c6496b181a62b3f3f30b57ee1732873cdefa2a4a0",
     "sample": {
-      "reading": "あいずごよう",
-      "surface": "会津五葉"
+      "reading": "あいおーぴーえす",
+      "surface": "IOPS"
     }
   },
   "term/specialist/law_politics": {
     "count": 5731,
     "digestSum": "1d69210234a9103302050a6fb4fa1e59d3721c01683e74f27da81d20314126b1",
     "sample": {
-      "reading": "ぎいんせき",
-      "surface": "議院石"
+      "reading": "あいゆうせいど",
+      "surface": "隘勇制度"
     }
   },
   "term/specialist/humanities_social_sciences": {
     "count": 17913,
     "digestSum": "1db067d944bc9627d7ad324106d2f6d2e3cc77f354e0d0d0ca783dcc8fee317c",
     "sample": {
-      "reading": "あかあかざ",
-      "surface": "赤藜"
+      "reading": "あいえむでぃー",
+      "surface": "IMD"
     }
   },
   "term/specialist/culture_arts_sports": {
     "count": 5416,
     "digestSum": "808ee56bb262da6f036f16b13cd4543275a7d901839eaf72a13abe732401db8f",
     "sample": {
-      "reading": "あくめー",
-      "surface": "アクメー"
+      "reading": "あいおりすじん",
+      "surface": "アイオリス人"
     }
   },
   "term/specialist/transport_safety_defense": {
     "count": 4064,
     "digestSum": "55e4a19ecb5964645e36c7ee9b64b093d3048756ff96c762dbd6d22e7001d525",
     "sample": {
-      "reading": "さんばしん",
-      "surface": "3馬身"
+      "reading": "あいすよっと",
+      "surface": "アイスヨット"
     }
   },
   "work_franchise": {
     "count": 851,
     "digestSum": "5ab7a471e65587458b87bf46d83a63405b819547e1f639244d302ebd8231a783",
     "sample": {
-      "reading": "ひとりっぷ",
-      "surface": "ひとりっぷ"
+      "reading": "あいどるぶしょう",
+      "surface": "IDOL舞SHOW"
     }
   },
   "work_manga": {
     "count": 5097,
     "digestSum": "4da7fd53a881162bfa67386e3ce6ca64f1f3fd07565cc5249f09a808e6459493",
     "sample": {
-      "reading": "あきそら",
-      "surface": "あきそら"
+      "reading": "ああいちろう",
+      "surface": "ああ一郎"
     }
   },
   "work_anime": {
     "count": 1097,
     "digestSum": "4c6e1b9ff5cf499e2351dace55a66635e33f001a3c66336b38ac0260208ad41c",
     "sample": {
-      "reading": "ろびはち",
-      "surface": "RobiHachi"
+      "reading": "ああはりまなだ",
+      "surface": "ああ播磨灘"
     }
   },
   "media_demographic/audience/shonen": {
     "count": 4129,
     "digestSum": "896633135be27df0e7907e4c495a0bfe007fa9195e0ce16997dcf72c83e97d93",
     "sample": {
-      "reading": "あかかげ",
-      "surface": "赤影"
+      "reading": "ああいちろう",
+      "surface": "ああ一郎"
     }
   },
   "media_demographic/audience/seinen": {
     "count": 1739,
     "digestSum": "9ca5b3603ca2e6ef74d3fa4de83231e937b2da2847465d38447192d84fb6ddbc",
     "sample": {
-      "reading": "あきそら",
-      "surface": "あきそら"
+      "reading": "ああいいちろう",
+      "surface": "亜愛一郎"
     }
   },
   "media_demographic/audience/shojo": {
     "count": 827,
     "digestSum": "3aea0eec2af339374fa1b005e7f503d3b0fccfa6f776ea83c597c836675d248e",
     "sample": {
-      "reading": "ういらぶ",
-      "surface": "ういらぶ"
+      "reading": "あいからはじまる",
+      "surface": "アイからはじまる"
     }
   },
   "media_demographic/audience/josei": {
     "count": 356,
     "digestSum": "492825670843ce16c033b04ad74b73b417492168ac18410c327c88308d76949f",
     "sample": {
-      "reading": "あざつかい",
-      "surface": "痣使い"
+      "reading": "あいすふぉれすと",
+      "surface": "アイスフォレスト"
     }
   },
   "media_demographic/audience/kids": {
     "count": 551,
     "digestSum": "bbbf6e5d43d17120cd53ce37531c970237d7857085579c20deb28aa7b5eb46f6",
     "sample": {
-      "reading": "じゅういっちゃん",
-      "surface": "じゅういっちゃん"
+      "reading": "あいぜんまこと",
+      "surface": "愛染マコト"
     }
   },
   "media_demographic/audience/mixed": {
@@ -819,8 +819,8 @@
     "count": 5112,
     "digestSum": "e6847e206ab2e2010dfb890158b7e041ac70e7354b06991793eb3f4cbb0ed2ba",
     "sample": {
-      "reading": "ろーぷれぐるぐる",
-      "surface": "ろーぷれぐるぐる"
+      "reading": "あいおいあおい",
+      "surface": "相生あおい"
     }
   },
   "media_demographic/resolution/source_unverified": {
@@ -835,312 +835,312 @@
     "count": 6509,
     "digestSum": "721e7993717be9978999789c0c446f72fcbace7899bc046fa36c945017a0191e",
     "sample": {
-      "reading": "あいびき",
-      "surface": "逢びき"
+      "reading": "ああかいぐん",
+      "surface": "あゝ海軍"
     }
   },
   "work_program": {
     "count": 9320,
     "digestSum": "393b58487a79e731c1ba882d5a49972ca1a588008d5cb66f9842e7c80d6d602b",
     "sample": {
-      "reading": "あたらしーの",
-      "surface": "アタラシーノ"
+      "reading": "ああかあさん",
+      "surface": "ああ母さん"
     }
   },
   "work_book": {
     "count": 7664,
     "digestSum": "2f6383ed63bb3a5ebf50ae35f349865f629dcc029c51a99e9b16920035d161af",
     "sample": {
-      "reading": "あわぬかい",
-      "surface": "合わぬ貝"
+      "reading": "ああのむぎとうげ",
+      "surface": "あゝ野麦峠"
     }
   },
   "work_game": {
     "count": 3188,
     "digestSum": "020699a06c06c96a44ac5fd16951da9c3729c12c3a6877d0a5fa9ba6fc37ed52",
     "sample": {
-      "reading": "あじとつー",
-      "surface": "AZITO2"
+      "reading": "あいおん",
+      "surface": "AION"
     }
   },
   "work_music": {
     "count": 10358,
     "digestSum": "30c36bcee6671e609508efa236ae4b526a6c16ceceb4bbad1e3d1e45224860f5",
     "sample": {
-      "reading": "いましか",
-      "surface": "いましか"
+      "reading": "ぁまのじゃく",
+      "surface": "ぁまのじゃく"
     }
   },
   "work_stage": {
     "count": 571,
     "digestSum": "6227a16e88f751f6bb2ba0ac1b8ccdf7c0c5fd9689420c81b0242afa74b4e5b3",
     "sample": {
-      "reading": "あにかえる",
-      "surface": "兄帰る"
+      "reading": "あいおいじし",
+      "surface": "相生獅子"
     }
   },
   "work_periodical": {
     "count": 1811,
     "digestSum": "4e7be1ddd731f671474d1c888b4cdb7a2010fc6ef6e003893ac56d58a10146b1",
     "sample": {
-      "reading": "あおきし",
-      "surface": "青騎士"
+      "reading": "あいぎにっぽう",
+      "surface": "愛岐日報"
     }
   },
   "work_other": {
     "count": 2689,
     "digestSum": "0120572d248e26d32c9235bb07feb6dbb687ad743dca0ceec3e6bf4fe5df34f1",
     "sample": {
-      "reading": "かざむき",
-      "surface": "風夢記"
+      "reading": "ああまきのしらべ",
+      "surface": "あゝ真希の調べ"
     }
   },
   "kampo": {
     "count": 434,
     "digestSum": "c120d0306bcc8dc9cb3c595a46d50b3b046c0b80fcdd405859cad0dd48d95376",
     "sample": {
-      "reading": "うずとう",
-      "surface": "烏頭湯"
+      "reading": "あせんやく",
+      "surface": "阿仙薬"
     }
   },
   "medical": {
     "count": 92683,
     "digestSum": "7403b0075aba72a8b38ce4a6b9eb0f787e4487b1b80e762d82724cdddb18c62d",
     "sample": {
-      "reading": "うしつつう",
-      "surface": "右膝痛風"
+      "reading": "あいあいぴー",
+      "surface": "ＩＩＰ"
     }
   },
   "person/surname_origin_unconfirmed": {
     "count": 23814,
     "digestSum": "db8d7a29905761cb92fecc80cbeffc4187285d76342be1a529a64eae013a3882",
     "sample": {
-      "reading": "そうくら",
-      "surface": "惣倉"
+      "reading": "あいえだ",
+      "surface": "相枝"
     }
   },
   "person/given_name_origin_unconfirmed": {
     "count": 4245,
     "digestSum": "17bb0eb7447083b297599ef282166d30a2c956acee07c4fb02f8cbdd765183d7",
     "sample": {
-      "reading": "おおみちとせ",
-      "surface": "おおみちとせ"
+      "reading": "おおきゆりね",
+      "surface": "おおきゆりね"
     }
   },
   "person/personal_name_origin_unconfirmed": {
     "count": 91915,
     "digestSum": "8f6a420b211568ab6c75185c72232c17bb369f35d20643d2a594f16bfafa8e87",
     "sample": {
-      "reading": "あいかりお",
-      "surface": "愛香梨央"
+      "reading": "ああろん",
+      "surface": "アアロン"
     }
   },
   "person/actor": {
     "count": 6486,
     "digestSum": "cd0d973445ccfd028c15f2777a8753b8aa81aae549fa16b05670d238ca8a1305",
     "sample": {
-      "reading": "さたにこ",
-      "surface": "サタニコ"
+      "reading": "あいうちなぎ",
+      "surface": "相内凪"
     }
   },
   "person/voice_actor": {
     "count": 661,
     "digestSum": "92aa7e2fc3cbe4607dcf71abd4194a174ac9e473b5ad26bf2ac1d465cdf942d7",
     "sample": {
-      "reading": "ちだみやこ",
-      "surface": "千田ミヤコ"
+      "reading": "あいかわありさ",
+      "surface": "相川亜利砂"
     }
   },
   "person/musician": {
     "count": 1256,
     "digestSum": "9e878da341666daeb14ebe807e0bf3caad9b39f742bbbe2329678993791ed81f",
     "sample": {
-      "reading": "ゆりうすあざる",
-      "surface": "ユリウス・アザル"
+      "reading": "あいうちりな",
+      "surface": "愛内里菜"
     }
   },
   "person/idol": {
     "count": 156,
     "digestSum": "c7664b7ff2b3f011cbf7430106b5efbb8923c008d788a5469798a3ca648be149",
     "sample": {
-      "reading": "かいはるか",
-      "surface": "甲斐はるか"
+      "reading": "あいかわなつ",
+      "surface": "相川なつ"
     }
   },
   "person/comedian": {
     "count": 1749,
     "digestSum": "e262419bcc3d728d0384090e0dd9156c073cc093507ed4068adde11692b3c939",
     "sample": {
-      "reading": "あべいちろ",
-      "surface": "安部一路"
+      "reading": "あいたはやと",
+      "surface": "会田勇人"
     }
   },
   "person/broadcaster": {
     "count": 1518,
     "digestSum": "dc6114c770dfb839f2d45b4766d57492a6ed6c45a9f1254f7de4e802f28b8159",
     "sample": {
-      "reading": "しぇいら",
-      "surface": "SHEILA"
+      "reading": "あいうちゆうか",
+      "surface": "相内優香"
     }
   },
   "person/online_creator": {
     "count": 136,
     "digestSum": "40ea4a9f6326ba46a5b1c9eb5624c6d8dcd7eff093b9557d834e6233aba222d7",
     "sample": {
-      "reading": "こくにい",
-      "surface": "こく兄"
+      "reading": "ぁぃぁぃ",
+      "surface": "ぁぃぁぃ"
     }
   },
   "person/sports": {
     "count": 7802,
     "digestSum": "f1cf4affae2075b5a428daf75f69c6b56d7d12774f2ff461b12562df29f1edc5",
     "sample": {
-      "reading": "あいだなお",
-      "surface": "会田奈生"
+      "reading": "あいかわしょう",
+      "surface": "相川将"
     }
   },
   "person/competitive_games": {
     "count": 1184,
     "digestSum": "87d7a382d4d7f21e5d1111a5e2d98c9a1bb3640c4e0b2acecbe8aab9fb7acc45",
     "sample": {
-      "reading": "こいけはやと",
-      "surface": "小池ハヤト"
+      "reading": "あいかわはるか",
+      "surface": "相川春香"
     }
   },
   "person/writer": {
     "count": 1157,
     "digestSum": "0c1df90a4f4c3ffdcc22442007ca32c21bdb75b161539c41fcb68c18ac4e62d5",
     "sample": {
-      "reading": "かしえん",
-      "surface": "夏之炎"
+      "reading": "あいかわあきら",
+      "surface": "愛川晶"
     }
   },
   "person/manga_illustration": {
     "count": 214,
     "digestSum": "afe2f77169e62b70652c7175639cff13a57a582b62693447070efc6d09e39165",
     "sample": {
-      "reading": "じゅりさきほ",
-      "surface": "樹理咲穂"
+      "reading": "あいおいやよい",
+      "surface": "あいおいやよい"
     }
   },
   "person/film_game_creator": {
     "count": 231,
     "digestSum": "7fdbae11c752205d4beaae23a77125557ae20cd2af11512b9d8076d1a7491cb2",
     "sample": {
-      "reading": "ぞううん",
-      "surface": "増運"
+      "reading": "あまのだいち",
+      "surface": "天野大地"
     }
   },
   "person/art_design": {
     "count": 937,
     "digestSum": "f76c875de1004dff650fc490c13b4863540e249e4616c997345651e6472f74f8",
     "sample": {
-      "reading": "かさいやすし",
-      "surface": "葛西康"
+      "reading": "あおいうに",
+      "surface": "あおいうに"
     }
   },
   "person/performing_arts": {
     "count": 300,
     "digestSum": "1540a5ac68e1890dcd8375d4feda90c8491e1ec0a2358027862113f4feb3d5aa",
     "sample": {
-      "reading": "まきあさみ",
-      "surface": "牧阿佐美"
+      "reading": "いけだみか",
+      "surface": "池田美佳"
     }
   },
   "person/science_education": {
     "count": 7639,
     "digestSum": "c8c291f36c55d4cce43b4309371850a32c8525abdff68ac5fa995f3c985dbe8d",
     "sample": {
-      "reading": "あいそうおう",
-      "surface": "哀荘王"
+      "reading": "あいいそまこと",
+      "surface": "相磯慥"
     }
   },
   "person/politics_public": {
     "count": 1594,
     "digestSum": "c279f2d76d2c2477aba390b31fae6985298e9f2ce462b51e41e7a791ee2ad9de",
     "sample": {
-      "reading": "ちばこう",
-      "surface": "千葉皓"
+      "reading": "あいかわとうべい",
+      "surface": "相川藤兵衛"
     }
   },
   "person/business": {
     "count": 4012,
     "digestSum": "3d3f2ce66ae3495c00fa2823d9b2e795ddf3e1fb5fc4e20ce0e2a91615c7f11a",
     "sample": {
-      "reading": "やまずみいさお",
-      "surface": "山住勲"
+      "reading": "あかぼしやのすけ",
+      "surface": "赤星弥之助"
     }
   },
   "person/royalty_nobility": {
     "count": 287,
     "digestSum": "f7bcbefe6532a57f2c198e73a406158c4939f133472f3cac7da003296b013bcb",
     "sample": {
-      "reading": "じょうおう",
-      "surface": "襄王"
+      "reading": "あいこさま",
+      "surface": "愛子さま"
     }
   },
   "person/other_identified": {
     "count": 5001,
     "digestSum": "36b28469080e0681d640fab43f30ea81c4b7bf1ef9c0117645e698ebf6bdab00",
     "sample": {
-      "reading": "いこまかよこ",
-      "surface": "生駒佳与子"
+      "reading": "あいうぇいうぇい",
+      "surface": "艾未未"
     }
   },
   "person/thought": {
     "count": 365,
     "digestSum": "bb98d7488d374be298217d176db002b6676c51ef31be10c14b90233a0d0c753b",
     "sample": {
-      "reading": "りたくこう",
-      "surface": "李沢厚"
+      "reading": "あうぐすてぃぬす",
+      "surface": "アウグスティヌス"
     }
   },
   "person/surname_origin_japanese": {
     "count": 24616,
     "digestSum": "1f7dc7fe9a827a85748dfc3998c272a254b220c52bd41cbd61ff7d5e819c1593",
     "sample": {
-      "reading": "あいきょう",
-      "surface": "哀姜"
+      "reading": "ああふめす",
+      "surface": "アアフメス"
     }
   },
   "person/surname_origin_foreign": {
     "count": 69,
     "digestSum": "c4ce964e1d2cae781304a7513d23001aca364d802e2381c245bbe5e8c76842c9",
     "sample": {
-      "reading": "きゃっしゅまん",
-      "surface": "キャッシュマン"
+      "reading": "あいとまーとふ",
+      "surface": "アイトマートフ"
     }
   },
   "person/given_name_origin_japanese": {
     "count": 2246,
     "digestSum": "5472cf8970b6eaff0838e52a019ed33317bbc4fe68441f4137a88ce32a836532",
     "sample": {
-      "reading": "おがたさき",
-      "surface": "緒方咲"
+      "reading": "おおばやしまさみ",
+      "surface": "大林雅美"
     }
   },
   "person/given_name_origin_foreign": {
     "count": 50,
     "digestSum": "9e390880ac08158bf84c47cea7d9fc73adbec70fce5d637258b209bb7f2c8578",
     "sample": {
-      "reading": "くいんてぃっるす",
-      "surface": "クインティッルス"
+      "reading": "あぬーしゅか",
+      "surface": "アヌーシュカ"
     }
   },
   "person/personal_name_origin_japanese": {
     "count": 73170,
     "digestSum": "badff487e47671e92f45798678c7bf63004a59f38b99d8f2404d2c68aa7b6d9d",
     "sample": {
-      "reading": "あいかわいち",
-      "surface": "会川いち"
+      "reading": "あいうちかほ",
+      "surface": "相内香穂"
     }
   },
   "person/personal_name_origin_foreign": {
     "count": 2387,
     "digestSum": "1e743cb90eea6498a2796a6edea62e221d769612f2173dc58062e96cdfd774c6",
     "sample": {
-      "reading": "ありたっく",
-      "surface": "アリタック"
+      "reading": "あうれりあぬす",
+      "surface": "アウレリアヌス"
     }
   }
 }

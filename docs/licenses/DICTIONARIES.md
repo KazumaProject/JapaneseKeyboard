@@ -4,7 +4,7 @@
 
 <!-- BEGIN GENERATED: release -->
 
-配布版は [`v1.7.288`](https://github.com/KazumaProject/kotlin-kana-kanji-converter/releases/tag/v1.7.288)、配布コミットは `64b88e64216ab61beb9b7feb20ea66d69b9f1478` です。[配布マニフェスト](../../tools/classified-dictionaries/distribution-manifest.json) に英単語辞書を除く463同梱ファイル、143カテゴリの863,560レコード、および英単語辞書の配布情報を記録しています。語が収録されているカテゴリは141件です。
+配布版は [`v1.7.289`](https://github.com/KazumaProject/kotlin-kana-kanji-converter/releases/tag/v1.7.289)、配布コミットは `141d9e7e9e6367534495f2cf95a27058676d49c3` です。[配布マニフェスト](../../tools/classified-dictionaries/distribution-manifest.json) に英単語辞書を除く463同梱ファイル、143カテゴリの863,560レコード、および英単語辞書の配布情報を記録しています。語が収録されているカテゴリは141件です。
 
 <!-- END GENERATED: release -->
 
@@ -97,9 +97,9 @@ W/N/P/J/K/M/L/Rは次節の出典を指します。WとNには共通Web入力の
 | `agreement` | 条約・協定 | 426 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/agreement.html) |
 | `initiative` | 事業・キャンペーン | 1,063 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/initiative.html) |
 | `term/general/products_daily_goods` | 商品・日用品（一般名称） | 1,157 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/term/general/products_daily_goods.html) |
-| `term/general/food_drink_cooking` | 食品・飲料・料理 | 4,079 | [W](#w) / [N](#n) / [P](#p) / [J](#j) / [R](#r) | [詳細](../../app/src/main/assets/licenses/classified/term/general/food_drink_cooking.html) |
-| `term/general/internet_slang_culture` | ネットスラング・ネット文化 | 581 | [W](#w) / [N](#n) / [P](#p) / [R](#r) | [詳細](../../app/src/main/assets/licenses/classified/term/general/internet_slang_culture.html) |
-| `term/general/neologisms_trends_youth_language` | 新語・流行語・若者言葉 | 497 | [W](#w) / [N](#n) / [P](#p) / [R](#r) | [詳細](../../app/src/main/assets/licenses/classified/term/general/neologisms_trends_youth_language.html) |
+| `term/general/food_drink_cooking` | 食品・飲料・料理 | 4,079 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/general/food_drink_cooking.html) |
+| `term/general/internet_slang_culture` | ネットスラング・ネット文化 | 581 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/term/general/internet_slang_culture.html) |
+| `term/general/neologisms_trends_youth_language` | 新語・流行語・若者言葉 | 497 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/term/general/neologisms_trends_youth_language.html) |
 | `term/general/other_general` | その他の一般語 | 20,499 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/general/other_general.html) |
 | `term/specialist/information_communications` | 情報・通信 | 6,100 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/information_communications.html) |
 | `term/specialist/mathematics_physics` | 数学・物理 | 4,177 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/mathematics_physics.html) |
@@ -107,7 +107,7 @@ W/N/P/J/K/M/L/Rは次節の出典を指します。WとNには共通Web入力の
 | `term/specialist/engineering_technology` | 工学・技術 | 3,525 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/engineering_technology.html) |
 | `term/specialist/earth_environment_resources` | 地球・環境・資源 | 2,120 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/earth_environment_resources.html) |
 | `term/specialist/economics_management` | 経済・経営 | 5,918 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/economics_management.html) |
-| `term/specialist/law_politics` | 法律・政治 | 5,731 | [W](#w) / [N](#n) / [P](#p) / [J](#j) / [L](#l) / [R](#r) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/law_politics.html) |
+| `term/specialist/law_politics` | 法律・政治 | 5,731 | [W](#w) / [N](#n) / [P](#p) / [J](#j) / [L](#l) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/law_politics.html) |
 | `term/specialist/humanities_social_sciences` | 人文・社会科学 | 17,913 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/humanities_social_sciences.html) |
 | `term/specialist/culture_arts_sports` | 文化・芸術・スポーツ | 5,416 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/culture_arts_sports.html) |
 | `term/specialist/transport_safety_defense` | 交通・安全・防衛 | 4,064 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/transport_safety_defense.html) |
@@ -227,7 +227,7 @@ KNApSAcK KAMPOの処方名・生薬名。KNApSAcK Family © 金谷 重彦（奈�
 
 <!-- BEGIN GENERATED: mhlw -->
 
-採用件数は373件です。上流の確認記録では6件を再分類しています。分類先とSHA-256は[来歴データ](../../tools/classified-dictionaries/category-provenance.json)、出典は[固定した上流レビュー](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/classification/reviews/2026-10-26-business-mhlw.jsonl)に掲載しています。
+採用件数は373件です。上流の確認記録では6件を再分類しています。分類先とSHA-256は[来歴データ](../../tools/classified-dictionaries/category-provenance.json)、出典は[固定した上流レビュー](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/classification/reviews/2026-10-26-business-mhlw.jsonl)に掲載しています。
 
 <!-- END GENERATED: mhlw -->
 
@@ -235,10 +235,7 @@ Mozc由来レコードには、Mozcおよび各辞書入力の条件が適用さ
 
 <!-- BEGIN GENERATED: release-review -->
 
-<a id="r"></a>
-### R: v1.7.288の追加語・対象層分類 / Reviewed additions and audience classifications
 
-確認資料に基づく読み・表記の追加は15組、対象層分類の追加は0件です。確認記録は[追加語の確認記録](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/classification/reviews/2026-12-03-japanese-neologisms.jsonl)、SHA-256は[来歴データ](../../tools/classified-dictionaries/category-provenance.json)に掲載しています。該当カテゴリのアプリ内詳細に、最終的な収録先ごとの読み・表記と出典URLを掲載しています。各語の著作権条件は未確認です。
 
 <!-- END GENERATED: release-review -->
 
@@ -264,7 +261,7 @@ Mozc由来レコードには、Mozcおよび各辞書入力の条件が適用さ
 
 <!-- BEGIN GENERATED: english -->
 
-英語読み辞書の採用件数は5,138組です。英単語辞書の配布版は `v1.7.288`、生成コミットは `f4c7151ac69d41586135037e658364bf48dae7a8` です。[出典・語彙台帳](https://github.com/KazumaProject/kotlin-kana-kanji-converter/blob/f4c7151ac69d41586135037e658364bf48dae7a8/english-ime/data/catalog/NAMED-VOCABULARY.md)と[動詞訂正表の入力原本](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/dbbb97fc9b7cdd32441d3719b76eb0493fa787a2/english-ime/data/reviewed/reviewed-source.tar.gz)を参照できます。
+英語読み辞書の採用件数は5,138組です。英単語辞書の配布版は `v1.7.289`、生成コミットは `f4c7151ac69d41586135037e658364bf48dae7a8` です。[出典・語彙台帳](https://github.com/KazumaProject/kotlin-kana-kanji-converter/blob/f4c7151ac69d41586135037e658364bf48dae7a8/english-ime/data/catalog/NAMED-VOCABULARY.md)と[動詞訂正表の入力原本](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/dbbb97fc9b7cdd32441d3719b76eb0493fa787a2/english-ime/data/reviewed/reviewed-source.tar.gz)を参照できます。
 
 <!-- END GENERATED: english -->
 
@@ -278,15 +275,15 @@ Mozc由来レコードには、Mozcおよび各辞書入力の条件が適用さ
 
 | 資料 | リポジトリ内原文 | 取得元 |
 | --- | --- | --- |
-| `mozc` | [mozc.txt](../../app/src/main/assets/licenses/sources/mozc.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/resources/third-party/MOZC-LICENSE) |
-| `cmudict` | [cmudict.txt](../../app/src/main/assets/licenses/sources/cmudict.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/resources/third-party/CMUDICT-LICENSE) |
-| `ipadic-copying` | [ipadic-copying.txt](../../app/src/main/assets/licenses/sources/ipadic-copying.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/resources/third-party/IPADIC-COPYING) |
-| `release-data` | [release-data.txt](../../app/src/main/assets/licenses/sources/release-data.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/LICENSE-DATA.md) |
-| `ipadic` | [ipadic.txt](../../app/src/main/assets/licenses/sources/ipadic.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/resources/third-party/IPADIC-NOTICE) |
-| `jmdict` | [jmdict.txt](../../app/src/main/assets/licenses/sources/jmdict.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/resources/third-party/JMDICT-LICENSE.html) |
-| `data` | [data.txt](../../app/src/main/assets/licenses/sources/data.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/resources/third-party/LICENSE-DATA.md) |
-| `corpus` | [corpus.txt](../../app/src/main/assets/licenses/sources/corpus.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/resources/third-party/NOTICE.md) |
-| `converter` | [converter.txt](../../app/src/main/assets/licenses/sources/converter.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/resources/THIRD-PARTY-NOTICES.md) |
+| `mozc` | [mozc.txt](../../app/src/main/assets/licenses/sources/mozc.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/MOZC-LICENSE) |
+| `cmudict` | [cmudict.txt](../../app/src/main/assets/licenses/sources/cmudict.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/CMUDICT-LICENSE) |
+| `ipadic-copying` | [ipadic-copying.txt](../../app/src/main/assets/licenses/sources/ipadic-copying.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/IPADIC-COPYING) |
+| `release-data` | [release-data.txt](../../app/src/main/assets/licenses/sources/release-data.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/LICENSE-DATA.md) |
+| `ipadic` | [ipadic.txt](../../app/src/main/assets/licenses/sources/ipadic.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/IPADIC-NOTICE) |
+| `jmdict` | [jmdict.txt](../../app/src/main/assets/licenses/sources/jmdict.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/JMDICT-LICENSE.html) |
+| `data` | [data.txt](../../app/src/main/assets/licenses/sources/data.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/LICENSE-DATA.md) |
+| `corpus` | [corpus.txt](../../app/src/main/assets/licenses/sources/corpus.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/NOTICE.md) |
+| `converter` | [converter.txt](../../app/src/main/assets/licenses/sources/converter.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/THIRD-PARTY-NOTICES.md) |
 | `cc-by-sa-4` | [cc-by-sa-4.txt](../../app/src/main/assets/licenses/sources/cc-by-sa-4.txt) | [固定URL](https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt) |
 | `apache-2` | [apache-2.txt](../../app/src/main/assets/licenses/sources/apache-2.txt) | [固定URL](https://www.apache.org/licenses/LICENSE-2.0.txt) |
 | `person` | [person.txt](../../app/src/main/assets/licenses/sources/person.txt) | [固定URL](https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-personal-names/b557dd4c1548cc7c2164d5f8b14170c40cbb6f81/LICENSE) |
@@ -294,13 +291,13 @@ Mozc由来レコードには、Mozcおよび各辞書入力の条件が適用さ
 | `wiki` | [wiki.txt](../../app/src/main/assets/licenses/sources/wiki.txt) | [固定URL](https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-jawiki/57af6adefedab262c295c4bfff71a89902cbe05c/LICENSE) |
 | `neologd` | [neologd.txt](../../app/src/main/assets/licenses/sources/neologd.txt) | [固定URL](https://raw.githubusercontent.com/neologd/mecab-ipadic-neologd/abc61e33d8be3d0ead202e6b1df064c72d5ccf11/COPYING) |
 | `merge-ut` | [merge-ut.txt](../../app/src/main/assets/licenses/sources/merge-ut.txt) | [固定URL](https://raw.githubusercontent.com/utuhiro78/merge-ut-dictionaries/6239884099ddc0c4d5bb1453b20441121d20593e/LICENSE) |
-| `cc-by-4.0` | [cc-by-4.0.txt](../../app/src/main/assets/licenses/sources/cc-by-4.0.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/specialist/notices/CC-BY-4.0.txt) |
-| `cc-by-sa-2.1-jp` | [cc-by-sa-2.1-jp.txt](../../app/src/main/assets/licenses/sources/cc-by-sa-2.1-jp.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/specialist/notices/CC-BY-SA-2.1-JP.txt) |
-| `hyakuyaku` | [hyakuyaku.txt](../../app/src/main/assets/licenses/sources/hyakuyaku.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/specialist/notices/hyakuyaku.txt) |
-| `kampo_core` | [kampo_core.txt](../../app/src/main/assets/licenses/sources/kampo_core.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/specialist/notices/kampo_core.txt) |
-| `kampo_herb` | [kampo_herb.txt](../../app/src/main/assets/licenses/sources/kampo_herb.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/specialist/notices/kampo_herb.txt) |
-| `manbyo` | [manbyo.txt](../../app/src/main/assets/licenses/sources/manbyo.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/64b88e64216ab61beb9b7feb20ea66d69b9f1478/src/main/specialist/notices/manbyo.txt) |
-| `distribution-licenses` | [distribution-licenses.txt](../../app/src/main/assets/licenses/sources/distribution-licenses.txt) | [固定URL](https://github.com/KazumaProject/kotlin-kana-kanji-converter/releases/download/v1.7.288/DICTIONARY-LICENSES.txt) |
+| `cc-by-4.0` | [cc-by-4.0.txt](../../app/src/main/assets/licenses/sources/cc-by-4.0.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/specialist/notices/CC-BY-4.0.txt) |
+| `cc-by-sa-2.1-jp` | [cc-by-sa-2.1-jp.txt](../../app/src/main/assets/licenses/sources/cc-by-sa-2.1-jp.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/specialist/notices/CC-BY-SA-2.1-JP.txt) |
+| `hyakuyaku` | [hyakuyaku.txt](../../app/src/main/assets/licenses/sources/hyakuyaku.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/specialist/notices/hyakuyaku.txt) |
+| `kampo_core` | [kampo_core.txt](../../app/src/main/assets/licenses/sources/kampo_core.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/specialist/notices/kampo_core.txt) |
+| `kampo_herb` | [kampo_herb.txt](../../app/src/main/assets/licenses/sources/kampo_herb.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/specialist/notices/kampo_herb.txt) |
+| `manbyo` | [manbyo.txt](../../app/src/main/assets/licenses/sources/manbyo.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/specialist/notices/manbyo.txt) |
+| `distribution-licenses` | [distribution-licenses.txt](../../app/src/main/assets/licenses/sources/distribution-licenses.txt) | [固定URL](https://github.com/KazumaProject/kotlin-kana-kanji-converter/releases/download/v1.7.289/DICTIONARY-LICENSES.txt) |
 
 配布の全ライセンス文書 [DICTIONARY-LICENSES.txtの保持原文](../../app/src/main/assets/licenses/sources/distribution-licenses.txt) は公開添付と同じバイト列です。SHA-256は `d3e1367237726876f84be710079fc63a19751c22d80c6cad28c9c5ce9f8e4490` です。
 
