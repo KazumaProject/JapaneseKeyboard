@@ -17,6 +17,11 @@ class LearnRepository @Inject constructor(
     private val learnDao: LearnDao
 ) {
 
+    private class ConversionBucket(
+        val byLength: Map<Int, Map<String, List<LearnEntity>>>,
+        val lengthsDescending: IntArray,
+    )
+
     suspend fun editEntry(id: Int, input: String, output: String, score: Int) {
         check(learnDao.editEntry(id, input, output, score) == 1)
         invalidateConversionSnapshot()
@@ -29,10 +34,10 @@ class LearnRepository @Inject constructor(
 
     suspend fun insertStrict(entry: LearnEntity) {
         learnDao.insertStrict(entry)
-        invalidateConversionSnapshot()
+        invalidateConversionBucketsForInputs(listOf(entry.input))
     }
     @Volatile
-    private var conversionSnapshot: Map<Char, List<LearnEntity>> = emptyMap()
+    private var conversionSnapshot: Map<Char, ConversionBucket> = emptyMap()
     @Volatile
     var conversionRevision: Long = 0
         private set
@@ -40,7 +45,7 @@ class LearnRepository @Inject constructor(
 
     suspend fun insertLearnedData(learnData: LearnEntity) {
         learnDao.insert(learnData)
-        invalidateConversionSnapshot()
+        invalidateConversionBucketsForInputs(listOf(learnData.input))
     }
 
     suspend fun insertAll(learnDataList: List<LearnEntity>) {
@@ -78,7 +83,7 @@ class LearnRepository @Inject constructor(
         }
         if (eligibleEntries.isEmpty()) return
         learnDao.upsertLearningEntries(eligibleEntries)
-        invalidateConversionSnapshot()
+        invalidateConversionBucketsForInputs(eligibleEntries.map { it.input })
     }
 
     /**
@@ -99,18 +104,22 @@ class LearnRepository @Inject constructor(
      */
     suspend fun findCommonPrefixes(searchTerm: String): List<LearnEntity> {
         val firstCharacter = searchTerm.firstOrNull() ?: return emptyList()
-        return getConversionBucket(firstCharacter)
-            .asSequence()
-            .filter { searchTerm.startsWith(it.input) }
-            .toList()
+        val bucket = getConversionBucket(firstCharacter)
+        val termLength = searchTerm.length
+        var result: MutableList<LearnEntity>? = null
+        for (len in bucket.lengthsDescending) {
+            if (len > termLength) continue
+            val matches = bucket.byLength[len]?.get(searchTerm.substring(0, len)) ?: continue
+            val target = result ?: ArrayList<LearnEntity>(matches.size).also { result = it }
+            target.addAll(matches)
+        }
+        return result ?: emptyList()
     }
 
     suspend fun findExactMatchesForConversion(input: String): List<LearnEntity> {
         val firstCharacter = input.firstOrNull() ?: return emptyList()
-        return getConversionBucket(firstCharacter)
-            .asSequence()
-            .filter { it.input == input }
-            .toList()
+        val bucket = getConversionBucket(firstCharacter)
+        return bucket.byLength[input.length]?.get(input).orEmpty()
     }
 
     fun all(): Flow<List<LearnEntity>> = learnDao.all()
@@ -119,7 +128,7 @@ class LearnRepository @Inject constructor(
 
     suspend fun delete(learnData: LearnEntity) {
         learnDao.delete(learnData)
-        invalidateConversionSnapshot()
+        invalidateConversionBucketsForInputs(listOf(learnData.input))
     }
 
     suspend fun deleteAll() {
@@ -128,12 +137,28 @@ class LearnRepository @Inject constructor(
     }
 
     suspend fun deleteByInput(input: String): Int {
-        return learnDao.deleteByInput(input).also { invalidateConversionSnapshot() }
+        return learnDao.deleteByInput(input)
+            .also { invalidateConversionBucketsForInputs(listOf(input)) }
     }
 
     suspend fun deleteByInputAndOutput(input: String, output: String): Int {
         return learnDao.deleteByInputAndOutput(input, output)
-            .also { invalidateConversionSnapshot() }
+            .also { invalidateConversionBucketsForInputs(listOf(input)) }
+    }
+
+    suspend fun deleteMatchingEntries(pairs: List<Pair<String, String>>): List<Pair<String, String>> {
+        if (pairs.isEmpty()) return emptyList()
+        val deleted = mutableListOf<Pair<String, String>>()
+        for ((input, output) in pairs.distinct()) {
+            if (input.isEmpty() || output.isEmpty()) continue
+            if (learnDao.deleteByInputAndOutput(input, output) > 0) {
+                deleted += input to output
+            }
+        }
+        if (deleted.isNotEmpty()) {
+            invalidateConversionBucketsForInputs(deleted.map { it.first })
+        }
+        return deleted
     }
 
     suspend fun update(learnData: LearnEntity) {
@@ -158,15 +183,48 @@ class LearnRepository @Inject constructor(
         }
     }
 
-    private suspend fun getConversionBucket(firstCharacter: Char): List<LearnEntity> {
+    private suspend fun getConversionBucket(firstCharacter: Char): ConversionBucket {
         conversionSnapshot[firstCharacter]?.let { return it }
         return conversionSnapshotMutex.withLock {
-            conversionSnapshot[firstCharacter] ?: learnDao.findByInputPrefix(
-                firstCharacter.toString(),
-                firstCharacter.toString().upperBound(),
-            ).also { words ->
-                conversionSnapshot = conversionSnapshot + (firstCharacter to words)
+            conversionSnapshot[firstCharacter] ?: buildConversionBucket(
+                learnDao.findByInputPrefix(
+                    firstCharacter.toString(),
+                    firstCharacter.toString().upperBound(),
+                )
+            ).also { bucket ->
+                conversionSnapshot = conversionSnapshot + (firstCharacter to bucket)
             }
+        }
+    }
+
+    private fun buildConversionBucket(words: List<LearnEntity>): ConversionBucket {
+        if (words.isEmpty()) {
+            return ConversionBucket(byLength = emptyMap(), lengthsDescending = IntArray(0))
+        }
+        val byLength = HashMap<Int, HashMap<String, MutableList<LearnEntity>>>()
+        for (word in words) {
+            val lenMap = byLength.getOrPut(word.input.length) { HashMap() }
+            lenMap.getOrPut(word.input) { ArrayList(2) }.add(word)
+        }
+        val lengthsDescending = byLength.keys.sortedDescending().toIntArray()
+        return ConversionBucket(byLength = byLength, lengthsDescending = lengthsDescending)
+    }
+
+    private suspend fun invalidateConversionBucketsForInputs(inputs: Iterable<String>) {
+        val affectedChars = inputs.mapNotNullTo(HashSet()) { it.firstOrNull() }
+        if (affectedChars.isEmpty()) {
+            conversionRevision++
+            return
+        }
+        conversionSnapshotMutex.withLock {
+            if (conversionSnapshot.isNotEmpty()) {
+                val updated = HashMap(conversionSnapshot)
+                for (ch in affectedChars) {
+                    updated.remove(ch)
+                }
+                conversionSnapshot = updated
+            }
+            conversionRevision++
         }
     }
 

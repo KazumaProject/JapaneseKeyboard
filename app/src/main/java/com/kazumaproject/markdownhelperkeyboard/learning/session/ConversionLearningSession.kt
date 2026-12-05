@@ -46,40 +46,52 @@ class ConversionLearningSession {
         }
         if (learnable.isEmpty()) return emptyList()
 
-        val segmentEntries = learnable.map { fragment ->
-            fragment.toEntity(timestamp = timestamp, isPhrase = false)
-        }
-        val cumulativePhraseEntries = recorded.indices.drop(1).mapNotNull { lastIndex ->
-            val phraseFragments = recorded.take(lastIndex + 1)
-            val containsLearnableSelection = phraseFragments.any {
-                learnFirstCandidate || it.explicitlySelected || it.candidateIndex != 0
+        val segmentEntries = learnable.mapNotNull { fragment ->
+            val isUnselectedSingleIdentity =
+                fragment.reading.length == 1 &&
+                    fragment.reading == fragment.output &&
+                    !fragment.explicitlySelected &&
+                    fragment.candidateIndex == 0
+            if (isUnselectedSingleIdentity) {
+                null
+            } else {
+                fragment.toEntity(timestamp = timestamp, isPhrase = false)
             }
-            if (!containsLearnableSelection) return@mapNotNull null
-            LearnEntity(
-                input = phraseFragments.joinToString(separator = "") { it.reading },
-                out = phraseFragments.joinToString(separator = "") { it.output },
-                score = phraseScore(phraseFragments),
-                leftId = phraseFragments.first().leftId,
-                rightId = phraseFragments.last().rightId,
-                usageCount = 1,
-                lastUsedAt = timestamp,
-                isPhrase = true,
-            )
         }
         val completeOutput = recorded.joinToString(separator = "") { it.output }
-        val completeEntry = LearnEntity(
-            input = reading,
-            out = completeOutput,
-            score = phraseScore(recorded),
-            leftId = recorded.firstOrNull()?.leftId,
-            rightId = recorded.lastOrNull()?.rightId,
-            usageCount = 1,
-            lastUsedAt = timestamp,
-            isPhrase = recorded.size > 1 || reading != recorded.first().reading,
-        )
+        val isPhraseCandidate = recorded.size > 1 || reading != recorded.first().reading
+        val shouldRecordComplete = if (isPhraseCandidate) {
+            recorded.size <= MAX_PHRASE_SEGMENTS &&
+                reading.length <= MAX_PHRASE_READING_LENGTH &&
+                completeOutput.length <= MAX_PHRASE_OUTPUT_LENGTH
+        } else {
+            segmentEntries.isNotEmpty()
+        }
+        val completeEntry = if (shouldRecordComplete) {
+            listOf(
+                LearnEntity(
+                    input = reading,
+                    out = completeOutput,
+                    score = phraseScore(recorded),
+                    leftId = recorded.firstOrNull()?.leftId,
+                    rightId = recorded.lastOrNull()?.rightId,
+                    usageCount = 1,
+                    lastUsedAt = timestamp,
+                    isPhrase = isPhraseCandidate,
+                )
+            )
+        } else {
+            emptyList()
+        }
 
-        return (segmentEntries + cumulativePhraseEntries + completeEntry)
+        return (segmentEntries + completeEntry)
             .distinctBy { it.input to it.out }
+    }
+
+    companion object {
+        const val MAX_PHRASE_SEGMENTS = 4
+        const val MAX_PHRASE_READING_LENGTH = 20
+        const val MAX_PHRASE_OUTPUT_LENGTH = 24
     }
 
     fun cancel() {
