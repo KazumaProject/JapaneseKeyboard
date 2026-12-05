@@ -17,6 +17,7 @@ data class CompletedLearningSession(
     val originalReading: String,
     val completeOutput: String,
     val entries: List<LearnEntity>,
+    val segmentPairs: List<Pair<String, String>> = emptyList(),
 )
 
 /** Collects every committed fragment until the original reading has been fully committed. */
@@ -113,6 +114,7 @@ class ConversionLearningSession {
             originalReading = reading,
             completeOutput = completeOutput,
             entries = entries,
+            segmentPairs = recorded.map { it.reading to it.output },
         )
     }
 
