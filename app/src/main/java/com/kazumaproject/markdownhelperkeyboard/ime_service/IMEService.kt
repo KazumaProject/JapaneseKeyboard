@@ -19851,23 +19851,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             null
         }
+        val bigramBonuses = resolveBigramContextBonusesIfEnabled(displayInput)
         val mergedDisplayedRaw = when {
-            !reranked.isNullOrEmpty() -> JointCandidatePoolBuilder.mergeRerankedWithRemainder(
-                reranked,
-                existingDisplayed.ifEmpty { baseCandidates },
+            !reranked.isNullOrEmpty() -> JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                reading = displayInput,
+                rerankedPool = reranked,
+                originalCandidates = existingDisplayed.ifEmpty { baseCandidates },
+                hasRightContext = rc.isNotBlank(),
+                bigramContextBonuses = bigramBonuses,
             )
-            beamCandidates.isNotEmpty() -> JointCandidatePoolBuilder.mergeRerankedWithRemainder(
-                beamCandidates,
-                existingDisplayed.ifEmpty { baseCandidates },
+            beamCandidates.isNotEmpty() -> JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                reading = displayInput,
+                rerankedPool = beamCandidates,
+                originalCandidates = existingDisplayed.ifEmpty { baseCandidates },
+                hasRightContext = rc.isNotBlank(),
+                bigramContextBonuses = bigramBonuses,
             )
             else -> return
         }
-        val mergedDisplayed = com.kazumaproject.markdownhelperkeyboard.converter.candidate
-            .NumeralCounterOrthography.applyPreferenceOrder(
-                candidates = mergedDisplayedRaw,
-                reading = displayInput,
-                preferKanji = false,
-            )
+        val mergedDisplayed = applySavedCandidateOrderOverrideIfEnabled(
+            input = displayInput,
+            candidates = mergedDisplayedRaw,
+            candidateSegmentsByString = deepQuery.candidateSegmentsByString,
+        )
         if (mergedDisplayed.isEmpty()) return
         syncBunsetsuSnapshotWithDisplayedCandidates(displayInput, mergedDisplayed)
 
@@ -21325,29 +21331,36 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (inlineRerankPool != null && !shouldApplyCandidateResult(insertString, token)) {
             return null
         }
+        val bigramBonuses = if (inlineRerankPool != null) {
+            resolveBigramContextBonusesIfEnabled(insertString)
+        } else {
+            emptyMap()
+        }
         val finalDisplayedCandidates = if (inlineRerankPool != null) {
-            com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
-                .applyPreferenceOrder(
-                    candidates = JointCandidatePoolBuilder.mergeRerankedWithRemainder(
-                        inlineRerankPool,
-                        baseDisplayedCandidates,
-                    ),
+            applySavedCandidateOrderOverrideIfEnabled(
+                input = insertString,
+                candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
                     reading = insertString,
-                    preferKanji = false,
-                )
+                    rerankedPool = inlineRerankPool,
+                    originalCandidates = baseDisplayedCandidates,
+                    hasRightContext = rc.isNotBlank(),
+                    bigramContextBonuses = bigramBonuses,
+                ),
+            )
         } else {
             baseDisplayedCandidates
         }
         val finalFullCandidates = if (inlineRerankPool != null) {
-            com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
-                .applyPreferenceOrder(
-                    candidates = JointCandidatePoolBuilder.mergeRerankedWithRemainder(
-                        inlineRerankPool,
-                        baseFullCandidates,
-                    ),
+            applySavedCandidateOrderOverrideIfEnabled(
+                input = insertString,
+                candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
                     reading = insertString,
-                    preferKanji = false,
-                )
+                    rerankedPool = inlineRerankPool,
+                    originalCandidates = baseFullCandidates,
+                    hasRightContext = rc.isNotBlank(),
+                    bigramContextBonuses = bigramBonuses,
+                ),
+            )
         } else {
             baseFullCandidates
         }
@@ -23747,7 +23760,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         )
                     }.getOrNull()
                 if (!reranked.isNullOrEmpty()) {
-                    candidates = JointCandidatePoolBuilder.mergeRerankedWithRemainder(reranked, candidates)
+                    val bigramBonuses = if (segmentIndex == 0) {
+                        resolveBigramContextBonusesIfEnabled(targetSegment.reading)
+                    } else {
+                        emptyMap()
+                    }
+                    candidates = applySavedCandidateOrderOverrideIfEnabled(
+                        input = targetSegment.reading,
+                        candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                            reading = targetSegment.reading,
+                            rerankedPool = reranked,
+                            originalCandidates = candidates,
+                            applyExactInputPromotion = session.segments.size == 1 && session.tailText.isEmpty(),
+                            hasRightContext = segRight.isNotBlank(),
+                            bigramContextBonuses = bigramBonuses,
+                        ),
+                        candidateSegmentsByString = result.candidateSegmentsByString,
+                    )
                 }
             }
         }
@@ -30595,6 +30624,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private suspend fun applySavedCandidateOrderOverrideIfEnabled(
+        input: String,
+        candidates: List<Candidate>,
+        candidateSegmentsByString: Map<String, List<CandidateConversionSegment>> =
+            if (latestCandidateSegmentInput == input) latestCandidateSegmentsByString else emptyMap(),
+    ): List<Candidate> {
+        if (appPreference.candidate_order_override_enable_preference != true) return candidates
+        if (!::candidateOrderOverrideRepository.isInitialized) return candidates
+        return candidateOrderOverrideRepository.applyOrderFromSnapshot(
+            input = input,
+            candidates = candidates,
+            candidateSegmentsByString = candidateSegmentsByString,
+        )
+    }
+
     private suspend fun applyMergedCandidateOrder(
         input: String,
         candidates: List<Candidate>,
@@ -30643,21 +30687,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastCommittedBigramConnectionIdentity = 0
     }
 
-    private suspend fun applyBigramContextRerankIfEnabled(
+    private suspend fun resolveBigramContextBonusesIfEnabled(
         input: String,
-        candidates: List<Candidate>,
-    ): List<Candidate> {
-        if (input.isEmpty() || candidates.size <= 1) return candidates
-        if (!::learnBigramRepository.isInitialized) return candidates
-        if (learnedRepositoryForSuggestion() == null) return candidates
-        if (isCurrentInputTypePasswordOrEmailForZeroQuery()) return candidates
-        val prevToken = resolveActiveBigramPrevToken() ?: return candidates
-        val bonuses = withContext(Dispatchers.IO) {
+    ): Map<String, Int> {
+        if (input.isEmpty()) return emptyMap()
+        if (!::learnBigramRepository.isInitialized) return emptyMap()
+        if (learnedRepositoryForSuggestion() == null) return emptyMap()
+        if (isCurrentInputTypePasswordOrEmailForZeroQuery()) return emptyMap()
+        val prevToken = resolveActiveBigramPrevToken() ?: return emptyMap()
+        return withContext(Dispatchers.IO) {
             learnBigramRepository.lookupContextBonuses(
                 prevOut = prevToken,
                 nextInput = input,
             )
         }
+    }
+
+    private suspend fun applyBigramContextRerankIfEnabled(
+        input: String,
+        candidates: List<Candidate>,
+    ): List<Candidate> {
+        if (input.isEmpty() || candidates.size <= 1) return candidates
+        val bonuses = resolveBigramContextBonusesIfEnabled(input)
         if (bonuses.isEmpty()) return candidates
         return BigramContextReranker.rerank(
             input = input,
