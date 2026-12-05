@@ -1397,6 +1397,12 @@ class GraphBuilder {
                 graphNodeTrace?.add(unknownNode.toTrace(str, endIndex, "UNKNOWN", "ADDED"))
             }
         }
+        JapaneseTimeNodeInjector.inject(
+            str = str,
+            reusablePrefixLength = reusablePrefixLength,
+            graph = graph,
+            mozcAttributesFor = ::mozcAttributesFor,
+        )
         val updatedCache = CachedGraph(
             input = str,
             signature = signature,
