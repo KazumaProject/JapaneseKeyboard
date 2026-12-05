@@ -78,6 +78,7 @@ internal object ExactInputCandidatePromotionPolicy {
             "ての",
             "か？",
             "なにこれ？",
+            "はい",
             "え",
             "き",
             "く",

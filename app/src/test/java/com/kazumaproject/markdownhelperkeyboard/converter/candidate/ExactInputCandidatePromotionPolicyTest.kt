@@ -23,6 +23,20 @@ class ExactInputCandidatePromotionPolicyTest {
     }
 
     @Test
+    fun promotesHiraganaHaiAheadOfKanjiCandidates() {
+        val candidates = listOf(
+            candidate("肺"),
+            candidate("杯"),
+            candidate("はい"),
+            candidate("灰"),
+        )
+
+        val result = ExactInputCandidatePromotionPolicy.promote("はい", candidates)
+
+        assertEquals(listOf("はい", "肺", "杯", "灰"), result.map { it.string })
+    }
+
+    @Test
     fun keepsAllLearnedCandidatesAheadOfExactInput() {
         val candidates = listOf(
             candidate("通常候補"),
@@ -112,6 +126,8 @@ class ExactInputCandidatePromotionPolicyTest {
         val configuredInputs = listOf(
             "ての",
             "か？",
+            "なにこれ？",
+            "はい",
             "え",
             "き",
             "く",
