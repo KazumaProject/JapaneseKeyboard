@@ -2621,6 +2621,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         private const val IDLE_MEMORY_RELEASE_DELAY_MS = 30_000L
         private const val BIGRAM_CONTEXT_WINDOW_MS = 30_000L
         private const val DEFAULT_LIVE_CONVERSION_APPLY_DELAY_MS = 120L
+        private const val EDITOR_BOUNDARY_LIVE_CONVERSION_SETTLE_DELAY_MS = 300L
         private const val PAGE_SIZE: Int = 5
         private const val ZENZ_LIVE_SLOT_EMPTY_TEXT = "..."
         private val ZENZ_LIVE_SLOT_TYPE = (33).toByte()
@@ -3947,6 +3948,27 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     )
     private var liveConversionDisplay: LiveConversionDisplay? = null
     private var followPreeditBoundary = false
+    private var pendingEditorBoundaryInputState: Pair<String, String>? = null
+    private var editorBoundaryLiveConversionNotBeforeUptimeMs: Long = 0L
+    private var deferredZenzLiveApplyJob: Job? = null
+    internal var uptimeMillisProvider: () -> Long = { SystemClock.uptimeMillis() }
+
+    private fun remainingEditorBoundaryLiveConversionDelayMillis(): Long {
+        val notBefore = editorBoundaryLiveConversionNotBeforeUptimeMs
+        if (notBefore <= 0L) return 0L
+        val remaining = notBefore - uptimeMillisProvider()
+        if (remaining <= 0L) {
+            editorBoundaryLiveConversionNotBeforeUptimeMs = 0L
+            return 0L
+        }
+        return remaining
+    }
+
+    private fun clearEditorBoundaryLiveConversionHold() {
+        editorBoundaryLiveConversionNotBeforeUptimeMs = 0L
+        deferredZenzLiveApplyJob?.cancel()
+        deferredZenzLiveApplyJob = null
+    }
     private var cursorNativeSelectionStart = -1
     private var cursorNativeSelectionEnd = -1
     private val cursorWorkGeneration = AtomicLong(0)
@@ -4044,6 +4066,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cursorWrittenComposing = null
         liveConversionDisplay = null
         followPreeditBoundary = false
+        pendingEditorBoundaryInputState = null
+        clearEditorBoundaryLiveConversionHold()
     }
 
     private fun deferCursorInput(action: () -> Unit): Boolean {
@@ -9091,8 +9115,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (selectionChanged && composingRange != null) {
                 if (newSelStart != newSelEnd || newSelStart !in composingRange) {
                     followPreeditBoundary = false
-                } else if (composingRange == previousComposingRange) {
-                    updatePreeditBoundaryFromEditor(composingRange, newSelStart - composingRange.first)
+                } else {
+                    val offset = newSelStart - composingRange.first
+                    val written = cursorWrittenComposing
+                    val coalescedBoundaryMove = previousComposingRange != null &&
+                        written != null &&
+                        written.start == composingRange.first &&
+                        written.text.length == composingRange.last - composingRange.first &&
+                        offset != written.caretOffset &&
+                        (written.caretOffset == written.text.length || offset != written.text.length)
+                    if (composingRange == previousComposingRange || coalescedBoundaryMove) {
+                        updatePreeditBoundaryFromEditor(composingRange, offset)
+                    }
                 }
             }
             return
@@ -9140,22 +9174,33 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val reading = input + tail
         if (reading.isEmpty()) return
 
+        val characters = AndroidBreakIterator.getCharacterInstance().apply { setText(reading) }
         val boundary = when {
-            written.text == reading -> offset
+            written.text == reading -> offset.takeIf(characters::isBoundary) ?: return
             offset == 0 -> 0
             written.text.endsWith(tail) && offset >= written.text.length - tail.length ->
-                reading.length - (written.text.length - offset)
-            else -> {
-                val live = liveConversionDisplay?.takeIf {
-                    shouldStartLiveConversion(input) && it.reading == input && written.text == it.text + tail
-                } ?: return
-                resolveLiveConversionReadingBoundary(input, live.text, live.segments, offset) ?: return
+                (reading.length - (written.text.length - offset)).takeIf(characters::isBoundary) ?: return
+            written.text.endsWith(tail) && input.isNotEmpty() -> {
+                val displayPrefix = written.text.substring(0, written.text.length - tail.length)
+                val liveSegments = liveConversionDisplay?.takeIf {
+                    it.reading == input && it.text == displayPrefix
+                }?.segments.orEmpty()
+                resolveLiveConversionEditorBoundary(
+                    reading = input,
+                    display = displayPrefix,
+                    segments = liveSegments,
+                    displayOffset = offset,
+                    isCharacterBoundary = characters::isBoundary,
+                ) ?: return
             }
+            else -> return
         }
-        val characters = AndroidBreakIterator.getCharacterInstance().apply { setText(reading) }
         if (!characters.isBoundary(boundary)) return
         followPreeditBoundary = boundary < reading.length
-        if (boundary == input.length) return
+        if (boundary == input.length) {
+            cursorWrittenComposing = written.copy(caretOffset = offset)
+            return
+        }
 
         stopCursorInputGestures()
         editorMutationRevision.advance()
@@ -9165,17 +9210,32 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         englishSpaceKeyPressed.set(false)
         lastFlickConvertedNextHiragana.set(true)
         isContinuousTapInputEnabled.set(true)
+        hasConvertedKatakana = false
         suggestionClickNum = 0
         val prefix = reading.substring(0, boundary)
+        val nextTail = reading.substring(boundary)
         liveConversionDisplay = null
-        stringInTail.set(reading.substring(boundary))
+        deferredZenzLiveApplyJob?.cancel()
+        deferredZenzLiveApplyJob = null
+        clearZenzLiveSlot("editor boundary change")
+        beginZenzRerankRequest()
+        cancelKanaTypoTask()
+        spatialTouchBuffer.clear()
+        clearGemmaFloating()
+        editorBoundaryLiveConversionNotBeforeUptimeMs =
+            uptimeMillisProvider() + EDITOR_BOUNDARY_LIVE_CONVERSION_SETTLE_DELAY_MS
+        pendingEditorBoundaryInputState = prefix to nextTail
+        stringInTail.set(nextTail)
         _inputString.value = prefix
-        clearSuggestionStateAfterEditorSelectionChange()
         lastCandidate = prefix
         if (prefix.isEmpty()) {
+            clearSuggestionStateAfterEditorSelectionChange()
             setComposingText(reading, 1)
         } else {
             applyRawComposingFallback(prefix)
+            if (!suppressSuggestions) {
+                requestCandidateRefresh(CandidateShowFlag.Updating, prefix)
+            }
         }
     }
 
@@ -9184,6 +9244,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cursorWrittenComposing = null
         liveConversionDisplay = null
         followPreeditBoundary = false
+        pendingEditorBoundaryInputState = null
+        clearEditorBoundaryLiveConversionHold()
         updateEditorSelectionSnapshot(
             newSelStart = newSelStart,
             newSelEnd = newSelEnd,
@@ -19928,7 +19990,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             lastFlickConvertedNextHiragana.set(true)
             val zenzCommitString = getCandidateCommitString(resultSlot)
             if (zenzCommitString != lastCandidate) {
-                applyFirstSuggestion(resultSlot)
+                if (remainingEditorBoundaryLiveConversionDelayMillis() > 0L) {
+                    val expectedRevision = editorMutationRevision.current()
+                    deferredZenzLiveApplyJob?.cancel()
+                    deferredZenzLiveApplyJob = scope.launch {
+                        while (true) {
+                            val remaining = remainingEditorBoundaryLiveConversionDelayMillis()
+                            if (remaining <= 0L) break
+                            delay(remaining)
+                        }
+                        if (
+                            _zenzLiveSlotState.value == acceptedState &&
+                            inputString.value == currentState.displayInput &&
+                            editorMutationRevision.isCurrent(expectedRevision) &&
+                            shouldApplyZenzLiveResultToComposingText(acceptedState, resultSlot) &&
+                            getCandidateCommitString(resultSlot) != lastCandidate
+                        ) {
+                            applyFirstSuggestion(resultSlot)
+                        }
+                    }
+                } else {
+                    applyFirstSuggestion(resultSlot)
+                }
             }
         }
         Timber.d(
@@ -21670,9 +21753,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 inputString.value == insertString &&
                 reranked.isNotEmpty()
             ) {
-                val rerankedCommitString = getCandidateCommitString(reranked.first())
-                if (rerankedCommitString != lastCandidate) {
-                    applyFirstSuggestion(reranked.first())
+                while (true) {
+                    val remaining = remainingEditorBoundaryLiveConversionDelayMillis()
+                    if (remaining <= 0L) break
+                    delay(remaining)
+                }
+                if (
+                    requestToken == zenzRerankRequestToken &&
+                    shouldStartLiveConversion(insertString) &&
+                    !hasConvertedKatakana &&
+                    inputString.value == insertString &&
+                    shouldApplyCandidateResult(insertString, candidateToken)
+                ) {
+                    val rerankedCommitString = getCandidateCommitString(reranked.first())
+                    if (rerankedCommitString != lastCandidate) {
+                        applyFirstSuggestion(reranked.first())
+                    }
                 }
             }
         }
@@ -22858,6 +22954,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun processInputString(
         string: String, mainView: MainLayoutBinding,
     ) {
+        val matchedEditorBoundary = pendingEditorBoundaryInputState == (string to stringInTail.get())
+        pendingEditorBoundaryInputState = null
+        if (!matchedEditorBoundary) {
+            clearEditorBoundaryLiveConversionHold()
+        }
         if (qwertyMode.value == TenKeyQWERTYMode.Sumire) {
             updateSumireDakutenKeyForCurrentInput()
         }
@@ -22880,6 +22981,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 preserveBunsetsuReconversionDraftOnNextProcessInput = false
             } else {
                 clearBunsetsuReconversionDraft()
+            }
+            if (matchedEditorBoundary) {
+                refreshReconversionUi()
+                return
             }
             if (deleteLongPressConversionGate.shouldRenderRawComposing(string)) {
                 Timber.d("deleteLongPress: render raw composing input=[%s]", string)
@@ -22925,7 +23030,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         } else {
             if (stringInTail.get().isNotEmpty()) {
-                setComposingText(stringInTail.get(), 1)
+                if (!matchedEditorBoundary) {
+                    setComposingText(stringInTail.get(), 1)
+                }
                 onLeftKeyLongPressUp.set(true)
                 onDeleteLongPressUp.set(true)
             } else {
@@ -23190,20 +23297,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun liveConversionApplyDelayMillis(): Long {
+        val boundarySettleDelay = remainingEditorBoundaryLiveConversionDelayMillis()
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
-            return customToggleRemainingMillis()
+            return maxOf(customToggleRemainingMillis(), boundarySettleDelay)
         }
         val originalDelay = delayTime?.toLong() ?: DEFAULT_DELAY_MS
 
         if (isFlickOnlyMode == true) {
-            return 0L
+            return boundarySettleDelay
         }
 
-        return if (requiresOriginalInputProtectionDelay()) {
+        val baseDelay = if (requiresOriginalInputProtectionDelay()) {
             originalDelay
         } else {
             minOf(originalDelay, DEFAULT_LIVE_CONVERSION_APPLY_DELAY_MS)
         }
+        return maxOf(baseDelay, boundarySettleDelay)
     }
 
     private fun requiresOriginalInputProtectionDelay(): Boolean {
@@ -23237,17 +23346,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             // Equal toggle outputs do not restart the candidate request. Recheck the deadline
             // after waking so another tap cannot leave that request using an older timeout.
             while (qwertyMode.value == TenKeyQWERTYMode.Custom) {
-                val remaining = customToggleRemainingMillis()
+                val remaining = maxOf(
+                    customToggleRemainingMillis(),
+                    remainingEditorBoundaryLiveConversionDelayMillis(),
+                )
                 if (remaining <= 0L) break
                 delay(remaining)
             }
             return
         }
-        val applyDelay = liveConversionApplyDelayMillis()
-        measureDebugStage("IMEService.liveConversionApplyDelay") {
-            if (applyDelay > 0L) {
+        while (true) {
+            val applyDelay = liveConversionApplyDelayMillis()
+            if (applyDelay <= 0L) break
+            measureDebugStage("IMEService.liveConversionApplyDelay") {
                 delay(applyDelay)
             }
+            if (remainingEditorBoundaryLiveConversionDelayMillis() <= 0L) break
         }
     }
 
@@ -23288,10 +23402,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         )
         if (cursorWrittenComposing !== previousWrite || composingTextArbiter.isPreviewVisible()) {
-            liveConversionDisplay = if (
-                shouldStartLiveConversion(input) && commitString != input &&
-                candidate.length.toInt() == input.length && candidate.conversionSegments.isNotEmpty()
-            ) LiveConversionDisplay(input, commitString, candidate.conversionSegments) else null
+            val resolvedSegments = when {
+                candidate.length.toInt() != input.length -> emptyList()
+                candidate.conversionSegments.isNotEmpty() -> candidate.conversionSegments
+                latestCandidateSegmentInput == input -> latestCandidateSegmentsByString[commitString].orEmpty()
+                else -> emptyList()
+            }
+            liveConversionDisplay = if (shouldStartLiveConversion(input) && commitString != input) {
+                LiveConversionDisplay(input, commitString, resolvedSegments)
+            } else {
+                null
+            }
         }
         endBatchEdit()
     }
@@ -33604,6 +33725,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelCandidateTranslationIfComposingChanges(p0)
         if (!p0.isNullOrEmpty()) runOnMainThread { clearEnglishCorrection() }
         val applied = composingTextArbiter.setCanonical(p0, p1)
+        if (applied) {
+            liveConversionDisplay = null
+        }
         fever.composing(p0, applied)
         if (applied) {
             val next = p0?.toString().orEmpty()
@@ -33632,6 +33756,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cursorNativeComposingRange = null
         liveConversionDisplay = null
         followPreeditBoundary = false
+        pendingEditorBoundaryInputState = null
+        clearEditorBoundaryLiveConversionHold()
         if (!customToggleEditInProgress) resetCustomToggleState()
         val connection = currentInputConnection ?: return false
         flickInputPreviewCoordinator.cancel(restore = true)
@@ -33649,6 +33775,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cursorNativeComposingRange = null
         liveConversionDisplay = null
         followPreeditBoundary = false
+        pendingEditorBoundaryInputState = null
+        clearEditorBoundaryLiveConversionHold()
         endCursorSelectionForInput()
         if (!customToggleEditInProgress) resetCustomToggleState()
         val connection = currentInputConnection ?: return false
