@@ -502,19 +502,57 @@ bool loadPackedCharFromJni(
     return ok;
 }
 
-void copyShortVec(JNIEnv* env, jshortArray j_arr, std::vector<int16_t>& dst) {
+void copyShortSpan(JNIEnv* env, jshortArray j_arr, NativeInt16Span& dst) {
     if (!j_arr) {
-        dst.clear();
+        dst.copyFrom(nullptr, 0);
         return;
     }
     const jsize len = env->GetArrayLength(j_arr);
-    dst.resize(static_cast<size_t>(len));
-    if (len > 0) {
-        env->GetShortArrayRegion(j_arr, 0, len, reinterpret_cast<jshort*>(dst.data()));
+    if (len <= 0) {
+        dst.copyFrom(nullptr, 0);
+        return;
     }
+    jshort* ptr = env->GetShortArrayElements(j_arr, nullptr);
+    dst.copyFrom(reinterpret_cast<const int16_t*>(ptr), static_cast<size_t>(len));
+    if (ptr) env->ReleaseShortArrayElements(j_arr, ptr, JNI_ABORT);
 }
 
 } // namespace
+
+JNIEXPORT jlong JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeOpenMappedSystemDictionary(
+    JNIEnv* /* env */,
+    jobject /* thiz */,
+    jint fd,
+    jlong offset,
+    jlong length
+) {
+    auto* dict = new NativeSystemDictionary();
+    if (!dict->loadFromMappedFd(static_cast<int>(fd), static_cast<int64_t>(offset), static_cast<int64_t>(length), 0)) {
+        delete dict;
+        return 0L;
+    }
+    return reinterpret_cast<jlong>(dict);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeOpenMappedSystemDictionaryPath(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jstring j_path
+) {
+    if (!j_path) return 0L;
+    const char* path = env->GetStringUTFChars(j_path, nullptr);
+    if (!path) return 0L;
+    auto* dict = new NativeSystemDictionary();
+    const bool ok = dict->loadFromMappedPath(path, 0);
+    env->ReleaseStringUTFChars(j_path, path);
+    if (!ok) {
+        delete dict;
+        return 0L;
+    }
+    return reinterpret_cast<jlong>(dict);
+}
 
 JNIEXPORT jlong JNICALL
 Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeCreateSystemDictionary(
@@ -532,22 +570,32 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jlongArray tango_lbs_words, jintArray tango_lbs_big, jbyteArray tango_lbs_small,
     jcharArray tango_labels_raw, jcharArray tango_labels_alpha, jlongArray tango_labels_words
 ) {
-    if (!j_meta || env->GetArrayLength(j_meta) < 20) return 0L;
-    jint m[20];
-    env->GetIntArrayRegion(j_meta, 0, 20, m);
+    if (!j_meta) return 0L;
+    const jsize meta_len = env->GetArrayLength(j_meta);
+    if (meta_len < 20) return 0L;
+    jint m[22] = {};
+    m[20] = -1;
+    m[21] = 0;
+    env->GetIntArrayRegion(j_meta, 0, meta_len >= 22 ? 22 : 20, m);
 
     auto* dict = new NativeSystemDictionary();
     bool ok = true;
     ok = ok && loadBvFromJni(env, dict->yomi_lbs, yomi_lbs_words, m[0], yomi_lbs_big, yomi_lbs_small, m[1]);
     ok = ok && loadBvFromJni(env, dict->yomi_is_leaf, yomi_leaf_words, m[2], yomi_leaf_big, yomi_leaf_small, m[3]);
     ok = ok && loadPackedCharFromJni(env, dict->yomi_labels, yomi_labels_raw, yomi_labels_alpha, m[4], m[5], m[6], yomi_labels_words);
-    ok = ok && loadPackedIntFromJni(env, dict->yomi_term_ids, yomi_terms_raw, m[7], m[8], m[9], yomi_terms_words);
+    if (m[20] >= 0) {
+        dict->identity_term_ids = true;
+        dict->identity_term_id_count = m[20];
+    } else {
+        ok = ok && loadPackedIntFromJni(env, dict->yomi_term_ids, yomi_terms_raw, m[7], m[8], m[9], yomi_terms_words);
+    }
+    dict->sorted_yomi_siblings = (m[21] != 0);
     ok = ok && loadBvFromJni(env, dict->token_bv, tok_bv_words, m[10], tok_bv_big, tok_bv_small, m[11]);
-    copyShortVec(env, tok_pos, dict->token_pos_indices);
-    copyShortVec(env, tok_cost, dict->token_word_costs);
+    copyShortSpan(env, tok_pos, dict->token_pos_indices);
+    copyShortSpan(env, tok_cost, dict->token_word_costs);
     ok = ok && loadPackedIntFromJni(env, dict->token_node_ids, tok_nids_raw, m[12], m[13], m[14], tok_nids_words);
-    copyShortVec(env, tok_left, dict->token_left_ids);
-    copyShortVec(env, tok_right, dict->token_right_ids);
+    copyShortSpan(env, tok_left, dict->token_left_ids);
+    copyShortSpan(env, tok_right, dict->token_right_ids);
     ok = ok && loadBvFromJni(env, dict->tango_lbs, tango_lbs_words, m[15], tango_lbs_big, tango_lbs_small, m[16]);
     ok = ok && loadPackedCharFromJni(env, dict->tango_labels, tango_labels_raw, tango_labels_alpha, m[17], m[18], m[19], tango_labels_words);
 
@@ -555,6 +603,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         delete dict;
         return 0L;
     }
+    dict->finalizeIndex();
     return reinterpret_cast<jlong>(dict);
 }
 

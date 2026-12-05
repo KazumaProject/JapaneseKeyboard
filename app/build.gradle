@@ -358,6 +358,16 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
             into(packagedAssets)
             exclude('english/reading.dat.zip', 'english/word.dat', 'english/token.dat.zip')
             exclude('system/tango.dat.zip', 'system/yomi.dat.zip', 'system/token.dat.zip')
+            exclude(
+                'connectionId.dat.zip',
+                'pos_table.dat',
+                'single_kanji/tango_singleKanji.dat', 'single_kanji/yomi_singleKanji.dat', 'single_kanji/token_singleKanji.dat',
+                'emoji/tango_emoji.dat', 'emoji/yomi_emoji.dat', 'emoji/token_emoji.dat',
+                'emoticon/tango_emoticon.dat', 'emoticon/yomi_emoticon.dat', 'emoticon/token_emoticon.dat',
+                'symbol/tango_symbol.dat', 'symbol/yomi_symbol.dat', 'symbol/token_symbol.dat',
+                'reading_correction/tango_reading_correction.dat', 'reading_correction/yomi_reading_correction.dat', 'reading_correction/token_reading_correction.dat',
+                'kotowaza/tango_kotowaza.dat', 'kotowaza/yomi_kotowaza.dat', 'kotowaza/token_kotowaza.dat',
+            )
         }
         if (liteEdition.get() && useZstandard.get()) {
             def glidePath = 'english/qwerty_glide_index.dat'
@@ -804,107 +814,242 @@ tasks.register("generateCompactSystemDictionary") {
             // that representation, not the desktop JVM BitSet's spare internal capacity.
             int bitSize = bitWords.length * Long.SIZE
             int bigBlockCount = (bitSize + 255).intdiv(256)
-            int smallBlockCount = (bitSize + 7).intdiv(8)
             int[] bigBlockRanks = new int[bigBlockCount]
-            byte[] smallBlockRanks = new byte[smallBlockCount]
             int rank = 0
-            for (int smallIndex = 0; smallIndex < smallBlockCount; smallIndex++) {
-                int bigIndex = smallIndex.intdiv(32)
-                if ((smallIndex & 31) == 0) {
-                    bigBlockRanks[bigIndex] = rank
+            for (int bigIndex = 0; bigIndex < bigBlockCount; bigIndex++) {
+                bigBlockRanks[bigIndex] = rank
+                int baseWord = bigIndex << 2
+                int endWord = Math.min(baseWord + 4, bitWords.length)
+                for (int w = baseWord; w < endWord; w++) {
+                    rank += Long.bitCount(bitWords[w])
                 }
-                smallBlockRanks[smallIndex] = (byte) (rank - bigBlockRanks[bigIndex])
-                int wordIndex = smallIndex.intdiv(8)
-                int shift = (smallIndex & 7) * 8
-                long byteBits = wordIndex < bitWords.length
-                    ? (bitWords[wordIndex] >>> shift) & 0xFFL
-                    : 0L
-                rank += Long.bitCount(byteBits)
             }
-            [totalOnes: rank, bigBlockRanks: bigBlockRanks, smallBlockRanks: smallBlockRanks]
+            [words: bitWords, totalOnes: rank, bigBlockRanks: bigBlockRanks]
+        }
+
+        def isIdentityTermIds = { int[] values ->
+            for (int i = 0; i < values.length; i++) {
+                if (values[i] != i + 1) return false
+            }
+            return true
+        }
+
+        def areYomiSiblingsSorted = { BitSet lbs, char[] labels ->
+            int bitLen = lbs.length()
+            int nodeId = 1
+            int runCount = 0
+            char prevChar = (char) 0
+            for (int bit = 2; bit < bitLen; bit++) {
+                if (lbs.get(bit)) {
+                    nodeId++
+                    if (nodeId >= labels.length) return false
+                    char ch = labels[nodeId]
+                    if (runCount > 0 && ch < prevChar) return false
+                    prevChar = ch
+                    runCount++
+                } else {
+                    runCount = 0
+                }
+            }
+            return true
         }
 
         def posTable = readObjects(bundledPosTable, false, 2)
+        short[] sharedLeftIds = (short[]) posTable[0]
+        short[] sharedRightIds = (short[]) posTable[1]
+        if (sharedLeftIds.length != sharedRightIds.length) {
+            throw new GradleException("POS table left/right length mismatch")
+        }
+
         def dictionaries = bundledCoreDictionaryTriples.collect { source ->
             def tango = readObjects(source.tango as File, source.zipped as boolean, 3)
             def yomi = readObjects(source.yomi as File, source.zipped as boolean, 4)
             def token = readObjects(source.token as File, source.zipped as boolean, 4)
+            int[] rawTermIds = (int[]) yomi[3]
+            boolean identityTerms = isIdentityTermIds(rawTermIds)
+            boolean sortedSiblings = areYomiSiblingsSorted((BitSet) yomi[0], (char[]) yomi[2])
+            int flags = (identityTerms ? 1 : 0) | (sortedSiblings ? 2 : 0)
             [
                 id: source.id,
+                flags: flags,
+                identityTerms: identityTerms,
+                termIdCount: rawTermIds.length,
                 tango: tango,
                 yomi: yomi,
                 token: token,
                 tangoLabels: packChars((char[]) tango[2]),
                 yomiLabels: packChars((char[]) yomi[2]),
-                termIds: packInts((int[]) yomi[3]),
+                termIds: identityTerms ? null : packInts(rawTermIds),
                 nodeIds: packInts((int[]) token[2]),
             ]
         }
 
         def destination = compactSystemDictionaryAsset.get().asFile
         destination.parentFile.mkdirs()
-        new DataOutputStream(new BufferedOutputStream(new FileOutputStream(destination))).withCloseable { output ->
-            def writeLongArray = { long[] values ->
-                output.writeInt(values.length)
-                for (long value : values) output.writeLong(value)
-            }
-            def writeShortArray = { short[] values ->
-                output.writeInt(values.length)
-                for (short value : values) output.writeShort(value)
-            }
-            def writeIntArray = { int[] values ->
-                output.writeInt(values.length)
-                for (int value : values) output.writeInt(value)
-            }
-            def writeByteArray = { byte[] values ->
-                output.writeInt(values.length)
-                output.write(values)
-            }
-            def writeBitSet = { BitSet value -> writeLongArray(value.toLongArray()) }
-            def writePackedInt = { packed ->
-                output.writeInt(packed.size as int)
-                output.writeInt(packed.minimum as int)
-                output.writeInt(packed.bitWidth as int)
-                writeLongArray((long[]) packed.words)
-            }
-            def writePackedChar = { packed ->
-                char[] alphabet = (char[]) packed.alphabet
-                output.writeInt(alphabet.length)
-                for (char value : alphabet) output.writeChar((int) value)
-                writePackedInt(packed.indices)
-            }
-            def writeSuccinctIndex = { BitSet bitSet ->
-                def index = buildSuccinctIndex(bitSet)
-                output.writeInt(index.totalOnes as int)
-                writeIntArray((int[]) index.bigBlockRanks)
-                writeByteArray((byte[]) index.smallBlockRanks)
-            }
 
-            output.writeInt(0x4B445331) // KDS1
-            output.writeInt(3)
-            output.writeInt(dictionaries.size())
-            dictionaries.each { dictionary ->
-                def tango = dictionary.tango
-                def yomi = dictionary.yomi
-                def token = dictionary.token
-                output.writeInt(dictionary.id as int)
-                writeBitSet((BitSet) tango[0])
-                writeBitSet((BitSet) tango[1])
-                writePackedChar(dictionary.tangoLabels)
-                writeBitSet((BitSet) yomi[0])
-                writeBitSet((BitSet) yomi[1])
-                writePackedChar(dictionary.yomiLabels)
-                writePackedInt(dictionary.termIds)
-                writeShortArray((short[]) token[0])
-                writeShortArray((short[]) token[1])
-                writePackedInt(dictionary.nodeIds)
-                writeBitSet((BitSet) token[3])
-                writeShortArray((short[]) posTable[0])
-                writeShortArray((short[]) posTable[1])
-                writeSuccinctIndex((BitSet) yomi[0])
-                writeSuccinctIndex((BitSet) yomi[1])
-                writeSuccinctIndex((BitSet) token[3])
-                writeSuccinctIndex((BitSet) tango[0])
+        // KDS2 writer helpers (Little-Endian, 8-byte aligned sections for zero-copy C++ mmap).
+        def makeLeBuffer = {
+            def baos = new ByteArrayOutputStream()
+            def tmp4 = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            def writeIntLE = { int v ->
+                tmp4.clear()
+                tmp4.putInt(v)
+                baos.write(tmp4.array(), 0, 4)
+            }
+            def align8 = {
+                int rem = baos.size() & 7
+                if (rem != 0) {
+                    int pad = 8 - rem
+                    for (int p = 0; p < pad; p++) baos.write(0)
+                }
+            }
+            def writeLongArrayRaw = { long[] values ->
+                if (values.length > 0) {
+                    def buf = java.nio.ByteBuffer.allocate(values.length * 8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    buf.asLongBuffer().put(values)
+                    baos.write(buf.array())
+                }
+            }
+            def writeIntArrayRaw = { int[] values ->
+                if (values.length > 0) {
+                    def buf = java.nio.ByteBuffer.allocate(values.length * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    buf.asIntBuffer().put(values)
+                    baos.write(buf.array())
+                }
+            }
+            def writeShortArrayRaw = { short[] values ->
+                if (values.length > 0) {
+                    def buf = java.nio.ByteBuffer.allocate(values.length * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    buf.asShortBuffer().put(values)
+                    baos.write(buf.array())
+                }
+            }
+            def writeCharArrayRaw = { char[] values ->
+                if (values.length > 0) {
+                    def buf = java.nio.ByteBuffer.allocate(values.length * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    buf.asCharBuffer().put(values)
+                    baos.write(buf.array())
+                }
+            }
+            def writeSuccinctSection = { BitSet bitSet ->
+                def index = buildSuccinctIndex(bitSet)
+                long[] words = (long[]) index.words
+                int[] bigRanks = (int[]) index.bigBlockRanks
+                writeIntLE(words.length)
+                writeIntLE(index.totalOnes as int)
+                writeIntLE(bigRanks.length)
+                writeIntLE(0)
+                writeLongArrayRaw(words)
+                writeIntArrayRaw(bigRanks)
+                align8()
+            }
+            def writePackedIntSection = { packed ->
+                long[] words = (long[]) packed.words
+                writeIntLE(packed.size as int)
+                writeIntLE(packed.minimum as int)
+                writeIntLE(packed.bitWidth as int)
+                writeIntLE(words.length)
+                writeLongArrayRaw(words)
+            }
+            def writePackedCharSection = { packed ->
+                char[] alphabet = (char[]) packed.alphabet
+                def indices = packed.indices
+                long[] words = (long[]) indices.words
+                writeIntLE(alphabet.length)
+                writeIntLE(indices.size as int)
+                writeIntLE(indices.minimum as int)
+                writeIntLE(indices.bitWidth as int)
+                writeIntLE(words.length)
+                writeIntLE(0)
+                writeCharArrayRaw(alphabet)
+                align8()
+                writeLongArrayRaw(words)
+            }
+            def writeShortArraySection = { short[] values ->
+                writeIntLE(values.length)
+                writeIntLE(0)
+                writeShortArrayRaw(values)
+                align8()
+            }
+            [
+                baos: baos,
+                writeIntLE: writeIntLE,
+                align8: align8,
+                writeShortArrayRaw: writeShortArrayRaw,
+                writeSuccinctSection: writeSuccinctSection,
+                writePackedIntSection: writePackedIntSection,
+                writePackedCharSection: writePackedCharSection,
+                writeShortArraySection: writeShortArraySection,
+            ]
+        }
+
+        // Encode each dictionary section independently first so directory offsets are exact.
+        def encodedSections = dictionaries.collect { dictionary ->
+            def w = makeLeBuffer()
+            def tango = dictionary.tango
+            def yomi = dictionary.yomi
+            def token = dictionary.token
+            w.writeSuccinctSection((BitSet) tango[0])
+            w.writePackedCharSection(dictionary.tangoLabels)
+            w.writeSuccinctSection((BitSet) yomi[0])
+            w.writeSuccinctSection((BitSet) yomi[1])
+            w.writePackedCharSection(dictionary.yomiLabels)
+            if (dictionary.identityTerms) {
+                w.writeIntLE(dictionary.termIdCount as int)
+                w.writeIntLE(0)
+            } else {
+                w.writePackedIntSection(dictionary.termIds)
+            }
+            w.writeSuccinctSection((BitSet) token[3])
+            w.writeShortArraySection((short[]) token[0])
+            w.writeShortArraySection((short[]) token[1])
+            w.writePackedIntSection(dictionary.nodeIds)
+            w.align8()
+            [id: dictionary.id as int, flags: dictionary.flags as int, bytes: w.baos.toByteArray()]
+        }
+
+        def posBuf = makeLeBuffer()
+        int posLeftRel = 0
+        posBuf.writeShortArrayRaw(sharedLeftIds)
+        posBuf.align8()
+        int posRightRel = posBuf.baos.size()
+        posBuf.writeShortArrayRaw(sharedRightIds)
+        posBuf.align8()
+        byte[] posBytes = posBuf.baos.toByteArray()
+
+        int headerAndDirSize = 24 + encodedSections.size() * 16
+        int alignedHeaderAndDir = (headerAndDirSize + 7) & ~7
+        int posLeftOffset = alignedHeaderAndDir + posLeftRel
+        int posRightOffset = alignedHeaderAndDir + posRightRel
+        int cursorOffset = alignedHeaderAndDir + posBytes.length
+
+        def dirEntries = encodedSections.collect { sec ->
+            int off = cursorOffset
+            int len = ((byte[]) sec.bytes).length
+            cursorOffset += len
+            [id: sec.id, flags: sec.flags, offset: off, length: len]
+        }
+
+        def headerBuf = makeLeBuffer()
+        headerBuf.baos.write([(byte) 0x4B, (byte) 0x44, (byte) 0x53, (byte) 0x32] as byte[]) // KDS2
+        headerBuf.writeIntLE(4)
+        headerBuf.writeIntLE(encodedSections.size())
+        headerBuf.writeIntLE(sharedLeftIds.length)
+        headerBuf.writeIntLE(posLeftOffset)
+        headerBuf.writeIntLE(posRightOffset)
+        dirEntries.each { entry ->
+            headerBuf.writeIntLE(entry.id as int)
+            headerBuf.writeIntLE(entry.flags as int)
+            headerBuf.writeIntLE(entry.offset as int)
+            headerBuf.writeIntLE(entry.length as int)
+        }
+        headerBuf.align8()
+
+        new BufferedOutputStream(new FileOutputStream(destination)).withCloseable { output ->
+            output.write(headerBuf.baos.toByteArray())
+            output.write(posBytes)
+            encodedSections.each { sec ->
+                output.write((byte[]) sec.bytes)
             }
         }
         if (destination.length() <= 0L) {
@@ -1062,10 +1207,29 @@ tasks.register("generateCompactSystemDictionary") {
                 output.write(values)
             }
             def writeSuccinctIndex = { BitSet bitSet ->
-                def index = buildSuccinctIndex(bitSet)
-                output.writeInt(index.totalOnes as int)
-                writeIntArray((int[]) index.bigBlockRanks)
-                writeByteArray((byte[]) index.smallBlockRanks)
+                long[] bitWords = bitSet.toLongArray()
+                int bitSize = bitWords.length * Long.SIZE
+                int bigBlockCount = (bitSize + 255).intdiv(256)
+                int smallBlockCount = (bitSize + 7).intdiv(8)
+                int[] bigBlockRanks = new int[bigBlockCount]
+                byte[] smallBlockRanks = new byte[smallBlockCount]
+                int rank = 0
+                for (int smallIndex = 0; smallIndex < smallBlockCount; smallIndex++) {
+                    int bigIndex = smallIndex.intdiv(32)
+                    if ((smallIndex & 31) == 0) {
+                        bigBlockRanks[bigIndex] = rank
+                    }
+                    smallBlockRanks[smallIndex] = (byte) (rank - bigBlockRanks[bigIndex])
+                    int wordIndex = smallIndex.intdiv(8)
+                    int shift = (smallIndex & 7) * 8
+                    long byteBits = wordIndex < bitWords.length
+                        ? (bitWords[wordIndex] >>> shift) & 0xFFL
+                        : 0L
+                    rank += Long.bitCount(byteBits)
+                }
+                output.writeInt(rank)
+                writeIntArray(bigBlockRanks)
+                writeByteArray(smallBlockRanks)
             }
 
             output.writeInt(0x4B454931) // KEI1

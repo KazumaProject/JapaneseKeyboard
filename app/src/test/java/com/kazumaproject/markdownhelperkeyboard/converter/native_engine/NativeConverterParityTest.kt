@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactDictionaryKind
+import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemDictionaryReader
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.Int8BilinearLexicalEdgeScorer
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.LexicalEdgeScorer
@@ -31,6 +33,8 @@ import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.FileInputStream
+import java.nio.channels.FileChannel
 import java.util.Random
 
 /**
@@ -278,6 +282,143 @@ class NativeConverterParityTest {
             }
         }
         engine.configureLexicalEdgeScorer(LexicalEdgeScorer.NO_OP)
+    }
+
+    @Test
+    fun kds2MmapSystemDictionaryMatchesKotlinBitForBit() = runBlocking {
+        ConverterNativeBridge.forceKotlinFallbackForTest = false
+        assumeTrue("Host libconverter_native not built", ConverterNativeBridge.isAvailable)
+
+        val kds2File = listOf(
+            File("build/generated/bundledDictionary/assets/system/system.compact.kdict"),
+            File("app/build/generated/bundledDictionary/assets/system/system.compact.kdict"),
+        ).firstOrNull { it.isFile }
+        assumeTrue("KDS2 system.compact.kdict not generated", kds2File != null)
+
+        val compact = FileInputStream(kds2File!!).channel.use { ch ->
+            CompactSystemDictionaryReader.read(ch.map(FileChannel.MapMode.READ_ONLY, 0L, ch.size()))
+        }
+        val sys = compact.get(CompactDictionaryKind.SYSTEM)
+        assertTrue(compact.sharedLeftIds.isNotEmpty())
+        assertEquals(compact.sharedLeftIds.size, compact.sharedRightIds.size)
+        assertTrue("Expected KDS2 identity termIds on v1.7.289+", sys.yomiTrie.identityTermIdCount > 0)
+        assertTrue("Expected KDS2 sorted yomi siblings on v1.7.289+", sys.yomiTrie.hasSortedSiblings)
+
+        // Verify direct zero-copy mmap open succeeds
+        val directHandle = ConverterNativeBridge.nativeOpenMappedSystemDictionaryPath(kds2File.absolutePath)
+        assertTrue("Expected non-zero zero-copy mmap handle", directHandle != 0L)
+        ConverterNativeBridge.nativeReleaseSystemDictionary(directHandle)
+
+        // Register zero-copy mmap opener on yomiTrie and verify bit-exact parity via GraphBuilder
+        var mmapOpenCount = 0
+        ConverterNativeBridge.registerBundledSystemMmapOpener(sys.yomiTrie) {
+            mmapOpenCount++
+            ConverterNativeBridge.nativeOpenMappedSystemDictionaryPath(kds2File.absolutePath)
+        }
+
+        val productionMatrix = productionDictionaryReader().loadConnectionMatrix(DictionaryFileKey.CONNECTION_ID)
+        val engine = TestEngineFactory.create(
+            connectionMatrix = productionMatrix,
+            systemOverride = sys,
+        )
+        val userDictionaryRepository = mock<UserDictionaryRepository>()
+        whenever(userDictionaryRepository.commonPrefixSearchInUserDict(any())).thenReturn(emptyList())
+        whenever(userDictionaryRepository.exactMatchesForConversion(any())).thenReturn(emptyList())
+
+        val probes = listOf(
+            "わたしのなまえはなかのです",
+            "きょうはいいてんきですね",
+            "ばいおりん",
+            "さーばー",
+            "ずつ",
+            "ごふん",
+            "じゅうにじ",
+            "さんじかん",
+            "じぇみに",
+            "えすえぬえす",
+            "てをふった",
+            "あかずのふみきり",
+            "かつこう",
+            "せんせあ",
+        )
+        val probeCandidates = LinkedHashMap<String, List<String>>()
+        for (probe in probes) {
+            val req = KanaKanjiQueryRequest(
+                input = probe,
+                mode = CandidateQueryMode.NO_TAB_DEFAULT,
+                bunsetsuSeparation = false,
+                n = 24,
+                enabledDictionaryCategories = emptySet(),
+                userDictionaryRepository = userDictionaryRepository,
+                learnRepository = null,
+                omissionSearchEnabled = true,
+                typoCorrectionJapaneseFlickEnabled = true,
+                typoCorrectionQwertyEnglishEnabled = false,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffsetScore = 1900,
+                beamWidth = 32,
+                collectCandidateSegments = false,
+            )
+            ConverterNativeBridge.forceKotlinFallbackForTest = true
+            val kotlinRes = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+                .query(req).candidates.fingerprint()
+
+            ConverterNativeBridge.forceKotlinFallbackForTest = false
+            val cppQuery = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).query(req)
+            val cppRes = cppQuery.candidates.fingerprint()
+
+            assertEquals("KDS2 mmap mismatch on '$probe'", kotlinRes, cppRes)
+            probeCandidates[probe] = cppQuery.candidates.map { it.string }
+        }
+        assertTrue("Expected both バイオリン and ヴァイオリン",
+            probeCandidates["ばいおりん"].orEmpty().containsAll(listOf("バイオリン", "ヴァイオリン")))
+        assertTrue("Expected both サーバー and サーヴァー",
+            probeCandidates["さーばー"].orEmpty().containsAll(listOf("サーバー", "サーヴァー")))
+        assertTrue("Expected both ずつ and づつ",
+            probeCandidates["ずつ"].orEmpty().containsAll(listOf("ずつ", "づつ")))
+        assertTrue("Expected 五分/5分 for ごふん",
+            probeCandidates["ごふん"].orEmpty().any { it == "5分" || it == "五分" })
+        assertTrue("Expected 十二時/12時 for じゅうにじ",
+            probeCandidates["じゅうにじ"].orEmpty().any { it == "12時" || it == "十二時" })
+        assertTrue("Expected 三時間/3時間 for さんじかん",
+            probeCandidates["さんじかん"].orEmpty().any { it == "3時間" || it == "三時間" })
+        assertTrue("Expected Gemini for じぇみに",
+            probeCandidates["じぇみに"].orEmpty().contains("Gemini"))
+        assertTrue("Expected SNS for えすえぬえす",
+            probeCandidates["えすえぬえす"].orEmpty().contains("SNS"))
+        assertTrue("Expected 手を振った for てをふった",
+            probeCandidates["てをふった"].orEmpty().contains("手を振った"))
+        assertTrue("Expected 開かずの踏切 for あかずのふみきり",
+            probeCandidates["あかずのふみきり"].orEmpty().contains("開かずの踏切"))
+        assertTrue("Expected zero-copy mmap opener to be invoked", mmapOpenCount >= 1)
+
+        // Verify idle release + zero-copy mmap reload
+        val released = ConverterNativeBridge.releaseAllSystemDictionaries()
+        assertTrue(released >= 1)
+        val reloadReq = KanaKanjiQueryRequest(
+            input = "わたしのなまえはなかのです",
+            mode = CandidateQueryMode.NO_TAB_DEFAULT,
+            bunsetsuSeparation = false,
+            n = 16,
+            enabledDictionaryCategories = emptySet(),
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = null,
+            omissionSearchEnabled = true,
+            typoCorrectionJapaneseFlickEnabled = true,
+            typoCorrectionQwertyEnglishEnabled = false,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+            beamWidth = 32,
+            collectCandidateSegments = false,
+        )
+        ConverterNativeBridge.forceKotlinFallbackForTest = true
+        val expectedAfterReload = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+            .query(reloadReq).candidates.fingerprint()
+        ConverterNativeBridge.forceKotlinFallbackForTest = false
+        val actualAfterReload = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+            .query(reloadReq).candidates.fingerprint()
+        assertEquals(expectedAfterReload, actualAfterReload)
+        assertTrue("Expected zero-copy mmap opener to be re-invoked after idle release", mmapOpenCount >= 2)
     }
 
     private fun List<Candidate>.fingerprint(): List<String> = map {

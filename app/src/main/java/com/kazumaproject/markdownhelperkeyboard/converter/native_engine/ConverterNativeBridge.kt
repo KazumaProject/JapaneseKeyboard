@@ -151,6 +151,16 @@ object ConverterNativeBridge {
         ngramRulesFlat: IntArray?,
     ): IntArray?
 
+    external fun nativeOpenMappedSystemDictionary(
+        fd: Int,
+        offset: Long,
+        length: Long,
+    ): Long
+
+    external fun nativeOpenMappedSystemDictionaryPath(
+        path: String,
+    ): Long
+
     external fun nativeCreateSystemDictionary(
         meta: IntArray,
         yomiLbsWords: LongArray, yomiLbsBig: IntArray, yomiLbsSmall: ByteArray,
@@ -193,6 +203,13 @@ object ConverterNativeBridge {
 
     private val systemDictLock = ReentrantReadWriteLock()
     private val systemDictCache = WeakHashMap<LOUDSWithTermId, CachedDictHandle>()
+    private val systemDictMmapOpeners = WeakHashMap<LOUDSWithTermId, () -> Long>()
+
+    fun registerBundledSystemMmapOpener(yomiTrie: LOUDSWithTermId, opener: () -> Long) {
+        systemDictLock.write {
+            systemDictMmapOpeners.putIfAbsent(yomiTrie, opener)
+        }
+    }
 
     private fun getOrCreateSystemDictionaryHandleLocked(
         yomiTrie: LOUDSWithTermId,
@@ -207,6 +224,20 @@ object ConverterNativeBridge {
         if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
             return existing.handle
         }
+
+        // Fast zero-copy path: mmap KDS2 directly from disk/APK (0 MiB C++ Private Dirty, <1 ms reload).
+        val mmapOpener = systemDictMmapOpeners[yomiTrie]
+        if (mmapOpener != null) {
+            val mappedHandle = runCatching { mmapOpener.invoke() }.getOrDefault(0L)
+            if (mappedHandle != 0L) {
+                if (existing != null && existing.handle != 0L) {
+                    runCatching { nativeReleaseSystemDictionary(existing.handle) }
+                }
+                systemDictCache[yomiTrie] = CachedDictHandle(tokenArray, tangoTrie, mappedHandle)
+                return mappedHandle
+            }
+        }
+
         val yLbs = yomiLbs.snapshotForNative() ?: return 0L
         val yLeaf = yomiLeaf.snapshotForNative() ?: return 0L
         val tBv = tokenBv.snapshotForNative() ?: return 0L
@@ -214,6 +245,8 @@ object ConverterNativeBridge {
 
         val yPackedLabels = yomiTrie.rawPackedLabels
         val yPackedTerms = yomiTrie.rawPackedTermIds
+        val identityTermCount = yomiTrie.identityTermIdCount
+        val sortedSiblingsFlag = if (yomiTrie.hasSortedSiblings) 1 else 0
         val tokPackedNids = tokenArray.rawPackedNodeIds
         val gPackedLabels = tangoTrie.rawPackedLabels
 
@@ -223,7 +256,7 @@ object ConverterNativeBridge {
             yPackedLabels?.indices?.size ?: yomiTrie.labels.size,
             yPackedLabels?.indices?.minimum ?: 0,
             yPackedLabels?.indices?.bitWidth ?: 0,
-            yPackedTerms?.size ?: yomiTrie.termIdsSaved.size,
+            if (identityTermCount >= 0) identityTermCount else (yPackedTerms?.size ?: yomiTrie.termIdsSaved.size),
             yPackedTerms?.minimum ?: 0,
             yPackedTerms?.bitWidth ?: 0,
             tBv.bitLen, tBv.totalOnes,
@@ -234,6 +267,8 @@ object ConverterNativeBridge {
             gPackedLabels?.indices?.size ?: tangoTrie.labels.size,
             gPackedLabels?.indices?.minimum ?: 0,
             gPackedLabels?.indices?.bitWidth ?: 0,
+            identityTermCount,
+            sortedSiblingsFlag,
         )
 
         val handle = runCatching {
@@ -244,8 +279,8 @@ object ConverterNativeBridge {
                 yomiLabelsRaw = if (yPackedLabels == null) yomiTrie.labels else null,
                 yomiLabelsAlpha = yPackedLabels?.alphabet,
                 yomiLabelsWords = yPackedLabels?.indices?.words,
-                yomiTermsRaw = if (yPackedTerms == null) yomiTrie.termIdsSaved else null,
-                yomiTermsWords = yPackedTerms?.words,
+                yomiTermsRaw = if (identityTermCount < 0 && yPackedTerms == null) yomiTrie.termIdsSaved else null,
+                yomiTermsWords = if (identityTermCount < 0) yPackedTerms?.words else null,
                 tokBvWords = tBv.words, tokBvBig = tBv.bigBlockRanks, tokBvSmall = tBv.smallBlockRanks,
                 tokPos = tokenArray.rawPosTableIndices, tokCost = tokenArray.rawWordCosts,
                 tokNidsRaw = if (tokPackedNids == null) tokenArray.rawNodeIds else null,
