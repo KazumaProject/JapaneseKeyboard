@@ -7,10 +7,12 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateConversionSegment
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
@@ -425,7 +427,8 @@ class IMEServiceComposingSwipeLiveConversionTest {
         assertEquals(0, editor.composingStart())
         assertEquals(5, editor.composingEnd())
 
-        // Once candidates for the resized range "とう" are published, tapping "東" commits cleanly.
+        // Once candidates for the resized range "とう" are published, tapping a still-visible old
+        // "東京" row mid-transition must still be ignored, while tapping fresh "東" commits cleanly.
         val tou = Candidate(
             string = "東",
             type = 1,
@@ -444,6 +447,21 @@ class IMEServiceComposingSwipeLiveConversionTest {
         ReflectionHelpers.callInstanceMethod<Unit>(
             service,
             "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, tokyo),
+            ClassParameter.from(String::class.java, inputFlow.value),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(tokyo)),
+        )
+        assertEquals("とう", inputFlow.value)
+        assertEquals("きょう", tailRef.get())
+        assertEquals("とうきょう", editor.content.toString())
+        assertEquals(0, editor.composingStart())
+        assertEquals(5, editor.composingEnd())
+
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
             ClassParameter.from(Candidate::class.java, tou),
             ClassParameter.from(String::class.java, inputFlow.value),
             ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
@@ -453,5 +471,126 @@ class IMEServiceComposingSwipeLiveConversionTest {
         assertEquals("東", editor.content.toString())
         assertEquals("", inputFlow.value)
         assertEquals("きょう", tailRef.get())
+    }
+
+    @Test
+    fun tappingStaleReadingTextMacroAfterRangeShrinkIsIgnored() {
+        val tokyo = Candidate(
+            string = "東京",
+            type = 1,
+            length = 5u,
+            score = 100,
+            conversionSegments = listOf(CandidateConversionSegment(0, 5, "東京")),
+        )
+        val macro = Candidate(
+            string = "東京都",
+            type = CANDIDATE_TYPE_TEXT_MACRO,
+            length = 5u,
+            score = 0,
+            sourceId = 42L,
+        )
+        applyLiveCandidate(
+            reading = "とうきょう",
+            candidate = tokyo,
+        )
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "publishSuggestionCandidates",
+            ClassParameter.from(String::class.java, "とうきょう"),
+            ClassParameter.from(List::class.java, listOf(macro, tokyo)),
+            ClassParameter.from(List::class.java, listOf(macro, tokyo)),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+
+        // Shrink range to "とう" + tail "きょう".
+        swipeCaretTo(1)
+        assertEquals("とう", inputFlow.value)
+        assertEquals("きょう", tailRef.get())
+        assertEquals("とうきょう", editor.content.toString())
+
+        // Tapping the stale reading macro before refresh completes must not execute or clear tail.
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, macro),
+            ClassParameter.from(String::class.java, inputFlow.value),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(macro, tokyo)),
+        )
+        assertEquals("とう", inputFlow.value)
+        assertEquals("きょう", tailRef.get())
+        assertEquals("とうきょう", editor.content.toString())
+        assertEquals(0, editor.composingStart())
+        assertEquals(5, editor.composingEnd())
+
+        // Even after new candidates for "とう" publish, tapping the old macro row must stay ignored.
+        val tou = Candidate(
+            string = "東",
+            type = 1,
+            length = 2u,
+            score = 100,
+            conversionSegments = listOf(CandidateConversionSegment(0, 2, "東")),
+        )
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "publishSuggestionCandidates",
+            ClassParameter.from(String::class.java, "とう"),
+            ClassParameter.from(List::class.java, listOf(tou)),
+            ClassParameter.from(List::class.java, listOf(tou)),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, macro),
+            ClassParameter.from(String::class.java, inputFlow.value),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(macro, tokyo)),
+        )
+        assertEquals("とう", inputFlow.value)
+        assertEquals("きょう", tailRef.get())
+        assertEquals("とうきょう", editor.content.toString())
+    }
+
+    @Test
+    fun suggestionAdapterIgnoresClickOnBoundRowAfterNewCandidatesAreSubmitted() {
+        val tokyo = Candidate(string = "東京", type = 1, length = 5u, score = 100)
+        val tou = Candidate(string = "東", type = 1, length = 2u, score = 100)
+        val clicked = mutableListOf<Candidate>()
+        val themed = android.view.ContextThemeWrapper(
+            context,
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        val adapter = SuggestionAdapter().apply {
+            setOnItemClickListener { candidate, _ -> clicked += candidate }
+            suggestions = listOf(tokyo)
+        }
+        val parent = android.widget.FrameLayout(themed)
+        val holder = adapter.onCreateViewHolder(parent, 1)
+        val oldItem = ReflectionHelpers.getField<List<Any>>(adapter, "lastSubmittedDisplayItems").single()
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            adapter,
+            "onBindSuggestionViewHolder",
+            ClassParameter.from(SuggestionAdapter.SuggestionViewHolder::class.java, holder),
+            ClassParameter.from(oldItem.javaClass, oldItem),
+        )
+
+        // Submit new candidates ("東") without rebinding the already-visible "東京" ViewHolder.
+        adapter.suggestions = listOf(tou)
+        holder.itemView.performClick()
+        assertTrue("Expected stale bound row click to be ignored, got $clicked", clicked.isEmpty())
+
+        // After rebinding to the new submitted item ("東"), clicking fires normally.
+        val newItem = ReflectionHelpers.getField<List<Any>>(adapter, "lastSubmittedDisplayItems").single()
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            adapter,
+            "onBindSuggestionViewHolder",
+            ClassParameter.from(SuggestionAdapter.SuggestionViewHolder::class.java, holder),
+            ClassParameter.from(newItem.javaClass, newItem),
+        )
+        holder.itemView.performClick()
+        assertEquals(listOf(tou), clicked)
     }
 }

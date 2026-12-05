@@ -1336,12 +1336,30 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun isDisplayedCandidateStaleForInput(
         insertString: String,
+        candidate: Candidate? = null,
         displayedInput: String? = currentCandidateStripInput,
         awaitingBoundaryRefresh: Boolean = staleCandidatesAwaitingEditorBoundaryRefresh,
+        publishedCandidates: List<Candidate>? = null,
+        allowCurrentZenzFloatingCandidate: Boolean = false,
     ): Boolean {
         if (insertString.isEmpty()) return false
         if (awaitingBoundaryRefresh) return true
-        return displayedInput != null && displayedInput != insertString
+        if (displayedInput != null && displayedInput != insertString) return true
+        if (candidate != null && displayedInput != null) {
+            if (allowCurrentZenzFloatingCandidate &&
+                candidate.isCurrentZenzLiveResultSlot(displayInput = insertString)
+            ) {
+                return false
+            }
+            val matchesCurrent = if (publishedCandidates != null) {
+                publishedCandidates.any { it == candidate }
+            } else {
+                currentCandidateStripCandidates.any { it == candidate } ||
+                    currentCandidateStripFullCandidates.any { it == candidate }
+            }
+            if (!matchesCurrent) return true
+        }
+        return false
     }
 
     private fun setSuggestionAdapterSuggestionsOnMain(
@@ -3756,22 +3774,27 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         listAdapter.onSuggestionClicked = suggestionClick@ { suggestion: CandidateItem ->
             feverSoftwareOperation {
-            if (suggestion.candidateType == CANDIDATE_TYPE_TEXT_MACRO) {
-                suggestion.sourceId?.let(::executeTextMacro)
-                return@suggestionClick
-            }
-            if (isDisplayedCandidateStaleForInput(
-                    insertString = inputString.value,
-                    displayedInput = currentFloatingSuggestionsInput,
-                    awaitingBoundaryRefresh = staleFloatingCandidatesAwaitingEditorBoundaryRefresh,
+            val currentInput = inputString.value
+            val floatingCandidateStale = isDisplayedCandidateStaleForInput(
+                insertString = currentInput,
+                displayedInput = currentFloatingSuggestionsInput,
+                awaitingBoundaryRefresh = staleFloatingCandidatesAwaitingEditorBoundaryRefresh,
+            ) || (
+                currentInput.isNotEmpty() &&
+                    currentFloatingSuggestionsInput != null &&
+                    fullSuggestionsList.none { it == suggestion }
                 )
-            ) {
+            if (floatingCandidateStale) {
                 Timber.d(
                     "Floating candidate click ignored because displayed candidates are stale: displayedInput=%s currentInput=%s word=%s",
                     currentFloatingSuggestionsInput,
-                    inputString.value,
+                    currentInput,
                     suggestion.word,
                 )
+                return@suggestionClick
+            }
+            if (suggestion.candidateType == CANDIDATE_TYPE_TEXT_MACRO) {
+                suggestion.sourceId?.let(::executeTextMacro)
                 return@suggestionClick
             }
 
@@ -24926,9 +24949,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 if (
                     !isSelectionActionCandidate(candidate) &&
-                    candidate.type != CANDIDATE_TYPE_TEXT_MACRO &&
                     !isBunsetsuCursorMoveSessionActive() &&
-                    isDisplayedCandidateStaleForInput(insertString)
+                    isDisplayedCandidateStaleForInput(
+                        insertString = insertString,
+                        candidate = candidate,
+                        publishedCandidates = currentCandidateStripCandidates,
+                    )
                 ) {
                     Timber.d("Stale candidate click ignored: displayedInput=%s currentInput=%s candidate=%s", currentCandidateStripInput, insertString, candidate.string)
                     return@setOnItemClickListener
@@ -24948,7 +24974,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (candidate.isZenzLiveLoadingSlot(inputString.value)) return@setOnItemLongClickListener
                 if (isSelectionActionCandidate(candidate)) return@setOnItemLongClickListener
                 val insertString = inputString.value
-                if (!isBunsetsuCursorMoveSessionActive() && isDisplayedCandidateStaleForInput(insertString)) {
+                if (!isBunsetsuCursorMoveSessionActive() &&
+                    isDisplayedCandidateStaleForInput(
+                        insertString = insertString,
+                        candidate = candidate,
+                        publishedCandidates = currentCandidateStripCandidates,
+                    )
+                ) {
                     return@setOnItemLongClickListener
                 }
                 if (shouldShowCandidateLongPressActions(candidate)) {
@@ -25078,9 +25110,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 if (
                     !isSelectionActionCandidate(candidate) &&
-                    candidate.type != CANDIDATE_TYPE_TEXT_MACRO &&
                     !isBunsetsuCursorMoveSessionActive() &&
-                    isDisplayedCandidateStaleForInput(insertString)
+                    isDisplayedCandidateStaleForInput(
+                        insertString = insertString,
+                        candidate = candidate,
+                        publishedCandidates = currentCandidateStripFullCandidates,
+                    )
                 ) {
                     Timber.d("Stale candidate click ignored: displayedInput=%s currentInput=%s candidate=%s", currentCandidateStripInput, insertString, candidate.string)
                     return@setOnItemClickListener
@@ -25100,7 +25135,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (candidate.isZenzLiveLoadingSlot(inputString.value)) return@setOnItemLongClickListener
                 if (isSelectionActionCandidate(candidate)) return@setOnItemLongClickListener
                 val insertString = inputString.value
-                if (!isBunsetsuCursorMoveSessionActive() && isDisplayedCandidateStaleForInput(insertString)) {
+                if (!isBunsetsuCursorMoveSessionActive() &&
+                    isDisplayedCandidateStaleForInput(
+                        insertString = insertString,
+                        candidate = candidate,
+                        publishedCandidates = currentCandidateStripFullCandidates,
+                    )
+                ) {
                     return@setOnItemLongClickListener
                 }
                 if (shouldShowCandidateLongPressActions(candidate)) {
@@ -27680,6 +27721,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) {
             return
         }
+        if (
+            insertString.isNotEmpty() &&
+            !isBunsetsuCursorMoveSessionActive() &&
+            isDisplayedCandidateStaleForInput(
+                insertString = insertString,
+                candidate = candidate,
+                allowCurrentZenzFloatingCandidate = true,
+            )
+        ) {
+            Timber.d(
+                "Candidate click ignored because displayed candidates are stale: displayedInput=%s currentInput=%s candidate=%s",
+                currentCandidateStripInput,
+                insertString,
+                candidate.string,
+            )
+            return
+        }
         if (candidate.type == CANDIDATE_TYPE_TEXT_MACRO) {
             candidate.sourceId?.let(::executeTextMacro)
             return
@@ -27699,15 +27757,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         if (insertString.isNotEmpty()) {
-            if (isDisplayedCandidateStaleForInput(insertString)) {
-                Timber.d(
-                    "Candidate click ignored because displayed candidates are stale: displayedInput=%s currentInput=%s candidate=%s",
-                    currentCandidateStripInput,
-                    insertString,
-                    candidate.string,
-                )
-                return
-            }
             isHenkan.set(false)
             henkanPressedWithBunsetsuDetect = false
             val qwertyGlideDecision = QwertyGlideCommitPolicy.resolveTapCommitDecision(
