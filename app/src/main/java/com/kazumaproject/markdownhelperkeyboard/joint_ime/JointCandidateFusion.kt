@@ -92,9 +92,49 @@ object JointCandidateFusion {
          * `[表記:硬め]`) to govern spelling consistency without lowering the proper-noun guard.
          */
         val orthographyPromotionMarginNats: Float = 0.80f,
+        /**
+         * Moderate promotion margin and raw LM floor when Layer A's clean Rank #1 incumbent is a
+         * short literal-hiragana word (length <= [SHORT_KANA_GUARD_MAX_LENGTH], e.g. `はい`, `はし`,
+         * `いく`) with no right context. Guards against sub-1-nat PROSE coin-flip jitter while still
+         * permitting normal contextual kanji switches (`ご飯を` + `はし` -> `箸` +1.39 LM / +1.12 fused,
+         * `川に` + `はし` -> `橋` +1.77 LM / +1.65 fused, `学校に` + `いく` -> `行く` +1.63 LM / +1.51 fused).
+         */
+        val shortLiteralHiraganaPromotionMarginNats: Float = 0.95f,
+        val shortLiteralHiraganaMinLmAdvantageNats: Float = 1.15f,
     )
 
     const val DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS: Int = 500
+    const val SHORT_KANA_GUARD_MAX_LENGTH: Int = 3
+
+    private val WEAK_LEFT_BOUNDARY_CHARS: Set<Char> = hashSetOf(
+        '。', '、', '．', '，', '.', ',', '！', '!', '？', '?',
+        '：', ':', '；', ';', '・', '…',
+        '「', '『', '（', '(', '[', '［', '【', '<', '＜', '{', '｛',
+        '"', '“', '”', '\'',
+    )
+
+    /**
+     * Returns `true` when [leftContext] or [rightContext] provides direct semantic attachment for
+     * the current input.
+     *
+     * Non-blank [rightContext] always counts as effective context. When [rightContext] is blank,
+     * a [leftContext] ending at a sentence/clause boundary or opening delimiter (`。`, `、`, `！`,
+     * `？`, `「`, `(`, whitespace) behaves like line-start so short clean words do not wobble
+     * between empty-line and post-punctuation positions.
+     */
+    fun hasEffectiveExternalContext(
+        leftContext: String,
+        rightContext: String,
+    ): Boolean {
+        if (rightContext.isNotBlank()) return true
+        if (leftContext.isBlank()) return false
+        val lastChar = leftContext.last()
+        if (lastChar.isWhitespace()) return false
+        return lastChar !in WEAK_LEFT_BOUNDARY_CHARS
+    }
+
+    internal fun isAllHiragana(text: String): Boolean =
+        text.isNotEmpty() && text.all { ch -> ch in '\u3041'..'\u3096' || ch == 'ー' }
 
     data class FusedCandidate(
         val input: RerankCandidateInput,
@@ -128,6 +168,7 @@ object JointCandidateFusion {
         config: Config = Config(),
         hasExternalContext: Boolean = false,
         rawInputLength: Int = candidates.firstOrNull()?.reading?.length ?: 0,
+        hasRightContext: Boolean = false,
     ): List<FusedCandidate>? {
         if (candidates.isEmpty() || lmScores.size != candidates.size) return null
         for (s in lmScores) {
@@ -243,13 +284,32 @@ object JointCandidateFusion {
                 val applyCleanGate = (incumbentIsClean || sameReadingSwap) &&
                     !hasExternalContext &&
                     !isOrthographyPair
-                val effectivePromotionMargin = when {
-                    isOrthographyPair -> config.orthographyPromotionMarginNats
-                    applyCleanGate -> maxOf(config.minPromotionMarginNats, config.cleanPromotionMarginNats)
-                    else -> config.minPromotionMarginNats
+                val isShortLiteralHiraganaIncumbent = incumbentIsClean &&
+                    !hasRightContext &&
+                    !isOrthographyPair &&
+                    rawInputLength in 1..SHORT_KANA_GUARD_MAX_LENGTH &&
+                    incumbent.surface == incumbent.reading &&
+                    isAllHiragana(incumbent.surface)
+                var effectivePromotionMargin = if (isOrthographyPair) {
+                    config.orthographyPromotionMarginNats
+                } else {
+                    config.minPromotionMarginNats
+                }
+                if (applyCleanGate) {
+                    effectivePromotionMargin = maxOf(
+                        effectivePromotionMargin,
+                        config.cleanPromotionMarginNats,
+                    )
+                }
+                if (isShortLiteralHiraganaIncumbent) {
+                    effectivePromotionMargin = maxOf(
+                        effectivePromotionMargin,
+                        config.shortLiteralHiraganaPromotionMarginNats,
+                    )
                 }
                 val rawLmDelta = unProtected[0].lmScore - unProtected[incIdx].lmScore
-                val failedLmFloor = applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats
+                val failedLmFloor = (applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats) ||
+                    (isShortLiteralHiraganaIncumbent && rawLmDelta < config.shortLiteralHiraganaMinLmAdvantageNats)
                 if ((effectivePromotionMargin > 0f && unProtected[0].finalScore < unProtected[incIdx].finalScore + effectivePromotionMargin) ||
                     failedLmFloor
                 ) {
