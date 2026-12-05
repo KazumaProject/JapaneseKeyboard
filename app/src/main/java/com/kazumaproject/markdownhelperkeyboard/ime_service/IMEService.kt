@@ -19709,19 +19709,26 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             null
         }
-        val mergedDisplayed = when {
+        val mergedDisplayedRaw = when {
             !reranked.isNullOrEmpty() -> JointCandidatePoolBuilder.finalizeRerankedCandidates(
                 reading = displayInput,
                 rerankedPool = reranked,
                 originalCandidates = existingDisplayed.ifEmpty { baseCandidates },
+                hasRightContext = rc.isNotBlank(),
             )
             beamCandidates.isNotEmpty() -> JointCandidatePoolBuilder.finalizeRerankedCandidates(
                 reading = displayInput,
                 rerankedPool = beamCandidates,
                 originalCandidates = existingDisplayed.ifEmpty { baseCandidates },
+                hasRightContext = rc.isNotBlank(),
             )
             else -> return
         }
+        val mergedDisplayed = applySavedCandidateOrderOverrideIfEnabled(
+            input = displayInput,
+            candidates = mergedDisplayedRaw,
+            candidateSegmentsByString = deepQuery.candidateSegmentsByString,
+        )
         if (mergedDisplayed.isEmpty()) return
         syncBunsetsuSnapshotWithDisplayedCandidates(displayInput, mergedDisplayed)
 
@@ -21159,19 +21166,27 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return null
         }
         val finalDisplayedCandidates = if (inlineRerankPool != null) {
-            JointCandidatePoolBuilder.finalizeRerankedCandidates(
-                reading = insertString,
-                rerankedPool = inlineRerankPool,
-                originalCandidates = baseDisplayedCandidates,
+            applySavedCandidateOrderOverrideIfEnabled(
+                input = insertString,
+                candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                    reading = insertString,
+                    rerankedPool = inlineRerankPool,
+                    originalCandidates = baseDisplayedCandidates,
+                    hasRightContext = rc.isNotBlank(),
+                ),
             )
         } else {
             baseDisplayedCandidates
         }
         val finalFullCandidates = if (inlineRerankPool != null) {
-            JointCandidatePoolBuilder.finalizeRerankedCandidates(
-                reading = insertString,
-                rerankedPool = inlineRerankPool,
-                originalCandidates = baseFullCandidates,
+            applySavedCandidateOrderOverrideIfEnabled(
+                input = insertString,
+                candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                    reading = insertString,
+                    rerankedPool = inlineRerankPool,
+                    originalCandidates = baseFullCandidates,
+                    hasRightContext = rc.isNotBlank(),
+                ),
             )
         } else {
             baseFullCandidates
@@ -23534,11 +23549,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         )
                     }.getOrNull()
                 if (!reranked.isNullOrEmpty()) {
-                    candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
-                        reading = targetSegment.reading,
-                        rerankedPool = reranked,
-                        originalCandidates = candidates,
-                        applyExactInputPromotion = session.segments.size == 1 && session.tailText.isEmpty(),
+                    candidates = applySavedCandidateOrderOverrideIfEnabled(
+                        input = targetSegment.reading,
+                        candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                            reading = targetSegment.reading,
+                            rerankedPool = reranked,
+                            originalCandidates = candidates,
+                            applyExactInputPromotion = session.segments.size == 1 && session.tailText.isEmpty(),
+                            hasRightContext = segRight.isNotBlank(),
+                        ),
+                        candidateSegmentsByString = result.candidateSegmentsByString,
                     )
                 }
             }
@@ -30326,6 +30346,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (isInputViewActive && inputString.value.isNotEmpty()) {
             requestCandidateRefresh(CandidateShowFlag.Updating)
         }
+    }
+
+    private suspend fun applySavedCandidateOrderOverrideIfEnabled(
+        input: String,
+        candidates: List<Candidate>,
+        candidateSegmentsByString: Map<String, List<CandidateConversionSegment>> =
+            if (latestCandidateSegmentInput == input) latestCandidateSegmentsByString else emptyMap(),
+    ): List<Candidate> {
+        if (appPreference.candidate_order_override_enable_preference != true) return candidates
+        if (!::candidateOrderOverrideRepository.isInitialized) return candidates
+        return candidateOrderOverrideRepository.applyOrderFromSnapshot(
+            input = input,
+            candidates = candidates,
+            candidateSegmentsByString = candidateSegmentsByString,
+        )
     }
 
     private suspend fun applyMergedCandidateOrder(

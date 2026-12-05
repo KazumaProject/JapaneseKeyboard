@@ -293,7 +293,14 @@ object JointCandidatePoolBuilder {
     /**
      * Merges Layer C reranked candidates with the remainder, applies numeral-counter orthography
      * preferences, and optionally re-applies [ExactInputCandidatePromotionPolicy] so whole-input
-     * literal-kana policies (e.g. `はい`) are not overridden by contextual reranking.
+     * literal-kana policies (e.g. `はい`) are not overridden by weak contextual reranking.
+     *
+     * Exact-input promotion is skipped when:
+     * - [applyExactInputPromotion] is `false` (e.g. multi-segment bunsetsu conversion),
+     * - [hasRightContext] is `true` (mid-sentence editing where right context such as `が痛い`
+     *   supports contextual kanji like `肺`), or
+     * - [originalCandidates] already ranked a non-protected candidate ahead of [reading]
+     *   (e.g. user-saved candidate order overrides or bigram context promotion).
      */
     fun finalizeRerankedCandidates(
         reading: String,
@@ -301,6 +308,7 @@ object JointCandidatePoolBuilder {
         originalCandidates: List<Candidate>,
         preferKanjiNumerals: Boolean = false,
         applyExactInputPromotion: Boolean = true,
+        hasRightContext: Boolean = false,
     ): List<Candidate> {
         val merged = mergeRerankedWithRemainder(rerankedPool, originalCandidates)
         val orthographyOrdered = NumeralCounterOrthography.applyPreferenceOrder(
@@ -308,14 +316,31 @@ object JointCandidatePoolBuilder {
             reading = reading,
             preferKanji = preferKanjiNumerals,
         )
-        return if (applyExactInputPromotion) {
-            ExactInputCandidatePromotionPolicy.promote(
-                input = reading,
-                candidates = orthographyOrdered,
-            )
-        } else {
-            orthographyOrdered
+        if (!applyExactInputPromotion || hasRightContext) {
+            return orthographyOrdered
         }
+        if (!wasExactInputAheadOfNonProtected(reading, originalCandidates)) {
+            return orthographyOrdered
+        }
+        return ExactInputCandidatePromotionPolicy.promote(
+            input = reading,
+            candidates = orthographyOrdered,
+        )
+    }
+
+    private fun wasExactInputAheadOfNonProtected(
+        reading: String,
+        originalCandidates: List<Candidate>,
+    ): Boolean {
+        if (originalCandidates.isEmpty()) return true
+        val exactIndex = originalCandidates.indexOfFirst { it.string == reading }
+        if (exactIndex < 0) return true
+        for (i in 0 until exactIndex) {
+            if (!ExactInputCandidatePromotionPolicy.isUserPrioritized(originalCandidates[i])) {
+                return false
+            }
+        }
+        return true
     }
 
     private fun fromLayerACandidate(

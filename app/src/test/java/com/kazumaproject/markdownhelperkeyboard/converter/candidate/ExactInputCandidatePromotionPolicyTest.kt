@@ -90,6 +90,78 @@ class ExactInputCandidatePromotionPolicyTest {
     }
 
     @Test
+    fun preservesUserDictionaryCandidatesAheadOfExactInput() {
+        val directUserWord = candidate("拝", CANDIDATE_TYPE_USER_DICTIONARY)
+        val mergedUserWord = Candidate(
+            string = "拝",
+            type = CANDIDATE_TYPE_CONVERSION,
+            length = 2u,
+            score = 0,
+            dictionaryOrigins = setOf(CandidateDictionaryOrigin.USER_DICTIONARY),
+        )
+        val candidatesDirect = listOf(directUserWord, candidate("はい"), candidate("肺"))
+        val candidatesMerged = listOf(mergedUserWord, candidate("はい"), candidate("肺"))
+
+        assertEquals(
+            listOf("拝", "はい", "肺"),
+            ExactInputCandidatePromotionPolicy.promote("はい", candidatesDirect).map { it.string },
+        )
+        assertEquals(
+            listOf("拝", "はい", "肺"),
+            ExactInputCandidatePromotionPolicy.promote("はい", candidatesMerged).map { it.string },
+        )
+
+        val finalizedDirect = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+            reading = "はい",
+            rerankedPool = listOf(directUserWord, candidate("肺"), candidate("はい")),
+            originalCandidates = candidatesDirect,
+        )
+        assertEquals(listOf("拝", "はい", "肺"), finalizedDirect.map { it.string })
+
+        val finalizedMerged = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+            reading = "はい",
+            rerankedPool = listOf(mergedUserWord, candidate("肺"), candidate("はい")),
+            originalCandidates = candidatesMerged,
+        )
+        assertEquals(listOf("拝", "はい", "肺"), finalizedMerged.map { it.string })
+    }
+
+    @Test
+    fun finalizeRerankedCandidatesPreservesSavedCandidateOrderAndRightContextWinner() {
+        // User saved "肺" at rank #1 ahead of "はい" before reranking.
+        val savedOrderOriginal = listOf(
+            candidate("肺"),
+            candidate("はい"),
+            candidate("ハイ"),
+        )
+        val finalizedSavedOrder = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+            reading = "はい",
+            rerankedPool = savedOrderOriginal,
+            originalCandidates = savedOrderOriginal,
+        )
+        assertEquals(listOf("肺", "はい", "ハイ"), finalizedSavedOrder.map { it.string })
+
+        // Right context ("右の［はい］が痛い") strongly supports "肺": preserve reranked "肺" at #1.
+        val originalWithoutOverride = listOf(
+            candidate("はい"),
+            candidate("ハイ"),
+            candidate("肺"),
+        )
+        val rerankedWithRightContext = listOf(
+            candidate("肺"),
+            candidate("ハイ"),
+            candidate("はい"),
+        )
+        val finalizedRightContext = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+            reading = "はい",
+            rerankedPool = rerankedWithRightContext,
+            originalCandidates = originalWithoutOverride,
+            hasRightContext = true,
+        )
+        assertEquals(listOf("肺", "ハイ", "はい"), finalizedRightContext.map { it.string })
+    }
+
+    @Test
     fun keepsAllLearnedCandidatesAheadOfExactInput() {
         val candidates = listOf(
             candidate("通常候補"),
