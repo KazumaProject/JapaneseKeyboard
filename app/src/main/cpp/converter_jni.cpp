@@ -555,6 +555,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         delete dict;
         return 0L;
     }
+    dict->finalizeIndex();
     return reinterpret_cast<jlong>(dict);
 }
 

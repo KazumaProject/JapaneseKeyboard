@@ -88,6 +88,35 @@ class LOUDSWithTermId {
     private val typoCandidateCache = ConcurrentHashMap<Char, List<TypoCandidate>>(96)
     private val typoCandidateWithOmissionCache = ConcurrentHashMap<Char, List<TypoCandidate>>(96)
 
+    @Volatile
+    private var cachedRootKanaLut: IntArray? = null
+
+    private fun getOrBuildRootKanaLut(succinctBitVector: SuccinctBitVector): IntArray {
+        cachedRootKanaLut?.let { return it }
+        val lut = IntArray(ROOT_LUT_SIZE) { -1 }
+        val r = succinctBitVector.rank1(0)
+        val delim = succinctBitVector.select0(r)
+        val childStart = loudsChildPosition(LBS, 0, delim)
+        if (childStart >= 0) {
+            var childPos = childStart
+            var labelIndex = delim - r + 2
+            val maxLabel = labelCount
+            val endDelim = succinctBitVector.nextZero(childStart + 1)
+            val childEnd = if (endDelim >= 0) endDelim else LBS.size()
+            while (childPos < childEnd && labelIndex < maxLabel) {
+                val code = labelAt(labelIndex).code
+                if (code in ROOT_LUT_MIN..ROOT_LUT_MAX) {
+                    val slot = code - ROOT_LUT_MIN
+                    if (lut[slot] < 0) lut[slot] = childPos
+                }
+                childPos++
+                labelIndex++
+            }
+        }
+        cachedRootKanaLut = lut
+        return lut
+    }
+
     init {
         LBSTemp.apply {
             add(true)
@@ -338,14 +367,29 @@ class LOUDSWithTermId {
     }
 
     private fun traverse(pos: Int, c: Char, succinctBitVector: SuccinctBitVector): Int {
-        var childPos = firstChild(pos, succinctBitVector)
-        while (childPos >= 0 && LBS[childPos]) {
-            val labelIndex = succinctBitVector.rank1(childPos)
-            if (labelIndex !in 0 until labelCount) return -1
+        if (pos == 0) {
+            val code = c.code
+            if (code in ROOT_LUT_MIN..ROOT_LUT_MAX) {
+                return getOrBuildRootKanaLut(succinctBitVector)[code - ROOT_LUT_MIN]
+            }
+        }
+        if (pos < 0) return -1
+        val r = succinctBitVector.rank1(pos)
+        val delim = succinctBitVector.select0(r)
+        val childStart = loudsChildPosition(LBS, pos, delim)
+        if (childStart < 0) return -1
+        var labelIndex = delim - r + 2
+        val maxLabel = labelCount
+        if (labelIndex < 0 || labelIndex >= maxLabel) return -1
+        val endDelim = succinctBitVector.nextZero(childStart + 1)
+        val childEnd = minOf(if (endDelim >= 0) endDelim else LBS.size(), childStart + (maxLabel - labelIndex))
+        var childPos = childStart
+        while (childPos < childEnd) {
             if (c == labelAt(labelIndex)) {
                 return childPos
             }
             childPos++
+            labelIndex++
         }
         return -1
     }
@@ -1001,18 +1045,66 @@ class LOUDSWithTermId {
     ): List<OmissionSearchState> {
         if (states.isEmpty()) return emptyList()
         val advanced = ArrayList<OmissionSearchState>(states.size * 2)
+        val vars = CharArray(3)
+        var vcount = 0
+        forEachCharVariation(char) { v -> vars[vcount++] = v }
+        val maxLabel = labelCount
         states.forEach { state ->
-            forEachCharVariation(char) { variant ->
-                val child = traverse(state.nodeIndex, variant, succinctBitVector)
-                if (child >= 0) {
-                    advanced.add(
-                        OmissionSearchState(
-                            nodeIndex = child,
-                            omissionOccurred = state.omissionOccurred || variant != char,
-                            yomi = state.yomi + variant,
+            if (state.nodeIndex == 0) {
+                for (vi in 0 until vcount) {
+                    val variant = vars[vi]
+                    val child = traverse(0, variant, succinctBitVector)
+                    if (child >= 0) {
+                        advanced.add(
+                            OmissionSearchState(
+                                nodeIndex = child,
+                                omissionOccurred = state.omissionOccurred || variant != char,
+                                yomi = state.yomi + variant,
+                            )
                         )
-                    )
+                    }
                 }
+                return@forEach
+            }
+            val r = succinctBitVector.rank1(state.nodeIndex)
+            val delim = succinctBitVector.select0(r)
+            val childStart = loudsChildPosition(LBS, state.nodeIndex, delim)
+            if (childStart < 0) return@forEach
+            val firstLabel = delim - r + 2
+            if (firstLabel < 0 || firstLabel >= maxLabel) return@forEach
+            val endDelim = succinctBitVector.nextZero(childStart + 1)
+            val childEnd = minOf(if (endDelim >= 0) endDelim else LBS.size(), childStart + (maxLabel - firstLabel))
+            val deg = childEnd - childStart
+            if (deg <= 0) return@forEach
+            if (vcount == 1) {
+                val target = vars[0]
+                for (k in 0 until deg) {
+                    if (labelAt(firstLabel + k) == target) {
+                        advanced.add(
+                            OmissionSearchState(
+                                nodeIndex = childStart + k,
+                                omissionOccurred = state.omissionOccurred,
+                                yomi = state.yomi + target,
+                            )
+                        )
+                        break
+                    }
+                }
+            } else {
+                var m0 = -1
+                var m1 = -1
+                var m2 = -1
+                var found = 0
+                for (k in 0 until deg) {
+                    val lbl = labelAt(firstLabel + k)
+                    if (m0 < 0 && lbl == vars[0]) { m0 = childStart + k; found++ }
+                    if (m1 < 0 && lbl == vars[1]) { m1 = childStart + k; found++ }
+                    if (vcount == 3 && m2 < 0 && lbl == vars[2]) { m2 = childStart + k; found++ }
+                    if (found == vcount) break
+                }
+                if (m0 >= 0) advanced.add(OmissionSearchState(m0, state.omissionOccurred || vars[0] != char, state.yomi + vars[0]))
+                if (m1 >= 0) advanced.add(OmissionSearchState(m1, state.omissionOccurred || vars[1] != char, state.yomi + vars[1]))
+                if (vcount == 3 && m2 >= 0) advanced.add(OmissionSearchState(m2, state.omissionOccurred || vars[2] != char, state.yomi + vars[2]))
             }
         }
         return advanced
@@ -1176,9 +1268,54 @@ class LOUDSWithTermId {
         )
 
         val nextByNode = HashMap<Int, TypoSearchState>(previous.terminalStates.size * 2)
+        val maxLabel = labelCount
+        var childCharsBuf = CharArray(32)
         for (state in previous.terminalStates) {
             if (state.depth >= maxLen) continue
             val nextDepth = state.depth + 1
+            if (state.nodeIndex == 0) {
+                for (i in effectiveCandidates.indices) {
+                    val cand = effectiveCandidates[i]
+                    val nextOmission = state.omissionCount + cand.deltaOmission
+                    if (nextOmission > maxOmissionsCap) continue
+                    val nextSlip = state.slipPenalty + cand.deltaSlip
+                    val nextSpatial = state.hasSpatialSupport || cand.spatiallySupported
+                    val slipCap = if (nextSpatial) maxSlipSpatial else maxSlipBase
+                    if (nextSlip > slipCap) continue
+                    val child = traverse(0, cand.ch, succinctBitVector)
+                    if (child < 0) continue
+                    val candidateState = TypoSearchState(
+                        nodeIndex = child,
+                        omissionCount = nextOmission,
+                        slipPenalty = nextSlip,
+                        depth = nextDepth,
+                        yomi = state.yomi + cand.ch,
+                        hasSpatialSupport = nextSpatial,
+                    )
+                    val existing = nextByNode[child]
+                    if (existing == null ||
+                        candidateState.rankKey < existing.rankKey ||
+                        (candidateState.rankKey == existing.rankKey && candidateState.slipPenalty < existing.slipPenalty)
+                    ) {
+                        nextByNode[child] = candidateState
+                    }
+                }
+                continue
+            }
+            val r = succinctBitVector.rank1(state.nodeIndex)
+            val delim = succinctBitVector.select0(r)
+            val childStart = loudsChildPosition(LBS, state.nodeIndex, delim)
+            if (childStart < 0) continue
+            val firstLabel = delim - r + 2
+            if (firstLabel < 0 || firstLabel >= maxLabel) continue
+            val endDelim = succinctBitVector.nextZero(childStart + 1)
+            val childEnd = minOf(if (endDelim >= 0) endDelim else LBS.size(), childStart + (maxLabel - firstLabel))
+            val deg = childEnd - childStart
+            if (deg <= 0) continue
+            if (deg > childCharsBuf.size) childCharsBuf = CharArray(deg)
+            for (k in 0 until deg) {
+                childCharsBuf[k] = labelAt(firstLabel + k)
+            }
             for (i in effectiveCandidates.indices) {
                 val cand = effectiveCandidates[i]
                 val nextOmission = state.omissionCount + cand.deltaOmission
@@ -1187,14 +1324,21 @@ class LOUDSWithTermId {
                 val nextSpatial = state.hasSpatialSupport || cand.spatiallySupported
                 val slipCap = if (nextSpatial) maxSlipSpatial else maxSlipBase
                 if (nextSlip > slipCap) continue
-                val child = traverse(state.nodeIndex, cand.ch, succinctBitVector)
+                val targetCh = cand.ch
+                var child = -1
+                for (k in 0 until deg) {
+                    if (childCharsBuf[k] == targetCh) {
+                        child = childStart + k
+                        break
+                    }
+                }
                 if (child < 0) continue
                 val candidateState = TypoSearchState(
                     nodeIndex = child,
                     omissionCount = nextOmission,
                     slipPenalty = nextSlip,
                     depth = nextDepth,
-                    yomi = state.yomi + cand.ch,
+                    yomi = state.yomi + targetCh,
                     hasSpatialSupport = nextSpatial,
                 )
                 val existing = nextByNode[child]
@@ -1616,6 +1760,9 @@ class LOUDSWithTermId {
     }
 
     companion object {
+        private const val ROOT_LUT_MIN = 0x3040
+        private const val ROOT_LUT_MAX = 0x30FF
+        private const val ROOT_LUT_SIZE = (ROOT_LUT_MAX - ROOT_LUT_MIN) + 1
         private const val PACKED_ARRAY_THRESHOLD = 500_000
         const val DEFAULT_MAX_TYPO_PENALTY: Int = 180
         const val DEFAULT_MAX_SLIP_PENALTY: Int = 180

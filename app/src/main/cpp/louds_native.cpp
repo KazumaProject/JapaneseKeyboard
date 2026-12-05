@@ -219,6 +219,7 @@ struct SearchScratch {
     std::unordered_set<uint64_t> om_seen_keys;
 
     std::vector<uint16_t> tango_tmp;
+    std::vector<uint16_t> child_chars_overflow;
 };
 
 inline uint64_t hashU16SpanWithFlag(const uint16_t* data, int32_t len, bool flag) {
@@ -255,7 +256,53 @@ bool NativeSuccinctBitVector::load(
     else big_block_ranks_.clear();
     if (small_block_ranks && small_count > 0) small_block_ranks_.assign(small_block_ranks, small_block_ranks + small_count);
     else small_block_ranks_.clear();
+    buildSelectSamples();
     return true;
+}
+
+void NativeSuccinctBitVector::buildSelectSamples() {
+    constexpr int32_t kStride = 512;
+    const int32_t num_big = static_cast<int32_t>(big_block_ranks_.size());
+    select1_samples_.clear();
+    select0_samples_.clear();
+    if (num_big <= 0) return;
+
+    if (total_ones_ > 0) {
+        const size_t s1_count = static_cast<size_t>((total_ones_ - 1) / kStride) + 2;
+        select1_samples_.assign(s1_count, num_big - 1);
+        int32_t next_b = 0;
+        for (int32_t big = 0; big < num_big; ++big) {
+            const int32_t ones_before = big_block_ranks_[static_cast<size_t>(big)];
+            while (next_b < static_cast<int32_t>(s1_count) - 1 &&
+                   ones_before >= next_b * kStride + 1) {
+                select1_samples_[static_cast<size_t>(next_b)] = (big > 0) ? (big - 1) : 0;
+                ++next_b;
+            }
+        }
+        while (next_b < static_cast<int32_t>(s1_count)) {
+            select1_samples_[static_cast<size_t>(next_b)] = num_big - 1;
+            ++next_b;
+        }
+    }
+
+    const int32_t total_zeros = bit_len_ - total_ones_;
+    if (total_zeros > 0) {
+        const size_t s0_count = static_cast<size_t>((total_zeros - 1) / kStride) + 2;
+        select0_samples_.assign(s0_count, num_big - 1);
+        int32_t next_b = 0;
+        for (int32_t big = 0; big < num_big; ++big) {
+            const int32_t zeros_before = (big << 8) - big_block_ranks_[static_cast<size_t>(big)];
+            while (next_b < static_cast<int32_t>(s0_count) - 1 &&
+                   zeros_before >= next_b * kStride + 1) {
+                select0_samples_[static_cast<size_t>(next_b)] = (big > 0) ? (big - 1) : 0;
+                ++next_b;
+            }
+        }
+        while (next_b < static_cast<int32_t>(s0_count)) {
+            select0_samples_[static_cast<size_t>(next_b)] = num_big - 1;
+            ++next_b;
+        }
+    }
 }
 
 int32_t NativeSuccinctBitVector::select1(int32_t node_id) const {
@@ -263,6 +310,13 @@ int32_t NativeSuccinctBitVector::select1(int32_t node_id) const {
     const int32_t num_big = static_cast<int32_t>(big_block_ranks_.size());
     int32_t low = 0;
     int32_t high = num_big - 1;
+    if (!select1_samples_.empty()) {
+        const size_t bucket = static_cast<size_t>((node_id - 1) >> 9);
+        if (bucket + 1 < select1_samples_.size()) {
+            low = select1_samples_[bucket];
+            high = select1_samples_[bucket + 1];
+        }
+    }
     while (low <= high) {
         const int32_t mid = (low + high) >> 1;
         if (big_block_ranks_[static_cast<size_t>(mid)] < node_id) {
@@ -272,36 +326,29 @@ int32_t NativeSuccinctBitVector::select1(int32_t node_id) const {
         }
     }
     const int32_t big_idx = high;
-    const int32_t big_rank = big_block_ranks_[static_cast<size_t>(big_idx)];
-    const int32_t target_in_big = node_id - big_rank;
-    const int32_t small_base = big_idx << 5;
-    const int32_t max_small = std::min<int32_t>(32, static_cast<int32_t>(small_block_ranks_.size()) - small_base);
-
-    int32_t s_low = 0;
-    int32_t s_high = max_small - 1;
-    while (s_low <= s_high) {
-        const int32_t s_mid = (s_low + s_high) >> 1;
-        if (static_cast<int32_t>(small_block_ranks_[static_cast<size_t>(small_base + s_mid)]) < target_in_big) {
-            s_low = s_mid + 1;
-        } else {
-            s_high = s_mid - 1;
+    int32_t remaining = node_id - big_block_ranks_[static_cast<size_t>(big_idx)];
+    const size_t base_word = static_cast<size_t>(big_idx) << 2;
+    const size_t wcount = words_.size();
+    for (size_t k = 0; k < 4; ++k) {
+        const size_t wi = base_word + k;
+        if (wi >= wcount) return -1;
+        uint64_t w = words_[wi];
+        const int32_t pos_base = static_cast<int32_t>(wi << 6);
+        const int32_t valid_bits = std::min<int32_t>(64, bit_len_ - pos_base);
+        if (valid_bits <= 0) return -1;
+        if (valid_bits < 64) {
+            w &= (1ULL << valid_bits) - 1ULL;
         }
-    }
-    const int32_t small_idx = s_high;
-    int32_t remaining = target_in_big - static_cast<int32_t>(small_block_ranks_[static_cast<size_t>(small_base + small_idx)]);
-    const int32_t pos_base = (big_idx << 8) + (small_idx << 3);
-    const size_t word_idx = static_cast<size_t>(pos_base >> 6);
-    if (word_idx >= words_.size()) return -1;
-    const int32_t byte_shift = pos_base & 0x38;
-    uint32_t byte_val = static_cast<uint32_t>(words_[word_idx] >> byte_shift) & 0xFFu;
-    const int32_t valid_bits = std::min<int32_t>(8, bit_len_ - pos_base);
-    if (valid_bits < 8) {
-        byte_val &= (1u << valid_bits) - 1u;
-    }
-    while (byte_val != 0u) {
-        const int32_t tz = __builtin_ctz(byte_val);
-        if (--remaining == 0) return pos_base + tz;
-        byte_val &= (byte_val - 1u);
+        const int32_t cnt = __builtin_popcountll(w);
+        if (remaining <= cnt) {
+            while (w != 0ULL) {
+                const int32_t tz = __builtin_ctzll(w);
+                if (--remaining == 0) return pos_base + tz;
+                w &= (w - 1ULL);
+            }
+            return -1;
+        }
+        remaining -= cnt;
     }
     return -1;
 }
@@ -312,6 +359,13 @@ int32_t NativeSuccinctBitVector::select0(int32_t node_id) const {
     const int32_t num_big = static_cast<int32_t>(big_block_ranks_.size());
     int32_t low = 0;
     int32_t high = num_big - 1;
+    if (!select0_samples_.empty()) {
+        const size_t bucket = static_cast<size_t>((node_id - 1) >> 9);
+        if (bucket + 1 < select0_samples_.size()) {
+            low = select0_samples_[bucket];
+            high = select0_samples_[bucket + 1];
+        }
+    }
     while (low <= high) {
         const int32_t mid = (low + high) >> 1;
         const int32_t zeros_before_big = (mid << 8) - big_block_ranks_[static_cast<size_t>(mid)];
@@ -323,37 +377,27 @@ int32_t NativeSuccinctBitVector::select0(int32_t node_id) const {
     }
     const int32_t big_idx = high;
     const int32_t zeros_before_big = (big_idx << 8) - big_block_ranks_[static_cast<size_t>(big_idx)];
-    const int32_t target_in_big = node_id - zeros_before_big;
-    const int32_t small_base = big_idx << 5;
-    const int32_t max_small = std::min<int32_t>(32, static_cast<int32_t>(small_block_ranks_.size()) - small_base);
-
-    int32_t s_low = 0;
-    int32_t s_high = max_small - 1;
-    while (s_low <= s_high) {
-        const int32_t s_mid = (s_low + s_high) >> 1;
-        const int32_t zeros_in_small =
-            (s_mid << 3) - static_cast<int32_t>(small_block_ranks_[static_cast<size_t>(small_base + s_mid)]);
-        if (zeros_in_small < target_in_big) {
-            s_low = s_mid + 1;
-        } else {
-            s_high = s_mid - 1;
+    int32_t remaining = node_id - zeros_before_big;
+    const size_t base_word = static_cast<size_t>(big_idx) << 2;
+    const size_t wcount = words_.size();
+    for (size_t k = 0; k < 4; ++k) {
+        const size_t wi = base_word + k;
+        const int32_t pos_base = static_cast<int32_t>(wi << 6);
+        const int32_t valid_bits = std::min<int32_t>(64, bit_len_ - pos_base);
+        if (valid_bits <= 0) return -1;
+        const uint64_t ones = (wi < wcount) ? words_[wi] : 0ULL;
+        const uint64_t mask = (valid_bits < 64) ? ((1ULL << valid_bits) - 1ULL) : ~0ULL;
+        uint64_t zeros = (~ones) & mask;
+        const int32_t cnt = __builtin_popcountll(zeros);
+        if (remaining <= cnt) {
+            while (zeros != 0ULL) {
+                const int32_t tz = __builtin_ctzll(zeros);
+                if (--remaining == 0) return pos_base + tz;
+                zeros &= (zeros - 1ULL);
+            }
+            return -1;
         }
-    }
-    const int32_t small_idx = s_high;
-    const int32_t zeros_before_small =
-        (small_idx << 3) - static_cast<int32_t>(small_block_ranks_[static_cast<size_t>(small_base + small_idx)]);
-    int32_t remaining = target_in_big - zeros_before_small;
-    const int32_t pos_base = (big_idx << 8) + (small_idx << 3);
-    const size_t word_idx = static_cast<size_t>(pos_base >> 6);
-    const uint32_t ones_byte = (word_idx < words_.size())
-        ? (static_cast<uint32_t>(words_[word_idx] >> (pos_base & 0x38)) & 0xFFu)
-        : 0u;
-    const int32_t valid_bits = std::min<int32_t>(8, bit_len_ - pos_base);
-    uint32_t zeros_byte = (~ones_byte) & ((valid_bits < 8) ? ((1u << valid_bits) - 1u) : 0xFFu);
-    while (zeros_byte != 0u) {
-        const int32_t tz = __builtin_ctz(zeros_byte);
-        if (--remaining == 0) return pos_base + tz;
-        zeros_byte &= (zeros_byte - 1u);
+        remaining -= cnt;
     }
     return -1;
 }
@@ -416,21 +460,84 @@ bool NativePackedCharArray::loadRaw(const uint16_t* values, size_t size) {
 
 // --- NativeSystemDictionary ---
 
-int32_t NativeSystemDictionary::yomiTraverse(int32_t pos, uint16_t ch) const {
-    if (pos < 0) return -1;
-    const int32_t delim = yomi_lbs.select0(yomi_lbs.rank1(pos));
-    if (delim < 0) return -1;
-    int32_t child = delim + 1;
-    if (child <= pos || !yomi_lbs.getBit(child)) return -1;
-    int32_t label_idx = yomi_lbs.rank1(child);
+void NativeSystemDictionary::finalizeIndex() {
+    std::fill_n(root_kana_lut_, kRootLutSize, -1);
+    root_other_children_.clear();
+    root_index_ready_ = false;
+    int32_t cs = 0, ce = 0, fl = 0;
+    if (!yomiChildrenRange(0, cs, ce, fl)) {
+        root_index_ready_ = true;
+        return;
+    }
+    for (int32_t child = cs, lidx = fl; child < ce; ++child, ++lidx) {
+        const uint16_t ch = yomi_labels.get(lidx);
+        if (ch >= kRootLutMin && ch <= kRootLutMax) {
+            if (root_kana_lut_[ch - kRootLutMin] < 0) {
+                root_kana_lut_[ch - kRootLutMin] = child;
+            }
+        } else {
+            root_other_children_.emplace_back(ch, child);
+        }
+    }
+    std::stable_sort(
+        root_other_children_.begin(),
+        root_other_children_.end(),
+        [](const auto& a, const auto& b) { return a.first < b.first; }
+    );
+    root_index_ready_ = true;
+}
+
+int32_t NativeSystemDictionary::yomiTraverseRoot(uint16_t ch) const {
+    if (ch >= kRootLutMin && ch <= kRootLutMax) {
+        return root_kana_lut_[ch - kRootLutMin];
+    }
+    auto it = std::lower_bound(
+        root_other_children_.begin(),
+        root_other_children_.end(),
+        ch,
+        [](const auto& kv, uint16_t target) { return kv.first < target; }
+    );
+    if (it != root_other_children_.end() && it->first == ch) {
+        return it->second;
+    }
+    return -1;
+}
+
+bool NativeSystemDictionary::yomiChildrenRange(
+    int32_t pos,
+    int32_t& child_start,
+    int32_t& child_end,
+    int32_t& first_label
+) const {
+    if (pos < 0) return false;
+    const int32_t r = yomi_lbs.rank1(pos);
+    const int32_t delim = yomi_lbs.select0(r);
+    if (delim < 0) return false;
+    const int32_t cs = delim + 1;
+    if (cs <= pos || !yomi_lbs.getBit(cs)) return false;
+    const int32_t fl = delim - r + 2;
     const int32_t max_label = yomi_labels.size();
-    while (yomi_lbs.getBit(child)) {
-        if (label_idx < 0 || label_idx >= max_label) return -1;
-        if (yomi_labels.get(label_idx) == ch) {
+    if (fl < 0 || fl >= max_label) return false;
+    const int32_t end_delim = yomi_lbs.nextZero(cs + 1);
+    int32_t ce = (end_delim >= 0) ? end_delim : yomi_lbs.size();
+    const int32_t max_ce = cs + (max_label - fl);
+    if (ce > max_ce) ce = max_ce;
+    child_start = cs;
+    child_end = ce;
+    first_label = fl;
+    return cs < ce;
+}
+
+int32_t NativeSystemDictionary::yomiTraverse(int32_t pos, uint16_t ch) const {
+    if (pos == 0 && root_index_ready_) {
+        return yomiTraverseRoot(ch);
+    }
+    int32_t cs = 0, ce = 0, fl = 0;
+    if (!yomiChildrenRange(pos, cs, ce, fl)) return -1;
+    for (int32_t child = cs, lidx = fl; child < ce; ++child, ++lidx) {
+        if (yomi_labels.get(lidx) == ch) {
             return child;
         }
-        ++child;
-        ++label_idx;
     }
     return -1;
 }
@@ -524,9 +631,14 @@ void NativeSystemDictionary::searchSystemGraph(
         if (term_id < 1) return false;
         const int32_t start_sel0 = token_bv.select0(term_id);
         if (start_sel0 < 0) return false;
-        const int32_t end_sel0 = token_bv.select0(term_id + 1);
-        start_rank = token_bv.rank1(start_sel0);
-        end_rank = (end_sel0 < 0) ? total_tokens : token_bv.rank1(end_sel0);
+        start_rank = (start_sel0 + 1) - term_id;
+        const int32_t end_sel0 = token_bv.nextZero(start_sel0 + 1);
+        if (end_sel0 < 0) {
+            end_rank = total_tokens;
+        } else {
+            end_rank = start_rank + (end_sel0 - start_sel0 - 1);
+            if (end_rank > total_tokens) end_rank = total_tokens;
+        }
         return start_rank < end_rank;
     };
 
@@ -628,8 +740,63 @@ void NativeSystemDictionary::searchSystemGraph(
                 for (const TypoState& st : scratch.typo_cur) {
                     if (st.depth >= in.max_typo_len) continue;
                     const int32_t next_depth = st.depth + 1;
+                    if (st.node_index == 0 && root_index_ready_) {
+                        for (int32_t ci = c_start; ci < c_end; ++ci) {
+                            const int32_t packed = in.typo_cand_packed[ci];
+                            const int32_t d_om = (packed >> 16) & 0xFFFF;
+                            const int32_t d_slip = (packed >> 1) & 0x7FFF;
+                            const bool c_spatial = (packed & 1) != 0;
+
+                            const int32_t next_om = st.omission_count + d_om;
+                            if (next_om > max_omissions_cap) continue;
+                            const int32_t next_slip = st.slip_penalty + d_slip;
+                            const bool next_spatial = st.has_spatial_support || c_spatial;
+                            const int32_t slip_cap = next_spatial ? max_slip_spatial : max_slip_base;
+                            if (next_slip > slip_cap) continue;
+
+                            const uint16_t cch = in.typo_cand_ch[ci];
+                            const int32_t child = yomiTraverseRoot(cch);
+                            if (child < 0) continue;
+
+                            TypoState cand{};
+                            cand.node_index = child;
+                            cand.omission_count = next_om;
+                            cand.slip_penalty = next_slip;
+                            cand.depth = next_depth;
+                            cand.has_spatial_support = next_spatial;
+                            cand.yomi[0] = cch;
+
+                            auto it = scratch.node_to_next_idx.find(child);
+                            if (it == scratch.node_to_next_idx.end()) {
+                                const int32_t new_idx = static_cast<int32_t>(scratch.typo_next.size());
+                                scratch.node_to_next_idx.emplace(child, new_idx);
+                                scratch.typo_next.push_back(cand);
+                            } else {
+                                TypoState& existing = scratch.typo_next[static_cast<size_t>(it->second)];
+                                const int32_t cr = cand.rankKey();
+                                const int32_t er = existing.rankKey();
+                                if (cr < er || (cr == er && cand.slip_penalty < existing.slip_penalty)) {
+                                    existing = cand;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    int32_t cs = 0, ce = 0, fl = 0;
+                    if (!yomiChildrenRange(st.node_index, cs, ce, fl)) continue;
+                    const int32_t deg = ce - cs;
+                    uint16_t stack_chars[64];
+                    uint16_t* child_chars = stack_chars;
+                    if (deg > 64) {
+                        scratch.child_chars_overflow.resize(static_cast<size_t>(deg));
+                        child_chars = scratch.child_chars_overflow.data();
+                    }
+                    for (int32_t k = 0; k < deg; ++k) {
+                        child_chars[k] = yomi_labels.get(fl + k);
+                    }
+
                     for (int32_t ci = c_start; ci < c_end; ++ci) {
-                        const uint16_t cch = in.typo_cand_ch[ci];
                         const int32_t packed = in.typo_cand_packed[ci];
                         const int32_t d_om = (packed >> 16) & 0xFFFF;
                         const int32_t d_slip = (packed >> 1) & 0x7FFF;
@@ -642,7 +809,14 @@ void NativeSystemDictionary::searchSystemGraph(
                         const int32_t slip_cap = next_spatial ? max_slip_spatial : max_slip_base;
                         if (next_slip > slip_cap) continue;
 
-                        const int32_t child = yomiTraverse(st.node_index, cch);
+                        const uint16_t cch = in.typo_cand_ch[ci];
+                        int32_t child = -1;
+                        for (int32_t k = 0; k < deg; ++k) {
+                            if (child_chars[k] == cch) {
+                                child = cs + k;
+                                break;
+                            }
+                        }
                         if (child < 0) continue;
 
                         TypoState cand{};
@@ -777,10 +951,69 @@ void NativeSystemDictionary::searchSystemGraph(
                 scratch.om_next.clear();
 
                 for (const OmissionState& st : scratch.om_cur) {
-                    for (int32_t vi = 0; vi < vcount; ++vi) {
-                        const uint16_t vch = vars[vi];
-                        const int32_t child = yomiTraverse(st.node_index, vch);
+                    if (st.node_index == 0 && root_index_ready_) {
+                        for (int32_t vi = 0; vi < vcount; ++vi) {
+                            const uint16_t vch = vars[vi];
+                            const int32_t child = yomiTraverseRoot(vch);
+                            if (child < 0) continue;
+                            const int32_t new_off = static_cast<int32_t>(scratch.om_yomi_pool.size());
+                            scratch.om_yomi_pool.push_back(vch);
+                            scratch.om_next.push_back(OmissionState{
+                                child,
+                                st.omission_occurred || (vch != ch),
+                                new_off,
+                                1,
+                            });
+                        }
+                        continue;
+                    }
+                    int32_t cs = 0, ce = 0, fl = 0;
+                    if (!yomiChildrenRange(st.node_index, cs, ce, fl)) continue;
+                    const int32_t deg = ce - cs;
+                    if (vcount == 1) {
+                        const uint16_t vch = vars[0];
+                        int32_t child = -1;
+                        for (int32_t k = 0; k < deg; ++k) {
+                            if (yomi_labels.get(fl + k) == vch) {
+                                child = cs + k;
+                                break;
+                            }
+                        }
                         if (child < 0) continue;
+                        const int32_t new_off = static_cast<int32_t>(scratch.om_yomi_pool.size());
+                        scratch.om_yomi_pool.resize(static_cast<size_t>(new_off + st.yomi_len + 1));
+                        if (st.yomi_len > 0) {
+                            std::memcpy(
+                                scratch.om_yomi_pool.data() + new_off,
+                                scratch.om_yomi_pool.data() + st.yomi_off,
+                                static_cast<size_t>(st.yomi_len) * sizeof(uint16_t)
+                            );
+                        }
+                        scratch.om_yomi_pool[static_cast<size_t>(new_off + st.yomi_len)] = vch;
+                        scratch.om_next.push_back(OmissionState{
+                            child,
+                            st.omission_occurred,
+                            new_off,
+                            st.yomi_len + 1,
+                        });
+                        continue;
+                    }
+                    int32_t matched_child[3] = {-1, -1, -1};
+                    int32_t found_cnt = 0;
+                    for (int32_t k = 0; k < deg; ++k) {
+                        const uint16_t lbl = yomi_labels.get(fl + k);
+                        for (int32_t vi = 0; vi < vcount; ++vi) {
+                            if (matched_child[vi] < 0 && lbl == vars[vi]) {
+                                matched_child[vi] = cs + k;
+                                ++found_cnt;
+                            }
+                        }
+                        if (found_cnt == vcount) break;
+                    }
+                    for (int32_t vi = 0; vi < vcount; ++vi) {
+                        const int32_t child = matched_child[vi];
+                        if (child < 0) continue;
+                        const uint16_t vch = vars[vi];
                         const int32_t new_off = static_cast<int32_t>(scratch.om_yomi_pool.size());
                         scratch.om_yomi_pool.resize(static_cast<size_t>(new_off + st.yomi_len + 1));
                         if (st.yomi_len > 0) {
