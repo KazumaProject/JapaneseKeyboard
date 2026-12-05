@@ -407,6 +407,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIM
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.PersonalCandidateMerger
 import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
+import com.kazumaproject.markdownhelperkeyboard.learning.session.LastLearnedCommitGuard
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LearningFragment
 import com.kazumaproject.markdownhelperkeyboard.ng_word.NgWordMatcher
 import com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord
@@ -2453,6 +2454,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var userDictionaryPredictionCandidateLimit: Int = 4
     private var learnDictionaryPredictionCandidateLimit: Int = 4
     private val conversionLearningSession = ConversionLearningSession()
+    private val lastLearnedCommitGuard = LastLearnedCommitGuard()
     private var learningPausedForSession: Boolean = false
     private var circularFlickWindowScale: Float? = 1.0f
     private var circularFlickDirectionCount: Int? = 4
@@ -28578,17 +28580,43 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun persistCompletedLearningSession() {
-        val entries = conversionLearningSession.finish(
+        val completed = conversionLearningSession.finishWithContext(
             learnFirstCandidate = learnFirstCandidateDictionaryPreference == true,
-        )
-        if (entries.isEmpty()) return
+        ) ?: return
         val allowMixedSymbolsAndNumbers = learnDictionaryAllowMixedSymbolsNumbersPreference
+        val nowMs = System.currentTimeMillis()
+        val rollbackPlan = synchronized(lastLearnedCommitGuard) {
+            lastLearnedCommitGuard.consumeRollbackIfCorrected(
+                newReading = completed.originalReading,
+                newOutput = completed.completeOutput,
+                nowMs = nowMs,
+            )
+        }
         ioScope.launch {
             try {
-                learnRepository.upsertLearnedDataBatch(
-                    learnDataList = entries,
+                if (rollbackPlan != null) {
+                    learnRepository.rollbackMislearnedCommit(rollbackPlan, nowMs = nowMs)
+                }
+                val insertedKeys = learnRepository.upsertLearnedDataBatchWithResult(
+                    learnDataList = completed.entries,
                     allowJapaneseWithSymbolsAndNumbers = allowMixedSymbolsAndNumbers,
+                    nowMs = nowMs,
                 )
+                val recordedEntries = completed.entries.map { entry ->
+                    LastLearnedCommitGuard.RecordedEntry(
+                        input = entry.input,
+                        output = entry.out,
+                        wasNewEntry = (entry.input to entry.out) in insertedKeys,
+                    )
+                }
+                synchronized(lastLearnedCommitGuard) {
+                    lastLearnedCommitGuard.onLearnedCommit(
+                        originalReading = completed.originalReading,
+                        committedText = completed.completeOutput,
+                        entries = recordedEntries,
+                        nowMs = nowMs,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -28635,6 +28663,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastCandidate = ""
         _keyboardSymbolViewState.update { SymbolKeyboardState() }
         conversionLearningSession.cancel()
+        synchronized(lastLearnedCommitGuard) { lastLearnedCommitGuard.clear() }
         stopDeleteLongPress()
         clearDeletedBuffer()
         refreshEditHistoryUi()
@@ -31827,6 +31856,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      */
     private fun deleteLastGraphemeOrSelection() {
         invalidateZeroQueryForEditorMutation()
+        synchronized(lastLearnedCommitGuard) { lastLearnedCommitGuard.onDeletion(1) }
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
     }
 

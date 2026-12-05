@@ -84,7 +84,7 @@ import com.kazumaproject.markdownhelperkeyboard.zeroquery.custom.CustomZeroQuery
         CustomZeroQueryEntry::class,
         TextMacro::class,
     ],
-    version = 52,
+    version = 53,
     exportSchema = false
 )
 @TypeConverters(
@@ -116,6 +116,29 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun textMacroDao(): TextMacroDao
 
     companion object {
+        val MIGRATION_52_53 = object : Migration(52, 53) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `learn_table` ADD COLUMN `baseScore` INTEGER NOT NULL DEFAULT 4500")
+                db.execSQL("ALTER TABLE `learn_table` ADD COLUMN `explicitCount` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `learn_table` ADD COLUMN `penaltyCount` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `learn_table` ADD COLUMN `isManualScore` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    UPDATE `learn_table`
+                    SET `baseScore` = CASE
+                            WHEN `score` < 2500 THEN 4500
+                            WHEN `score` > 7500 THEN 7500
+                            ELSE `score`
+                        END,
+                        `explicitCount` = CASE
+                            WHEN `usageCount` > 1 THEN `usageCount`
+                            ELSE 1
+                        END
+                    """.trimIndent()
+                )
+            }
+        }
+
         val MIGRATION_51_52 = object : Migration(51, 52) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `key_definitions` ADD COLUMN `longPressAction` TEXT")

@@ -2279,7 +2279,9 @@ class FindPath(
     private fun CandidateSource.toMask(): Int = when (this) {
         CandidateSource.LEARNED_DICTIONARY -> 1
         CandidateSource.USER_DICTIONARY -> 2
-        CandidateSource.SYSTEM, CandidateSource.UNKNOWN -> 0
+        CandidateSource.SYSTEM,
+        CandidateSource.UNKNOWN,
+        CandidateSource.WEAK_LEARNED_DICTIONARY -> 0
     }
 
     private fun candidateSourcesFromMask(mask: Int): Sequence<CandidateSource> = sequence {
@@ -2323,7 +2325,9 @@ class FindPath(
                     return CANDIDATE_TYPE_LEARNED_DICTIONARY
 
                 CandidateSource.USER_DICTIONARY -> containsUserDictionary = true
-                CandidateSource.SYSTEM, CandidateSource.UNKNOWN -> Unit
+                CandidateSource.SYSTEM,
+                CandidateSource.UNKNOWN,
+                CandidateSource.WEAK_LEARNED_DICTIONARY -> Unit
             }
         }
         if (containsUserDictionary) return CANDIDATE_TYPE_USER_DICTIONARY

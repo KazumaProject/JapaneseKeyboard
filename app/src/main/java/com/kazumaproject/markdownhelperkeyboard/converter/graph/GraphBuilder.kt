@@ -21,6 +21,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.Converte
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.GraphNodeTrace
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHalfWidthAscii
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
+import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.PosMapper
@@ -757,6 +758,7 @@ class GraphBuilder {
             }
         }
 
+        val learningNowMs = System.currentTimeMillis()
         for (i in str.indices) {
             currentCoroutineContext().ensureActive()
             var subStrCache: String? = null
@@ -808,18 +810,25 @@ class GraphBuilder {
             if (learnedWords.isNotEmpty()) foundInAnyDictionary = true
             learnedWords.forEach { learnedWord ->
                 val endIndex = i + learnedWord.input.length
+                if (endIndex <= reusablePrefixLength) return@forEach
+                val dynamicScore = LearningScorePolicy.effectiveCost(learnedWord, learningNowMs)
+                val source = if (LearningScorePolicy.isStrongLearned(learnedWord)) {
+                    CandidateSource.LEARNED_DICTIONARY
+                } else {
+                    CandidateSource.WEAK_LEARNED_DICTIONARY
+                }
                 val node = Node(
                     l = learnedWord.leftId ?: 1851.toShort(),
                     r = learnedWord.rightId ?: 1851.toShort(),
-                    score = learnedWord.score.toInt(),
-                    f = learnedWord.score.toInt(),
-                    g = learnedWord.score.toInt(),
+                    score = dynamicScore,
+                    f = dynamicScore,
+                    g = dynamicScore,
                     tango = learnedWord.out,
                     yomiUsed = learnedWord.input,
                     len = learnedWord.input.length.toShort(),
                     sPos = i,
                     mozcAttributes = mozcAttributesFor(learnedWord.leftId ?: 1851.toShort()),
-                    candidateSource = CandidateSource.LEARNED_DICTIONARY,
+                    candidateSource = source,
                 )
                 (personalNodes ?: ArrayList<Node>().also { personalNodes = it }).add(node)
                 addOrUpdateNode(graph, endIndex, node, graphNodeDedupMode, graphNodeTrace, str, "LEARN")

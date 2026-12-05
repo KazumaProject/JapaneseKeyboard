@@ -173,9 +173,15 @@ private class FakeUserTemplateDao(
 private class FakeLearnDao(
     private val entries: MutableList<LearnEntity>
 ) : LearnDao {
-    override suspend fun editEntry(id: Int, input: String, output: String, score: Int): Int {
+    override suspend fun editEntry(
+        id: Int,
+        input: String,
+        output: String,
+        score: Int,
+        isManualScore: Boolean,
+    ): Int {
         val value = entries.firstOrNull { it.id == id } ?: return 0
-        updateLearnedData(value.copy(input = input, out = output, score = score))
+        updateLearnedData(value.copy(input = input, out = output, score = score, isManualScore = isManualScore))
         return 1
     }
     override suspend fun deleteById(id: Int) { entries.removeAll { it.id == id } }
@@ -209,6 +215,14 @@ private class FakeLearnDao(
     override fun all(): Flow<List<LearnEntity>> = flowOf(entries)
 
     override suspend fun getAllSuspend(): List<LearnEntity> = entries
+
+    override suspend fun countAll(): Int = entries.size
+
+    override suspend fun deleteRejectedEntries(): Int = 0
+
+    override suspend fun deleteStaleOneShotPhrases(cutoffMs: Long): Int = 0
+
+    override suspend fun deleteOldestLowUsageEntries(limit: Int): Int = 0
 
     override suspend fun insertAll(learnDataList: List<LearnEntity>) {
         learnDataList.forEach { insert(it) }
