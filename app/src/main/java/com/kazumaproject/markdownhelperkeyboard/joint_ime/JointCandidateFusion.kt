@@ -246,60 +246,32 @@ object JointCandidateFusion {
             .sortedByDescending { it.finalScore }
             .toMutableList()
 
-        // Pool-independent raw-nat hysteresis: keep Layer A's incumbent Rank #1 unless the top
-        // challenger beats it by at least `effectivePromotionMargin`.
-        // Apply the stronger `cleanPromotionMarginNats` whenever there is no external context AND
-        // either Layer A's incumbent is clean OR the challenger has the exact same corrected reading
-        // as the incumbent (i.e. a same-reading homophone swap such as `中野です` vs `仲のです`
-        // inside a dakuten-omitted or typo-corrected sentence like `わたしのなまえはなかのてす`).
+        // Pool-independent raw-nat hysteresis: keep Layer A's incumbent Rank #1 unless an eligible
+        // challenger ahead of it beats it by its required promotion margin & LM floor.
+        // If the highest-scoring candidate is blocked by a channel-specific guard (e.g. a
+        // `PURE_OMISSION` candidate failing the omission guard), re-select the best eligible
+        // remaining challenger (such as another clean exact-reading homophone) before falling back
+        // to the Layer A incumbent.
         if (incumbentSurface != null && unProtected.size > 1) {
             val incIdx = unProtected.indexOfFirst { it.input.surface == incumbentSurface }
             if (incIdx > 0) {
-                val sameReadingSwap = unProtected[0].input.reading == unProtected[incIdx].input.reading
-                val isOrthographyPair = NumeralCounterOrthography.isOrthographyEquivalentPair(
-                    surfaceA = unProtected[0].input.surface,
-                    surfaceB = unProtected[incIdx].input.surface,
-                    reading = unProtected[0].input.reading,
-                )
-                val applyCleanGate = (incumbentIsClean || sameReadingSwap) &&
-                    !hasExternalContext &&
-                    !isOrthographyPair
-                val applyPureOmissionGuard = incumbentIsClean &&
-                    hasExternalContext &&
-                    !isOrthographyPair &&
-                    unProtected[0].channel == EditChannel.PURE_OMISSION
-                var effectivePromotionMargin = if (isOrthographyPair) {
-                    config.orthographyPromotionMarginNats
-                } else {
-                    config.minPromotionMarginNats
-                }
-                if (applyCleanGate) {
-                    effectivePromotionMargin = maxOf(
-                        effectivePromotionMargin,
-                        config.cleanPromotionMarginNats,
+                val incumbentCandidate = unProtected[incIdx]
+                val winnerIdx = (0 until incIdx).firstOrNull { candidateIdx ->
+                    canPromoteChallengerOverIncumbent(
+                        challenger = unProtected[candidateIdx],
+                        incumbent = incumbentCandidate,
+                        incumbentIsClean = incumbentIsClean,
+                        hasExternalContext = hasExternalContext,
+                        hasRightContext = hasRightContext,
+                        config = config,
                     )
                 }
-                if (applyPureOmissionGuard) {
-                    val omissionMargin = if (hasRightContext) {
-                        config.pureOmissionWithRightPromotionMarginNats
-                    } else {
-                        config.pureOmissionLeftOnlyPromotionMarginNats
-                    }
-                    effectivePromotionMargin = maxOf(effectivePromotionMargin, omissionMargin)
-                }
-                val rawLmDelta = unProtected[0].lmScore - unProtected[incIdx].lmScore
-                val pureOmissionMinLm = if (hasRightContext) {
-                    config.pureOmissionWithRightMinLmAdvantageNats
-                } else {
-                    config.pureOmissionLeftOnlyMinLmAdvantageNats
-                }
-                val failedLmFloor = (applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats) ||
-                    (applyPureOmissionGuard && rawLmDelta < pureOmissionMinLm)
-                if ((effectivePromotionMargin > 0f && unProtected[0].finalScore < unProtected[incIdx].finalScore + effectivePromotionMargin) ||
-                    failedLmFloor
-                ) {
+                if (winnerIdx == null) {
                     val inc = unProtected.removeAt(incIdx)
                     unProtected.add(0, inc)
+                } else if (winnerIdx > 0) {
+                    val winner = unProtected.removeAt(winnerIdx)
+                    unProtected.add(0, winner)
                 }
             }
         }
@@ -331,6 +303,58 @@ object JointCandidateFusion {
             addAll(unProtected)
             addAll(suppressed)
         }
+    }
+
+    private fun canPromoteChallengerOverIncumbent(
+        challenger: FusedCandidate,
+        incumbent: FusedCandidate,
+        incumbentIsClean: Boolean,
+        hasExternalContext: Boolean,
+        hasRightContext: Boolean,
+        config: Config,
+    ): Boolean {
+        val sameReadingSwap = challenger.input.reading == incumbent.input.reading
+        val isOrthographyPair = NumeralCounterOrthography.isOrthographyEquivalentPair(
+            surfaceA = challenger.input.surface,
+            surfaceB = incumbent.input.surface,
+            reading = challenger.input.reading,
+        )
+        val applyCleanGate = (incumbentIsClean || sameReadingSwap) &&
+            !hasExternalContext &&
+            !isOrthographyPair
+        val applyPureOmissionGuard = incumbentIsClean &&
+            hasExternalContext &&
+            !isOrthographyPair &&
+            challenger.channel == EditChannel.PURE_OMISSION
+        var effectivePromotionMargin = if (isOrthographyPair) {
+            config.orthographyPromotionMarginNats
+        } else {
+            config.minPromotionMarginNats
+        }
+        if (applyCleanGate) {
+            effectivePromotionMargin = maxOf(
+                effectivePromotionMargin,
+                config.cleanPromotionMarginNats,
+            )
+        }
+        if (applyPureOmissionGuard) {
+            val omissionMargin = if (hasRightContext) {
+                config.pureOmissionWithRightPromotionMarginNats
+            } else {
+                config.pureOmissionLeftOnlyPromotionMarginNats
+            }
+            effectivePromotionMargin = maxOf(effectivePromotionMargin, omissionMargin)
+        }
+        val rawLmDelta = challenger.lmScore - incumbent.lmScore
+        val pureOmissionMinLm = if (hasRightContext) {
+            config.pureOmissionWithRightMinLmAdvantageNats
+        } else {
+            config.pureOmissionLeftOnlyMinLmAdvantageNats
+        }
+        val failedLmFloor = (applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats) ||
+            (applyPureOmissionGuard && rawLmDelta < pureOmissionMinLm)
+        if (failedLmFloor) return false
+        return !(effectivePromotionMargin > 0f && challenger.finalScore < incumbent.finalScore + effectivePromotionMargin)
     }
 
     internal fun lengthPenaltyPhi(extraChars: Int): Float =
