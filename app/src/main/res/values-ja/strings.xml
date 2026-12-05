@@ -693,6 +693,7 @@
     <string name="learn_dictionary_entry_phrase">全文</string>
     <string name="learn_dictionary_entry_segment">文節</string>
     <string name="candidate_action_forget_learning">この学習だけ忘れる</string>
+    <string name="candidate_action_forgot_learning_segments">「%1$s」の学習を削除しました</string>
     <string name="learning_paused_message">学習を一時停止しました</string>
     <string name="learning_resumed_message">学習を再開しました</string>
     <string name="data_not_found_string">データが見つかりませんでした。</string>

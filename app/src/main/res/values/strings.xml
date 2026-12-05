@@ -734,6 +734,7 @@
     <string name="learn_dictionary_entry_phrase">Full phrase</string>
     <string name="learn_dictionary_entry_segment">Segment</string>
     <string name="candidate_action_forget_learning">Forget only this learned entry</string>
+    <string name="candidate_action_forgot_learning_segments">Forgot learned entry: %1$s</string>
     <string name="learning_paused_message">Learning paused</string>
     <string name="learning_resumed_message">Learning resumed</string>
     <string name="score_string">Score</string>

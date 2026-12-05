@@ -1424,7 +1424,7 @@ class FindPath(
                             length = length.toUByte(),
                             score = element.priorityCost,
                             leftId = element.next?.node?.l,
-                            rightId = element.next?.node?.r,
+                            rightId = lastRealNodeFromPath(element)?.r ?: element.next?.node?.r,
                         )
                         resultFinal.add(candidate)
                         if (isTailPred) tailPredCount++ else nonPredCount++
@@ -1824,7 +1824,7 @@ class FindPath(
                     length = length.toUByte(),
                     score = pCost,
                     leftId = firstReal?.l,
-                    rightId = firstReal?.r,
+                    rightId = realNodes.lastOrNull()?.r ?: firstReal?.r,
                 )
             )
             if (seedPaths != null && seedPaths.size < MAX_HOMOPHONE_SEED_PATHS && realNodes.size >= 2) {
@@ -2682,7 +2682,7 @@ class FindPath(
                                 hasTailIncompleteSignal(element, connectionMatrix),
                             score = totalCost,
                             leftId = element.next?.node?.l,
-                            rightId = element.next?.node?.r,
+                            rightId = lastRealNodeFromPath(element)?.r ?: element.next?.node?.r,
                         )
                         resultFinal.add(candidate)
                         if (isTailPred) tailPredCount++ else nonPredCount++
@@ -2997,7 +2997,7 @@ class FindPath(
                             node.second
                         },
                         leftId = node.first.next?.l,
-                        rightId = node.first.next?.r,
+                        rightId = lastRealNodeFromNode(node.first)?.r ?: node.first.next?.r,
                     )
                     resultFinal.add(candidate)
                 }
@@ -3621,7 +3621,7 @@ class FindPath(
             length = length.toUByte(),
             score = bestTotal,
             leftId = reversed.first().l,
-            rightId = reversed.first().r,
+            rightId = reversed.last().r,
         )
     }
 
@@ -3642,6 +3642,31 @@ class FindPath(
             current = current.next
         }
         return result
+    }
+
+    private fun lastRealNodeFromPath(path: PathQueueElement): Node? {
+        var lastReal: Node? = null
+        var current: PathQueueElement? = path
+        while (current != null) {
+            val node = current.node
+            if (node.tango != "BOS" && node.tango != "EOS") {
+                lastReal = node
+            }
+            current = current.next
+        }
+        return lastReal
+    }
+
+    private fun lastRealNodeFromNode(start: Node): Node? {
+        var lastReal: Node? = null
+        var current: Node? = start
+        while (current != null) {
+            if (current.tango != "BOS" && current.tango != "EOS") {
+                lastReal = current
+            }
+            current = current.next
+        }
+        return lastReal
     }
 
     private fun isPureKanaString(s: String): Boolean {
@@ -3832,7 +3857,7 @@ class FindPath(
                 length = length.toUByte(),
                 score = totalCost,
                 leftId = replacedNodes.first().l,
-                rightId = replacedNodes.first().r,
+                rightId = replacedNodes.last().r,
             )
             produced.add(ScoredSwap(cand, deprioritizeKanaEcho))
         }

@@ -405,6 +405,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKa
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
+import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.PersonalCandidateMerger
 import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LearningFragment
 import com.kazumaproject.markdownhelperkeyboard.ng_word.NgWordMatcher
@@ -13540,7 +13541,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun shouldShowCandidateLongPressActions(candidate: Candidate): Boolean {
         if (candidate.type == CANDIDATE_TYPE_TEXT_MACRO) return false
-        return candidate.type == CANDIDATE_TYPE_LEARNED_DICTIONARY ||
+        val isLearnedCandidate = candidate.type == CANDIDATE_TYPE_LEARNED_DICTIONARY ||
+            com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin.LEARNED_DICTIONARY in candidate.dictionaryOrigins
+        return isLearnedCandidate ||
             isNgWordEnable == true ||
             gemmaTranslationManager.isTranslationAvailable()
     }
@@ -13588,8 +13591,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         promptTemplates: List<GemmaPromptTemplate>,
         request: KeyboardPopupRequest,
     ) {
+        val isLearnedCandidate = candidate.type == CANDIDATE_TYPE_LEARNED_DICTIONARY ||
+            com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin.LEARNED_DICTIONARY in candidate.dictionaryOrigins
         val actions = buildList {
-            if (candidate.type == CANDIDATE_TYPE_LEARNED_DICTIONARY) {
+            if (isLearnedCandidate) {
                 add(CandidateLongPressAction.ForgetLearnedEntry)
             }
             if (isNgWordEnable == true) {
@@ -13621,12 +13626,40 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 CandidateLongPressAction.ForgetLearnedEntry -> {
                     val reading = resolveLearnedCandidateReading(insertString, candidate)
                     if (reading.isNotEmpty()) {
+                        val segmentPairs = buildLearnedSegmentPairsForDeletion(
+                            insertString = insertString,
+                            reading = reading,
+                            candidate = candidate,
+                        )
                         ioScope.launch {
-                            learnRepository.deleteByInputAndOutput(
+                            val deletedCount = learnRepository.deleteByInputAndOutput(
                                 input = reading,
                                 output = candidate.string,
                             )
+                            val deletedSegments = if (deletedCount == 0) {
+                                val fromSegments = learnRepository.deleteMatchingEntries(segmentPairs)
+                                if (fromSegments.isNotEmpty()) {
+                                    fromSegments
+                                } else {
+                                    val fallbackPairs = findFallbackLearnedPairsInReading(
+                                        reading = reading,
+                                        candidateOutput = candidate.string,
+                                    )
+                                    learnRepository.deleteMatchingEntries(fallbackPairs)
+                                }
+                            } else {
+                                emptyList()
+                            }
                             withContext(Dispatchers.Main) {
+                                if (deletedCount == 0 && deletedSegments.isNotEmpty()) {
+                                    val forgottenWords = deletedSegments.joinToString("・") { it.second }
+                                    showToastMessage(
+                                        getString(
+                                            R.string.candidate_action_forgot_learning_segments,
+                                            forgottenWords,
+                                        )
+                                    )
+                                }
                                 requestCandidateRefresh(CandidateShowFlag.Updating)
                             }
                         }
@@ -13793,6 +13826,50 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidate.yomi?.takeIf { it.isNotEmpty() }?.let { return it }
         val readingLength = candidate.length.toInt().coerceAtMost(insertString.length)
         return insertString.take(readingLength)
+    }
+
+    private fun buildLearnedSegmentPairsForDeletion(
+        insertString: String,
+        reading: String,
+        candidate: Candidate,
+    ): List<Pair<String, String>> {
+        val segments = candidate.conversionSegments.takeIf { it.isNotEmpty() }
+            ?: if (latestCandidateSegmentInput == insertString) {
+                latestCandidateSegmentsByString[candidate.string].orEmpty()
+            } else {
+                emptyList()
+            }
+        if (segments.isEmpty()) return emptyList()
+        val source = if (reading.length >= insertString.length) reading else insertString
+        return segments.mapNotNull { seg ->
+            if (seg.inputStart < 0 || seg.inputEnd > source.length || seg.inputStart >= seg.inputEnd) {
+                null
+            } else {
+                val segReading = source.substring(seg.inputStart, seg.inputEnd)
+                if (segReading.isNotEmpty() && seg.output.isNotEmpty()) {
+                    segReading to seg.output
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    private suspend fun findFallbackLearnedPairsInReading(
+        reading: String,
+        candidateOutput: String,
+    ): List<Pair<String, String>> {
+        if (reading.isEmpty() || candidateOutput.isEmpty()) return emptyList()
+        val matches = LinkedHashSet<Pair<String, String>>()
+        for (start in reading.indices) {
+            val prefixes = learnRepository.findCommonPrefixes(reading.substring(start))
+            for (entity in prefixes) {
+                if (entity.out.isNotEmpty() && candidateOutput.contains(entity.out)) {
+                    matches.add(entity.input to entity.out)
+                }
+            }
+        }
+        return matches.toList()
     }
 
     private fun handleSelectedTextSelection(selectedText: String) {
@@ -28156,6 +28233,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun commitCurrentHenkanForNewInput() {
         if (!isHenkan.get()) return
 
+        recordCurrentHenkanLearningForAutoCommit()
         val currentHenkanText = resolveCurrentHenkanCommitText()
         suppressedSelectionCleanupCount += 1
 
@@ -28171,6 +28249,124 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         resetFlagsEnterKeyNotHenkan()
+    }
+
+    private fun recordCurrentHenkanLearningForAutoCommit() {
+        bunsetsuConversionSession?.let { session ->
+            recordBunsetsuLearning(
+                originalReading = session.rawInput,
+                segments = session.segments,
+                complete = session.tailText.isEmpty(),
+            )
+            return
+        }
+
+        val currentInput = inputString.value
+        if (currentInput.isEmpty()) return
+        val suggestions = suggestionAdapter?.suggestions.orEmpty()
+        if (suggestions.isEmpty()) return
+        val requestedIndex = if (suggestionClickNum <= 0) {
+            0
+        } else {
+            (suggestionClickNum - 1).coerceAtMost(suggestions.lastIndex)
+        }
+        val selectedIndex = resolveNonLoadingCandidateIndex(
+            suggestions = suggestions,
+            insertString = currentInput,
+            requestedIndex = requestedIndex
+        ) ?: return
+        val candidate = suggestions[selectedIndex]
+        if (!isAutoCommitLearnableCandidate(candidate)) return
+
+        val commitString = getCandidateCommitString(candidate)
+        val candidateLength = candidate.length.toInt()
+        val currentMode = currentInputModeForSession
+        when {
+            currentInput.length == candidateLength -> {
+                recordCandidateLearning(
+                    currentInputMode = currentMode,
+                    originalReading = currentInput + stringInTail.get(),
+                    segmentReading = currentInput,
+                    output = commitString,
+                    candidate = candidate,
+                    candidateIndex = selectedIndex,
+                    complete = stringInTail.get().isEmpty(),
+                )
+            }
+
+            currentInput.length > candidateLength && candidateLength > 0 -> {
+                recordCandidateLearning(
+                    currentInputMode = currentMode,
+                    originalReading = currentInput + stringInTail.get(),
+                    segmentReading = currentInput.substring(0, candidateLength),
+                    output = commitString,
+                    candidate = candidate,
+                    candidateIndex = selectedIndex,
+                    complete = false,
+                )
+            }
+
+            else -> {
+                recordPredictionCandidateLearningIfEligible(
+                    insertString = currentInput,
+                    candidate = candidate,
+                    output = commitString,
+                    currentInputMode = currentMode,
+                    position = selectedIndex,
+                )
+            }
+        }
+    }
+
+    private fun isAutoCommitLearnableCandidate(candidate: Candidate): Boolean =
+        when (candidate.type.toInt()) {
+            CANDIDATE_TYPE_TEXT_MACRO.toInt(),
+            CANDIDATE_TYPE_CALCULATION.toInt(),
+            CANDIDATE_TYPE_UNIT_CONVERSION.toInt(),
+            CANDIDATE_TYPE_UTILITY_LITERAL.toInt(),
+            CANDIDATE_TYPE_FORMULA_UNICODE.toInt(),
+            CANDIDATE_TYPE_FORMULA_TEX.toInt(),
+            CANDIDATE_TYPE_KANA_TYPO_CORRECTION.toInt(),
+            11,
+            12,
+            13,
+            CANDIDATE_TYPE_FULL_WIDTH_SYMBOL.toInt(),
+            CANDIDATE_TYPE_HALF_WIDTH_SYMBOL.toInt(),
+            14,
+            15,
+            28,
+            30,
+            CANDIDATE_TYPE_TIME.toInt(),
+            CANDIDATE_TYPE_ERA.toInt(),
+            CANDIDATE_TYPE_USER_TEMPLATE.toInt(),
+            GemmaTranslationManager.TRANSLATED_CANDIDATE_TYPE,
+            GemmaTranslationManager.PROMPT_RESULT_CANDIDATE_TYPE -> false
+
+            else -> true
+        }
+
+    private fun recordPredictionCandidateLearningIfEligible(
+        insertString: String,
+        candidate: Candidate,
+        output: String,
+        currentInputMode: InputMode,
+        position: Int,
+    ) {
+        val predictionReading = candidate.yomi?.takeIf {
+            it.isNotEmpty() &&
+                it.length <= ConversionLearningSession.MAX_PHRASE_OUTPUT_LENGTH &&
+                it.startsWith(insertString)
+        } ?: return
+        recordCandidateLearning(
+            currentInputMode = currentInputMode,
+            originalReading = predictionReading,
+            segmentReading = predictionReading,
+            output = output,
+            candidate = candidate,
+            candidateIndex = position,
+            complete = true,
+            explicitlySelected = true,
+        )
     }
 
     private fun handlePartialOrExcessLength(
@@ -28192,6 +28388,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 complete = false,
             )
             stringInTail.set(insertString.substring(candidateLength))
+        } else if (insertString.length < candidateLength) {
+            recordPredictionCandidateLearningIfEligible(
+                insertString = insertString,
+                candidate = candidate,
+                output = candidateString,
+                currentInputMode = currentInputMode,
+                position = position,
+            )
         }
         commitAndClearInput(candidateString)
     }
@@ -28251,7 +28455,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 commitAndClearInput(readingCorrection.first)
             }
 
-            9,
+            9 -> {
+                recordPredictionCandidateLearningIfEligible(
+                    insertString = insertString,
+                    candidate = candidate,
+                    output = candidate.string,
+                    currentInputMode = currentInputMode,
+                    position = position,
+                )
+                commitAndClearInput(candidate.string)
+            }
+
             11,
             12,
             13,
@@ -28314,6 +28528,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidate: Candidate,
         candidateIndex: Int,
         complete: Boolean,
+        explicitlySelected: Boolean = false,
     ) {
         if (currentInputMode != InputMode.ModeJapanese || !isLearningWriteEnabled()) {
             conversionLearningSession.cancel()
@@ -28328,6 +28543,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 candidateIndex = candidateIndex,
                 leftId = candidate.leftId,
                 rightId = candidate.rightId,
+                explicitlySelected = explicitlySelected,
             )
         )
         if (complete) persistCompletedLearningSession()
@@ -29618,17 +29834,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (insertString.length <= prefixMatchNumber) {
                     emptyList()
                 } else {
-                    suggestionLearnRepository.predictiveSearchByInput(
-                        prefix = insertString, limit = learnDictionaryPredictionCandidateLimit
+                    PersonalCandidateMerger.filterLearnedPredictions(
+                        input = insertString,
+                        entries = suggestionLearnRepository.predictiveSearchByInput(
+                            prefix = insertString, limit = learnDictionaryPredictionCandidateLimit
+                        ),
                     ).map {
                         Candidate(
                             string = it.out,
                             type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
-                            length = (it.input.length).toUByte(),
+                            length = (it.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
                             score = it.score,
                             yomi = it.input,
+                            leftId = it.leftId,
+                            rightId = it.rightId,
                         )
-                    }.sortedBy { it.score }
+                    }
                 }
             } else {
                 emptyList()
@@ -29653,14 +29874,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val resultFromUserTemplate = userTemplateDeferred.await()
         val resultFromLearnDictionary = learnDictionaryDeferred.await()
 
-        val result = if (conversionCandidatesRomajiEnablePreference == true) {
-            val romajiConversionResultList: List<Candidate> = withContext(Dispatchers.Default) {
-                getRomajiCandidates(insertString = insertString)
+        val romajiConversionResultList: List<Candidate> =
+            if (conversionCandidatesRomajiEnablePreference == true) {
+                withContext(Dispatchers.Default) {
+                    getRomajiCandidates(insertString = insertString)
+                }
+            } else {
+                emptyList()
             }
-            resultFromLearnDictionary + resultFromUserTemplate + resultFromUserDictionary + engineCandidates + romajiConversionResultList
-        } else {
-            resultFromLearnDictionary + resultFromUserTemplate + resultFromUserDictionary + engineCandidates
-        }
+        val result = PersonalCandidateMerger.merge(
+            input = insertString,
+            isPredictionMode = true,
+            learnedCandidates = resultFromLearnDictionary,
+            userTemplates = resultFromUserTemplate,
+            userDictionaryCandidates = resultFromUserDictionary,
+            engineCandidates = engineCandidates,
+            romajiCandidates = romajiConversionResultList,
+        )
 
         val filteredCandidates = result.filter { candidate ->
             !NgWordMatcher.matchesAny(insertString, candidate.string, ngWords)
@@ -29732,18 +29962,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     if (insertString.length <= prefixMatchNumber) {
                         emptyList()
                     } else {
-                        suggestionLearnRepository.predictiveSearchByInput(
-                            prefix = insertString,
-                            limit = learnDictionaryPredictionCandidateLimit,
+                        PersonalCandidateMerger.filterLearnedPredictions(
+                            input = insertString,
+                            entries = suggestionLearnRepository.predictiveSearchByInput(
+                                prefix = insertString,
+                                limit = learnDictionaryPredictionCandidateLimit,
+                            ),
                         ).map {
                             Candidate(
                                 string = it.out,
                                 type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
-                                length = (it.input.length).toUByte(),
+                                length = (it.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
                                 score = it.score,
                                 yomi = it.input,
+                                leftId = it.leftId,
+                                rightId = it.rightId,
                             )
-                        }.sortedBy { it.score }
+                        }
                     }
                 }
             } else {
@@ -29776,17 +30011,25 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         engineResult?.let {
             Timber.d("handleJapaneseModeSpaceKeyWithBunsetsu: ${it.primarySplitPositions} ${isHenkan.get()} $ngWords $insertString ${it.splitPatterns}")
         }
-        val result = if (conversionCandidatesRomajiEnablePreference == true) {
-            val romajiConversionResultList: List<Candidate> =
+        val romajiConversionResultList: List<Candidate> =
+            if (conversionCandidatesRomajiEnablePreference == true) {
                 measureDebugStage("IMEService.getSuggestionList.romajiCandidates") {
                     withContext(Dispatchers.Default) {
                         getRomajiCandidates(insertString = insertString)
                     }
                 }
-            resultFromLearnDictionary + resultFromUserTemplate + resultFromUserDictionary + engineCandidates + romajiConversionResultList
-        } else {
-            resultFromLearnDictionary + resultFromUserTemplate + resultFromUserDictionary + engineCandidates
-        }
+            } else {
+                emptyList()
+            }
+        val result = PersonalCandidateMerger.merge(
+            input = insertString,
+            isPredictionMode = true,
+            learnedCandidates = resultFromLearnDictionary,
+            userTemplates = resultFromUserTemplate,
+            userDictionaryCandidates = resultFromUserDictionary,
+            engineCandidates = engineCandidates,
+            romajiCandidates = romajiConversionResultList,
+        )
         val filteredCandidates = measureDebugStage("IMEService.getSuggestionList.ngWordFilterDistinct") {
             result.filter { candidate ->
                 !NgWordMatcher.matchesAny(insertString, candidate.string, ngWords)
@@ -29874,19 +30117,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 suggestionLearnRepository != null
             ) {
                 withContext(Dispatchers.IO) {
-                    val prefixMatchNumber = (learnPredictionPreference ?: 4) - 1
-                    if (insertString.length <= prefixMatchNumber) return@withContext emptyList<Candidate>()
-                    suggestionLearnRepository.predictiveSearchByInput(
-                        prefix = insertString, limit = learnDictionaryPredictionCandidateLimit
-                    ).map {
-                        Candidate(
-                            string = it.out,
-                            type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
-                            length = (it.input.length).toUByte(),
-                            score = it.score,
-                            yomi = it.input,
+                    suggestionLearnRepository.findExactMatchesForConversion(insertString)
+                        .sortedWith(
+                            compareBy<com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity> { it.score }
+                                .thenByDescending { it.lastUsedAt }
                         )
-                    }.sortedBy { it.score }
+                        .map {
+                            Candidate(
+                                string = it.out,
+                                type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
+                                length = (it.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
+                                score = it.score,
+                                yomi = it.input,
+                                leftId = it.leftId,
+                                rightId = it.rightId,
+                            )
+                        }
                 }
             } else {
                 emptyList()
@@ -29906,14 +30152,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val engineResult = coreResult.bunsetsuResult
         val engineCandidates = coreResult.candidates
 
-        val result = if (conversionCandidatesRomajiEnablePreference == true) {
-            val romajiConversionResultList: List<Candidate> = withContext(Dispatchers.Default) {
-                getRomajiCandidates(insertString = insertString)
+        val romajiConversionResultList: List<Candidate> =
+            if (conversionCandidatesRomajiEnablePreference == true) {
+                withContext(Dispatchers.Default) {
+                    getRomajiCandidates(insertString = insertString)
+                }
+            } else {
+                emptyList()
             }
-            resultFromLearnDictionary + resultFromUserTemplate + resultFromUserDictionary + engineCandidates + romajiConversionResultList
-        } else {
-            resultFromLearnDictionary + resultFromUserTemplate + resultFromUserDictionary + engineCandidates
-        }
+        val result = PersonalCandidateMerger.merge(
+            input = insertString,
+            isPredictionMode = false,
+            learnedCandidates = resultFromLearnDictionary,
+            userTemplates = resultFromUserTemplate,
+            userDictionaryCandidates = resultFromUserDictionary,
+            engineCandidates = engineCandidates,
+            romajiCandidates = romajiConversionResultList,
+        )
 
         val filteredCandidates = result.filter { candidate ->
             !NgWordMatcher.matchesAny(insertString, candidate.string, ngWords)
@@ -29964,11 +30219,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 candidates = DateCandidateComposer.compose(input, candidates, dateCandidateConfig),
             )
         }
+        if (candidateSegmentsByString.isNotEmpty()) {
+            latestCandidateSegmentInput = input
+            latestCandidateSegmentsByString = candidateSegmentsByString
+        }
         return if (appPreference.candidate_order_override_enable_preference == true) {
-            if (candidateSegmentsByString.isNotEmpty()) {
-                latestCandidateSegmentInput = input
-                latestCandidateSegmentsByString = candidateSegmentsByString
-            }
             measureDebugStage("IMEService.candidateOrderOverride") {
                 candidateOrderOverrideRepository.applyOrderFromSnapshot(
                     input = input,
