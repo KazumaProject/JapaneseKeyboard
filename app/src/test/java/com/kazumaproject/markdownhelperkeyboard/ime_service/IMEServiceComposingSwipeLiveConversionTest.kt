@@ -14,6 +14,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCan
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
+import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
@@ -72,7 +73,15 @@ class IMEServiceComposingSwipeLiveConversionTest {
     private val editor = FakeEditor()
     private var nowUptimeMs = 10_000L
 
-    private val service = spy(IMEService()).also {
+    private val service = spy(
+        IMEService().also { raw ->
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                raw,
+                "attachBaseContext",
+                ClassParameter.from(Context::class.java, context),
+            )
+        }
+    ).also {
         doReturn(editor).`when`(it).getCurrentInputConnection()
         ReflectionHelpers.setField(
             it,
@@ -93,11 +102,6 @@ class IMEServiceComposingSwipeLiveConversionTest {
                 },
                 copyText = { text -> android.text.SpannableString(text) },
             ),
-        )
-        ReflectionHelpers.callInstanceMethod<Unit>(
-            it,
-            "attachBaseContext",
-            ClassParameter.from(Context::class.java, context),
         )
         it.appPreference = mock(AppPreference::class.java)
         ReflectionHelpers.setField(it, "listAdapter", mock(FloatingCandidateListAdapter::class.java))
@@ -374,5 +378,80 @@ class IMEServiceComposingSwipeLiveConversionTest {
         service.onUpdateSelection(8, 8, 11, 11, 0, 14)
         assertEquals("あしたはとうきょうにい", inputFlow.value)
         assertEquals("きます", tailRef.get())
+    }
+
+    @Test
+    fun tappingStalePreSwipeCandidateBeforeRefreshIsIgnoredUntilNewRangeCandidatesPublish() {
+        val tokyo = Candidate(
+            string = "東京",
+            type = 1,
+            length = 5u,
+            score = 100,
+            conversionSegments = listOf(CandidateConversionSegment(0, 5, "東京")),
+        )
+        applyLiveCandidate(
+            reading = "とうきょう",
+            candidate = tokyo,
+        )
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "publishSuggestionCandidates",
+            ClassParameter.from(String::class.java, "とうきょう"),
+            ClassParameter.from(List::class.java, listOf(tokyo)),
+            ClassParameter.from(List::class.java, listOf(tokyo)),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        assertEquals("東京", editor.content.toString())
+
+        // Shrink range inside "東京" (offset 1) -> prefix "とう", tail "きょう".
+        swipeCaretTo(1)
+        assertEquals("とう", inputFlow.value)
+        assertEquals("きょう", tailRef.get())
+        assertEquals("とうきょう", editor.content.toString())
+
+        // Before candidate refresh for "とう" completes, tapping stale "東京" must NOT commit it.
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, tokyo),
+            ClassParameter.from(String::class.java, inputFlow.value),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(tokyo)),
+        )
+        assertEquals("とう", inputFlow.value)
+        assertEquals("きょう", tailRef.get())
+        assertEquals("とうきょう", editor.content.toString())
+        assertEquals(0, editor.composingStart())
+        assertEquals(5, editor.composingEnd())
+
+        // Once candidates for the resized range "とう" are published, tapping "東" commits cleanly.
+        val tou = Candidate(
+            string = "東",
+            type = 1,
+            length = 2u,
+            score = 100,
+            conversionSegments = listOf(CandidateConversionSegment(0, 2, "東")),
+        )
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "publishSuggestionCandidates",
+            ClassParameter.from(String::class.java, "とう"),
+            ClassParameter.from(List::class.java, listOf(tou)),
+            ClassParameter.from(List::class.java, listOf(tou)),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, tou),
+            ClassParameter.from(String::class.java, inputFlow.value),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(tou)),
+        )
+        assertEquals("東", editor.content.toString())
+        assertEquals("", inputFlow.value)
+        assertEquals("きょう", tailRef.get())
     }
 }

@@ -922,6 +922,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var currentInlineSuggestionViews: List<View> = emptyList()
     private var currentCandidateStripCandidates: List<Candidate> = emptyList()
     private var currentCandidateStripFullCandidates: List<Candidate> = emptyList()
+    private var currentCandidateStripInput: String? = null
+    private var currentFloatingSuggestionsInput: String? = null
+    private var staleCandidatesAwaitingEditorBoundaryRefresh = false
+    private var staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
     private var currentCandidateStripContent: CandidateStripContent = CandidateStripContent.Empty
     private var pendingZeroQueryKeyAfterCommit: String? = null
     private var zeroQueryCandidates: List<Candidate> = emptyList()
@@ -1330,11 +1334,31 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun setSuggestionAdapterSuggestionsOnMain(candidates: List<Candidate>) {
+    private fun isDisplayedCandidateStaleForInput(
+        insertString: String,
+        displayedInput: String? = currentCandidateStripInput,
+        awaitingBoundaryRefresh: Boolean = staleCandidatesAwaitingEditorBoundaryRefresh,
+    ): Boolean {
+        if (insertString.isEmpty()) return false
+        if (awaitingBoundaryRefresh) return true
+        return displayedInput != null && displayedInput != insertString
+    }
+
+    private fun setSuggestionAdapterSuggestionsOnMain(
+        candidates: List<Candidate>,
+        input: String? = null,
+    ) {
         runOnMainThread {
             measureDebugSection("IMEService.setSuggestionAdapterSuggestionsOnMain") {
                 collapseShortcutEntryExpansion(refreshContent = false)
                 currentCandidateStripCandidates = candidates
+                if (candidates.isEmpty()) {
+                    currentCandidateStripInput = null
+                    staleCandidatesAwaitingEditorBoundaryRefresh = false
+                } else if (input != null) {
+                    currentCandidateStripInput = input
+                    staleCandidatesAwaitingEditorBoundaryRefresh = false
+                }
                 refreshCandidateStripContent()
             }
         }
@@ -1342,13 +1366,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun setSuggestionAdaptersOnMain(
         candidates: List<Candidate>,
-        fullCandidates: List<Candidate> = candidates
+        fullCandidates: List<Candidate> = candidates,
+        input: String? = null,
     ) {
         runOnMainThread {
             measureDebugSection("IMEService.setSuggestionAdaptersOnMain") {
                 collapseShortcutEntryExpansion(refreshContent = false)
                 currentCandidateStripCandidates = candidates
                 currentCandidateStripFullCandidates = fullCandidates
+                currentCandidateStripInput =
+                    if (candidates.isEmpty() && fullCandidates.isEmpty()) null else input
+                staleCandidatesAwaitingEditorBoundaryRefresh = false
                 refreshCandidateStripContent()
             }
         }
@@ -1375,6 +1403,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         collapseShortcutEntryExpansion(refreshContent = false)
         currentCandidateStripCandidates = candidates
         currentCandidateStripFullCandidates = fullCandidates
+        currentCandidateStripInput =
+            input.takeIf { candidates.isNotEmpty() || fullCandidates.isNotEmpty() }
+        staleCandidatesAwaitingEditorBoundaryRefresh = false
         refreshCandidateStripContent(
             candidatesShown = commitInitialCandidates || shortcutToolbarHiddenForCandidates,
             commitInitialCandidates = commitInitialCandidates,
@@ -1842,7 +1873,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (!shouldApplyCandidateResult(insertString, token)) return@withContext
             updateSuggestionsForFloatingCandidate(
                 suggestions = candidates,
-                highlightedAbsoluteIndex = highlightedAbsoluteIndex
+                highlightedAbsoluteIndex = highlightedAbsoluteIndex,
+                input = insertString,
             )
         }
     }
@@ -3728,6 +3760,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 suggestion.sourceId?.let(::executeTextMacro)
                 return@suggestionClick
             }
+            if (isDisplayedCandidateStaleForInput(
+                    insertString = inputString.value,
+                    displayedInput = currentFloatingSuggestionsInput,
+                    awaitingBoundaryRefresh = staleFloatingCandidatesAwaitingEditorBoundaryRefresh,
+                )
+            ) {
+                Timber.d(
+                    "Floating candidate click ignored because displayed candidates are stale: displayedInput=%s currentInput=%s word=%s",
+                    currentFloatingSuggestionsInput,
+                    inputString.value,
+                    suggestion.word,
+                )
+                return@suggestionClick
+            }
 
             fever.noteCue(FeverCue.CANDIDATE)
             if (isPhysicalFloatingCandidatePathActive() && inputString.value.isNotEmpty()) {
@@ -4067,6 +4113,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         liveConversionDisplay = null
         followPreeditBoundary = false
         pendingEditorBoundaryInputState = null
+        staleCandidatesAwaitingEditorBoundaryRefresh = false
+        staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
         clearEditorBoundaryLiveConversionHold()
     }
 
@@ -9232,6 +9280,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             clearSuggestionStateAfterEditorSelectionChange()
             setComposingText(reading, 1)
         } else {
+            staleCandidatesAwaitingEditorBoundaryRefresh = true
+            staleFloatingCandidatesAwaitingEditorBoundaryRefresh = true
             applyRawComposingFallback(prefix)
             if (!suppressSuggestions) {
                 requestCandidateRefresh(CandidateShowFlag.Updating, prefix)
@@ -9245,6 +9295,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         liveConversionDisplay = null
         followPreeditBoundary = false
         pendingEditorBoundaryInputState = null
+        staleCandidatesAwaitingEditorBoundaryRefresh = false
+        staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
         clearEditorBoundaryLiveConversionHold()
         updateEditorSelectionSnapshot(
             newSelStart = newSelStart,
@@ -12477,18 +12529,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun updateSuggestionsForFloatingCandidate(
         suggestions: List<CandidateItem>,
-        highlightedAbsoluteIndex: Int? = null
+        highlightedAbsoluteIndex: Int? = null,
+        input: String? = null,
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post {
                 updateSuggestionsForFloatingCandidate(
                     suggestions = suggestions,
-                    highlightedAbsoluteIndex = highlightedAbsoluteIndex
+                    highlightedAbsoluteIndex = highlightedAbsoluteIndex,
+                    input = input,
                 )
             }
             return
         }
         Timber.d("updateSuggestionsForFloatingCandidate: $suggestions")
+        currentFloatingSuggestionsInput = if (suggestions.isEmpty()) null else input
+        staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
         fullSuggestionsList = suggestions
         highlightedAbsoluteIndex?.let { absoluteIndex ->
             if (suggestions.isNotEmpty() && absoluteIndex != RecyclerView.NO_POSITION) {
@@ -19486,7 +19542,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             inputString.value == previousDisplayInput &&
             !suppressSuggestions
         ) {
-            setSuggestionAdapterSuggestionsOnMain(previousLocalCandidates)
+            setSuggestionAdapterSuggestionsOnMain(previousLocalCandidates, input = previousDisplayInput)
         }
     }
 
@@ -19548,7 +19604,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     localCandidates = localSnapshot,
                     input = displayInput,
                     zenzSlotState = loadingState
-                )
+                ),
+                input = displayInput,
             )
         }
 
@@ -19984,7 +20041,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             input = currentState.displayInput,
             zenzSlotState = acceptedState
         )
-        setSuggestionAdapterSuggestionsOnMain(displayedCandidates)
+        setSuggestionAdapterSuggestionsOnMain(displayedCandidates, input = currentState.displayInput)
         if (shouldApplyZenzLiveResultToComposingText(acceptedState, resultSlot)) {
             isContinuousTapInputEnabled.set(true)
             lastFlickConvertedNextHiragana.set(true)
@@ -24867,6 +24924,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     Timber.d("Zenz live loading slot click ignored: input=%s", insertString)
                     return@setOnItemClickListener
                 }
+                if (
+                    !isSelectionActionCandidate(candidate) &&
+                    candidate.type != CANDIDATE_TYPE_TEXT_MACRO &&
+                    !isBunsetsuCursorMoveSessionActive() &&
+                    isDisplayedCandidateStaleForInput(insertString)
+                ) {
+                    Timber.d("Stale candidate click ignored: displayedInput=%s currentInput=%s candidate=%s", currentCandidateStripInput, insertString, candidate.string)
+                    return@setOnItemClickListener
+                }
                 vibrate()
                 setCandidateClick(
                     candidate = candidate,
@@ -24882,6 +24948,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (candidate.isZenzLiveLoadingSlot(inputString.value)) return@setOnItemLongClickListener
                 if (isSelectionActionCandidate(candidate)) return@setOnItemLongClickListener
                 val insertString = inputString.value
+                if (!isBunsetsuCursorMoveSessionActive() && isDisplayedCandidateStaleForInput(insertString)) {
+                    return@setOnItemLongClickListener
+                }
                 if (shouldShowCandidateLongPressActions(candidate)) {
                     val candidatePosition = resolveCandidateLongPressPosition(
                         candidate = candidate,
@@ -25007,6 +25076,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     Timber.d("Zenz live loading slot click ignored: input=%s", insertString)
                     return@setOnItemClickListener
                 }
+                if (
+                    !isSelectionActionCandidate(candidate) &&
+                    candidate.type != CANDIDATE_TYPE_TEXT_MACRO &&
+                    !isBunsetsuCursorMoveSessionActive() &&
+                    isDisplayedCandidateStaleForInput(insertString)
+                ) {
+                    Timber.d("Stale candidate click ignored: displayedInput=%s currentInput=%s candidate=%s", currentCandidateStripInput, insertString, candidate.string)
+                    return@setOnItemClickListener
+                }
                 vibrate()
                 setCandidateClick(
                     candidate = candidate,
@@ -25022,6 +25100,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (candidate.isZenzLiveLoadingSlot(inputString.value)) return@setOnItemLongClickListener
                 if (isSelectionActionCandidate(candidate)) return@setOnItemLongClickListener
                 val insertString = inputString.value
+                if (!isBunsetsuCursorMoveSessionActive() && isDisplayedCandidateStaleForInput(insertString)) {
+                    return@setOnItemLongClickListener
+                }
                 if (shouldShowCandidateLongPressActions(candidate)) {
                     val candidatePosition = resolveCandidateLongPressPosition(
                         candidate = candidate,
@@ -27618,6 +27699,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         if (insertString.isNotEmpty()) {
+            if (isDisplayedCandidateStaleForInput(insertString)) {
+                Timber.d(
+                    "Candidate click ignored because displayed candidates are stale: displayedInput=%s currentInput=%s candidate=%s",
+                    currentCandidateStripInput,
+                    insertString,
+                    candidate.string,
+                )
+                return
+            }
             isHenkan.set(false)
             henkanPressedWithBunsetsuDetect = false
             val qwertyGlideDecision = QwertyGlideCommitPolicy.resolveTapCommitDecision(
@@ -33757,6 +33847,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         liveConversionDisplay = null
         followPreeditBoundary = false
         pendingEditorBoundaryInputState = null
+        staleCandidatesAwaitingEditorBoundaryRefresh = false
+        staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
         clearEditorBoundaryLiveConversionHold()
         if (!customToggleEditInProgress) resetCustomToggleState()
         val connection = currentInputConnection ?: return false
@@ -33776,6 +33868,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         liveConversionDisplay = null
         followPreeditBoundary = false
         pendingEditorBoundaryInputState = null
+        staleCandidatesAwaitingEditorBoundaryRefresh = false
+        staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
         clearEditorBoundaryLiveConversionHold()
         endCursorSelectionForInput()
         if (!customToggleEditInProgress) resetCustomToggleState()
