@@ -92,6 +92,26 @@ object JointCandidateFusion {
          * `[表記:硬め]`) to govern spelling consistency without lowering the proper-noun guard.
          */
         val orthographyPromotionMarginNats: Float = 0.80f,
+        /**
+         * Hysteresis margin and raw LM advantage required when a `PURE_OMISSION` (dakuten/sokuon
+         * omission) candidate challenges a clean exact-reading Layer A Rank #1 incumbent under
+         * left-only context (normal live typing, `hasRightContext == false`).
+         *
+         * Prevents higher-frequency voiced words (`団体`, `全体`, `信号`, `電子`) from hijacking
+         * valid exact-reading words (`単体`, `戦隊`, `進行`, `天使`) after generic left contexts
+         * (`この`, `別の`, `ある`, `1つの`, `後、 `) where PROSE LM bias is `+0.8..+3.1 nats`,
+         * while preserving strong contextual omission rescues (`市民の` + `たんたい` -> `団体`
+         * +7.15 nats, `部屋の` + `てんき` + `をつける` -> `電気` +4.88 nats).
+         */
+        val pureOmissionLeftOnlyPromotionMarginNats: Float = 3.00f,
+        val pureOmissionLeftOnlyMinLmAdvantageNats: Float = 3.50f,
+        /**
+         * Lighter `PURE_OMISSION` clean-incumbent guard when non-blank right context is present
+         * (mid-sentence editing), preserving right-context rescues such as `しんく` + `はベッドと布団`
+         * -> `寝具` (+2.03 LM / +1.53 fused) and `こうけい` + `金額` -> `合計` (+11.01 LM).
+         */
+        val pureOmissionWithRightPromotionMarginNats: Float = 1.50f,
+        val pureOmissionWithRightMinLmAdvantageNats: Float = 2.00f,
     )
 
     const val DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS: Int = 500
@@ -128,6 +148,7 @@ object JointCandidateFusion {
         config: Config = Config(),
         hasExternalContext: Boolean = false,
         rawInputLength: Int = candidates.firstOrNull()?.reading?.length ?: 0,
+        hasRightContext: Boolean = false,
     ): List<FusedCandidate>? {
         if (candidates.isEmpty() || lmScores.size != candidates.size) return null
         for (s in lmScores) {
@@ -243,13 +264,37 @@ object JointCandidateFusion {
                 val applyCleanGate = (incumbentIsClean || sameReadingSwap) &&
                     !hasExternalContext &&
                     !isOrthographyPair
-                val effectivePromotionMargin = when {
-                    isOrthographyPair -> config.orthographyPromotionMarginNats
-                    applyCleanGate -> maxOf(config.minPromotionMarginNats, config.cleanPromotionMarginNats)
-                    else -> config.minPromotionMarginNats
+                val applyPureOmissionGuard = incumbentIsClean &&
+                    hasExternalContext &&
+                    !isOrthographyPair &&
+                    unProtected[0].channel == EditChannel.PURE_OMISSION
+                var effectivePromotionMargin = if (isOrthographyPair) {
+                    config.orthographyPromotionMarginNats
+                } else {
+                    config.minPromotionMarginNats
+                }
+                if (applyCleanGate) {
+                    effectivePromotionMargin = maxOf(
+                        effectivePromotionMargin,
+                        config.cleanPromotionMarginNats,
+                    )
+                }
+                if (applyPureOmissionGuard) {
+                    val omissionMargin = if (hasRightContext) {
+                        config.pureOmissionWithRightPromotionMarginNats
+                    } else {
+                        config.pureOmissionLeftOnlyPromotionMarginNats
+                    }
+                    effectivePromotionMargin = maxOf(effectivePromotionMargin, omissionMargin)
                 }
                 val rawLmDelta = unProtected[0].lmScore - unProtected[incIdx].lmScore
-                val failedLmFloor = applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats
+                val pureOmissionMinLm = if (hasRightContext) {
+                    config.pureOmissionWithRightMinLmAdvantageNats
+                } else {
+                    config.pureOmissionLeftOnlyMinLmAdvantageNats
+                }
+                val failedLmFloor = (applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats) ||
+                    (applyPureOmissionGuard && rawLmDelta < pureOmissionMinLm)
                 if ((effectivePromotionMargin > 0f && unProtected[0].finalScore < unProtected[incIdx].finalScore + effectivePromotionMargin) ||
                     failedLmFloor
                 ) {
