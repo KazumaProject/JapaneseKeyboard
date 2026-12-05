@@ -251,6 +251,7 @@ import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCandidateMerge
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.BunsetsuNazunaBeamDecoder
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidateFusion
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.LexicalEdgeScorerProvider
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLatticeExtractor
@@ -21111,9 +21112,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     limit = 5,
                     reading = insertString,
                 )
-        val isZeroContextShortClean = lc.isEmpty() &&
-            rc.isEmpty() &&
-            insertString.length <= 3 &&
+        val hasEffectiveContext = JointCandidateFusion.hasEffectiveExternalContext(lc, rc)
+        val isZeroContextShortClean = !hasEffectiveContext &&
+            insertString.length <= JointCandidateFusion.SHORT_KANA_GUARD_MAX_LENGTH &&
             resolvedVerified.isEmpty() &&
             !hasStyleSensitiveTopPair &&
             baseDisplayedCandidates.firstOrNull()?.let { it.correctionMask == 0 } == true
