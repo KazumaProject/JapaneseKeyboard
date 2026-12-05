@@ -37,10 +37,17 @@ class EmojiCompatStartupTest {
 
     @Test
     fun applicationOnCreateStartsEmojiCompatLoadWithoutActivityResume() {
-        ApplicationProvider.getApplicationContext<Application>()
-        if (EmojiCompat.isConfigured()) {
-            assertNotEquals(EmojiCompat.LOAD_STATE_DEFAULT, EmojiCompat.get().loadState)
-        }
+        val loader = RecordingMetadataLoader(completeImmediately = false)
+        EmojiCompat.reset(ManualConfig(loader))
+        assertTrue(EmojiCompat.isConfigured())
+        assertEquals(EmojiCompat.LOAD_STATE_DEFAULT, EmojiCompat.get().loadState)
+        assertEquals(0, loader.loadCalls)
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        app.onCreate()
+
+        assertEquals(1, loader.loadCalls)
+        assertEquals(EmojiCompat.LOAD_STATE_LOADING, EmojiCompat.get().loadState)
     }
 
     @Test
