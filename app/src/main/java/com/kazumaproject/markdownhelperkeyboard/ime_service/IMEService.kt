@@ -19709,18 +19709,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             null
         }
+        val bigramBonuses = resolveBigramContextBonusesIfEnabled(displayInput)
         val mergedDisplayedRaw = when {
             !reranked.isNullOrEmpty() -> JointCandidatePoolBuilder.finalizeRerankedCandidates(
                 reading = displayInput,
                 rerankedPool = reranked,
                 originalCandidates = existingDisplayed.ifEmpty { baseCandidates },
                 hasRightContext = rc.isNotBlank(),
+                bigramContextBonuses = bigramBonuses,
             )
             beamCandidates.isNotEmpty() -> JointCandidatePoolBuilder.finalizeRerankedCandidates(
                 reading = displayInput,
                 rerankedPool = beamCandidates,
                 originalCandidates = existingDisplayed.ifEmpty { baseCandidates },
                 hasRightContext = rc.isNotBlank(),
+                bigramContextBonuses = bigramBonuses,
             )
             else -> return
         }
@@ -21165,6 +21168,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (inlineRerankPool != null && !shouldApplyCandidateResult(insertString, token)) {
             return null
         }
+        val bigramBonuses = if (inlineRerankPool != null) {
+            resolveBigramContextBonusesIfEnabled(insertString)
+        } else {
+            emptyMap()
+        }
         val finalDisplayedCandidates = if (inlineRerankPool != null) {
             applySavedCandidateOrderOverrideIfEnabled(
                 input = insertString,
@@ -21173,6 +21181,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     rerankedPool = inlineRerankPool,
                     originalCandidates = baseDisplayedCandidates,
                     hasRightContext = rc.isNotBlank(),
+                    bigramContextBonuses = bigramBonuses,
                 ),
             )
         } else {
@@ -21186,6 +21195,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     rerankedPool = inlineRerankPool,
                     originalCandidates = baseFullCandidates,
                     hasRightContext = rc.isNotBlank(),
+                    bigramContextBonuses = bigramBonuses,
                 ),
             )
         } else {
@@ -23549,6 +23559,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         )
                     }.getOrNull()
                 if (!reranked.isNullOrEmpty()) {
+                    val bigramBonuses = if (segmentIndex == 0) {
+                        resolveBigramContextBonusesIfEnabled(targetSegment.reading)
+                    } else {
+                        emptyMap()
+                    }
                     candidates = applySavedCandidateOrderOverrideIfEnabled(
                         input = targetSegment.reading,
                         candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
@@ -23557,6 +23572,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             originalCandidates = candidates,
                             applyExactInputPromotion = session.segments.size == 1 && session.tailText.isEmpty(),
                             hasRightContext = segRight.isNotBlank(),
+                            bigramContextBonuses = bigramBonuses,
                         ),
                         candidateSegmentsByString = result.candidateSegmentsByString,
                     )
@@ -30411,21 +30427,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastCommittedBigramConnectionIdentity = 0
     }
 
-    private suspend fun applyBigramContextRerankIfEnabled(
+    private suspend fun resolveBigramContextBonusesIfEnabled(
         input: String,
-        candidates: List<Candidate>,
-    ): List<Candidate> {
-        if (input.isEmpty() || candidates.size <= 1) return candidates
-        if (!::learnBigramRepository.isInitialized) return candidates
-        if (learnedRepositoryForSuggestion() == null) return candidates
-        if (isCurrentInputTypePasswordOrEmailForZeroQuery()) return candidates
-        val prevToken = resolveActiveBigramPrevToken() ?: return candidates
-        val bonuses = withContext(Dispatchers.IO) {
+    ): Map<String, Int> {
+        if (input.isEmpty()) return emptyMap()
+        if (!::learnBigramRepository.isInitialized) return emptyMap()
+        if (learnedRepositoryForSuggestion() == null) return emptyMap()
+        if (isCurrentInputTypePasswordOrEmailForZeroQuery()) return emptyMap()
+        val prevToken = resolveActiveBigramPrevToken() ?: return emptyMap()
+        return withContext(Dispatchers.IO) {
             learnBigramRepository.lookupContextBonuses(
                 prevOut = prevToken,
                 nextInput = input,
             )
         }
+    }
+
+    private suspend fun applyBigramContextRerankIfEnabled(
+        input: String,
+        candidates: List<Candidate>,
+    ): List<Candidate> {
+        if (input.isEmpty() || candidates.size <= 1) return candidates
+        val bonuses = resolveBigramContextBonusesIfEnabled(input)
         if (bonuses.isEmpty()) return candidates
         return BigramContextReranker.rerank(
             input = input,

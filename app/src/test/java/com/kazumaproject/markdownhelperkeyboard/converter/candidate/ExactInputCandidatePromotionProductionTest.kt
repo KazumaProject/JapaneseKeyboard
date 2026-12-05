@@ -208,5 +208,68 @@ class ExactInputCandidatePromotionProductionTest {
             hasRightContext = true,
         )
         assertEquals("肺", rightCtxFinal.first().string)
+
+        // 4. Bigram-learned context ("床を" -> "這い") with n=8 keeps "這い" #1 even when Nazuna prefers "はい".
+        val n8Query = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).query(
+            KanaKanjiQueryRequest(
+                input = "はい",
+                mode = CandidateQueryMode.NO_TAB_DEFAULT,
+                bunsetsuSeparation = false,
+                n = 8,
+                enabledDictionaryCategories = emptySet(),
+                userDictionaryRepository = emptyUserDictRepo,
+                learnRepository = null,
+                omissionSearchEnabled = false,
+                typoCorrectionJapaneseFlickEnabled = false,
+                typoCorrectionQwertyEnglishEnabled = false,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffsetScore = 1900,
+                beamWidth = 20,
+            ),
+        )
+        val n8Promoted = ExactInputCandidatePromotionPolicy.promote(
+            "はい",
+            CandidateDisplayMerger.merge(n8Query.candidates),
+        )
+        val crawlCandidate = n8Promoted.first { it.string == "這い" }
+        val topScore = n8Promoted.first().score
+        val bigramBonuses = mapOf("這い" to (crawlCandidate.score - topScore + 1500).coerceAtLeast(1500))
+        val bigramOrdered = BigramContextReranker.rerank("はい", n8Promoted, bigramBonuses)
+        assertEquals("這い", bigramOrdered.first().string)
+
+        val haiPreferringScorer = object : ProseLmScorer {
+            override val isLoaded: Boolean = true
+            override suspend fun scoreCandidates(
+                leftContext: String,
+                rightContext: String,
+                rawInput: String,
+                candidates: List<String>,
+                style: String,
+                timeoutMs: Long,
+            ) = ProseScoreResult(
+                scores = FloatArray(candidates.size) { index ->
+                    when (candidates[index]) {
+                        "はい" -> -5.00f
+                        "這い" -> -11.00f
+                        else -> -10.00f
+                    }
+                },
+                elapsedMs = 4.0,
+                timedOut = false,
+            )
+        }
+        val haiReranker = ProseBayesianCandidateReranker(haiPreferringScorer)
+        val bigramPool = JointCandidatePoolBuilder.buildPool("はい", bigramOrdered)
+        val bigramReranked = haiReranker.rerank("床を", "", "はい", candidates = bigramPool)!!
+        assertEquals("はい", bigramReranked.first().string)
+
+        val bigramFinal = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+            reading = "はい",
+            rerankedPool = bigramReranked,
+            originalCandidates = bigramOrdered,
+            hasRightContext = false,
+            bigramContextBonuses = bigramBonuses,
+        )
+        assertEquals("這い", bigramFinal.first().string)
     }
 }

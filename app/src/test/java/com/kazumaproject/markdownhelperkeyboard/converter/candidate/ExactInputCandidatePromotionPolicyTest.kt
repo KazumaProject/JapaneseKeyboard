@@ -162,6 +162,26 @@ class ExactInputCandidatePromotionPolicyTest {
     }
 
     @Test
+    fun finalizeRerankedCandidatesPreservesBigramBoostedCandidateAheadOfRerankedExactInput() {
+        val hai = Candidate("はい", CANDIDATE_TYPE_KANA_LITERAL, 2u, score = 5281, yomi = "はい")
+        val lung = Candidate("肺", CANDIDATE_TYPE_CONVERSION, 2u, score = 6142, yomi = "はい")
+        val crawl = Candidate("這い", CANDIDATE_TYPE_CONVERSION, 2u, score = 7500, yomi = "はい")
+
+        // Before Nazuna, bigram learning ("床を" -> "這い") promoted "這い" to #1.
+        val bigramOrdered = listOf(crawl, hai, lung)
+        // Nazuna reranked "はい" back to #1.
+        val nazunaReranked = listOf(hai, lung, crawl)
+
+        val finalized = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+            reading = "はい",
+            rerankedPool = nazunaReranked,
+            originalCandidates = bigramOrdered,
+            bigramContextBonuses = mapOf("這い" to 5000),
+        )
+        assertEquals(listOf("這い", "はい", "肺"), finalized.map { it.string })
+    }
+
+    @Test
     fun keepsAllLearnedCandidatesAheadOfExactInput() {
         val candidates = listOf(
             candidate("通常候補"),

@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BigramContextReranker
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EXACT_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_LITERAL
@@ -309,6 +310,7 @@ object JointCandidatePoolBuilder {
         preferKanjiNumerals: Boolean = false,
         applyExactInputPromotion: Boolean = true,
         hasRightContext: Boolean = false,
+        bigramContextBonuses: Map<String, Int> = emptyMap(),
     ): List<Candidate> {
         val merged = mergeRerankedWithRemainder(rerankedPool, originalCandidates)
         val orthographyOrdered = NumeralCounterOrthography.applyPreferenceOrder(
@@ -316,16 +318,27 @@ object JointCandidatePoolBuilder {
             reading = reading,
             preferKanji = preferKanjiNumerals,
         )
-        if (!applyExactInputPromotion || hasRightContext) {
-            return orthographyOrdered
+        val promoted = if (
+            applyExactInputPromotion &&
+            !hasRightContext &&
+            wasExactInputAheadOfNonProtected(reading, originalCandidates)
+        ) {
+            ExactInputCandidatePromotionPolicy.promote(
+                input = reading,
+                candidates = orthographyOrdered,
+            )
+        } else {
+            orthographyOrdered
         }
-        if (!wasExactInputAheadOfNonProtected(reading, originalCandidates)) {
-            return orthographyOrdered
+        return if (bigramContextBonuses.isNotEmpty()) {
+            BigramContextReranker.preserveBoostedOrderAfterRerank(
+                input = reading,
+                candidates = promoted,
+                contextBonuses = bigramContextBonuses,
+            )
+        } else {
+            promoted
         }
-        return ExactInputCandidatePromotionPolicy.promote(
-            input = reading,
-            candidates = orthographyOrdered,
-        )
     }
 
     private fun wasExactInputAheadOfNonProtected(
