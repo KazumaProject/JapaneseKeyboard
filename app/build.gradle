@@ -1874,3 +1874,7 @@ tasks.matching { it.name.startsWith("mergeFull") && it.name.endsWith("Assets") }
 tasks.matching { it.name.startsWith("generateFull") && it.name.endsWith("Assets") }.configureEach {
     dependsOn(prepareNazunaModel)
 }
+// Full lint reads the generated model directory directly from the flavor source set.
+tasks.matching { it.name.contains("Full") && it.name.toLowerCase(Locale.ROOT).contains("lint") }.configureEach {
+    dependsOn(prepareNazunaModel)
+}
