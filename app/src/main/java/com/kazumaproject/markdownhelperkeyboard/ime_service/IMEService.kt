@@ -19709,23 +19709,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             null
         }
-        val mergedDisplayedRaw = when {
-            !reranked.isNullOrEmpty() -> JointCandidatePoolBuilder.mergeRerankedWithRemainder(
-                reranked,
-                existingDisplayed.ifEmpty { baseCandidates },
+        val mergedDisplayed = when {
+            !reranked.isNullOrEmpty() -> JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                reading = displayInput,
+                rerankedPool = reranked,
+                originalCandidates = existingDisplayed.ifEmpty { baseCandidates },
             )
-            beamCandidates.isNotEmpty() -> JointCandidatePoolBuilder.mergeRerankedWithRemainder(
-                beamCandidates,
-                existingDisplayed.ifEmpty { baseCandidates },
+            beamCandidates.isNotEmpty() -> JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                reading = displayInput,
+                rerankedPool = beamCandidates,
+                originalCandidates = existingDisplayed.ifEmpty { baseCandidates },
             )
             else -> return
         }
-        val mergedDisplayed = com.kazumaproject.markdownhelperkeyboard.converter.candidate
-            .NumeralCounterOrthography.applyPreferenceOrder(
-                candidates = mergedDisplayedRaw,
-                reading = displayInput,
-                preferKanji = false,
-            )
         if (mergedDisplayed.isEmpty()) return
         syncBunsetsuSnapshotWithDisplayedCandidates(displayInput, mergedDisplayed)
 
@@ -21163,28 +21159,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return null
         }
         val finalDisplayedCandidates = if (inlineRerankPool != null) {
-            com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
-                .applyPreferenceOrder(
-                    candidates = JointCandidatePoolBuilder.mergeRerankedWithRemainder(
-                        inlineRerankPool,
-                        baseDisplayedCandidates,
-                    ),
-                    reading = insertString,
-                    preferKanji = false,
-                )
+            JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                reading = insertString,
+                rerankedPool = inlineRerankPool,
+                originalCandidates = baseDisplayedCandidates,
+            )
         } else {
             baseDisplayedCandidates
         }
         val finalFullCandidates = if (inlineRerankPool != null) {
-            com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
-                .applyPreferenceOrder(
-                    candidates = JointCandidatePoolBuilder.mergeRerankedWithRemainder(
-                        inlineRerankPool,
-                        baseFullCandidates,
-                    ),
-                    reading = insertString,
-                    preferKanji = false,
-                )
+            JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                reading = insertString,
+                rerankedPool = inlineRerankPool,
+                originalCandidates = baseFullCandidates,
+            )
         } else {
             baseFullCandidates
         }
@@ -23546,7 +23534,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         )
                     }.getOrNull()
                 if (!reranked.isNullOrEmpty()) {
-                    candidates = JointCandidatePoolBuilder.mergeRerankedWithRemainder(reranked, candidates)
+                    candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                        reading = targetSegment.reading,
+                        rerankedPool = reranked,
+                        originalCandidates = candidates,
+                        applyExactInputPromotion = session.segments.size == 1 && session.tailText.isEmpty(),
+                    )
                 }
             }
         }

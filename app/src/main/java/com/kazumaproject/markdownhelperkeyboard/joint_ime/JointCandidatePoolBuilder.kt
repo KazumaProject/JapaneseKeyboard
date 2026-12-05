@@ -11,6 +11,8 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_TEMPLATE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ExactInputCandidatePromotionPolicy
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoUserProtection
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerifier
 
@@ -286,6 +288,34 @@ object JointCandidatePoolBuilder {
             if (seen.add(c.string)) out.add(c)
         }
         return out
+    }
+
+    /**
+     * Merges Layer C reranked candidates with the remainder, applies numeral-counter orthography
+     * preferences, and optionally re-applies [ExactInputCandidatePromotionPolicy] so whole-input
+     * literal-kana policies (e.g. `はい`) are not overridden by contextual reranking.
+     */
+    fun finalizeRerankedCandidates(
+        reading: String,
+        rerankedPool: List<Candidate>,
+        originalCandidates: List<Candidate>,
+        preferKanjiNumerals: Boolean = false,
+        applyExactInputPromotion: Boolean = true,
+    ): List<Candidate> {
+        val merged = mergeRerankedWithRemainder(rerankedPool, originalCandidates)
+        val orthographyOrdered = NumeralCounterOrthography.applyPreferenceOrder(
+            candidates = merged,
+            reading = reading,
+            preferKanji = preferKanjiNumerals,
+        )
+        return if (applyExactInputPromotion) {
+            ExactInputCandidatePromotionPolicy.promote(
+                input = reading,
+                candidates = orthographyOrdered,
+            )
+        } else {
+            orthographyOrdered
+        }
     }
 
     private fun fromLayerACandidate(
