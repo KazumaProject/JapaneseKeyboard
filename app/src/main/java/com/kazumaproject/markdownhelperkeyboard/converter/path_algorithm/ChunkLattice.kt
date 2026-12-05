@@ -446,7 +446,9 @@ internal object ChunkLatticeExtractor {
             sourceMask = sourceMask or when (n.candidateSource) {
                 CandidateSource.LEARNED_DICTIONARY -> 1
                 CandidateSource.USER_DICTIONARY -> 2
-                CandidateSource.SYSTEM, CandidateSource.UNKNOWN -> 0
+                CandidateSource.SYSTEM,
+                CandidateSource.UNKNOWN,
+                CandidateSource.WEAK_LEARNED_DICTIONARY -> 0
             }
             categories.addAll(n.dictionaryCategories)
             prevNode = n

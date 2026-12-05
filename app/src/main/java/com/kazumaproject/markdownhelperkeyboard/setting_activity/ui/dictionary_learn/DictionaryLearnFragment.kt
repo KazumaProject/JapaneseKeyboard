@@ -25,6 +25,7 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.textfield.TextInputEditText
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -50,9 +51,18 @@ class DictionaryLearnFragment : Fragment() {
     @Inject
     lateinit var learnRepository: LearnRepository
 
+    private enum class LearnViewMode {
+        READING_ASC,
+        RECENT_DESC,
+        USAGE_DESC,
+        PHRASES_ONLY,
+        PINNED_ONLY,
+    }
+
     private lateinit var learnDictionaryAdapter: LearnDictionaryAdapter
     private var allLearnItems: List<Pair<String, List<LearnEntity>>> = emptyList()
     private var learnSearchQuery: String = ""
+    private var learnViewMode: LearnViewMode = LearnViewMode.READING_ASC
 
     // Export
     private val exportLauncher =
@@ -100,6 +110,11 @@ class DictionaryLearnFragment : Fragment() {
 
             override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
                 return when (menuItem.itemId) {
+                    R.id.action_sort_filter_learn -> {
+                        showSortFilterDialog()
+                        true
+                    }
+
                     R.id.action_export_learn -> {
                         launchExportFilePicker()
                         true
@@ -168,24 +183,73 @@ class DictionaryLearnFragment : Fragment() {
         }
     }
 
+    private fun showSortFilterDialog() {
+        val modes = LearnViewMode.entries
+        val labels = arrayOf(
+            getString(R.string.learn_dictionary_mode_reading),
+            getString(R.string.learn_dictionary_mode_recent),
+            getString(R.string.learn_dictionary_mode_usage),
+            getString(R.string.learn_dictionary_mode_phrases),
+            getString(R.string.learn_dictionary_mode_pinned),
+        )
+        AlertDialog.Builder(requireContext())
+            .setTitle(getString(R.string.learn_dictionary_sort_filter_menu))
+            .setSingleChoiceItems(labels, modes.indexOf(learnViewMode)) { dialog, which ->
+                learnViewMode = modes.getOrElse(which) { LearnViewMode.READING_ASC }
+                applyLearnDictionaryFilter()
+                dialog.dismiss()
+            }
+            .setNegativeButton(getString(R.string.cancel_string), null)
+            .show()
+    }
+
     private fun applyLearnDictionaryFilter() {
         val binding = _binding ?: return
         val query = learnSearchQuery.trim()
-        learnDictionaryAdapter.learnDataList = if (query.isEmpty()) {
-            allLearnItems
+        val modeFiltered = when (learnViewMode) {
+            LearnViewMode.PHRASES_ONLY -> allLearnItems.mapNotNull { (input, outputs) ->
+                val phrases = outputs.filter { it.isPhrase }
+                if (phrases.isEmpty()) null else input to phrases
+            }
+
+            LearnViewMode.PINNED_ONLY -> allLearnItems.mapNotNull { (input, outputs) ->
+                val pinned = outputs.filter { it.isManualScore }
+                if (pinned.isEmpty()) null else input to pinned
+            }
+
+            else -> allLearnItems
+        }
+        val queryFiltered = if (query.isEmpty()) {
+            modeFiltered
         } else {
-            allLearnItems
+            modeFiltered
                 .filter { (input, outputs) ->
-                    input.startsWith(query, ignoreCase = true) ||
-                        outputs.any { it.out.startsWith(query, ignoreCase = true) }
+                    input.contains(query, ignoreCase = true) ||
+                        outputs.any { it.out.contains(query, ignoreCase = true) }
                 }
-                .sortedWith(compareBy<Pair<String, List<LearnEntity>>> {
+        }
+        learnDictionaryAdapter.learnDataList = if (query.isNotEmpty()) {
+            queryFiltered.sortedWith(
+                compareBy<Pair<String, List<LearnEntity>>> {
                     learnDictionarySearchRank(it, query)
                 }.thenBy {
                     learnDictionaryMatchedLength(it, query)
                 }.thenBy {
                     it.first
-                })
+                }
+            )
+        } else {
+            when (learnViewMode) {
+                LearnViewMode.RECENT_DESC -> queryFiltered.sortedByDescending { (_, outputs) ->
+                    outputs.maxOfOrNull { it.lastUsedAt } ?: 0L
+                }
+
+                LearnViewMode.USAGE_DESC -> queryFiltered.sortedByDescending { (_, outputs) ->
+                    outputs.maxOfOrNull { it.usageCount } ?: 0
+                }
+
+                else -> queryFiltered
+            }
         }
         binding.learnDictionaryRecyclerView.post {
             _binding?.learnDictionaryFastScroller?.invalidate()
@@ -204,7 +268,10 @@ class DictionaryLearnFragment : Fragment() {
             input.startsWith(query, ignoreCase = true) ||
                 outputs.any { it.out.startsWith(query, ignoreCase = true) } -> 1
 
-            else -> 2
+            input.contains(query, ignoreCase = true) ||
+                outputs.any { it.out.contains(query, ignoreCase = true) } -> 2
+
+            else -> 3
         }
     }
 
@@ -215,7 +282,7 @@ class DictionaryLearnFragment : Fragment() {
         val (input, outputs) = item
         return sequenceOf(input)
             .plus(outputs.asSequence().map { it.out })
-            .filter { it.startsWith(query, ignoreCase = true) }
+            .filter { it.contains(query, ignoreCase = true) }
             .minOfOrNull { it.length } ?: Int.MAX_VALUE
     }
 
@@ -297,9 +364,12 @@ class DictionaryLearnFragment : Fragment() {
                         it.copy(
                             id = null,
                             usageCount = it.usageCount.coerceAtLeast(1),
+                            explicitCount = it.explicitCount.coerceAtLeast(0),
+                            penaltyCount = it.penaltyCount.coerceAtLeast(0),
+                            baseScore = if (it.baseScore > 0) it.baseScore else it.score.coerceIn(2500, 7500),
                         )
                     }
-                    learnRepository.insertAll(wordsToInsert)
+                    learnRepository.mergeImportedEntries(wordsToInsert)
                     Toast.makeText(
                         context,
                         "${words.size}${getString(R.string.import_text_string)}",
@@ -337,10 +407,18 @@ class DictionaryLearnFragment : Fragment() {
             val editTextYomi = dialogView.findViewById<TextInputEditText>(R.id.edit_text_input)
             val editTextTango = dialogView.findViewById<TextInputEditText>(R.id.edit_text_output)
             val editTextScore = dialogView.findViewById<TextInputEditText>(R.id.edit_text_score)
+            val checkboxLockScore = dialogView.findViewById<MaterialCheckBox>(R.id.checkbox_lock_score)
 
             editTextYomi.setText(entity.input)
             editTextTango.setText(entity.out)
             editTextScore.setText(entity.score.toString())
+            checkboxLockScore.isChecked = entity.isManualScore
+            val initialScoreText = entity.score.toString()
+            editTextScore.addTextChangedListener { text ->
+                if (text?.toString() != initialScoreText) {
+                    checkboxLockScore.isChecked = true
+                }
+            }
 
             val dialog = AlertDialog.Builder(context)
                 .setTitle(getString(R.string.learn_dictionary_edit_dialog_title))
@@ -349,9 +427,10 @@ class DictionaryLearnFragment : Fragment() {
                     val newInput = editTextYomi.text.toString()
                     val newOutput = editTextTango.text.toString()
                     val newScore = editTextScore.text.toString().toIntOrNull() ?: entity.score
+                    val isManualScore = checkboxLockScore.isChecked
 
                     if (newInput.isNotBlank() && newOutput.isNotBlank()) {
-                        updateLearnData(entity, newInput, newOutput, newScore)
+                        updateLearnData(entity, newInput, newOutput, newScore, isManualScore)
                     }
                 }
                 .setNegativeButton(getString(R.string.cancel_string), null)
@@ -394,12 +473,17 @@ class DictionaryLearnFragment : Fragment() {
         originalEntity: LearnEntity,
         newInput: String,
         newOutput: String,
-        newScore: Int
+        newScore: Int,
+        isManualScore: Boolean,
     ) {
         lifecycleScope.launch {
             binding.progressBarLearnDictionaryFragment.isVisible = true
-            val updatedEntity =
-                originalEntity.copy(input = newInput, out = newOutput, score = newScore)
+            val updatedEntity = originalEntity.copy(
+                input = newInput,
+                out = newOutput,
+                score = newScore,
+                isManualScore = isManualScore,
+            )
             when (learnRepository.updateSafely(updatedEntity)) {
                 LearnUpdateResult.Updated -> {
                     Toast.makeText(context, getString(R.string.updated_string), Toast.LENGTH_SHORT)

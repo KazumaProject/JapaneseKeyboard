@@ -731,6 +731,14 @@
     <string name="confirm_delete_message">\nAre you sure to delete the word?</string>
     <string name="score_edittext_title">Score (Lower values indicate higher priority)</string>
     <string name="learn_dictionary_entry_metadata">Score %1$d · Used %2$d times · %3$s</string>
+    <string name="learn_dictionary_entry_metadata_pinned">%1$s · Pinned</string>
+    <string name="learn_dictionary_lock_score_checkbox">Pin score (disable decay and auto-cleanup)</string>
+    <string name="learn_dictionary_sort_filter_menu">Sort / Filter</string>
+    <string name="learn_dictionary_mode_reading">By reading</string>
+    <string name="learn_dictionary_mode_recent">Most recently used</string>
+    <string name="learn_dictionary_mode_usage">Most frequently used</string>
+    <string name="learn_dictionary_mode_phrases">Phrases only</string>
+    <string name="learn_dictionary_mode_pinned">Pinned only</string>
     <string name="learn_dictionary_entry_phrase">Full phrase</string>
     <string name="learn_dictionary_entry_segment">Segment</string>
     <string name="candidate_action_forget_learning">Forget only this learned entry</string>

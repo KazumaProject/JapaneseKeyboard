@@ -68,10 +68,21 @@ class LearnRepositoryBucketIndexTest {
     ) : LearnDao {
         val prefixLoadCounts = HashMap<Char, Int>()
 
-        override suspend fun editEntry(id: Int, input: String, output: String, score: Int): Int {
+        override suspend fun editEntry(
+            id: Int,
+            input: String,
+            output: String,
+            score: Int,
+            isManualScore: Boolean,
+        ): Int {
             val idx = rows.indexOfFirst { it.id == id }
             if (idx == -1) return 0
-            rows[idx] = rows[idx].copy(input = input, out = output, score = score)
+            rows[idx] = rows[idx].copy(
+                input = input,
+                out = output,
+                score = score,
+                isManualScore = isManualScore,
+            )
             return 1
         }
 
@@ -101,6 +112,34 @@ class LearnRepositoryBucketIndexTest {
         override fun all(): Flow<List<LearnEntity>> = flowOf(rows.toList())
 
         override suspend fun getAllSuspend(): List<LearnEntity> = rows.toList()
+
+        override suspend fun countAll(): Int = rows.size
+
+        override suspend fun deleteRejectedEntries(): Int {
+            val before = rows.size
+            rows.removeAll { !it.isManualScore && it.penaltyCount >= 2 && it.usageCount <= it.penaltyCount }
+            return before - rows.size
+        }
+
+        override suspend fun deleteStaleOneShotPhrases(cutoffMs: Long): Int {
+            val before = rows.size
+            rows.removeAll { !it.isManualScore && it.isPhrase && it.usageCount <= 1 && it.lastUsedAt < cutoffMs }
+            return before - rows.size
+        }
+
+        override suspend fun deleteOldestLowUsageEntries(limit: Int): Int {
+            val victims = rows.filter { !it.isManualScore }
+                .sortedWith(
+                    compareBy<LearnEntity> { it.usageCount }
+                        .thenBy { it.explicitCount }
+                        .thenBy { it.lastUsedAt }
+                        .thenBy { it.id ?: Int.MAX_VALUE }
+                )
+                .take(limit)
+                .toSet()
+            rows.removeAll(victims)
+            return victims.size
+        }
 
         override suspend fun insertAll(learnDataList: List<LearnEntity>) {
             learnDataList.forEach { insert(it) }

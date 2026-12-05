@@ -175,6 +175,7 @@ object AppModule {
             MIGRATION_49_50,
             MIGRATION_50_51,
             MIGRATION_51_52,
+            AppDatabase.MIGRATION_52_53,
         )
         .build()
 

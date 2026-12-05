@@ -14,6 +14,7 @@ enum class CandidateSource {
     UNKNOWN,
     USER_DICTIONARY,
     LEARNED_DICTIONARY,
+    WEAK_LEARNED_DICTIONARY,
 }
 
 object MozcNodeAttributes {

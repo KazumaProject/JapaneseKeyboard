@@ -47,8 +47,28 @@ internal class FloatingDictionaryStore(
     suspend fun save(kind: DictionaryKind, entry: DictionaryEntry, adding: Boolean) {
         when (kind) {
             DictionaryKind.LEARN -> {
-                if (adding) learn.insertStrict(LearnEntity(input = entry.reading, out = entry.word, score = entry.score))
-                else learn.editEntry(entry.id, entry.reading, entry.word, entry.score)
+                if (adding) {
+                    learn.insertStrict(
+                        LearnEntity(
+                            input = entry.reading,
+                            out = entry.word,
+                            score = entry.score,
+                            usageCount = 1,
+                            lastUsedAt = System.currentTimeMillis(),
+                            baseScore = entry.score.coerceIn(2500, 7500),
+                            explicitCount = 1,
+                            isManualScore = true,
+                        )
+                    )
+                } else {
+                    learn.editEntry(
+                        id = entry.id,
+                        input = entry.reading,
+                        output = entry.word,
+                        score = entry.score,
+                        isManualScore = true,
+                    )
+                }
             }
             DictionaryKind.USER -> {
                 val value = UserWord(entry.id, entry.word, entry.reading, entry.pos, entry.score)

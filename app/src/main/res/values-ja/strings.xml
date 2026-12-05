@@ -690,6 +690,14 @@
     <string name="confirm_delete_message">を削除します。\n本当に辞書から削除しますか？</string>
     <string name="score_edittext_title">スコア (低いほど優先度が高い)</string>
     <string name="learn_dictionary_entry_metadata">スコア %1$d・使用 %2$d回・%3$s</string>
+    <string name="learn_dictionary_entry_metadata_pinned">%1$s・固定</string>
+    <string name="learn_dictionary_lock_score_checkbox">スコアを固定（自動減衰・自動掃除しない）</string>
+    <string name="learn_dictionary_sort_filter_menu">並び替え / 絞り込み</string>
+    <string name="learn_dictionary_mode_reading">読み順</string>
+    <string name="learn_dictionary_mode_recent">最近使った順</string>
+    <string name="learn_dictionary_mode_usage">よく使う順</string>
+    <string name="learn_dictionary_mode_phrases">フレーズのみ</string>
+    <string name="learn_dictionary_mode_pinned">固定のみ</string>
     <string name="learn_dictionary_entry_phrase">全文</string>
     <string name="learn_dictionary_entry_segment">文節</string>
     <string name="candidate_action_forget_learning">この学習だけ忘れる</string>

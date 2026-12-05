@@ -1103,7 +1103,7 @@
             android:dependency="learn_dictionary_preference"
             android:key="learn_first_candidate_dictionary_preference"
             android:title="@string/learn_dictionary_preference_title"
-            app:defaultValue="false"
+            app:defaultValue="true"
             app:summary="@string/learn_dictionary_preference_summary" />
 
         <SwitchPreferenceCompat
