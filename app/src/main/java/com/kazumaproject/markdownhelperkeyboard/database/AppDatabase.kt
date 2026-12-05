@@ -29,6 +29,8 @@ import com.kazumaproject.markdownhelperkeyboard.delete_key_flick.database.Delete
 import com.kazumaproject.markdownhelperkeyboard.delete_key_flick.database.DeleteKeyFlickDeleteTargetDao
 import com.kazumaproject.markdownhelperkeyboard.gemma.database.GemmaPromptTemplate
 import com.kazumaproject.markdownhelperkeyboard.gemma.database.GemmaPromptTemplateDao
+import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnBigramDao
+import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnBigramEntity
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnDao
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
 import com.kazumaproject.markdownhelperkeyboard.ngram_rule.database.NgramRuleDao
@@ -58,6 +60,7 @@ import com.kazumaproject.markdownhelperkeyboard.zeroquery.custom.CustomZeroQuery
 @Database(
     entities = [
         LearnEntity::class,
+        LearnBigramEntity::class,
         ClickedSymbol::class,
         UserWord::class,
         CustomKeyboardLayout::class,
@@ -84,7 +87,7 @@ import com.kazumaproject.markdownhelperkeyboard.zeroquery.custom.CustomZeroQuery
         CustomZeroQueryEntry::class,
         TextMacro::class,
     ],
-    version = 53,
+    version = 54,
     exportSchema = false
 )
 @TypeConverters(
@@ -96,6 +99,7 @@ import com.kazumaproject.markdownhelperkeyboard.zeroquery.custom.CustomZeroQuery
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun learnDao(): LearnDao
+    abstract fun learnBigramDao(): LearnBigramDao
     abstract fun clickedSymbolDao(): ClickedSymbolDao
     abstract fun userWordDao(): UserWordDao
     abstract fun keyboardLayoutDao(): KeyboardLayoutDao
@@ -116,6 +120,32 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun textMacroDao(): TextMacroDao
 
     companion object {
+        val MIGRATION_53_54 = object : Migration(53, 54) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `learn_bigram_table` (
+                        `prevOut` TEXT NOT NULL,
+                        `nextInput` TEXT NOT NULL,
+                        `nextOut` TEXT NOT NULL,
+                        `usageCount` INTEGER NOT NULL,
+                        `lastUsedAt` INTEGER NOT NULL,
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_learn_bigram_table_prevOut_nextInput_nextOut` ON `learn_bigram_table` (`prevOut`, `nextInput`, `nextOut`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_learn_bigram_table_prevOut_lastUsedAt` ON `learn_bigram_table` (`prevOut`, `lastUsedAt`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_learn_bigram_table_prevOut_nextInput` ON `learn_bigram_table` (`prevOut`, `nextInput`)"
+                )
+            }
+        }
+
         val MIGRATION_52_53 = object : Migration(52, 53) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `learn_table` ADD COLUMN `baseScore` INTEGER NOT NULL DEFAULT 4500")

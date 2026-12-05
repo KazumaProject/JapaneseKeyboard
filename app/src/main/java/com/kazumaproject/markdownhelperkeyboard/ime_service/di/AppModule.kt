@@ -84,6 +84,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix
 import com.kazumaproject.markdownhelperkeyboard.gemma.database.GemmaPromptTemplateDao
 import com.kazumaproject.markdownhelperkeyboard.ime_service.clipboard.ClipboardUtil
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.PressedKeyStatus
+import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnBigramDao
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnDao
 import com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWordDao
 import com.kazumaproject.markdownhelperkeyboard.ngram_rule.NgramRuleScorerManager
@@ -176,12 +177,17 @@ object AppModule {
             MIGRATION_50_51,
             MIGRATION_51_52,
             AppDatabase.MIGRATION_52_53,
+            AppDatabase.MIGRATION_53_54,
         )
         .build()
 
     @Singleton
     @Provides
     fun providesLearnDao(db: AppDatabase): LearnDao = db.learnDao()
+
+    @Singleton
+    @Provides
+    fun providesLearnBigramDao(db: AppDatabase): LearnBigramDao = db.learnBigramDao()
 
     @Singleton
     @Provides

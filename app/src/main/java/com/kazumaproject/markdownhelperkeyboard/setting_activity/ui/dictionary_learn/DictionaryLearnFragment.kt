@@ -33,6 +33,7 @@ import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentLearnDictionaryBinding
 import com.kazumaproject.markdownhelperkeyboard.learning.adapter.LearnDictionaryAdapter
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
+import com.kazumaproject.markdownhelperkeyboard.repository.LearnBigramRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnUpdateResult
 import dagger.hilt.android.AndroidEntryPoint
@@ -50,6 +51,9 @@ class DictionaryLearnFragment : Fragment() {
 
     @Inject
     lateinit var learnRepository: LearnRepository
+
+    @Inject
+    lateinit var learnBigramRepository: LearnBigramRepository
 
     private enum class LearnViewMode {
         READING_ASC,
@@ -558,6 +562,7 @@ class DictionaryLearnFragment : Fragment() {
 
     private suspend fun deleteAll() {
         learnRepository.deleteAll()
+        learnBigramRepository.deleteAll()
     }
 
     override fun onDestroyView() {

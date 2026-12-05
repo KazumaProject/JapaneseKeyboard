@@ -405,6 +405,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKa
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BigramContextReranker
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.PersonalCandidateMerger
 import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LastLearnedCommitGuard
@@ -423,6 +424,7 @@ import com.kazumaproject.markdownhelperkeyboard.repository.CustomZeroQueryReposi
 import com.kazumaproject.markdownhelperkeyboard.repository.DeleteKeyFlickDeleteTargetRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.GemmaPromptTemplateRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.KeyboardRepository
+import com.kazumaproject.markdownhelperkeyboard.repository.LearnBigramRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.NgWordRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.PhysicalKeyboardShortcutRepository
@@ -664,6 +666,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     @Inject
     lateinit var learnRepository: LearnRepository
+
+    @Inject
+    lateinit var learnBigramRepository: LearnBigramRepository
 
     @Inject
     lateinit var userDictionaryRepository: UserDictionaryRepository
@@ -930,8 +935,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ZeroQueryLookupUseCase(
             customZeroQueryRepository = customZeroQueryRepository,
             bundledProviderHolder = zeroQueryProviderHolder,
+            learnBigramRepository = if (::learnBigramRepository.isInitialized) {
+                learnBigramRepository
+            } else {
+                null
+            },
         )
     }
+    @Volatile
+    private var lastCommittedTokenForBigram: String? = null
+    @Volatile
+    private var lastCommittedTokenForBigramAtMs: Long = 0L
+    @Volatile
+    private var lastCommittedBigramConnectionIdentity: Int = 0
     private var configuredShortcutItems: List<ShortcutType> = emptyList()
     private var currentShortcutItems: List<ShortcutType> = emptyList()
     private var candidateStripIncognitoIconDrawable: Drawable? = null
@@ -1720,11 +1736,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val revision = editorMutationRevision.current()
         val connection = currentInputConnection ?: return
         val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
+        val allowLearnedBigram = learnedRepositoryForSuggestion() != null
         // The editor can report the commit before the lookup returns.
         zeroQuerySelectionUpdateSuppressCount = 1
         zeroQueryLookupJob = scope.launch {
             val candidates = withContext(Dispatchers.IO) {
-                val existing = if (includeExisting) zeroQueryLookupUseCase.lookup(key) else emptyList()
+                val existing = if (includeExisting) {
+                    zeroQueryLookupUseCase.lookup(
+                        key = key,
+                        allowLearnedBigram = allowLearnedBigram,
+                    ).filterNot { candidate ->
+                        NgWordMatcher.matchesAny(key, candidate.string, ngWords)
+                    }
+                } else {
+                    emptyList()
+                }
                 if (!includeEnglish) return@withContext existing
 
                 val continuations = englishEngine.getPhraseContinuations(key).mapNotNull { suffix ->
@@ -2593,6 +2619,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         private const val LONG_DELAY_TIME = 64L
         private const val DEFAULT_DELAY_MS = 1000L
         private const val IDLE_MEMORY_RELEASE_DELAY_MS = 30_000L
+        private const val BIGRAM_CONTEXT_WINDOW_MS = 30_000L
         private const val DEFAULT_LIVE_CONVERSION_APPLY_DELAY_MS = 120L
         private const val PAGE_SIZE: Int = 5
         private const val ZENZ_LIVE_SLOT_EMPTY_TEXT = "..."
@@ -13638,6 +13665,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 input = reading,
                                 output = candidate.string,
                             )
+                            if (::learnBigramRepository.isInitialized) {
+                                learnBigramRepository.deleteByNextInputAndNextOut(
+                                    nextInput = reading,
+                                    nextOut = candidate.string,
+                                )
+                                lastCommittedTokenForBigram?.let { prev ->
+                                    learnBigramRepository.deleteByPrevAndNextOut(
+                                        prevOut = prev,
+                                        nextOut = candidate.string,
+                                    )
+                                }
+                            }
                             val deletedSegments = if (deletedCount == 0) {
                                 val fromSegments = learnRepository.deleteMatchingEntries(segmentPairs)
                                 if (fromSegments.isNotEmpty()) {
@@ -28592,16 +28631,74 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 nowMs = nowMs,
             )
         }
+        val allowBigramWrite = !isCurrentInputTypePasswordOrEmailForZeroQuery()
+        val currentConnectionIdentity = System.identityHashCode(currentInputConnection)
+        val previousBigramToken = resolveActiveBigramPrevToken(
+            nowMs = nowMs,
+            connectionIdentity = currentConnectionIdentity,
+        )
+        val bigramTransitions = if (allowBigramWrite) {
+            buildList {
+                val firstPair = completed.segmentPairs.firstOrNull()
+                if (previousBigramToken != null && firstPair != null) {
+                    add(
+                        LearnBigramRepository.Transition(
+                            prevOut = previousBigramToken,
+                            nextInput = firstPair.first,
+                            nextOut = firstPair.second,
+                        )
+                    )
+                    if (completed.segmentPairs.size > 1) {
+                        add(
+                            LearnBigramRepository.Transition(
+                                prevOut = previousBigramToken,
+                                nextInput = completed.originalReading,
+                                nextOut = completed.completeOutput,
+                            )
+                        )
+                    }
+                }
+                for (index in 0 until completed.segmentPairs.lastIndex) {
+                    val prevSeg = completed.segmentPairs[index]
+                    val nextSeg = completed.segmentPairs[index + 1]
+                    add(
+                        LearnBigramRepository.Transition(
+                            prevOut = prevSeg.second,
+                            nextInput = nextSeg.first,
+                            nextOut = nextSeg.second,
+                        )
+                    )
+                }
+            }
+        } else {
+            emptyList()
+        }
+        val nextBigramToken = completed.segmentPairs.lastOrNull()?.second ?: completed.completeOutput
+        if (allowBigramWrite && nextBigramToken.isNotBlank()) {
+            lastCommittedTokenForBigram = nextBigramToken
+            lastCommittedTokenForBigramAtMs = nowMs
+            lastCommittedBigramConnectionIdentity = currentConnectionIdentity
+        } else {
+            clearBigramContextToken()
+        }
         ioScope.launch {
             try {
                 if (rollbackPlan != null) {
                     learnRepository.rollbackMislearnedCommit(rollbackPlan, nowMs = nowMs)
+                    if (::learnBigramRepository.isInitialized) {
+                        rollbackPlan.toDelete.forEach { (inStr, outStr) ->
+                            learnBigramRepository.deleteByNextInputAndNextOut(inStr, outStr)
+                        }
+                    }
                 }
                 val insertedKeys = learnRepository.upsertLearnedDataBatchWithResult(
                     learnDataList = completed.entries,
                     allowJapaneseWithSymbolsAndNumbers = allowMixedSymbolsAndNumbers,
                     nowMs = nowMs,
                 )
+                if (bigramTransitions.isNotEmpty() && ::learnBigramRepository.isInitialized) {
+                    learnBigramRepository.recordBigrams(bigramTransitions, nowMs = nowMs)
+                }
                 val recordedEntries = completed.entries.map { entry ->
                     LastLearnedCommitGuard.RecordedEntry(
                         input = entry.input,
@@ -28664,6 +28761,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         _keyboardSymbolViewState.update { SymbolKeyboardState() }
         conversionLearningSession.cancel()
         synchronized(lastLearnedCommitGuard) { lastLearnedCommitGuard.clear() }
+        clearBigramContextToken()
         stopDeleteLongPress()
         clearDeletedBuffer()
         refreshEditHistoryUi()
@@ -30248,6 +30346,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 candidates = DateCandidateComposer.compose(input, candidates, dateCandidateConfig),
             )
         }
+        val contextRerankedCandidates = applyBigramContextRerankIfEnabled(
+            input = input,
+            candidates = promotedCandidates,
+        )
         if (candidateSegmentsByString.isNotEmpty()) {
             latestCandidateSegmentInput = input
             latestCandidateSegmentsByString = candidateSegmentsByString
@@ -30256,13 +30358,52 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             measureDebugStage("IMEService.candidateOrderOverride") {
                 candidateOrderOverrideRepository.applyOrderFromSnapshot(
                     input = input,
-                    candidates = promotedCandidates,
+                    candidates = contextRerankedCandidates,
                     candidateSegmentsByString = candidateSegmentsByString,
                 )
             }
         } else {
-            promotedCandidates
+            contextRerankedCandidates
         }
+    }
+
+    private fun resolveActiveBigramPrevToken(
+        nowMs: Long = System.currentTimeMillis(),
+        connectionIdentity: Int = System.identityHashCode(currentInputConnection),
+    ): String? {
+        val token = lastCommittedTokenForBigram ?: return null
+        if (connectionIdentity != lastCommittedBigramConnectionIdentity) return null
+        if (nowMs - lastCommittedTokenForBigramAtMs > BIGRAM_CONTEXT_WINDOW_MS) return null
+        return token
+    }
+
+    private fun clearBigramContextToken() {
+        lastCommittedTokenForBigram = null
+        lastCommittedTokenForBigramAtMs = 0L
+        lastCommittedBigramConnectionIdentity = 0
+    }
+
+    private suspend fun applyBigramContextRerankIfEnabled(
+        input: String,
+        candidates: List<Candidate>,
+    ): List<Candidate> {
+        if (input.isEmpty() || candidates.size <= 1) return candidates
+        if (!::learnBigramRepository.isInitialized) return candidates
+        if (learnedRepositoryForSuggestion() == null) return candidates
+        if (isCurrentInputTypePasswordOrEmailForZeroQuery()) return candidates
+        val prevToken = resolveActiveBigramPrevToken() ?: return candidates
+        val bonuses = withContext(Dispatchers.IO) {
+            learnBigramRepository.lookupContextBonuses(
+                prevOut = prevToken,
+                nextInput = input,
+            )
+        }
+        if (bonuses.isEmpty()) return candidates
+        return BigramContextReranker.rerank(
+            input = input,
+            candidates = candidates,
+            contextBonuses = bonuses,
+        )
     }
 
     /**
