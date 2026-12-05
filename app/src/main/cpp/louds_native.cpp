@@ -1,5 +1,10 @@
 #include "louds_native.h"
 
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <cstring>
 #include <unordered_map>
@@ -243,26 +248,59 @@ bool NativeSuccinctBitVector::load(
     int32_t bit_len,
     const int32_t* big_block_ranks,
     size_t big_count,
-    const uint8_t* small_block_ranks,
-    size_t small_count,
+    const uint8_t* /* small_block_ranks */,
+    size_t /* small_count */,
     int32_t total_ones
 ) {
     if (bit_len < 0) return false;
     bit_len_ = bit_len;
     total_ones_ = total_ones;
-    if (words && word_count > 0) words_.assign(words, words + word_count);
-    else words_.clear();
-    if (big_block_ranks && big_count > 0) big_block_ranks_.assign(big_block_ranks, big_block_ranks + big_count);
-    else big_block_ranks_.clear();
-    if (small_block_ranks && small_count > 0) small_block_ranks_.assign(small_block_ranks, small_block_ranks + small_count);
-    else small_block_ranks_.clear();
+    if (words && word_count > 0) {
+        words_owned_.assign(words, words + word_count);
+        words_ptr_ = reinterpret_cast<const uint8_t*>(words_owned_.data());
+        word_count_ = word_count;
+    } else {
+        words_owned_.clear();
+        words_ptr_ = nullptr;
+        word_count_ = 0;
+    }
+    if (big_block_ranks && big_count > 0) {
+        big_ranks_owned_.assign(big_block_ranks, big_block_ranks + big_count);
+        big_ranks_ptr_ = reinterpret_cast<const uint8_t*>(big_ranks_owned_.data());
+        big_count_ = big_count;
+    } else {
+        big_ranks_owned_.clear();
+        big_ranks_ptr_ = nullptr;
+        big_count_ = 0;
+    }
+    buildSelectSamples();
+    return true;
+}
+
+bool NativeSuccinctBitVector::attachView(
+    const uint8_t* words_bytes,
+    size_t word_count,
+    int32_t bit_len,
+    const uint8_t* big_ranks_bytes,
+    size_t big_count,
+    int32_t total_ones
+) {
+    if (bit_len < 0) return false;
+    words_owned_.clear();
+    big_ranks_owned_.clear();
+    bit_len_ = bit_len;
+    total_ones_ = total_ones;
+    words_ptr_ = (word_count > 0) ? words_bytes : nullptr;
+    word_count_ = word_count;
+    big_ranks_ptr_ = (big_count > 0) ? big_ranks_bytes : nullptr;
+    big_count_ = big_count;
     buildSelectSamples();
     return true;
 }
 
 void NativeSuccinctBitVector::buildSelectSamples() {
     constexpr int32_t kStride = 512;
-    const int32_t num_big = static_cast<int32_t>(big_block_ranks_.size());
+    const int32_t num_big = static_cast<int32_t>(big_count_);
     select1_samples_.clear();
     select0_samples_.clear();
     if (num_big <= 0) return;
@@ -272,7 +310,7 @@ void NativeSuccinctBitVector::buildSelectSamples() {
         select1_samples_.assign(s1_count, num_big - 1);
         int32_t next_b = 0;
         for (int32_t big = 0; big < num_big; ++big) {
-            const int32_t ones_before = big_block_ranks_[static_cast<size_t>(big)];
+            const int32_t ones_before = detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big));
             while (next_b < static_cast<int32_t>(s1_count) - 1 &&
                    ones_before >= next_b * kStride + 1) {
                 select1_samples_[static_cast<size_t>(next_b)] = (big > 0) ? (big - 1) : 0;
@@ -291,7 +329,7 @@ void NativeSuccinctBitVector::buildSelectSamples() {
         select0_samples_.assign(s0_count, num_big - 1);
         int32_t next_b = 0;
         for (int32_t big = 0; big < num_big; ++big) {
-            const int32_t zeros_before = (big << 8) - big_block_ranks_[static_cast<size_t>(big)];
+            const int32_t zeros_before = (big << 8) - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big));
             while (next_b < static_cast<int32_t>(s0_count) - 1 &&
                    zeros_before >= next_b * kStride + 1) {
                 select0_samples_[static_cast<size_t>(next_b)] = (big > 0) ? (big - 1) : 0;
@@ -307,7 +345,7 @@ void NativeSuccinctBitVector::buildSelectSamples() {
 
 int32_t NativeSuccinctBitVector::select1(int32_t node_id) const {
     if (node_id < 1 || node_id > total_ones_) return -1;
-    const int32_t num_big = static_cast<int32_t>(big_block_ranks_.size());
+    const int32_t num_big = static_cast<int32_t>(big_count_);
     int32_t low = 0;
     int32_t high = num_big - 1;
     if (!select1_samples_.empty()) {
@@ -319,20 +357,19 @@ int32_t NativeSuccinctBitVector::select1(int32_t node_id) const {
     }
     while (low <= high) {
         const int32_t mid = (low + high) >> 1;
-        if (big_block_ranks_[static_cast<size_t>(mid)] < node_id) {
+        if (detail::loadI32(big_ranks_ptr_, static_cast<size_t>(mid)) < node_id) {
             low = mid + 1;
         } else {
             high = mid - 1;
         }
     }
     const int32_t big_idx = high;
-    int32_t remaining = node_id - big_block_ranks_[static_cast<size_t>(big_idx)];
+    int32_t remaining = node_id - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big_idx));
     const size_t base_word = static_cast<size_t>(big_idx) << 2;
-    const size_t wcount = words_.size();
     for (size_t k = 0; k < 4; ++k) {
         const size_t wi = base_word + k;
-        if (wi >= wcount) return -1;
-        uint64_t w = words_[wi];
+        if (wi >= word_count_) return -1;
+        uint64_t w = detail::loadU64(words_ptr_, wi);
         const int32_t pos_base = static_cast<int32_t>(wi << 6);
         const int32_t valid_bits = std::min<int32_t>(64, bit_len_ - pos_base);
         if (valid_bits <= 0) return -1;
@@ -356,7 +393,7 @@ int32_t NativeSuccinctBitVector::select1(int32_t node_id) const {
 int32_t NativeSuccinctBitVector::select0(int32_t node_id) const {
     const int32_t total_zeros = bit_len_ - total_ones_;
     if (node_id < 1 || node_id > total_zeros) return -1;
-    const int32_t num_big = static_cast<int32_t>(big_block_ranks_.size());
+    const int32_t num_big = static_cast<int32_t>(big_count_);
     int32_t low = 0;
     int32_t high = num_big - 1;
     if (!select0_samples_.empty()) {
@@ -368,7 +405,7 @@ int32_t NativeSuccinctBitVector::select0(int32_t node_id) const {
     }
     while (low <= high) {
         const int32_t mid = (low + high) >> 1;
-        const int32_t zeros_before_big = (mid << 8) - big_block_ranks_[static_cast<size_t>(mid)];
+        const int32_t zeros_before_big = (mid << 8) - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(mid));
         if (zeros_before_big < node_id) {
             low = mid + 1;
         } else {
@@ -376,16 +413,15 @@ int32_t NativeSuccinctBitVector::select0(int32_t node_id) const {
         }
     }
     const int32_t big_idx = high;
-    const int32_t zeros_before_big = (big_idx << 8) - big_block_ranks_[static_cast<size_t>(big_idx)];
+    const int32_t zeros_before_big = (big_idx << 8) - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big_idx));
     int32_t remaining = node_id - zeros_before_big;
     const size_t base_word = static_cast<size_t>(big_idx) << 2;
-    const size_t wcount = words_.size();
     for (size_t k = 0; k < 4; ++k) {
         const size_t wi = base_word + k;
         const int32_t pos_base = static_cast<int32_t>(wi << 6);
         const int32_t valid_bits = std::min<int32_t>(64, bit_len_ - pos_base);
         if (valid_bits <= 0) return -1;
-        const uint64_t ones = (wi < wcount) ? words_[wi] : 0ULL;
+        const uint64_t ones = (wi < word_count_) ? detail::loadU64(words_ptr_, wi) : 0ULL;
         const uint64_t mask = (valid_bits < 64) ? ((1ULL << valid_bits) - 1ULL) : ~0ULL;
         uint64_t zeros = (~ones) & mask;
         const int32_t cnt = __builtin_popcountll(zeros);
@@ -417,18 +453,47 @@ bool NativePackedIntArray::loadPacked(
     minimum_ = minimum;
     bit_width_ = bit_width;
     mask_ = (bit_width == 64) ? ~0ULL : ((1ULL << bit_width) - 1ULL);
-    raw_.clear();
-    if (words && word_count > 0) words_.assign(words, words + word_count);
-    else words_.clear();
+    raw_owned_.clear();
+    if (words && word_count > 0) {
+        words_owned_.assign(words, words + word_count);
+        words_ptr_ = reinterpret_cast<const uint8_t*>(words_owned_.data());
+        word_count_ = word_count;
+    } else {
+        words_owned_.clear();
+        words_ptr_ = nullptr;
+        word_count_ = 0;
+    }
+    return true;
+}
+
+bool NativePackedIntArray::attachPackedView(
+    int32_t size,
+    int32_t minimum,
+    int32_t bit_width,
+    const uint8_t* words_bytes,
+    size_t word_count
+) {
+    if (size < 0 || bit_width < 0 || bit_width > 32) return false;
+    is_raw_ = false;
+    size_ = size;
+    minimum_ = minimum;
+    bit_width_ = bit_width;
+    mask_ = (bit_width == 64) ? ~0ULL : ((1ULL << bit_width) - 1ULL);
+    raw_owned_.clear();
+    words_owned_.clear();
+    words_ptr_ = (word_count > 0) ? words_bytes : nullptr;
+    word_count_ = word_count;
     return true;
 }
 
 bool NativePackedIntArray::loadRaw(const int32_t* values, size_t size) {
     is_raw_ = true;
     size_ = static_cast<int32_t>(size);
-    words_.clear();
-    if (values && size > 0) raw_.assign(values, values + size);
-    else raw_.clear();
+    words_owned_.clear();
+    words_ptr_ = nullptr;
+    word_count_ = 0;
+    if (values && size > 0) raw_owned_.assign(values, values + size);
+    else raw_owned_.clear();
     return true;
 }
 
@@ -444,21 +509,231 @@ bool NativePackedCharArray::loadPacked(
     size_t word_count
 ) {
     is_raw_ = false;
-    raw_.clear();
-    if (alphabet && alphabet_size > 0) alphabet_.assign(alphabet, alphabet + alphabet_size);
-    else alphabet_.clear();
+    raw_owned_.clear();
+    if (alphabet && alphabet_size > 0) {
+        alphabet_owned_.assign(alphabet, alphabet + alphabet_size);
+        alphabet_ptr_ = reinterpret_cast<const uint8_t*>(alphabet_owned_.data());
+        alphabet_size_ = alphabet_size;
+    } else {
+        alphabet_owned_.clear();
+        alphabet_ptr_ = nullptr;
+        alphabet_size_ = 0;
+    }
     return indices_.loadPacked(size, minimum, bit_width, words, word_count);
+}
+
+bool NativePackedCharArray::attachPackedView(
+    const uint8_t* alphabet_bytes,
+    size_t alphabet_size,
+    int32_t size,
+    int32_t minimum,
+    int32_t bit_width,
+    const uint8_t* words_bytes,
+    size_t word_count
+) {
+    is_raw_ = false;
+    raw_owned_.clear();
+    alphabet_owned_.clear();
+    alphabet_ptr_ = (alphabet_size > 0) ? alphabet_bytes : nullptr;
+    alphabet_size_ = alphabet_size;
+    return indices_.attachPackedView(size, minimum, bit_width, words_bytes, word_count);
 }
 
 bool NativePackedCharArray::loadRaw(const uint16_t* values, size_t size) {
     is_raw_ = true;
-    alphabet_.clear();
-    if (values && size > 0) raw_.assign(values, values + size);
-    else raw_.clear();
+    alphabet_owned_.clear();
+    alphabet_ptr_ = nullptr;
+    alphabet_size_ = 0;
+    if (values && size > 0) raw_owned_.assign(values, values + size);
+    else raw_owned_.clear();
     return true;
 }
 
 // --- NativeSystemDictionary ---
+
+NativeSystemDictionary::~NativeSystemDictionary() {
+    releaseMmap();
+}
+
+void NativeSystemDictionary::releaseMmap() {
+    if (mmap_addr_ != nullptr && mmap_len_ > 0) {
+        munmap(mmap_addr_, mmap_len_);
+    }
+    mmap_addr_ = nullptr;
+    mmap_len_ = 0;
+}
+
+bool NativeSystemDictionary::loadFromMappedPath(const char* path, int32_t target_kind) {
+    if (!path || path[0] == '\0') return false;
+    const int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+    struct stat st {};
+    const bool stat_ok = (fstat(fd, &st) == 0 && st.st_size > 0);
+    const bool ok = stat_ok && loadFromMappedFd(fd, 0, static_cast<int64_t>(st.st_size), target_kind);
+    close(fd);
+    return ok;
+}
+
+bool NativeSystemDictionary::loadFromMappedFd(int fd, int64_t offset, int64_t length, int32_t target_kind) {
+    releaseMmap();
+    if (fd < 0 || offset < 0 || length < 24) return false;
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) page_size = 4096;
+    const int64_t aligned_off = offset & ~(static_cast<int64_t>(page_size) - 1);
+    const size_t delta = static_cast<size_t>(offset - aligned_off);
+    const size_t map_len = static_cast<size_t>(length) + delta;
+    void* addr = mmap(nullptr, map_len, PROT_READ, MAP_SHARED, fd, static_cast<off_t>(aligned_off));
+    if (addr == MAP_FAILED) return false;
+    madvise(addr, map_len, MADV_RANDOM);
+    mmap_addr_ = addr;
+    mmap_len_ = map_len;
+
+    const uint8_t* data = static_cast<const uint8_t*>(addr) + delta;
+    if (!parseKds2Buffer(data, static_cast<size_t>(length), target_kind)) {
+        releaseMmap();
+        return false;
+    }
+    finalizeIndex();
+    return true;
+}
+
+bool NativeSystemDictionary::parseKds2Buffer(const uint8_t* data, size_t total_len, int32_t target_kind) {
+    if (!data || total_len < 24) return false;
+    if (data[0] != 'K' || data[1] != 'D' || data[2] != 'S' || data[3] != '2') return false;
+
+    const int32_t version = detail::loadI32(data, 1);
+    const int32_t dict_count = detail::loadI32(data, 2);
+    const int32_t pos_count = detail::loadI32(data, 3);
+    const int32_t pos_left_off = detail::loadI32(data, 4);
+    const int32_t pos_right_off = detail::loadI32(data, 5);
+    if (version != 4 || dict_count <= 0 || pos_count < 0) return false;
+
+    const size_t pos_bytes = static_cast<size_t>(pos_count) * sizeof(int16_t);
+    if (pos_left_off < 0 || static_cast<size_t>(pos_left_off) + pos_bytes > total_len) return false;
+    if (pos_right_off < 0 || static_cast<size_t>(pos_right_off) + pos_bytes > total_len) return false;
+
+    const size_t dir_end = 24u + static_cast<size_t>(dict_count) * 16u;
+    if (dir_end > total_len) return false;
+
+    bool found = false;
+    int32_t sec_flags = 0;
+    size_t sec_off = 0;
+    size_t sec_len = 0;
+    for (int32_t i = 0; i < dict_count; ++i) {
+        const uint8_t* entry = data + 24u + static_cast<size_t>(i) * 16u;
+        const int32_t kind = detail::loadI32(entry, 0);
+        if (kind == target_kind) {
+            sec_flags = detail::loadI32(entry, 1);
+            const int32_t off = detail::loadI32(entry, 2);
+            const int32_t len = detail::loadI32(entry, 3);
+            if (off < 0 || len <= 0 || static_cast<size_t>(off) + static_cast<size_t>(len) > total_len) {
+                return false;
+            }
+            sec_off = static_cast<size_t>(off);
+            sec_len = static_cast<size_t>(len);
+            found = true;
+            break;
+        }
+    }
+    if (!found) return false;
+
+    token_left_ids.attachView(data + static_cast<size_t>(pos_left_off), static_cast<size_t>(pos_count));
+    token_right_ids.attachView(data + static_cast<size_t>(pos_right_off), static_cast<size_t>(pos_count));
+
+    const uint8_t* sec = data + sec_off;
+    size_t cur = 0;
+
+    auto readI32 = [&](int32_t& out_val) -> bool {
+        if (cur + 4u > sec_len) return false;
+        out_val = detail::loadI32(sec + cur, 0);
+        cur += 4u;
+        return true;
+    };
+    auto align8 = [&]() -> bool {
+        const size_t rem = cur & 7u;
+        if (rem != 0) {
+            const size_t pad = 8u - rem;
+            if (cur + pad > sec_len) return false;
+            cur += pad;
+        }
+        return true;
+    };
+    auto readSuccinct = [&](NativeSuccinctBitVector& dst) -> bool {
+        int32_t wcount = 0, total_ones = 0, bcount = 0, pad4 = 0;
+        if (!readI32(wcount) || !readI32(total_ones) || !readI32(bcount) || !readI32(pad4)) return false;
+        if (wcount < 0 || bcount < 0) return false;
+        const size_t wbytes = static_cast<size_t>(wcount) * 8u;
+        const size_t bbytes = static_cast<size_t>(bcount) * 4u;
+        if (cur + wbytes + bbytes > sec_len) return false;
+        const uint8_t* wptr = sec + cur;
+        cur += wbytes;
+        const uint8_t* bptr = sec + cur;
+        cur += bbytes;
+        if (!align8()) return false;
+        const int32_t bit_len = wcount * 64;
+        return dst.attachView(wptr, static_cast<size_t>(wcount), bit_len, bptr, static_cast<size_t>(bcount), total_ones);
+    };
+    auto readPackedInt = [&](NativePackedIntArray& dst) -> bool {
+        int32_t sz = 0, min_v = 0, bw = 0, wcount = 0;
+        if (!readI32(sz) || !readI32(min_v) || !readI32(bw) || !readI32(wcount)) return false;
+        if (sz < 0 || wcount < 0) return false;
+        const size_t wbytes = static_cast<size_t>(wcount) * 8u;
+        if (cur + wbytes > sec_len) return false;
+        const uint8_t* wptr = sec + cur;
+        cur += wbytes;
+        return dst.attachPackedView(sz, min_v, bw, wptr, static_cast<size_t>(wcount));
+    };
+    auto readPackedChar = [&](NativePackedCharArray& dst) -> bool {
+        int32_t alen = 0, sz = 0, min_v = 0, bw = 0, wcount = 0, pad4 = 0;
+        if (!readI32(alen) || !readI32(sz) || !readI32(min_v) || !readI32(bw) || !readI32(wcount) || !readI32(pad4)) return false;
+        if (alen < 0 || sz < 0 || wcount < 0) return false;
+        const size_t abytes = static_cast<size_t>(alen) * 2u;
+        if (cur + abytes > sec_len) return false;
+        const uint8_t* aptr = sec + cur;
+        cur += abytes;
+        if (!align8()) return false;
+        const size_t wbytes = static_cast<size_t>(wcount) * 8u;
+        if (cur + wbytes > sec_len) return false;
+        const uint8_t* wptr = sec + cur;
+        cur += wbytes;
+        return dst.attachPackedView(aptr, static_cast<size_t>(alen), sz, min_v, bw, wptr, static_cast<size_t>(wcount));
+    };
+    auto readShortSpan = [&](NativeInt16Span& dst) -> bool {
+        int32_t cnt = 0, pad4 = 0;
+        if (!readI32(cnt) || !readI32(pad4)) return false;
+        if (cnt < 0) return false;
+        const size_t bytes = static_cast<size_t>(cnt) * 2u;
+        if (cur + bytes > sec_len) return false;
+        const uint8_t* ptr = sec + cur;
+        cur += bytes;
+        if (!align8()) return false;
+        dst.attachView(ptr, static_cast<size_t>(cnt));
+        return true;
+    };
+
+    if (!readSuccinct(tango_lbs)) return false;
+    if (!readPackedChar(tango_labels)) return false;
+    if (!readSuccinct(yomi_lbs)) return false;
+    if (!readSuccinct(yomi_is_leaf)) return false;
+    if (!readPackedChar(yomi_labels)) return false;
+
+    identity_term_ids = (sec_flags & 1) != 0;
+    sorted_yomi_siblings = (sec_flags & 2) != 0;
+    if (identity_term_ids) {
+        int32_t tcount = 0, pad4 = 0;
+        if (!readI32(tcount) || !readI32(pad4) || tcount < 0) return false;
+        identity_term_id_count = tcount;
+    } else {
+        identity_term_id_count = 0;
+        if (!readPackedInt(yomi_term_ids)) return false;
+    }
+
+    if (!readSuccinct(token_bv)) return false;
+    if (!readShortSpan(token_pos_indices)) return false;
+    if (!readShortSpan(token_word_costs)) return false;
+    if (!readPackedInt(token_node_ids)) return false;
+    return cur == sec_len;
+}
 
 void NativeSystemDictionary::finalizeIndex() {
     std::fill_n(root_kana_lut_, kRootLutSize, -1);
@@ -534,6 +809,19 @@ int32_t NativeSystemDictionary::yomiTraverse(int32_t pos, uint16_t ch) const {
     }
     int32_t cs = 0, ce = 0, fl = 0;
     if (!yomiChildrenRange(pos, cs, ce, fl)) return -1;
+    const int32_t deg = ce - cs;
+    if (sorted_yomi_siblings && deg > 12) {
+        int32_t lo = 0;
+        int32_t hi = deg - 1;
+        while (lo <= hi) {
+            const int32_t mid = (lo + hi) >> 1;
+            const uint16_t mch = yomi_labels.get(fl + mid);
+            if (mch == ch) return cs + mid;
+            if (mch < ch) lo = mid + 1;
+            else hi = mid - 1;
+        }
+        return -1;
+    }
     for (int32_t child = cs, lidx = fl; child < ce; ++child, ++lidx) {
         if (yomi_labels.get(lidx) == ch) {
             return child;
@@ -547,6 +835,9 @@ int32_t NativeSystemDictionary::yomiGetTermId(int32_t node_index) const {
         return -1;
     }
     const int32_t first_node_id = yomi_is_leaf.rank1(node_index) - 1;
+    if (identity_term_ids) {
+        return (first_node_id >= 0 && first_node_id < identity_term_id_count) ? (first_node_id + 1) : -1;
+    }
     if (first_node_id < 0 || first_node_id >= yomi_term_ids.size()) return -1;
     return yomi_term_ids.get(first_node_id);
 }

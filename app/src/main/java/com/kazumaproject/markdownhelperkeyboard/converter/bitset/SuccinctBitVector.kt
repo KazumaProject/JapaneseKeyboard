@@ -32,15 +32,20 @@ abstract class SuccinctBitVector {
         fun fromPrecomputed(
             bitSet: BitSet,
             bigBlockRanks: IntArray,
-            smallBlockRanks: ByteArray,
             totalOnes: Int,
-        ): SuccinctBitVector = DenseBitVector(bitSet, Precomputed(bigBlockRanks, smallBlockRanks, totalOnes))
+        ): SuccinctBitVector = DenseBitVector(bitSet, Precomputed(bigBlockRanks, totalOnes))
+
+        fun fromPrecomputed(
+            bitSet: BitSet,
+            bigBlockRanks: IntArray,
+            @Suppress("UNUSED_PARAMETER") smallBlockRanks: ByteArray,
+            totalOnes: Int,
+        ): SuccinctBitVector = DenseBitVector(bitSet, Precomputed(bigBlockRanks, totalOnes))
     }
 }
 
 private data class Precomputed(
     val bigBlockRanks: IntArray,
-    val smallBlockRanks: ByteArray,
     val totalOnes: Int,
 )
 
@@ -48,18 +53,11 @@ private class DenseBitVector(
     bitSet: BitSet,
     precomputed: Precomputed?,
 ) : SuccinctBitVector() {
-    // 定数: 大ブロックサイズ = 256ビット、 小ブロックサイズ = 8ビット
+    // 定数: 大ブロックサイズ = 256ビット (64-bit word x 4)
     private val bigBlockSize = 256
-    private val smallBlockSize = 8
-    private val numSmallBlocksPerBig = bigBlockSize / smallBlockSize
 
     // 大ブロックごとに、そのブロック開始時点での累積 1 数を記録
     private val bigBlockRanks: IntArray
-
-    // 各大ブロック内を小ブロックに分割したときの、ブロック開始からの 1 数の差分
-    // A 256-bit big block contains at most 248 preceding one-bits at an
-    // 8-bit small-block boundary, so an unsigned byte is exact here.
-    private val smallBlockRanks: ByteArray
 
     // BitSet 全体の 1 の総数
     private val totalOnes: Int
@@ -75,47 +73,24 @@ private class DenseBitVector(
     init {
         val n = bitSet.size()
         val numBigBlocks = (n + bigBlockSize - 1) / bigBlockSize
-        val numSmallBlocks = (n + smallBlockSize - 1) / smallBlockSize
         if (precomputed != null) {
             require(precomputed.bigBlockRanks.size == numBigBlocks) {
                 "Succinct big-block rank size mismatch"
-            }
-            require(precomputed.smallBlockRanks.size == numSmallBlocks) {
-                "Succinct small-block rank size mismatch"
             }
             require(precomputed.totalOnes == bitSet.cardinality()) {
                 "Succinct total-one count mismatch"
             }
             bigBlockRanks = precomputed.bigBlockRanks
-            smallBlockRanks = precomputed.smallBlockRanks
             totalOnes = precomputed.totalOnes
         } else {
             bigBlockRanks = IntArray(numBigBlocks)
-            smallBlockRanks = ByteArray(numSmallBlocks)
-
             var rank = 0
-            // 大ブロックごとに累積値を計算
             for (big in 0 until numBigBlocks) {
-                val bigStart = big * bigBlockSize
-                // この大ブロック開始時点での累積 1 数
                 bigBlockRanks[big] = rank
-
-                // 大ブロック内を小ブロック（8 ビット単位）に分割して計算
-                for (small in 0 until numSmallBlocksPerBig) {
-                    val globalSmallIndex = big * numSmallBlocksPerBig + small
-                    // 範囲外にならないようにチェック
-                    if (globalSmallIndex >= numSmallBlocks) break
-                    // 小ブロック開始時の「大ブロック内での累積 1 数」
-                    smallBlockRanks[globalSmallIndex] = (rank - bigBlockRanks[big]).toByte()
-                    val smallStart = bigStart + small * smallBlockSize
-                    // 小ブロック内の各ビットを走査して 1 をカウント
-                    for (j in 0 until smallBlockSize) {
-                        val pos = smallStart + j
-                        if (pos >= n) break
-                        if (bitSet.get(pos)) {
-                            rank++
-                        }
-                    }
+                val baseWord = big shl 2
+                val endWord = minOf(baseWord + 4, wordCount)
+                for (w in baseWord until endWord) {
+                    rank += java.lang.Long.bitCount(words[w])
                 }
             }
             totalOnes = rank
@@ -156,30 +131,33 @@ private class DenseBitVector(
             words = words,
             bitLen = n,
             bigBlockRanks = bigBlockRanks,
-            smallBlockRanks = smallBlockRanks,
+            smallBlockRanks = EMPTY_BYTES,
             totalOnes = totalOnes,
         )
 
     /**
      * rank1(index): 0〜index（index 含む）までの 1 の数を返す
+     *
+     * Computes within-block popcount directly from the 4 already-cached 64-bit words of the
+     * 256-bit big block, eliminating the 8-bit smallBlockRanks table (~1.5 MiB saved + fewer cache misses).
      */
     override fun rank1(index: Int): Int {
         if (index < 0) return 0
         if (index >= n) return totalOnes
 
         val bigIndex = index ushr 8
-        val offsetInBig = index and 0xFF
-        val smallIndex = offsetInBig ushr 3
-        val offsetInSmall = offsetInBig and 7
-
-        val rankBase =
-            bigBlockRanks[bigIndex] +
-                (smallBlockRanks[(bigIndex shl 5) + smallIndex].toInt() and 0xFF)
+        var rank = bigBlockRanks[bigIndex]
+        val baseWord = bigIndex shl 2
         val wordIdx = index ushr 6
-        if (wordIdx >= wordCount) return rankBase
-        val byteShift = (index and 0x38) // bit offset of the 8-bit small block within the 64-bit word
-        val byteVal = (words[wordIdx] ushr byteShift).toInt() and ((1 shl (offsetInSmall + 1)) - 1)
-        return rankBase + Integer.bitCount(byteVal)
+        var w = baseWord
+        while (w < wordIdx) {
+            if (w >= wordCount) return rank
+            rank += java.lang.Long.bitCount(words[w])
+            w++
+        }
+        if (wordIdx >= wordCount) return rank
+        val mask = -1L ushr (63 - (index and 63))
+        return rank + java.lang.Long.bitCount(words[wordIdx] and mask)
     }
 
     /**
@@ -297,6 +275,7 @@ private class DenseBitVector(
     }
 
     private companion object {
+        private val EMPTY_BYTES = ByteArray(0)
         private const val SELECT_SAMPLE_SHIFT = 9
         private const val SELECT_SAMPLE_STRIDE = 1 shl SELECT_SAMPLE_SHIFT
 
