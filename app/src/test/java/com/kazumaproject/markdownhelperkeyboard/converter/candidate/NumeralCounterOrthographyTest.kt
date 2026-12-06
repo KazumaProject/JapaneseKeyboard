@@ -100,8 +100,75 @@ class NumeralCounterOrthographyTest {
         assertNull(NumeralCounterOrthography.extractNumeralForms("一足先に", "ひとあしさきに"))
         assertNull(NumeralCounterOrthography.extractNumeralForms("五分五分", "ごぶごぶ"))
         assertNull(NumeralCounterOrthography.extractNumeralForms("日本", "にほん"))
-        assertNull(NumeralCounterOrthography.extractNumeralForms("12週間", "じゅうにしゅうかん"))
-        assertNull(NumeralCounterOrthography.extractNumeralForms("二十一週間", "にじゅういっしゅうかん"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一番", "いちばん"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一番いい", "いちばんいい"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("二番煎じ", "にばんせんじ"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("十八番", "おはこ"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("三人称", "さんにんしょう"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("十人十色", "じゅうにんといろ"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("三位一体", "さんみいったい"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("正一位", "しょういちい"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一行", "いっこう"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一文字", "いちもんじ"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("真一文字", "まいちもんじ"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一通り", "ひととおり"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一問一答", "いちもんいっとう"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一点張り", "いってんばり"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一点突破", "いってんとっぱ"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("二十歳", "はたち"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("三分の一", "さんぶんのいち"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("二分の一", "にぶんのいち"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("三つ編み", "みつあみ"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("四つ葉", "よつば"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("四つん這い", "よつんばい"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("二つ返事", "ふたつへんじ"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("八つ当たり", "やつあたり"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一つ目小僧", "ひとつめこぞう"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一月", "ひとつき"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("100週間", "ひゃくしゅうかん"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("2026年", "にせんにじゅうろくねん"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("百二十年", "ひゃくにじゅうねん"))
+
+        // Multi-digit (11..99) counters and ordinals ARE normalized.
+        val twelveWeeks = NumeralCounterOrthography.extractNumeralForms("12週間", "じゅうにしゅうかん")
+        assertEquals("12週間", twelveWeeks?.arabic)
+        assertEquals("十二週間", twelveWeeks?.kanji)
+        val twentyOneWeeks = NumeralCounterOrthography.extractNumeralForms("二十一週間", "にじゅういっしゅうかん")
+        assertEquals("21週間", twentyOneWeeks?.arabic)
+        assertEquals("二十一週間", twentyOneWeeks?.kanji)
+        val firstOrdinal = NumeralCounterOrthography.extractNumeralForms("一番目", "いちばんめ")
+        assertEquals("1番目", firstOrdinal?.arabic)
+        assertEquals("一番目", firstOrdinal?.kanji)
+        val eleventhOrdinal = NumeralCounterOrthography.extractNumeralForms("十一番目", "じゅういちばんめ")
+        assertEquals("11番目", eleventhOrdinal?.arabic)
+        assertEquals("十一番目", eleventhOrdinal?.kanji)
+        val firstTimeOrdinal = NumeralCounterOrthography.extractNumeralForms("一度目", "いちどめ")
+        assertEquals("1度目", firstTimeOrdinal?.arabic)
+        assertEquals("一度目", firstTimeOrdinal?.kanji)
+        val firstCupOrdinal = NumeralCounterOrthography.extractNumeralForms("一杯目", "いっぱいめ")
+        assertEquals("1杯目", firstCupOrdinal?.arabic)
+        assertEquals("一杯目", firstCupOrdinal?.kanji)
+        val compoundDate = NumeralCounterOrthography.extractNumeralForms("一月一日", "いちがつついたち")
+        assertEquals("1月1日", compoundDate?.arabic)
+        assertEquals("一月一日", compoundDate?.kanji)
+        val christmasDate = NumeralCounterOrthography.extractNumeralForms("十二月二十五日", "じゅうにがつにじゅうごにち")
+        assertEquals("12月25日", christmasDate?.arabic)
+        assertEquals("十二月二十五日", christmasDate?.kanji)
+        val twentyYearsOld = NumeralCounterOrthography.extractNumeralForms("二十歳", "にじゅっさい")
+        assertEquals("20歳", twentyYearsOld?.arabic)
+        assertEquals("二十歳", twentyYearsOld?.kanji)
+        val oneLine = NumeralCounterOrthography.extractNumeralForms("一行", "いちぎょう")
+        assertEquals("1行", oneLine?.arabic)
+        assertEquals("一行", oneLine?.kanji)
+        val oneChar = NumeralCounterOrthography.extractNumeralForms("一文字", "いちもじ")
+        assertEquals("1文字", oneChar?.arabic)
+        assertEquals("一文字", oneChar?.kanji)
+        val threePeople = NumeralCounterOrthography.extractNumeralForms("三人", "さんにん")
+        assertEquals("3人", threePeople?.arabic)
+        assertEquals("三人", threePeople?.kanji)
+        val secondPlace = NumeralCounterOrthography.extractNumeralForms("二番", "にばん")
+        assertEquals("2番", secondPlace?.arabic)
+        assertEquals("二番", secondPlace?.kanji)
 
         // True numeric ten minutes (`じゅっぷん`) IS normalized, while surface-ambiguous
         // `十分` vs `10分` is excluded from PROSE orthography-pair gate relaxation.
@@ -204,6 +271,49 @@ class NumeralCounterOrthographyTest {
     }
 
     @Test
+    fun synthesizedCandidatesKeepCommitTextAlignedWithSurface() {
+        val fromKanji = NumeralCounterOrthography.normalize(
+            input = "じゅうにねん",
+            candidates = listOf(cand("十二年", score = 5000, yomi = "じゅうにねん")),
+        )
+        assertEquals("12年", fromKanji[0].string)
+        assertEquals("12年", fromKanji[0].commitText)
+        assertEquals("十二年", fromKanji[1].string)
+        assertEquals("十二年", fromKanji[1].commitText)
+
+        val fromArabic = NumeralCounterOrthography.normalize(
+            input = "じゅうにねん",
+            candidates = listOf(cand("12年", score = 5000, yomi = "じゅうにねん")),
+        )
+        assertEquals("12年", fromArabic[0].string)
+        assertEquals("12年", fromArabic[0].commitText)
+        assertEquals("十二年", fromArabic[1].string)
+        assertEquals("十二年", fromArabic[1].commitText)
+
+        val fromProtectedKanji = NumeralCounterOrthography.normalize(
+            input = "じゅうにねん",
+            candidates = listOf(
+                cand("十二年", score = 3000, yomi = "じゅうにねん", type = CANDIDATE_TYPE_LEARNED_DICTIONARY),
+            ),
+        )
+        assertEquals("十二年", fromProtectedKanji[0].string)
+        assertEquals("十二年", fromProtectedKanji[0].commitText)
+        assertEquals("12年", fromProtectedKanji[1].string)
+        assertEquals("12年", fromProtectedKanji[1].commitText)
+
+        val fromProtectedArabic = NumeralCounterOrthography.normalize(
+            input = "じゅうにねん",
+            candidates = listOf(
+                cand("12年", score = 3000, yomi = "じゅうにねん", type = CANDIDATE_TYPE_LEARNED_DICTIONARY),
+            ),
+        )
+        assertEquals("12年", fromProtectedArabic[0].string)
+        assertEquals("12年", fromProtectedArabic[0].commitText)
+        assertEquals("十二年", fromProtectedArabic[1].string)
+        assertEquals("十二年", fromProtectedArabic[1].commitText)
+    }
+
+    @Test
     fun productionDictionaryLayerAConsistencyAndSafetyHomophones() = runBlocking {
         val engine = TestEngineFactory.create()
         val userRepo = Mockito.mock(UserDictionaryRepository::class.java)
@@ -272,19 +382,70 @@ class NumeralCounterOrthographyTest {
             "よじにいきます" to ("4時に行きます" to "四時に行きます"),
             "いっしゅうかんまえ" to ("1週間前" to "一週間前"),
             "にしゅうかんかかります" to ("2週間かかります" to "二週間かかります"),
+            // Ordinals (`〜目`), ranks, counters, dates, and multi-digit numerals (`11..99`)
+            "いちばんめ" to ("1番目" to "一番目"),
+            "にばんめ" to ("2番目" to "二番目"),
+            "さんばんめ" to ("3番目" to "三番目"),
+            "よんばんめ" to ("4番目" to "四番目"),
+            "ごばんめ" to ("5番目" to "五番目"),
+            "じゅうばんめ" to ("10番目" to "十番目"),
+            "ひとつめ" to ("1つ目" to "一つ目"),
+            "ふたつめ" to ("2つ目" to "二つ目"),
+            "いちにちめ" to ("1日目" to "一日目"),
+            "いちぎょうめ" to ("1行目" to "一行目"),
+            "いちい" to ("1位" to "一位"),
+            "さんい" to ("3位" to "三位"),
+            "だいいっかい" to ("第1回" to "第一回"),
+            "にばん" to ("2番" to "二番"),
+            "さんにん" to ("3人" to "三人"),
+            "じゅうにねん" to ("12年" to "十二年"),
+            "にじゅうねん" to ("20年" to "二十年"),
+            "いちがつ" to ("1月" to "一月"),
+            "じゅうにがつ" to ("12月" to "十二月"),
+            "いちがつついたち" to ("1月1日" to "一月一日"),
+            "さんがつみっか" to ("3月3日" to "三月三日"),
         )
         val report = StringBuilder("PRODUCTION_LAYER_A_REPORT:\n")
+        val failures = ArrayList<String>()
         for ((reading, pair) in expectedPairs) {
-            val top = topSurfaces(reading)
+            val top = topSurfaces(reading, limit = 8)
             report.append("  ").append(reading).append(" => ").append(top).append('\n')
-            assertEquals("Rank #1 for $reading was $top", pair.first, top[0])
-            assertTrue("Missing Kanji sibling ${pair.second} in top 3 for $reading: $top", pair.second in top.take(3))
+            if (top.firstOrNull() != pair.first) {
+                failures.add("Rank #1 for $reading was $top expected ${pair.first}")
+            } else if (pair.second !in top.take(3)) {
+                failures.add("Missing Kanji sibling ${pair.second} in top 3 for $reading: $top")
+            }
+        }
+
+        // Verify conversion-only path (`getCandidatesWithoutPrediction`) also normalizes numerals!
+        for ((reading, expectedArabic) in listOf(
+            "いちばんめ" to "1番目",
+            "いっしゅうかん" to "1週間",
+            "じゅうにねん" to "12年",
+        )) {
+            val convTop = engine.getCandidatesWithoutPrediction(
+                input = reading,
+                n = 16,
+                enabledDictionaryCategories = emptySet(),
+                userDictionaryRepository = userRepo,
+                learnRepository = null,
+                typoCorrectionOffsetScore = 2500,
+                omissionSearchOffsetScore = 2000,
+                predictionConfig = config.copy(japanesePredictionEnabled = false),
+                isOmissionSearchEnable = true,
+                enableTypoCorrectionJapaneseFlick = false,
+            ).take(5).map { it.string }
+            report.append("  [CONV] ").append(reading).append(" => ").append(convTop).append('\n')
+            if (convTop.firstOrNull() != expectedArabic) {
+                failures.add("getCandidatesWithoutPrediction Rank #1 for $reading was $convTop expected $expectedArabic")
+            }
         }
 
         // 2. Safety homophones & idiomatic Kanji MUST NOT regress!
         val safetyTop1 = listOf(
             "にほん" to "日本",
             "ごかい" to "誤解",
+            "いちばん" to "一番",
             "ひとり" to "一人",
             "ふたり" to "二人",
             "いちにち" to "一日",
@@ -292,6 +453,12 @@ class NumeralCounterOrthographyTest {
             "じゅうぶん" to "十分",
             "いっけんや" to "一軒家",
             "いっぽんみち" to "一本道",
+            "さんみいったい" to "三位一体",
+            "いっこう" to "一行",
+            "はたち" to "二十歳",
+            "みつあみ" to "三つ編み",
+            "ふたつへんじ" to "二つ返事",
+            "やつあたり" to "八つ当たり",
             "にほんにいきました" to "日本に行きました",
             "ごかいしました" to "誤解しました",
             "いちじ" to "一時",
@@ -311,8 +478,11 @@ class NumeralCounterOrthographyTest {
         for ((reading, expected) in safetyTop1) {
             val top = topSurfaces(reading)
             report.append("  [SAFE] ").append(reading).append(" => ").append(top).append('\n')
-            assertEquals("Safety homophone regressed for $reading: $top", expected, top[0])
+            if (top.firstOrNull() != expected) {
+                failures.add("Safety homophone regressed for $reading: $top expected $expected")
+            }
         }
         println(report.toString())
+        assertTrue("Numeral production mismatches:\n${failures.joinToString("\n")}", failures.isEmpty())
     }
 }
