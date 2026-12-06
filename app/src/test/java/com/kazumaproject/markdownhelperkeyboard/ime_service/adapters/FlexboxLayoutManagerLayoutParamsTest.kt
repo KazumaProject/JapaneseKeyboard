@@ -16,6 +16,9 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.InlineSuggestionToggle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -147,6 +150,9 @@ class FlexboxLayoutManagerLayoutParamsTest {
         shadowOf(Looper.getMainLooper()).idle()
         layoutRecycler()
         assertEquals(2, recyclerView.childCount)
+        val initialInlineHolder = recyclerView.findViewHolderForAdapterPosition(1)
+        assertNotNull(initialInlineHolder)
+        assertEquals(SuggestionAdapter.VIEW_TYPE_INLINE_SUGGESTION, initialInlineHolder!!.itemViewType)
 
         // Inline suggestions drop from 1 -> 0 while AsyncListDiffer has not committed yet.
         adapter.submitContent(
@@ -169,26 +175,38 @@ class FlexboxLayoutManagerLayoutParamsTest {
         for (i in 0 until recyclerView.childCount) {
             assertTrue(recyclerView.getChildAt(i).layoutParams is FlexboxLayoutManager.LayoutParams)
         }
+        val recycledInlineHolder = recyclerView.findViewHolderForAdapterPosition(1)
+        assertSame(initialInlineHolder, recycledInlineHolder)
 
-        // 2) Switch again after clearing RecycledViewPool (newly created VIEW_TYPE_INLINE_SUGGESTION path).
-        recyclerView.recycledViewPool.clear()
+        // 2) Switch again and clear RecycledViewPool after replacing layoutManager, matching
+        // IMEService.setFloatingSuggestionColumn() (newly created VIEW_TYPE_INLINE_SUGGESTION path).
         recyclerView.layoutManager = FlexboxLayoutManager(context).apply {
             flexDirection = FlexDirection.COLUMN
         }
+        recyclerView.recycledViewPool.clear()
         layoutRecycler()
         assertTrue(recyclerView.childCount > 0)
         for (i in 0 until recyclerView.childCount) {
             assertTrue(recyclerView.getChildAt(i).layoutParams is FlexboxLayoutManager.LayoutParams)
         }
+        val recreatedInlineHolder = recyclerView.findViewHolderForAdapterPosition(1)
+        assertNotNull(recreatedInlineHolder)
+        assertEquals(SuggestionAdapter.VIEW_TYPE_INLINE_SUGGESTION, recreatedInlineHolder!!.itemViewType)
+        assertNotSame(recycledInlineHolder, recreatedInlineHolder)
 
-        // 3) Commit the pending normal candidate diff and lay out again.
+        // 3) Commit the pending normal candidate diff and verify the strip actually renders suggestions.
         executor.runAll()
         shadowOf(Looper.getMainLooper()).idle()
         layoutRecycler()
         assertEquals(2, adapter.itemCount)
         assertEquals(2, recyclerView.childCount)
         for (i in 0 until recyclerView.childCount) {
-            assertTrue(recyclerView.getChildAt(i).layoutParams is FlexboxLayoutManager.LayoutParams)
+            val child = recyclerView.getChildAt(i)
+            assertTrue(child.layoutParams is FlexboxLayoutManager.LayoutParams)
+            assertEquals(
+                SuggestionAdapter.VIEW_TYPE_SUGGESTION,
+                recyclerView.getChildViewHolder(child).itemViewType,
+            )
         }
 
         adapter.release()
