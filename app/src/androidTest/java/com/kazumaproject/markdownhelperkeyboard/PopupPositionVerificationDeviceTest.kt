@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard
 
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Rect
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -49,6 +50,8 @@ class PopupPositionVerificationDeviceTest {
         val target = "${context.packageName}/${IMEService::class.java.name}"
         val previousIme = shell("settings get secure default_input_method")
         val wasEnabled = shell("ime list -s").lines().any { it.startsWith(context.packageName + "/") }
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        val savedPrefs = snapshotPreferences(prefs)
 
         try {
             shell("input keyevent WAKEUP")
@@ -56,7 +59,7 @@ class PopupPositionVerificationDeviceTest {
             shell("ime enable $target")
             shell("ime set $target")
             check(
-                PreferenceManager.getDefaultSharedPreferences(context).edit()
+                prefs.edit()
                     .putString("keyboard_order_preference", "[\"ROMAJI\"]")
                     .putBoolean("save_last_used_keyboard", false)
                     .putBoolean("keyboard_floating_preference", false)
@@ -89,6 +92,7 @@ class PopupPositionVerificationDeviceTest {
                 verifyQwertyPopupOnView(requireNotNull(qwertyView), skin = null)
             }
         } finally {
+            restorePreferences(prefs, savedPrefs)
             if (previousIme.isNotBlank() && previousIme != "null") shell("ime set $previousIme")
             if (!wasEnabled) shell("ime disable $target")
         }
@@ -228,6 +232,8 @@ class PopupPositionVerificationDeviceTest {
         val target = "${context.packageName}/${IMEService::class.java.name}"
         val previousIme = shell("settings get secure default_input_method")
         val wasEnabled = shell("ime list -s").lines().any { it.startsWith(context.packageName + "/") }
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        val savedPrefs = snapshotPreferences(prefs)
 
         try {
             shell("input keyevent WAKEUP")
@@ -235,7 +241,7 @@ class PopupPositionVerificationDeviceTest {
             shell("ime enable $target")
             shell("ime set $target")
             check(
-                PreferenceManager.getDefaultSharedPreferences(context).edit()
+                prefs.edit()
                     .putString("keyboard_order_preference", "[\"SUMIRE\"]")
                     .putBoolean("save_last_used_keyboard", false)
                     .putBoolean("keyboard_floating_preference", false)
@@ -346,9 +352,36 @@ class PopupPositionVerificationDeviceTest {
                 }
             }
         } finally {
+            restorePreferences(prefs, savedPrefs)
             if (previousIme.isNotBlank() && previousIme != "null") shell("ime set $previousIme")
             if (!wasEnabled) shell("ime disable $target")
         }
+    }
+
+    private fun snapshotPreferences(prefs: SharedPreferences): Map<String, Any?> {
+        val snapshot = LinkedHashMap<String, Any?>()
+        for ((key, value) in prefs.all) {
+            snapshot[key] = when (value) {
+                is Set<*> -> value.filterIsInstance<String>().toSet()
+                else -> value
+            }
+        }
+        return snapshot
+    }
+
+    private fun restorePreferences(prefs: SharedPreferences, snapshot: Map<String, Any?>) {
+        val editor = prefs.edit().clear()
+        for ((key, value) in snapshot) {
+            when (value) {
+                is Boolean -> editor.putBoolean(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is String -> editor.putString(key, value)
+                is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+            }
+        }
+        check(editor.commit())
     }
 
     private fun launchSkinHost(intent: Intent): SkinTestHostActivity {
