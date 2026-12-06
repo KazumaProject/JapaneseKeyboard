@@ -57,6 +57,8 @@ class LearnRepository @Inject constructor(
         get() = conversionRevisionCounter.get()
 
     private val snapshotStateLock = Any()
+    private val bucketRevisions = HashMap<Char, Long>()
+    private var globalInvalidationRevision: Long = 0L
     private val conversionSnapshotMutex = Mutex()
 
     suspend fun insertLearnedData(learnData: LearnEntity) {
@@ -316,7 +318,12 @@ class LearnRepository @Inject constructor(
         conversionSnapshotMutex.withLock {
             conversionSnapshot[firstCharacter]?.let { return it }
             while (true) {
-                val revisionBeforeRead = conversionRevisionCounter.get()
+                var expectedGlobalRevision = 0L
+                var expectedBucketRevision = 0L
+                synchronized(snapshotStateLock) {
+                    expectedGlobalRevision = globalInvalidationRevision
+                    expectedBucketRevision = bucketRevisions[firstCharacter] ?: 0L
+                }
                 val bucket = buildConversionBucket(
                     learnDao.findByInputPrefix(
                         firstCharacter.toString(),
@@ -324,7 +331,10 @@ class LearnRepository @Inject constructor(
                     )
                 )
                 val committed = synchronized(snapshotStateLock) {
-                    if (conversionRevisionCounter.get() == revisionBeforeRead) {
+                    if (
+                        globalInvalidationRevision == expectedGlobalRevision &&
+                        (bucketRevisions[firstCharacter] ?: 0L) == expectedBucketRevision
+                    ) {
                         conversionSnapshot = conversionSnapshot + (firstCharacter to bucket)
                         true
                     } else {
@@ -357,6 +367,9 @@ class LearnRepository @Inject constructor(
         }
         synchronized(snapshotStateLock) {
             conversionRevisionCounter.incrementAndGet()
+            for (ch in affectedChars) {
+                bucketRevisions[ch] = (bucketRevisions[ch] ?: 0L) + 1L
+            }
             if (conversionSnapshot.isNotEmpty()) {
                 val updated = HashMap(conversionSnapshot)
                 for (ch in affectedChars) {
@@ -370,6 +383,7 @@ class LearnRepository @Inject constructor(
     private fun invalidateConversionSnapshot() {
         synchronized(snapshotStateLock) {
             conversionRevisionCounter.incrementAndGet()
+            globalInvalidationRevision++
             conversionSnapshot = emptyMap()
         }
     }
