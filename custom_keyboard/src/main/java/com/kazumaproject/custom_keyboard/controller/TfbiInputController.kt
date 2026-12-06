@@ -90,6 +90,7 @@ class TfbiInputController(
 
     private var popupView: TfbiFlickPopupView? = null
     private var popupWindow: PopupWindow? = null
+    private var popupStyleDirty: Boolean = true
     private var inputTextTransform: (String) -> String = { it }
 
     private var popupWindowAnchorProvider: (() -> View?)? = null
@@ -126,6 +127,7 @@ class TfbiInputController(
         this.popupBackgroundColor = backgroundColor
         this.popupHighlightedColor = highlightedColor
         this.popupTextColor = textColor
+        popupStyleDirty = true
         guidePopupHost.setColors(backgroundColor, highlightedColor, textColor)
     }
 
@@ -137,6 +139,7 @@ class TfbiInputController(
             textColor = style.textColor,
             skinId = style.skinId
         )
+        popupStyleDirty = true
         popupView?.applyPopupViewStyle(popupStyle)
         guidePopupHost.applyPopupViewStyle(popupStyle)
     }
@@ -147,6 +150,7 @@ class TfbiInputController(
         guidePopupHost.dismiss()
         popupWindow = null
         popupView = null
+        popupStyleDirty = true
         popupPresentationMode = mode
     }
 
@@ -160,6 +164,7 @@ class TfbiInputController(
 
     fun setInputTextTransform(transform: (String) -> String) {
         inputTextTransform = transform
+        popupStyleDirty = true
         popupView?.setInputTextTransform(transform)
         guidePopupHost.setInputTextTransform(transform)
     }
@@ -182,6 +187,9 @@ class TfbiInputController(
         clearLongPressCallback(attachedView)
         isTouchActive = false
         resetState()
+        popupWindow = null
+        popupView = null
+        popupStyleDirty = true
         attachedView?.setOnTouchListener(null)
         attachedView = null
     }
@@ -310,7 +318,9 @@ class TfbiInputController(
     private fun handleTouchUp(event: MotionEvent) {
         isTouchActive = false
         clearLongPressCallback(attachedView)
-        attachedView?.let { updateGuideFingerPosition(it, event) }
+        if (popupPresentationMode == TfbiPopupPresentationMode.GUIDE_ABOVE_KEY) {
+            attachedView?.let { updateGuideFingerPosition(it, event) }
+        }
 
         var finalSecondDirection: TfbiFlickDirection
         if (flickState == FlickState.FIRST_FLICK_DETERMINED) {
@@ -447,33 +457,44 @@ class TfbiInputController(
             emptyMap()
         }
 
-        popupView = TfbiFlickPopupView(context).apply {
-            setInputTextTransform(inputTextTransform)
-            // ▼▼▼ 修正: 色設定があれば適用 ▼▼▼
-            if (popupBackgroundColor != null && popupHighlightedColor != null && popupTextColor != null) {
-                setColors(popupBackgroundColor!!, popupHighlightedColor!!, popupTextColor!!)
-            }
-            applyPopupViewStyle(popupStyle)
-
-            setCharacters(tapCharacter, petalChars)
-            highlightDirection(TfbiFlickDirection.TAP)
+        val view = popupView ?: TfbiFlickPopupView(context).also {
+            popupView = it
+            popupStyleDirty = true
         }
+        if (popupStyleDirty) {
+            view.setInputTextTransform(inputTextTransform)
+            if (popupBackgroundColor != null && popupHighlightedColor != null && popupTextColor != null) {
+                view.setColors(popupBackgroundColor!!, popupHighlightedColor!!, popupTextColor!!)
+            }
+            view.applyPopupViewStyle(popupStyle)
+            popupStyleDirty = false
+        }
+        view.setCharacters(tapCharacter, petalChars)
+        view.highlightDirection(TfbiFlickDirection.TAP)
+
         val scale = popupStyle.sizeScalePercent.coerceIn(50, 200) / 100f
         val popupWidth = (anchorView.width * 3 * scale).toInt().coerceAtLeast(1)
         val popupHeight = (anchorView.height * 3 * scale).toInt().coerceAtLeast(1)
-        popupWindow = PopupWindow(popupView, popupWidth, popupHeight, false).apply {
+        val window = popupWindow ?: PopupWindow(view, popupWidth, popupHeight, false).apply {
             isTouchable = false
             isFocusable = false
             setBackgroundDrawable(android.graphics.Color.TRANSPARENT.toDrawable())
             isClippingEnabled = false
-        }
+        }.also { popupWindow = it }
+        if (window.width != popupWidth) window.width = popupWidth
+        if (window.height != popupHeight) window.height = popupHeight
+
         val windowAnchor = popupWindowAnchorProvider?.invoke() ?: anchorView
         if (!isAnchorReady(anchorView, windowAnchor)) return
         val location = getLocationRelativeToWindowAnchor(anchorView, windowAnchor)
         val offsetX = location[0] + anchorView.width / 2 - popupWidth / 2
         val offsetY = location[1] + anchorView.height / 2 - popupHeight / 2
         runCatching {
-            popupWindow?.showAtLocation(windowAnchor, Gravity.NO_GRAVITY, offsetX, offsetY)
+            if (window.isShowing) {
+                window.update(offsetX, offsetY, popupWidth, popupHeight)
+            } else {
+                window.showAtLocation(windowAnchor, Gravity.NO_GRAVITY, offsetX, offsetY)
+            }
         }
     }
 
@@ -546,8 +567,6 @@ class TfbiInputController(
         aboveKeyPopup?.dismiss(attachedView)
         popupWindow?.dismiss()
         guidePopupHost.dismiss()
-        popupWindow = null
-        popupView = null
         flickState = FlickState.NEUTRAL
         firstFlickDirection = TfbiFlickDirection.TAP
         currentSecondFlickDirection = TfbiFlickDirection.TAP
