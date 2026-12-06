@@ -1,5 +1,8 @@
 package com.kazumaproject.tenkey
 
+import com.kazumaproject.core.ui.extensions.enableUnbufferedDispatchForDown
+import com.kazumaproject.core.ui.extensions.enableUnbufferedPointerDispatch
+
 import com.kazumaproject.core.domain.extensions.touchScreenCoordinates
 import android.annotation.SuppressLint
 import com.kazumaproject.core.domain.extensions.screenWidth
@@ -178,6 +181,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        spatialKeyRectsDirty = true
         val base = if (!geometry.isDefault && geometryBaseHeight > 0 && height > geometryBaseHeight) geometryBaseHeight else height
         super.onLayout(changed, left, top, right, top + base)
         if (geometry.isDefault) return
@@ -246,6 +250,10 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     // External listeners
     private var flickListener: FlickListener? = null
     private var spatialTouchListener: ((SpatialKeyTouch) -> Unit)? = null
+    @Volatile
+    var spatialTouchCollectionEnabled: Boolean = true
+    private var spatialKeyRectsDirty: Boolean = true
+    private val spatialKeyRectsCache = FloatArray(11 * 4)
     private var lastGestureDeltaX: Float = 0f
     private var lastGestureDeltaY: Float = 0f
     private var longPressListener: LongPressListener? = null
@@ -1638,6 +1646,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        enableUnbufferedPointerDispatch()
         attachedToWindowListener?.invoke()
     }
 
@@ -1661,6 +1670,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     override fun onTouch(view: View?, event: MotionEvent?): Boolean {
         if (view == null || event == null || visibility != View.VISIBLE) return false
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            enableUnbufferedDispatchForDown(event)
             independentMultiTouchForCurrentGesture = independentMultiTouchEnabled
         }
         if (independentMultiTouchForCurrentGesture && event.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -1713,9 +1723,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    dismissAboveKeyFlickPopup()
-                    resetLongPressAction(animateLabels = true)
                     if (isCursorMode) {
+                        dismissAboveKeyFlickPopup()
+                        resetLongPressAction(animateLabels = true)
                         val viewToRelease: View? = when (pressedKey.key) {
                             Key.SideKeySpace -> binding.keySpace
                             else -> null
@@ -1733,13 +1743,13 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                         return false
                     }
 
+                    // Priority #1: resolve gesture and dispatch character to IME before UI cleanup.
                     if (pressedKey.pointer == event.getPointerId(event.actionIndex)) {
                         val gestureType = getGestureType(event)
-                        Log.d("TenKey: ACTION_UP in pointer", "called $pressedKey")
-
                         dispatchResolvedGesture(pressedKey.key, gestureType)
                     }
-                    Log.d("TenKey: ACTION_UP out", "called $pressedKey")
+                    dismissAboveKeyFlickPopup()
+                    resetLongPressAction(animateLabels = true)
                     resetAllKeys()
                     popupWindowActive.hide()
                     val button = getButtonFromKey(pressedKey.key)
@@ -2577,12 +2587,8 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 is KeyInfo.KeyTapFlickInfo -> {
                     if (gestureType != GestureType.Null && gestureType != GestureType.Down) {
                         val committed = selection.text?.firstOrNull()
-                        if (committed != null) {
-                            val adjacentCandidates = if (spatialTouchListener != null) {
-                                resolveAdjacentSpatialCandidates(key, gestureType, committed)
-                            } else {
-                                emptyList()
-                            }
+                        if (committed != null && spatialTouchCollectionEnabled && spatialTouchListener != null) {
+                            val adjacentCandidates = resolveAdjacentSpatialCandidates(key, gestureType, committed)
                             val firstAdj = adjacentCandidates.firstOrNull()
                             val extraAdj = if (adjacentCandidates.size > 1) adjacentCandidates.drop(1) else emptyList()
                             spatialTouchListener?.invoke(
@@ -2633,16 +2639,35 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         val downX = pressedKey.initialX
         val downY = pressedKey.initialY
 
+        if (spatialKeyRectsDirty) {
+            for (idx in SPATIAL_JAPANESE_CHARACTER_KEYS.indices) {
+                val nView = getButtonFromKey(SPATIAL_JAPANESE_CHARACTER_KEYS[idx]) as? View
+                val baseOff = idx * 4
+                if (nView != null && nView.visibility == View.VISIBLE) {
+                    val nl = nView.layoutXPosition().toFloat()
+                    val nt = nView.layoutYPosition().toFloat()
+                    spatialKeyRectsCache[baseOff] = nl
+                    spatialKeyRectsCache[baseOff + 1] = nt
+                    spatialKeyRectsCache[baseOff + 2] = nl + nView.screenWidth().toFloat()
+                    spatialKeyRectsCache[baseOff + 3] = nt + nView.screenHeight().toFloat()
+                } else {
+                    spatialKeyRectsCache[baseOff] = Float.NaN
+                }
+            }
+            spatialKeyRectsDirty = false
+        }
+
         val borderBandRatio = 0.48f
         val candidates = ArrayList<Pair<Char, Float>>(3)
-        for (neighborKey in SPATIAL_JAPANESE_CHARACTER_KEYS) {
+        for (idx in SPATIAL_JAPANESE_CHARACTER_KEYS.indices) {
+            val neighborKey = SPATIAL_JAPANESE_CHARACTER_KEYS[idx]
             if (neighborKey == pressed) continue
-            val nView = getButtonFromKey(neighborKey) as? View ?: continue
-            if (nView.visibility != View.VISIBLE) continue
-            val nLeft = nView.layoutXPosition().toFloat()
-            val nTop = nView.layoutYPosition().toFloat()
-            val nRight = nLeft + nView.screenWidth().toFloat()
-            val nBottom = nTop + nView.screenHeight().toFloat()
+            val baseOff = idx * 4
+            val nLeft = spatialKeyRectsCache[baseOff]
+            if (nLeft.isNaN()) continue
+            val nTop = spatialKeyRectsCache[baseOff + 1]
+            val nRight = spatialKeyRectsCache[baseOff + 2]
+            val nBottom = spatialKeyRectsCache[baseOff + 3]
             val dxRect = maxOf(0f, maxOf(nLeft - downX, downX - nRight))
             val dyRect = maxOf(0f, maxOf(nTop - downY, downY - nBottom))
             val borderDist = kotlin.math.hypot(dxRect.toDouble(), dyRect.toDouble()).toFloat()
