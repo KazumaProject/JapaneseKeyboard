@@ -5,6 +5,7 @@ import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWor
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWordDao
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -30,9 +31,10 @@ class UserDictionaryRepository @Inject constructor(
     }
     @Volatile
     private var conversionSnapshot: Map<Char, List<UserWord>>? = null
-    @Volatile
-    var conversionRevision: Long = 0
-        private set
+    private val conversionRevisionCounter = AtomicLong(0L)
+    val conversionRevision: Long
+        get() = conversionRevisionCounter.get()
+    private val snapshotStateLock = Any()
     private val conversionSnapshotMutex = Mutex()
 
     val allWords: LiveData<List<UserWord>> = userWordDao.getAll()
@@ -158,19 +160,33 @@ class UserDictionaryRepository @Inject constructor(
 
     private suspend fun getConversionSnapshot(): Map<Char, List<UserWord>> {
         conversionSnapshot?.let { return it }
-        return conversionSnapshotMutex.withLock {
-            conversionSnapshot ?: userWordDao.getAllSuspend()
-                .asSequence()
-                .filter { it.reading.isNotEmpty() }
-                .groupBy { it.reading.first() }
-                .mapValues { (_, words) -> words.sortedByDescending { it.reading.length } }
-                .also { conversionSnapshot = it }
+        conversionSnapshotMutex.withLock {
+            conversionSnapshot?.let { return it }
+            while (true) {
+                val revisionBeforeRead = conversionRevisionCounter.get()
+                val loaded = userWordDao.getAllSuspend()
+                    .asSequence()
+                    .filter { it.reading.isNotEmpty() }
+                    .groupBy { it.reading.first() }
+                    .mapValues { (_, words) -> words.sortedByDescending { it.reading.length } }
+                val committed = synchronized(snapshotStateLock) {
+                    if (conversionRevisionCounter.get() == revisionBeforeRead) {
+                        conversionSnapshot = loaded
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (committed) return loaded
+            }
         }
     }
 
     private fun invalidateConversionSnapshot() {
-        conversionSnapshot = null
-        conversionRevision++
+        synchronized(snapshotStateLock) {
+            conversionRevisionCounter.incrementAndGet()
+            conversionSnapshot = null
+        }
     }
 
 }

@@ -1,7 +1,10 @@
 package com.kazumaproject.markdownhelperkeyboard.repository
 
+import androidx.lifecycle.MutableLiveData
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWord
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWordDao
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -10,6 +13,8 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 class UserDictionaryRepositoryPrefixSearchTest {
 
@@ -51,6 +56,70 @@ class UserDictionaryRepositoryPrefixSearchTest {
 
             assertTrue(repo.searchByReadingPrefixSuspend("%", 10).isEmpty())
             verify(dao, never()).searchByReadingPrefixSuspend("%", 10)
+        }
+    }
+
+    @Test
+    fun concurrentInsertDuringSnapshotLoadDoesNotPoisonCache() {
+        runBlocking {
+            val backing = CopyOnWriteArrayList<UserWord>()
+            val firstReadStarted = CompletableDeferred<Unit>()
+            val allowFirstReadToFinish = CompletableDeferred<Unit>()
+            val getAllCalls = AtomicInteger(0)
+
+            val fakeDao = object : UserWordDao {
+                override suspend fun editEntry(entry: UserWord): Int = 0
+                override suspend fun insertStrict(entry: UserWord) {
+                    backing.add(entry)
+                }
+                override fun getAll() = MutableLiveData<List<UserWord>>(emptyList())
+                override suspend fun getAllSuspend(): List<UserWord> {
+                    val call = getAllCalls.incrementAndGet()
+                    val snapshot = backing.toList()
+                    if (call == 1) {
+                        firstReadStarted.complete(Unit)
+                        allowFirstReadToFinish.await()
+                    }
+                    return snapshot
+                }
+                override fun searchByReadingPrefix(prefix: String) = throw UnsupportedOperationException()
+                override suspend fun searchByReadingPrefixSuspend(prefix: String, limit: Int): List<UserWord> =
+                    backing.filter { it.reading.startsWith(prefix, ignoreCase = true) }.take(limit)
+                override suspend fun searchByReadingExactSuspend(reading: String): List<UserWord> =
+                    backing.filter { it.reading == reading }
+                override suspend fun existsDuplicateForUpdate(word: String, reading: String, excludeId: Int): Boolean = false
+                override suspend fun commonPrefixSearchInUserDict(inputStr: String): List<UserWord> =
+                    backing.filter { inputStr.startsWith(it.reading) }
+                override suspend fun insert(userWord: UserWord) {
+                    backing.add(userWord)
+                }
+                override suspend fun insertAll(words: List<UserWord>) {
+                    backing.addAll(words)
+                }
+                override suspend fun update(userWord: UserWord) = Unit
+                override suspend fun delete(id: Int) = Unit
+                override suspend fun deleteAll() {
+                    backing.clear()
+                }
+            }
+
+            val repo = UserDictionaryRepository(fakeDao)
+            val newWord = UserWord(id = 10, word = "新語", reading = "しんご", posIndex = 0, posScore = 100)
+
+            // Start a lookup that reads the old (empty) DB snapshot and suspends before caching.
+            val inflightLookup = async {
+                repo.searchByReadingPrefixSuspend("しん", 10)
+            }
+            firstReadStarted.await()
+
+            // Register the new word while the first DB read is in flight.
+            repo.insert(newWord)
+            allowFirstReadToFinish.complete(Unit)
+
+            // Both the resumed lookup and subsequent prefix/exact lookups must see the new word.
+            assertEquals(listOf(newWord), inflightLookup.await())
+            assertEquals(listOf(newWord), repo.searchByReadingPrefixSuspend("しん", 10))
+            assertEquals(listOf(newWord), repo.searchByReadingExactMatchSuspend("しんご"))
         }
     }
 }
