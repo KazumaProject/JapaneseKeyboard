@@ -4961,6 +4961,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             qwertyGlideInputPreference != preferences.qwertyGlideInputPreference ||
                 qwertyRomajiGlideInputPreference != preferences.qwertyRomajiGlideInputPreference
 
+        lastAppliedUpdatingLayoutKey = null
         keyboardOrder = preferences.keyboardOrder
         candidateTabOrder = preferences.candidateTabOrder
         conversionBackend = preferences.conversionBackend
@@ -6855,6 +6856,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
+        lastAppliedUpdatingLayoutKey = null
         beginKeyboardTrial(editorInfo)
         stopSplitKeyboard()
         super.onStartInputView(editorInfo, restarting)
@@ -7258,6 +7260,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        lastAppliedUpdatingLayoutKey = null
         captureKeyboardPreviewSelection()
         beginZenzRerankRequest()
         clearEnglishCorrection()
@@ -7926,6 +7929,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
+        lastAppliedUpdatingLayoutKey = null
         floatingCursor?.stop()
         cancelCursorOperations()
         dismissKeyboardSelectionPopups()
@@ -20323,6 +20327,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 when (currentFlag) {
                     CandidateShowFlag.Idle -> {
+                        lastAppliedUpdatingLayoutKey = null
                         var resetCandidateTabSelection = false
                         clearZenzLiveSlot("suggestion idle")
                         setSuggestionAdaptersOnMain(emptyList())
@@ -20375,9 +20380,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             inputStringEmpty = insertString.isEmpty(),
                             suggestionsSuppressed = suppressSuggestions,
                         )
-                        clearZeroQueryAllState(refresh = false)
-                        shortcutToolbarHiddenForCandidates = candidateStripActive
-                        refreshCandidateStripContent(candidatesShown = candidateStripActive)
                         val softwareKeyboardVisible =
                             physicalKeyboardEnable.replayCache.firstOrNull() != true
                         val normalKeyboardSurfaceVisible =
@@ -20385,16 +20387,46 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 mainView.morseView.isVisible || mainView.gojuonView.isVisible ||
                                 mainView.qwertyView.isVisible ||
                                 mainView.customLayoutDefault.isVisible
-                        if (
+                        val updatingLayoutKey = if (
                             candidateStripActive &&
                             softwareKeyboardVisible &&
                             isKeyboardFloatingMode != true &&
                             normalKeyboardSurfaceVisible
                         ) {
-                            // セッション最初の Updating でも候補欄の高さを保証する。
-                            setKeyboardHeightWithAdditional(mainView)
-                        } else if (!candidateStripActive && normalKeyboardSurfaceVisible) {
-                            setKeyboardHeightDefault(mainView)
+                            ActiveUpdatingLayoutKey(
+                                rootIdentityHash = System.identityHashCode(mainView.root),
+                                orientation = resources.configuration.orientation,
+                                qwertyMode = qwertyMode.value,
+                                isFloating = false,
+                                candidateTabVisible = candidateTabVisibility == true,
+                                floatingCandidateSurface = floatingCandidateSurfaceActive,
+                                systemBottomInset = systemBottomInset,
+                                isSymbolShown = keyboardSymbolViewState.value.isShown,
+                                splitActive = splitController != null,
+                                skinId = keyboardSkinId,
+                            )
+                        } else {
+                            null
+                        }
+                        val canSkipRedundantUpdatingLayout =
+                            prevFlag == CandidateShowFlag.Updating &&
+                                updatingLayoutKey != null &&
+                                shortcutToolbarHiddenForCandidates == candidateStripActive &&
+                                updatingLayoutKey == lastAppliedUpdatingLayoutKey
+                        if (!canSkipRedundantUpdatingLayout) {
+                            clearZeroQueryAllState(refresh = false)
+                            shortcutToolbarHiddenForCandidates = candidateStripActive
+                            refreshCandidateStripContent(candidatesShown = candidateStripActive)
+                            if (updatingLayoutKey != null) {
+                                // セッション最初の Updating でも候補欄の高さを保証する。
+                                setKeyboardHeightWithAdditional(mainView)
+                                lastAppliedUpdatingLayoutKey = updatingLayoutKey
+                            } else {
+                                lastAppliedUpdatingLayoutKey = null
+                                if (!candidateStripActive && normalKeyboardSurfaceVisible) {
+                                    setKeyboardHeightDefault(mainView)
+                                }
+                            }
                         }
                         try {
                             setSuggestionOnView(insertString, mainView)
@@ -22135,6 +22167,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isFloating: Boolean = false,
         addCandidateTabHeight: Boolean = false
     ) {
+        if (!addCandidateTabHeight) lastAppliedUpdatingLayoutKey = null
         if (splitController != null) { ensureFloatingInputHostLayout(mainView); splitController?.refresh(); return }
         // 1. 設定値の読み込み
         val prefs = getKeyboardSizePreferences()
@@ -27093,6 +27126,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     qwertyKey: QWERTYKey, tap: Char?, variations: List<Char>?, gestureType: GestureType
                 ) {
         fever.begin()
+        var shouldRunPostReleaseFeedback = false
+        var shouldRefreshEditHistory = false
         try {
                     if (deferCursorInput { handleQwertyKeyRelease(qwertyKey, tap, variations, gestureType) }) return
                     if (qwertyKey !in setOf(QWERTYKey.QWERTYKeyNotSelect, QWERTYKey.QWERTYKeyShift,
@@ -27102,13 +27137,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     if (isKeyboardLayoutEditModeActive()) return
                     if (tap != null && !tap.isWhitespace()) fever.noteCharacter()
                     Timber.d("onReleasedQWERTYKey: $qwertyKey")
-                    handleKeyReleaseFeedback()
+                    shouldRunPostReleaseFeedback = true
                     val insertString = inputString.value
                     val sb = StringBuilder()
                     val suggestionList = suggestionAdapter?.suggestions ?: emptyList()
                     if (qwertyKey != QWERTYKey.QWERTYKeyDelete) {
                         clearDeletedBuffer()
-                        refreshEditHistoryUi()
+                        shouldRefreshEditHistory = true
                     }
                     when (qwertyKey) {
                         QWERTYKey.QWERTYKeyNotSelect -> {}
@@ -27423,7 +27458,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                     }
 
-        } finally { fever.end() }
+        } finally {
+            if (shouldRunPostReleaseFeedback) {
+                handleKeyReleaseFeedback()
+            }
+            if (shouldRefreshEditHistory) {
+                refreshEditHistoryUi()
+            }
+            fever.end()
+        }
     }
 
                 override fun onQWERTYShiftStateChanged(
@@ -29363,6 +29406,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ioScope.cancel()
         kanaKanjiConversionDispatcher.close()
         kanaTypoDispatcher.close()
+        keyFeedbackExecutor.shutdown()
     }
 
     private fun resetFlagsSuggestionClick() {
@@ -33762,15 +33806,49 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ENTER
     }
 
+    private data class ActiveUpdatingLayoutKey(
+        val rootIdentityHash: Int,
+        val orientation: Int,
+        val qwertyMode: TenKeyQWERTYMode,
+        val isFloating: Boolean,
+        val candidateTabVisible: Boolean,
+        val floatingCandidateSurface: Boolean,
+        val systemBottomInset: Int,
+        val isSymbolShown: Boolean,
+        val splitActive: Boolean,
+        val skinId: KeyboardSkinId,
+    )
+
+    private var lastAppliedUpdatingLayoutKey: ActiveUpdatingLayoutKey? = null
+
+    private val keyFeedbackExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "SumireKeyFeedback").apply { isDaemon = true }
+    }
+
+    private fun postKeyFeedback(action: () -> Unit) {
+        if (keyFeedbackExecutor.isShutdown) return
+        runCatching {
+            keyFeedbackExecutor.execute {
+                runCatching(action)
+            }
+        }
+    }
+
     private fun vibrate() {
         if (isKeyboardLayoutEditModeActive()) return
         if (isVibration == false) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vibrationEffect = VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
-            val combinedVibration = CombinedVibration.createParallel(vibrationEffect)
-            vibratorManager?.vibrate(combinedVibration)
+            val vm = vibratorManager ?: return
+            postKeyFeedback {
+                val vibrationEffect = VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                val combinedVibration = CombinedVibration.createParallel(vibrationEffect)
+                vm.vibrate(combinedVibration)
+            }
         } else {
-            vibrator?.vibrate(2)
+            val v = vibrator ?: return
+            postKeyFeedback {
+                @Suppress("DEPRECATION") v.vibrate(2)
+            }
         }
     }
 
@@ -33791,19 +33869,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun playKeySound(keySoundType: KeySoundType) {
         if (isKeySoundEnabled != true) return
-        if (audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
-
+        val am = audioManager
         val effectType = when (keySoundType) {
             KeySoundType.STANDARD -> AudioManager.FX_KEYPRESS_STANDARD
             KeySoundType.DELETE -> AudioManager.FX_KEYPRESS_DELETE
             KeySoundType.ENTER -> AudioManager.FX_KEYPRESS_RETURN
         }
         val volumePercent = (keySoundVolumePercent ?: 0).coerceIn(0, 100)
-
-        if (volumePercent == 0) {
-            audioManager.playSoundEffect(effectType)
-        } else {
-            audioManager.playSoundEffect(effectType, volumePercent / 100f)
+        postKeyFeedback {
+            if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return@postKeyFeedback
+            if (volumePercent == 0) {
+                am.playSoundEffect(effectType)
+            } else {
+                am.playSoundEffect(effectType, volumePercent / 100f)
+            }
         }
     }
 
