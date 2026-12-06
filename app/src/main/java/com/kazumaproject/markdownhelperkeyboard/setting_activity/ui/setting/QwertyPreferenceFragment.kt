@@ -2,8 +2,10 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
 import android.os.Bundle
 import androidx.preference.Preference
+import androidx.preference.SeekBarPreference
 import com.kazumaproject.markdownhelperkeyboard.R
 import dagger.hilt.android.AndroidEntryPoint
+import java.util.Locale
 
 @AndroidEntryPoint
 open class QwertyPreferenceFragment : AsyncPreferenceFragment() {
@@ -47,12 +49,28 @@ open class QwertyPreferenceFragment : AsyncPreferenceFragment() {
             }
         }
 
+        findPreference<SeekBarPreference>(QWERTY_GLIDE_TRAIL_FADE_MS_PREFERENCE)?.apply {
+            summaryProvider = Preference.SummaryProvider<SeekBarPreference> { pref ->
+                "${pref.value} ms"
+            }
+        }
+
+        findPreference<SeekBarPreference>(QWERTY_GLIDE_TRAIL_WIDTH_TENTHS_DP_PREFERENCE)?.apply {
+            summaryProvider = Preference.SummaryProvider<SeekBarPreference> { pref ->
+                String.format(Locale.US, "%.1f dp", pref.value / 10f)
+            }
+        }
+
         applyLegacySearchResultFilterIfNeeded()
     }
 
     companion object {
         private const val QWERTY_NUMBER_KEY_FLICK_SETTING_PREFERENCE =
             "qwerty_number_key_flick_setting_preference"
+        private const val QWERTY_GLIDE_TRAIL_FADE_MS_PREFERENCE =
+            "qwerty_glide_trail_fade_ms_preference"
+        private const val QWERTY_GLIDE_TRAIL_WIDTH_TENTHS_DP_PREFERENCE =
+            "qwerty_glide_trail_width_tenths_dp_preference"
     }
 }
 
