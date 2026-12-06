@@ -1122,6 +1122,154 @@ class IncrementalConversionSessionPerformanceInstrumentedTest {
         beamWidth = 20,
     )
 
+    @Test
+    fun measureResidentNativeSessionOnDevice() = runBlocking {
+        val arguments = InstrumentationRegistry.getArguments()
+        assumeTrue(arguments.getString("residentNativeBench") == "true")
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val entryPoint = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            KanaKanjiEngineEntryPoint::class.java,
+        )
+        val engine = entryPoint.kanaKanjiEngine()
+        val repository = entryPoint.userDictionaryRepository()
+
+        val longPhrase =
+            "きょうはあさからあめがふっていたのでいえをでるのがすこしおっくうでした"
+        val vlongPhrase =
+            "きのうのよるおそくまでかいはつしていたぷろじぇくとのばぐがようやくかいけつしたのできょうはすこしはやめにかえってゆっくりやすみたいとおもっていますらいしゅうからはあたらしいきのうのじっそうにもとりかかるよていです"
+
+        val resident = engine.createNativeResidentSession(beamWidth = 20, enableOmission = false)
+            ?: error("NativeResidentSession unavailable")
+
+        fun runIncrementalCurrent(phrase: String, bunsetsu: Boolean): Triple<List<Long>, String, Long> {
+            val session = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+            val samples = ArrayList<Long>(phrase.length)
+            var lastTop = ""
+            Debug.startAllocCounting()
+            val allocBefore = Debug.getThreadAllocSize()
+            for (i in 1..phrase.length) {
+                val prefix = phrase.substring(0, i)
+                var res: List<Candidate> = emptyList()
+                val dt = measureNanoTime {
+                    res = runBlocking {
+                        session.query(
+                            request(
+                                input = prefix,
+                                repository = repository,
+                                mode = CandidateQueryMode.CONVERSION,
+                                bunsetsuSeparation = bunsetsu,
+                            ),
+                        ).candidates
+                    }
+                }
+                if (i >= 30) samples.add(dt)
+                if (i == phrase.length) {
+                    lastTop = res.firstOrNull { it.type == 1.toByte() }?.string ?: res.firstOrNull()?.string.orEmpty()
+                }
+            }
+            val allocAfter = Debug.getThreadAllocSize()
+            Debug.stopAllocCounting()
+            return Triple(samples, lastTop, (allocAfter - allocBefore).toLong().coerceAtLeast(0L))
+        }
+
+        fun runIncrementalResident(
+            phrase: String,
+            nBest: Int,
+            confluenceWindow: Int,
+            best1Only: Boolean,
+        ): Triple<List<Long>, String, Pair<Long, Long>> {
+            resident.reset()
+            val samples = ArrayList<Long>(phrase.length)
+            var lastTop = ""
+            var lastBytes = 0L
+            Debug.startAllocCounting()
+            val allocBefore = Debug.getThreadAllocSize()
+            for (i in 1..phrase.length) {
+                val prefix = phrase.substring(0, i)
+                var out: com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeSessionResult? = null
+                val dt = measureNanoTime {
+                    out = resident.solve(
+                        input = prefix,
+                        nBest = nBest,
+                        confluenceWindow = confluenceWindow,
+                        best1Only = best1Only,
+                    )
+                }
+                if (i >= 30) samples.add(dt)
+                if (i == phrase.length && out != null) {
+                    lastTop = out!!.surfaces.firstOrNull().orEmpty()
+                    lastBytes = out!!.residentMemoryBytes
+                }
+            }
+            val allocAfter = Debug.getThreadAllocSize()
+            Debug.stopAllocCounting()
+            return Triple(samples, lastTop, lastBytes to (allocAfter - allocBefore).toLong().coerceAtLeast(0L))
+        }
+
+        val report = buildString {
+            appendLine("device=${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} API ${android.os.Build.VERSION.SDK_INT}")
+            for ((label, phrase) in listOf("long(${longPhrase.length})" to longPhrase, "vlong(${vlongPhrase.length})" to vlongPhrase)) {
+                // Warmup
+                runIncrementalCurrent(phrase, false)
+                runIncrementalResident(phrase, 8, 0, false)
+                runIncrementalResident(phrase, 8, 12, false)
+                runIncrementalResident(phrase, 1, 0, true)
+
+                val curNoBun = ArrayList<Long>()
+                val curBun = ArrayList<Long>()
+                val resExact = ArrayList<Long>()
+                val resWin12 = ArrayList<Long>()
+                val resBest1 = ArrayList<Long>()
+                var topCur = ""
+                var topExact = ""
+                var topWin12 = ""
+                var topBest1 = ""
+                var heapBytes = 0L
+                var curNoBunAlloc = 0L
+                var curBunAlloc = 0L
+                var resExactAlloc = 0L
+                var resWin12Alloc = 0L
+                var resBest1Alloc = 0L
+
+                repeat(5) {
+                    val c1 = runIncrementalCurrent(phrase, false)
+                    curNoBun.addAll(c1.first); topCur = c1.second; curNoBunAlloc = c1.third
+                    val c2 = runIncrementalCurrent(phrase, true)
+                    curBun.addAll(c2.first); curBunAlloc = c2.third
+                    val r1 = runIncrementalResident(phrase, 8, 0, false)
+                    resExact.addAll(r1.first); topExact = r1.second; heapBytes = r1.third.first; resExactAlloc = r1.third.second
+                    val r2 = runIncrementalResident(phrase, 8, 12, false)
+                    resWin12.addAll(r2.first); topWin12 = r2.second; resWin12Alloc = r2.third.second
+                    val r3 = runIncrementalResident(phrase, 1, 0, true)
+                    resBest1.addAll(r3.first); topBest1 = r3.second; resBest1Alloc = r3.third.second
+                }
+                val sCurNoBun = Stats.from(curNoBun)
+                val sCurBun = Stats.from(curBun)
+                val sExact = Stats.from(resExact)
+                val sWin12 = Stats.from(resWin12)
+                val sBest1 = Stats.from(resBest1)
+                appendLine("=== $label (len>=30 per-keystroke Kotlin+JNI) ===")
+                appendLine("Current(CONVERSION,bunsetsu=false): p50=${sCurNoBun.p50Ns / 1000.0} us p95=${sCurNoBun.p95Ns / 1000.0} us | allocKB=${curNoBunAlloc / 1024} | top=$topCur")
+                appendLine("Current(CONVERSION,bunsetsu=true) : p50=${sCurBun.p50Ns / 1000.0} us p95=${sCurBun.p95Ns / 1000.0} us | allocKB=${curBunAlloc / 1024}")
+                appendLine("Resident-Exact(K=8)               : p50=${sExact.p50Ns / 1000.0} us p95=${sExact.p95Ns / 1000.0} us | allocKB=${resExactAlloc / 1024} | heapKB=${heapBytes / 1024} | exact==win12:${topExact == topWin12} exact==best1:${topExact == topBest1} | top=$topExact")
+                appendLine("Resident-Win12(K=8)               : p50=${sWin12.p50Ns / 1000.0} us p95=${sWin12.p95Ns / 1000.0} us | allocKB=${resWin12Alloc / 1024}")
+                appendLine("Resident-Best1(noA*)              : p50=${sBest1.p50Ns / 1000.0} us p95=${sBest1.p95Ns / 1000.0} us | allocKB=${resBest1Alloc / 1024}")
+                assertEquals("Win12 must match Exact on $label", topExact, topWin12)
+                assertEquals("Best1 must match Exact on $label", topExact, topBest1)
+            }
+            forceGc()
+            val mem = MemorySnapshot.capture()
+            appendLine("DeviceMemory: javaHeapKb=${mem.javaHeapKb} totalPssKb=${mem.totalPssKb}")
+        }
+        resident.close()
+        File(context.filesDir, "conversion-perf").apply { mkdirs() }
+            .resolve("resident-native-bench.txt")
+            .writeText(report)
+        println(report)
+    }
+
     private fun Candidate.fingerprint(): String =
         "$string\u001f$type\u001f$length\u001f$score\u001f${yomi.orEmpty()}\u001f$leftId\u001f$rightId"
 

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -51,10 +52,13 @@ class LearnRepository @Inject constructor(
     @Volatile
     private var conversionSnapshot: Map<Char, ConversionBucket> = emptyMap()
 
-    @Volatile
-    var conversionRevision: Long = 0
-        private set
+    private val conversionRevisionCounter = AtomicLong(0L)
+    val conversionRevision: Long
+        get() = conversionRevisionCounter.get()
 
+    private val snapshotStateLock = Any()
+    private val bucketRevisions = HashMap<Char, Long>()
+    private var globalInvalidationRevision: Long = 0L
     private val conversionSnapshotMutex = Mutex()
 
     suspend fun insertLearnedData(learnData: LearnEntity) {
@@ -187,6 +191,10 @@ class LearnRepository @Inject constructor(
         nowMs: Long = System.currentTimeMillis(),
     ): List<LearnEntity> {
         if (prefix.isEmpty() || limit <= 0) return emptyList()
+        val bucket = getConversionBucket(prefix[0])
+        if (bucket.lengthsDescending.isEmpty() || bucket.lengthsDescending[0] < prefix.length) {
+            return emptyList()
+        }
         val fetchLimit = maxOf(limit * 3, 12)
         val raw = learnDao.predictiveSearchByInput(prefix, prefix.upperBound(), fetchLimit)
         if (raw.size <= 1) return raw.take(limit)
@@ -216,6 +224,32 @@ class LearnRepository @Inject constructor(
         val firstCharacter = input.firstOrNull() ?: return emptyList()
         val bucket = getConversionBucket(firstCharacter)
         return bucket.byLength[input.length]?.get(input).orEmpty()
+    }
+
+    fun isSupportedForResidentSuffix(): Boolean = true
+
+    /**
+     * Zero-substring-on-miss lookup of all learned entries ending at [endPos] inside [fullInput].
+     * Returns pairs of (sPos, LearnEntity).
+     */
+    suspend fun findSuffixMatchesForConversion(
+        fullInput: String,
+        endPos: Int,
+    ): List<Pair<Int, LearnEntity>> {
+        if (endPos <= 0 || endPos > fullInput.length) return emptyList()
+        var result: MutableList<Pair<Int, LearnEntity>>? = null
+        for (sPos in 0 until endPos) {
+            val len = endPos - sPos
+            val bucket = getConversionBucket(fullInput[sPos])
+            val mapForLen = bucket.byLength[len] ?: continue
+            val sub = fullInput.substring(sPos, endPos)
+            val matches = mapForLen[sub] ?: continue
+            val target = result ?: ArrayList<Pair<Int, LearnEntity>>(matches.size).also { result = it }
+            for (entity in matches) {
+                target.add(sPos to entity)
+            }
+        }
+        return result ?: emptyList()
     }
 
     fun all(): Flow<List<LearnEntity>> = learnDao.all()
@@ -281,14 +315,33 @@ class LearnRepository @Inject constructor(
 
     private suspend fun getConversionBucket(firstCharacter: Char): ConversionBucket {
         conversionSnapshot[firstCharacter]?.let { return it }
-        return conversionSnapshotMutex.withLock {
-            conversionSnapshot[firstCharacter] ?: buildConversionBucket(
-                learnDao.findByInputPrefix(
-                    firstCharacter.toString(),
-                    firstCharacter.toString().upperBound(),
+        conversionSnapshotMutex.withLock {
+            conversionSnapshot[firstCharacter]?.let { return it }
+            while (true) {
+                var expectedGlobalRevision = 0L
+                var expectedBucketRevision = 0L
+                synchronized(snapshotStateLock) {
+                    expectedGlobalRevision = globalInvalidationRevision
+                    expectedBucketRevision = bucketRevisions[firstCharacter] ?: 0L
+                }
+                val bucket = buildConversionBucket(
+                    learnDao.findByInputPrefix(
+                        firstCharacter.toString(),
+                        firstCharacter.toString().upperBound(),
+                    )
                 )
-            ).also { bucket ->
-                conversionSnapshot = conversionSnapshot + (firstCharacter to bucket)
+                val committed = synchronized(snapshotStateLock) {
+                    if (
+                        globalInvalidationRevision == expectedGlobalRevision &&
+                        (bucketRevisions[firstCharacter] ?: 0L) == expectedBucketRevision
+                    ) {
+                        conversionSnapshot = conversionSnapshot + (firstCharacter to bucket)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (committed) return bucket
             }
         }
     }
@@ -309,10 +362,14 @@ class LearnRepository @Inject constructor(
     private suspend fun invalidateConversionBucketsForInputs(inputs: Iterable<String>) {
         val affectedChars = inputs.mapNotNullTo(HashSet()) { it.firstOrNull() }
         if (affectedChars.isEmpty()) {
-            conversionRevision++
+            conversionRevisionCounter.incrementAndGet()
             return
         }
-        conversionSnapshotMutex.withLock {
+        synchronized(snapshotStateLock) {
+            conversionRevisionCounter.incrementAndGet()
+            for (ch in affectedChars) {
+                bucketRevisions[ch] = (bucketRevisions[ch] ?: 0L) + 1L
+            }
             if (conversionSnapshot.isNotEmpty()) {
                 val updated = HashMap(conversionSnapshot)
                 for (ch in affectedChars) {
@@ -320,13 +377,15 @@ class LearnRepository @Inject constructor(
                 }
                 conversionSnapshot = updated
             }
-            conversionRevision++
         }
     }
 
     private fun invalidateConversionSnapshot() {
-        conversionSnapshot = emptyMap()
-        conversionRevision++
+        synchronized(snapshotStateLock) {
+            conversionRevisionCounter.incrementAndGet()
+            globalInvalidationRevision++
+            conversionSnapshot = emptyMap()
+        }
     }
 
     companion object {

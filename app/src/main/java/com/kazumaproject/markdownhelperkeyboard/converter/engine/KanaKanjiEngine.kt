@@ -76,6 +76,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.replaceJa
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.toFullWidth
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.toKanji
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.toNumber
+import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.toNumberAndExponent
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.toNumberExponent
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.toSubscriptDigits
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.toSuperscriptDigits
@@ -100,6 +101,20 @@ private const val POS_ID_NUMBER_SEPARATED: Short = 2045
 private const val POS_ID_NUMBER_KANJI: Short = 2046
 private const val ENGLISH_READING_CAPITALIZED_SCORE_OFFSET = 1_500
 private const val ENGLISH_READING_UPPERCASE_SCORE_OFFSET = 3_000
+private val YEAR_NEN_REGEX = Regex("""\d{1,4}ねん""")
+
+private fun isYearNenInput(input: String): Boolean =
+    input.length in 3..6 && input[0] in '0'..'9' && input.endsWith("ねん") && YEAR_NEN_REGEX.matches(input)
+
+private fun isPureKanaWithoutAsciiOrFullWidthAscii(input: String): Boolean {
+    for (i in 0 until input.length) {
+        val c = input[i]
+        if (c in ' '..'~' || c in 'Ａ'..'Ｚ' || c in 'ａ'..'ｚ' || c in '０'..'９' || c == '’' || c == '\t') {
+            return false
+        }
+    }
+    return true
+}
 
 internal fun maxSymbolEmojiReadingLength(inputLength: Int, config: PredictionConfig): Int =
     if (config.symbolEmojiEnabled) {
@@ -135,7 +150,20 @@ class KanaKanjiEngine {
     class IncrementalSessionState internal constructor(
         internal val graphState: GraphBuilder.SessionState,
         internal val pathState: FindPath.SessionState,
-    ) {
+    ) : AutoCloseable {
+        private val residentSessionLock = Any()
+
+        @Volatile
+        internal var isClosed: Boolean = false
+            private set
+
+        @Volatile
+        internal var residentSession: com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeResidentSession? = null
+
+        internal fun setCancelRevision(revision: Long) {
+            residentSession?.setCancelRevision(revision)
+        }
+
         internal fun beginQueryTransaction() {
             graphState.beginQueryTransaction()
             pathState.beginQueryTransaction()
@@ -154,6 +182,51 @@ class KanaKanjiEngine {
         internal fun reset() {
             graphState.reset()
             pathState.reset()
+            residentSession?.reset()
+        }
+
+        internal fun closeResidentSession() {
+            val s = synchronized(residentSessionLock) {
+                val current = residentSession
+                residentSession = null
+                current
+            }
+            s?.close()
+        }
+
+        internal fun installResidentSession(
+            created: com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeResidentSession?,
+        ): com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeResidentSession? {
+            if (created == null) return null
+            var rejected = false
+            val displaced = synchronized(residentSessionLock) {
+                if (isClosed) {
+                    rejected = true
+                    null
+                } else {
+                    val previous = residentSession
+                    residentSession = created
+                    previous
+                }
+            }
+            if (rejected) {
+                created.close()
+                return null
+            }
+            if (displaced !== created) {
+                displaced?.close()
+            }
+            return created
+        }
+
+        override fun close() {
+            val s = synchronized(residentSessionLock) {
+                isClosed = true
+                val current = residentSession
+                residentSession = null
+                current
+            }
+            s?.close()
         }
 
         internal fun enablePerformanceProbe() {
@@ -187,10 +260,635 @@ class KanaKanjiEngine {
 
     private lateinit var connectionMatrix: ConnectionMatrix.CostTable
 
+    @Volatile
+    private var activeLexicalScorer: LexicalEdgeScorer = LexicalEdgeScorer.NO_OP
+
     fun createIncrementalSessionState(): IncrementalSessionState = IncrementalSessionState(
         graphState = graphBuilder.createSessionState(),
         pathState = findPath.createSessionState(),
     )
+
+    fun createNativeResidentSession(
+        beamWidth: Int = 20,
+        enableOmission: Boolean = false,
+        omissionOffsetScore: Int = 1900,
+        useMozcSegmenter: Boolean = isMozcParityEnabled(),
+    ): com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeResidentSession? {
+        val scorer = if (::findPath.isInitialized) findPath.currentLexicalEdgeScorer() else activeLexicalScorer
+        val mozcEnabled = useMozcSegmenter && isMozcParityEnabled()
+        val mozcHandle = if (mozcEnabled) mozcSegmenter?.nativeHandle ?: 0L else 0L
+        val mozcMode = if (mozcEnabled && mozcHandle != 0L) 3 else 0 // ONLY_EDGE = 3
+        return com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.createResidentSession(
+            yomiTrie = systemYomiTrie,
+            tangoTrie = systemTangoTrie,
+            tokenArray = systemTokenArray,
+            yomiLbs = systemSuccinctBitVectorLBSYomi,
+            yomiLeaf = systemSuccinctBitVectorIsLeafYomi,
+            tokenBv = systemSuccinctBitVectorTokenArray,
+            tangoLbs = systemSuccinctBitVectorTangoLBS,
+            connHandle = connectionMatrix.nativeHandle,
+            lexHandle = scorer.nativeHandle,
+            vocabHandle = scorer.nativeVocabHandle,
+            mozcSegmenterHandle = mozcHandle,
+            mozcBoundaryMode = mozcMode,
+            beamWidth = beamWidth,
+            enableOmission = enableOmission,
+            omissionOffsetScore = omissionOffsetScore,
+        )
+    }
+
+    private fun getOrCreateResidentSession(
+        state: IncrementalSessionState,
+        beamWidth: Int,
+        enableOmission: Boolean,
+        omissionOffsetScore: Int,
+        useMozcSegmenter: Boolean,
+    ): com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeResidentSession? {
+        if (state.isClosed) return null
+        val mozcEnabled = useMozcSegmenter && isMozcParityEnabled()
+        val mozcHandle = if (mozcEnabled) mozcSegmenter?.nativeHandle ?: 0L else 0L
+        val mozcMode = if (mozcEnabled && mozcHandle != 0L) 3 else 0
+        val existing = state.residentSession
+        if (
+            existing != null &&
+            existing.isValid &&
+            existing.beamWidth == beamWidth &&
+            existing.enableOmission == enableOmission &&
+            existing.omissionOffsetScore == omissionOffsetScore &&
+            existing.mozcSegmenterHandle == mozcHandle &&
+            existing.mozcBoundaryMode == mozcMode
+        ) {
+            return existing
+        }
+        state.closeResidentSession()
+        if (state.isClosed) return null
+        val created = createNativeResidentSession(
+            beamWidth = beamWidth,
+            enableOmission = enableOmission,
+            omissionOffsetScore = omissionOffsetScore,
+            useMozcSegmenter = useMozcSegmenter,
+        )
+        return state.installResidentSession(created)
+    }
+
+    private fun isPureJapaneseForResidentSession(input: String): Boolean {
+        if (input.isEmpty() || input.length > 255) return false
+        for (i in 0 until input.length) {
+            val c = input[i]
+            if (
+                c in '0'..'9' || c in 'a'..'z' || c in 'A'..'Z' ||
+                c in '０'..'９' || c in 'ａ'..'ｚ' || c in 'Ａ'..'Ｚ' ||
+                c.isWhitespace()
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Phase 3 timer-free Live Conversion ON Step 1 (Single-Paint guaranteed):
+     * Only runs when Best1 is mathematically guaranteed 100% identical to final Exact K-Best[0]
+     * (SystemNgram disabled, TailPrediction inactive, JointReranker inactive) so the editor text
+     * is NEVER rewritten after display.
+     */
+    internal suspend fun queryBest1LivePreview(
+        input: String,
+        incrementalSessionState: IncrementalSessionState?,
+        userDictionaryRepository: UserDictionaryRepository,
+        learnRepository: LearnRepository?,
+        enabledDictionaryCategories: Set<DictionaryCategory>,
+        isOmissionSearchEnable: Boolean,
+        enableTypoCorrectionJapaneseFlick: Boolean,
+        omissionSearchOffsetScore: Int,
+        beamWidth: Int,
+        bunsetsuSeparation: Boolean = false,
+        predictionConfig: PredictionConfig = PredictionConfig(),
+        expectedRevision: Long = 0L,
+    ): Candidate? {
+        val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+        if (bridge.disableResidentSessionForTest || !bridge.isAvailable) return null
+        if (incrementalSessionState == null) return null
+        if (systemUserPredictionDictionary != null) return null
+        if (enableTypoCorrectionJapaneseFlick || enabledDictionaryCategories.isNotEmpty()) return null
+        // Strict zero-rewrite single-paint guarantee: never emit unverified Best1 when SystemNgram
+        // or TailPredictionPromotionPolicy could promote a different candidate to rank 1.
+        if (com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime.current().ruleCount != 0) return null
+        if (predictionConfig.japanesePredictionEnabled && input.length >= 3) return null
+        if (!isPureJapaneseForResidentSession(input)) return null
+        val userEmpty = runCatching { userDictionaryRepository.isEmptyForConversionOrNull() }.getOrNull() ?: return null
+        if (learnRepository != null && runCatching { learnRepository.isSupportedForResidentSuffix() }.getOrNull() != true) return null
+
+        val session = getOrCreateResidentSession(
+            state = incrementalSessionState,
+            beamWidth = beamWidth,
+            enableOmission = isOmissionSearchEnable,
+            omissionOffsetScore = omissionSearchOffsetScore,
+            useMozcSegmenter = bunsetsuSeparation,
+        ) ?: return null
+        if (!syncResidentSessionWithPersonalDictionaries(
+                session = session,
+                input = input,
+                userDictionaryRepository = userDictionaryRepository,
+                userEmpty = userEmpty,
+                learnRepository = learnRepository,
+            )
+        ) return null
+        session.clearEphemeralTail()
+        val rich = session.solveRichAlreadySynced(
+            expectedRevision = expectedRevision,
+            mode = 0, // BEST1_PREVIEW
+            nBest = 1,
+            confluenceWindow = 0,
+            collectSplits = false,
+            collectSegments = true,
+        ) ?: return null
+        if (rich.surfaces.isEmpty()) return null
+
+        val surface = rich.surfaces[0]
+        val yomi = rich.yomis[0]
+        val cost = rich.meta[0]
+        val lr = rich.meta[1]
+        val leftId = (lr shr 16).toShort()
+        val rightId = (lr and 0xFFFF).toShort()
+        val corrMask = rich.meta[3]
+        val tailInc = rich.meta[4] != 0
+
+        val segs = ArrayList<CandidateConversionSegment>()
+        val bounds = rich.segBounds
+        val tangos = rich.segTangos
+        if (bounds != null && tangos != null && bounds.size >= 2) {
+            val s0 = bounds[0]
+            val s1 = bounds[1]
+            val totalSegs = tangos.size
+            val offSpos = 2
+            val offEpos = 2 + totalSegs
+            for (si in s0 until s1) {
+                segs.add(CandidateConversionSegment(bounds[offSpos + si], bounds[offEpos + si], tangos[si]))
+            }
+        }
+        val base = Candidate(
+            string = surface,
+            type = 1.toByte(),
+            length = input.length.toUByte(),
+            score = cost,
+            yomi = yomi,
+            correctionMask = corrMask,
+            tailIncompleteSignal = tailInc,
+            leftId = leftId,
+            rightId = rightId,
+            conversionSegments = segs,
+        )
+        return NumeralCounterOrthography.normalize(input, listOf(base)).firstOrNull() ?: base
+    }
+
+    private suspend fun syncResidentSessionWithPersonalDictionaries(
+        session: com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeResidentSession,
+        input: String,
+        userDictionaryRepository: UserDictionaryRepository,
+        userEmpty: Boolean,
+        learnRepository: LearnRepository?,
+    ): Boolean {
+        val userRev = userDictionaryRepository.conversionRevision
+        val learnRev = learnRepository?.conversionRevision ?: -1L
+        val hasLearn = learnRepository != null
+        if (
+            session.lastUserDictRevision != userRev ||
+            session.lastLearnDictRevision != learnRev ||
+            session.lastHasLearnRepo != hasLearn
+        ) {
+            session.reset()
+            session.lastUserDictRevision = userRev
+            session.lastLearnDictRevision = learnRev
+            session.lastHasLearnRepo = hasLearn
+        }
+
+        if (userEmpty && !hasLearn) {
+            return session.syncInputOnly(input)
+        }
+
+        val prev = session.committedInput
+        var common = 0
+        val minLen = minOf(prev.length, input.length)
+        while (common < minLen && prev[common] == input[common]) {
+            common++
+        }
+        if (common == input.length && prev.length == input.length) {
+            return true
+        }
+        if (common < prev.length) {
+            if (!session.syncInputOnly(input.substring(0, common))) return false
+        }
+
+        val learningNowMs = if (hasLearn) System.currentTimeMillis() else 0L
+        val attrTable = mozcNodeAttributeTableForCurrentDictionary()
+        for (endPos in (common + 1)..input.length) {
+            val userMatches = if (!userEmpty) {
+                runCatching { userDictionaryRepository.exactSuffixMatchesForConversion(input, endPos) }.getOrNull().orEmpty()
+            } else {
+                emptyList()
+            }
+            val learnMatches = if (learnRepository != null) {
+                runCatching { learnRepository.findSuffixMatchesForConversion(input, endPos) }.getOrNull().orEmpty()
+            } else {
+                emptyList()
+            }
+            if (userMatches.isNotEmpty() || learnMatches.isNotEmpty()) {
+                if (!session.syncInputOnly(input.substring(0, endPos))) return false
+                val extNodes = ArrayList<com.kazumaproject.graph.Node>(userMatches.size + learnMatches.size)
+                for ((sPos, userWord) in userMatches) {
+                    val contextId = com.kazumaproject.markdownhelperkeyboard.user_dictionary.PosMapper.getContextIdForPos(userWord.posIndex)
+                    extNodes.add(
+                        com.kazumaproject.graph.Node(
+                            l = contextId,
+                            r = contextId,
+                            score = userWord.posScore,
+                            f = userWord.posScore,
+                            g = userWord.posScore,
+                            tango = userWord.word,
+                            yomiUsed = userWord.reading,
+                            len = userWord.reading.length.toShort(),
+                            sPos = sPos,
+                            mozcAttributes = attrTable?.attributesFor(contextId.toInt())
+                                ?: com.kazumaproject.graph.MozcNodeAttributes.NONE,
+                            candidateSource = com.kazumaproject.graph.CandidateSource.USER_DICTIONARY,
+                        )
+                    )
+                }
+                for ((sPos, learnedWord) in learnMatches) {
+                    val dynamicScore = com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy.effectiveCost(learnedWord, learningNowMs)
+                    val source = if (com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy.isStrongLearned(learnedWord)) {
+                        com.kazumaproject.graph.CandidateSource.LEARNED_DICTIONARY
+                    } else {
+                        com.kazumaproject.graph.CandidateSource.WEAK_LEARNED_DICTIONARY
+                    }
+                    val lid = learnedWord.leftId ?: 1851.toShort()
+                    val rid = learnedWord.rightId ?: 1851.toShort()
+                    extNodes.add(
+                        com.kazumaproject.graph.Node(
+                            l = lid,
+                            r = rid,
+                            score = dynamicScore,
+                            f = dynamicScore,
+                            g = dynamicScore,
+                            tango = learnedWord.out,
+                            yomiUsed = learnedWord.input,
+                            len = learnedWord.input.length.toShort(),
+                            sPos = sPos,
+                            mozcAttributes = attrTable?.attributesFor(lid.toInt())
+                                ?: com.kazumaproject.graph.MozcNodeAttributes.NONE,
+                            candidateSource = source,
+                        )
+                    )
+                }
+                session.injectExternalNodes(endPos = endPos, nodes = extNodes, ephemeral = false)
+            }
+        }
+        if (session.committedInput != input) {
+            if (!session.syncInputOnly(input)) return false
+        }
+        return true
+    }
+
+    private fun matchResidentSystemNgram(
+        realNodes: List<com.kazumaproject.graph.Node>,
+        nodeIds: IntArray,
+        originalInput: String,
+        dictionary: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary,
+        singleState: ByteArray,
+        pairMayMatchCache: HashMap<Long, Boolean>,
+    ): Boolean {
+        if (dictionary.ruleCount == 0 || realNodes.isEmpty()) return false
+        if (realNodes.size == 1 && dictionary.matchesStandaloneNode(realNodes[0], originalInput)) {
+            return true
+        }
+        val size = realNodes.size
+        for (i in 0 until size) {
+            val n0 = realNodes[i]
+            val id0 = nodeIds[i]
+            val st = if (id0 in singleState.indices) singleState[id0].toInt() else 0
+            val singleHit = when (st) {
+                2 -> true
+                1 -> false
+                else -> {
+                    val hit = dictionary.mayMatchFirstNode(n0) && dictionary.matchesSingleNode(n0)
+                    if (id0 in singleState.indices) {
+                        singleState[id0] = if (hit) 2.toByte() else 1.toByte()
+                    }
+                    hit
+                }
+            }
+            if (singleHit) return true
+            if (i + 1 >= size) return false
+            val n1 = realNodes[i + 1]
+            val id1 = nodeIds[i + 1]
+            val pairKey = (id0.toLong() shl 32) or (id1.toLong() and 0xFFFFFFFFL)
+            val pairMayMatch = pairMayMatchCache[pairKey] ?: run {
+                val may = dictionary.mayMatchFirstPair(n0, n1)
+                pairMayMatchCache[pairKey] = may
+                may
+            }
+            if (pairMayMatch && dictionary.matches(
+                    node0 = n0,
+                    node1 = n1,
+                    node2 = if (i + 2 < size) realNodes[i + 2] else null,
+                    node3 = if (i + 3 < size) realNodes[i + 3] else null,
+                    node4 = if (i + 4 < size) realNodes[i + 4] else null,
+                )
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Phase 2 + Default-Settings-Full C++ Resident Session Exact K-Best fast path.
+     * Supports SystemDict, UserDict, LearnDict, TailLatticePredictor (Japanese prediction),
+     * and SystemNgramRuntime with zero Java lattice construction and 100% ordering parity.
+     */
+    private suspend fun trySolveResidentExactBunsetsu(
+        input: String,
+        n: Int,
+        beamWidth: Int,
+        bunsetsuSeparation: Boolean,
+        enabledDictionaryCategories: Set<DictionaryCategory>,
+        userDictionaryRepository: UserDictionaryRepository,
+        learnRepository: LearnRepository?,
+        isOmissionSearchEnable: Boolean,
+        enableTypoCorrectionJapaneseFlick: Boolean,
+        omissionSearchOffsetScore: Int,
+        predictionConfig: PredictionConfig,
+        incrementalSessionState: IncrementalSessionState?,
+        candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
+        spatialPriors: List<SpatialCharPrior?>?,
+        chunkLatticeCollector: ((ChunkLattice) -> Unit)?,
+        expectedRevision: Long = 0L,
+        normalizeNumeralCounter: Boolean = true,
+        allowTailPrediction: Boolean = true,
+    ): BunsetsuCandidateResult? {
+        val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+        if (bridge.disableResidentSessionForTest || !bridge.isAvailable) return null
+        if (incrementalSessionState == null || incrementalSessionState.pathState.afterForwardDpForTest != null) return null
+        if (chunkLatticeCollector != null || spatialPriors != null) return null
+        if (systemUserPredictionDictionary != null) return null
+        if (enableTypoCorrectionJapaneseFlick || enabledDictionaryCategories.isNotEmpty()) return null
+        if (!isPureJapaneseForResidentSession(input)) return null
+        if (n >= 8 && input.length >= 4) return null // Keep exact homophone alternative injection parity for n>=8
+        val userEmpty = runCatching { userDictionaryRepository.isEmptyForConversionOrNull() }.getOrNull() ?: return null
+        if (learnRepository != null && runCatching { learnRepository.isSupportedForResidentSuffix() }.getOrNull() != true) return null
+
+        val session = getOrCreateResidentSession(
+            state = incrementalSessionState,
+            beamWidth = beamWidth,
+            enableOmission = isOmissionSearchEnable,
+            omissionOffsetScore = omissionSearchOffsetScore,
+            useMozcSegmenter = bunsetsuSeparation,
+        ) ?: return null
+
+        if (!syncResidentSessionWithPersonalDictionaries(
+                session = session,
+                input = input,
+                userDictionaryRepository = userDictionaryRepository,
+                userEmpty = userEmpty,
+                learnRepository = learnRepository,
+            )
+        ) return null
+
+        // Ephemeral TailLatticePredictor injection (Japanese Prediction ON)
+        var tailPredActive = false
+        if (allowTailPrediction && predictionConfig.japanesePredictionEnabled && input.length >= 3 && ::connectionMatrix.isInitialized) {
+            val nonUnknownMask = session.nonUnknownTailMask(16)
+            val tailNodes = com.kazumaproject.markdownhelperkeyboard.converter.graph.TailLatticePredictor.collectTailPredictionNodes(
+                str = input,
+                yomiTrie = systemYomiTrie,
+                tangoTrie = systemTangoTrie,
+                tokenArray = systemTokenArray,
+                succinctBitVectorLBSYomi = systemSuccinctBitVectorLBSYomi,
+                succinctBitVectorIsLeafYomi = systemSuccinctBitVectorIsLeafYomi,
+                succinctBitVectorTokenArray = systemSuccinctBitVectorTokenArray,
+                succinctBitVectorTangoLBS = systemSuccinctBitVectorTangoLBS,
+                connectionMatrix = connectionMatrixSnapshot().costTable,
+                predictionConfig = predictionConfig,
+                isOmissionSearchEnable = isOmissionSearchEnable,
+                enableTypoCorrectionJapaneseFlick = false,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffsetScore = omissionSearchOffsetScore,
+                mozcNodeAttributeTable = mozcNodeAttributeTableForCurrentDictionary(),
+                spatialPriors = null,
+                hasValidPredecessor = { pos ->
+                    val d = input.length - pos
+                    pos == 0 || (d in 1..16 && ((nonUnknownMask ushr (d - 1)) and 1) != 0)
+                },
+            )
+            if (tailNodes.isNotEmpty()) {
+                session.injectExternalNodes(endPos = input.length, nodes = tailNodes, ephemeral = true)
+                tailPredActive = true
+            } else {
+                session.clearEphemeralTail()
+            }
+        } else {
+            session.clearEphemeralTail()
+        }
+
+        val sysNgram = com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime.current()
+        val hasSysNgram = sysNgram.ruleCount != 0
+        val baseSearchK = if (!hasSysNgram) n else maxOf(n * 4, 32).coerceAtMost(64)
+        val searchK = if (tailPredActive) maxOf(baseSearchK, n + 8, 16) else baseSearchK
+
+        val wantSegments = candidateSegmentCollector != null
+        val rich = session.solveRichAlreadySynced(
+            expectedRevision = expectedRevision,
+            mode = 1, // EXACT_KBEST
+            nBest = searchK,
+            confluenceWindow = 0,
+            collectSplits = bunsetsuSeparation,
+            collectSegments = wantSegments || hasSysNgram,
+            tailPredRequestedN = if (tailPredActive) n else 0,
+        ) ?: return null
+
+        val count = rich.surfaces.size
+        if (count == 0) return null
+        val candidates = ArrayList<Candidate>(count)
+        val splitPatterns = ArrayList<List<Int>>(4)
+        val splitPatternByCandidate = LinkedHashMap<String, List<Int>>(count * 2)
+        val rawSplitsPerCandidate = if (bunsetsuSeparation) ArrayList<List<Int>>(count) else null
+        val systemNgramMatched = if (hasSysNgram) LinkedHashSet<String>(4) else emptySet<String>()
+
+        val splitsFlat = rich.splitsFlat
+        val segBounds = rich.segBounds
+        val segTangos = rich.segTangos
+        val totalSegs = segTangos?.size ?: 0
+        val segOffSpos = count + 1
+        val segOffEpos = count + 1 + totalSegs
+        val segOffLr = count + 1 + totalSegs * 2
+        val hasSegLr = segBounds != null && segBounds.size >= count + 1 + totalSegs * 3
+        val uniqueNodeMap = if (hasSysNgram && hasSegLr) HashMap<Long, Pair<Int, com.kazumaproject.graph.Node>>(64) else null
+        var nextUniqueNodeId = 0
+        val singleCheckState = if (hasSysNgram && hasSegLr) ByteArray(256) else null
+        val pairMayMatchCache = if (hasSysNgram && hasSegLr) HashMap<Long, Boolean>(64) else null
+        val scratchRealNodes = if (hasSysNgram && hasSegLr) ArrayList<com.kazumaproject.graph.Node>(48) else null
+        var scratchNodeIds = if (hasSysNgram && hasSegLr) IntArray(48) else null
+
+        for (i in 0 until count) {
+            val surface = rich.surfaces[i]
+            val yomi = rich.yomis[i]
+            val cost = rich.meta[i * 5 + 0]
+            val lr = rich.meta[i * 5 + 1]
+            val leftId = (lr shr 16).toShort()
+            val rightId = (lr and 0xFFFF).toShort()
+            val corrMask = rich.meta[i * 5 + 3]
+            val tailInc = rich.meta[i * 5 + 4] != 0
+
+            var sysHit = false
+            if ((wantSegments || hasSysNgram) && segBounds != null && segTangos != null) {
+                val s0 = segBounds[i]
+                val s1 = segBounds[i + 1]
+                val segCount = s1 - s0
+                val segs = if (wantSegments) ArrayList<CandidateConversionSegment>(segCount) else null
+                val realNodes = scratchRealNodes
+                realNodes?.clear()
+                var nodeIds = scratchNodeIds
+                if (nodeIds != null && nodeIds.size < segCount) {
+                    nodeIds = IntArray(segCount)
+                    scratchNodeIds = nodeIds
+                }
+                for (si in s0 until s1) {
+                    val sp = segBounds[segOffSpos + si]
+                    val ep = segBounds[segOffEpos + si]
+                    val tango = segTangos[si]
+                    segs?.add(CandidateConversionSegment(sp, ep, tango))
+                    if (realNodes != null && uniqueNodeMap != null && nodeIds != null) {
+                        val segLr = segBounds[segOffLr + si]
+                        val sl = (segLr shr 16).toShort()
+                        val sr = (segLr and 0xFFFF).toShort()
+                        val localIdx = si - s0
+                        val cacheKey = (sp.toLong() shl 48) xor
+                            (ep.toLong() shl 32) xor
+                            (segLr.toLong() and 0xFFFFFFFFL) xor
+                            (tango.hashCode().toLong() shl 16)
+                        val cached = if (segCount > 1) uniqueNodeMap[cacheKey] else null
+                        if (cached != null &&
+                            cached.second.sPos == sp &&
+                            cached.second.len.toInt() == (ep - sp) &&
+                            cached.second.l == sl &&
+                            cached.second.r == sr &&
+                            cached.second.tango == tango
+                        ) {
+                            realNodes.add(cached.second)
+                            nodeIds[localIdx] = cached.first
+                        } else {
+                            val segYomi = if (segCount == 1 && sp >= 0 && ep <= input.length && sp <= ep) {
+                                input.substring(sp, ep)
+                            } else {
+                                ""
+                            }
+                            val node = com.kazumaproject.graph.Node(
+                                l = sl,
+                                r = sr,
+                                score = 0,
+                                f = 0,
+                                g = 0,
+                                tango = tango,
+                                len = (ep - sp).toShort(),
+                                yomiUsed = segYomi,
+                                sPos = sp,
+                            )
+                            val assignedId = nextUniqueNodeId++
+                            if (segCount > 1) {
+                                uniqueNodeMap[cacheKey] = assignedId to node
+                            }
+                            realNodes.add(node)
+                            nodeIds[localIdx] = assignedId
+                        }
+                    }
+                }
+                if (segs != null) {
+                    candidateSegmentCollector!![surface] = segs
+                }
+                if (realNodes != null && nodeIds != null && singleCheckState != null && pairMayMatchCache != null) {
+                    val stateBuf = if (nextUniqueNodeId <= singleCheckState.size) {
+                        singleCheckState
+                    } else {
+                        ByteArray(nextUniqueNodeId)
+                    }
+                    if (matchResidentSystemNgram(realNodes, nodeIds, input, sysNgram, stateBuf, pairMayMatchCache)) {
+                        sysHit = true
+                        (systemNgramMatched as MutableSet<String>).add(surface)
+                    }
+                }
+            }
+
+            if (bunsetsuSeparation && splitsFlat != null && splitsFlat.size >= count + 1) {
+                val sp0 = splitsFlat[i]
+                val sp1 = splitsFlat[i + 1]
+                val posList = ArrayList<Int>(sp1 - sp0)
+                val basePos = count + 1
+                for (si in sp0 until sp1) posList.add(splitsFlat[basePos + si])
+                rawSplitsPerCandidate?.add(posList)
+                splitPatternByCandidate[surface] = posList
+            }
+
+            candidates.add(
+                Candidate(
+                    string = surface,
+                    type = 1.toByte(),
+                    length = input.length.toUByte(),
+                    score = cost,
+                    yomi = yomi,
+                    correctionMask = corrMask,
+                    tailIncompleteSignal = tailInc,
+                    leftId = leftId,
+                    rightId = rightId,
+                    standaloneUnigramMatched = !bunsetsuSeparation && sysHit,
+                )
+            )
+        }
+
+        val effectiveReturnLimit = if (tailPredActive) maxOf(n + 8, 16) else n
+        if (rawSplitsPerCandidate != null) {
+            for (i in 0 until rawSplitsPerCandidate.size) {
+                val posList = rawSplitsPerCandidate[i]
+                if (splitPatterns.none { it == posList } && splitPatterns.size < 4) {
+                    splitPatterns.add(posList)
+                }
+            }
+        }
+
+        val returnLimit = effectiveReturnLimit
+        val rankedBySystemNgram = if (hasSysNgram && systemNgramMatched.isNotEmpty()) {
+            candidates.sortedWith(
+                compareByDescending<Candidate> { it.string in systemNgramMatched }.thenBy { it.score }
+            ).take(returnLimit)
+        } else {
+            candidates.take(returnLimit)
+        }
+        val promoted = if (allowTailPrediction && predictionConfig.japanesePredictionEnabled) {
+            TailPredictionPromotionPolicy.apply(input, rankedBySystemNgram, predictionConfig.aggressiveness, n)
+        } else {
+            rankedBySystemNgram
+        }
+
+        if (incrementalSessionState.graphState.performanceProbeEnabled) {
+            incrementalSessionState.graphState.lastConstructGraphNs = rich.searchNs
+            incrementalSessionState.graphState.lastAppendReused = true
+            incrementalSessionState.pathState.lastPenaltyNs = 0L
+            incrementalSessionState.pathState.lastForwardDpNs = rich.fwdDpNs
+            incrementalSessionState.pathState.lastBackwardSearchNs = rich.solveNs
+            incrementalSessionState.pathState.lastForwardDpReused = true
+        }
+        lastResidentExactHit = true
+
+        return BunsetsuCandidateResult(
+            candidates = if (normalizeNumeralCounter) NumeralCounterOrthography.normalize(input, promoted) else promoted,
+            splitPatterns = splitPatterns,
+            splitPatternByCandidateString = splitPatternByCandidate,
+            systemNgramMatchedCandidates = systemNgramMatched,
+        )
+    }
+
+    @Volatile
+    internal var lastResidentExactHit: Boolean = false
 
     @Volatile private lateinit var systemPredictionDictionary: TripleDictionaryData
     private lateinit var systemYomiTrie: LOUDSWithTermId
@@ -856,6 +1554,7 @@ class KanaKanjiEngine {
     fun isSystemUserDictionaryInitialized(): Boolean = systemUserPredictionDictionary != null
 
     fun configureLexicalEdgeScorer(scorer: LexicalEdgeScorer) {
+        activeLexicalScorer = scorer
         if (::findPath.isInitialized) {
             findPath.configureLexicalEdgeScorerProvider { scorer }
         }
@@ -902,9 +1601,31 @@ class KanaKanjiEngine {
         nBestCandidateCollector: NBestCandidateCollector? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
+        expectedRevision: Long = 0L,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
+        lastResidentExactHit = false
 
+        val residentFastCandidates = trySolveResidentExactBunsetsu(
+            input = input,
+            n = n,
+            beamWidth = beamWidth,
+            bunsetsuSeparation = false,
+            enabledDictionaryCategories = enabledDictionaryCategories,
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = learnRepository,
+            isOmissionSearchEnable = isOmissionSearchEnable,
+            enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            omissionSearchOffsetScore = omissionSearchOffsetScore,
+            predictionConfig = predictionConfig,
+            incrementalSessionState = incrementalSessionState,
+            candidateSegmentCollector = candidateSegmentCollector,
+            spatialPriors = spatialPriors,
+            chunkLatticeCollector = chunkLatticeCollector,
+            expectedRevision = expectedRevision,
+            normalizeNumeralCounter = true,
+        )?.candidates
+        val resultNBestFinalDeferred: List<Candidate> = residentFastCandidates ?: run {
         val tailConnMatrix = if (predictionConfig.japanesePredictionEnabled && ::connectionMatrix.isInitialized) {
             connectionMatrixSnapshot().costTable
         } else {
@@ -935,7 +1656,7 @@ class KanaKanjiEngine {
             connectionMatrix = tailConnMatrix,
         )
 
-        val resultNBestFinalDeferred: List<Candidate> = if (graph.isEmpty()) {
+        if (graph.isEmpty()) {
             listOf(
                 Candidate(
                     string = input,
@@ -964,6 +1685,7 @@ class KanaKanjiEngine {
                 rawNBest
             }
             NumeralCounterOrthography.normalize(input, promotedNBest)
+        }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)
         conversionContext.ensureActive()
@@ -1157,7 +1879,9 @@ class KanaKanjiEngine {
             predictionConfig = predictionConfig,
         )
 
-        Timber.d("Candidate Symbols: ${symbolListDeferred.map { it.string }}")
+        if (Timber.treeCount > 0) {
+            Timber.d("Candidate Symbols: ${symbolListDeferred.map { it.string }}")
+        }
 
         val singleKanjiListDeferred = deferredFromDictionarySingleKanji(
             input = input,
@@ -1355,7 +2079,7 @@ class KanaKanjiEngine {
         val listOfDictionaryToday: List<Candidate> = createTemporalDictionaryCandidates(input)
 
         val convertYearToEra: List<Candidate> = when {
-            input.matches(Regex("""\d{1,4}ねん""")) -> {
+            input.isNotEmpty() && isYearNenInput(input) -> {
                 val year = input.removeSuffix("ねん").toIntOrNull()
                 if (year != null) createCandidatesForEra(year, input) else emptyList()
             }
@@ -1405,9 +2129,30 @@ class KanaKanjiEngine {
         nBestCandidateCollector: NBestCandidateCollector? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
+        expectedRevision: Long = 0L,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
+        lastResidentExactHit = false
 
+        val residentFastResult = trySolveResidentExactBunsetsu(
+            input = input,
+            n = n,
+            beamWidth = beamWidth,
+            bunsetsuSeparation = true,
+            enabledDictionaryCategories = enabledDictionaryCategories,
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = learnRepository,
+            isOmissionSearchEnable = isOmissionSearchEnable,
+            enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            omissionSearchOffsetScore = omissionSearchOffsetScore,
+            predictionConfig = predictionConfig,
+            incrementalSessionState = incrementalSessionState,
+            candidateSegmentCollector = candidateSegmentCollector,
+            spatialPriors = spatialPriors,
+            chunkLatticeCollector = chunkLatticeCollector,
+            expectedRevision = expectedRevision,
+        )
+        val resultNBestFinalDeferred: BunsetsuCandidateResult = residentFastResult ?: run {
         val tailConnMatrix = if (predictionConfig.japanesePredictionEnabled && ::connectionMatrix.isInitialized) {
             connectionMatrixSnapshot().costTable
         } else {
@@ -1438,7 +2183,7 @@ class KanaKanjiEngine {
             connectionMatrix = tailConnMatrix,
         )
 
-        val resultNBestFinalDeferred: BunsetsuCandidateResult = if (graph.isEmpty()) {
+        if (graph.isEmpty()) {
             BunsetsuCandidateResult(
                 candidates = listOf(
                     Candidate(
@@ -1476,6 +2221,7 @@ class KanaKanjiEngine {
             rawResult.copy(
                 candidates = NumeralCounterOrthography.normalize(input, promotedCandidates),
             )
+        }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred.candidates)
         conversionContext.ensureActive()
@@ -1680,7 +2426,9 @@ class KanaKanjiEngine {
             predictionConfig = predictionConfig,
         )
 
-        Timber.d("Candidate Symbols: ${symbolListDeferred.map { it.string }}")
+        if (Timber.treeCount > 0) {
+            Timber.d("Candidate Symbols: ${symbolListDeferred.map { it.string }}")
+        }
 
         val singleKanjiListDeferred = deferredFromDictionarySingleKanji(
             input = input,
@@ -1886,7 +2634,7 @@ class KanaKanjiEngine {
         val listOfDictionaryToday: List<Candidate> = createTemporalDictionaryCandidates(input)
 
         val convertYearToEra: List<Candidate> = when {
-            input.matches(Regex("""\d{1,4}ねん""")) -> {
+            input.isNotEmpty() && isYearNenInput(input) -> {
                 val year = input.removeSuffix("ねん").toIntOrNull()
                 if (year != null) createCandidatesForEra(year, input) else emptyList()
             }
@@ -1944,9 +2692,30 @@ class KanaKanjiEngine {
         nBestCandidateCollector: NBestCandidateCollector? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
+        expectedRevision: Long = 0L,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
+        lastResidentExactHit = false
 
+        val residentFastResult = trySolveResidentExactBunsetsu(
+            input = input,
+            n = n,
+            beamWidth = beamWidth,
+            bunsetsuSeparation = true,
+            enabledDictionaryCategories = enabledDictionaryCategories,
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = learnRepository,
+            isOmissionSearchEnable = isOmissionSearchEnable,
+            enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            omissionSearchOffsetScore = omissionSearchOffsetScore,
+            predictionConfig = predictionConfig,
+            incrementalSessionState = incrementalSessionState,
+            candidateSegmentCollector = candidateSegmentCollector,
+            spatialPriors = spatialPriors,
+            chunkLatticeCollector = chunkLatticeCollector,
+            expectedRevision = expectedRevision,
+        )
+        val resultNBestFinalDeferred: BunsetsuCandidateResult = residentFastResult ?: run {
         val tailConnMatrix = if (predictionConfig.japanesePredictionEnabled && ::connectionMatrix.isInitialized) {
             connectionMatrixSnapshot().costTable
         } else {
@@ -1977,7 +2746,7 @@ class KanaKanjiEngine {
             connectionMatrix = tailConnMatrix,
         )
 
-        val resultNBestFinalDeferred: BunsetsuCandidateResult = if (graph.isEmpty()) {
+        if (graph.isEmpty()) {
             BunsetsuCandidateResult(
                 candidates = listOf(
                     Candidate(
@@ -2015,6 +2784,7 @@ class KanaKanjiEngine {
             rawResult.copy(
                 candidates = NumeralCounterOrthography.normalize(input, promotedCandidates),
             )
+        }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred.candidates)
         conversionContext.ensureActive()
@@ -2406,7 +3176,7 @@ class KanaKanjiEngine {
         val listOfDictionaryToday: List<Candidate> = createTemporalDictionaryCandidates(input)
 
         val convertYearToEra: List<Candidate> = when {
-            input.matches(Regex("""\d{1,4}ねん""")) -> {
+            input.isNotEmpty() && isYearNenInput(input) -> {
                 val year = input.removeSuffix("ねん").toIntOrNull()
                 if (year != null) createCandidatesForEra(year, input) else emptyList()
             }
@@ -2466,9 +3236,31 @@ class KanaKanjiEngine {
         nBestCandidateCollector: NBestCandidateCollector? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
+        expectedRevision: Long = 0L,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
+        lastResidentExactHit = false
 
+        val residentFastCandidates = trySolveResidentExactBunsetsu(
+            input = input,
+            n = n,
+            beamWidth = beamWidth,
+            bunsetsuSeparation = false,
+            enabledDictionaryCategories = enabledDictionaryCategories,
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = learnRepository,
+            isOmissionSearchEnable = isOmissionSearchEnable,
+            enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            omissionSearchOffsetScore = omissionSearchOffsetScore,
+            predictionConfig = predictionConfig,
+            incrementalSessionState = incrementalSessionState,
+            candidateSegmentCollector = candidateSegmentCollector,
+            spatialPriors = spatialPriors,
+            chunkLatticeCollector = chunkLatticeCollector,
+            expectedRevision = expectedRevision,
+            normalizeNumeralCounter = true,
+        )?.candidates
+        val resultNBestFinalDeferred: List<Candidate> = residentFastCandidates ?: run {
         val tailConnMatrix = if (predictionConfig.japanesePredictionEnabled && ::connectionMatrix.isInitialized) {
             connectionMatrixSnapshot().costTable
         } else {
@@ -2499,7 +3291,7 @@ class KanaKanjiEngine {
             connectionMatrix = tailConnMatrix,
         )
 
-        val resultNBestFinalDeferred: List<Candidate> = if (graph.isEmpty()) {
+        if (graph.isEmpty()) {
             listOf(
                 Candidate(
                     string = input,
@@ -2528,6 +3320,7 @@ class KanaKanjiEngine {
                 rawNBest
             }
             NumeralCounterOrthography.normalize(input, promotedNBest)
+        }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)
         conversionContext.ensureActive()
@@ -2917,7 +3710,7 @@ class KanaKanjiEngine {
         val listOfDictionaryToday: List<Candidate> = createTemporalDictionaryCandidates(input)
 
         val convertYearToEra: List<Candidate> = when {
-            input.matches(Regex("""\d{1,4}ねん""")) -> {
+            input.isNotEmpty() && isYearNenInput(input) -> {
                 val year = input.removeSuffix("ねん").toIntOrNull()
                 if (year != null) createCandidatesForEra(year, input) else emptyList()
             }
@@ -3097,9 +3890,32 @@ class KanaKanjiEngine {
         nBestCandidateCollector: NBestCandidateCollector? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
+        expectedRevision: Long = 0L,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
+        lastResidentExactHit = false
 
+        val residentFastCandidates = trySolveResidentExactBunsetsu(
+            input = input,
+            n = n,
+            beamWidth = beamWidth,
+            bunsetsuSeparation = false,
+            enabledDictionaryCategories = enabledDictionaryCategories,
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = learnRepository,
+            isOmissionSearchEnable = isOmissionSearchEnable,
+            enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            omissionSearchOffsetScore = omissionSearchOffsetScore,
+            predictionConfig = predictionConfig,
+            incrementalSessionState = incrementalSessionState,
+            candidateSegmentCollector = candidateSegmentCollector,
+            spatialPriors = spatialPriors,
+            chunkLatticeCollector = chunkLatticeCollector,
+            expectedRevision = expectedRevision,
+            normalizeNumeralCounter = false,
+            allowTailPrediction = false,
+        )?.candidates
+        val resultNBestFinalDeferred: List<Candidate> = residentFastCandidates ?: run {
         val graph = buildWholeInputGraph(
             input = input,
             enabledDictionaryCategories = enabledDictionaryCategories,
@@ -3114,7 +3930,7 @@ class KanaKanjiEngine {
             spatialPriors = spatialPriors,
         )
 
-        val resultNBestFinalDeferred: List<Candidate> = if (graph.isEmpty()) {
+        if (graph.isEmpty()) {
             listOf(
                 Candidate(
                     string = input,
@@ -3138,6 +3954,7 @@ class KanaKanjiEngine {
                 chunkLatticeCollector = chunkLatticeCollector,
             )
             NumeralCounterOrthography.normalize(input, rawNBest)
+        }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)
         conversionContext.ensureActive()
@@ -3522,7 +4339,7 @@ class KanaKanjiEngine {
         val listOfDictionaryToday: List<Candidate> = createTemporalDictionaryCandidates(input)
 
         val convertYearToEra: List<Candidate> = when {
-            input.matches(Regex("""\d{1,4}ねん""")) -> {
+            input.isNotEmpty() && isYearNenInput(input) -> {
                 val year = input.removeSuffix("ねん").toIntOrNull()
                 if (year != null) createCandidatesForEra(year, input) else emptyList()
             }
@@ -3570,9 +4387,31 @@ class KanaKanjiEngine {
         nBestCandidateCollector: NBestCandidateCollector? = null,
         spatialPriors: List<SpatialCharPrior?>? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
+        expectedRevision: Long = 0L,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
+        lastResidentExactHit = false
 
+        val residentFastResult = trySolveResidentExactBunsetsu(
+            input = input,
+            n = n,
+            beamWidth = beamWidth,
+            bunsetsuSeparation = true,
+            enabledDictionaryCategories = enabledDictionaryCategories,
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = learnRepository,
+            isOmissionSearchEnable = isOmissionSearchEnable,
+            enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            omissionSearchOffsetScore = omissionSearchOffsetScore,
+            predictionConfig = predictionConfig,
+            incrementalSessionState = incrementalSessionState,
+            candidateSegmentCollector = candidateSegmentCollector,
+            spatialPriors = spatialPriors,
+            chunkLatticeCollector = chunkLatticeCollector,
+            expectedRevision = expectedRevision,
+            allowTailPrediction = false,
+        )
+        val resultNBestFinalDeferred: BunsetsuCandidateResult = residentFastResult ?: run {
         val graph = graphBuilder.constructGraph(
             input,
             systemYomiTrie,
@@ -3596,7 +4435,7 @@ class KanaKanjiEngine {
             spatialPriors = spatialPriors,
         )
 
-        val resultNBestFinalDeferred: BunsetsuCandidateResult = if (graph.isEmpty()) {
+        if (graph.isEmpty()) {
             BunsetsuCandidateResult(
                 candidates = listOf(
                     Candidate(
@@ -3624,6 +4463,7 @@ class KanaKanjiEngine {
             rawResult.copy(
                 candidates = NumeralCounterOrthography.normalize(input, rawResult.candidates),
             )
+        }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred.candidates)
         conversionContext.ensureActive()
@@ -4028,7 +4868,7 @@ class KanaKanjiEngine {
         val listOfDictionaryToday: List<Candidate> = createTemporalDictionaryCandidates(input)
 
         val convertYearToEra: List<Candidate> = when {
-            input.matches(Regex("""\d{1,4}ねん""")) -> {
+            input.isNotEmpty() && isYearNenInput(input) -> {
                 val year = input.removeSuffix("ねん").toIntOrNull()
                 if (year != null) createCandidatesForEra(year, input) else emptyList()
             }
@@ -4116,6 +4956,9 @@ class KanaKanjiEngine {
         enablePrediction: Boolean,
         prefixMode: Boolean,
     ): List<Candidate> {
+        if (input.isEmpty() || isPureKanaWithoutAsciiOrFullWidthAscii(input)) {
+            return emptyList()
+        }
         val legacyInput = when {
             input.isAllEnglishLetters() -> input
             input.isAllFullWidthAscii() -> input.toHankakuAlphabet()
@@ -4272,7 +5115,9 @@ class KanaKanjiEngine {
         return listJapaneseCandidates + numbersConverted + temporalCandidates
     }
 
-    private fun createTemporalDictionaryCandidates(input: String): List<Candidate> = when (input) {
+    private fun createTemporalDictionaryCandidates(input: String): List<Candidate> {
+        if (input.length !in 2..4) return emptyList()
+        return when (input) {
         "きょう" -> {
             val today = Calendar.getInstance()
             createCandidatesForDate(today, input)
@@ -4297,6 +5142,7 @@ class KanaKanjiEngine {
         "きょねん" -> createCandidatesForRelativeYear(input, yearOffset = -1)
         "らいねん" -> createCandidatesForRelativeYear(input, yearOffset = 1)
         else -> emptyList()
+        }
     }
 
     private fun createCandidatesForRelativeYear(input: String, yearOffset: Int): List<Candidate> {
@@ -5026,8 +5872,9 @@ class KanaKanjiEngine {
         input: String,
         showSymbolCandidates: Boolean = true,
     ): List<Candidate> {
-        val numPair = input.toNumber()
-        val expoPair = input.toNumberExponent()
+        val parsed = input.toNumberAndExponent()
+        val numPair = parsed?.first
+        val expoPair = parsed?.second
 
         return if (numPair != null) {
             val (firstNum, secondNum) = numPair // firstNum: 全角, secondNum: 半角

@@ -331,6 +331,7 @@ public:
     bool yomiChildrenRange(int32_t pos, int32_t& child_start, int32_t& child_end, int32_t& first_label) const;
     int32_t yomiTraverse(int32_t pos, uint16_t ch) const;
     int32_t yomiGetTermId(int32_t node_index) const;
+    bool getTokenRange(int32_t term_id, int32_t& start_rank, int32_t& end_rank) const;
     void tangoGetLetter(int32_t token_node_id, std::vector<uint16_t>& out) const;
 
     void searchSystemGraph(const SystemGraphSearchInput& in, SystemGraphSearchOutput& out) const;

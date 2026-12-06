@@ -1,0 +1,429 @@
+#pragma once
+
+#include "converter_native.h"
+#include "louds_native.h"
+
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace converter_native {
+
+/**
+ * Self-contained C++ vocabulary + bridge lookup matching Kotlin `Int8BilinearLexicalEdgeScorer`.
+ */
+class NativeLexicalVocab {
+public:
+    bool loadFromSlxbFile(const char* path, NativeLexicalScorer& out_scorer);
+    bool loadFromTables(const uint64_t* hashes, const int16_t* ids, size_t table_size);
+
+    void initBridges();
+
+    bool isReady() const { return !hash_table_.empty(); }
+
+    static inline uint64_t fnv1a64Utf16(const uint16_t* s, int32_t len) {
+        uint64_t h = 0xCBF29CE484222325ULL;
+        for (int32_t i = 0; i < len; ++i) {
+            h ^= static_cast<uint64_t>(s[i]);
+            h *= 0x100000001B3ULL;
+        }
+        return (h == 0ULL) ? 1ULL : h;
+    }
+
+    inline int32_t lookupId(const uint16_t* s, int32_t len) const {
+        if (len <= 0 || len > 8 || hash_table_.empty()) return -1;
+        const uint64_t h = fnv1a64Utf16(s, len);
+        uint64_t slot = h & mask_;
+        while (true) {
+            const uint64_t stored = hash_table_[slot];
+            if (stored == h) return static_cast<int32_t>(id_table_[slot]);
+            if (stored == 0ULL) return -1;
+            slot = (slot + 1ULL) & mask_;
+        }
+    }
+
+    inline bool isBridge(const uint16_t* s, int32_t len) const {
+        if (len <= 0 || len > 4) return false;
+        return bridge_hashes_.find(fnv1a64Utf16(s, len)) != bridge_hashes_.end();
+    }
+
+private:
+    std::vector<uint64_t> hash_table_;
+    std::vector<int16_t> id_table_;
+    uint64_t mask_ = 0;
+    std::unordered_set<uint64_t> bridge_hashes_;
+};
+
+/**
+ * Compact N-gram rule matcher with O(1) word-class fast skip.
+ */
+class NativeNgramRuleSet {
+public:
+    void setRules(const FlatNgramRule* rules, int32_t count);
+    void initDefaultSumireRules();
+
+    inline bool empty() const { return rules_.empty(); }
+    inline bool hasWildcardCurrRules() const { return has_wildcard_curr_; }
+
+    inline int32_t wordClass(const uint16_t* s, int32_t len) const {
+        if (len <= 0 || word_class_by_hash_.empty()) return 0;
+        const uint64_t h = NativeLexicalVocab::fnv1a64Utf16(s, len);
+        auto it = word_class_by_hash_.find(h);
+        return (it != word_class_by_hash_.end()) ? it->second : 0;
+    }
+
+    inline int32_t score(
+        const int32_t* node_word_class,
+        const int16_t* node_l,
+        const int16_t* node_r,
+        const int32_t* node_flags,
+        int32_t prev_id,
+        int32_t curr_id,
+        int32_t next1_id,
+        int32_t next2_id,
+        int32_t next3_id
+    ) const {
+        if (rules_.empty()) return 0;
+        const int32_t curr_wc = node_word_class[curr_id];
+        if (!has_wildcard_curr_ && curr_wc == 0) return 0;
+        if ((node_flags[prev_id] & 1) != 0 || (node_flags[curr_id] & 2) != 0) return 0;
+        return scoreSlow(node_word_class, node_l, node_r, node_flags, prev_id, curr_id, next1_id, next2_id, next3_id);
+    }
+
+private:
+    int32_t scoreSlow(
+        const int32_t* node_word_class,
+        const int16_t* node_l,
+        const int16_t* node_r,
+        const int32_t* node_flags,
+        int32_t prev_id,
+        int32_t curr_id,
+        int32_t next1_id,
+        int32_t next2_id,
+        int32_t next3_id
+    ) const;
+
+    std::vector<FlatNgramRule> rules_;
+    std::unordered_map<uint64_t, int32_t> word_class_by_hash_;
+    bool has_wildcard_curr_ = false;
+};
+
+struct SessionSolveRichResult {
+    bool cancelled = false;
+    // Per-candidate packed arrays (size = num_candidates)
+    std::vector<uint16_t> surface_u16;
+    std::vector<int32_t> surface_offsets; // size = count + 1
+    std::vector<uint16_t> yomi_u16;
+    std::vector<int32_t> yomi_offsets;    // size = count + 1
+    std::vector<int32_t> costs;
+    std::vector<int16_t> left_ids;
+    std::vector<int16_t> right_ids;
+    std::vector<int32_t> source_masks;
+    std::vector<int32_t> correction_masks;
+    std::vector<uint8_t> tail_incomplete;
+    // Per-candidate bunsetsu split positions (flat)
+    std::vector<int32_t> split_positions;
+    std::vector<int32_t> split_offsets;   // size = count + 1
+    // Per-candidate conversion segments (flat)
+    std::vector<int32_t> seg_spos;
+    std::vector<int32_t> seg_epos;
+    std::vector<int32_t> seg_lr; // (l << 16) | (r & 0xFFFF)
+    std::vector<uint16_t> seg_tango_u16;
+    std::vector<int32_t> seg_tango_offsets; // size = total_segs + 1
+    std::vector<int32_t> cand_seg_offsets;  // size = count + 1
+
+    int64_t search_ns = 0;
+    int64_t fwd_dp_ns = 0;
+    int64_t solve_ns = 0;
+    int32_t confluence_pos = 0;
+};
+
+struct SessionSolveUtf16Result {
+    std::vector<uint16_t> utf16_buf;
+    std::vector<int32_t> offsets; // size = count + 1
+    std::vector<int32_t> costs;
+    int64_t search_ns = 0;
+    int64_t fwd_dp_ns = 0;
+    int64_t solve_ns = 0;
+    int32_t confluence_pos = 0;
+};
+
+struct SessionSolveResult {
+    std::vector<std::string> surfaces_utf8;
+    std::vector<int32_t> costs;
+    int64_t search_ns = 0;
+    int64_t fwd_dp_ns = 0;
+    int64_t solve_ns = 0;
+    int32_t confluence_pos = 0;
+    int32_t queue_elements = 0;
+    int32_t decoded_surfaces = 0;
+};
+
+/**
+ * Resident C++17 incremental conversion session (Stage 1 + Stage 2).
+ *
+ * Keeps the SoA lattice, LOUDS trie frontiers (exact & omission), Forward DP state,
+ * non-atomic local caches, and Viterbi confluence frontier resident across keystrokes.
+ * Supports O(1) appendChar(), O(1) truncateTo() (backspace/dakuten replacement),
+ * exact K-best A*, Confluence-windowed O(1) K-best A*, and O(1) 1-best A* bypass.
+ */
+class NativeConversionSession {
+public:
+    NativeConversionSession(
+        const NativeSystemDictionary* dict,
+        const NativeConnectionMatrix* conn,
+        const NativeLexicalScorer* lex = nullptr,
+        const NativeLexicalVocab* vocab = nullptr,
+        const NativeNgramRuleSet* ngram_rules = nullptr
+    );
+
+    void setBeamWidth(int32_t beam_width) { beam_width_ = (beam_width > 0) ? beam_width : 20; }
+    void setEnableOmission(bool enable) { enable_omission_ = enable; }
+    void setOmissionOffsetScore(int32_t score) { omission_offset_score_ = score; }
+    void setMozcSegmenter(const NativeMozcSegmenter* seg, int32_t boundary_mode) {
+        mozc_seg_ = seg;
+        mozc_boundary_mode_ = boundary_mode;
+    }
+    void setCancelRevision(uint64_t rev) {
+        cancel_revision_.store(rev, std::memory_order_relaxed);
+    }
+
+    /** Injects external (User / Learn / Classified / TailPred) nodes ending at `end_pos` (must equal inputLength()). */
+    void injectExternalNodes(
+        int32_t end_pos,
+        int32_t count,
+        const int32_t* s_pos,
+        const int16_t* len,
+        const int16_t* l,
+        const int16_t* r,
+        const int32_t* base_cost,
+        const int32_t* flags,
+        const int32_t* correction_mask,
+        const uint16_t* tango_u16,
+        const int32_t* tango_offsets,
+        const int32_t* tango_lens,
+        const uint16_t* yomi_u16,
+        const int32_t* yomi_offsets,
+        const int32_t* yomi_lens,
+        bool ephemeral = false
+    );
+
+    void clearEphemeralTail() { clearEphemeralTailIfPresent(); }
+
+    /** Bit k (0..max_tail_len-1) is 1 iff position (L - (k + 1)) has a non-UNKNOWN predecessor node. */
+    int32_t nonUnknownTailMask(int32_t max_tail_len) const;
+
+    /**
+     * Production solve returning rich candidate metadata (surfaces, yomis, costs, POS IDs,
+     * bunsetsu splits, conversion segments) with cooperative revision cancellation & memory cap.
+     * mode: 0 = BEST1_PREVIEW, 1 = EXACT_KBEST, 2 = WINDOWED_KBEST.
+     */
+    void solveRich(
+        uint64_t expected_rev,
+        int32_t mode,
+        int32_t n_best,
+        int32_t confluence_window_chars,
+        bool collect_splits,
+        bool collect_segments,
+        SessionSolveRichResult& out,
+        int32_t tail_pred_requested_n = 0
+    );
+
+    void reset();
+
+    /** O(1) rollback to a shorter prefix (e.g., backspace or dakuten tail replacement). */
+    void truncateTo(int32_t new_len);
+
+    /**
+     * Appends one UTF-16 character, advances persistent LOUDS frontiers, adds new lattice nodes
+     * ending at the new tail, and runs incremental Forward DP for the new position only.
+     */
+    void appendChar(uint16_t ch, int64_t* out_search_ns = nullptr, int64_t* out_fwd_ns = nullptr);
+
+    /** Convenience for cold or multi-char input: reuses common prefix automatically. */
+    void setInput(const uint16_t* utf16, int32_t len, int64_t* out_search_ns = nullptr, int64_t* out_fwd_ns = nullptr);
+
+    int32_t inputLength() const { return static_cast<int32_t>(input_u16_.size()); }
+
+    /**
+     * Stage 2 Ultra-Fast Path: returns the Viterbi 1-best candidate via direct `node_prev`
+     * backtrack (with optional confluence prefix reuse). Zero heap / A* overhead.
+     */
+    void solveBest1(SessionSolveResult& out);
+    void solveBest1Utf16(SessionSolveUtf16Result& out);
+
+    /**
+     * Stage 1 Exact / Stage 2 Windowed Backward K-best A*.
+     * - `confluence_window_chars == 0`: exact full-length A* back to BOS (100% bit-exact).
+     * - `confluence_window_chars > 0`: stops A* at the rightmost Viterbi confluence node
+     *   whose end_pos <= L - confluence_window_chars, prepending its frozen prefix (O(1) in L).
+     */
+    void solveKBest(int32_t n_best, int32_t confluence_window_chars, SessionSolveResult& out);
+    void solveKBestUtf16(int32_t n_best, int32_t confluence_window_chars, SessionSolveUtf16Result& out);
+
+    /** Returns approximate heap bytes held by this resident session. */
+    size_t residentMemoryBytes() const;
+
+private:
+    static constexpr uint32_t kConnCacheSize = 8192u;
+    static constexpr uint32_t kConnCacheMask = kConnCacheSize - 1u;
+    static constexpr uint32_t kLexCacheSize = 2048u;
+    static constexpr uint32_t kLexCacheMask = kLexCacheSize - 1u;
+
+    static constexpr int32_t kFlagBos = 1 << 0;
+    static constexpr int32_t kFlagEos = 1 << 1;
+    static constexpr int32_t kFlagTailPred = 1 << 2;
+    static constexpr int32_t kFlagIsBridge = 1 << 3;
+
+    struct ExactFrontier {
+        int32_t s_pos;
+        int32_t node_index;
+    };
+
+    struct OmFrontier {
+        int32_t s_pos;
+        int32_t node_index;
+        int32_t yomi_off;
+        int16_t yomi_len;
+        uint8_t omitted;
+    };
+
+    // Per-position open-addressed dedup table for EXISTING_BY_TANGO_L_R
+    struct DedupEntry {
+        uint64_t key;
+        int32_t node_id;
+    };
+
+    void ensureTangoDecoded(int32_t nid);
+    void getTangoSpan(int32_t nid, const uint16_t*& ptr, int32_t& len);
+    int32_t addNodeAtPos(
+        int32_t end_pos,
+        int32_t s_pos,
+        int16_t len,
+        int16_t l,
+        int16_t r,
+        int32_t cost,
+        int32_t token_nid,
+        int32_t yomi_off,
+        int16_t yomi_len,
+        bool yomi_in_input,
+        bool is_omission
+    );
+    void runForwardDpAtPosition(int32_t pos);
+    void recomputeForwardDpAtTail(int32_t pos);
+    void clearEphemeralTailIfPresent();
+    void clearSuffixPenaltyIfApplied();
+    void ensureSuffixPenaltyApplied();
+    void shrinkAStarIfOversized();
+    int32_t findBestEosPrev(int32_t& out_eos_cost);
+    int32_t findConfluenceNode(int32_t max_end_pos) const;
+    void reconstructPrefixToNode(int32_t target_nid, std::vector<uint16_t>& out_utf16);
+
+    const NativeSystemDictionary* dict_ = nullptr;
+    const NativeConnectionMatrix* conn_ = nullptr;
+    const NativeLexicalScorer* lex_ = nullptr;
+    const NativeLexicalVocab* vocab_ = nullptr;
+    const NativeNgramRuleSet* ngram_rules_ = nullptr;
+    const NativeMozcSegmenter* mozc_seg_ = nullptr;
+    int32_t mozc_boundary_mode_ = 0;
+    int32_t suffix_applied_len_ = -1;
+    int32_t ephemeral_tail_len_ = -1;
+    int32_t ephemeral_tail_node_start_ = 0;
+    int32_t ephemeral_tail_tango_start_ = 0;
+    int32_t ephemeral_tail_yomi_start_ = 0;
+    std::atomic<uint64_t> cancel_revision_{0};
+
+    int32_t beam_width_ = 20;
+    bool enable_omission_ = false;
+    int32_t omission_offset_score_ = 1900;
+
+    std::vector<uint16_t> input_u16_;
+
+    // SoA Lattice nodes (node 0 is always BOS)
+    std::vector<int16_t> node_l_;
+    std::vector<int16_t> node_r_;
+    std::vector<int16_t> node_len_;
+    std::vector<int32_t> node_base_cost_;
+    std::vector<int32_t> node_cost_;
+    std::vector<int32_t> node_corr_mask_;
+    std::vector<int32_t> node_f_;
+    std::vector<int32_t> node_prev_;
+    std::vector<int32_t> node_spos_;
+    std::vector<int32_t> node_flags_;
+    std::vector<int32_t> node_lex_id_;
+    std::vector<int32_t> node_last_lex_;
+    std::vector<int32_t> node_word_class_;
+    std::vector<int32_t> node_token_nid_; // -2=hira(yomi), -1=kata(yomi), >=0=tango LOUDS nodeId, -3=unknown
+    std::vector<int32_t> node_tango_off_; // -1 if not yet materialized in tango_arena_
+    std::vector<int16_t> node_tango_len_;
+    std::vector<int32_t> node_yomi_off_;
+    std::vector<int16_t> node_yomi_len_;
+    std::vector<uint8_t> node_yomi_in_input_;
+
+    std::vector<uint16_t> tango_arena_;
+    std::vector<uint16_t> om_yomi_arena_;
+
+    // Position index: pos_node_offsets_[p] .. pos_node_offsets_[p+1] for p in 0..L
+    std::vector<int32_t> pos_node_offsets_;
+    std::vector<int32_t> beam_pos_offsets_;
+    std::vector<int32_t> beam_nodes_;
+
+    // Snapshot of arenas & frontiers per position p (size = L + 1) for O(1) truncateTo
+    std::vector<int32_t> tango_arena_checkpoints_;
+    std::vector<int32_t> om_yomi_checkpoints_;
+
+    // Persistent Exact LOUDS frontiers (history indexed by pos 0..L)
+    std::vector<ExactFrontier> exact_frontier_pool_;
+    std::vector<int32_t> exact_frontier_offsets_;
+
+    // Persistent Omission LOUDS frontiers (history indexed by pos 0..L)
+    std::vector<OmFrontier> om_frontier_pool_;
+    std::vector<int32_t> om_frontier_offsets_;
+
+    // Per-position dedup scratch (generation-stamped)
+    std::vector<uint32_t> dedup_stamps_;
+    std::vector<DedupEntry> dedup_entries_;
+    uint32_t dedup_gen_ = 1;
+    int32_t dedup_count_ = 0;
+    void growDedupTable();
+
+    // Temporary scratch buffers reused across calls (zero malloc in steady state)
+    std::vector<uint16_t> tango_tmp_;
+    std::vector<int32_t> beam_sort_tmp_;
+    std::vector<int32_t> backtrack_tmp_;
+    std::vector<uint16_t> out_utf16_tmp_;
+    struct TangoCacheEntry {
+        int32_t token_nid = -1;
+        int32_t lex_id = -1;
+        uint8_t is_bridge = 0;
+        uint8_t word_class = 0;
+        uint16_t len = 0;
+        uint16_t chars[12] = {};
+    };
+    static constexpr uint32_t kTangoCacheSize = 4096u;
+    static constexpr uint32_t kTangoCacheMask = kTangoCacheSize - 1u;
+    std::vector<TangoCacheEntry> tango_cache_;
+
+    std::vector<uint16_t> frozen_prefix_utf16_;
+    std::string frozen_prefix_utf8_;
+    int32_t frozen_prefix_nid_ = -1;
+    int32_t last_decoded_count_ = 0;
+
+    // Session-local non-atomic caches (128 KB conn + 32 KB lex)
+    std::vector<uint64_t> local_conn_cache_;
+    std::vector<uint64_t> local_lex_cache_;
+
+    // Backward A* reusable scratch
+    struct AStarScratch;
+    AStarScratch* astar_ = nullptr;
+
+public:
+    ~NativeConversionSession();
+    NativeConversionSession(const NativeConversionSession&) = delete;
+    NativeConversionSession& operator=(const NativeConversionSession&) = delete;
+};
+
+} // namespace converter_native

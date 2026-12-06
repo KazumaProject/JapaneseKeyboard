@@ -427,6 +427,7 @@ inline bool ruleFeatureMatches(
 
 inline int32_t scoreNgramRules(
     const LatticeInput& in,
+    bool has_wildcard_curr_rules,
     int32_t prev_id,
     int32_t curr_id,
     int32_t next1_id,
@@ -434,6 +435,7 @@ inline int32_t scoreNgramRules(
     int32_t next3_id
 ) {
     if (in.num_ngram_rules == 0) return 0;
+    if (!has_wildcard_curr_rules && in.node_word_class[curr_id] == 0) return 0;
     if ((in.node_flags[prev_id] & kFlagBos) != 0 || (in.node_flags[curr_id] & kFlagEos) != 0) {
         return 0;
     }
@@ -567,7 +569,7 @@ int32_t NativeConnectionMatrix::cost(int32_t rid, int32_t lid) const {
         return static_cast<int32_t>(dense_costs_[static_cast<size_t>(rid) * matrix_size_ + lid]);
     }
     const uint32_t tagged_key = static_cast<uint32_t>((rid << 16) | lid) + 1u;
-    const uint32_t bucket = (static_cast<uint32_t>(rid * 31 + lid)) & kCacheMask;
+    const uint32_t bucket = (static_cast<uint32_t>(rid) * 2053u + static_cast<uint32_t>(lid)) & kCacheMask;
     const uint64_t entry = cache_entries_[bucket].load(std::memory_order_relaxed);
     if (static_cast<uint32_t>(entry >> 32) == tagged_key) {
         return static_cast<int32_t>(static_cast<uint32_t>(entry));
@@ -616,6 +618,22 @@ bool NativeLexicalScorer::load(
         exact_keys_.clear();
         exact_vals_.clear();
     }
+    // Build CSR row offsets by prev_lex_id = key >> 15 for O(1) cache-line-local exact lookup.
+    exact_row_offsets_.assign(static_cast<size_t>(vocab_size) + 1u, 0);
+    if (!exact_keys_.empty()) {
+        int32_t cur_idx = 0;
+        const int32_t total = static_cast<int32_t>(exact_keys_.size());
+        for (int32_t row = 0; row < vocab_size; ++row) {
+            exact_row_offsets_[static_cast<size_t>(row)] = cur_idx;
+            while (cur_idx < total && (exact_keys_[static_cast<size_t>(cur_idx)] >> 15) <= row) {
+                ++cur_idx;
+            }
+        }
+        exact_row_offsets_[static_cast<size_t>(vocab_size)] = total;
+    }
+    for (uint32_t i = 0; i < kLexCacheSize; ++i) {
+        lex_cache_[i].store(0ULL, std::memory_order_relaxed);
+    }
     const size_t mat_sz = static_cast<size_t>(vocab_size) * static_cast<size_t>(dim);
     u_quant_.assign(u_quant, u_quant + mat_sz);
     u_scale_.assign(u_scale, u_scale + vocab_size);
@@ -640,19 +658,35 @@ float NativeLexicalScorer::rawDot(int32_t prev_lex_id, int32_t curr_lex_id) cons
     return static_cast<float>(acc) * (u_scale_[prev_lex_id] * v_scale_[curr_lex_id]);
 }
 
-int32_t NativeLexicalScorer::edgeCost(int32_t prev_lex_id, int32_t curr_lex_id) const {
-    if (prev_lex_id < 0 || curr_lex_id < 0 || prev_lex_id >= vocab_size_ || curr_lex_id >= vocab_size_) {
-        return 0;
-    }
+int32_t NativeLexicalScorer::computeEdgeCost(int32_t prev_lex_id, int32_t curr_lex_id) const {
     float ppmi = 0.0f;
     bool matched_exact = false;
     if (!exact_keys_.empty()) {
-        const int32_t key = (prev_lex_id << 15) | curr_lex_id;
-        auto it = std::lower_bound(exact_keys_.begin(), exact_keys_.end(), key);
-        if (it != exact_keys_.end() && *it == key) {
-            const size_t idx = static_cast<size_t>(it - exact_keys_.begin());
-            ppmi = static_cast<float>(exact_vals_[idx]) * ppmi_unit_;
-            matched_exact = true;
+        const int32_t row_start = exact_row_offsets_[static_cast<size_t>(prev_lex_id)];
+        const int32_t row_end = exact_row_offsets_[static_cast<size_t>(prev_lex_id) + 1u];
+        if (row_start < row_end) {
+            const int32_t key = (prev_lex_id << 15) | curr_lex_id;
+            const int32_t row_len = row_end - row_start;
+            if (row_len <= 16) {
+                const int32_t* p = exact_keys_.data() + row_start;
+                for (int32_t i = 0; i < row_len; ++i) {
+                    if (p[i] == key) {
+                        ppmi = static_cast<float>(exact_vals_[static_cast<size_t>(row_start + i)]) * ppmi_unit_;
+                        matched_exact = true;
+                        break;
+                    }
+                    if (p[i] > key) break;
+                }
+            } else {
+                const int32_t* beg = exact_keys_.data() + row_start;
+                const int32_t* end = exact_keys_.data() + row_end;
+                const int32_t* it = std::lower_bound(beg, end, key);
+                if (it != end && *it == key) {
+                    const size_t idx = static_cast<size_t>(it - exact_keys_.data());
+                    ppmi = static_cast<float>(exact_vals_[idx]) * ppmi_unit_;
+                    matched_exact = true;
+                }
+            }
         }
     }
     if (!matched_exact) {
@@ -665,6 +699,23 @@ int32_t NativeLexicalScorer::edgeCost(int32_t prev_lex_id, int32_t curr_lex_id) 
     if (raw_cost < -max_bonus_cost_) return -max_bonus_cost_;
     if (raw_cost > max_penalty_cost_) return max_penalty_cost_;
     return raw_cost;
+}
+
+int32_t NativeLexicalScorer::edgeCost(int32_t prev_lex_id, int32_t curr_lex_id) const {
+    if (static_cast<uint32_t>(prev_lex_id) >= static_cast<uint32_t>(vocab_size_) ||
+        static_cast<uint32_t>(curr_lex_id) >= static_cast<uint32_t>(vocab_size_)) {
+        return 0;
+    }
+    const uint32_t tagged_key = static_cast<uint32_t>((prev_lex_id << 15) | curr_lex_id) + 1u;
+    const uint32_t bucket = (static_cast<uint32_t>(prev_lex_id) * 2053u + static_cast<uint32_t>(curr_lex_id)) & kLexCacheMask;
+    const uint64_t entry = lex_cache_[bucket].load(std::memory_order_relaxed);
+    if (static_cast<uint32_t>(entry >> 32) == tagged_key) {
+        return static_cast<int32_t>(static_cast<uint32_t>(entry));
+    }
+    const int32_t val = computeEdgeCost(prev_lex_id, curr_lex_id);
+    const uint64_t packed = (static_cast<uint64_t>(tagged_key) << 32) | static_cast<uint32_t>(val);
+    lex_cache_[bucket].store(packed, std::memory_order_relaxed);
+    return val;
 }
 
 // --- NativeViterbiAStar ---
@@ -875,6 +926,14 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
     std::vector<int32_t> path_tmp;
     path_tmp.reserve(32);
 
+    bool has_wildcard_curr_rules = false;
+    for (int32_t r = 0; r < in.num_ngram_rules; ++r) {
+        if (in.ngram_rules[r].word_class[1] == 0) {
+            has_wildcard_curr_rules = true;
+            break;
+        }
+    }
+
     while (!scratch.heap.empty()) {
         const int32_t elem_idx = scratch.heap.pop(scratch.pool);
         const QueueElement elem = scratch.pool[static_cast<size_t>(elem_idx)];
@@ -947,7 +1006,7 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
                 distinct_bos_paths >= in.max_tail_pred_pops;
             if ((kept_count >= in.search_count && tail_quota_ok) ||
                 (in.tail_pred_active && distinct_bos_paths >= in.max_tail_pred_pops) ||
-                (!in.tail_pred_active && kept_count >= in.n && matched_any_standalone)) {
+                (!in.disable_early_standalone_break && !in.tail_pred_active && kept_count >= in.n && matched_any_standalone)) {
                 break;
             }
             continue;
@@ -974,11 +1033,21 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
 
         for (int32_t p = 0; p < prev_count; ++p) {
             const int32_t prev_id = active_nodes[prev_start + p];
+            if (in.mozc_segmenter != nullptr && in.mozc_boundary_mode != 0) {
+                if (!in.mozc_segmenter->isEdgeAllowed(
+                        in.node_flags[prev_id],
+                        static_cast<int32_t>(in.node_r[prev_id]),
+                        in.node_flags[curr_id],
+                        curr_l,
+                        in.mozc_boundary_mode)) {
+                    continue;
+                }
+            }
             const int32_t edge_cost = in.conn->cost(static_cast<int32_t>(in.node_r[prev_id]), curr_l);
             const int32_t lex_cost = (curr_lex_id >= 0 && out.node_last_lex[prev_id] >= 0)
                 ? in.lex->edgeCost(out.node_last_lex[prev_id], curr_lex_id)
                 : 0;
-            const int32_t ngram_cost = scoreNgramRules(in, prev_id, curr_id, next1_id, next2_id, next3_id);
+            const int32_t ngram_cost = scoreNgramRules(in, has_wildcard_curr_rules, prev_id, curr_id, next1_id, next2_id, next3_id);
             const int32_t local_cost = edge_cost + curr_adj + lex_cost + ngram_cost;
             const int32_t backward_cost = elem.backward_cost + local_cost;
 

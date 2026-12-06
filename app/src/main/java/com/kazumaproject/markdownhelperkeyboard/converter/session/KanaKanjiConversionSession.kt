@@ -48,6 +48,7 @@ data class KanaKanjiQueryRequest(
     val collectChunkLattice: Boolean = false,
     val dateCandidateConfig: DateCandidateConfig = DateCandidateConfig(),
     val spatialPriors: List<SpatialCharPrior?>? = null,
+    val expectedRevision: Long = 0L,
 )
 
 data class KanaKanjiQueryResult(
@@ -69,7 +70,7 @@ data class KanaKanjiQueryResult(
 class KanaKanjiConversionSession(
     private val engine: KanaKanjiEngine,
     val backend: ConversionBackend,
-) {
+) : AutoCloseable {
     private val mutex = Mutex()
     private val incrementalState = if (backend == ConversionBackend.INCREMENTAL_SESSION) {
         engine.createIncrementalSessionState()
@@ -78,6 +79,10 @@ class KanaKanjiConversionSession(
     }
 
     private var measureNBestSelection = false
+
+    override fun close() {
+        incrementalState?.close()
+    }
 
     internal fun enablePerformanceProbe() {
         measureNBestSelection = true
@@ -88,6 +93,31 @@ class KanaKanjiConversionSession(
         incrementalState?.performanceSnapshot()
 
     internal fun committedInput(): String? = incrementalState?.committedInput()
+
+    internal fun lastResidentExactHit(): Boolean = engine.lastResidentExactHit
+
+    /** Lock-free cooperative cancellation signal into C++ Backward A* (~10 ns). */
+    fun setCancelRevision(revision: Long) {
+        incrementalState?.setCancelRevision(revision)
+    }
+
+    /** Phase 3 timer-free Live Conversion ON Step 1 (~27 us): returns 1-best Candidate + segments. */
+    suspend fun queryBest1LivePreview(request: KanaKanjiQueryRequest): Candidate? = mutex.withLock {
+        engine.queryBest1LivePreview(
+            input = request.input,
+            incrementalSessionState = incrementalState,
+            userDictionaryRepository = request.userDictionaryRepository,
+            learnRepository = request.learnRepository,
+            enabledDictionaryCategories = request.enabledDictionaryCategories,
+            isOmissionSearchEnable = request.omissionSearchEnabled,
+            enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
+            omissionSearchOffsetScore = request.omissionSearchOffsetScore,
+            beamWidth = request.beamWidth,
+            bunsetsuSeparation = request.bunsetsuSeparation,
+            predictionConfig = request.predictionConfig,
+            expectedRevision = request.expectedRevision,
+        )
+    }
 
     internal fun setAfterForwardDpForTest(callback: (() -> Unit)?) {
         incrementalState?.pathState?.afterForwardDpForTest = callback
@@ -169,6 +199,7 @@ class KanaKanjiConversionSession(
                 nBestCandidateCollector = nBestCollector,
                 spatialPriors = request.spatialPriors,
                 chunkLatticeCollector = latticeCollector,
+                expectedRevision = request.expectedRevision,
             ).asQueryResult(segmentCollector).copy(chunkLattice = capturedLattice)
         } else {
             KanaKanjiQueryResult(
@@ -190,6 +221,7 @@ class KanaKanjiConversionSession(
                     nBestCandidateCollector = nBestCollector,
                     spatialPriors = request.spatialPriors,
                     chunkLatticeCollector = latticeCollector,
+                    expectedRevision = request.expectedRevision,
                 ),
                 candidateSegmentsByString = segmentCollector.orEmpty(),
                 chunkLattice = capturedLattice,
@@ -224,6 +256,7 @@ class KanaKanjiConversionSession(
                 nBestCandidateCollector = nBestCollector,
                 spatialPriors = request.spatialPriors,
                 chunkLatticeCollector = latticeCollector,
+                expectedRevision = request.expectedRevision,
             ).asQueryResult(segmentCollector).copy(chunkLattice = capturedLattice)
         } else {
             KanaKanjiQueryResult(
@@ -245,6 +278,7 @@ class KanaKanjiConversionSession(
                     nBestCandidateCollector = nBestCollector,
                     spatialPriors = request.spatialPriors,
                     chunkLatticeCollector = latticeCollector,
+                    expectedRevision = request.expectedRevision,
                 ),
                 candidateSegmentsByString = segmentCollector.orEmpty(),
                 chunkLattice = capturedLattice,
@@ -271,6 +305,7 @@ class KanaKanjiConversionSession(
                 candidateSegmentCollector = segmentCollector,
                 nBestCandidateCollector = nBestCollector,
                 spatialPriors = request.spatialPriors,
+                expectedRevision = request.expectedRevision,
             ).asQueryResult(segmentCollector)
         } else {
             KanaKanjiQueryResult(
@@ -290,6 +325,7 @@ class KanaKanjiConversionSession(
                     candidateSegmentCollector = segmentCollector,
                     nBestCandidateCollector = nBestCollector,
                     spatialPriors = request.spatialPriors,
+                    expectedRevision = request.expectedRevision,
                 ),
                 candidateSegmentsByString = segmentCollector.orEmpty(),
             )

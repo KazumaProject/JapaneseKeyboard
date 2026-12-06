@@ -5,6 +5,7 @@ import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWor
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWordDao
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -30,9 +31,10 @@ class UserDictionaryRepository @Inject constructor(
     }
     @Volatile
     private var conversionSnapshot: Map<Char, List<UserWord>>? = null
-    @Volatile
-    var conversionRevision: Long = 0
-        private set
+    private val conversionRevisionCounter = AtomicLong(0L)
+    val conversionRevision: Long
+        get() = conversionRevisionCounter.get()
+    private val snapshotStateLock = Any()
     private val conversionSnapshotMutex = Mutex()
 
     val allWords: LiveData<List<UserWord>> = userWordDao.getAll()
@@ -42,10 +44,35 @@ class UserDictionaryRepository @Inject constructor(
     }
 
     suspend fun searchByReadingPrefixSuspend(prefix: String, limit: Int): List<UserWord> {
+        if (prefix.isEmpty() || limit <= 0) return emptyList()
+        if (!mayMatchReadingPrefix(prefix)) return emptyList()
         return userWordDao.searchByReadingPrefixSuspend(prefix, limit)
     }
 
+    private suspend fun mayMatchReadingPrefix(prefix: String): Boolean {
+        val snapshot = getConversionSnapshot()
+        if (snapshot.isEmpty()) return false
+        // SQLite LIKE treats '%' and '_' as wildcards; defer directly to DAO when present.
+        if (prefix.contains('%') || prefix.contains('_')) return true
+        val first = prefix[0]
+        val exactBucket = snapshot[first]
+        if (exactBucket != null && exactBucket.any { it.reading.startsWith(prefix, ignoreCase = true) }) {
+            return true
+        }
+        // SQLite LIKE is case-insensitive for ASCII letters ('a'..'z' / 'A'..'Z').
+        val oppositeAscii = when (first) {
+            in 'a'..'z' -> (first.code - 32).toChar()
+            in 'A'..'Z' -> (first.code + 32).toChar()
+            else -> return false
+        }
+        val oppositeBucket = snapshot[oppositeAscii]
+        return oppositeBucket != null && oppositeBucket.any { it.reading.startsWith(prefix, ignoreCase = true) }
+    }
+
     suspend fun searchByReadingExactMatchSuspend(prefix: String): List<UserWord> {
+        if (prefix.isEmpty()) return emptyList()
+        val bucket = getConversionSnapshot()[prefix[0]] ?: return emptyList()
+        if (bucket.none { it.reading == prefix }) return emptyList()
         return userWordDao.searchByReadingExactSuspend(prefix)
     }
 
@@ -73,6 +100,33 @@ class UserDictionaryRepository @Inject constructor(
             ?.filter { it.reading == reading }
             ?.toList()
             .orEmpty()
+    }
+
+    suspend fun isEmptyForConversionOrNull(): Boolean? = getConversionSnapshot().isEmpty()
+
+    /**
+     * Zero-substring-on-miss lookup of all user dictionary entries ending at [endPos] in [fullInput].
+     * Returns pairs of (sPos, UserWord).
+     */
+    suspend fun exactSuffixMatchesForConversion(
+        fullInput: String,
+        endPos: Int,
+    ): List<Pair<Int, UserWord>> {
+        if (endPos <= 0 || endPos > fullInput.length) return emptyList()
+        val snapshot = getConversionSnapshot()
+        if (snapshot.isEmpty()) return emptyList()
+        var result: MutableList<Pair<Int, UserWord>>? = null
+        for (sPos in 0 until endPos) {
+            val words = snapshot[fullInput[sPos]] ?: continue
+            val len = endPos - sPos
+            for (word in words) {
+                if (word.reading.length == len && fullInput.regionMatches(sPos, word.reading, 0, len)) {
+                    val target = result ?: ArrayList<Pair<Int, UserWord>>(2).also { result = it }
+                    target.add(sPos to word)
+                }
+            }
+        }
+        return result ?: emptyList()
     }
 
     suspend fun allWordsSuspend(): List<UserWord> {
@@ -106,19 +160,33 @@ class UserDictionaryRepository @Inject constructor(
 
     private suspend fun getConversionSnapshot(): Map<Char, List<UserWord>> {
         conversionSnapshot?.let { return it }
-        return conversionSnapshotMutex.withLock {
-            conversionSnapshot ?: userWordDao.getAllSuspend()
-                .asSequence()
-                .filter { it.reading.isNotEmpty() }
-                .groupBy { it.reading.first() }
-                .mapValues { (_, words) -> words.sortedByDescending { it.reading.length } }
-                .also { conversionSnapshot = it }
+        conversionSnapshotMutex.withLock {
+            conversionSnapshot?.let { return it }
+            while (true) {
+                val revisionBeforeRead = conversionRevisionCounter.get()
+                val loaded = userWordDao.getAllSuspend()
+                    .asSequence()
+                    .filter { it.reading.isNotEmpty() }
+                    .groupBy { it.reading.first() }
+                    .mapValues { (_, words) -> words.sortedByDescending { it.reading.length } }
+                val committed = synchronized(snapshotStateLock) {
+                    if (conversionRevisionCounter.get() == revisionBeforeRead) {
+                        conversionSnapshot = loaded
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (committed) return loaded
+            }
         }
     }
 
     private fun invalidateConversionSnapshot() {
-        conversionSnapshot = null
-        conversionRevision++
+        synchronized(snapshotStateLock) {
+            conversionRevisionCounter.incrementAndGet()
+            conversionSnapshot = null
+        }
     }
 
 }

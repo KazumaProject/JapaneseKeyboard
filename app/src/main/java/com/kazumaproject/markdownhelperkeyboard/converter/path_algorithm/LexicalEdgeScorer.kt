@@ -27,6 +27,9 @@ interface LexicalEdgeScorer {
     /** Optional native C++ handle for zero-JNI-overhead scoring inside `NativeViterbiAStar`. */
     val nativeHandle: Long get() = 0L
 
+    /** Optional native C++ vocabulary hash table handle for resident C++ conversion sessions. */
+    val nativeVocabHandle: Long get() = 0L
+
     /** Zero-allocation vocabulary lookup; returns `-1` for OOV / functional words. */
     fun lookupId(surface: String): Int
 
@@ -114,6 +117,26 @@ class Int8BilinearLexicalEdgeScorer(
 
     @Volatile
     private var cachedNativeHandle: Long = 0L
+
+    @Volatile
+    private var nativeVocabInitialized: Boolean = false
+
+    @Volatile
+    private var cachedNativeVocabHandle: Long = 0L
+
+    override val nativeVocabHandle: Long
+        get() {
+            if (!isReady || !ConverterNativeBridge.isAvailable) return 0L
+            if (nativeVocabInitialized) return cachedNativeVocabHandle
+            synchronized(this) {
+                if (nativeVocabInitialized) return cachedNativeVocabHandle
+                cachedNativeVocabHandle = runCatching {
+                    ConverterNativeBridge.nativeCreateLexicalVocab(hashTable, idTable)
+                }.getOrDefault(0L)
+                nativeVocabInitialized = true
+                return cachedNativeVocabHandle
+            }
+        }
 
     override val nativeHandle: Long
         get() {

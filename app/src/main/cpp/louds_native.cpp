@@ -842,6 +842,22 @@ int32_t NativeSystemDictionary::yomiGetTermId(int32_t node_index) const {
     return yomi_term_ids.get(first_node_id);
 }
 
+bool NativeSystemDictionary::getTokenRange(int32_t term_id, int32_t& start_rank, int32_t& end_rank) const {
+    if (term_id < 1) return false;
+    const int32_t total_tokens = static_cast<int32_t>(token_pos_indices.size());
+    const int32_t start_sel0 = token_bv.select0(term_id);
+    if (start_sel0 < 0) return false;
+    start_rank = (start_sel0 + 1) - term_id;
+    const int32_t end_sel0 = token_bv.nextZero(start_sel0 + 1);
+    if (end_sel0 < 0) {
+        end_rank = total_tokens;
+    } else {
+        end_rank = start_rank + (end_sel0 - start_sel0 - 1);
+        if (end_rank > total_tokens) end_rank = total_tokens;
+    }
+    return start_rank < end_rank;
+}
+
 void NativeSystemDictionary::tangoGetLetter(int32_t token_node_id, std::vector<uint16_t>& out) const {
     out.clear();
     int32_t cur = token_node_id;
@@ -1007,6 +1023,7 @@ void NativeSystemDictionary::searchSystemGraph(
         // --- 2. Flick Typo Correction Search ---
         const int32_t rem_len = in.input_len - i;
         if (in.enable_typo &&
+            (in.reusable_prefix_len < 0 || i + in.max_typo_len > in.reusable_prefix_len) &&
             (rem_len >= 2 || (in.input_len >= 5 && rem_len == 1)) &&
             in.typo_cand_offsets && in.typo_cand_ch && in.typo_cand_packed) {
             scratch.typo_cur.clear();

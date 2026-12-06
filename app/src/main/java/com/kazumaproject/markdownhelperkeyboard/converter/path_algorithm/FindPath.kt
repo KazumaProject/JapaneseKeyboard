@@ -1126,6 +1126,8 @@ class FindPath(
         this.lexicalEdgeScorerProvider = lexicalEdgeScorerProvider
     }
 
+    internal fun currentLexicalEdgeScorer(): LexicalEdgeScorer = lexicalEdgeScorerProvider()
+
     fun backwardAStar(
         graph: MutableMap<Int, MutableList<Node>>,
         length: Int,
@@ -1603,6 +1605,17 @@ class FindPath(
                 if (isTailPred) flags = flags or 4
                 if (isBridge) flags = flags or 8
                 if (standaloneHit) flags = flags or 16
+                flags = flags or ((node.mozcNodeType.ordinal and 7) shl 16)
+                if ((node.mozcAttributes and com.kazumaproject.graph.MozcNodeAttributes.STARTS_WITH_PARTICLE) != 0) {
+                    flags = flags or (1 shl 19)
+                }
+                val yomi = node.yomiUsed
+                if (yomi.isNotEmpty()) {
+                    val c0 = yomi[0]
+                    if (c0 in 'a'..'z' || c0 in 'A'..'Z') flags = flags or (1 shl 20)
+                    val cLast = yomi[yomi.length - 1]
+                    if (cLast in 'a'..'z' || cLast in 'A'..'Z') flags = flags or (1 shl 21)
+                }
                 nodeFlags[idx] = flags
                 nodeLexId[idx] = lexId
                 nodeLastLexIn[idx] = node.lastContentLexId
@@ -1643,11 +1656,14 @@ class FindPath(
             if (tailPredActive) 1 else 0,
             if (standaloneMayMatch) 1 else 0,
             ngramRuleScorer.requiredSuffixNodeCount,
+            0,
+            0,
         )
 
         val packed = ConverterNativeBridge.nativeSolveViterbiAStar(
             connHandle = connHandle,
             lexHandle = lexHandle,
+            mozcSegmenterHandle = 0L,
             params = params,
             posOffsets = posOffsets,
             nodeL = nodeL,
@@ -2472,6 +2488,47 @@ class FindPath(
             1
         }
 
+        // Phase 1 C++ native fast path for backwardAStarWithBunsetsu (100% bit-exact parity)
+        val connHandleForBunsetsu = if (
+            forwardDpTrace == null &&
+            boundaryTrace == null &&
+            candidateTrace == null &&
+            sessionState?.afterForwardDpForTest == null &&
+            !ConverterNativeBridge.disableNativeBunsetsuForTest &&
+            ConverterNativeBridge.isAvailable
+        ) {
+            connectionMatrix.nativeHandle
+        } else {
+            0L
+        }
+        if (connHandleForBunsetsu != 0L) {
+            val nativeBunsetsu = trySolveNativeViterbiAStarWithBunsetsu(
+                connHandle = connHandleForBunsetsu,
+                lexHandle = lexicalScorer.nativeHandle,
+                mozcSegmenter = mozcSegmenter,
+                boundaryMode = mozcBoundaryModeProvider(),
+                graph = graph,
+                length = length,
+                forwardDpStartPosition = forwardDpStartPosition,
+                connectionMatrix = connectionMatrix,
+                lexicalScorer = lexicalScorer,
+                lexicalVersionHash = lexicalVersionHash,
+                incrementalMetadata = incrementalMetadata,
+                sessionState = sessionState,
+                effectiveBeamWidth = effectiveBeamWidth,
+                n = n,
+                ngramRuleScorer = ngramRuleScorerProvider(),
+                systemNgramDictionary = systemNgramDictionaryProvider(),
+                originalInput = originalInput,
+                candidateSegmentCollector = candidateSegmentCollector,
+                chunkLatticeCollector = chunkLatticeCollector,
+                cancellationCheck = cancellationCheck,
+            )
+            if (nativeBunsetsu != null) {
+                return nativeBunsetsu
+            }
+        }
+
         val forwardDpStartNs = if (performanceState != null) System.nanoTime() else 0L
         forwardDpTraceSink = forwardDpTrace
         try {
@@ -3153,6 +3210,518 @@ class FindPath(
     ): List<Candidate> = candidates.sortedWith(
         compareByDescending<Candidate> { it.string in matched }.thenBy { it.score },
     ).take(requested)
+
+    private fun trySolveNativeViterbiAStarWithBunsetsu(
+        connHandle: Long,
+        lexHandle: Long,
+        mozcSegmenter: MozcSegmenter?,
+        boundaryMode: MozcBoundaryMode,
+        graph: MutableMap<Int, MutableList<Node>>,
+        length: Int,
+        forwardDpStartPosition: Int,
+        connectionMatrix: ConnectionMatrix.CostTable,
+        lexicalScorer: LexicalEdgeScorer,
+        lexicalVersionHash: Int,
+        incrementalMetadata: IncrementalGraphMetadata?,
+        sessionState: SessionState?,
+        effectiveBeamWidth: Int,
+        n: Int,
+        ngramRuleScorer: NgramRuleScorer,
+        systemNgramDictionary: SystemNgramDictionary,
+        originalInput: String?,
+        candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
+        chunkLatticeCollector: ((ChunkLattice) -> Unit)?,
+        cancellationCheck: () -> Unit,
+    ): BunsetsuCandidateResult? {
+        val mozcHandle = mozcSegmenter?.nativeHandle ?: 0L
+        if (mozcSegmenter != null && mozcHandle == 0L) return null
+        val nativeBoundaryMode = if (mozcSegmenter == null) {
+            0
+        } else {
+            when (boundaryMode) {
+                MozcBoundaryMode.STRICT -> 1
+                MozcBoundaryMode.ONLY_MID -> 2
+                MozcBoundaryMode.ONLY_EDGE -> 3
+            }
+        }
+
+        val numPositions = length + 2
+        val posOffsets = IntArray(numPositions + 1)
+        var totalNodes = 0
+        var totalTangoChars = 0
+        for (p in 0 until numPositions) {
+            posOffsets[p] = totalNodes
+            val list = if (p == 0) {
+                graph[0]?.takeIf { it.isNotEmpty() } ?: bosNodes
+            } else {
+                graph[p].orEmpty()
+            }
+            totalNodes += list.size
+            for (k in 0 until list.size) {
+                totalTangoChars += list[k].tango.length
+            }
+        }
+        posOffsets[numPositions] = totalNodes
+        if (totalNodes == 0) return null
+
+        val standaloneMayAffect = graph[length]?.any {
+            systemNgramDictionary.matchesStandaloneNode(it, originalInput)
+        } == true
+        val tailPredActive = graph[length]?.any {
+            (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
+        } == true
+        val systemNgramMayAffectPre = standaloneMayAffect ||
+            (systemNgramDictionary.ruleCount != 0 && latticeMayContainSystemNgram(graph, length, systemNgramDictionary))
+        val systemNgramSafetyCount = if (systemNgramDictionary.ruleCount == 0) n else maxOf(n * 4, 32).coerceAtMost(64)
+        val baseCountPre = if (!systemNgramMayAffectPre) n else systemNgramSafetyCount
+        val internalCountPre = if (tailPredActive) maxOf(baseCountPre, n + 8, 16) else baseCountPre
+        val minRequiredNonPred = if (tailPredActive) minOf(n, 3) else 0
+        val maxTailPredKept = maxOf(n, MAX_TAIL_PRED_A_STAR_RESULTS)
+
+        val allNodes = arrayOfNulls<Node>(totalNodes)
+        val nodeL = ShortArray(totalNodes)
+        val nodeR = ShortArray(totalNodes)
+        val nodeAdjScore = IntArray(totalNodes)
+        val nodeFIn = IntArray(totalNodes)
+        val nodePrevIn = IntArray(totalNodes) { -1 }
+        val nodeSPos = IntArray(totalNodes)
+        val nodeLen = ShortArray(totalNodes)
+        val nodeFlags = IntArray(totalNodes)
+        val nodeLexId = IntArray(totalNodes) { -1 }
+        val nodeLastLexIn = IntArray(totalNodes) { -1 }
+        val nodeWordClass = IntArray(totalNodes)
+        val tangoUtf16 = CharArray(totalTangoChars.coerceAtLeast(1))
+        val tangoOffsets = IntArray(totalNodes)
+        val tangoLens = IntArray(totalNodes)
+
+        val useLex = lexicalScorer.isReady && lexHandle != 0L
+        var idx = 0
+        var charCursor = 0
+        for (p in 0 until numPositions) {
+            val list = if (p == 0) {
+                graph[0]?.takeIf { it.isNotEmpty() } ?: bosNodes
+            } else {
+                graph[p].orEmpty()
+            }
+            for (k in 0 until list.size) {
+                val node = list[k]
+                allNodes[idx] = node
+                nodeL[idx] = node.l
+                nodeR[idx] = node.r
+                nodeAdjScore[idx] = node.adjustedScore
+                nodeFIn[idx] = node.f
+                nodeSPos[idx] = node.sPos
+                nodeLen[idx] = node.len
+                val isBos = node.tango == "BOS"
+                val isEos = node.tango == "EOS"
+                val isTailPred = (node.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
+                val lexId = if (useLex && !isBos && !isEos) lexicalScorer.lookupId(node.tango) else -1
+                val isBridge = useLex && !isBos && !isEos && lexId < 0 && lexicalScorer.isBridgeToken(node.tango)
+                val standaloneHit = standaloneMayAffect && p == length && systemNgramDictionary.matchesStandaloneNode(node, originalInput)
+                var flags = (node.candidateSource.toMask() shl 8)
+                if (isBos) flags = flags or 1
+                if (isEos) flags = flags or 2
+                if (isTailPred) flags = flags or 4
+                if (isBridge) flags = flags or 8
+                if (standaloneHit) flags = flags or 16
+                flags = flags or ((node.mozcNodeType.ordinal and 7) shl 16)
+                if ((node.mozcAttributes and com.kazumaproject.graph.MozcNodeAttributes.STARTS_WITH_PARTICLE) != 0) {
+                    flags = flags or (1 shl 19)
+                }
+                val yomi = node.yomiUsed
+                if (yomi.isNotEmpty()) {
+                    val c0 = yomi[0]
+                    if (c0 in 'a'..'z' || c0 in 'A'..'Z') flags = flags or (1 shl 20)
+                    val cLast = yomi[yomi.length - 1]
+                    if (cLast in 'a'..'z' || cLast in 'A'..'Z') flags = flags or (1 shl 21)
+                }
+                nodeFlags[idx] = flags
+                nodeLexId[idx] = lexId
+                nodeLastLexIn[idx] = node.lastContentLexId
+                nodeWordClass[idx] = ngramRuleScorer.wordClass(node)
+                tangoOffsets[idx] = charCursor
+                val tLen = node.tango.length
+                tangoLens[idx] = tLen
+                if (tLen > 0) {
+                    node.tango.toCharArray(tangoUtf16, charCursor, 0, tLen)
+                    charCursor += tLen
+                }
+                idx++
+            }
+        }
+
+        val orderIdx = Array(totalNodes) { it }
+        orderIdx.sortWith { a, b -> tiedNodeOrder.compare(allNodes[a]!!, allNodes[b]!!) }
+        val nodeTieRank = IntArray(totalNodes)
+        var currentRank = 0
+        for (i in orderIdx.indices) {
+            if (i > 0 && tiedNodeOrder.compare(allNodes[orderIdx[i - 1]]!!, allNodes[orderIdx[i]]!!) != 0) {
+                currentRank++
+            }
+            nodeTieRank[orderIdx[i]] = currentRank
+        }
+
+        val params = intArrayOf(
+            length,
+            forwardDpStartPosition,
+            effectiveBeamWidth,
+            n,
+            internalCountPre,
+            minRequiredNonPred,
+            maxTailPredKept,
+            MAX_TAIL_PRED_A_STAR_POPS,
+            MAX_TAIL_PRED_BEAM_AT_END,
+            if (tailPredActive) 1 else 0,
+            if (standaloneMayAffect) 1 else 0,
+            ngramRuleScorer.requiredSuffixNodeCount,
+            nativeBoundaryMode,
+            1, // disable_early_standalone_break so Kotlin applies exact bunsetsu systemNgram stop rule
+        )
+
+        val packed = ConverterNativeBridge.nativeSolveViterbiAStar(
+            connHandle = connHandle,
+            lexHandle = lexHandle,
+            mozcSegmenterHandle = mozcHandle,
+            params = params,
+            posOffsets = posOffsets,
+            nodeL = nodeL,
+            nodeR = nodeR,
+            nodeAdjScore = nodeAdjScore,
+            nodeFIn = nodeFIn,
+            nodePrevIn = nodePrevIn,
+            nodeSPos = nodeSPos,
+            nodeLen = nodeLen,
+            nodeFlags = nodeFlags,
+            nodeLexId = nodeLexId,
+            nodeLastLexIn = nodeLastLexIn,
+            nodeWordClass = nodeWordClass,
+            nodeTieRank = nodeTieRank,
+            tangoUtf16 = tangoUtf16,
+            tangoOffsets = tangoOffsets,
+            tangoLens = tangoLens,
+            ngramRulesFlat = ngramRuleScorer.serializedRulesForNative,
+        ) ?: return null
+
+        val outNumNodes = packed[0]
+        val outNumPositions = packed[1]
+        val survivingLen = packed[2]
+        val numPaths = packed[3]
+        val fwdUs = packed[5]
+        val bwdUs = packed[6]
+        val qElems = packed[7]
+        val stateRej = packed[8]
+
+        var cursor = 9
+        val outNodeFStart = cursor; cursor += outNumNodes
+        val outNodePrevStart = cursor; cursor += outNumNodes
+        val outNodeLastLexStart = cursor; cursor += outNumNodes
+        val outSurvPosStart = cursor; cursor += (outNumPositions + 1)
+        val outSurvNodesStart = cursor; cursor += survivingLen
+        val outPathOffStart = cursor; cursor += (numPaths + 1)
+        val outPathCostStart = cursor; cursor += numPaths
+        val outPathFlagsStart = cursor; cursor += numPaths
+        val outPathNodesStart = cursor
+
+        val dpNodeStart = posOffsets[forwardDpStartPosition.coerceAtMost(numPositions)]
+        for (nid in dpNodeStart until outNumNodes) {
+            val node = allNodes[nid]!!
+            node.f = packed[outNodeFStart + nid]
+            val prevId = packed[outNodePrevStart + nid]
+            node.prev = if (prevId >= 0) allNodes[prevId] else null
+            if (useLex) {
+                node.lastContentLexId = packed[outNodeLastLexStart + nid]
+            }
+        }
+        for (p in forwardDpStartPosition..length) {
+            val s0 = packed[outSurvPosStart + p]
+            val s1 = packed[outSurvPosStart + p + 1]
+            val targetList = graph[p] ?: continue
+            if (s1 - s0 != targetList.size) {
+                targetList.clear()
+                for (s in s0 until s1) targetList.add(allNodes[packed[outSurvNodesStart + s]]!!)
+            } else {
+                for (s in s0 until s1) targetList[s - s0] = allNodes[packed[outSurvNodesStart + s]]!!
+            }
+        }
+
+        val updatedCache = incrementalMetadata?.let {
+            ForwardDpCache(
+                inputLength = length,
+                conversionSignature = it.conversionSignature,
+                connectionMatrixIdentity = System.identityHashCode(connectionMatrix),
+                beamWidth = effectiveBeamWidth,
+                nodesBeforePreviousEnd = if (sessionState != null) {
+                    emptyMap()
+                } else {
+                    (0 until length).associateWithTo(LinkedHashMap()) { position ->
+                        graph[position]?.toMutableList() ?: mutableListOf()
+                    }
+                },
+                lexicalVersionHash = lexicalVersionHash,
+            )
+        }
+        if (sessionState != null) {
+            sessionState.publishForwardDpCache(updatedCache)
+            if (sessionState.performanceProbeEnabled) {
+                sessionState.lastForwardDpNs = fwdUs.toLong() * 1000L
+                sessionState.lastBackwardSearchNs = bwdUs.toLong() * 1000L
+                sessionState.lastQueueElementCount = qElems
+                sessionState.lastStateRejectionCount = stateRej
+            }
+        } else {
+            forwardDpCache = updatedCache
+        }
+
+        val systemNgramMayAffectPost = standaloneMayAffect ||
+            (systemNgramDictionary.ruleCount != 0 && latticeMayContainSystemNgram(graph, length, systemNgramDictionary))
+        val baseCountPost = if (!systemNgramMayAffectPost) n else systemNgramSafetyCount
+        val internalCountPost = if (tailPredActive) maxOf(baseCountPost, n + 8, 16) else baseCountPost
+        val returnLimit = if (tailPredActive) internalCountPost else n
+
+        val resultFinal = ArrayList<Candidate>(numPaths)
+        val splitPatterns = mutableListOf<List<Int>>()
+        val splitPatternByCandidateString = linkedMapOf<String, List<Int>>()
+        val foundStrings = HashSet<String>(numPaths * 2)
+        val systemNgramMatchedCandidates = SmallSystemNgramMatchSet()
+        val seedPaths = if (n >= 8 && length >= 4) ArrayList<SeedNodePath>(MAX_HOMOPHONE_SEED_PATHS) else null
+        var standaloneMatched = false
+        var nonPredCount = 0
+        var distinctBosPaths = 0
+
+        for (pi in 0 until numPaths) {
+            val p0 = packed[outPathOffStart + pi]
+            val p1 = packed[outPathOffStart + pi + 1]
+            val pCost = packed[outPathCostStart + pi]
+            val pFlags = packed[outPathFlagsStart + pi]
+            val isTailPred = (pFlags and 1) != 0
+            val standaloneHit = (pFlags and 2) != 0
+            val sourceMask = (pFlags ushr 8) and 0xFF
+
+            val realNodes = ArrayList<Node>(p1 - p0)
+            val surfaceSb = StringBuilder()
+            val yomiSb = StringBuilder()
+            var corrMask = 0
+            var categories: MutableSet<DictionaryCategory>? = null
+            for (k in p0 until p1) {
+                val node = allNodes[packed[outPathNodesStart + k]]!!
+                realNodes.add(node)
+                surfaceSb.append(node.tango)
+                yomiSb.append(node.yomiUsed)
+                corrMask = corrMask or node.correctionMask
+                if (node.dictionaryCategories.isNotEmpty()) {
+                    if (categories == null) categories = LinkedHashSet()
+                    categories.addAll(node.dictionaryCategories)
+                }
+            }
+            val surface = surfaceSb.toString()
+            if (standaloneHit) {
+                standaloneMatched = true
+                systemNgramMatchedCandidates.add(surface)
+            }
+            if (foundStrings.add(surface)) {
+                distinctBosPaths++
+                if (candidateSegmentCollector != null) {
+                    val segs = ArrayList<CandidateConversionSegment>(realNodes.size)
+                    var pos = 0
+                    for (node in realNodes) {
+                        val nextPos = pos + node.len.toInt()
+                        segs.add(CandidateConversionSegment(pos, nextPos, node.tango))
+                        pos = nextPos
+                    }
+                    candidateSegmentCollector[surface] = segs
+                }
+                if (realNodesMatchSystemNgram(realNodes, systemNgramDictionary)) {
+                    systemNgramMatchedCandidates.add(surface)
+                }
+                val bunsetsuPositions = ArrayList<Int>()
+                var curPos = 0
+                for (node in realNodes) {
+                    if (curPos > 0 && isIndependentWord(node.l)) {
+                        bunsetsuPositions.add(curPos)
+                    }
+                    curPos += node.len.toInt()
+                }
+                if (splitPatterns.none { it == bunsetsuPositions } && splitPatterns.size < MAX_BUNSETSU_SPLIT_PATTERNS) {
+                    splitPatterns.add(bunsetsuPositions)
+                }
+                splitPatternByCandidateString[surface] = bunsetsuPositions
+
+                val tailNode = realNodes.lastOrNull()
+                val tailIncomplete = if (isTailPred || tailNode == null) {
+                    false
+                } else {
+                    when {
+                        (tailNode.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0 -> false
+                        tailNode.candidateSource == CandidateSource.UNKNOWN -> true
+                        (tailNode.correctionMask and (ConversionCorrection.OMISSION or ConversionCorrection.JAPANESE_FLICK)) != 0 -> true
+                        else -> {
+                            val eosCost = connectionMatrix.cost(tailNode.r.toInt(), 0)
+                            eosCost >= HIGH_EOS_COST_THRESHOLD ||
+                                (tailNode.len.toInt() == 1 && eosCost >= SINGLE_CHAR_TAIL_EOS_THRESHOLD) ||
+                                (tailNode.len.toInt() <= 2 && tailNode.score >= HIGH_TAIL_WORD_COST_THRESHOLD)
+                        }
+                    }
+                }
+                val firstReal = realNodes.firstOrNull()
+                val sources = candidateSourcesFromMask(sourceMask)
+                resultFinal.add(
+                    Candidate(
+                        string = surface,
+                        type = resolveCandidateType(string = surface, sources = sources),
+                        dictionaryOrigins = resolveDictionaryOrigins(sources),
+                        length = length.toUByte(),
+                        dictionaryCategories = categories ?: emptySet(),
+                        yomi = yomiSb.toString(),
+                        correctionMask = corrMask,
+                        tailIncompleteSignal = tailIncomplete,
+                        score = pCost,
+                        leftId = firstReal?.l,
+                        rightId = tailNode?.r ?: firstReal?.r,
+                    )
+                )
+                if (!isTailPred) nonPredCount++
+                if (seedPaths != null && seedPaths.size < MAX_HOMOPHONE_SEED_PATHS && realNodes.size >= 2) {
+                    val halfCap = MAX_HOMOPHONE_SEED_PATHS / 2
+                    val needKind = !tailPredActive || seedPaths.count { it.isTailPred == isTailPred } < halfCap
+                    if (needKind) {
+                        seedPaths.add(SeedNodePath(nodes = realNodes, totalCost = pCost, isTailPred = isTailPred))
+                    }
+                }
+            }
+
+            val tailQuotaSatisfied = !tailPredActive || nonPredCount >= minRequiredNonPred || distinctBosPaths >= MAX_TAIL_PRED_A_STAR_POPS
+            val enoughCandidates = resultFinal.size >= returnLimit && tailQuotaSatisfied
+            val systemRuleAlreadyMatched = systemNgramMatchedCandidates.isNotEmpty()
+            if (systemNgramDictionary.ruleCount != 0 && !systemNgramMayAffectPost) {
+                if (enoughCandidates || (tailPredActive && distinctBosPaths >= MAX_TAIL_PRED_A_STAR_POPS)) {
+                    val boundaryChecker = mozcSegmenter?.let { MozcBoundaryChecker(it, boundaryMode) }
+                    val scratch = sessionState?.backwardSearchScratch ?: BackwardSearchScratch()
+                    scratch.begin(
+                        graph = graph,
+                        preserveNodeIds = false,
+                        connectionMatrix = connectionMatrix,
+                        ngramRuleScorer = ngramRuleScorer,
+                        mozcSegmenter = mozcSegmenter,
+                        boundaryMode = boundaryMode,
+                    )
+                    val preservedSplitPatterns = collectBunsetsuSplitPatterns(
+                        graph = graph,
+                        length = length,
+                        initialPatterns = splitPatterns,
+                        connectionMatrix = connectionMatrix,
+                        ngramRuleScorer = ngramRuleScorer,
+                        boundaryChecker = boundaryChecker,
+                        mozcSegmenter = mozcSegmenter,
+                        boundaryMode = boundaryMode,
+                        scratch = scratch,
+                        cancellationCheck = cancellationCheck,
+                    )
+                    val ranked = mergeBunsetsuHomophoneAlternatives(
+                        ranked = rankSystemNgramCandidates(
+                            ensureNonPredictionFallback(
+                                resultFinal = resultFinal,
+                                foundStrings = foundStrings,
+                                tailPredActive = tailPredActive,
+                                graph = graph,
+                                length = length,
+                                connectionMatrix = connectionMatrix,
+                                originalInput = originalInput,
+                                dictionary = systemNgramDictionary,
+                                candidateSegmentCollector = candidateSegmentCollector,
+                            ),
+                            systemNgramMatchedCandidates,
+                            returnLimit,
+                        ),
+                        seedPaths = seedPaths,
+                        graph = graph,
+                        length = length,
+                        n = returnLimit,
+                        tailPredActive = tailPredActive,
+                        connectionMatrix = connectionMatrix,
+                        ngramRuleScorer = ngramRuleScorer,
+                        boundaryChecker = boundaryChecker,
+                        foundStrings = foundStrings,
+                        originalInput = originalInput,
+                        dictionary = systemNgramDictionary,
+                        candidateSegmentCollector = candidateSegmentCollector,
+                        chunkLatticeCollector = chunkLatticeCollector,
+                    )
+                    return BunsetsuCandidateResult(
+                        candidates = ranked,
+                        splitPatterns = preservedSplitPatterns,
+                        splitPatternByCandidateString = splitPatternByCandidateString,
+                        systemNgramMatchedCandidates = systemNgramMatchedCandidates,
+                    )
+                }
+            } else if (
+                (resultFinal.size >= internalCountPost && tailQuotaSatisfied) ||
+                    (tailPredActive && distinctBosPaths >= MAX_TAIL_PRED_A_STAR_POPS) ||
+                    (!tailPredActive && enoughCandidates && systemRuleAlreadyMatched &&
+                        (!standaloneMayAffect || standaloneMatched))
+            ) {
+                break
+            }
+        }
+
+        val boundaryChecker = mozcSegmenter?.let { MozcBoundaryChecker(it, boundaryMode) }
+        val ranked = mergeBunsetsuHomophoneAlternatives(
+            ranked = rankSystemNgramCandidates(
+                ensureNonPredictionFallback(
+                    resultFinal = resultFinal,
+                    foundStrings = foundStrings,
+                    tailPredActive = tailPredActive,
+                    graph = graph,
+                    length = length,
+                    connectionMatrix = connectionMatrix,
+                    originalInput = originalInput,
+                    dictionary = systemNgramDictionary,
+                    candidateSegmentCollector = candidateSegmentCollector,
+                ),
+                systemNgramMatchedCandidates,
+                returnLimit,
+            ),
+            seedPaths = seedPaths,
+            graph = graph,
+            length = length,
+            n = returnLimit,
+            tailPredActive = tailPredActive,
+            connectionMatrix = connectionMatrix,
+            ngramRuleScorer = ngramRuleScorer,
+            boundaryChecker = boundaryChecker,
+            foundStrings = foundStrings,
+            originalInput = originalInput,
+            dictionary = systemNgramDictionary,
+            candidateSegmentCollector = candidateSegmentCollector,
+            chunkLatticeCollector = chunkLatticeCollector,
+        )
+        return BunsetsuCandidateResult(
+            candidates = ranked,
+            splitPatterns = splitPatterns,
+            splitPatternByCandidateString = splitPatternByCandidateString,
+            systemNgramMatchedCandidates = systemNgramMatchedCandidates,
+        )
+    }
+
+    private fun realNodesMatchSystemNgram(
+        realNodes: List<Node>,
+        dictionary: SystemNgramDictionary,
+    ): Boolean {
+        if (dictionary.ruleCount == 0) return false
+        for (i in realNodes.indices) {
+            if (dictionary.matchesSingleNode(realNodes[i])) return true
+            if (i + 1 >= realNodes.size) return false
+            if (
+                dictionary.matches(
+                    node0 = realNodes[i],
+                    node1 = realNodes[i + 1],
+                    node2 = realNodes.getOrNull(i + 2),
+                    node3 = realNodes.getOrNull(i + 3),
+                    node4 = realNodes.getOrNull(i + 4),
+                )
+            ) return true
+        }
+        return false
+    }
 
     private fun pathMatchesSystemNgram(
         path: PathQueueElement,
