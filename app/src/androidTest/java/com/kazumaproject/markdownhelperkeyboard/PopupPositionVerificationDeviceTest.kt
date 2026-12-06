@@ -23,6 +23,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.math.abs
@@ -49,6 +50,10 @@ class PopupPositionVerificationDeviceTest {
 
     @Test
     fun verifyQwertyDefaultPopupPositionsOnReuse() {
+        assumeFalse(
+            "QWERTY key preview popups are disabled on tablets (sw600dp+)",
+            context.resources.getBoolean(com.kazumaproject.core.R.bool.isTablet),
+        )
         val target = "${context.packageName}/${IMEService::class.java.name}"
         val previousIme = shell("settings get secure default_input_method")
         val wasEnabled = shell("ime list -s").lines().any { it.startsWith(context.packageName + "/") }
@@ -96,6 +101,10 @@ class PopupPositionVerificationDeviceTest {
 
     @Test
     fun verifyQwertyCupertinoSkinPopupPositionsOnReuse() {
+        assumeFalse(
+            "QWERTY key preview popups are disabled on tablets (sw600dp+)",
+            context.resources.getBoolean(com.kazumaproject.core.R.bool.isTablet),
+        )
         val intent = Intent(context, SkinTestHostActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra("keyboard", "qwerty")
@@ -147,7 +156,7 @@ class PopupPositionVerificationDeviceTest {
                         val popup = popups.values.firstOrNull()
                         if (popup != null && popup.isShowing) {
                             val content = popup.contentView
-                            if (content != null && content.width > 0 && content.height > 0) {
+                            if (isPopupContentReady(content)) {
                                 val loc = IntArray(2)
                                 content.getLocationOnScreen(loc)
                                 val tv = if (content is TextView) content else content.findViewById(com.kazumaproject.qwerty_keyboard.R.id.preview_text)
@@ -318,9 +327,9 @@ class PopupPositionVerificationDeviceTest {
                             ins.runOnMainSync {
                                 val showingPopup = findShowingTfbiPopup()
                                 val cv = showingPopup?.contentView
-                                if (showingPopup != null && cv != null && cv.width > 0 && cv.height > 0) {
+                                if (showingPopup != null && isPopupContentReady(cv)) {
                                     val loc = IntArray(2)
-                                    cv.getLocationOnScreen(loc)
+                                    cv!!.getLocationOnScreen(loc)
                                     snap = PopupSnapshot(
                                         rect = Rect(loc[0], loc[1], loc[0] + cv.width, loc[1] + cv.height),
                                         padLeft = 0, padTop = 0, padRight = 0, padBottom = 0,
@@ -372,6 +381,19 @@ class PopupPositionVerificationDeviceTest {
             if (previousIme.isNotBlank() && previousIme != "null") shell("ime set $previousIme")
             if (!wasEnabled) shell("ime disable $target")
         }
+    }
+
+    private fun isPopupContentReady(content: View?): Boolean {
+        if (content == null) return false
+        val root = content.rootView ?: return false
+        return content.isAttachedToWindow &&
+            content.isLaidOut &&
+            !content.isLayoutRequested &&
+            root.isAttachedToWindow &&
+            root.isLaidOut &&
+            !root.isLayoutRequested &&
+            content.width > 0 &&
+            content.height > 0
     }
 
     private fun waitForImeViewReady(
