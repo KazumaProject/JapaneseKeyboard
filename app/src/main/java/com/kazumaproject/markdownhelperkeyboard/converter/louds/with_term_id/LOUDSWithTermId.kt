@@ -1708,12 +1708,23 @@ class LOUDSWithTermId {
                 }
             }
 
-            // 2) TapKeyInFlick: same key group, different flick direction
+            // 2) TapKeyInFlick: same key group, different flick direction.
+            // `を` is a deliberate left-flick particle on KeyGroup.WA that almost exclusively
+            // appears as the grammatical object particle in multi-morpheme phrases (`字を書く`,
+            // `絵を書く`, `詩を書く`). Give non-spatial rewrites (`を->ん/わ/ー`) a DistanceNear
+            // penalty so high-frequency single nouns (`人格`, `遠隔`, `進学`, `金額`) cannot
+            // hijack clean `XをY` phrases, while keeping genuine `を->ん` typos (`にほをご`,
+            // `おをがく`, `もをだい`, `でをわ`) and spatially-supported flick slips active.
+            val sameKeyCategory = if (ch == 'を') {
+                TypoCategory.DistanceNear
+            } else {
+                TypoCategory.TapKeyInFlick
+            }
             for (dir in FlickDir.entries) {
                 if (dir == key.dir) continue
                 val v = KanaFlickLayout.charOf(key.group, dir) ?: continue
                 if (KanaFlickLayout.isNonKanaSymbol(v)) continue
-                out.add(TypoCandidate(v, TypoCategory.TapKeyInFlick))
+                out.add(TypoCandidate(v, sameKeyCategory))
                 if (allowOmissionCombo) {
                     for (om in KanaFlickLayout.omissionVariantsOf(v)) {
                         out.add(TypoCandidate(om, TypoCategory.TapKeyInFlickWithOmission))
