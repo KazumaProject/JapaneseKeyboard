@@ -33624,22 +33624,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         Thread(runnable, "SumireKeyFeedback").apply { isDaemon = true }
     }
 
+    private fun postKeyFeedback(action: () -> Unit) {
+        if (keyFeedbackExecutor.isShutdown) return
+        runCatching {
+            keyFeedbackExecutor.execute {
+                runCatching(action)
+            }
+        }
+    }
+
     private fun vibrate() {
         if (isKeyboardLayoutEditModeActive()) return
         if (isVibration == false) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val vm = vibratorManager ?: return
-            keyFeedbackExecutor.execute {
-                runCatching {
-                    val vibrationEffect = VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
-                    val combinedVibration = CombinedVibration.createParallel(vibrationEffect)
-                    vm.vibrate(combinedVibration)
-                }
+            postKeyFeedback {
+                val vibrationEffect = VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                val combinedVibration = CombinedVibration.createParallel(vibrationEffect)
+                vm.vibrate(combinedVibration)
             }
         } else {
             val v = vibrator ?: return
-            keyFeedbackExecutor.execute {
-                runCatching { @Suppress("DEPRECATION") v.vibrate(2) }
+            postKeyFeedback {
+                @Suppress("DEPRECATION") v.vibrate(2)
             }
         }
     }
@@ -33668,14 +33675,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             KeySoundType.ENTER -> AudioManager.FX_KEYPRESS_RETURN
         }
         val volumePercent = (keySoundVolumePercent ?: 0).coerceIn(0, 100)
-        keyFeedbackExecutor.execute {
-            runCatching {
-                if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return@execute
-                if (volumePercent == 0) {
-                    am.playSoundEffect(effectType)
-                } else {
-                    am.playSoundEffect(effectType, volumePercent / 100f)
-                }
+        postKeyFeedback {
+            if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return@postKeyFeedback
+            if (volumePercent == 0) {
+                am.playSoundEffect(effectType)
+            } else {
+                am.playSoundEffect(effectType, volumePercent / 100f)
             }
         }
     }
