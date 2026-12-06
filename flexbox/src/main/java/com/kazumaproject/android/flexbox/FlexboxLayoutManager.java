@@ -371,6 +371,17 @@ public class FlexboxLayoutManager extends RecyclerView.LayoutManager implements 
     }
 
     @Override
+    public RecyclerView.LayoutParams generateLayoutParams(ViewGroup.LayoutParams lp) {
+        if (lp instanceof LayoutParams) {
+            return new LayoutParams((LayoutParams) lp);
+        } else if (lp instanceof ViewGroup.MarginLayoutParams) {
+            return new LayoutParams((ViewGroup.MarginLayoutParams) lp);
+        } else {
+            return new LayoutParams(lp);
+        }
+    }
+
+    @Override
     public boolean checkLayoutParams(RecyclerView.LayoutParams lp) {
         return lp instanceof LayoutParams;
     }
@@ -2495,11 +2506,11 @@ public class FlexboxLayoutManager extends RecyclerView.LayoutManager implements 
         }
 
         public LayoutParams(RecyclerView.LayoutParams source) {
-            super(source);
+            super((ViewGroup.MarginLayoutParams) source);
         }
 
         public LayoutParams(LayoutParams source) {
-            super(source);
+            super((ViewGroup.MarginLayoutParams) source);
 
             mFlexGrow = source.mFlexGrow;
             mFlexShrink = source.mFlexShrink;

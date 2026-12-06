@@ -271,14 +271,9 @@ internal class CandidateSurfaceHost(
     }
 }
 
-/** The bundled Flexbox manager needs conversion for holders recycled from a linear strip. */
 internal fun candidatePanelLayoutManager(context: android.content.Context, vertical: Boolean): androidx.recyclerview.widget.RecyclerView.LayoutManager =
-    if (vertical) object : com.kazumaproject.android.flexbox.FlexboxLayoutManager(context) {
-        init {
-            flexDirection = com.kazumaproject.android.flexbox.FlexDirection.ROW
-            flexWrap = com.kazumaproject.android.flexbox.FlexWrap.WRAP
-            justifyContent = com.kazumaproject.android.flexbox.JustifyContent.FLEX_START
-        }
-        override fun generateLayoutParams(params: ViewGroup.LayoutParams): androidx.recyclerview.widget.RecyclerView.LayoutParams =
-            com.kazumaproject.android.flexbox.FlexboxLayoutManager.LayoutParams(params)
+    if (vertical) com.kazumaproject.android.flexbox.FlexboxLayoutManager(context).apply {
+        flexDirection = com.kazumaproject.android.flexbox.FlexDirection.ROW
+        flexWrap = com.kazumaproject.android.flexbox.FlexWrap.WRAP
+        justifyContent = com.kazumaproject.android.flexbox.JustifyContent.FLEX_START
     } else androidx.recyclerview.widget.LinearLayoutManager(context, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
