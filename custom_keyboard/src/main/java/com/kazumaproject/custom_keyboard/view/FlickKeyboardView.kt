@@ -1,5 +1,8 @@
 package com.kazumaproject.custom_keyboard.view
 
+import com.kazumaproject.core.ui.extensions.enableUnbufferedDispatchForDown
+import com.kazumaproject.core.ui.extensions.enableUnbufferedPointerDispatch
+
 import com.kazumaproject.custom_keyboard.data.KeyboardLayoutOrigin
 import com.kazumaproject.core.domain.spatial.SpatialKeyTouch
 import com.kazumaproject.core.domain.spatial.SpatialTouchEstimator
@@ -338,6 +341,7 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     private val keyInfos = mutableListOf<KeyInfo>()
     private val dynamicKeyMap = mutableMapOf<String, KeyInfo>()
+    private val viewToDynamicKeyInfo = java.util.IdentityHashMap<View, KeyInfo>()
     private val canonicalGuideLabels =
         IdentityHashMap<AutoSizeButton, AutoSizeButton.FlickGuideLabels>()
     private var currentLayout: KeyboardLayout? = null
@@ -900,6 +904,7 @@ class FlickKeyboardView @JvmOverloads constructor(
 
         keyInfos.clear()
         dynamicKeyMap.clear()
+        viewToDynamicKeyInfo.clear()
         canonicalGuideLabels.clear()
         currentLayout = layout
 
@@ -948,6 +953,7 @@ class FlickKeyboardView @JvmOverloads constructor(
         keyInfos += info
         keyData.keyId?.let { id ->
             dynamicKeyMap[id] = info
+            viewToDynamicKeyInfo[keyView] = info
         }
 
         addView(keyView)
@@ -2860,10 +2866,6 @@ class FlickKeyboardView @JvmOverloads constructor(
                                 second: TfbiFlickDirection
                             ) {
                                 val character = twoStepMap[first]?.get(second) ?: ""
-                                Log.d(
-                                    "FlickKeyboardView KeyType.TWO_STEP_FLICK",
-                                    "$character $first $second"
-                                )
                                 if (character.isNotEmpty()) {
                                     dispatchCommittedKeyAction(
                                         keyData,
@@ -3030,10 +3032,6 @@ class FlickKeyboardView @JvmOverloads constructor(
                                 second: TfbiFlickDirection
                             ) {
                                 val character = twoStepMap[first]?.get(second) ?: ""
-                                Log.d(
-                                    "FlickKeyboardView KeyType.STICKY_TWO_STEP_FLICK",
-                                    "$character $first $second"
-                                )
                                 if (character.isNotEmpty()) {
                                     dispatchCommittedKeyAction(
                                         keyData,
@@ -3699,10 +3697,7 @@ class FlickKeyboardView @JvmOverloads constructor(
     @SuppressLint("ClickableViewAccessibility")
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         val action = ev.actionMasked
-        Log.d(TAG, "onInterceptTouchEvent: ${MotionEvent.actionToString(action)} $")
-
         if (action == MotionEvent.ACTION_DOWN) {
-            Log.d(TAG, "-> Intercepting gesture from ACTION_DOWN. Returning true.")
             return true
         }
 
@@ -3715,6 +3710,9 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            enableUnbufferedDispatchForDown(event)
+        }
         if(keySelection!=null) return handleSelectionTouch(event)
         return try {
             handleKeyboardTouchEvent(event)
@@ -3850,11 +3848,6 @@ class FlickKeyboardView @JvmOverloads constructor(
                     val target = motionTargets[existingPointerId]
                     val downTime = pointerDownTime[existingPointerId]
 
-                    Log.d(
-                        "FlickKeyboardView",
-                        "MotionEvent.ACTION_POINTER_DOWN called ${event.metaState} $target $downTime"
-                    )
-
                     if (target != null && downTime != null) {
                         val existingPointerIndex = event.findPointerIndex(existingPointerId)
                         if (existingPointerIndex != -1) {
@@ -3870,24 +3863,13 @@ class FlickKeyboardView @JvmOverloads constructor(
                         }
                     }
 
-                    val matchingEntry =
-                        dynamicKeyMap.entries.find { it.value.view == target?.view }
-                    if (matchingEntry != null) {
-                        val keyInfo = matchingEntry.value
-                        Log.d(
-                            TAG,
-                            "ACTION_POINTER_DOWN: First finger (ID: $existingPointerId) is on a dynamic key. KeyInfo: $keyInfo"
-                        )
+                    val keyInfo = target?.view?.let(viewToDynamicKeyInfo::get)
+                    if (keyInfo != null) {
                         if (keyInfo.keyData.action == KeyAction.InputText(text = "^_^") ||
                             keyInfo.keyData.keyId == "switch_next_ime"
                         ) {
                             return true
                         }
-                    } else {
-                        Log.d(
-                            TAG,
-                            "ACTION_POINTER_DOWN: First finger (ID: $existingPointerId) is on a non-dynamic key."
-                        )
                     }
                 }
 
@@ -3938,27 +3920,14 @@ class FlickKeyboardView @JvmOverloads constructor(
                     return false
                 }
 
-                Log.d(
-                    "FlickKeyboardView",
-                    "ACTION_POINTER_UP: pointerId=$pointerId, index=$pointerIndex"
-                )
-
                 motionTargets[pointerId]?.let { target ->
                     val downTime = pointerDownTime[pointerId]!!
-
-                    Log.d("FlickKeyboardView", "ACTION_POINTER_UP: Found target! $target")
-
                     dispatchPointerEvent(
                         source = event,
                         pointerIndex = pointerIndex,
                         target = target,
                         action = MotionEvent.ACTION_UP,
                         downTime = downTime
-                    )
-                } ?: run {
-                    Log.e(
-                        "FlickKeyboardView",
-                        "ACTION_POINTER_UP: No target found for pointerId=$pointerId"
                     )
                 }
 
@@ -4030,7 +3999,7 @@ class FlickKeyboardView @JvmOverloads constructor(
     }
 
     private fun isIndependentExclusiveTarget(target: MotionTarget): Boolean {
-        val key = dynamicKeyMap.values.firstOrNull { it.view === target.view }?.keyData ?: return false
+        val key = viewToDynamicKeyInfo[target.view]?.keyData ?: return false
         return key.keyId == "switch_next_ime" || key.action == KeyAction.InputText("^_^") ||
             key.action in setOf(
                 KeyAction.ChangeInputMode, KeyAction.SwitchToNextIme, KeyAction.SwitchDirectMode,
@@ -4077,7 +4046,7 @@ class FlickKeyboardView @JvmOverloads constructor(
                 if (target != null && downTime != null) {
                     dispatchPointerEvent(event, index, target, MotionEvent.ACTION_UP, downTime)
                     target.view.isPressed = false
-                    val key = dynamicKeyMap.values.firstOrNull { it.view === target.view }?.keyData
+                    val key = viewToDynamicKeyInfo[target.view]?.keyData
                     independentTextPreviews.remove(key)
                     restoreIndependentTextPreview()
                 }
@@ -4101,6 +4070,7 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        enableUnbufferedPointerDispatch()
         restoreInputControllersIfNeeded()
     }
 

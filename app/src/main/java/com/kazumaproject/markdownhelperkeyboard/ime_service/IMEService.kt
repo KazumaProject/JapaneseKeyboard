@@ -5346,6 +5346,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             preferences.enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference
         enableTypoCorrectionJapaneseFlickKeyboardPreference =
             preferences.enableTypoCorrectionJapaneseFlickKeyboardPreference
+        val spatialEnabled = enableTypoCorrectionJapaneseFlickKeyboardPreference == true
+        mainLayoutBinding?.keyboardView?.spatialTouchCollectionEnabled = spatialEnabled
+        floatingKeyboardBinding?.keyboardViewFloating?.spatialTouchCollectionEnabled = spatialEnabled
         enableTypoCorrectionQwertyEnglishKeyboardPreference =
             preferences.enableTypoCorrectionQwertyEnglishKeyboardPreference
 
@@ -12277,6 +12280,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         ModeKeySizing.applyTenkey(floatingKeyboardLayoutBinding.keyboardViewFloating)
         floatingKeyboardLayoutBinding.keyboardViewFloating.apply {
+            spatialTouchCollectionEnabled = enableTypoCorrectionJapaneseFlickKeyboardPreference == true
             setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
             setOnFlickListener(object : FlickListener {
                 override fun onFlick(gestureType: GestureType, key: Key, char: Char?) {
