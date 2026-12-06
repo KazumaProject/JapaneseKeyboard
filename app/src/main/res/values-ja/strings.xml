@@ -851,6 +851,9 @@
     <string name="qwerty_glide_commit_previous_candidate_on_new_glide_preference_summary">グライド候補が入力中の状態で次のグライドを開始したとき、候補を置換せず現在の一番目候補を確定します。</string>
     <string name="qwerty_glide_insert_space_after_committing_previous_candidate_preference_title">前のグライド候補の確定後に空白を追加</string>
     <string name="qwerty_glide_insert_space_after_committing_previous_candidate_preference_summary">次のグライド開始前に前の候補を確定するとき、後ろに半角スペースを追加します。</string>
+    <string name="qwerty_glide_trail_category_title">グライド入力の軌跡（日本語・英語共通）</string>
+    <string name="qwerty_glide_trail_fade_ms_preference_title">軌跡トレイルのフェードアウト時間</string>
+    <string name="qwerty_glide_trail_width_dp_preference_title">軌跡トレイルの線の太さ</string>
     <string name="keyboard_theme_title">キーボードテーマ</string>
     <string name="keyboard_theme_summary">反映には一度キーボードを再起動する必要があります。</string>
     <string name="keyboard_theme_dialog_title">ベースカラーの選択</string>

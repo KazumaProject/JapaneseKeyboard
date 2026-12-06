@@ -2327,6 +2327,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var qwertyRomajiHankakuSymbolPreference: Boolean? = false
     private var qwertyShowPopupWindowPreference: Boolean? = true
     private var qwertyGlideInputPreference: Boolean = false
+    private var qwertyGlideTrailFadeMsPreference: Int = 280
+    private var qwertyGlideTrailWidthDpPreference: Float = 7.5f
     private var qwertyGlideCommitPreviousCandidateOnNewGlidePreference: Boolean = false
     private var qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference: Boolean = false
     private var qwertyShowCursorButtonsPreference: Boolean? = false
@@ -5019,6 +5021,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             preferences.qwertyShowSwitchRomajiEnglishPreference
         qwertyEnglishDirectInputPreference = preferences.qwertyEnglishDirectInputPreference
         qwertyGlideInputPreference = preferences.qwertyGlideInputPreference
+        qwertyGlideTrailFadeMsPreference = preferences.qwertyGlideTrailFadeMsPreference
+        qwertyGlideTrailWidthDpPreference = preferences.qwertyGlideTrailWidthDpPreference
         qwertyGlideCommitPreviousCandidateOnNewGlidePreference =
             preferences.qwertyGlideCommitPreviousCandidateOnNewGlidePreference
         qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference =
@@ -7139,6 +7143,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 qwertyView.setDeleteLeftFlickEnabled(isDeleteLeftFlickPreference ?: true)
                 qwertyView.setDeleteUpFlickEnabled(isDeleteUpFlickPreference ?: true)
                 qwertyView.setDeleteDownFlickEnabled(isDeleteDownFlickPreference ?: true)
+                qwertyView.setGlideTrailFadeDurationMs(qwertyGlideTrailFadeMsPreference)
+                qwertyView.setGlideTrailWidthDp(qwertyGlideTrailWidthDpPreference)
+                qwertyView.setQwertyGlideInputMode(calculateQwertyGlideInputMode())
 
                 if (isKeyboardFloatingMode == true) {
                     suggestionRecyclerView.adapter = null
@@ -7530,6 +7537,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyShowSwitchRomajiEnglishPreference = null
         qwertyEnglishDirectInputPreference = false
         qwertyGlideInputPreference = false
+        qwertyGlideTrailFadeMsPreference = 280
+        qwertyGlideTrailWidthDpPreference = 7.5f
         qwertyRomajiShiftConversionPreference = null
         qwertyShowPopupWindowPreference = null
         qwertyEnableFlickUpPreference = null
@@ -11616,7 +11625,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun updateQwertyGlideInputModeOnActiveSurface() {
         getActiveKeyboardSurface()
             ?.qwertyView
-            ?.setQwertyGlideInputMode(calculateQwertyGlideInputMode())
+            ?.apply {
+                setGlideTrailFadeDurationMs(qwertyGlideTrailFadeMsPreference)
+                setGlideTrailWidthDp(qwertyGlideTrailWidthDpPreference)
+                setQwertyGlideInputMode(calculateQwertyGlideInputMode())
+            }
     }
 
     private fun updateQwertyOnActiveSurface(block: QWERTYKeyboardView.() -> Unit) {
@@ -26934,6 +26947,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 ).also { qwertyGlideInputCoordinator = it }
             setQwertyGlideInputListener(glideCoordinator)
+            setGlideTrailFadeDurationMs(qwertyGlideTrailFadeMsPreference)
+            setGlideTrailWidthDp(qwertyGlideTrailWidthDpPreference)
             setQwertyGlideInputMode(calculateQwertyGlideInputMode())
 
             setOnQwertyKeyTouchCancelListener(object : QwertyKeyTouchCancelListener {
