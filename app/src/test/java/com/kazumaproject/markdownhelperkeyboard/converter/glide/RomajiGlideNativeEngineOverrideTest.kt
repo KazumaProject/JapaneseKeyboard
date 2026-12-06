@@ -4,6 +4,7 @@ import android.content.Context
 import com.kazumaproject.qwerty_keyboard.glide.QwertyInputPointers
 import com.kazumaproject.qwerty_keyboard.glide.QwertyKeyboardProximityInfo
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.kotlin.mock
@@ -20,6 +21,7 @@ class RomajiGlideNativeEngineOverrideTest {
                 appContext = context,
                 isBundledEnglishDictionaryActive = { false },
             )
+            assertFalse(engine.ensureEnglishLoaded())
             val result = engine.getEnglishGlideCandidates(
                 inputPointers = QwertyInputPointers(emptyList()),
                 proximityInfo = QwertyKeyboardProximityInfo(

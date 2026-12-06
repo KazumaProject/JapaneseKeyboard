@@ -65,7 +65,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_glide_RomajiGlideNativeE
 // returns String[] formatted as "hiragana\ttotalScore\tctcScore"
 JNIEXPORT jobjectArray JNICALL
 Java_com_kazumaproject_markdownhelperkeyboard_converter_glide_RomajiGlideNativeEngine_nativeDecodeSwipe(
-    JNIEnv* env, jobject /*thiz*/, jlong handle, jfloatArray packedPoints, jint topK) {
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jfloatArray packedPoints, jint topK, jboolean allowEnglish) {
     auto* engine = reinterpret_cast<GlideEngine*>(handle);
     jclass strCls = env->FindClass("java/lang/String");
     if (!engine || !packedPoints) return env->NewObjectArray(0, strCls, nullptr);
@@ -82,7 +82,9 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_glide_RomajiGlideNativeE
     }
     env->ReleaseFloatArrayElements(packedPoints, ptr, JNI_ABORT);
 
-    auto cands = engine->decode_romaji_hybrid_swipe(pts.data(), n_pts, static_cast<int>(topK));
+    auto cands = (allowEnglish == JNI_TRUE)
+        ? engine->decode_romaji_hybrid_swipe(pts.data(), n_pts, static_cast<int>(topK))
+        : engine->decode_swipe(pts.data(), n_pts, static_cast<int>(topK));
     jobjectArray arr = env->NewObjectArray(static_cast<jsize>(cands.size()), strCls, nullptr);
     for (size_t i = 0; i < cands.size(); ++i) {
         std::string row = cands[i].hiragana + "\t" +

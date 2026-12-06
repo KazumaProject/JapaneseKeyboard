@@ -81,6 +81,7 @@ class RomajiGlideNativeEngine(
     }
 
     fun ensureEnglishLoaded(): Boolean {
+        if (!isBundledEnglishDictionaryActive()) return false
         if (englishLoaded && nativeHandle != 0L) return true
         if (!ensureLoaded()) return false
         synchronized(nativeLock) {
@@ -159,7 +160,10 @@ class RomajiGlideNativeEngine(
         topK: Int = 8,
     ): List<RomajiGlideReadingCandidate> {
         if (!ensureLoaded()) return emptyList()
-        ensureEnglishLoaded()
+        val allowBundledEnglish = isBundledEnglishDictionaryActive()
+        if (allowBundledEnglish) {
+            ensureEnglishLoaded()
+        }
         val norm = normalizeSwipe(inputPointers, proximityInfo) ?: return emptyList()
 
         val rows: Array<String> = synchronized(nativeLock) {
@@ -170,7 +174,12 @@ class RomajiGlideNativeEngine(
                 lastLayoutFingerprint = norm.layoutFingerprint
                 hasAppliedLayout = true
             }
-            nativeDecodeSwipe(handle, norm.packedPoints, topK.coerceIn(1, 16))
+            nativeDecodeSwipe(
+                handle,
+                norm.packedPoints,
+                topK.coerceIn(1, 16),
+                allowBundledEnglish && englishLoaded,
+            )
         }
 
         val results = ArrayList<RomajiGlideReadingCandidate>(rows.size)
@@ -292,7 +301,12 @@ class RomajiGlideNativeEngine(
     private external fun nativeCreate(sgmBytes: ByteArray, slmBytes: ByteArray?): Long
     private external fun nativeDestroy(handle: Long)
     private external fun nativeSetLayout(handle: Long, coords: FloatArray, mask: ByteArray)
-    private external fun nativeDecodeSwipe(handle: Long, packedPoints: FloatArray, topK: Int): Array<String>
+    private external fun nativeDecodeSwipe(
+        handle: Long,
+        packedPoints: FloatArray,
+        topK: Int,
+        allowEnglish: Boolean,
+    ): Array<String>
     private external fun nativeLoadEnglishDictionary(handle: Long, qgixBytes: ByteArray): Boolean
     private external fun nativeDecodeEnglishSwipe(handle: Long, packedPoints: FloatArray, topK: Int): Array<String>
 
