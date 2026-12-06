@@ -149,13 +149,15 @@ interface CandidateReranker {
         }
 
         fun clipLeftContext(text: String, maxChars: Int = MAX_LEFT_CONTEXT_CHARS): String {
-            if (text.length <= maxChars) return text
-            return text.substring(text.length - maxChars)
+            val sanitized = RerankerContextSanitizer.sanitizeFragment(text)
+            if (sanitized.length <= maxChars) return sanitized
+            return sanitized.substring(sanitized.length - maxChars)
         }
 
         fun clipRightContext(text: String, maxChars: Int = MAX_RIGHT_CONTEXT_CHARS): String {
-            if (text.length <= maxChars) return text
-            return text.substring(0, maxChars)
+            val sanitized = RerankerContextSanitizer.sanitizeFragment(text)
+            if (sanitized.length <= maxChars) return sanitized
+            return sanitized.substring(0, maxChars)
         }
     }
 }
@@ -193,13 +195,14 @@ class ProseBayesianCandidateReranker(
             timeoutMs = timeoutMs,
         ) ?: return null
         if (result.timedOut || result.scores.size != candidates.size) return null
-        val hasExtCtx = clippedLeft.isNotEmpty() || clippedRight.isNotEmpty()
+        val hasExtCtx = JointCandidateFusion.hasEffectiveExternalContext(clippedLeft, clippedRight)
         val fused = JointCandidateFusion.fuseAndRank(
             candidates = candidates,
             lmScores = result.scores,
             config = fusionConfig,
             hasExternalContext = hasExtCtx,
             rawInputLength = rawInput.length,
+            hasRightContext = clippedRight.isNotBlank(),
         ) ?: return null
         if (com.kazumaproject.markdownhelperkeyboard.BuildConfig.DEBUG && fused.size >= 2) {
             if (fused[0].input.surface != candidates.firstOrNull()?.surface) {

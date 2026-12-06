@@ -2460,9 +2460,11 @@ class SuggestionAdapter internal constructor(
         holder.typeText.maxWidth = holder.itemView.resources.displayMetrics.widthPixels / 2
         holder.itemView.isPressed = position == highlightedPosition
         holder.itemView.setOnClickListener {
+            if (lastSubmittedDisplayItems.none { it == item }) return@setOnClickListener
             onItemClickListener?.invoke(suggestion, position)
         }
         holder.itemView.setOnLongClickListener {
+            if (lastSubmittedDisplayItems.none { it == item }) return@setOnLongClickListener true
             onItemLongClickListener?.invoke(suggestion, position)
             true
         }
@@ -2553,9 +2555,11 @@ class SuggestionAdapter internal constructor(
 
         holder.itemView.isPressed = position == highlightedPosition
         holder.itemView.setOnClickListener {
+            if (lastSubmittedDisplayItems.none { it == item }) return@setOnClickListener
             onItemClickListener?.invoke(suggestion, position)
         }
         holder.itemView.setOnLongClickListener {
+            if (lastSubmittedDisplayItems.none { it == item }) return@setOnLongClickListener true
             onItemLongClickListener?.invoke(suggestion, position)
             true
         }

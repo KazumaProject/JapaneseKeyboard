@@ -589,4 +589,271 @@ class JointCandidateRerankerTest {
         assertEquals("雨被っ", withLex[1].string)
         assertEquals(2500, withLex[1].score)
     }
+
+    @Test
+    fun hasEffectiveExternalContextTreatsPunctuationAndOpeningDelimitersAsWeakBoundaries() {
+        assertFalse(JointCandidateFusion.hasEffectiveExternalContext("", ""))
+        assertFalse(JointCandidateFusion.hasEffectiveExternalContext("   ", ""))
+        assertFalse(JointCandidateFusion.hasEffectiveExternalContext("お疲れ様です。", ""))
+        assertFalse(JointCandidateFusion.hasEffectiveExternalContext("あと、", ""))
+        assertFalse(JointCandidateFusion.hasEffectiveExternalContext("本当？", ""))
+        assertFalse(JointCandidateFusion.hasEffectiveExternalContext("ありがとう！", ""))
+        assertFalse(JointCandidateFusion.hasEffectiveExternalContext("「", ""))
+        assertFalse(JointCandidateFusion.hasEffectiveExternalContext("了解です ", ""))
+        assertFalse(JointCandidateFusion.hasEffectiveExternalContext("了解です　", ""))
+
+        assertTrue(JointCandidateFusion.hasEffectiveExternalContext("川沿いの", ""))
+        assertTrue(JointCandidateFusion.hasEffectiveExternalContext("服を", ""))
+        assertTrue(JointCandidateFusion.hasEffectiveExternalContext("入場料は", ""))
+        assertTrue(JointCandidateFusion.hasEffectiveExternalContext("あと、", "を渡る"))
+    }
+
+    @Test
+    fun shortLiteralHiraganaGuardStopsSpuriousFlipsWhilePreservingStrongContext() = runBlocking {
+        // 1. Weak boundary (`あと、`) + `はい`: PROSE LM gives `肺` +1.53 nats -> keeps `はい`
+        val hai = RerankCandidateInput(cand("はい", 5281, "はい", 2), "はい", "はい", 5281, 0f, 0, false, false)
+        val haiKata = RerankCandidateInput(cand("ハイ", 5511, "はい", 2), "ハイ", "はい", 5511, 0f, 0, false, false)
+        val lung = RerankCandidateInput(cand("肺", 6142, "はい", 2), "肺", "はい", 6142, 0f, 0, false, false)
+        val haiScorer = object : ProseLmScorer {
+            override val isLoaded: Boolean = true
+            override suspend fun scoreCandidates(
+                leftContext: String,
+                rightContext: String,
+                rawInput: String,
+                candidates: List<String>,
+                style: String,
+                timeoutMs: Long,
+            ) = ProseScoreResult(
+                scores = when (leftContext) {
+                    "あと、" -> floatArrayOf(-9.45f, -8.15f, -7.91f)
+                    "今日は" -> floatArrayOf(-10.50f, -9.85f, -9.60f)
+                    else -> floatArrayOf(-10.50f, -9.80f, -6.50f)
+                },
+                elapsedMs = 4.0,
+                timedOut = false,
+            )
+        }
+        val reranker = ProseBayesianCandidateReranker(haiScorer)
+        assertEquals(
+            "Weak punctuation boundary must keep literal hiragana はい",
+            "はい",
+            reranker.rerank("あと、", "", "はい", candidates = listOf(hai, haiKata, lung))?.first()?.string,
+        )
+        assertEquals(
+            "Small noisy PROSE jitter (<1.15 nats) must not flip short literal hiragana はい",
+            "はい",
+            reranker.rerank("今日は", "", "はい", candidates = listOf(hai, haiKata, lung))?.first()?.string,
+        )
+        assertEquals(
+            "When right context is present (`が痛い`), contextual 肺 is still allowed to promote",
+            "肺",
+            reranker.rerank("右の", "が痛い", "はい", candidates = listOf(hai, haiKata, lung))?.first()?.string,
+        )
+
+        // 2. Normal contextual kanji switches on short literal hiragana incumbents MUST still work
+        // (`ご飯を` + `はし` -> `箸`, `川に` + `はし` -> `橋`, `学校に` + `いく` -> `行く`)
+        val hashiHira = RerankCandidateInput(cand("はし", 4900, "はし", 2), "はし", "はし", 4900, 0f, 0, false, false)
+        val chopsticks = RerankCandidateInput(cand("箸", 5980, "はし", 2), "箸", "はし", 5980, 0f, 0, false, false)
+        val fusedChopsticks = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(hashiHira, chopsticks),
+            lmScores = floatArrayOf(-10.50f, -9.11f), // +1.39 LM, +1.12 fused
+            hasExternalContext = true,
+            rawInputLength = 2,
+            hasRightContext = false,
+        )
+        assertEquals("箸", fusedChopsticks?.first()?.input?.surface)
+
+        val ikuHira = RerankCandidateInput(cand("いく", 4800, "いく", 2), "いく", "いく", 4800, 0f, 0, false, false)
+        val ikuKanji = RerankCandidateInput(cand("行く", 5280, "いく", 2), "行く", "いく", 5280, 0f, 0, false, false)
+        val fusedIku = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(ikuHira, ikuKanji),
+            lmScores = floatArrayOf(-9.80f, -8.17f), // +1.63 LM, +1.51 fused
+            hasExternalContext = true,
+            rawInputLength = 2,
+            hasRightContext = false,
+        )
+        assertEquals("行く", fusedIku?.first()?.input?.surface)
+
+        // 3. Decisive contextual hit (`入場料は` + `ただ` -> `無料`, +6.89 nats) still promotes
+        val tada = RerankCandidateInput(cand("ただ", 5000, "ただ", 2), "ただ", "ただ", 5000, 0f, 0, false, false)
+        val free = RerankCandidateInput(cand("無料", 5900, "ただ", 2), "無料", "ただ", 5900, 0f, 0, false, false)
+        val fusedFree = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(tada, free),
+            lmScores = floatArrayOf(-8.61f, -1.73f),
+            hasExternalContext = true,
+            rawInputLength = 2,
+            hasRightContext = false,
+        )
+        assertEquals("無料", fusedFree?.first()?.input?.surface)
+
+        // 4. Kanji incumbent homophones (`端` -> `橋`, `切る` -> `着る`) remain unaffected
+        val edge = RerankCandidateInput(cand("端", 5200, "はし", 2), "端", "はし", 5200, 0f, 0, false, false)
+        val bridge = RerankCandidateInput(cand("橋", 5500, "はし", 2), "橋", "はし", 5500, 0f, 0, false, false)
+        val fusedBridge = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(edge, bridge),
+            lmScores = floatArrayOf(-9.16f, -7.08f),
+            hasExternalContext = true,
+            rawInputLength = 2,
+            hasRightContext = false,
+        )
+        assertEquals("橋", fusedBridge?.first()?.input?.surface)
+    }
+
+    @Test
+    fun pureOmissionGuardPreventsCleanWordHijackWhilePreservingStrongAndRightContextRescues() = runBlocking {
+        // Real Layer A Viterbi costs for `たんたい`: 単体(5541, CLEAN) vs 団体(6703, PURE_OMISSION)
+        val tantai = RerankCandidateInput(
+            candidate = cand("単体", 5541, "たんたい", 4, mask = 0),
+            surface = "単体",
+            reading = "たんたい",
+            viterbiCost = 5541,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val dantai = RerankCandidateInput(
+            candidate = cand("団体", 6703, "だんたい", 4, mask = ConversionCorrection.OMISSION),
+            surface = "団体",
+            reading = "だんたい",
+            viterbiCost = 6703,
+            typoChannelCost = 0.40f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+
+        val tantaiScorer = object : ProseLmScorer {
+            override val isLoaded: Boolean = true
+            override suspend fun scoreCandidates(
+                leftContext: String,
+                rightContext: String,
+                rawInput: String,
+                candidates: List<String>,
+                style: String,
+                timeoutMs: Long,
+            ) = ProseScoreResult(
+                scores = when {
+                    leftContext == "後、 " -> floatArrayOf(-11.03f, -10.15f)   // +0.88 LM
+                    leftContext == "この" -> floatArrayOf(-11.13f, -9.21f)    // +1.92 LM
+                    leftContext == "別の" -> floatArrayOf(-11.11f, -8.06f)    // +3.05 LM
+                    leftContext == "市民の" -> floatArrayOf(-12.62f, -5.47f)  // +7.15 LM
+                    rightContext == "旅行" -> floatArrayOf(-12.20f, -4.32f)   // +7.88 LM
+                    else -> floatArrayOf(-11.00f, -11.00f)
+                },
+                elapsedMs = 4.0,
+                timedOut = false,
+            )
+        }
+        val reranker = ProseBayesianCandidateReranker(tantaiScorer)
+
+        // Generic left-only contexts must keep clean exact-reading `単体`
+        assertEquals("単体", reranker.rerank("後、 ", "", "たんたい", candidates = listOf(tantai, dantai))?.first()?.string)
+        assertEquals("単体", reranker.rerank("この", "", "たんたい", candidates = listOf(tantai, dantai))?.first()?.string)
+        assertEquals("単体", reranker.rerank("別の", "", "たんたい", candidates = listOf(tantai, dantai))?.first()?.string)
+
+        // Strong left context (`市民の`) and strong right context (`旅行`) still rescue `団体`
+        assertEquals("団体", reranker.rerank("市民の", "", "たんたい", candidates = listOf(tantai, dantai))?.first()?.string)
+        assertEquals("団体", reranker.rerank("", "旅行", "たんたい", candidates = listOf(tantai, dantai))?.first()?.string)
+
+        // Right-context dakuten rescue (`しんく` + `はベッドと布団` -> `寝具`, +2.03 LM / +1.53 fused) must survive
+        val sink = RerankCandidateInput(
+            candidate = cand("シンク", 5200, "しんく", 3, mask = 0),
+            surface = "シンク",
+            reading = "しんく",
+            viterbiCost = 5200,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val bedding = RerankCandidateInput(
+            candidate = cand("寝具", 7230, "しんぐ", 3, mask = ConversionCorrection.OMISSION),
+            surface = "寝具",
+            reading = "しんぐ",
+            viterbiCost = 7230,
+            typoChannelCost = 0.40f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val fusedBedding = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(sink, bedding),
+            lmScores = floatArrayOf(-11.50f, -9.47f), // +2.03 LM, +1.52 fused
+            hasExternalContext = true,
+            rawInputLength = 3,
+            hasRightContext = true,
+        )
+        assertEquals("寝具", fusedBedding?.first()?.input?.surface)
+
+        // Same-reading clean homophone switch (`服を` + `きる` -> `着る`) is unaffected by the omission guard
+        val cut = RerankCandidateInput(cand("切る", 5000, "きる", 2), "切る", "きる", 5000, 0f, 0, false, false)
+        val wear = RerankCandidateInput(cand("着る", 5400, "きる", 2), "着る", "きる", 5400, 0f, 0, false, false)
+        val fusedWear = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(cut, wear),
+            lmScores = floatArrayOf(-10.00f, -8.50f), // +1.50 LM, CLEAN channel
+            hasExternalContext = true,
+            rawInputLength = 2,
+            hasRightContext = false,
+        )
+        assertEquals("着る", fusedWear?.first()?.input?.surface)
+    }
+
+    @Test
+    fun blockingPureOmissionPromotionDoesNotDemoteEligibleCleanHomophone() {
+        // `てんき`: Layer A incumbent `天気` (CLEAN), competing clean exact-reading `転機` (CLEAN),
+        // and dakuten-omitted `電気` (PURE_OMISSION).
+        val weather = RerankCandidateInput(
+            candidate = cand("天気", 5000, "てんき", 3, mask = 0),
+            surface = "天気",
+            reading = "てんき",
+            viterbiCost = 5000,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val turningPoint = RerankCandidateInput(
+            candidate = cand("転機", 5600, "てんき", 3, mask = 0),
+            surface = "転機",
+            reading = "てんき",
+            viterbiCost = 5600,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val electricity = RerankCandidateInput(
+            candidate = cand("電気", 6200, "でんき", 3, mask = ConversionCorrection.OMISSION),
+            surface = "電気",
+            reading = "でんき",
+            viterbiCost = 6200,
+            typoChannelCost = 0.40f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+
+        // Without `電気`, `転機` beats `天気` (+2.00 LM / +1.85 fused >= 0.50).
+        val withoutOmission = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(weather, turningPoint),
+            lmScores = floatArrayOf(-11.00f, -9.00f),
+            hasExternalContext = true,
+            rawInputLength = 3,
+            hasRightContext = false,
+        )
+        assertEquals("転機", withoutOmission?.first()?.input?.surface)
+
+        // With `電気` included at +2.60 LM (higher fused score than `転機`, but below the left-only
+        // PURE_OMISSION guard of 3.00 fused / 3.50 LM), blocking `電気` must keep `転機` at #1
+        // instead of falling back to `天気`.
+        val withOmission = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(weather, turningPoint, electricity),
+            lmScores = floatArrayOf(-11.00f, -9.00f, -8.40f),
+            hasExternalContext = true,
+            rawInputLength = 3,
+            hasRightContext = false,
+        )
+        assertEquals("転機", withOmission?.first()?.input?.surface)
+    }
 }
