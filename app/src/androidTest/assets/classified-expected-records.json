@@ -24,16 +24,16 @@
     }
   },
   "address": {
-    "count": 152875,
-    "digestSum": "e73aa0ac770b83dbc02c00d649aea5d8a816593ce7c7b2aad91e247c5240bf46",
+    "count": 152880,
+    "digestSum": "7ac43e52af752b6ded664c6343b00c69776b9ac02c121c1ef8edbb825ff53233",
     "sample": {
       "reading": "あいおいしあさひ",
       "surface": "相生市旭"
     }
   },
   "station": {
-    "count": 12761,
-    "digestSum": "8d5d7139afb3b4becd262e1d750d068941f7728b08ad1dd54f792cc7456ef203",
+    "count": 12763,
+    "digestSum": "1d1d12bf3d1260be4bda0eefd2d9eeb53b01deb892d2fef5b732fa71275f1cd1",
     "sample": {
       "reading": "あいかわえき",
       "surface": "合川駅"
@@ -160,8 +160,8 @@
     }
   },
   "facility/cultural/museum": {
-    "count": 1193,
-    "digestSum": "d8188c8c2a33a50ce2f87ae7ea89ca0b3fbdcc16406c50c8780fbc8c7e901238",
+    "count": 1194,
+    "digestSum": "cddad22aff9e2a61f91e36987e47532dce822ea9ca037ab5e9c809b0d7c25f48",
     "sample": {
       "reading": "あずまずし",
       "surface": "あずまずし"
@@ -192,8 +192,8 @@
     }
   },
   "facility/entertainment/theater": {
-    "count": 416,
-    "digestSum": "77dc11d315a90aee1053df86c02306887a76e4477300f50aa3d01581ff3acc32",
+    "count": 417,
+    "digestSum": "57542972f7afc55cb1c6db50597121e35125917dd85a9d43951f2968d379747b",
     "sample": {
       "reading": "あいおいざ",
       "surface": "相生座"
@@ -232,8 +232,8 @@
     }
   },
   "facility/sports/gymnasium": {
-    "count": 451,
-    "digestSum": "5a6026e6cfa922005bb4f7107cbd8aef31cb70a908bafd4e0877414584805132",
+    "count": 452,
+    "digestSum": "882fe1cb3d61145816ebbc8f25fd58ea55916a166d6c59c84e580a2e7030d0c6",
     "sample": {
       "reading": "いのきどうじょう",
       "surface": "猪木道場"
@@ -264,8 +264,8 @@
     }
   },
   "facility/commercial/shopping": {
-    "count": 1305,
-    "digestSum": "cda3124b05872e1750f3c36b9f334e9bdabe4d8c26195f66fbb088eb3e3adf08",
+    "count": 1306,
+    "digestSum": "82ac1ca07ca2939af66ecac4487f0946586797a4de783b99ac6350b06132e274",
     "sample": {
       "reading": "あくうぇるもーる",
       "surface": "アクウェルモール"
@@ -416,8 +416,8 @@
     }
   },
   "facility/recreation/park_garden": {
-    "count": 1568,
-    "digestSum": "9ae3d150ec006787a9740ee115c8d5aef64ec34f7a5bdf9b41552c408ff9845b",
+    "count": 1571,
+    "digestSum": "bda6220c1f3e9da68e1af8a1d2a4a61ca36a4df0b5b64ea9bb92da6bf854e8ef",
     "sample": {
       "reading": "あいあいらんど",
       "surface": "あいあいらんど"
@@ -432,8 +432,8 @@
     }
   },
   "facility/recreation/outdoor_nature": {
-    "count": 237,
-    "digestSum": "42a47f4fea6aad6c52328e0196290363b60ce1ba7c47a08306c79265392cecac",
+    "count": 238,
+    "digestSum": "b9aa1bf6a7e54afba274868c3aa92bfa557d66803e604def2be244087f49f51a",
     "sample": {
       "reading": "あさひしぜんかん",
       "surface": "Asahi自然観"
@@ -680,8 +680,8 @@
     }
   },
   "term/specialist/chemistry_life_sciences": {
-    "count": 27583,
-    "digestSum": "0bc4cd0b814665c9d42659b83265a9ebf977d79ff0d25bee76b31da97c4ccd87",
+    "count": 27584,
+    "digestSum": "98ab8097e58ea122acc57570c63d15ef75e173ab3272d268e3ac159a2e7ba0d1",
     "sample": {
       "reading": "あいあーしぇっけ",
       "surface": "アイアーシェッケ"
@@ -696,8 +696,8 @@
     }
   },
   "term/specialist/earth_environment_resources": {
-    "count": 2120,
-    "digestSum": "1693c3fba1da76efb8a914a0cd7dbcfc95d71a4321279eea5f6ef157278e910e",
+    "count": 2121,
+    "digestSum": "81e21c0d368a711161aa9840fc8c8e55a1a0cf49b2f79b10d90635132201d70f",
     "sample": {
       "reading": "あいくちにつば",
       "surface": "匕首に鍔"
@@ -720,8 +720,8 @@
     }
   },
   "term/specialist/humanities_social_sciences": {
-    "count": 17913,
-    "digestSum": "1db067d944bc9627d7ad324106d2f6d2e3cc77f354e0d0d0ca783dcc8fee317c",
+    "count": 17914,
+    "digestSum": "28240d4ed8dcc42d34f6bf9863ccc07f57102188871639c644a810e421b81323",
     "sample": {
       "reading": "あいえむでぃー",
       "surface": "IMD"
@@ -752,48 +752,48 @@
     }
   },
   "work_manga": {
-    "count": 5097,
-    "digestSum": "4da7fd53a881162bfa67386e3ce6ca64f1f3fd07565cc5249f09a808e6459493",
+    "count": 5119,
+    "digestSum": "4bec8a6e6cea6b2e79cba1f88d3f5e66fbbaedfd236d25f1f3639b5055436cf8",
     "sample": {
       "reading": "ああいちろう",
       "surface": "ああ一郎"
     }
   },
   "work_anime": {
-    "count": 1097,
-    "digestSum": "4c6e1b9ff5cf499e2351dace55a66635e33f001a3c66336b38ac0260208ad41c",
+    "count": 1098,
+    "digestSum": "0965fb810718f87c68d851642426b0bcb37fa1a7b9dfae5aee25157f79873560",
     "sample": {
       "reading": "ああはりまなだ",
       "surface": "ああ播磨灘"
     }
   },
   "media_demographic/audience/shonen": {
-    "count": 4129,
-    "digestSum": "896633135be27df0e7907e4c495a0bfe007fa9195e0ce16997dcf72c83e97d93",
+    "count": 4138,
+    "digestSum": "b44956f2310edd1b318a3fe6ec6f1bcac50b1a5998b9daa9540384d5e949bd0c",
     "sample": {
       "reading": "ああいちろう",
       "surface": "ああ一郎"
     }
   },
   "media_demographic/audience/seinen": {
-    "count": 1739,
-    "digestSum": "9ca5b3603ca2e6ef74d3fa4de83231e937b2da2847465d38447192d84fb6ddbc",
+    "count": 1747,
+    "digestSum": "431f73fcfb9835598866e40a290a84c5c0b9c50d4bbdbaa294fb3bef06296481",
     "sample": {
       "reading": "ああいいちろう",
       "surface": "亜愛一郎"
     }
   },
   "media_demographic/audience/shojo": {
-    "count": 827,
-    "digestSum": "3aea0eec2af339374fa1b005e7f503d3b0fccfa6f776ea83c597c836675d248e",
+    "count": 829,
+    "digestSum": "0f09c163c47c1a0fbc76cbe151208895c2cae45d8faf2793ad3cdb4afdf7b067",
     "sample": {
       "reading": "あいからはじまる",
       "surface": "アイからはじまる"
     }
   },
   "media_demographic/audience/josei": {
-    "count": 356,
-    "digestSum": "492825670843ce16c033b04ad74b73b417492168ac18410c327c88308d76949f",
+    "count": 358,
+    "digestSum": "04220b6f0f5da1611036319eed6235ada5ef670be0f2389dfedbda03e20965e7",
     "sample": {
       "reading": "あいすふぉれすと",
       "surface": "アイスフォレスト"
@@ -816,8 +816,8 @@
     }
   },
   "media_demographic/audience/unspecified": {
-    "count": 5112,
-    "digestSum": "e6847e206ab2e2010dfb890158b7e041ac70e7354b06991793eb3f4cbb0ed2ba",
+    "count": 5114,
+    "digestSum": "414a6e210ba1842ab882209b146115659871c3398959e988dd09aa0b7c08e904",
     "sample": {
       "reading": "あいおいあおい",
       "surface": "相生あおい"
@@ -936,24 +936,24 @@
     }
   },
   "person/actor": {
-    "count": 6486,
-    "digestSum": "cd0d973445ccfd028c15f2777a8753b8aa81aae549fa16b05670d238ca8a1305",
+    "count": 6487,
+    "digestSum": "e99fd338b0e806dd7ba81393a6dc9d30f4c2248a49bc4af090d238079ae5059b",
     "sample": {
       "reading": "あいうちなぎ",
       "surface": "相内凪"
     }
   },
   "person/voice_actor": {
-    "count": 661,
-    "digestSum": "92aa7e2fc3cbe4607dcf71abd4194a174ac9e473b5ad26bf2ac1d465cdf942d7",
+    "count": 662,
+    "digestSum": "346448446215d4deb0c24fd27255e7fc924e10847840b26bfe8f93b991d56cb0",
     "sample": {
       "reading": "あいかわありさ",
       "surface": "相川亜利砂"
     }
   },
   "person/musician": {
-    "count": 1256,
-    "digestSum": "9e878da341666daeb14ebe807e0bf3caad9b39f742bbbe2329678993791ed81f",
+    "count": 1258,
+    "digestSum": "76703c6bed1e887601b003c85c95b818e81c16973a706bace2e03fbce4ad3d22",
     "sample": {
       "reading": "あいうちりな",
       "surface": "愛内里菜"
@@ -992,8 +992,8 @@
     }
   },
   "person/sports": {
-    "count": 7802,
-    "digestSum": "f1cf4affae2075b5a428daf75f69c6b56d7d12774f2ff461b12562df29f1edc5",
+    "count": 7804,
+    "digestSum": "d27acfa4ecb75b7e49111ae4adbe511fc60d53e4aab39a171e5abd6ab7e15418",
     "sample": {
       "reading": "あいかわしょう",
       "surface": "相川将"
@@ -1008,8 +1008,8 @@
     }
   },
   "person/writer": {
-    "count": 1157,
-    "digestSum": "0c1df90a4f4c3ffdcc22442007ca32c21bdb75b161539c41fcb68c18ac4e62d5",
+    "count": 1160,
+    "digestSum": "6fdde0ed4f912657552f34baa24bb3dd0839c3d895405c82cfd006db06541b2e",
     "sample": {
       "reading": "あいかわあきら",
       "surface": "愛川晶"
@@ -1040,32 +1040,32 @@
     }
   },
   "person/performing_arts": {
-    "count": 300,
-    "digestSum": "1540a5ac68e1890dcd8375d4feda90c8491e1ec0a2358027862113f4feb3d5aa",
+    "count": 301,
+    "digestSum": "9f67b4fd6a6d3ed576e124d8f056984cd619783d3108307d04d62d136f47f991",
     "sample": {
       "reading": "いけだみか",
       "surface": "池田美佳"
     }
   },
   "person/science_education": {
-    "count": 7639,
-    "digestSum": "c8c291f36c55d4cce43b4309371850a32c8525abdff68ac5fa995f3c985dbe8d",
+    "count": 7644,
+    "digestSum": "54b768388767b47e2294b05e1911e31e0bf6e2df9bf61853c193efbb69da0506",
     "sample": {
       "reading": "あいいそまこと",
       "surface": "相磯慥"
     }
   },
   "person/politics_public": {
-    "count": 1594,
-    "digestSum": "c279f2d76d2c2477aba390b31fae6985298e9f2ce462b51e41e7a791ee2ad9de",
+    "count": 1596,
+    "digestSum": "39840f660dd3fd534450c327042e8caf9b2382441e6e8fbb483a3b1ba0d940fb",
     "sample": {
       "reading": "あいかわとうべい",
       "surface": "相川藤兵衛"
     }
   },
   "person/business": {
-    "count": 4012,
-    "digestSum": "3d3f2ce66ae3495c00fa2823d9b2e795ddf3e1fb5fc4e20ce0e2a91615c7f11a",
+    "count": 4018,
+    "digestSum": "6f0d2ad77bd5dc5332abef5b4cb33abedd40c700b2b47066bdb93a9be6aa9311",
     "sample": {
       "reading": "あかぼしやのすけ",
       "surface": "赤星弥之助"

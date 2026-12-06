@@ -38,7 +38,7 @@
       ],
       "id": "address",
       "label": "住所",
-      "recordCount": 152875
+      "recordCount": 152880
     },
     {
       "assetPaths": [
@@ -48,7 +48,7 @@
       ],
       "id": "station",
       "label": "駅・停留所",
-      "recordCount": 12761
+      "recordCount": 12763
     },
     {
       "assetPaths": [
@@ -208,7 +208,7 @@
       ],
       "id": "facility/cultural/museum",
       "label": "博物館・資料館",
-      "recordCount": 1193
+      "recordCount": 1194
     },
     {
       "assetPaths": [
@@ -248,7 +248,7 @@
       ],
       "id": "facility/entertainment/theater",
       "label": "劇場・演芸場",
-      "recordCount": 416
+      "recordCount": 417
     },
     {
       "assetPaths": [
@@ -298,7 +298,7 @@
       ],
       "id": "facility/sports/gymnasium",
       "label": "体育館・運動施設",
-      "recordCount": 451
+      "recordCount": 452
     },
     {
       "assetPaths": [
@@ -338,7 +338,7 @@
       ],
       "id": "facility/commercial/shopping",
       "label": "商業施設・百貨店",
-      "recordCount": 1305
+      "recordCount": 1306
     },
     {
       "assetPaths": [
@@ -528,7 +528,7 @@
       ],
       "id": "facility/recreation/park_garden",
       "label": "公園・庭園",
-      "recordCount": 1568
+      "recordCount": 1571
     },
     {
       "assetPaths": [
@@ -548,7 +548,7 @@
       ],
       "id": "facility/recreation/outdoor_nature",
       "label": "自然体験・レジャー施設",
-      "recordCount": 237
+      "recordCount": 238
     },
     {
       "assetPaths": [
@@ -858,7 +858,7 @@
       ],
       "id": "term/specialist/chemistry_life_sciences",
       "label": "化学・生命科学",
-      "recordCount": 27583
+      "recordCount": 27584
     },
     {
       "assetPaths": [
@@ -878,7 +878,7 @@
       ],
       "id": "term/specialist/earth_environment_resources",
       "label": "地球・環境・資源",
-      "recordCount": 2120
+      "recordCount": 2121
     },
     {
       "assetPaths": [
@@ -908,7 +908,7 @@
       ],
       "id": "term/specialist/humanities_social_sciences",
       "label": "人文・社会科学",
-      "recordCount": 17913
+      "recordCount": 17914
     },
     {
       "assetPaths": [
@@ -948,7 +948,7 @@
       ],
       "id": "work_manga",
       "label": "漫画作品",
-      "recordCount": 5097
+      "recordCount": 5119
     },
     {
       "assetPaths": [
@@ -958,7 +958,7 @@
       ],
       "id": "work_anime",
       "label": "アニメ作品",
-      "recordCount": 1097
+      "recordCount": 1098
     },
     {
       "assetPaths": [
@@ -968,7 +968,7 @@
       ],
       "id": "media_demographic/audience/shonen",
       "label": "少年向け",
-      "recordCount": 4129
+      "recordCount": 4138
     },
     {
       "assetPaths": [
@@ -978,7 +978,7 @@
       ],
       "id": "media_demographic/audience/seinen",
       "label": "青年向け",
-      "recordCount": 1739
+      "recordCount": 1747
     },
     {
       "assetPaths": [
@@ -988,7 +988,7 @@
       ],
       "id": "media_demographic/audience/shojo",
       "label": "少女向け",
-      "recordCount": 827
+      "recordCount": 829
     },
     {
       "assetPaths": [
@@ -998,7 +998,7 @@
       ],
       "id": "media_demographic/audience/josei",
       "label": "女性向け（Josei）",
-      "recordCount": 356
+      "recordCount": 358
     },
     {
       "assetPaths": [
@@ -1028,7 +1028,7 @@
       ],
       "id": "media_demographic/audience/unspecified",
       "label": "対象層の指定なし・一般向け",
-      "recordCount": 5112
+      "recordCount": 5114
     },
     {
       "assetPaths": [
@@ -1189,8 +1189,8 @@
       "id": "person/actor",
       "label": "俳優",
       "parentCategoryId": "person",
-      "recordCount": 6486,
-      "uniquePairs": 6434
+      "recordCount": 6487,
+      "uniquePairs": 6435
     },
     {
       "assetPaths": [
@@ -1202,8 +1202,8 @@
       "id": "person/voice_actor",
       "label": "声優",
       "parentCategoryId": "person",
-      "recordCount": 661,
-      "uniquePairs": 654
+      "recordCount": 662,
+      "uniquePairs": 655
     },
     {
       "assetPaths": [
@@ -1215,8 +1215,8 @@
       "id": "person/musician",
       "label": "歌手・音楽家",
       "parentCategoryId": "person",
-      "recordCount": 1256,
-      "uniquePairs": 1254
+      "recordCount": 1258,
+      "uniquePairs": 1256
     },
     {
       "assetPaths": [
@@ -1280,8 +1280,8 @@
       "id": "person/sports",
       "label": "スポーツ関係者",
       "parentCategoryId": "person",
-      "recordCount": 7802,
-      "uniquePairs": 7789
+      "recordCount": 7804,
+      "uniquePairs": 7791
     },
     {
       "assetPaths": [
@@ -1306,8 +1306,8 @@
       "id": "person/writer",
       "label": "作家・文筆家",
       "parentCategoryId": "person",
-      "recordCount": 1157,
-      "uniquePairs": 1156
+      "recordCount": 1160,
+      "uniquePairs": 1159
     },
     {
       "assetPaths": [
@@ -1358,8 +1358,8 @@
       "id": "person/performing_arts",
       "label": "舞台・伝統芸能",
       "parentCategoryId": "person",
-      "recordCount": 300,
-      "uniquePairs": 299
+      "recordCount": 301,
+      "uniquePairs": 300
     },
     {
       "assetPaths": [
@@ -1371,8 +1371,8 @@
       "id": "person/science_education",
       "label": "研究・技術・教育",
       "parentCategoryId": "person",
-      "recordCount": 7639,
-      "uniquePairs": 7610
+      "recordCount": 7644,
+      "uniquePairs": 7615
     },
     {
       "assetPaths": [
@@ -1384,8 +1384,8 @@
       "id": "person/politics_public",
       "label": "政治・行政・外交・社会運動",
       "parentCategoryId": "person",
-      "recordCount": 1594,
-      "uniquePairs": 1594
+      "recordCount": 1596,
+      "uniquePairs": 1596
     },
     {
       "assetPaths": [
@@ -1397,8 +1397,8 @@
       "id": "person/business",
       "label": "実業・経営",
       "parentCategoryId": "person",
-      "recordCount": 4012,
-      "uniquePairs": 3993
+      "recordCount": 4018,
+      "uniquePairs": 3999
     },
     {
       "assetPaths": [
@@ -1521,9 +1521,9 @@
   "categoryCount": 143,
   "distributionType": "person_category_replacement",
   "englishDictionary": {
-    "version": "v1.7.289",
+    "version": "v1.7.291",
     "revision": "f4c7151ac69d41586135037e658364bf48dae7a8",
-    "archiveSha256": "af44d13778fcfef25b103e85967c4f8e77f257ab81a5c1329094decf9b99a3cf",
+    "archiveSha256": "fda1238215007bf6c514606e538e5d8f283d0ea019882c1399f25d59971524f6",
     "supportArchiveSha256": "4d8109de90d2afff02fbf96380110edcaa15f93a1cef004a36473600357fd435",
     "catalogUrl": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/blob/f4c7151ac69d41586135037e658364bf48dae7a8/english-ime/data/catalog/NAMED-VOCABULARY.md",
     "reviewedGrammarSourceUrl": "https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/dbbb97fc9b7cdd32441d3719b76eb0493fa787a2/english-ime/data/reviewed/reviewed-source.tar.gz",
@@ -1533,7 +1533,7 @@
       "app/src/main/assets/english/token.dat.zip": "d6a3d0ec90a4f126262cd4175aa555b500240cbaaa745f7bf44b38039f82df23",
       "app/src/main/assets/english/qwerty_glide_index.dat": "76882e4be7b0ea3ce4cdbdc74315fc40954fff2998d97521bf2dc3fbb0f9afe3",
       "app/src/main/assets/english/grammar/categories.erol": "de5d9a15c9b4a67a4c35cdf4a11e80736042a3945ac80b78b50de9619af7794d",
-      "app/src/main/assets/licenses/english.html": "38048bebfd957b418da41598d6b7057e84795dfab01580caabe63ccfd8028358",
+      "app/src/main/assets/licenses/english.html": "4fa0793d0f9b339d7fe550ae7fe641bb9ee3d4cd155aa4ca3d97acbb4f066f60",
       "app/src/main/assets/english/grammar/verb-forms.tsv": "fc767d5e091304fb4fabcd86e5eb4b60be125a2c88191b5251d51bb8f2a1d77b"
     }
   },
@@ -1575,21 +1575,21 @@
     "label": "人物・人名",
     "replacement": "category_split"
   },
-  "personSourceSha256": "f012781c9077679da2267dff02b440a310dc9d10875756d2caee9566b77f524a",
+  "personSourceSha256": "9dd72ee0e0c63d96956e7222927bcb43430abd6e86e6c56e8213b0d8a47830a4",
   "personTaxonomyVersion": "2026-10-30.1",
   "replacesCategory": "person",
   "restrictedPersonRecordsIncluded": false,
   "schemaVersion": 1,
   "unclassifiedPersonRecordsIncluded": false,
-  "revision": "141d9e7e9e6367534495f2cf95a27058676d49c3",
-  "version": "v1.7.289",
-  "archiveSha256": "af44d13778fcfef25b103e85967c4f8e77f257ab81a5c1329094decf9b99a3cf",
-  "upstreamManifestSha256": "34e697a2fc6ed5467c7ac58292738bb12b905af76a4b7fd8b839499fa9fd4e10",
+  "revision": "c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b",
+  "version": "v1.7.291",
+  "archiveSha256": "fda1238215007bf6c514606e538e5d8f283d0ea019882c1399f25d59971524f6",
+  "upstreamManifestSha256": "965589e2b3f54b37f9a36960cf4bfd8b605e82c91fd7d4b8433764ffe411cd9d",
   "licensesSha256": "d3e1367237726876f84be710079fc63a19751c22d80c6cad28c9c5ce9f8e4490",
   "assets": {
-    "app/src/main/assets/categories/address/tango.dat.zip": "c2f1945350332a3959d2d05455fbe3d5a756fb4d3f130f619083326236d58c5f",
-    "app/src/main/assets/categories/address/token.dat.zip": "aa650fb34299c40fbf8789fd5b36676bf4ac4603907c045401ca49ce52d642ef",
-    "app/src/main/assets/categories/address/yomi.dat.zip": "22587cc9188d446208acc06d2ce3e10f40e831b0e16ab7be11fc4834475b917f",
+    "app/src/main/assets/categories/address/tango.dat.zip": "78d5225c3f0f4b9af4e09e58879ec73b026a32e9e2a5c905fdebcb60433aefca",
+    "app/src/main/assets/categories/address/token.dat.zip": "f4ecacf01049e187f787f05c39106589dd057323157007222defee13603a1046",
+    "app/src/main/assets/categories/address/yomi.dat.zip": "499615b84304d09bf4c5a3fbba63dc1fdd6d2a874fc67ce853324db4aba6a32d",
     "app/src/main/assets/categories/agreement/tango.dat.zip": "f157baa6101cc5905e87a12b60cc5ef36cfce1a2437d8c8be3fba27a557d83b9",
     "app/src/main/assets/categories/agreement/token.dat.zip": "d78060a0912efc47d9b704e0b8b4e9586997b166972e7753458ccaf1a2231872",
     "app/src/main/assets/categories/agreement/yomi.dat.zip": "8ba71503a945c23936608b78e343db90983f38f0be8693af2de8f576fd0f5ca2",
@@ -1623,9 +1623,9 @@
     "app/src/main/assets/categories/facility/commercial/restaurant/tango.dat.zip": "01ae90ce469574bf7e9938f63979b3a211b4334f290fea14b231d51b7428494a",
     "app/src/main/assets/categories/facility/commercial/restaurant/token.dat.zip": "506b78b7c84e4f8a4158e5193cd269c51c4337c0d133de3cb44a28b882a9cbb6",
     "app/src/main/assets/categories/facility/commercial/restaurant/yomi.dat.zip": "a689800c3061c41c6385dc785794787cd4b40f04bf8a4a13d787b20bf6acb7cf",
-    "app/src/main/assets/categories/facility/commercial/shopping/tango.dat.zip": "840c07d4a4febb2269b06335422bda1cecacf14aee7ff92ed38c4351ed31586e",
-    "app/src/main/assets/categories/facility/commercial/shopping/token.dat.zip": "22da276731b9062ecb443231dcfe9be57dca075f87fbc709c7e981fbdd0442db",
-    "app/src/main/assets/categories/facility/commercial/shopping/yomi.dat.zip": "89930bff9d30a8b44ec16aacc8ef5103551a12b5a4244be37510062b237309c3",
+    "app/src/main/assets/categories/facility/commercial/shopping/tango.dat.zip": "46b091189bcc570ac930f220b516f2dba1fe02e055d3a66d1c75618625221f27",
+    "app/src/main/assets/categories/facility/commercial/shopping/token.dat.zip": "e620e95df92ddcac97af64e0f6f5973946b87c0dd54077341d9b3b63643005b8",
+    "app/src/main/assets/categories/facility/commercial/shopping/yomi.dat.zip": "019c831f83d2f144dba6f8258f3cf96e47e2e91eb3ffff5d0a17cd388d4d8f8a",
     "app/src/main/assets/categories/facility/cultural/art_museum/tango.dat.zip": "4a6987a8d0e26d72fc33e60d26f002773fed89b3123843117484c15597e9a9c3",
     "app/src/main/assets/categories/facility/cultural/art_museum/token.dat.zip": "f36c7d7020df06619e5ce717bd31a8f8acab099e7c098205ff59058547c2dddc",
     "app/src/main/assets/categories/facility/cultural/art_museum/yomi.dat.zip": "53b8e5e90e49b337891d573fb00b98ababbd713572ecffba5335f0e60466d6a2",
@@ -1635,9 +1635,9 @@
     "app/src/main/assets/categories/facility/cultural/memorial/tango.dat.zip": "7b23b15c7fa056aa6f1e348a817ed3de92aea7ac6f2f93fc9dc2bd0bac88e9b7",
     "app/src/main/assets/categories/facility/cultural/memorial/token.dat.zip": "921dab0d4144297ccd2102efe5a1f6732453eaf52153722bba3e7cdc3d5e038c",
     "app/src/main/assets/categories/facility/cultural/memorial/yomi.dat.zip": "b5ebbabf43ddb241bb1b150ce230502b3dc0933ecc44e7ca19f704912a582524",
-    "app/src/main/assets/categories/facility/cultural/museum/tango.dat.zip": "9fdb98ad97b7183f8e1a89b73be0bbf3dd77428851e518f25df38a632ae0accd",
-    "app/src/main/assets/categories/facility/cultural/museum/token.dat.zip": "7eae3ccede55589bc3076fb2211bda5bd339fd840b7dc396457a38be291673df",
-    "app/src/main/assets/categories/facility/cultural/museum/yomi.dat.zip": "88a384c929f87b97a19488b3571db98a7767669a543deaed6f2a3db12354e2e4",
+    "app/src/main/assets/categories/facility/cultural/museum/tango.dat.zip": "65c9b9acf1819e3da44e199ef4702618d1b5d4c926235ff4520ccf3310752964",
+    "app/src/main/assets/categories/facility/cultural/museum/token.dat.zip": "f63ca27808aa5624b8b2ebb00ca86857639d2f96824aeb285c562e01316f0d02",
+    "app/src/main/assets/categories/facility/cultural/museum/yomi.dat.zip": "72f86fc0e8adf46bfba3cc0650e7e54574a07201704210cf40c71dc02ad97ee8",
     "app/src/main/assets/categories/facility/education/preschool/tango.dat.zip": "a25515b1f04557349f029551115ccf79db178ec12addc5053bdf82442f641aa6",
     "app/src/main/assets/categories/facility/education/preschool/token.dat.zip": "38f99f2bfd66f6a925df47d7fffe89c0b5aaeaf4ad2bff5dd53b657d867e0ce4",
     "app/src/main/assets/categories/facility/education/preschool/yomi.dat.zip": "85135f4f0b257c8b2dace2eca61e99b62b4532bfb7a4445e813050d56d482131",
@@ -1659,9 +1659,9 @@
     "app/src/main/assets/categories/facility/entertainment/live_venue/tango.dat.zip": "30ada11756e314f9525b99b742d1e0a80dcbcf8cb51be3f565d38e58de572383",
     "app/src/main/assets/categories/facility/entertainment/live_venue/token.dat.zip": "2bc118e1c1046c65179d61dd7fbaaa6b2b956c66055b24f76349bd3f90cfb875",
     "app/src/main/assets/categories/facility/entertainment/live_venue/yomi.dat.zip": "25c0914dd5107aa67d6fd26c42df8458d4df0123f51b9fd06c987d1ae319206c",
-    "app/src/main/assets/categories/facility/entertainment/theater/tango.dat.zip": "edaaf78c0c5bbe0a8550fd06715efbe74dd991370e2390260371021a3ffeaca4",
-    "app/src/main/assets/categories/facility/entertainment/theater/token.dat.zip": "c31c7066ba683976509b1d87ea30aefaae42b1da6a6f1ec065e520b96b1bea22",
-    "app/src/main/assets/categories/facility/entertainment/theater/yomi.dat.zip": "81e795de6715231e5d5f94512d5e161b3489e48b07845e00ff416a0d160b955c",
+    "app/src/main/assets/categories/facility/entertainment/theater/tango.dat.zip": "c4cfd85473ffc588a7eb4e3e473a55ed067ee37613adafaf3c91d3290e787348",
+    "app/src/main/assets/categories/facility/entertainment/theater/token.dat.zip": "60ca1be18ec2d348125eb9289694f9681deca4175bec46e9a51681100803e420",
+    "app/src/main/assets/categories/facility/entertainment/theater/yomi.dat.zip": "8d6f361183c93051760bf28ff73f0092ffce13ed22fb66308409e2def6288348",
     "app/src/main/assets/categories/facility/healthcare/care/tango.dat.zip": "1b78c2dbbbf93fda33b81779cc8ba0cf364a6fd121f02bb6dafe9b594a68bebe",
     "app/src/main/assets/categories/facility/healthcare/care/token.dat.zip": "20449433eed307d5ad8c226fe8da6b2467265d9611b3fb21310440fe6b6e29db",
     "app/src/main/assets/categories/facility/healthcare/care/yomi.dat.zip": "494ed0af93570038f905c857506c25b0d9b65d845e8af16e8ccd06d684eac40e",
@@ -1734,12 +1734,12 @@
     "app/src/main/assets/categories/facility/public/postal/tango.dat.zip": "fe131cf6d67cbd002c4fa129b3e97c8181d4a16483782b680b953b060eee570a",
     "app/src/main/assets/categories/facility/public/postal/token.dat.zip": "df0d17eb0d8c2dc9b7589b7c2862b3dfe54653d7dfcea4ae9b871fc65ebb95d8",
     "app/src/main/assets/categories/facility/public/postal/yomi.dat.zip": "ab804fbc2bf0cf21db108d6e6d958b0f0178e54b64bb862436f13ddc12583323",
-    "app/src/main/assets/categories/facility/recreation/outdoor_nature/tango.dat.zip": "fba3c8f2b57daf172110d092681b351841da6916076782b0f17664c7ac0a4d78",
-    "app/src/main/assets/categories/facility/recreation/outdoor_nature/token.dat.zip": "b701cf06d0de85c87f7e3aacef595e23de4b3563d0e3356a81319f9a55e2d252",
-    "app/src/main/assets/categories/facility/recreation/outdoor_nature/yomi.dat.zip": "7e5a94800cfe8ea0f72907072a08726b980925a770c193a086ac3107c712cf07",
-    "app/src/main/assets/categories/facility/recreation/park_garden/tango.dat.zip": "1b4791933ee6b6aecac2e3a81bc7574a402d22db351f7f7a495791ba405458a2",
-    "app/src/main/assets/categories/facility/recreation/park_garden/token.dat.zip": "7b6d1e6a34177ec89711e1ce8786985ee2a3f59eead701140fb8011b1bbf9c1e",
-    "app/src/main/assets/categories/facility/recreation/park_garden/yomi.dat.zip": "de946ca20519fece754d9a89d4f64cd4c0ca28e9ff4ba13e4ceea9ec8844f0e2",
+    "app/src/main/assets/categories/facility/recreation/outdoor_nature/tango.dat.zip": "74cc25e5f621658ba63e44a5a4d65897499a515898a03107d8bec7f070c8316a",
+    "app/src/main/assets/categories/facility/recreation/outdoor_nature/token.dat.zip": "1425729c6bd782e5e43df49cc407b7366e27afb83cab93f08f612d461f7096f6",
+    "app/src/main/assets/categories/facility/recreation/outdoor_nature/yomi.dat.zip": "eb9c4858ac48d7c8f870ff34f286ffd7270ad3c05f72bc920a2fc23ef5e987d2",
+    "app/src/main/assets/categories/facility/recreation/park_garden/tango.dat.zip": "1869c15b39fb21028647e211ab4c28d0cb84e08d5144d2def04da26275e6c8eb",
+    "app/src/main/assets/categories/facility/recreation/park_garden/token.dat.zip": "148991b4052886f9dc1ac4522ede7d824696326740888335cac3c4ff985ce9a3",
+    "app/src/main/assets/categories/facility/recreation/park_garden/yomi.dat.zip": "ce94280ba2513a7cd41bc1b5246aa2984e86a63c97e86eec0d62d4befb0df650",
     "app/src/main/assets/categories/facility/recreation/zoo_aquarium/tango.dat.zip": "3190b45c62281bfb62d979ea9367e9df35b80d12c80129eef40a1ec3f8080e31",
     "app/src/main/assets/categories/facility/recreation/zoo_aquarium/token.dat.zip": "2841ef0aedb01a6bb4978fa7ce097627a08c800c41e3bfb19f8acd33904b0d4c",
     "app/src/main/assets/categories/facility/recreation/zoo_aquarium/yomi.dat.zip": "9fae87d852d4b9a299d60fbac825e292dc9e20d2b464850e863ffe143307db95",
@@ -1770,9 +1770,9 @@
     "app/src/main/assets/categories/facility/sports/golf/tango.dat.zip": "f12c38cd2c123b8554aa90a1945099453c3d394a16d63ecf1eb265c71f07118e",
     "app/src/main/assets/categories/facility/sports/golf/token.dat.zip": "5b02bb458e5c826e6a376fa1bf8ad5c58602baa34e22fb2ec95243eb512e36dc",
     "app/src/main/assets/categories/facility/sports/golf/yomi.dat.zip": "3ec156e2cfe883762ccab5616ea12591460d9f710a5f6713f16464cddccd1ecd",
-    "app/src/main/assets/categories/facility/sports/gymnasium/tango.dat.zip": "4b3972a7e3109539555f5051d4225eec1ac5fc58b20d91e13ad1d9ba60e6f784",
-    "app/src/main/assets/categories/facility/sports/gymnasium/token.dat.zip": "7462c5f402ab1018e2ce6cfc265d30666a6c92f62c7c0792bbd2515ee06c7c1d",
-    "app/src/main/assets/categories/facility/sports/gymnasium/yomi.dat.zip": "3adaf79bec8fbac7f0e980da726dfb44c9658503d772e6064cff0573921cd567",
+    "app/src/main/assets/categories/facility/sports/gymnasium/tango.dat.zip": "680522b23d23a4c10f68ae81534bdf2fb94e6cb5a7de5f8e9409241e00e9551f",
+    "app/src/main/assets/categories/facility/sports/gymnasium/token.dat.zip": "8054e9f2b6ce63cc700d699737dc2ac0ccfc7d164e828d842a283222733fde97",
+    "app/src/main/assets/categories/facility/sports/gymnasium/yomi.dat.zip": "a67ef08d1dd76e4f913651f8e46afd263a57ff9206b45a2c3e93354a40e5404f",
     "app/src/main/assets/categories/facility/sports/ski/tango.dat.zip": "4625a2d85aa87427af1ddf76ba911009c2a9cd679db6af309223e81b849337e0",
     "app/src/main/assets/categories/facility/sports/ski/token.dat.zip": "696f49affe4fed2b6df7b58efaff357a8e796629a7d1580c4c1a9df80039c349",
     "app/src/main/assets/categories/facility/sports/ski/yomi.dat.zip": "963ecf44e36858b33f18e90703b81de65b20c17ff68d40ab4d60711e57d8875c",
@@ -1803,27 +1803,27 @@
     "app/src/main/assets/categories/lineage/tango.dat.zip": "d21c9df197fb3850cce223b898c796a73269383068621229d2005f59b28e0e91",
     "app/src/main/assets/categories/lineage/token.dat.zip": "e5c4b705f0e3af95de3b213dddf5cc1a6dbbed918d171f5857549e7d183f9e2b",
     "app/src/main/assets/categories/lineage/yomi.dat.zip": "24064744aabda32f98c3ccd90925bbce5f449076dac059e77e4467dea9443794",
-    "app/src/main/assets/categories/media_demographic/audience/josei/tango.dat.zip": "3c5171c514a84c43f6a808eda1b758b73d06a3c5bc340e80fd722f976685000a",
-    "app/src/main/assets/categories/media_demographic/audience/josei/token.dat.zip": "2a202479462e5d8d0b885e04ed3347fc7ec885eb0cd1731e3abf987c44ae280f",
-    "app/src/main/assets/categories/media_demographic/audience/josei/yomi.dat.zip": "0469d9f35e800c8adf5fe0d0bd3951789589be7fe9ecbc04be27414a4d348517",
+    "app/src/main/assets/categories/media_demographic/audience/josei/tango.dat.zip": "5776b692b86e1d17806e0ec8279302d680b95f7676570b5338ee45332b815d3a",
+    "app/src/main/assets/categories/media_demographic/audience/josei/token.dat.zip": "94ff1a8925fed2b2661cce889d65b495090fa0d495ddcdb6cb95194402ee43b6",
+    "app/src/main/assets/categories/media_demographic/audience/josei/yomi.dat.zip": "8416705ba37fbb846b73b42b2b0450e6100cee03e56e72de55f46f58dd6b1248",
     "app/src/main/assets/categories/media_demographic/audience/kids/tango.dat.zip": "802564b7173b9bfaf9ad03bb6e1d1dd79a502c2dbbd4a42223a7ce71f4678301",
     "app/src/main/assets/categories/media_demographic/audience/kids/token.dat.zip": "ee3258f7aff6ef91e6103cd4659ae727202e7702864d9bb4446a5c1a6b1f1f6e",
     "app/src/main/assets/categories/media_demographic/audience/kids/yomi.dat.zip": "34f9825635c317c1f466eedc6690c3334264dc0739d9a63b1552f5c34a3450b2",
     "app/src/main/assets/categories/media_demographic/audience/mixed/tango.dat.zip": "9acec50ab00d4dd7e92f3eb886ee19240c91a52e1a1dbd0099debe155d8604de",
     "app/src/main/assets/categories/media_demographic/audience/mixed/token.dat.zip": "f33fd5b3000a8061997ccd917b56d671a851c8c3c7e6dffdb337a11ed206b2b9",
     "app/src/main/assets/categories/media_demographic/audience/mixed/yomi.dat.zip": "ecaacb6dbcd3513700705c4210be7a8b334b7de390cfb135b634236e2a8a1d17",
-    "app/src/main/assets/categories/media_demographic/audience/seinen/tango.dat.zip": "181c44d8046c017a6df4700f44efc0cc29201184acea6acb0be85437a93f1dc7",
-    "app/src/main/assets/categories/media_demographic/audience/seinen/token.dat.zip": "de31c1eb74f9fe65c9697fc422dda83bd2b03ce13f50b48fbb4a203721beaed9",
-    "app/src/main/assets/categories/media_demographic/audience/seinen/yomi.dat.zip": "80523ebd2bc6e1a55a6f281af4edab56f0be08c2cacef03c4522222e434363b9",
-    "app/src/main/assets/categories/media_demographic/audience/shojo/tango.dat.zip": "1962bf20f845958349fd7fce11c606352bd4a356f464af491cbf370e471239f9",
-    "app/src/main/assets/categories/media_demographic/audience/shojo/token.dat.zip": "8c6968268cc6dfb18c5b89573424e624a22a5f7d22102389a8fed7ed29551d52",
-    "app/src/main/assets/categories/media_demographic/audience/shojo/yomi.dat.zip": "c6e4971dc7307e1ad783b7689f4289725f0d06f1a59d582a13887ae5cde375ff",
-    "app/src/main/assets/categories/media_demographic/audience/shonen/tango.dat.zip": "6c9bdff8a31d9ed83c7727da2b801b4f7b9b90da9e0463bba4b4f0de3d98e606",
-    "app/src/main/assets/categories/media_demographic/audience/shonen/token.dat.zip": "e3d5468d4084563355614884dc20853cc5f9a9cefe6b3de072c0637054378c80",
-    "app/src/main/assets/categories/media_demographic/audience/shonen/yomi.dat.zip": "5942de34fc16bb95dbe5501de9bd22a6b321fcb778b38840e5286d84a86df4e0",
-    "app/src/main/assets/categories/media_demographic/audience/unspecified/tango.dat.zip": "cad7aa6e52191868aca197f6bba28addf851ba84d5ca885106f2e020d3de73bb",
-    "app/src/main/assets/categories/media_demographic/audience/unspecified/token.dat.zip": "7978ffc3011953304750107d58411fb983b4d72322845109ef04eb8feb08491a",
-    "app/src/main/assets/categories/media_demographic/audience/unspecified/yomi.dat.zip": "7c2c7774f5f0f3c4912440442d3fe5b6e5bc146e032333994e0f8e8b2d2f72b6",
+    "app/src/main/assets/categories/media_demographic/audience/seinen/tango.dat.zip": "2077340f31b02f490cd0070ed4d154731a70db30cfc1b9ddd8ad5f4b827ed399",
+    "app/src/main/assets/categories/media_demographic/audience/seinen/token.dat.zip": "1796f2f738aa985bb0f2210a46327f6e5afc4694f30a6906bf56ad38f19f09c3",
+    "app/src/main/assets/categories/media_demographic/audience/seinen/yomi.dat.zip": "6fc4e51055fa3aacfff93b88e1f3b057e3b12df2a329cd220580e50fb5ac3162",
+    "app/src/main/assets/categories/media_demographic/audience/shojo/tango.dat.zip": "1729daa42e558ae6eafc0ea31586700741900b42cc4590a7dbc3b4247522aef7",
+    "app/src/main/assets/categories/media_demographic/audience/shojo/token.dat.zip": "7b839c0c44ced581ec6f85caa3aa4587b543ffea0f764a1ae4589299b935a3b9",
+    "app/src/main/assets/categories/media_demographic/audience/shojo/yomi.dat.zip": "918a8d70b4de29bc3330c4fc49b693f8ca84371cbfc3429527dd02c815c54553",
+    "app/src/main/assets/categories/media_demographic/audience/shonen/tango.dat.zip": "8a75aa89cd766ac06569fb5faa008893fd29f94e96a9607e5e14d15126a7691f",
+    "app/src/main/assets/categories/media_demographic/audience/shonen/token.dat.zip": "2aab9332a4e54c476766fa9476849011365d75912faab7574d02f786b3e7729b",
+    "app/src/main/assets/categories/media_demographic/audience/shonen/yomi.dat.zip": "5340de8de7c9358331c322dfb7da58490a7c1022fac10fa2aeee85e5da3e6b52",
+    "app/src/main/assets/categories/media_demographic/audience/unspecified/tango.dat.zip": "39f67f9f39ebef594f531bc9f634f080e46428be67e6ed9f4a57b90075c35728",
+    "app/src/main/assets/categories/media_demographic/audience/unspecified/token.dat.zip": "d7ca70b2588bc1b000be4ab1212ebf950b29b415947c09622e8b2d624cecbed9",
+    "app/src/main/assets/categories/media_demographic/audience/unspecified/yomi.dat.zip": "cd14cc76ddbeb56a867e2760a27e8ae3d832e2c9d482f1cb44ea3fe4e0a5751d",
     "app/src/main/assets/categories/media_demographic/resolution/source_unverified/tango.dat.zip": "9acec50ab00d4dd7e92f3eb886ee19240c91a52e1a1dbd0099debe155d8604de",
     "app/src/main/assets/categories/media_demographic/resolution/source_unverified/token.dat.zip": "f33fd5b3000a8061997ccd917b56d671a851c8c3c7e6dffdb337a11ed206b2b9",
     "app/src/main/assets/categories/media_demographic/resolution/source_unverified/yomi.dat.zip": "ecaacb6dbcd3513700705c4210be7a8b334b7de390cfb135b634236e2a8a1d17",
@@ -1836,18 +1836,18 @@
     "app/src/main/assets/categories/organization/tango.dat.zip": "bbe9af95795c6360671be864604271f33525836d1f5ed9a6110891b093481245",
     "app/src/main/assets/categories/organization/token.dat.zip": "f6f54f686dc9ece647f80eaea81e0527e7d057c0ac6e19b53dc71587db00de80",
     "app/src/main/assets/categories/organization/yomi.dat.zip": "ceb5e595df7f3e13a3424b69c77f9dd32355324b2be8e18b0f33b27ed4c31358",
-    "app/src/main/assets/categories/person/actor/tango.dat.zip": "d3f95edf38e237fbc499242c3eb8ededb6985c6772e1e827f3e5d8ffdf21560a",
-    "app/src/main/assets/categories/person/actor/token.dat.zip": "a96eee1bfd5f3e1922be2708f73b77c64dfed03ba8b9171a03cc34641e9ed34d",
-    "app/src/main/assets/categories/person/actor/yomi.dat.zip": "b18dd1cf5ebd4fc95c51c079f12f1e3752b415f68a827bcc0d3199047752f672",
+    "app/src/main/assets/categories/person/actor/tango.dat.zip": "cfc25825824f3325c2f2d6b066217cd212e61b1380f19127be74f2fa5d285f8e",
+    "app/src/main/assets/categories/person/actor/token.dat.zip": "c3a080da102adfe18a71ef90efe121ba41d69ddcc75a4620f1763b7adce108bb",
+    "app/src/main/assets/categories/person/actor/yomi.dat.zip": "8580349dee373e6305a4f88d8e56df6b2c48bf73d1df6da03e562da2c01c6677",
     "app/src/main/assets/categories/person/art_design/tango.dat.zip": "fde276c1c0aca67c162c115cb9277475126ae13f9c6f9bf961fc9d862cd3e065",
     "app/src/main/assets/categories/person/art_design/token.dat.zip": "330068f05c6dd07aad3d7b6d4ccbb097287f1d8bdf77bbf8eea0a227f90f0a9d",
     "app/src/main/assets/categories/person/art_design/yomi.dat.zip": "e61679c2b31d4688c18800fc8e11eff6e8e749194ece3f3cf539fa8d3bd7e939",
     "app/src/main/assets/categories/person/broadcaster/tango.dat.zip": "465502dc5a8a9c9e0ada0ae3d2816c8606dcb19867471f9a2466cff6c5183590",
     "app/src/main/assets/categories/person/broadcaster/token.dat.zip": "ce33db9249e4dba8398ab6853b53cd60e2951bb641223a58fc72dcdf6f7ae2c2",
     "app/src/main/assets/categories/person/broadcaster/yomi.dat.zip": "d1d23b32d64d79b2973ce4439ed6ef2114d88de6dd9f4338ceedb4595fdc5688",
-    "app/src/main/assets/categories/person/business/tango.dat.zip": "20bad9f4aad8749f846247c9df2e0bfec7c155fc1c6209aef75f609b202a14b5",
-    "app/src/main/assets/categories/person/business/token.dat.zip": "a50ba24440410db2884c438ab943443f8ca8e32268ccb48019ad6e2f184d52e3",
-    "app/src/main/assets/categories/person/business/yomi.dat.zip": "34b6710557eb7eb7dd9a5f42686833a102b91a9a1401aba1346b6a064a4ff8bd",
+    "app/src/main/assets/categories/person/business/tango.dat.zip": "337159bb4b4e62ba6e7fea6f634571f94403bd53e7c59847c16fe7cb14ef13a2",
+    "app/src/main/assets/categories/person/business/token.dat.zip": "faf32cdf1921a2900c12710b5e406b8312c72c7943358773604e70bedc41f0f3",
+    "app/src/main/assets/categories/person/business/yomi.dat.zip": "5acb2fcad2e34a129f1bcd6d03ad56732105fe6c1646712dda77551b26428719",
     "app/src/main/assets/categories/person/comedian/tango.dat.zip": "1a90dcb33ba9fb679a65cb0240aabc803c82291382f6f69cf0edd207dea89346",
     "app/src/main/assets/categories/person/comedian/token.dat.zip": "aaa6fd01113b85b475da23dea44ef212cb2af76c54154cc52dfae3f24e7ca2fa",
     "app/src/main/assets/categories/person/comedian/yomi.dat.zip": "d636a867d5b503be43577c2ab86a5997582b294732a8723e951f58ed930fe6c8",
@@ -1872,18 +1872,18 @@
     "app/src/main/assets/categories/person/manga_illustration/tango.dat.zip": "a323fe15d996b7e7adc714a4ed90b9ec5cf130176820b56fe9425a08f1e321b1",
     "app/src/main/assets/categories/person/manga_illustration/token.dat.zip": "95538fcc8ca70b367d003cd2e904c6efa3b41cfb4f93267afd34f44420d8cfee",
     "app/src/main/assets/categories/person/manga_illustration/yomi.dat.zip": "b91750938ebac7647096069d43a1aa4d3e3121facfa1df42c40c51f4f78cc8b0",
-    "app/src/main/assets/categories/person/musician/tango.dat.zip": "6d07b2b9ecbbe6c73ab7bd40a19524242aea3352507135d53f0bfecbac9709f3",
-    "app/src/main/assets/categories/person/musician/token.dat.zip": "ea2314500b578706241854d8e8d02388eddfc7f1f66d2f9beca720519b56aeb6",
-    "app/src/main/assets/categories/person/musician/yomi.dat.zip": "80990859852d945965cb9126120431837f542c8d56a19cf7938d6d9bb3052a8f",
+    "app/src/main/assets/categories/person/musician/tango.dat.zip": "7632b72102cad4cd852a7b70d2cae1c748f20cdf275db5ba84af6267edd38656",
+    "app/src/main/assets/categories/person/musician/token.dat.zip": "73fd3f164ef1431a6cea5ea94f1f7423baf68a70e9855548f5fc4a121b91b36a",
+    "app/src/main/assets/categories/person/musician/yomi.dat.zip": "7de08d38d36754616f4aba4617fd5e5aa4c47178b47f759ee93d520aeeb3c811",
     "app/src/main/assets/categories/person/online_creator/tango.dat.zip": "889c0da4c55ab0e3f45cec8eac6fc6a6e4a00094921f9298454c4afaf6b716d9",
     "app/src/main/assets/categories/person/online_creator/token.dat.zip": "c2d87cbe0ffe184439bf6e7f8f268fcfd50523a33c5ad6736ba7f86620db150f",
     "app/src/main/assets/categories/person/online_creator/yomi.dat.zip": "005dedf6cca7bd05c7e449cc36d564e587c59e8828b1e9dea3812b3a5266292d",
     "app/src/main/assets/categories/person/other_identified/tango.dat.zip": "91cb555784c094fff55135605394437a5127f04aea4a6e68e402a55486c82c70",
     "app/src/main/assets/categories/person/other_identified/token.dat.zip": "b7c678af3686bef1bec3582c8551a92e0ad1f6e5c5454a0b2bdbf0fd95e9ca8a",
     "app/src/main/assets/categories/person/other_identified/yomi.dat.zip": "be1b0e2bdb512917b4bb58270b219225ddbd8a28da4ab6e49646e7a934071414",
-    "app/src/main/assets/categories/person/performing_arts/tango.dat.zip": "07a3309febefba94977638a1b6f61a295f942807b23f8bb71264e2ce624576da",
-    "app/src/main/assets/categories/person/performing_arts/token.dat.zip": "00d4b5af1ec1edbbb463a8f3fa17d35fe2e249d697a0419ea096c804a6f94da8",
-    "app/src/main/assets/categories/person/performing_arts/yomi.dat.zip": "76138d2b2b5231ebdf31ad211219b910e0e4b9c4608bf4fafb68c43e7c9eb66a",
+    "app/src/main/assets/categories/person/performing_arts/tango.dat.zip": "f392aeb06a9d1bd079ee7bdfb550419de2ad18c157dcd26e54c2df33e8edb716",
+    "app/src/main/assets/categories/person/performing_arts/token.dat.zip": "04d6a9c4ca82cc7ecd709891bcce26481d9c79502f0df3fddf1410328af7c876",
+    "app/src/main/assets/categories/person/performing_arts/yomi.dat.zip": "631dfe189835a2341132a26a6f4bed9af85becd4631b287a7a827f6f9e43de0c",
     "app/src/main/assets/categories/person/personal_name_origin_foreign/tango.dat.zip": "95c751530082171a8baa4f8f1eb4f0b3fa42e6a9f99df5fd9c754747e1397d42",
     "app/src/main/assets/categories/person/personal_name_origin_foreign/token.dat.zip": "164b81d839f4e976889838a05406528ca84464c31bf4460f4e158f7d12ce8c2d",
     "app/src/main/assets/categories/person/personal_name_origin_foreign/yomi.dat.zip": "dfca34f51c8a62cc29b7a3c8fd5261793302164a322587b4bbfbda23b43b3b30",
@@ -1893,18 +1893,18 @@
     "app/src/main/assets/categories/person/personal_name_origin_unconfirmed/tango.dat.zip": "016fcc5d755000c3e224163ec0f9bd663f7be0f3018666e78620540bb9cb2343",
     "app/src/main/assets/categories/person/personal_name_origin_unconfirmed/token.dat.zip": "bd2393dd65e71e87fc73fea170cf8ed4b26a3b5ccd62b8be8194c19a2ce7ef51",
     "app/src/main/assets/categories/person/personal_name_origin_unconfirmed/yomi.dat.zip": "c4870c4b1e4c484e5fe2f7960c63b250ed4db1fc5571b539877641cc0955327f",
-    "app/src/main/assets/categories/person/politics_public/tango.dat.zip": "8b8a771026e1ade814f85d9172c615467723ed5ce55e5e1e8458016d394d98db",
-    "app/src/main/assets/categories/person/politics_public/token.dat.zip": "0a244ffebf282389e9d6628986ff58ade0214baaec2574f851f8e98eefbe1163",
-    "app/src/main/assets/categories/person/politics_public/yomi.dat.zip": "9f0df43826d5f6c218a5ee72844ed6dbf9844d6266702807b9b910a6690852ad",
+    "app/src/main/assets/categories/person/politics_public/tango.dat.zip": "42b59eb37f3f96fc7ce38808f31f3a2fbabd4b1038f826d889ced71cf3ac3692",
+    "app/src/main/assets/categories/person/politics_public/token.dat.zip": "499a5db5f9f8c3a4be7f2629fd7e363169133938832c6621fcbb75347dd51ffe",
+    "app/src/main/assets/categories/person/politics_public/yomi.dat.zip": "0e87e121bb57654eb47808d5f7e4f93a0ed1b5361e3d30215e0e930ac2dcd137",
     "app/src/main/assets/categories/person/royalty_nobility/tango.dat.zip": "5f14edfd3d6ee3be33836e0d8cad11c85ee88e79b16f370589c12d47940ed5e4",
     "app/src/main/assets/categories/person/royalty_nobility/token.dat.zip": "1a90d2086a8d31e369329b84d5de4ef254658a5467dda65655fd67079ae452f4",
     "app/src/main/assets/categories/person/royalty_nobility/yomi.dat.zip": "9e25bfe0286266ce9db592c0b8ada212ba3aba4db36d5580bc170a5653d9bd56",
-    "app/src/main/assets/categories/person/science_education/tango.dat.zip": "e361704da72e35d29c4ec9a4e8f650c31a7ec1bf0f251508ed46c3902a1376a6",
-    "app/src/main/assets/categories/person/science_education/token.dat.zip": "1407b1868c820c2c7f892d1f388d06d08fcf0daa0a253dc2941a6ab6718fc720",
-    "app/src/main/assets/categories/person/science_education/yomi.dat.zip": "37b8a29f777c7ae0d010ce29352928e942a224db83671c9dc055d3fa350b2812",
-    "app/src/main/assets/categories/person/sports/tango.dat.zip": "aea7458569ed5c9b4c788b1ebf3db7b4f7efe6bb3d157283effbceef9a490a74",
-    "app/src/main/assets/categories/person/sports/token.dat.zip": "11360da12a7d0426e5853b68b7d7b5b0481b6a54334ef1579ff7e03670ab97be",
-    "app/src/main/assets/categories/person/sports/yomi.dat.zip": "bbe51f7496a9be1506dd4b0ab0b91f34a3942077d054bda4786a670bfcf7df65",
+    "app/src/main/assets/categories/person/science_education/tango.dat.zip": "bd11c6e3ff930fb9eadaea55513d47214341bd28adec896cc448aff8bf16e1a2",
+    "app/src/main/assets/categories/person/science_education/token.dat.zip": "8d0d1188117f21f7d29ad40c7608290ffd0f4590df57b12cffc158273e64ef88",
+    "app/src/main/assets/categories/person/science_education/yomi.dat.zip": "1926052ae3589da66b95657dc65fcc3ed2b8a9fcedc61bab5acf4bb84d478003",
+    "app/src/main/assets/categories/person/sports/tango.dat.zip": "cce6d253296656b9ca1cb64177d84b67736f5a7dcf979f7d1abbed542389fefd",
+    "app/src/main/assets/categories/person/sports/token.dat.zip": "fe0be0658af182efc2b434cdcecaeadb7ffc92d6be9b94d43de59d662d7f3475",
+    "app/src/main/assets/categories/person/sports/yomi.dat.zip": "2edec02f45ef5c57928d7821b44fa9d59fdcd9951d358f81aef37b741a959b85",
     "app/src/main/assets/categories/person/surname_origin_foreign/tango.dat.zip": "de9ec443a51a60bc5c9f52a5d92d785b7b964ac8a9d20847778af1fac5810e44",
     "app/src/main/assets/categories/person/surname_origin_foreign/token.dat.zip": "b2993b22e7273aa568afd7b13267d9e06b744b0cceab5f4465e9cc59d094fc10",
     "app/src/main/assets/categories/person/surname_origin_foreign/yomi.dat.zip": "c2ce80780ea54ac6f79e3e09d53aa3ad662b3fe59eef92128102b01b0373fa13",
@@ -1917,21 +1917,21 @@
     "app/src/main/assets/categories/person/thought/tango.dat.zip": "9b5f0c421f04c7842b0aed76dd8280034c8de73ddfb80b1f749cf496be68c60a",
     "app/src/main/assets/categories/person/thought/token.dat.zip": "13ce16aa9e4a2f1addd075141b5468c18a2e225829a667e88bc2c168f1782f73",
     "app/src/main/assets/categories/person/thought/yomi.dat.zip": "f6dee59f9358845d89a8dc7c4404bbb1514d25e567500e05c745e371b8753808",
-    "app/src/main/assets/categories/person/voice_actor/tango.dat.zip": "61f6fbc7b34e42cdc9f9f88a324faa3b545f499d987367c7e45b343e5fd4ce4c",
-    "app/src/main/assets/categories/person/voice_actor/token.dat.zip": "b9e2ba0456f86046a5bd749fda6b2fa455c37281419008dcd043d44fbb30e031",
-    "app/src/main/assets/categories/person/voice_actor/yomi.dat.zip": "b31553509fbb3703ba878b6bf2e7bbe6ea3b54110eea98aade8e0c91473e8565",
-    "app/src/main/assets/categories/person/writer/tango.dat.zip": "b0a126e56676f66746cb6ebb474ea3a36bf2ec6a31a75d04d6e15e13b4a33f5a",
-    "app/src/main/assets/categories/person/writer/token.dat.zip": "53dfa4f387b35308bc59fc66e224350cc1d4bd2991703bfc77e315c06a76a7f6",
-    "app/src/main/assets/categories/person/writer/yomi.dat.zip": "bcbfa28665851e0d2cd8ed642ff8389f75d74cb0b6d5144f17774eede4c568a7",
+    "app/src/main/assets/categories/person/voice_actor/tango.dat.zip": "ccac23e3f14fae268365102a7a60ed2655e8dde82710f7988fc8c1150a392a28",
+    "app/src/main/assets/categories/person/voice_actor/token.dat.zip": "d79d2d5770c16fe6cac9f48f281c65d1d602ea07de32a5f717f22f7e0e732b15",
+    "app/src/main/assets/categories/person/voice_actor/yomi.dat.zip": "cf6b1394a69b3c05f8d00be6f8dae8e1b193d7e8438ef1a563798c731088e940",
+    "app/src/main/assets/categories/person/writer/tango.dat.zip": "5b3f26538181a72db226b08af5780ab6ac018e280a69aa91ab353cda114fae03",
+    "app/src/main/assets/categories/person/writer/token.dat.zip": "b90d0d8045b55ff41db9d42cc373b0760183edfc831de28a8e1a0980c163d2e3",
+    "app/src/main/assets/categories/person/writer/yomi.dat.zip": "9670baccdc763288e6cf5b257cca0554f43e6b053d569e7a20db43375f3de6c7",
     "app/src/main/assets/categories/place/tango.dat.zip": "31d7bededf3913f948ec54367a32a361241fb33524b5e932baec1fb714d8c7ff",
     "app/src/main/assets/categories/place/token.dat.zip": "b31269ce443aff3675902c0b3cf7db5b4525799cb8ba1ea26d91610e4f9ad701",
     "app/src/main/assets/categories/place/yomi.dat.zip": "a1b005dc41eeab3263c0df05c3e569f92ae1d93337d0f3a165f958d13d1418fd",
     "app/src/main/assets/categories/product/tango.dat.zip": "f74ca535cc77155ce12a5cea7268d3cdbaf5bec767dbd1015f15fe9a1b98af78",
     "app/src/main/assets/categories/product/token.dat.zip": "d25788b01b410b44119c27d95f07fbef5d57f658f42f0ed74c53ac1f3bf8e7af",
     "app/src/main/assets/categories/product/yomi.dat.zip": "f71b56f479d33a51de1670b32b4f6d42b2773284c51ce9f30b9ad9eef8ea7684",
-    "app/src/main/assets/categories/station/tango.dat.zip": "4830764b4da84e53fa8a4dfb157435fb11ac8cb6299fe90dc80e53be8a83411d",
-    "app/src/main/assets/categories/station/token.dat.zip": "8c01f1d8a6ece3ee8b9aba1c547c561d8e5d586042aa13dfa9ceeb694161320c",
-    "app/src/main/assets/categories/station/yomi.dat.zip": "9c0b7fdc353f1bd1eef736f0c50d9d04a9ac6f37a3b42630928cb1987b2a3719",
+    "app/src/main/assets/categories/station/tango.dat.zip": "673cbe2022c5f39d000605630588eec15f798f2e3d66e430763b5a93a35573d1",
+    "app/src/main/assets/categories/station/token.dat.zip": "9932d540a640db0529003a5ec5875431aaba2b97ca0af69b8162e313c9be0563",
+    "app/src/main/assets/categories/station/yomi.dat.zip": "2bbef1e942be2daad5765927a1500131dd2c2a011abe8589f6f0a4abae9a6ae5",
     "app/src/main/assets/categories/term/general/food_drink_cooking/tango.dat.zip": "cfc1a01c79aea0e2988e3af87ae5439fa9504c99a8b2280a53406722fcdc1942",
     "app/src/main/assets/categories/term/general/food_drink_cooking/token.dat.zip": "17a5f2bc5f4f05ba814ed3f372def4ecc705a4bd9e4968e34d37cdb519d8f3e4",
     "app/src/main/assets/categories/term/general/food_drink_cooking/yomi.dat.zip": "5c9c75342fb1cce9902d970404a6fdcd2fe7b1da867ee56c32d2c96fa024c9c5",
@@ -1947,24 +1947,24 @@
     "app/src/main/assets/categories/term/general/products_daily_goods/tango.dat.zip": "2270ea24142d70e331f996dad61ec8ea8c3e2aaf984b459d6bf92d13e25b903e",
     "app/src/main/assets/categories/term/general/products_daily_goods/token.dat.zip": "09a917ac08708404163123993da2cbd9848d73fa086af01590d47114883fa5c2",
     "app/src/main/assets/categories/term/general/products_daily_goods/yomi.dat.zip": "3e968b59bdbd89ad29076b8340288e333ee436adb40f6a11b280baf10cac9211",
-    "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/tango.dat.zip": "5caea549398f9566a41d57213b5ca069b325b87424ea5b3d589f345ca145323a",
-    "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/token.dat.zip": "45394a2eba7f07f52561ae7d6c07076faba26c5d9f1a5d282e59adb7895e4180",
-    "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/yomi.dat.zip": "79ff008801536cb229fdba3abffd1716c90d9256d0bfa03b525efd84643a6cc5",
+    "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/tango.dat.zip": "661d166fc30a11b51bbf2e6fd7f6c1434de534c7001affd56975c138ab6b7a4e",
+    "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/token.dat.zip": "7eaf3ee6f732efa83b0459c1961aef46afb30687842ee0b7f9ce5c372841929b",
+    "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/yomi.dat.zip": "c4f4cf7de12fcdff4811bdcaea9c8ed7179f1870dd601fc39722525aee24217d",
     "app/src/main/assets/categories/term/specialist/culture_arts_sports/tango.dat.zip": "f40aa967ec31a96b59101a70232a455516f0c5954f86f0dd1ced91e584c5b0be",
     "app/src/main/assets/categories/term/specialist/culture_arts_sports/token.dat.zip": "0926e7cf98624745145f3d712e62f62ddedbf494c688028845e85b06908137ca",
     "app/src/main/assets/categories/term/specialist/culture_arts_sports/yomi.dat.zip": "96f6d34c143cf115a1c40a740fdca9eccce97c559677b63ace72704227c5f1a0",
-    "app/src/main/assets/categories/term/specialist/earth_environment_resources/tango.dat.zip": "814c88bf3143d5dd9dea1468ac39c8b549b722b06255de3eafcdcd6d39f05632",
-    "app/src/main/assets/categories/term/specialist/earth_environment_resources/token.dat.zip": "1f0251d7c323875d57e9b908e95dde356eefd3b960a563952a000332e547043b",
-    "app/src/main/assets/categories/term/specialist/earth_environment_resources/yomi.dat.zip": "13ef8cb91e5c900b55f4f0f13c751dcfe476e1160439defe01ae88c97213119d",
+    "app/src/main/assets/categories/term/specialist/earth_environment_resources/tango.dat.zip": "7dd82c7aef209ed8015dcce1eb1ecb985889c7d24acd50e441afbd759b308d02",
+    "app/src/main/assets/categories/term/specialist/earth_environment_resources/token.dat.zip": "f8134c41e4c7e9e6b2fecbfa2a70e79a5e564bb4606f5a29a8b347812ae91924",
+    "app/src/main/assets/categories/term/specialist/earth_environment_resources/yomi.dat.zip": "3ffac2d1b169fa5686125958b184489b3f6f385110c33e459252324e363e6534",
     "app/src/main/assets/categories/term/specialist/economics_management/tango.dat.zip": "8810df89d3b0daf74380da9bc6081aad7198dedcb9ae9b15e10d9b40e9cf1a42",
     "app/src/main/assets/categories/term/specialist/economics_management/token.dat.zip": "81b3a0cb7220a35a4ce0bb18f1878554bcf02d1067a6b34825eca071689d0351",
     "app/src/main/assets/categories/term/specialist/economics_management/yomi.dat.zip": "ae117c411e9fb16d5b449b38c2338ba3618869a8ded6eeb0eb022fd66a3207c8",
     "app/src/main/assets/categories/term/specialist/engineering_technology/tango.dat.zip": "7a8b10cec852d23a04e4a356a0c5a79883e62fed2acaf093729bdc09c744b90b",
     "app/src/main/assets/categories/term/specialist/engineering_technology/token.dat.zip": "ef9c66b8f6475384811009a51f4c6d17f6b1a5efdcc9b6801384deb692fbabfa",
     "app/src/main/assets/categories/term/specialist/engineering_technology/yomi.dat.zip": "58bf91906d47f3d8594156e82b5062700883b12b32ba3bb39459ea1c1afe3b05",
-    "app/src/main/assets/categories/term/specialist/humanities_social_sciences/tango.dat.zip": "63df4a18f33636a8bc04b996596a9fa657d542e308e030c2c8b506d6dae93c03",
-    "app/src/main/assets/categories/term/specialist/humanities_social_sciences/token.dat.zip": "eb3d336fc0de0904f0d44b19d20deb4df4ef3d6f1ded0af4bb6e3c22e29d47ed",
-    "app/src/main/assets/categories/term/specialist/humanities_social_sciences/yomi.dat.zip": "c4d206f23f87b98196e372916a3cf8848d175086b7e41bbac48ef3bc52ce5a3a",
+    "app/src/main/assets/categories/term/specialist/humanities_social_sciences/tango.dat.zip": "6d8a760a2d3f8cee19d87888eae1803e0ab7998ead070aaf9a02fba950bc863f",
+    "app/src/main/assets/categories/term/specialist/humanities_social_sciences/token.dat.zip": "910a5c3f868586b38aac52be91493538acc9e6da941f9082a59bc9cfda667400",
+    "app/src/main/assets/categories/term/specialist/humanities_social_sciences/yomi.dat.zip": "ee9d5f681acafad9457f7dad4dab80f431c742a8cf76d561d94704db67fa4522",
     "app/src/main/assets/categories/term/specialist/information_communications/tango.dat.zip": "436959bec9b0e1318597dcb279752b45f3a5bc31e49737ebf4905a8bd1533915",
     "app/src/main/assets/categories/term/specialist/information_communications/token.dat.zip": "0ad4216fbbb429a642b61b3e70b1fcbb0fbb2530b42a90f5d6d1f3005c32b7d4",
     "app/src/main/assets/categories/term/specialist/information_communications/yomi.dat.zip": "3467bf0e810e2e1ba97980ba03dbac9a07be8096e5291ef2f29f4834b5281b84",
@@ -1983,9 +1983,9 @@
     "app/src/main/assets/categories/vehicle/tango.dat.zip": "5137cfd6552fd85fd005d17cd428e688f924d5893e9c6cad7588da7296762f02",
     "app/src/main/assets/categories/vehicle/token.dat.zip": "c1d6ca360ccec46a554ee8cfd3f80cf4d74cc37fb63ceac0f2511f1efcc9a48c",
     "app/src/main/assets/categories/vehicle/yomi.dat.zip": "1bfc4732a50079d7335505e748b02e63dccae5b3a93a386568809b05d8ef70eb",
-    "app/src/main/assets/categories/work_anime/tango.dat.zip": "928d27662fa4cce8178c4380a3f474c8ca8077918a265491b06e5e4c2063db38",
-    "app/src/main/assets/categories/work_anime/token.dat.zip": "91beb8714773f2734f0bdde08aed6c2f016b2292e8c9532cfb971c684babdc43",
-    "app/src/main/assets/categories/work_anime/yomi.dat.zip": "da071bc4a7122abf31aa983b0cd341732a65a7779c1520868abe01f073dc3e62",
+    "app/src/main/assets/categories/work_anime/tango.dat.zip": "6f8d14fb34c678a5d90a48e437fd9769ab9c155f26141cffc5391b39748ac2e7",
+    "app/src/main/assets/categories/work_anime/token.dat.zip": "1b7a41a091444e992bcb4eababcb8daf225117372d8bf592d0c709265a5a9728",
+    "app/src/main/assets/categories/work_anime/yomi.dat.zip": "4d542ec1f5716ed5a6d75353b141ecbe0e00ca5666c48d21bf5725adac15ccbe",
     "app/src/main/assets/categories/work_book/tango.dat.zip": "5f4119ab7ed03dc948c5c0034682fa835f15b3cad4108208a5a37d93827b5a18",
     "app/src/main/assets/categories/work_book/token.dat.zip": "5e1acca09af6199c370ef7074a4f2da46f1605e0af1d170fc100c10ffc1c4eb7",
     "app/src/main/assets/categories/work_book/yomi.dat.zip": "20ef26e32d0f5a774cec27b2981ef50b1eba0aa17afe852592c5ec461f6116e0",
@@ -1998,9 +1998,9 @@
     "app/src/main/assets/categories/work_game/tango.dat.zip": "898276669e472278bf2f29718a25b5b80774529df360fb55fa251645771ddbe7",
     "app/src/main/assets/categories/work_game/token.dat.zip": "9d151b3c5b4fa1a00dfd61b3635267f7f2a660fade64da6c8476d4c6dd44ba69",
     "app/src/main/assets/categories/work_game/yomi.dat.zip": "558d54a4177e7fe5a6625bfb8ec4200cd3da56a09d7cbbc8266c90823b12b4d4",
-    "app/src/main/assets/categories/work_manga/tango.dat.zip": "8758da4dda21d83f9f2ab5ffdc5e7ebae48236c7d32de9859a7d7cf9fcd4ac0b",
-    "app/src/main/assets/categories/work_manga/token.dat.zip": "195b66a5ae200b48432362b0a9e59af42bd433c6b1d75828eb6583c1cfee1645",
-    "app/src/main/assets/categories/work_manga/yomi.dat.zip": "9ccde219729ec8dfb442e05738ffa2fe07a9e55399b175588d8d1c05653bdf4f",
+    "app/src/main/assets/categories/work_manga/tango.dat.zip": "7e8cbf29ad82ec421e0957cb364e0dd292312eb2bf988df33372fefd8314ff8d",
+    "app/src/main/assets/categories/work_manga/token.dat.zip": "f658518e452661bbbc855f0806a4942a4fd290002414fdeeb37fd2c9ccd1ead3",
+    "app/src/main/assets/categories/work_manga/yomi.dat.zip": "037eabff3e1aedaa48aa73ecb2fb739b78f00bdb72103c1b105b596074af2137",
     "app/src/main/assets/categories/work_music/tango.dat.zip": "87bf28f77f8606ada78c53d853f39d57a4430d8d6109bb9b66327c02047fc8f4",
     "app/src/main/assets/categories/work_music/token.dat.zip": "0a67f15bc928ed1fab196e4a14ce81bca28aa727c85d6869934822efdb03da38",
     "app/src/main/assets/categories/work_music/yomi.dat.zip": "c2eeb16197502f2376825863bbc41389b840d3d785ed062ed9ba28074f2c3381",
@@ -2047,9 +2047,9 @@
     "app/src/main/assets/symbol/tango_symbol.dat": "9faab166ff0bcad1b0dcf1a31d0fec0ec1092febff8e7487b40b9432fe70fac2",
     "app/src/main/assets/symbol/token_symbol.dat": "060cf0087684bc9c794a167685978884f4b5c86a4d5784ec12487c17b6e9654c",
     "app/src/main/assets/symbol/yomi_symbol.dat": "663baad9a46f7ed2f6ab9ec786c0cb57dac1d91805986622d077f8b952ffac59",
-    "app/src/main/assets/system/tango.dat.zip": "ed7882706a98c8bf43af9227cdda401f687f864f75a707bb6dda0cfcd346652d",
-    "app/src/main/assets/system/token.dat.zip": "5a491117a09c3ad89d5dd181a6ed5f22606b77bd6839f5ffe39a444b2b4657b4",
-    "app/src/main/assets/system/yomi.dat.zip": "c6eaadd3566743d8f31da9948b9f018240a5d630a3ca6ff382c5b8a89b2b3df2"
+    "app/src/main/assets/system/tango.dat.zip": "698cc6ed8968e3316442579d56419d9e0bab3ac6b30877e949e06528648dc6c6",
+    "app/src/main/assets/system/token.dat.zip": "e7462baa8bbe7553fbd83b03bebf99bf27a2a162d50571a6bae9afc3e0640eee",
+    "app/src/main/assets/system/yomi.dat.zip": "a2a6e57d7993bdb23e786932e96d47f53d4cb92236de56587db632917568c7b2"
   },
-  "licensePagesSha256": "574f7a36c8086d5ddd15950e274d11c8239768f7a873a396e8bb95048e4d6cfb"
+  "licensePagesSha256": "b32f50181e601d23fc1510e8a0b59bf294aecefb99ffb3a22752e44ff44d3b90"
 }
