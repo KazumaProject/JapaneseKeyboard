@@ -53,18 +53,18 @@ class UserDictionaryRepository @Inject constructor(
         // SQLite LIKE treats '%' and '_' as wildcards; defer directly to DAO when present.
         if (prefix.contains('%') || prefix.contains('_')) return true
         val first = prefix[0]
-        val lower = first.lowercaseChar()
-        val upper = first.uppercaseChar()
-        if (lower == upper) {
-            val bucket = snapshot[first] ?: return false
-            return bucket.any { it.reading.startsWith(prefix, ignoreCase = true) }
-        }
-        val lowerBucket = snapshot[lower]
-        if (lowerBucket != null && lowerBucket.any { it.reading.startsWith(prefix, ignoreCase = true) }) {
+        val exactBucket = snapshot[first]
+        if (exactBucket != null && exactBucket.any { it.reading.startsWith(prefix, ignoreCase = true) }) {
             return true
         }
-        val upperBucket = snapshot[upper]
-        return upperBucket != null && upperBucket.any { it.reading.startsWith(prefix, ignoreCase = true) }
+        // SQLite LIKE is case-insensitive for ASCII letters ('a'..'z' / 'A'..'Z').
+        val oppositeAscii = when (first) {
+            in 'a'..'z' -> (first.code - 32).toChar()
+            in 'A'..'Z' -> (first.code + 32).toChar()
+            else -> return false
+        }
+        val oppositeBucket = snapshot[oppositeAscii]
+        return oppositeBucket != null && oppositeBucket.any { it.reading.startsWith(prefix, ignoreCase = true) }
     }
 
     suspend fun searchByReadingExactMatchSuspend(prefix: String): List<UserWord> {
