@@ -253,6 +253,7 @@ import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidateFusion
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.LexicalEdgeScorerProvider
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.RerankerContextSanitizer
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLatticeExtractor
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidatePoolBuilder
@@ -21550,27 +21551,31 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val activeComposing = lastCandidate?.takeIf {
             it.isNotEmpty() && (isHenkan.get() || shouldStartLiveConversion(insertString))
         }
-        val extraStripLen = maxOf(insertString.length, activeComposing?.length ?: 0)
+        val writtenComposing = cursorWrittenComposing?.text?.takeIf { it.isNotEmpty() }
+        val extraStripLen = maxOf(
+            insertString.length,
+            activeComposing?.length ?: 0,
+            writtenComposing?.length ?: 0,
+        ) + 8
         val leftRaw = runCatching {
             currentInputConnection?.getTextBeforeCursor(
                 CandidateReranker.MAX_LEFT_CONTEXT_CHARS + extraStripLen,
                 0,
             )?.toString().orEmpty()
         }.getOrDefault("")
-        val strippedLeft = when {
-            leftRaw.endsWith(insertString) -> leftRaw.dropLast(insertString.length)
-            !activeComposing.isNullOrEmpty() && leftRaw.endsWith(activeComposing) ->
-                leftRaw.dropLast(activeComposing.length)
-            else -> leftRaw
-        }
-        val leftContext = strippedLeft.substringAfterLast('\n')
-        val rightContext = runCatching {
+        val rightRaw = runCatching {
             currentInputConnection?.getTextAfterCursor(
-                CandidateReranker.MAX_RIGHT_CONTEXT_CHARS,
+                CandidateReranker.MAX_RIGHT_CONTEXT_CHARS + 8,
                 0,
             )?.toString().orEmpty()
-        }.getOrDefault("").substringBefore('\n')
-        return leftContext to rightContext
+        }.getOrDefault("")
+        return RerankerContextSanitizer.extractContext(
+            leftRaw = leftRaw,
+            rightRaw = rightRaw,
+            insertString = insertString,
+            activeComposing = activeComposing,
+            writtenComposing = writtenComposing,
+        )
     }
 
     private suspend fun resolvePreConversionKanaTypoCorrectionInline(
