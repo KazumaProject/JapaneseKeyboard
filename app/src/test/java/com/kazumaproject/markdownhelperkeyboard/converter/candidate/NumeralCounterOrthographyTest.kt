@@ -271,6 +271,49 @@ class NumeralCounterOrthographyTest {
     }
 
     @Test
+    fun synthesizedCandidatesKeepCommitTextAlignedWithSurface() {
+        val fromKanji = NumeralCounterOrthography.normalize(
+            input = "じゅうにねん",
+            candidates = listOf(cand("十二年", score = 5000, yomi = "じゅうにねん")),
+        )
+        assertEquals("12年", fromKanji[0].string)
+        assertEquals("12年", fromKanji[0].commitText)
+        assertEquals("十二年", fromKanji[1].string)
+        assertEquals("十二年", fromKanji[1].commitText)
+
+        val fromArabic = NumeralCounterOrthography.normalize(
+            input = "じゅうにねん",
+            candidates = listOf(cand("12年", score = 5000, yomi = "じゅうにねん")),
+        )
+        assertEquals("12年", fromArabic[0].string)
+        assertEquals("12年", fromArabic[0].commitText)
+        assertEquals("十二年", fromArabic[1].string)
+        assertEquals("十二年", fromArabic[1].commitText)
+
+        val fromProtectedKanji = NumeralCounterOrthography.normalize(
+            input = "じゅうにねん",
+            candidates = listOf(
+                cand("十二年", score = 3000, yomi = "じゅうにねん", type = CANDIDATE_TYPE_LEARNED_DICTIONARY),
+            ),
+        )
+        assertEquals("十二年", fromProtectedKanji[0].string)
+        assertEquals("十二年", fromProtectedKanji[0].commitText)
+        assertEquals("12年", fromProtectedKanji[1].string)
+        assertEquals("12年", fromProtectedKanji[1].commitText)
+
+        val fromProtectedArabic = NumeralCounterOrthography.normalize(
+            input = "じゅうにねん",
+            candidates = listOf(
+                cand("12年", score = 3000, yomi = "じゅうにねん", type = CANDIDATE_TYPE_LEARNED_DICTIONARY),
+            ),
+        )
+        assertEquals("12年", fromProtectedArabic[0].string)
+        assertEquals("12年", fromProtectedArabic[0].commitText)
+        assertEquals("十二年", fromProtectedArabic[1].string)
+        assertEquals("十二年", fromProtectedArabic[1].commitText)
+    }
+
+    @Test
     fun productionDictionaryLayerAConsistencyAndSafetyHomophones() = runBlocking {
         val engine = TestEngineFactory.create()
         val userRepo = Mockito.mock(UserDictionaryRepository::class.java)

@@ -615,6 +615,7 @@ object NumeralCounterOrthography {
                         additions.add(
                             kanjiCand.copy(
                                 string = forms.arabic,
+                                commitText = forms.arabic,
                                 type = CANDIDATE_TYPE_CONVERSION,
                                 score = kanjiCand.score + 1,
                                 standaloneUnigramMatched = false,
@@ -625,6 +626,7 @@ object NumeralCounterOrthography {
                         additions.add(
                             arabicCand.copy(
                                 string = forms.kanji,
+                                commitText = forms.kanji,
                                 type = CANDIDATE_TYPE_CONVERSION,
                                 score = arabicCand.score + 1,
                                 standaloneUnigramMatched = false,
@@ -671,6 +673,7 @@ object NumeralCounterOrthography {
                 additions.add(
                     kanjiCand.copy(
                         string = forms.arabic,
+                        commitText = forms.arabic,
                         type = CANDIDATE_TYPE_CONVERSION,
                         score = arabicFinalScore,
                         standaloneUnigramMatched = sharedStandalone,
@@ -691,6 +694,7 @@ object NumeralCounterOrthography {
                 additions.add(
                     arabicCand.copy(
                         string = forms.kanji,
+                        commitText = forms.kanji,
                         type = CANDIDATE_TYPE_CONVERSION,
                         score = kanjiFinalScore,
                         standaloneUnigramMatched = sharedStandalone,
