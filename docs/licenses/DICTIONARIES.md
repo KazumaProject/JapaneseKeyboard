@@ -4,7 +4,7 @@
 
 <!-- BEGIN GENERATED: release -->
 
-配布版は [`v1.7.289`](https://github.com/KazumaProject/kotlin-kana-kanji-converter/releases/tag/v1.7.289)、配布コミットは `141d9e7e9e6367534495f2cf95a27058676d49c3` です。[配布マニフェスト](../../tools/classified-dictionaries/distribution-manifest.json) に英単語辞書を除く463同梱ファイル、143カテゴリの863,560レコード、および英単語辞書の配布情報を記録しています。語が収録されているカテゴリは141件です。
+配布版は [`v1.7.291`](https://github.com/KazumaProject/kotlin-kana-kanji-converter/releases/tag/v1.7.291)、配布コミットは `c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b` です。[配布マニフェスト](../../tools/classified-dictionaries/distribution-manifest.json) に英単語辞書を除く463同梱ファイル、143カテゴリの863,647レコード、および英単語辞書の配布情報を記録しています。語が収録されているカテゴリは141件です。
 
 <!-- END GENERATED: release -->
 
@@ -21,8 +21,8 @@ W/N/P/J/K/M/L/Rは次節の出典を指します。WとNには共通Web入力の
 | `character` | 架空キャラクター | 6,862 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/character.html) |
 | `mythological_figure` | 神話・伝承の存在 | 3,436 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/mythological_figure.html) |
 | `place` | 地名 | 45,095 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/place.html) |
-| `address` | 住所 | 152,875 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/address.html) |
-| `station` | 駅・停留所 | 12,761 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/station.html) |
+| `address` | 住所 | 152,880 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/address.html) |
+| `station` | 駅・停留所 | 12,763 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/station.html) |
 | `facility/religious/shrine` | 神社・神宮 | 3,824 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/religious/shrine.html) |
 | `facility/religious/temple` | 寺院 | 4,004 | [W](#w) / [N](#n) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/facility/religious/temple.html) |
 | `facility/religious/church` | 教会・礼拝堂 | 368 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/religious/church.html) |
@@ -38,20 +38,20 @@ W/N/P/J/K/M/L/Rは次節の出典を指します。WとNには共通Web入力の
 | `facility/public/police_fire` | 警察・消防・防災 | 1,299 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/public/police_fire.html) |
 | `facility/public/judicial` | 司法・矯正施設 | 137 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/public/judicial.html) |
 | `facility/public/postal` | 郵便施設 | 1,626 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/public/postal.html) |
-| `facility/cultural/museum` | 博物館・資料館 | 1,193 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/cultural/museum.html) |
+| `facility/cultural/museum` | 博物館・資料館 | 1,194 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/cultural/museum.html) |
 | `facility/cultural/art_museum` | 美術館・ギャラリー | 382 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/cultural/art_museum.html) |
 | `facility/cultural/library` | 図書館・文書館 | 753 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/facility/cultural/library.html) |
 | `facility/cultural/memorial` | 記念館・文化会館 | 1,184 | [W](#w) / [N](#n) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/facility/cultural/memorial.html) |
-| `facility/entertainment/theater` | 劇場・演芸場 | 416 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/entertainment/theater.html) |
+| `facility/entertainment/theater` | 劇場・演芸場 | 417 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/entertainment/theater.html) |
 | `facility/entertainment/cinema` | 映画館 | 149 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/entertainment/cinema.html) |
 | `facility/entertainment/live_venue` | ライブ・興行会場 | 149 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/entertainment/live_venue.html) |
 | `facility/entertainment/amusement` | 遊園地・娯楽施設 | 142 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/entertainment/amusement.html) |
 | `facility/sports/stadium` | 球場・競技場 | 626 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/sports/stadium.html) |
-| `facility/sports/gymnasium` | 体育館・運動施設 | 451 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/facility/sports/gymnasium.html) |
+| `facility/sports/gymnasium` | 体育館・運動施設 | 452 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/facility/sports/gymnasium.html) |
 | `facility/sports/golf` | ゴルフ場 | 47 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/sports/golf.html) |
 | `facility/sports/ski` | スキー場・雪上競技施設 | 192 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/sports/ski.html) |
 | `facility/sports/aquatic` | プール・水上スポーツ施設 | 11 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/facility/sports/aquatic.html) |
-| `facility/commercial/shopping` | 商業施設・百貨店 | 1,305 | [W](#w) / [N](#n) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/facility/commercial/shopping.html) |
+| `facility/commercial/shopping` | 商業施設・百貨店 | 1,306 | [W](#w) / [N](#n) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/facility/commercial/shopping.html) |
 | `facility/commercial/restaurant` | 飲食店 | 542 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/facility/commercial/restaurant.html) |
 | `facility/commercial/market` | 市場・商店 | 158 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/commercial/market.html) |
 | `facility/hospitality/hotel` | ホテル・宿泊施設 | 803 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/facility/hospitality/hotel.html) |
@@ -70,9 +70,9 @@ W/N/P/J/K/M/L/Rは次節の出典を指します。WとNには共通Web入力の
 | `facility/industrial/power` | 発電・エネルギー施設 | 432 | [W](#w) / [N](#n) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/facility/industrial/power.html) |
 | `facility/industrial/logistics` | 物流・倉庫施設 | 97 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/facility/industrial/logistics.html) |
 | `facility/industrial/communications` | 通信設備 | 517 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/industrial/communications.html) |
-| `facility/recreation/park_garden` | 公園・庭園 | 1,568 | [W](#w) / [N](#n) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/facility/recreation/park_garden.html) |
+| `facility/recreation/park_garden` | 公園・庭園 | 1,571 | [W](#w) / [N](#n) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/facility/recreation/park_garden.html) |
 | `facility/recreation/zoo_aquarium` | 動物園・水族館 | 155 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/facility/recreation/zoo_aquarium.html) |
-| `facility/recreation/outdoor_nature` | 自然体験・レジャー施設 | 237 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/recreation/outdoor_nature.html) |
+| `facility/recreation/outdoor_nature` | 自然体験・レジャー施設 | 238 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/recreation/outdoor_nature.html) |
 | `facility/heritage/castle` | 城郭・宮殿 | 1,528 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/facility/heritage/castle.html) |
 | `facility/heritage/archaeological_site` | 古墳・遺跡 | 232 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/heritage/archaeological_site.html) |
 | `facility/heritage/historic_residence` | 歴史的住宅・邸宅 | 504 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/facility/heritage/historic_residence.html) |
@@ -103,24 +103,24 @@ W/N/P/J/K/M/L/Rは次節の出典を指します。WとNには共通Web入力の
 | `term/general/other_general` | その他の一般語 | 20,499 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/general/other_general.html) |
 | `term/specialist/information_communications` | 情報・通信 | 6,100 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/information_communications.html) |
 | `term/specialist/mathematics_physics` | 数学・物理 | 4,177 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/mathematics_physics.html) |
-| `term/specialist/chemistry_life_sciences` | 化学・生命科学 | 27,583 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/chemistry_life_sciences.html) |
+| `term/specialist/chemistry_life_sciences` | 化学・生命科学 | 27,584 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/chemistry_life_sciences.html) |
 | `term/specialist/engineering_technology` | 工学・技術 | 3,525 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/engineering_technology.html) |
-| `term/specialist/earth_environment_resources` | 地球・環境・資源 | 2,120 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/earth_environment_resources.html) |
+| `term/specialist/earth_environment_resources` | 地球・環境・資源 | 2,121 | [W](#w) / [N](#n) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/earth_environment_resources.html) |
 | `term/specialist/economics_management` | 経済・経営 | 5,918 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/economics_management.html) |
 | `term/specialist/law_politics` | 法律・政治 | 5,731 | [W](#w) / [N](#n) / [P](#p) / [J](#j) / [L](#l) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/law_politics.html) |
-| `term/specialist/humanities_social_sciences` | 人文・社会科学 | 17,913 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/humanities_social_sciences.html) |
+| `term/specialist/humanities_social_sciences` | 人文・社会科学 | 17,914 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/humanities_social_sciences.html) |
 | `term/specialist/culture_arts_sports` | 文化・芸術・スポーツ | 5,416 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/culture_arts_sports.html) |
 | `term/specialist/transport_safety_defense` | 交通・安全・防衛 | 4,064 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/term/specialist/transport_safety_defense.html) |
 | `work_franchise` | 作品シリーズ | 851 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/work_franchise.html) |
-| `work_manga` | 漫画作品 | 5,097 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/work_manga.html) |
-| `work_anime` | アニメ作品 | 1,097 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/work_anime.html) |
-| `media_demographic/audience/shonen` | 少年向け | 4,129 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/audience/shonen.html) |
-| `media_demographic/audience/seinen` | 青年向け | 1,739 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/audience/seinen.html) |
-| `media_demographic/audience/shojo` | 少女向け | 827 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/audience/shojo.html) |
-| `media_demographic/audience/josei` | 女性向け（Josei） | 356 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/audience/josei.html) |
+| `work_manga` | 漫画作品 | 5,119 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/work_manga.html) |
+| `work_anime` | アニメ作品 | 1,098 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/work_anime.html) |
+| `media_demographic/audience/shonen` | 少年向け | 4,138 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/audience/shonen.html) |
+| `media_demographic/audience/seinen` | 青年向け | 1,747 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/audience/seinen.html) |
+| `media_demographic/audience/shojo` | 少女向け | 829 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/audience/shojo.html) |
+| `media_demographic/audience/josei` | 女性向け（Josei） | 358 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/audience/josei.html) |
 | `media_demographic/audience/kids` | 子ども向け（Kids） | 551 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/audience/kids.html) |
 | `media_demographic/audience/mixed` | 複数対象層 | 0 | 0件（配布カテゴリのみ） | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/audience/mixed.html) |
-| `media_demographic/audience/unspecified` | 対象層の指定なし・一般向け | 5,112 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/audience/unspecified.html) |
+| `media_demographic/audience/unspecified` | 対象層の指定なし・一般向け | 5,114 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/audience/unspecified.html) |
 | `media_demographic/resolution/source_unverified` | 出典未確認・対象層未確定 | 0 | 0件（配布カテゴリのみ） | [詳細](../../app/src/main/assets/licenses/classified/media_demographic/resolution/source_unverified.html) |
 | `work_film` | 映画作品 | 6,509 | [W](#w) / [N](#n) / [P](#p) | [詳細](../../app/src/main/assets/licenses/classified/work_film.html) |
 | `work_program` | 番組 | 9,320 | [W](#w) / [N](#n) / [P](#p) / [J](#j) | [詳細](../../app/src/main/assets/licenses/classified/work_program.html) |
@@ -135,23 +135,23 @@ W/N/P/J/K/M/L/Rは次節の出典を指します。WとNには共通Web入力の
 | `person/surname_origin_unconfirmed` | 姓・名字（由来未確認） | 23,814 | [W](#w) / [N](#n) / [P](#p) / [J](#j) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/surname_origin_unconfirmed.html) |
 | `person/given_name_origin_unconfirmed` | 名・下の名前（由来未確認） | 4,245 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/given_name_origin_unconfirmed.html) |
 | `person/personal_name_origin_unconfirmed` | 人名・姓名（由来未確認） | 91,915 | [W](#w) / [N](#n) / [P](#p) / [J](#j) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/personal_name_origin_unconfirmed.html) |
-| `person/actor` | 俳優 | 6,486 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/actor.html) |
-| `person/voice_actor` | 声優 | 661 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/voice_actor.html) |
-| `person/musician` | 歌手・音楽家 | 1,256 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/musician.html) |
+| `person/actor` | 俳優 | 6,487 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/actor.html) |
+| `person/voice_actor` | 声優 | 662 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/voice_actor.html) |
+| `person/musician` | 歌手・音楽家 | 1,258 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/musician.html) |
 | `person/idol` | アイドル | 156 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/idol.html) |
 | `person/comedian` | お笑い芸人 | 1,749 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/comedian.html) |
 | `person/broadcaster` | タレント・モデル・放送・報道 | 1,518 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/broadcaster.html) |
 | `person/online_creator` | 配信者・動画投稿者 | 136 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/online_creator.html) |
-| `person/sports` | スポーツ関係者 | 7,802 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/sports.html) |
+| `person/sports` | スポーツ関係者 | 7,804 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/sports.html) |
 | `person/competitive_games` | 棋士・競技ゲーム選手 | 1,184 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/competitive_games.html) |
-| `person/writer` | 作家・文筆家 | 1,157 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/writer.html) |
+| `person/writer` | 作家・文筆家 | 1,160 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/writer.html) |
 | `person/manga_illustration` | 漫画家・イラストレーター | 214 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/manga_illustration.html) |
 | `person/film_game_creator` | 映画・映像・ゲーム制作者 | 231 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/film_game_creator.html) |
 | `person/art_design` | 美術・写真・建築・デザイン | 937 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/art_design.html) |
-| `person/performing_arts` | 舞台・伝統芸能 | 300 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/performing_arts.html) |
-| `person/science_education` | 研究・技術・教育 | 7,639 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/science_education.html) |
-| `person/politics_public` | 政治・行政・外交・社会運動 | 1,594 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/politics_public.html) |
-| `person/business` | 実業・経営 | 4,012 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/business.html) |
+| `person/performing_arts` | 舞台・伝統芸能 | 301 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/performing_arts.html) |
+| `person/science_education` | 研究・技術・教育 | 7,644 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/science_education.html) |
+| `person/politics_public` | 政治・行政・外交・社会運動 | 1,596 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/politics_public.html) |
+| `person/business` | 実業・経営 | 4,018 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/business.html) |
 | `person/royalty_nobility` | 皇室・王室・貴族 | 287 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/royalty_nobility.html) |
 | `person/other_identified` | その他の特定人物 | 5,001 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/other_identified.html) |
 | `person/thought` | 哲学者・思想家 | 365 | [W](#w) / [N](#n) / [P](#p) + [人物追加](#人物追加の出典) | [詳細](../../app/src/main/assets/licenses/classified/person/thought.html) |
@@ -227,7 +227,7 @@ KNApSAcK KAMPOの処方名・生薬名。KNApSAcK Family © 金谷 重彦（奈�
 
 <!-- BEGIN GENERATED: mhlw -->
 
-採用件数は373件です。上流の確認記録では6件を再分類しています。分類先とSHA-256は[来歴データ](../../tools/classified-dictionaries/category-provenance.json)、出典は[固定した上流レビュー](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/classification/reviews/2026-10-26-business-mhlw.jsonl)に掲載しています。
+採用件数は373件です。上流の確認記録では6件を再分類しています。分類先とSHA-256は[来歴データ](../../tools/classified-dictionaries/category-provenance.json)、出典は[固定した上流レビュー](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/classification/reviews/2026-10-26-business-mhlw.jsonl)に掲載しています。
 
 <!-- END GENERATED: mhlw -->
 
@@ -261,7 +261,7 @@ Mozc由来レコードには、Mozcおよび各辞書入力の条件が適用さ
 
 <!-- BEGIN GENERATED: english -->
 
-英語読み辞書の採用件数は5,138組です。英単語辞書の配布版は `v1.7.289`、生成コミットは `f4c7151ac69d41586135037e658364bf48dae7a8` です。[出典・語彙台帳](https://github.com/KazumaProject/kotlin-kana-kanji-converter/blob/f4c7151ac69d41586135037e658364bf48dae7a8/english-ime/data/catalog/NAMED-VOCABULARY.md)と[動詞訂正表の入力原本](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/dbbb97fc9b7cdd32441d3719b76eb0493fa787a2/english-ime/data/reviewed/reviewed-source.tar.gz)を参照できます。
+英語読み辞書の採用件数は5,138組です。英単語辞書の配布版は `v1.7.291`、生成コミットは `f4c7151ac69d41586135037e658364bf48dae7a8` です。[出典・語彙台帳](https://github.com/KazumaProject/kotlin-kana-kanji-converter/blob/f4c7151ac69d41586135037e658364bf48dae7a8/english-ime/data/catalog/NAMED-VOCABULARY.md)と[動詞訂正表の入力原本](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/dbbb97fc9b7cdd32441d3719b76eb0493fa787a2/english-ime/data/reviewed/reviewed-source.tar.gz)を参照できます。
 
 <!-- END GENERATED: english -->
 
@@ -275,15 +275,15 @@ Mozc由来レコードには、Mozcおよび各辞書入力の条件が適用さ
 
 | 資料 | リポジトリ内原文 | 取得元 |
 | --- | --- | --- |
-| `mozc` | [mozc.txt](../../app/src/main/assets/licenses/sources/mozc.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/MOZC-LICENSE) |
-| `cmudict` | [cmudict.txt](../../app/src/main/assets/licenses/sources/cmudict.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/CMUDICT-LICENSE) |
-| `ipadic-copying` | [ipadic-copying.txt](../../app/src/main/assets/licenses/sources/ipadic-copying.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/IPADIC-COPYING) |
-| `release-data` | [release-data.txt](../../app/src/main/assets/licenses/sources/release-data.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/LICENSE-DATA.md) |
-| `ipadic` | [ipadic.txt](../../app/src/main/assets/licenses/sources/ipadic.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/IPADIC-NOTICE) |
-| `jmdict` | [jmdict.txt](../../app/src/main/assets/licenses/sources/jmdict.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/JMDICT-LICENSE.html) |
-| `data` | [data.txt](../../app/src/main/assets/licenses/sources/data.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/LICENSE-DATA.md) |
-| `corpus` | [corpus.txt](../../app/src/main/assets/licenses/sources/corpus.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/third-party/NOTICE.md) |
-| `converter` | [converter.txt](../../app/src/main/assets/licenses/sources/converter.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/resources/THIRD-PARTY-NOTICES.md) |
+| `mozc` | [mozc.txt](../../app/src/main/assets/licenses/sources/mozc.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/resources/third-party/MOZC-LICENSE) |
+| `cmudict` | [cmudict.txt](../../app/src/main/assets/licenses/sources/cmudict.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/resources/third-party/CMUDICT-LICENSE) |
+| `ipadic-copying` | [ipadic-copying.txt](../../app/src/main/assets/licenses/sources/ipadic-copying.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/resources/third-party/IPADIC-COPYING) |
+| `release-data` | [release-data.txt](../../app/src/main/assets/licenses/sources/release-data.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/LICENSE-DATA.md) |
+| `ipadic` | [ipadic.txt](../../app/src/main/assets/licenses/sources/ipadic.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/resources/third-party/IPADIC-NOTICE) |
+| `jmdict` | [jmdict.txt](../../app/src/main/assets/licenses/sources/jmdict.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/resources/third-party/JMDICT-LICENSE.html) |
+| `data` | [data.txt](../../app/src/main/assets/licenses/sources/data.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/resources/third-party/LICENSE-DATA.md) |
+| `corpus` | [corpus.txt](../../app/src/main/assets/licenses/sources/corpus.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/resources/third-party/NOTICE.md) |
+| `converter` | [converter.txt](../../app/src/main/assets/licenses/sources/converter.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/resources/THIRD-PARTY-NOTICES.md) |
 | `cc-by-sa-4` | [cc-by-sa-4.txt](../../app/src/main/assets/licenses/sources/cc-by-sa-4.txt) | [固定URL](https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt) |
 | `apache-2` | [apache-2.txt](../../app/src/main/assets/licenses/sources/apache-2.txt) | [固定URL](https://www.apache.org/licenses/LICENSE-2.0.txt) |
 | `person` | [person.txt](../../app/src/main/assets/licenses/sources/person.txt) | [固定URL](https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-personal-names/b557dd4c1548cc7c2164d5f8b14170c40cbb6f81/LICENSE) |
@@ -291,13 +291,13 @@ Mozc由来レコードには、Mozcおよび各辞書入力の条件が適用さ
 | `wiki` | [wiki.txt](../../app/src/main/assets/licenses/sources/wiki.txt) | [固定URL](https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-jawiki/57af6adefedab262c295c4bfff71a89902cbe05c/LICENSE) |
 | `neologd` | [neologd.txt](../../app/src/main/assets/licenses/sources/neologd.txt) | [固定URL](https://raw.githubusercontent.com/neologd/mecab-ipadic-neologd/abc61e33d8be3d0ead202e6b1df064c72d5ccf11/COPYING) |
 | `merge-ut` | [merge-ut.txt](../../app/src/main/assets/licenses/sources/merge-ut.txt) | [固定URL](https://raw.githubusercontent.com/utuhiro78/merge-ut-dictionaries/6239884099ddc0c4d5bb1453b20441121d20593e/LICENSE) |
-| `cc-by-4.0` | [cc-by-4.0.txt](../../app/src/main/assets/licenses/sources/cc-by-4.0.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/specialist/notices/CC-BY-4.0.txt) |
-| `cc-by-sa-2.1-jp` | [cc-by-sa-2.1-jp.txt](../../app/src/main/assets/licenses/sources/cc-by-sa-2.1-jp.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/specialist/notices/CC-BY-SA-2.1-JP.txt) |
-| `hyakuyaku` | [hyakuyaku.txt](../../app/src/main/assets/licenses/sources/hyakuyaku.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/specialist/notices/hyakuyaku.txt) |
-| `kampo_core` | [kampo_core.txt](../../app/src/main/assets/licenses/sources/kampo_core.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/specialist/notices/kampo_core.txt) |
-| `kampo_herb` | [kampo_herb.txt](../../app/src/main/assets/licenses/sources/kampo_herb.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/specialist/notices/kampo_herb.txt) |
-| `manbyo` | [manbyo.txt](../../app/src/main/assets/licenses/sources/manbyo.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/141d9e7e9e6367534495f2cf95a27058676d49c3/src/main/specialist/notices/manbyo.txt) |
-| `distribution-licenses` | [distribution-licenses.txt](../../app/src/main/assets/licenses/sources/distribution-licenses.txt) | [固定URL](https://github.com/KazumaProject/kotlin-kana-kanji-converter/releases/download/v1.7.289/DICTIONARY-LICENSES.txt) |
+| `cc-by-4.0` | [cc-by-4.0.txt](../../app/src/main/assets/licenses/sources/cc-by-4.0.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/specialist/notices/CC-BY-4.0.txt) |
+| `cc-by-sa-2.1-jp` | [cc-by-sa-2.1-jp.txt](../../app/src/main/assets/licenses/sources/cc-by-sa-2.1-jp.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/specialist/notices/CC-BY-SA-2.1-JP.txt) |
+| `hyakuyaku` | [hyakuyaku.txt](../../app/src/main/assets/licenses/sources/hyakuyaku.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/specialist/notices/hyakuyaku.txt) |
+| `kampo_core` | [kampo_core.txt](../../app/src/main/assets/licenses/sources/kampo_core.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/specialist/notices/kampo_core.txt) |
+| `kampo_herb` | [kampo_herb.txt](../../app/src/main/assets/licenses/sources/kampo_herb.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/specialist/notices/kampo_herb.txt) |
+| `manbyo` | [manbyo.txt](../../app/src/main/assets/licenses/sources/manbyo.txt) | [固定URL](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b/src/main/specialist/notices/manbyo.txt) |
+| `distribution-licenses` | [distribution-licenses.txt](../../app/src/main/assets/licenses/sources/distribution-licenses.txt) | [固定URL](https://github.com/KazumaProject/kotlin-kana-kanji-converter/releases/download/v1.7.291/DICTIONARY-LICENSES.txt) |
 
 配布の全ライセンス文書 [DICTIONARY-LICENSES.txtの保持原文](../../app/src/main/assets/licenses/sources/distribution-licenses.txt) は公開添付と同じバイト列です。SHA-256は `d3e1367237726876f84be710079fc63a19751c22d80c6cad28c9c5ce9f8e4490` です。
 

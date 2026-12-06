@@ -1,9 +1,9 @@
 {
-  "personSourceSha256": "f012781c9077679da2267dff02b440a310dc9d10875756d2caee9566b77f524a",
-  "revision": "141d9e7e9e6367534495f2cf95a27058676d49c3",
-  "version": "v1.7.289",
+  "personSourceSha256": "9dd72ee0e0c63d96956e7222927bcb43430abd6e86e6c56e8213b0d8a47830a4",
+  "revision": "c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b",
+  "version": "v1.7.291",
   "inputSha256": {
-    "src/main/bin/names.txt": "20562a407ab185c53ade0f3818a36ed310ff730f02718e99f200392b963ce58a",
+    "src/main/bin/names.txt": "1148670c030b5b8b07bedde51a458e6ebbb1c054aff21da1f44a6411cc8f2229",
     "src/main/bin/only_neologd.txt.zip": "64222fa806e424556b662619fb7cba9ac9683f89959afee909dadb112027458e",
     "src/main/bin/only_wiki.txt.zip": "2c3ca451484900edee55ae4ebe79284e1301b077572f64e9100889a5755bed10",
     "src/main/bin/place.txt.zip": "bae15eb6755a2e6aa30d1d9ece7970c7d97d761b6e430c59bc11222f8e2e6f01",
@@ -164,9 +164,12 @@
     "src/main/classification/reviews/2026-11-26-open-candidate-issues_media-followup.jsonl": "5238b686b2339ccd2a4ad2d7c294acbb45c3ccb578d34b02559f5d22ee656273",
     "src/main/classification/reviews/2026-11-26-open-candidate-issues_recheck.jsonl": "f805ae1cc4f282cef88afa778582fa4c071de6839aeedbc7bfbd1210376920a5",
     "src/main/classification/reviews/2026-12-03-japanese-neologisms.jsonl": "300bd1d6519b86a34a028cb0faf1bb5fa5ebc1aaa1b9003ca86b661ab8ba286a",
-    "src/main/classification/reviews/collection-cf7e87c20f1b1c28.jsonl": "0b871422af9c55e7d172b5b0bd9efcfcbae45bdcdebce43bfece67875732addb"
+    "src/main/classification/reviews/2026-12-06-open-candidate-issues.jsonl": "14a149d6909093b94b1bff850fa0bf10d1362c0c4cbe01ecbe0f4841910ed5a3",
+    "src/main/classification/reviews/2026-12-06-open-candidate-issues_demographics.jsonl": "b7ed3c8ed628bd0de9a3d8053c89cf8bb44bd2864ef5963a9435ed3f507906a0",
+    "src/main/classification/reviews/collection-cf7e87c20f1b1c28.jsonl": "0b871422af9c55e7d172b5b0bd9efcfcbae45bdcdebce43bfece67875732addb",
+    "src/main/classification/person-additions/2026-12-06-open-candidate-issues.jsonl": "29ff0e24dad2e795a6ec64cf033455c2210244e14b74bfd7e4093218074edb25"
   },
-  "decisionSha256": "d9687a6fd0595c9adfeb28fadf23bf3089523474eb85e4eecad53e1d8c3c610e",
+  "decisionSha256": "0a08b26d4de9fba9d8356c39393f19f67bcfccf16655978c80c411b523fe2d29",
   "categorySourcePairs": {
     "address": {
       "place": 147777,
@@ -615,181 +618,181 @@
       "wiki": 8182
     },
     "person/actor": {
-      "web": 3817,
-      "neologd": 1472,
       "wiki": 957,
-      "person": 1119
+      "web": 3817,
+      "person": 1120,
+      "neologd": 1472
     },
     "person/art_design": {
-      "neologd": 25,
       "wiki": 120,
+      "person": 17,
       "web": 778,
-      "person": 17
+      "neologd": 25
     },
     "person/broadcaster": {
-      "neologd": 52,
+      "web": 1134,
       "person": 333,
-      "wiki": 111,
-      "web": 1134
+      "neologd": 52,
+      "wiki": 111
     },
     "person/business": {
-      "neologd": 432,
+      "person": 229,
       "web": 2777,
-      "person": 225,
-      "wiki": 769
+      "neologd": 433,
+      "wiki": 770
     },
     "person/comedian": {
       "person": 1715,
-      "wiki": 5,
       "neologd": 24,
-      "web": 17
+      "web": 17,
+      "wiki": 5
     },
     "person/competitive_games": {
-      "person": 1082,
-      "wiki": 7,
       "web": 93,
-      "neologd": 3
+      "person": 1082,
+      "neologd": 3,
+      "wiki": 7
     },
     "person/film_game_creator": {
-      "wiki": 20,
-      "web": 162,
       "person": 59,
+      "web": 162,
+      "wiki": 20,
       "neologd": 16
     },
     "person/given_name_origin_foreign": {
-      "wiki": 25,
+      "neologd": 7,
       "web": 18,
-      "neologd": 7
+      "wiki": 25
     },
     "person/given_name_origin_japanese": {
       "neologd": 606,
-      "wiki": 372,
       "web": 1236,
+      "wiki": 372,
       "person": 288
     },
     "person/given_name_origin_unconfirmed": {
-      "neologd": 1064,
       "wiki": 721,
+      "person": 542,
       "web": 2386,
-      "person": 542
+      "neologd": 1064
     },
     "person/idol": {
       "person": 105,
-      "wiki": 40,
       "web": 106,
+      "wiki": 40,
       "neologd": 3
     },
     "person/manga_illustration": {
       "neologd": 74,
-      "person": 22,
       "web": 126,
+      "person": 22,
       "wiki": 6
     },
     "person/musician": {
-      "person": 507,
+      "person": 509,
       "web": 820,
       "neologd": 78,
       "wiki": 65
     },
     "person/online_creator": {
       "person": 72,
-      "web": 48,
       "wiki": 31,
+      "web": 48,
       "neologd": 25
     },
     "person/other_identified": {
       "neologd": 259,
+      "wiki": 1206,
       "person": 186,
-      "web": 3518,
-      "wiki": 1206
+      "web": 3518
     },
     "person/performing_arts": {
+      "person": 19,
       "web": 229,
       "wiki": 25,
-      "neologd": 40,
-      "person": 18
+      "neologd": 40
     },
     "person/personal_name_origin_foreign": {
       "neologd": 532,
-      "wiki": 728,
+      "web": 1120,
       "person": 107,
-      "web": 1120
+      "wiki": 728
     },
     "person/personal_name_origin_japanese": {
-      "neologd": 14907,
-      "web": 42250,
       "person": 8040,
+      "web": 42250,
+      "neologd": 14907,
       "wiki": 15091,
       "place": 3
     },
     "person/personal_name_origin_unconfirmed": {
-      "person": 10208,
-      "web": 51038,
-      "neologd": 20381,
       "wiki": 19012,
+      "person": 10208,
+      "neologd": 20381,
+      "web": 51038,
       "place": 8
     },
     "person/politics_public": {
       "wiki": 263,
       "web": 1240,
-      "neologd": 49,
-      "person": 53
+      "person": 55,
+      "neologd": 49
     },
     "person/royalty_nobility": {
-      "wiki": 84,
       "neologd": 42,
+      "wiki": 84,
       "web": 160,
       "person": 2
     },
     "person/science_education": {
-      "neologd": 967,
+      "wiki": 1210,
       "web": 5268,
-      "person": 700,
-      "wiki": 1210
+      "neologd": 967,
+      "person": 705
     },
     "person/sports": {
-      "person": 2872,
-      "neologd": 215,
+      "person": 2874,
       "web": 3853,
-      "wiki": 997
+      "wiki": 997,
+      "neologd": 215
     },
     "person/surname_origin_foreign": {
       "web": 21,
-      "neologd": 19,
       "wiki": 31,
+      "neologd": 19,
       "person": 3
     },
     "person/surname_origin_japanese": {
+      "wiki": 4761,
       "neologd": 5403,
       "web": 14234,
-      "wiki": 4761,
       "person": 2170,
       "place": 1
     },
     "person/surname_origin_unconfirmed": {
-      "place": 6,
       "neologd": 5036,
-      "person": 2090,
       "web": 13960,
-      "wiki": 4623
+      "wiki": 4623,
+      "person": 2090,
+      "place": 6
     },
     "person/thought": {
       "person": 357,
-      "wiki": 8,
       "web": 93,
+      "wiki": 8,
       "neologd": 4
     },
     "person/voice_actor": {
-      "person": 395,
-      "wiki": 55,
       "web": 482,
+      "person": 396,
+      "wiki": 55,
       "neologd": 35
     },
     "person/writer": {
       "web": 921,
+      "neologd": 122,
       "wiki": 85,
-      "person": 54,
-      "neologd": 122
+      "person": 57
     },
     "place": {
       "wiki": 14677,
@@ -128982,6 +128985,353 @@
       "source_reading": "すがはらりこ",
       "source_section": "俳優のインタビューに氏名・カナと舞台活動を掲載。",
       "checked_on": "2026-10-30"
+    },
+    {
+      "category_id": "musician",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/429",
+      "left_id": 1851,
+      "reading": "にしやまりく",
+      "right_id": 1851,
+      "source_reading": "にしやま・りく",
+      "source_section": "歌手・音楽家の氏名表記とよみ。",
+      "source_sha256": "755c21c7712da49e0e4e61d42c3998fa4cb68d7fb643b3a9b08e92bd7c2026dc",
+      "source_surface": "西山琳久",
+      "source_url": "https://news.kingrecords.co.jp/2026/08/57688/",
+      "surface": "西山琳久"
+    },
+    {
+      "category_id": "writer",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/429",
+      "left_id": 1851,
+      "occupation_source_url": "https://publications.asahi.com/product/25972.html",
+      "reading": "しばなつこ",
+      "right_id": 1851,
+      "source_reading": "しば・なつこ",
+      "source_section": "『離岸流』著者紹介。",
+      "source_surface": "芝 夏子",
+      "source_url": "https://books.rakuten.co.jp/rb/18841158/",
+      "surface": "芝夏子"
+    },
+    {
+      "category_id": "politics_public",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/429",
+      "left_id": 1851,
+      "reading": "なかのたいせい",
+      "right_id": 1851,
+      "source_reading": "なかの たいせい",
+      "source_section": "政治・行政の氏名表記とよみ。",
+      "source_sha256": "7018d06ad4f19a722c3de8f93c8354f3e6ef579699d0e2277902ac0177bf5021",
+      "source_surface": "中野泰誠",
+      "source_url": "https://www.city.matsuyama.ehime.jp/hodo/202611/nakanosicyosyunin.html",
+      "surface": "中野泰誠"
+    },
+    {
+      "category_id": "musician",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/433",
+      "left_id": 1851,
+      "reading": "きくのじゅんのすけ",
+      "right_id": 1851,
+      "source_reading": "きくの じゅんのすけ",
+      "source_section": "アリオン桐朋音楽賞ピアノ部門の受賞者プロフィール。",
+      "source_surface": "菊野　惇之介",
+      "source_url": "https://www.tohomusic.ac.jp/about/toho-arion/arion-award/02/",
+      "surface": "菊野惇之介"
+    },
+    {
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/433",
+      "left_id": 1851,
+      "reading": "たけまるかずゆき",
+      "right_id": 1851,
+      "source_reading": "たけまる・かずゆき",
+      "source_section": "スポーツ・野球の氏名表記とよみ。",
+      "source_sha256": "49e2e4d1636b0425e241f266a7623a18b810a5d7ae065f67c08f85ea4966dfa7",
+      "source_surface": "竹丸 和幸",
+      "source_url": "https://npb.jp/bis/players/71275152.html",
+      "sport": "baseball",
+      "surface": "竹丸和幸"
+    },
+    {
+      "category_id": "science_education",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/437",
+      "left_id": 1851,
+      "occupation_source_url": "https://www2.sci.hokudai.ac.jp/dept/bio/teacher/koshikawa-shigeyuki",
+      "reading": "こしかわしげゆき",
+      "right_id": 1851,
+      "source_reading": "コシカワ シゲユキ",
+      "source_section": "北海道大学の研究者総覧。",
+      "source_surface": "越川 滋行",
+      "source_url": "https://researchers.general.hokudai.ac.jp/search/detail.html?lang=ja&systemId=4b2482daade90060520e17560c007669",
+      "surface": "越川滋行"
+    },
+    {
+      "category_id": "business",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/437",
+      "left_id": 1851,
+      "occupation_source_url": "https://www.curvesholdings.co.jp/company/company.html",
+      "reading": "ますもとたけし",
+      "right_id": 1851,
+      "source_reading": "ますもと・たけし",
+      "source_section": "経営者・経済人の氏名表記とよみ。",
+      "source_sha256": "6a61029da1e4eba5c339789ce9ee8dcfb0edc1a9c865e13e4da7d68cc60bd58e",
+      "source_surface": "増本岳",
+      "source_url": "https://www.chichi.co.jp/info/chichi/pickup_article/2023/202303_masumoto/",
+      "surface": "増本岳"
+    },
+    {
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/441",
+      "left_id": 1851,
+      "reading": "ほそのゆうさく",
+      "right_id": 1851,
+      "source_reading": "ほその・ゆうさく",
+      "source_section": "スポーツ・ゴルフの氏名表記とよみ。",
+      "source_sha256": "25eabac45e7c468c21c645c29638dd949bd0af5409ba8979d2a3ea159ce3cb5a",
+      "source_surface": "細野勇策",
+      "source_url": "https://www.jgto.org/news/36013",
+      "sport": "golf",
+      "surface": "細野勇策"
+    },
+    {
+      "category_id": "writer",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/446",
+      "left_id": 1851,
+      "reading": "やまおかおうじゅ",
+      "right_id": 1851,
+      "source_reading": "やまおか・おうじゅ",
+      "source_section": "作家・文化人（文学）の氏名表記とよみ。",
+      "source_sha256": "bbc352a2fcd8b1193f5f66d4f649f04bd84969f69db61f1482784e16246bdbd9",
+      "source_surface": "山岡桜寿",
+      "source_url": "https://prtimes.jp/main/html/rd/p/000001384.000012754.html",
+      "surface": "山岡桜寿"
+    },
+    {
+      "category_id": "performing_arts",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/446",
+      "left_id": 1851,
+      "occupation_source_url": "https://www.city.mitaka.lg.jp/c_press/120/120636.html",
+      "reading": "ぐじぇれふりょうま",
+      "right_id": 1851,
+      "source_reading": "ぐじぇれふりょうま",
+      "source_section": "作家・文化人（舞踊）の氏名表記とよみ。",
+      "source_sha256": "01b0fb185a21672c4b464938346528596650adab468d27c253e1412146d37bab",
+      "source_surface": "グジェレフ瞭舞",
+      "source_url": "https://www.vogue.co.jp/article/standout-voices-2026-ryoma-hudzeleu",
+      "surface": "グジェレフ瞭舞"
+    },
+    {
+      "category_id": "business",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/446",
+      "left_id": 1851,
+      "reading": "わたなべけんた",
+      "right_id": 1851,
+      "source_reading": "わたなべ けんた",
+      "source_section": "日本板硝子の人事異動にある姓・名それぞれのルビ。",
+      "source_sha256": "b553d77eb513300d45c6ee0daa583871ad344c3ff112263f2453a4b483279668",
+      "source_surface": "渡邉 謙太",
+      "source_url": "https://www.nsg.co.jp/ja-jp/media/ir-updates/announcements-2026/personnel-changes-20261201",
+      "surface": "渡邉謙太"
+    },
+    {
+      "category_id": "science_education",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/452",
+      "left_id": 1851,
+      "occupation_source_url": "https://jglobal.jst.go.jp/detail?JGLOBAL_ID=201401066258848836",
+      "reading": "いしげりょうへい",
+      "right_id": 1851,
+      "source_reading": "イシゲ リョウヘイ",
+      "source_section": "大学の教員名簿の准教授・高分子構造解析の行。",
+      "source_surface": "石毛 亮平",
+      "source_url": "https://www.titech.ac.jp/student/pdf/life-affiliation-12-r8-chemical-science.pdf#page=7",
+      "surface": "石毛亮平"
+    },
+    {
+      "category_id": "politics_public",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/452",
+      "left_id": 1851,
+      "reading": "たじまひろみつ",
+      "right_id": 1851,
+      "source_reading": "たじま ひろみつ",
+      "source_section": "本人が「田島ひろみつ（田島博光）」と併記。姓の読みは公式ドメインの tajima と照合。",
+      "source_sha256": "7301bdd8c9edf11ad6b16c84836af5a8c49697f00d61a29377c1afccf87a15ff",
+      "source_surface": "田島博光",
+      "source_url": "https://tajima-hiromitsu.jp/",
+      "surface": "田島博光"
+    },
+    {
+      "category_id": "business",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/452",
+      "left_id": 1851,
+      "occupation_source_url": "https://www.marumae.com/ir/pdf/2026_39.pdf#page=9",
+      "reading": "あんどうひろと",
+      "right_id": 1851,
+      "source_reading": "あんどう・ひろと",
+      "source_section": "経営者・経済人の氏名表記とよみ。",
+      "source_sha256": "0e487cba36822d61ba42b0b5c8640a5fee9f41522d1ac3b9999bb5da9f6bd16b",
+      "source_surface": "安藤博音",
+      "source_url": "https://www.japanmetal.com/news-h20261029151324.html",
+      "surface": "安藤博音"
+    },
+    {
+      "category_id": "actor",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/457",
+      "left_id": 1851,
+      "reading": "にしやまともき",
+      "right_id": 1851,
+      "source_reading": "にしやま ともき",
+      "source_section": "俳優・芸能の氏名表記とよみ。",
+      "source_sha256": "e806077b6f486f079d9d376ee1a0806135e840a8c9d8a7e6dc53b07b8d9a3661",
+      "source_surface": "西山智樹",
+      "source_url": "https://prtimes.jp/main/html/rd/p/000001236.000028143.html",
+      "surface": "西山智樹"
+    },
+    {
+      "category_id": "voice_actor",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/457",
+      "left_id": 1851,
+      "reading": "あいやさき",
+      "right_id": 1851,
+      "source_reading": "アイヤ サキ",
+      "source_section": "声優・クリエイターの氏名表記とよみ。",
+      "source_sha256": "bb21943b54a98c9c9a66dde14df322bfea4bec312f368f50f4f7bb0813f0c77a",
+      "source_surface": "藍谷 早咲",
+      "source_url": "https://www.production-ace.co.jp/ace_talent/sakiaiya/",
+      "surface": "藍谷早咲"
+    },
+    {
+      "category_id": "science_education",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/457",
+      "left_id": 1851,
+      "reading": "ふるかわよしひろ",
+      "right_id": 1851,
+      "source_reading": "フルカワ ヨシヒロ",
+      "source_section": "研究者・科学者の氏名表記とよみ。",
+      "source_sha256": "e71b0bc3ae7bffedde49aff91660b9e899f3a8278f77fc0ad294860bdda21c43",
+      "source_surface": "古川 善博",
+      "source_url": "https://www.r-info.tohoku.ac.jp/ja/1b9b0698d192e813bf2010a71dcd7c38.html",
+      "surface": "古川善博"
+    },
+    {
+      "category_id": "business",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/457",
+      "left_id": 1851,
+      "reading": "みやうちつよし",
+      "right_id": 1851,
+      "source_reading": "みやうち つよし",
+      "source_section": "経営者・経済人の氏名表記とよみ。",
+      "source_sha256": "c39e41e5c0ec1a8c95c6a35282ca9b01cb691aff72dd12fd88fcb268e80f8fc0",
+      "source_surface": "宮内 強史",
+      "source_url": "https://www.threebond.co.jp/news/2026/post_179.html",
+      "surface": "宮内強史"
+    },
+    {
+      "category_id": "writer",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/462",
+      "left_id": 1851,
+      "reading": "きしいなおたけ",
+      "right_id": 1851,
+      "source_reading": "キシイ ナオタケ",
+      "source_section": "作家・文化人の氏名表記とよみ。",
+      "source_sha256": "7a6e1ca97a46ccc1492916342261aa9f3189973aa6cab5f3879e93da6bbb3e57",
+      "source_surface": "岸井尚武",
+      "source_url": "https://www.j-n.co.jp/books/978-4-408-56044-1/",
+      "surface": "岸井尚武"
+    },
+    {
+      "category_id": "science_education",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/462",
+      "left_id": 1851,
+      "reading": "はやしやまと",
+      "right_id": 1851,
+      "source_reading": "ハヤシ ヤマト",
+      "source_section": "研究者・科学者の氏名表記とよみ。",
+      "source_sha256": "9346af83bfa3be1ca23943aeb2cea9f34cbf25093b0c2fe7097538ae68a935c0",
+      "source_surface": "林 大和",
+      "source_url": "https://www.r-info.tohoku.ac.jp/ja/0f0d1b529376e73ae8151c5b6a929655.html",
+      "surface": "林大和"
+    },
+    {
+      "category_id": "business",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/462",
+      "left_id": 1851,
+      "reading": "うちださとし",
+      "right_id": 1851,
+      "source_reading": "うちだ さとし",
+      "source_section": "経営者・経済人の氏名表記とよみ。",
+      "source_sha256": "bd313d1ba26db8b032505296544cb9d975488ef41babadff6c64653478802e6c",
+      "source_surface": "内田 智",
+      "source_url": "https://www.sanofi.co.jp/assets/dot-jp/pressreleases/2026/261202.pdf",
+      "surface": "内田智"
+    },
+    {
+      "category_id": "science_education",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/466",
+      "left_id": 1851,
+      "occupation_source_url": "https://web.db.tokushima-u.ac.jp/cgi-bin/edb_browse?EID=60062",
+      "reading": "にしおかやすひこ",
+      "right_id": 1851,
+      "source_reading": "ﾆｼｵｶ ﾔｽﾋｺ",
+      "source_section": "徳島大学教員名簿の呼吸器コースの行。",
+      "source_surface": "西岡 安彦",
+      "source_url": "https://www.tokushima-u.ac.jp/fs/3/5/8/5/3/5/_/tokushima_3004i_meibo.pdf#page=4",
+      "surface": "西岡安彦"
+    },
+    {
+      "category_id": "business",
+      "checked_on": "2026-12-06",
+      "cost": 9400,
+      "issue_url": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/issues/466",
+      "left_id": 1851,
+      "occupation_source_url": "https://www.shimano.com/jp/cms/news/japan/news_detail_4982.html",
+      "reading": "しまのようぞう",
+      "right_id": 1851,
+      "source_reading": "しまの ようぞう",
+      "source_section": "シマノの異動発表の代表取締役会長兼CEOの行。",
+      "source_surface": "島野 容三",
+      "source_url": "https://www.shimano.com/jp/cms/news/japan/3d23d2cf2b6eef5a0098e1619b2a9e8df0e875b3.pdf",
+      "surface": "島野容三"
     }
   ],
   "specialist": {
@@ -129023,9 +129373,9 @@
       "src/main/specialist/sources/hyakuyaku.jsonl.gz": "bbdefe7bec466e25d333adf2971bfd32e12ebf8eccf9e5c1dbe8132eba49027b",
       "src/main/specialist/sources/manbyo.jsonl.gz": "acf4105c8bfff7d7278fb9d2298481b3dae2d6b58eda824f31b3345e6aea9492"
     },
-    "classificationExclusionsSha256": "817c83f5354730c9e1f8a2c327a8e724f20a4f96928aacc4ffb690c09eea0e83",
+    "classificationExclusionsSha256": "4dddc11178c355d0289681136bfb4ae3e5007621a9714f15dfbd5d61a8d2749c",
     "idDefSha256": "07a05a268c3783b7e02b36e4aa591555a2dd19a1f3c93891576740761c154f2d",
-    "existingInventorySha256": "f40765db0618cfa0b2c64faaac56e6ee2513f3ab4e87222be57c1053e26779e5",
+    "existingInventorySha256": "036a0939644eaa56eb52bb0563dc4df97a3147878f1c6ac7e921b331fc664cfb",
     "existingDictionaryIds": [
       "categories/address",
       "categories/agreement",
@@ -129147,7 +129497,7 @@
       "symbol",
       "system"
     ],
-    "existingUniquePairs": 1867207,
+    "existingUniquePairs": 1867272,
     "sourceRows": {
       "collected/collected-terms/cf7e87c20f1b1c28.jsonl": {
         "rows": 2,
@@ -129322,8 +129672,8 @@
       "surface": "桂枝茯苓丸加薏苡仁"
     }
   ],
-  "surfaceOverridesSha256": "e58a11895d19892b55962da8444ed51668b7cf9614860f6c009e59e0e647e717",
+  "surfaceOverridesSha256": "8acf4222cefa95edc52353ef593824bf4b366b8986364e5cca03faec2fba5069",
   "englishCatalogSha256": "dd49edb7e2e106ad683426e3fe97f538fd4d8be5fddedbe0169e8280311c694e",
-  "englishFixtureSha256": "f3721de41a4ba3824a4f03fbb0f9bec0a7de71553ce6de61860641f814039ada",
-  "classifiedFixtureSha256": "192bfdddef124a561ed2871666345e0baafd547898d5f11867e3f154ce109ae4"
+  "englishFixtureSha256": "48d1852121f4c61181e86926edd0b432f28e25f468844702836d3ed6bae139b5",
+  "classifiedFixtureSha256": "dc257ea0acf15063173a90397ac69e8fe04652fac3906ed7bd139fdc25acab87"
 }
