@@ -895,6 +895,14 @@
     <string name="qwerty_glide_commit_previous_candidate_on_new_glide_preference_summary">When starting a new glide while a glide candidate is composing, commit the current first candidate instead of replacing it.</string>
     <string name="qwerty_glide_insert_space_after_committing_previous_candidate_preference_title">Add space after committing previous glide candidate</string>
     <string name="qwerty_glide_insert_space_after_committing_previous_candidate_preference_summary">When committing the previous glide candidate before a new glide, insert a half-width space after it.</string>
+    <string name="qwerty_romaji_glide_category_title">Romaji Glide Input</string>
+    <string name="qwerty_glide_trail_category_title">Glide Input Trail (Japanese &amp; English)</string>
+    <string name="qwerty_romaji_glide_input_preference_title">Glide input for Japanese Romaji QWERTY</string>
+    <string name="qwerty_romaji_glide_input_preference_summary">Swipe across Romaji QWERTY keys to input Hiragana and continuous multi-clause conversion candidates.</string>
+    <string name="qwerty_romaji_glide_delete_by_word_preference_title">Delete slide-to-type by word</string>
+    <string name="qwerty_romaji_glide_delete_by_word_preference_summary">Tap Backspace once to delete the entire trailing glided word.</string>
+    <string name="qwerty_glide_trail_fade_ms_preference_title">Glide trail fade-out duration</string>
+    <string name="qwerty_glide_trail_width_dp_preference_title">Glide trail line width</string>
     <string name="keyboard_theme_title">Keyboard Theme</string>
     <string name="keyboard_theme_summary">Choose the keyboard theme color.\nTo apply changes, please switch the keyboard once.</string>
     <string name="keyboard_theme_dialog_title">Select Base Color</string>

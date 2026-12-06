@@ -471,10 +471,19 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private var glideLastSampleY = 0f
     private var lastNonGlideKeyUpTime = 0L
     private val glideRawPoints = mutableListOf<QwertyInputPointerPoint>()
-    private val glideTrailPoints = mutableListOf<Pair<Float, Float>>()
+    private data class GlideTrailPoint(
+        val x: Float,
+        val y: Float,
+        val timeMs: Long,
+    )
+
+    private val glideTrailPoints = mutableListOf<GlideTrailPoint>()
+    private var glideTrailFadingOut: Boolean = false
+    private var glideTrailFadeDurationMs: Long = 280L
+    private var glideTrailWidthDp: Float = 7.5f
     private val glideTrailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(170, 66, 133, 244)
-        strokeWidth = context.resources.displayMetrics.density * 5f
+        color = Color.argb(210, 66, 133, 244)
+        strokeWidth = context.resources.displayMetrics.density * 7.5f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
         style = Paint.Style.STROKE
@@ -1626,7 +1635,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private val aRowLetterViews: List<QWERTYButton> by lazy {
         listOf(
             binding.keyA, binding.keyS, binding.keyD, binding.keyF, binding.keyG,
-            binding.keyH, binding.keyJ, binding.keyK, binding.keyL
+            binding.keyH, binding.keyJ, binding.keyK, binding.keyAtMark, binding.keyL
         )
     }
 
@@ -1724,9 +1733,19 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         qwertyGlideInputListener = listener
     }
 
+    fun setGlideTrailFadeDurationMs(durationMs: Int) {
+        glideTrailFadeDurationMs = durationMs.coerceIn(100, 800).toLong()
+    }
+
+    fun setGlideTrailWidthDp(widthDp: Float) {
+        glideTrailWidthDp = widthDp.coerceIn(3.0f, 14.0f)
+        glideTrailPaint.strokeWidth = resources.displayMetrics.density * glideTrailWidthDp
+    }
+
     fun getQwertyKeyboardProximityInfo(): QwertyKeyboardProximityInfo {
         val letterViews = getVisibleQwertyLetterViews()
-        val keysWithoutNeighbors = letterViews.mapIndexed { index, view ->
+        val keysWithoutNeighbors = letterViews.mapNotNull { view ->
+            val ch = view.glideKeyCharOrNull() ?: return@mapNotNull null
             val row = when (view) {
                 in qRowLetterViews -> 0
                 in aRowLetterViews -> 1
@@ -1737,7 +1756,6 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 1 -> aRowLetterViews.indexOf(view)
                 else -> zRowLetterViews.indexOf(view)
             }
-            val ch = view.text?.firstOrNull()?.lowercaseChar() ?: ('a' + index)
             val (centerX, centerY) = if (geometry.isDefault) {
                 (view.left + view.width / 2f) to (view.top + view.height / 2f)
             } else KeyboardViewGeometry.centerInParent(view)
@@ -1751,7 +1769,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 columnIndex = column,
                 neighborChars = emptyList()
             )
-        }.filter { it.char in 'a'..'z' }
+        }
 
         val averageKeyWidth = keysWithoutNeighbors.map { it.width }.average().toFloatOrDefault()
         val averageKeyHeight = keysWithoutNeighbors.map { it.height }.average().toFloatOrDefault()
@@ -2026,7 +2044,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     }
 
     private fun handleQwertyGlideTouchEvent(event: MotionEvent): Boolean {
-        if (!qwertyGlideInputMode || romajiModeState.value) {
+        if (!qwertyGlideInputMode) {
             return false
         }
         when (event.actionMasked) {
@@ -2180,6 +2198,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         glideDownTime = event.eventTime
         glideRawPoints.clear()
         glideTrailPoints.clear()
+        glideTrailFadingOut = false
         glideLastSampleX = x
         glideLastSampleY = y
         appendQwertyGlidePoint(x, y, event.eventTime, pointerId, force = true)
@@ -2199,7 +2218,9 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         pointerStartCoords.remove(pointerId)
         flickLockedPointers.add(pointerId)
         glideStarted = true
+        glideTrailFadingOut = false
         qwertyGlideInputListener?.onQwertyGlideStarted()
+        postInvalidateOnAnimation()
     }
 
     private fun isPendingQwertyGlideMoveWithinLongPressBounds(
@@ -2232,7 +2253,11 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 inputPointers = QwertyInputPointers(glideRawPoints.toList()),
                 proximityInfo = getQwertyKeyboardProximityInfo()
             )
-            clearQwertyGlideState(clearTrail = true)
+            glideTrailFadingOut = glideTrailPoints.size >= 2
+            clearQwertyGlideState(clearTrail = !glideTrailFadingOut)
+            if (glideTrailFadingOut) {
+                postInvalidateOnAnimation()
+            }
             clearAllPressed()
             true
         } else {
@@ -2298,8 +2323,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 pointerId = pointerId
             )
         )
-        glideTrailPoints.add(x to y)
-        invalidate()
+        glideTrailPoints.add(GlideTrailPoint(x = x, y = y, timeMs = SystemClock.uptimeMillis()))
+        if (glideStarted) {
+            postInvalidateOnAnimation()
+        }
     }
 
     private fun shouldStartQwertyGlide(event: MotionEvent): Boolean {
@@ -2368,6 +2395,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         glideDownTime = 0L
         glideRawPoints.clear()
         if (clearTrail) {
+            glideTrailFadingOut = false
             glideTrailPoints.clear()
             invalidate()
         }
@@ -2792,6 +2820,27 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             return
         }
 
+        if (qwertyGlideInputMode &&
+            qwertyMode.value == QWERTYMode.Default &&
+            (glideCandidatePointerId == pointerId || isQwertyGlideLetterView(previousView))
+        ) {
+            val currentView = findButtonUnder(x.toInt(), y.toInt())
+            if (currentView != previousView) {
+                previousView?.let {
+                    it.isPressed = false
+                    dismissKeyPreview(pointerId = pointerId)
+                    cancelLongPressForPointer(pointerId)
+                }
+                // While glide input is enabled on the letter layout, never slide-retarget to
+                // another key or show neighbor key popups (and never commit the destination key on lift).
+                // Long-press variation popup selection is handled separately when variationPopup is showing.
+                pointerButtonMap.remove(pointerId)
+                pointerStartCoords.remove(pointerId)
+                suppressedPointerIds.add(pointerId)
+            }
+            return
+        }
+
         val currentView = findButtonUnder(x.toInt(), y.toInt())
         if (currentView != previousView) {
             previousView?.let {
@@ -3170,10 +3219,19 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         return nearestView
     }
 
+    private fun QWERTYButton.glideKeyCharOrNull(): Char? {
+        val ch = text?.singleOrNull()?.lowercaseChar() ?: return null
+        return when {
+            ch in 'a'..'z' -> ch
+            romajiModeState.value && (ch == 'ー' || ch == '-') -> '-'
+            else -> null
+        }
+    }
+
     private fun getVisibleQwertyLetterViews(): List<QWERTYButton> {
         if (qwertyMode.value != QWERTYMode.Default) return emptyList()
         return (qRowLetterViews + aRowLetterViews + zRowLetterViews)
-            .filter { it.isVisible && it.text?.singleOrNull()?.lowercaseChar() in 'a'..'z' }
+            .filter { it.isVisible && it.glideKeyCharOrNull() != null }
     }
 
     private fun isQwertyGlideLetterView(view: View?): Boolean {
@@ -3245,20 +3303,53 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     override fun dispatchDraw(canvas: Canvas) {
         splitSpaceView?.takeIf { it.isVisible }?.let(::syncSplitSpace)
         super.dispatchDraw(canvas)
-        if (glideTrailPoints.size < 2) return
-        glideTrailPath.reset()
-        val first = glideTrailPoints.first()
-        glideTrailPath.moveTo(first.first, first.second)
-        for (i in 1 until glideTrailPoints.size) {
-            val previous = glideTrailPoints[i - 1]
-            val current = glideTrailPoints[i]
-            val midX = (previous.first + current.first) / 2f
-            val midY = (previous.second + current.second) / 2f
-            glideTrailPath.quadTo(previous.first, previous.second, midX, midY)
+        if (!glideStarted && !glideTrailFadingOut) return
+        if (glideTrailPoints.size < 2) {
+            if (glideTrailFadingOut) {
+                glideTrailFadingOut = false
+                glideTrailPoints.clear()
+            }
+            return
         }
-        val last = glideTrailPoints.last()
-        glideTrailPath.lineTo(last.first, last.second)
-        canvas.drawPath(glideTrailPath, glideTrailPaint)
+        val now = SystemClock.uptimeMillis()
+        val fadeMs = glideTrailFadeDurationMs.coerceIn(100L, 800L)
+        while (glideTrailPoints.size > 1 && now - glideTrailPoints.first().timeMs >= fadeMs) {
+            glideTrailPoints.removeAt(0)
+        }
+        if (glideTrailPoints.size < 2 || now - glideTrailPoints.last().timeMs >= fadeMs) {
+            if (!glideStarted) {
+                glideTrailFadingOut = false
+                glideTrailPoints.clear()
+            }
+            return
+        }
+
+        val maxWidthPx = glideTrailWidthDp.coerceIn(3.0f, 14.0f) * resources.displayMetrics.density
+        val minWidthPx = maxWidthPx * 0.16f
+        val baseRgb = glideTrailPaint.color and 0x00FFFFFF
+
+        for (i in 1 until glideTrailPoints.size) {
+            val prev = glideTrailPoints[i - 1]
+            val curr = glideTrailPoints[i]
+            val ageMs = (now - curr.timeMs).coerceIn(0L, fadeMs)
+            val life = (1f - ageMs.toFloat() / fadeMs.toFloat()).coerceIn(0f, 1f)
+            if (life <= 0.01f) continue
+
+            val startX = if (i == 1) prev.x else (glideTrailPoints[i - 2].x + prev.x) * 0.5f
+            val startY = if (i == 1) prev.y else (glideTrailPoints[i - 2].y + prev.y) * 0.5f
+            val endX = if (i == glideTrailPoints.lastIndex) curr.x else (prev.x + curr.x) * 0.5f
+            val endY = if (i == glideTrailPoints.lastIndex) curr.y else (prev.y + curr.y) * 0.5f
+
+            glideTrailPath.reset()
+            glideTrailPath.moveTo(startX, startY)
+            glideTrailPath.quadTo(prev.x, prev.y, endX, endY)
+
+            val alpha = (life * life * 210f).toInt().coerceIn(0, 255)
+            glideTrailPaint.color = (alpha shl 24) or baseRgb
+            glideTrailPaint.strokeWidth = minWidthPx + (maxWidthPx - minWidthPx) * life
+            canvas.drawPath(glideTrailPath, glideTrailPaint)
+        }
+        postInvalidateOnAnimation()
     }
 
     private fun logVariationIfNeeded(

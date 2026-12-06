@@ -21,8 +21,21 @@ add_library(converter_native SHARED
 
 target_include_directories(converter_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
+add_library(sumire_glide SHARED
+    glide/features.cpp
+    glide/sgm_tcn.cpp
+    glide/slm_decoder.cpp
+    glide/english_decoder.cpp
+    glide/jni_bridge.cpp
+)
+
+target_include_directories(sumire_glide PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/glide)
+target_compile_options(sumire_glide PRIVATE -fno-fast-math -ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.)
+target_link_options(sumire_glide PRIVATE -Wl,--build-id=sha1)
+
 find_library(log-lib log)
 if(log-lib)
     target_link_libraries(kana_typo_neon PRIVATE ${log-lib})
     target_link_libraries(converter_native PRIVATE ${log-lib})
+    target_link_libraries(sumire_glide PRIVATE ${log-lib})
 endif()

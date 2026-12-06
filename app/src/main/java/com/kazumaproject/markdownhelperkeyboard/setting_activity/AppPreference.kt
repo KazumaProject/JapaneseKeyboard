@@ -392,13 +392,25 @@ object AppPreference {
         Pair("qwerty_english_direct_input_preference", false)
 
     private val QWERTY_GLIDE_INPUT_PREFERENCE =
-        Pair("qwerty_glide_input_preference", false)
+        Pair("qwerty_glide_input_preference", true)
+
+    private val QWERTY_ROMAJI_GLIDE_INPUT_PREFERENCE =
+        Pair("qwerty_romaji_glide_input_preference", true)
+
+    private val QWERTY_ROMAJI_GLIDE_DELETE_BY_WORD_PREFERENCE =
+        Pair("qwerty_romaji_glide_delete_by_word_preference", true)
+
+    private val QWERTY_GLIDE_TRAIL_FADE_MS_PREFERENCE =
+        Pair("qwerty_glide_trail_fade_ms_preference", 280)
+
+    private val QWERTY_GLIDE_TRAIL_WIDTH_TENTHS_DP_PREFERENCE =
+        Pair("qwerty_glide_trail_width_tenths_dp_preference", 75)
 
     private val QWERTY_GLIDE_COMMIT_PREVIOUS_CANDIDATE_ON_NEW_GLIDE_PREFERENCE =
-        Pair("qwerty_glide_commit_previous_candidate_on_new_glide_preference", false)
+        Pair("qwerty_glide_commit_previous_candidate_on_new_glide_preference", true)
 
     private val QWERTY_GLIDE_INSERT_SPACE_AFTER_COMMITTING_PREVIOUS_CANDIDATE_PREFERENCE =
-        Pair("qwerty_glide_insert_space_after_committing_previous_candidate_preference", false)
+        Pair("qwerty_glide_insert_space_after_committing_previous_candidate_preference", true)
 
     private val QWERTY_ENABLE_FLICK_UP_WINDOW = Pair("qwerty_enable_flick_up_preference", false)
 
@@ -1674,6 +1686,42 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(QWERTY_GLIDE_INPUT_PREFERENCE.first, value)
+        }
+
+    var qwerty_romaji_glide_input_preference: Boolean
+        get() = preferences.getBoolean(
+            QWERTY_ROMAJI_GLIDE_INPUT_PREFERENCE.first,
+            QWERTY_ROMAJI_GLIDE_INPUT_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(QWERTY_ROMAJI_GLIDE_INPUT_PREFERENCE.first, value)
+        }
+
+    var qwerty_romaji_glide_delete_by_word_preference: Boolean
+        get() = preferences.getBoolean(
+            QWERTY_ROMAJI_GLIDE_DELETE_BY_WORD_PREFERENCE.first,
+            QWERTY_ROMAJI_GLIDE_DELETE_BY_WORD_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(QWERTY_ROMAJI_GLIDE_DELETE_BY_WORD_PREFERENCE.first, value)
+        }
+
+    var qwerty_glide_trail_fade_ms_preference: Int
+        get() = preferences.getInt(
+            QWERTY_GLIDE_TRAIL_FADE_MS_PREFERENCE.first,
+            QWERTY_GLIDE_TRAIL_FADE_MS_PREFERENCE.second
+        ).coerceIn(100, 800)
+        set(value) = preferences.edit {
+            it.putInt(QWERTY_GLIDE_TRAIL_FADE_MS_PREFERENCE.first, value.coerceIn(100, 800))
+        }
+
+    var qwerty_glide_trail_width_tenths_dp_preference: Int
+        get() = preferences.getInt(
+            QWERTY_GLIDE_TRAIL_WIDTH_TENTHS_DP_PREFERENCE.first,
+            QWERTY_GLIDE_TRAIL_WIDTH_TENTHS_DP_PREFERENCE.second
+        ).coerceIn(30, 140)
+        set(value) = preferences.edit {
+            it.putInt(QWERTY_GLIDE_TRAIL_WIDTH_TENTHS_DP_PREFERENCE.first, value.coerceIn(30, 140))
         }
 
     var qwerty_glide_commit_previous_candidate_on_new_glide_preference: Boolean
