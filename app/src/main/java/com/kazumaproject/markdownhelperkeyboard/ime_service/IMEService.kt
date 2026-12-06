@@ -280,7 +280,12 @@ import com.kazumaproject.markdownhelperkeyboard.converter.engine.EnglishEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.candidateCaseVariants
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
+import com.kazumaproject.markdownhelperkeyboard.converter.glide.QwertyGlideCandidateProvider
 import com.kazumaproject.markdownhelperkeyboard.converter.glide.QwertyGlidePrebuiltDictionaryLoader
+import com.kazumaproject.markdownhelperkeyboard.converter.glide.RomajiGlideNativeEngine
+import com.kazumaproject.markdownhelperkeyboard.converter.glide.RomajiGlideSegmentTracker
+import com.kazumaproject.qwerty_keyboard.glide.QwertyInputPointers
+import com.kazumaproject.qwerty_keyboard.glide.QwertyKeyboardProximityInfo
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime
 import com.kazumaproject.markdownhelperkeyboard.converter.session.CandidateQueryMode
 import com.kazumaproject.markdownhelperkeyboard.converter.session.ConversionBackend
@@ -2326,11 +2331,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var qwertyRomajiHankakuNumberPreference: Boolean? = false
     private var qwertyRomajiHankakuSymbolPreference: Boolean? = false
     private var qwertyShowPopupWindowPreference: Boolean? = true
-    private var qwertyGlideInputPreference: Boolean = false
+    private var qwertyGlideInputPreference: Boolean = true
+    private var qwertyRomajiGlideInputPreference: Boolean = true
+    private var qwertyRomajiGlideDeleteByWordPreference: Boolean = true
     private var qwertyGlideTrailFadeMsPreference: Int = 280
     private var qwertyGlideTrailWidthDpPreference: Float = 7.5f
-    private var qwertyGlideCommitPreviousCandidateOnNewGlidePreference: Boolean = false
-    private var qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference: Boolean = false
+    private var qwertyGlideCommitPreviousCandidateOnNewGlidePreference: Boolean = true
+    private var qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference: Boolean = true
     private var qwertyShowCursorButtonsPreference: Boolean? = false
     private var qwertyShowNumberButtonsPreference: Boolean? = false
     private var qwertyShowSwitchRomajiEnglishPreference: Boolean? = false
@@ -2543,6 +2550,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private var qwertySwitchNumberKeyWithoutNumberPreference: Boolean? = false
     private var qwertyGlideInputCoordinator: QwertyGlideInputCoordinator? = null
+    private var romajiGlideNativeEngine: RomajiGlideNativeEngine? = null
+    private val romajiGlideSegmentTracker = RomajiGlideSegmentTracker()
     private var suppressNextQwertyGlideSuggestionRefresh: Boolean = false
     private var currentQwertyGlideCompositionText: String? = null
 
@@ -4949,7 +4958,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     isDeleteUpFlickPreference != preferences.isDeleteUpFlickPreference ||
                     isDeleteDownFlickPreference != preferences.isDeleteDownFlickPreference
         val qwertyGlidePreferenceChanged =
-            qwertyGlideInputPreference != preferences.qwertyGlideInputPreference
+            qwertyGlideInputPreference != preferences.qwertyGlideInputPreference ||
+                qwertyRomajiGlideInputPreference != preferences.qwertyRomajiGlideInputPreference
 
         keyboardOrder = preferences.keyboardOrder
         candidateTabOrder = preferences.candidateTabOrder
@@ -5021,6 +5031,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             preferences.qwertyShowSwitchRomajiEnglishPreference
         qwertyEnglishDirectInputPreference = preferences.qwertyEnglishDirectInputPreference
         qwertyGlideInputPreference = preferences.qwertyGlideInputPreference
+        qwertyRomajiGlideInputPreference = preferences.qwertyRomajiGlideInputPreference
+        qwertyRomajiGlideDeleteByWordPreference = preferences.qwertyRomajiGlideDeleteByWordPreference
         qwertyGlideTrailFadeMsPreference = preferences.qwertyGlideTrailFadeMsPreference
         qwertyGlideTrailWidthDpPreference = preferences.qwertyGlideTrailWidthDpPreference
         qwertyGlideCommitPreviousCandidateOnNewGlidePreference =
@@ -5031,6 +5043,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             qwertyGlideInputCoordinator?.cancelPending()
             englishEngine.invalidateQwertyGlideCache()
             currentQwertyGlideCompositionText = null
+            romajiGlideSegmentTracker.clear()
+        }
+        if (qwertyRomajiGlideInputPreference || qwertyGlideInputPreference) {
+            val engine = getOrCreateRomajiGlideEngine()
+            scope.launch(Dispatchers.IO) {
+                engine.ensureLoaded()
+                engine.ensureEnglishLoaded()
+            }
         }
         val dictionaryReloadWillConfigureGlide =
             lastAppliedDictionaryOverrideRevision != Long.MIN_VALUE &&
@@ -7537,8 +7557,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyShowSwitchRomajiEnglishPreference = null
         qwertyEnglishDirectInputPreference = false
         qwertyGlideInputPreference = false
+        qwertyRomajiGlideInputPreference = true
+        qwertyRomajiGlideDeleteByWordPreference = true
         qwertyGlideTrailFadeMsPreference = 280
         qwertyGlideTrailWidthDpPreference = 7.5f
+        romajiGlideSegmentTracker.clear()
+        romajiGlideNativeEngine?.close()
+        romajiGlideNativeEngine = null
         qwertyRomajiShiftConversionPreference = null
         qwertyShowPopupWindowPreference = null
         qwertyEnableFlickUpPreference = null
@@ -11618,7 +11643,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return QwertyGlideInputModeResolver.resolve(
             qwertyGlideInputPreference = qwertyGlideInputPreference,
             isQwertySurfaceActive = surface?.qwertyView?.isVisible == true,
-            currentQwertyRomajiModeForSession = currentQwertyRomajiModeForSession
+            currentQwertyRomajiModeForSession = currentQwertyRomajiModeForSession,
+            qwertyRomajiGlideInputPreference = qwertyRomajiGlideInputPreference,
         )
     }
 
@@ -24419,6 +24445,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun resetInputString() {
+        romajiGlideSegmentTracker.clear()
         Timber.d("resetInputString detect: $bunsetusMultipleDetect [${stringInTail.get()}]")
         val henkanActive = isHenkan.get()
         val tailIsEmpty = stringInTail.get().isEmpty()
@@ -26924,19 +26951,61 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val glideCoordinator = qwertyGlideInputCoordinator
                 ?: QwertyGlideInputCoordinator(
                     scope = scope,
-                    candidateProvider = englishEngine,
+                    candidateProvider = object : QwertyGlideCandidateProvider {
+                        override suspend fun getGlideCandidates(
+                            inputPointers: QwertyInputPointers,
+                            proximityInfo: QwertyKeyboardProximityInfo,
+                            previousText: String,
+                            limit: Int
+                        ): List<Candidate> {
+                            return if (currentQwertyRomajiModeForSession) {
+                                getOrCreateRomajiGlideEngine().getGlideCandidates(
+                                    inputPointers = inputPointers,
+                                    proximityInfo = proximityInfo,
+                                    previousText = previousText,
+                                    limit = limit
+                                )
+                            } else {
+                                val neuralEnglish = getOrCreateRomajiGlideEngine().getEnglishGlideCandidates(
+                                    inputPointers = inputPointers,
+                                    proximityInfo = proximityInfo,
+                                    limit = limit
+                                )
+                                if (neuralEnglish.isNotEmpty()) {
+                                    neuralEnglish
+                                } else {
+                                    englishEngine.getGlideCandidates(
+                                        inputPointers = inputPointers,
+                                        proximityInfo = proximityInfo,
+                                        previousText = previousText,
+                                        limit = limit
+                                    )
+                                }
+                            }
+                        }
+                    },
                     previousTextProvider = { getPreviousTextForQwertyGlide() },
                     onPreviewCandidates = { candidates ->
-                        showQwertyGlideCandidates(candidates, applyFirstCandidate = false)
+                        if (currentQwertyRomajiModeForSession) {
+                            showRomajiQwertyGlidePreviewCandidates(candidates)
+                        } else {
+                            showQwertyGlideCandidates(candidates, applyFirstCandidate = false)
+                        }
                     },
                     onFinalCandidates = { candidates ->
                         feverSoftwareOperation {
-                            showQwertyGlideCandidates(candidates, applyFirstCandidate = true)
+                            if (currentQwertyRomajiModeForSession) {
+                                applyRomajiQwertyGlideCandidates(candidates)
+                            } else {
+                                showQwertyGlideCandidates(candidates, applyFirstCandidate = true)
+                            }
                         }
                     },
                     onGlideStarted = {
                         endCursorSelectionForInput()
-                        commitPreviousQwertyGlideCandidateOnNewGlideIfNeeded()
+                        if (!currentQwertyRomajiModeForSession) {
+                            commitPreviousQwertyGlideCandidateOnNewGlideIfNeeded()
+                        }
                     },
                     onCancel = {},
                     onProcessingChanged = { isProcessing ->
@@ -27527,6 +27596,83 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 undoLastHistoryEntry()
             }
         }
+    }
+
+    private fun getOrCreateRomajiGlideEngine(): RomajiGlideNativeEngine {
+        return romajiGlideNativeEngine ?: synchronized(this) {
+            romajiGlideNativeEngine ?: RomajiGlideNativeEngine(applicationContext).also {
+                romajiGlideNativeEngine = it
+            }
+        }
+    }
+
+    private fun showRomajiQwertyGlidePreviewCandidates(candidates: List<Candidate>) {
+        if (!currentQwertyRomajiModeForSession || candidates.isEmpty()) return
+        if (inputString.value.isNotEmpty()) return
+        setSuggestionAdaptersOnMain(candidates)
+    }
+
+    private fun applyRomajiQwertyGlideCandidates(candidates: List<Candidate>) {
+        if (deferCursorInput { applyRomajiQwertyGlideCandidates(candidates) }) return
+        endCursorSelectionForInput()
+        if (!currentQwertyRomajiModeForSession || candidates.isEmpty()) return
+        val topYomi = candidates.first().string
+        if (topYomi.isEmpty()) return
+
+        clearZenzLiveSlot("romaji qwerty glide")
+        clearDeletedBuffer()
+        refreshEditHistoryUi()
+        if (isHenkan.get()) {
+            isHenkan.set(false)
+            henkanPressedWithBunsetsuDetect = false
+            bunsetusMultipleDetect = false
+        }
+        suggestionClickNum = 0
+        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        currentQwertyGlideCompositionText = null
+        suppressNextQwertyGlideSuggestionRefresh = false
+        onDeleteLongPressUp.set(false)
+        englishSpaceKeyPressed.set(false)
+
+        val currentInput = inputString.value
+        val prefix = if (currentInput.endsWith('n') &&
+            (currentInput.length == 1 || currentInput[currentInput.length - 2] !in 'a'..'z')
+        ) {
+            romajiConverter?.flush(currentInput)?.first ?: currentInput
+        } else {
+            currentInput
+        }
+        val needsInterWordSpace =
+            prefix.isNotEmpty() &&
+                (prefix.last() in 'a'..'z' || prefix.last() in 'A'..'Z') &&
+                (topYomi.first() in 'a'..'z' || topYomi.first() in 'A'..'Z')
+        val appendedSegment = if (needsInterWordSpace) " $topYomi" else topYomi
+        val nextInput = prefix + appendedSegment
+        val rawAlternatives = candidates
+            .drop(1)
+            .map { it.string }
+            .filter { it.isNotEmpty() && it != topYomi }
+            .distinct()
+        val englishAlternatives = rawAlternatives
+            .filter { it.all { ch -> ch in 'a'..'z' } }
+            .take(2)
+        val alternatives = rawAlternatives
+            .filterNot { it.all { ch -> ch in 'a'..'z' } }
+            .take(4)
+        romajiGlideSegmentTracker.recordAppendedSegment(
+            prefixLength = prefix.length,
+            text = appendedSegment,
+            alternatives = alternatives,
+            englishAlternatives = if (prefix.isEmpty() && !topYomi.all { ch -> ch in 'a'..'z' }) {
+                englishAlternatives
+            } else {
+                emptyList()
+            },
+        )
+        fever.noteCharacter()
+        _inputString.update { nextInput }
+        isContinuousTapInputEnabled.set(true)
+        lastFlickConvertedNextHiragana.set(true)
     }
 
     private fun getPreviousTextForQwertyGlide(): String {
@@ -29104,6 +29250,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyGlideInputCoordinator?.cancelPending()
         currentQwertyGlideCompositionText = null
         suppressNextQwertyGlideSuggestionRefresh = false
+        romajiGlideSegmentTracker.clear()
         _inputString.update { "" }
         stringInTail.set("")
         isHenkan.set(false)
@@ -30679,7 +30826,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             latestCandidateSegmentInput = input
             latestCandidateSegmentsByString = candidateSegmentsByString
         }
-        return if (appPreference.candidate_order_override_enable_preference == true) {
+        val ordered = if (appPreference.candidate_order_override_enable_preference == true) {
             measureDebugStage("IMEService.candidateOrderOverride") {
                 candidateOrderOverrideRepository.applyOrderFromSnapshot(
                     input = input,
@@ -30689,6 +30836,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         } else {
             contextRerankedCandidates
+        }
+        return if (currentQwertyRomajiModeForSession) {
+            romajiGlideSegmentTracker.injectDualHitEnglishCandidates(
+                input = input,
+                candidates = ordered,
+            )
+        } else {
+            ordered
         }
     }
 
@@ -32278,6 +32433,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyGlideInputCoordinator?.cancelPending()
         currentQwertyGlideCompositionText = null
         suppressNextQwertyGlideSuggestionRefresh = false
+        romajiGlideSegmentTracker.clear()
         stringInTail.set(afterTail)
         setComposingTextAfterEdit(
             inputString = beforeInput,
@@ -32314,6 +32470,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyGlideInputCoordinator?.cancelPending()
         currentQwertyGlideCompositionText = null
         suppressNextQwertyGlideSuggestionRefresh = false
+        romajiGlideSegmentTracker.clear()
         if (selectionWasActive) {
             clearSelectionActionSession(clearSuggestions = true)
         }
@@ -32625,6 +32782,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         fever.noteCue(FeverCue.DELETE)
         invalidateZeroQueryForEditorMutation()
         clearFunctionKeyConversionSource()
+        if (currentQwertyRomajiModeForSession && qwertyRomajiGlideDeleteByWordPreference) {
+            val poppedSegment = romajiGlideSegmentTracker.popTrailingSegmentIfMatches(insertString)
+            if (poppedSegment != null) {
+                val remaining = insertString.dropLast(poppedSegment.text.length)
+                _inputString.update { remaining }
+                if (remaining.isEmpty() && stringInTail.get().isEmpty()) {
+                    setComposingText("", 0)
+                }
+                return
+            }
+        }
         val length = insertString.length
         when {
             length > 1 -> {
@@ -33352,6 +33520,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyGlideInputCoordinator?.cancelPending()
         currentQwertyGlideCompositionText = null
         suppressNextQwertyGlideSuggestionRefresh = false
+        romajiGlideSegmentTracker.clear()
         clearSelectionActionSession(clearSuggestions = false)
         clearSuggestionStateAfterCommit()
         resetFlagsEnterKeyNotHenkan()

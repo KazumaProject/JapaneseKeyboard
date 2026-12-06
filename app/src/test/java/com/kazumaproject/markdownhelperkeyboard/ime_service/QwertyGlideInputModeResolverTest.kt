@@ -78,4 +78,28 @@ class QwertyGlideInputModeResolverTest {
         assertFalse(romajiOn)
         assertTrue(romajiOff)
     }
+
+    @Test
+    fun romajiGlidePreferenceOnEnablesGlideInRomajiMode() {
+        assertTrue(
+            QwertyGlideInputModeResolver.resolve(
+                qwertyGlideInputPreference = false,
+                isQwertySurfaceActive = true,
+                currentQwertyRomajiModeForSession = true,
+                qwertyRomajiGlideInputPreference = true
+            )
+        )
+    }
+
+    @Test
+    fun romajiGlidePreferenceOnStillRequiresActiveQwertySurface() {
+        assertFalse(
+            QwertyGlideInputModeResolver.resolve(
+                qwertyGlideInputPreference = false,
+                isQwertySurfaceActive = false,
+                currentQwertyRomajiModeForSession = true,
+                qwertyRomajiGlideInputPreference = true
+            )
+        )
+    }
 }

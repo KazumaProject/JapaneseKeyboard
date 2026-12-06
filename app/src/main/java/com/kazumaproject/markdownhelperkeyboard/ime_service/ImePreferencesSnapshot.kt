@@ -112,6 +112,8 @@ data class ImePreferencesSnapshot(
     val qwertyShowSwitchRomajiEnglishPreference: Boolean,
     val qwertyEnglishDirectInputPreference: Boolean,
     val qwertyGlideInputPreference: Boolean,
+    val qwertyRomajiGlideInputPreference: Boolean,
+    val qwertyRomajiGlideDeleteByWordPreference: Boolean,
     val qwertyGlideTrailFadeMsPreference: Int,
     val qwertyGlideTrailWidthDpPreference: Float,
     val qwertyGlideCommitPreviousCandidateOnNewGlidePreference: Boolean,
@@ -467,6 +469,9 @@ data class ImePreferencesSnapshot(
                 qwertyEnglishDirectInputPreference =
                     appPreference.qwerty_english_direct_input_preference,
                 qwertyGlideInputPreference = appPreference.qwerty_glide_input_preference,
+                qwertyRomajiGlideInputPreference = appPreference.qwerty_romaji_glide_input_preference,
+                qwertyRomajiGlideDeleteByWordPreference =
+                    appPreference.qwerty_romaji_glide_delete_by_word_preference,
                 qwertyGlideTrailFadeMsPreference = appPreference.qwerty_glide_trail_fade_ms_preference,
                 qwertyGlideTrailWidthDpPreference =
                     appPreference.qwerty_glide_trail_width_tenths_dp_preference / 10f,
