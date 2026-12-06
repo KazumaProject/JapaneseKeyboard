@@ -195,13 +195,14 @@ class ProseBayesianCandidateReranker(
             timeoutMs = timeoutMs,
         ) ?: return null
         if (result.timedOut || result.scores.size != candidates.size) return null
-        val hasExtCtx = clippedLeft.isNotEmpty() || clippedRight.isNotEmpty()
+        val hasExtCtx = JointCandidateFusion.hasEffectiveExternalContext(clippedLeft, clippedRight)
         val fused = JointCandidateFusion.fuseAndRank(
             candidates = candidates,
             lmScores = result.scores,
             config = fusionConfig,
             hasExternalContext = hasExtCtx,
             rawInputLength = rawInput.length,
+            hasRightContext = clippedRight.isNotBlank(),
         ) ?: return null
         if (com.kazumaproject.markdownhelperkeyboard.BuildConfig.DEBUG && fused.size >= 2) {
             if (fused[0].input.surface != candidates.firstOrNull()?.surface) {

@@ -11,6 +11,7 @@ class Application : Application() {
         super.onCreate()
         // Opening preferences (including directory lookup) happens on AppPreferenceInit.
         AppPreference.startInitialization(this)
+        EmojiCompatStartup.startLoadIfNeeded()
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
         }
