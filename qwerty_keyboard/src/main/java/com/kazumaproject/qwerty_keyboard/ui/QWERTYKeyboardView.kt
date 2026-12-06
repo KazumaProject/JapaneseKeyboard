@@ -2716,7 +2716,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             return
         }
 
-        if (qwertyGlideInputMode) {
+        if (qwertyGlideInputMode &&
+            qwertyMode.value == QWERTYMode.Default &&
+            (glideCandidatePointerId == pointerId || isQwertyGlideLetterView(previousView))
+        ) {
             val currentView = findButtonUnder(x.toInt(), y.toInt())
             if (currentView != previousView) {
                 previousView?.let {
@@ -2724,11 +2727,12 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                     dismissKeyPreview(pointerId = pointerId)
                     cancelLongPressForPointer(pointerId)
                 }
-                // While glide input is enabled, never slide-retarget to another key or show
-                // neighbor key popups (and never commit the destination key on lift).
+                // While glide input is enabled on the letter layout, never slide-retarget to
+                // another key or show neighbor key popups (and never commit the destination key on lift).
                 // Long-press variation popup selection is handled separately when variationPopup is showing.
                 pointerButtonMap.remove(pointerId)
                 pointerStartCoords.remove(pointerId)
+                suppressedPointerIds.add(pointerId)
             }
             return
         }
