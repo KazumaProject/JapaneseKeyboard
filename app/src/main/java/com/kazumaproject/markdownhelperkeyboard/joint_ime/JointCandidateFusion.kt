@@ -201,9 +201,20 @@ object JointCandidateFusion {
         val incumbent = if (incumbentIdx >= 0) candidates[incumbentIdx] else null
         val incumbentIsClean = incumbentIdx >= 0 && channels[incumbentIdx] == EditChannel.CLEAN
         val incumbentLm = if (incumbentIdx >= 0) lmScores[incumbentIdx] else Float.NEGATIVE_INFINITY
+        var bestCleanLm = incumbentLm
+        if (incumbentIsClean) {
+            for (i in candidates.indices) {
+                if (channels[i] == EditChannel.CLEAN && lmScores[i] > bestCleanLm) {
+                    bestCleanLm = lmScores[i]
+                }
+            }
+        }
 
         // Clean-input guard: when Layer A's incumbent Rank #1 is a clean exact reading, suppress
-        // flick-typo / Layer B challengers unless they overcome `cleanTypoNatGate` (+6.5 nats).
+        // flick-typo / Layer B challengers unless they overcome `cleanTypoNatGate` (+6.5 nats)
+        // above the best clean candidate in the pool (`bestCleanLm`). Using `bestCleanLm` prevents
+        // a typo candidate (`人格`) from bypassing the gate when Layer A's Rank #1 is a weaker
+        // clean homophone (`時を書く`) while a natural clean homophone (`字を書く`) is in the pool.
         // Pure dakuten/sokuon omission homophones (`しんく->寝具`, `こうけい->合計`, `しかん->時間`)
         // remain active whenever external left/right context is present.
         val activeIndices = ArrayList<Int>(candidates.size)
@@ -212,7 +223,7 @@ object JointCandidateFusion {
             val c = candidates[i]
             val ch = channels[i]
             val canRescueBrokenClean = incumbent != null &&
-                lmScores[i] >= incumbentLm + config.cleanTypoNatGate &&
+                lmScores[i] >= bestCleanLm + config.cleanTypoNatGate &&
                 c.viterbiCost <= incumbent.viterbiCost + config.cleanTypoMaxViterbiExcess
             val suppress = incumbentIsClean &&
                 !c.isUserOrLearnedExact &&
