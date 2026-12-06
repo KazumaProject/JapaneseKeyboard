@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
+import android.os.Debug
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -155,6 +156,26 @@ class NazunaNumeralOrthographyInstrumentedTest {
                 NumeralCase("", "にしゅうかんかかります", "2週間かかります", "二週間かかります"),
                 NumeralCase("あと", "いっしゅうかん", "1週間", "一週間"),
                 NumeralCase("あと", "にしゅうかん", "2週間", "二週間"),
+                // Newly expanded ordinals, counters, dates, and 2-digit numerals (11..99)
+                NumeralCase("", "いちばんめ", "1番目", "一番目"),
+                NumeralCase("", "にばんめ", "2番目", "二番目"),
+                NumeralCase("", "さんばんめ", "3番目", "三番目"),
+                NumeralCase("", "よんばんめ", "4番目", "四番目"),
+                NumeralCase("", "じゅうばんめ", "10番目", "十番目"),
+                NumeralCase("", "ひとつめ", "1つ目", "一つ目"),
+                NumeralCase("", "いちにちめ", "1日目", "一日目"),
+                NumeralCase("", "いちぎょうめ", "1行目", "一行目"),
+                NumeralCase("", "いちい", "1位", "一位"),
+                NumeralCase("", "さんい", "3位", "三位"),
+                NumeralCase("", "だいいっかい", "第1回", "第一回"),
+                NumeralCase("", "にばん", "2番", "二番"),
+                NumeralCase("", "さんにん", "3人", "三人"),
+                NumeralCase("", "じゅうにねん", "12年", "十二年"),
+                NumeralCase("", "にじゅうねん", "20年", "二十年"),
+                NumeralCase("", "いちがつ", "1月", "一月"),
+                NumeralCase("", "じゅうにがつ", "12月", "十二月"),
+                NumeralCase("", "いちがつついたち", "1月1日", "一月一日"),
+                NumeralCase("", "さんがつみっか", "3月3日", "三月三日"),
             )
 
             var stdPass = 0
@@ -202,6 +223,7 @@ class NazunaNumeralOrthographyInstrumentedTest {
             val safetyCases = listOf(
                 "にほん" to "日本",
                 "ごかい" to "誤解",
+                "いちばん" to "一番",
                 "ひとり" to "一人",
                 "ふたり" to "二人",
                 "いちにち" to "一日",
@@ -209,6 +231,11 @@ class NazunaNumeralOrthographyInstrumentedTest {
                 "じゅうぶん" to "十分",
                 "いっけんや" to "一軒家",
                 "いっぽんみち" to "一本道",
+                "さんみいったい" to "三位一体",
+                "いっこう" to "一行",
+                "ふたつへんじ" to "二つ返事",
+                "やつあたり" to "八つ当たり",
+                "みつあみ" to "三つ編み",
                 "にほんにいきました" to "日本に行きました",
                 "ごかいしました" to "誤解しました",
                 "いちじ" to "一時",
@@ -267,28 +294,58 @@ class NazunaNumeralOrthographyInstrumentedTest {
                 omissionSearchOffsetScore = 2000,
                 predictionConfig = PredictionConfig(),
             )
+            val ordinalSample = engine.getCandidates(
+                input = "いちばんめ",
+                n = 16,
+                enabledDictionaryCategories = emptySet(),
+                userDictionaryRepository = userRepo,
+                learnRepository = null,
+                isOmissionSearchEnable = true,
+                enableTypoCorrectionJapaneseFlick = false,
+                typoCorrectionOffsetScore = 2500,
+                omissionSearchOffsetScore = 2000,
+                predictionConfig = PredictionConfig(),
+            )
             repeat(100) {
                 NumeralCounterOrthography.normalize("いっしゅうかん", numeralSample)
+                NumeralCounterOrthography.normalize("いちばんめ", ordinalSample)
                 NumeralCounterOrthography.normalize("わたしのなまえはなかのです", nonNumeralSample)
             }
             val tNum0 = System.nanoTime()
             repeat(1000) { NumeralCounterOrthography.normalize("いっしゅうかん", numeralSample) }
             val normNumeralUs = (System.nanoTime() - tNum0) / 1_000_000.0
+            val tOrd0 = System.nanoTime()
+            repeat(1000) { NumeralCounterOrthography.normalize("いちばんめ", ordinalSample) }
+            val normOrdinalUs = (System.nanoTime() - tOrd0) / 1_000_000.0
             val tNon0 = System.nanoTime()
             repeat(1000) { NumeralCounterOrthography.normalize("わたしのなまえはなかのです", nonNumeralSample) }
             val normNonNumeralUs = (System.nanoTime() - tNon0) / 1_000_000.0
 
+            // Measure process memory (Java heap, Native heap, PSS) after full benchmark.
+            Runtime.getRuntime().gc()
+            val runtime = Runtime.getRuntime()
+            val javaHeapUsedMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024.0 * 1024.0)
+            val nativeHeapAllocMb = Debug.getNativeHeapAllocatedSize() / (1024.0 * 1024.0)
+            val memInfo = Debug.MemoryInfo()
+            Debug.getMemoryInfo(memInfo)
+            val totalPssMb = memInfo.totalPss / 1024.0
+            val dalvikPssMb = memInfo.dalvikPss / 1024.0
+            val nativePssMb = memInfo.nativePss / 1024.0
+
             layerALatencies.sort()
             layerCLatencies.sort()
             val aP50 = layerALatencies[layerALatencies.size / 2]
+            val aP95 = layerALatencies[(layerALatencies.size * 95) / 100]
+            val aAvg = layerALatencies.average()
             val cP50 = layerCLatencies[layerCLatencies.size / 2]
             val cP95 = layerCLatencies[(layerCLatencies.size * 95) / 100]
+            val cAvg = layerCLatencies.average()
 
             Log.i(
                 "NUMERAL_BENCH",
                 String.format(
                     Locale.US,
-                    "SUMMARY std=%d/%d kana=%d/%d formal=%d/%d safe=%d/%d | LayerA_p50=%.2fms LayerC_p50=%.1fms LayerC_p95=%.1fms | norm_numeral=%.1fus norm_non_numeral=%.2fus",
+                    "SUMMARY std=%d/%d kana=%d/%d formal=%d/%d safe=%d/%d | LayerA p50=%.2fms p95=%.2fms avg=%.2fms | LayerC p50=%.1fms p95=%.1fms avg=%.1fms | norm_week=%.1fus norm_ordinal=%.1fus norm_non_numeral=%.2fus | mem javaHeap=%.1fMiB nativeHeap=%.1fMiB totalPss=%.1fMiB(dalvik=%.1fMiB,native=%.1fMiB)",
                     stdPass,
                     numeralCases.size,
                     kanaPass,
@@ -298,10 +355,19 @@ class NazunaNumeralOrthographyInstrumentedTest {
                     safePass,
                     safetyCases.size,
                     aP50,
+                    aP95,
+                    aAvg,
                     cP50,
                     cP95,
+                    cAvg,
                     normNumeralUs,
+                    normOrdinalUs,
                     normNonNumeralUs,
+                    javaHeapUsedMb,
+                    nativeHeapAllocMb,
+                    totalPssMb,
+                    dalvikPssMb,
+                    nativePssMb,
                 ),
             )
 
