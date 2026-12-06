@@ -187,6 +187,10 @@ class LearnRepository @Inject constructor(
         nowMs: Long = System.currentTimeMillis(),
     ): List<LearnEntity> {
         if (prefix.isEmpty() || limit <= 0) return emptyList()
+        val bucket = getConversionBucket(prefix[0])
+        if (bucket.lengthsDescending.isEmpty() || bucket.lengthsDescending[0] < prefix.length) {
+            return emptyList()
+        }
         val fetchLimit = maxOf(limit * 3, 12)
         val raw = learnDao.predictiveSearchByInput(prefix, prefix.upperBound(), fetchLimit)
         if (raw.size <= 1) return raw.take(limit)
@@ -216,6 +220,32 @@ class LearnRepository @Inject constructor(
         val firstCharacter = input.firstOrNull() ?: return emptyList()
         val bucket = getConversionBucket(firstCharacter)
         return bucket.byLength[input.length]?.get(input).orEmpty()
+    }
+
+    fun isSupportedForResidentSuffix(): Boolean = true
+
+    /**
+     * Zero-substring-on-miss lookup of all learned entries ending at [endPos] inside [fullInput].
+     * Returns pairs of (sPos, LearnEntity).
+     */
+    suspend fun findSuffixMatchesForConversion(
+        fullInput: String,
+        endPos: Int,
+    ): List<Pair<Int, LearnEntity>> {
+        if (endPos <= 0 || endPos > fullInput.length) return emptyList()
+        var result: MutableList<Pair<Int, LearnEntity>>? = null
+        for (sPos in 0 until endPos) {
+            val len = endPos - sPos
+            val bucket = getConversionBucket(fullInput[sPos])
+            val mapForLen = bucket.byLength[len] ?: continue
+            val sub = fullInput.substring(sPos, endPos)
+            val matches = mapForLen[sub] ?: continue
+            val target = result ?: ArrayList<Pair<Int, LearnEntity>>(matches.size).also { result = it }
+            for (entity in matches) {
+                target.add(sPos to entity)
+            }
+        }
+        return result ?: emptyList()
     }
 
     fun all(): Flow<List<LearnEntity>> = learnDao.all()

@@ -42,10 +42,16 @@ class UserDictionaryRepository @Inject constructor(
     }
 
     suspend fun searchByReadingPrefixSuspend(prefix: String, limit: Int): List<UserWord> {
+        if (prefix.isEmpty() || limit <= 0) return emptyList()
+        val bucket = getConversionSnapshot()[prefix[0]] ?: return emptyList()
+        if (bucket.none { it.reading.startsWith(prefix) }) return emptyList()
         return userWordDao.searchByReadingPrefixSuspend(prefix, limit)
     }
 
     suspend fun searchByReadingExactMatchSuspend(prefix: String): List<UserWord> {
+        if (prefix.isEmpty()) return emptyList()
+        val bucket = getConversionSnapshot()[prefix[0]] ?: return emptyList()
+        if (bucket.none { it.reading == prefix }) return emptyList()
         return userWordDao.searchByReadingExactSuspend(prefix)
     }
 
@@ -73,6 +79,33 @@ class UserDictionaryRepository @Inject constructor(
             ?.filter { it.reading == reading }
             ?.toList()
             .orEmpty()
+    }
+
+    suspend fun isEmptyForConversionOrNull(): Boolean? = getConversionSnapshot().isEmpty()
+
+    /**
+     * Zero-substring-on-miss lookup of all user dictionary entries ending at [endPos] in [fullInput].
+     * Returns pairs of (sPos, UserWord).
+     */
+    suspend fun exactSuffixMatchesForConversion(
+        fullInput: String,
+        endPos: Int,
+    ): List<Pair<Int, UserWord>> {
+        if (endPos <= 0 || endPos > fullInput.length) return emptyList()
+        val snapshot = getConversionSnapshot()
+        if (snapshot.isEmpty()) return emptyList()
+        var result: MutableList<Pair<Int, UserWord>>? = null
+        for (sPos in 0 until endPos) {
+            val words = snapshot[fullInput[sPos]] ?: continue
+            val len = endPos - sPos
+            for (word in words) {
+                if (word.reading.length == len && fullInput.regionMatches(sPos, word.reading, 0, len)) {
+                    val target = result ?: ArrayList<Pair<Int, UserWord>>(2).also { result = it }
+                    target.add(sPos to word)
+                }
+            }
+        }
+        return result ?: emptyList()
     }
 
     suspend fun allWordsSuspend(): List<UserWord> {

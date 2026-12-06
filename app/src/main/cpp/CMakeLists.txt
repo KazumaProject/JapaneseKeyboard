@@ -16,6 +16,7 @@ target_include_directories(kana_typo_neon PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_library(converter_native SHARED
     converter_native.cpp
     louds_native.cpp
+    session_native.cpp
     converter_jni.cpp
 )
 

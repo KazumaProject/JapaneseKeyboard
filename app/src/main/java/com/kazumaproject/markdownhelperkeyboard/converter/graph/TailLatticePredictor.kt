@@ -286,18 +286,63 @@ internal object TailLatticePredictor {
         mozcNodeAttributeTable: MozcNodeAttributeTable?,
         spatialPriors: List<SpatialCharPrior?>?,
     ) {
-        if (!predictionConfig.japanesePredictionEnabled) return
+        val nodes = collectTailPredictionNodes(
+            str = str,
+            yomiTrie = yomiTrie,
+            tangoTrie = tangoTrie,
+            tokenArray = tokenArray,
+            succinctBitVectorLBSYomi = succinctBitVectorLBSYomi,
+            succinctBitVectorIsLeafYomi = succinctBitVectorIsLeafYomi,
+            succinctBitVectorTokenArray = succinctBitVectorTokenArray,
+            succinctBitVectorTangoLBS = succinctBitVectorTangoLBS,
+            connectionMatrix = connectionMatrix,
+            predictionConfig = predictionConfig,
+            isOmissionSearchEnable = isOmissionSearchEnable,
+            enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+            omissionSearchOffsetScore = omissionSearchOffsetScore,
+            mozcNodeAttributeTable = mozcNodeAttributeTable,
+            spatialPriors = spatialPriors,
+            hasValidPredecessor = { pos ->
+                pos == 0 || (graph[pos]?.any { it.candidateSource != CandidateSource.UNKNOWN } == true)
+            },
+        )
+        if (nodes.isEmpty()) return
+        val endNodes = graph.computeIfAbsent(str.length) { mutableListOf() }
+        for (node in nodes) {
+            val exists = endNodes.any {
+                (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0 &&
+                    it.sPos == node.sPos && it.tango == node.tango && it.l == node.l && it.r == node.r
+            }
+            if (!exists) endNodes.add(node)
+        }
+    }
+
+    fun collectTailPredictionNodes(
+        str: String,
+        yomiTrie: LOUDSWithTermId,
+        tangoTrie: LOUDS,
+        tokenArray: TokenArray,
+        succinctBitVectorLBSYomi: SuccinctBitVector,
+        succinctBitVectorIsLeafYomi: SuccinctBitVector,
+        succinctBitVectorTokenArray: SuccinctBitVector,
+        succinctBitVectorTangoLBS: SuccinctBitVector,
+        connectionMatrix: ConnectionMatrix.CostTable?,
+        predictionConfig: PredictionConfig,
+        isOmissionSearchEnable: Boolean,
+        enableTypoCorrectionJapaneseFlick: Boolean,
+        typoCorrectionOffsetScore: Int,
+        omissionSearchOffsetScore: Int,
+        mozcNodeAttributeTable: MozcNodeAttributeTable?,
+        spatialPriors: List<SpatialCharPrior?>?,
+        hasValidPredecessor: (Int) -> Boolean,
+    ): List<Node> {
+        if (!predictionConfig.japanesePredictionEnabled) return emptyList()
         val len = str.length
-        if (len < MIN_INPUT_LENGTH || str.isAllHalfWidthAscii() || str.all { it.isDigit() }) return
+        if (len < MIN_INPUT_LENGTH || str.isAllHalfWidthAscii() || str.all { it.isDigit() }) return emptyList()
 
         fun mozcAttrs(leftId: Short): Int =
             mozcNodeAttributeTable?.attributesFor(leftId.toInt()) ?: MozcNodeAttributes.NONE
-
-        fun hasValidPredecessor(pos: Int): Boolean {
-            if (pos == 0) return true
-            val prevNodes = graph[pos] ?: return false
-            return prevNodes.any { it.candidateSource != CandidateSource.UNKNOWN }
-        }
 
         val system2Candidates = ArrayList<Node>(MAX_SYSTEM2_NODES + 4)
         val system1Candidates = ArrayList<Node>(MAX_SYSTEM1_NODES + 4)
@@ -491,22 +536,21 @@ internal object TailLatticePredictor {
         val remainingBudget = (MAX_TOTAL_TAIL_NODES - dedupedSystem2.size).coerceAtLeast(0)
         val dedupedSystem1 = deduplicateNodes(system1Candidates).take(minOf(MAX_SYSTEM1_NODES, remainingBudget))
 
-        if (dedupedSystem2.isEmpty() && dedupedSystem1.isEmpty()) return
+        if (dedupedSystem2.isEmpty() && dedupedSystem1.isEmpty()) return emptyList()
 
-        val endNodes = graph.computeIfAbsent(len) { mutableListOf() }
+        val result = ArrayList<Node>(dedupedSystem2.size + dedupedSystem1.size)
         for (node in dedupedSystem2) {
-            endNodes.add(node)
+            result.add(node)
         }
         for (node in dedupedSystem1) {
-            // Avoid exact duplicate with a System 2 node
-            val exists = endNodes.any {
-                (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0 &&
-                    it.sPos == node.sPos && it.tango == node.tango && it.l == node.l && it.r == node.r
+            val exists = result.any {
+                it.sPos == node.sPos && it.tango == node.tango && it.l == node.l && it.r == node.r
             }
             if (!exists) {
-                endNodes.add(node)
+                result.add(node)
             }
         }
+        return result
     }
 
     private fun insertTopK(list: MutableList<Node>, node: Node, limit: Int) {

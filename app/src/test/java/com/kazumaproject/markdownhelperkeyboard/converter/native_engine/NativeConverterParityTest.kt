@@ -421,6 +421,82 @@ class NativeConverterParityTest {
         assertTrue("Expected zero-copy mmap opener to be re-invoked after idle release", mmapOpenCount >= 2)
     }
 
+    @Test
+    fun residentNativeSessionMatchesKotlinOnLongSentences() = runBlocking {
+        ConverterNativeBridge.forceKotlinFallbackForTest = false
+        assumeTrue("Host libconverter_native not built", ConverterNativeBridge.isAvailable)
+
+        val productionMatrix = productionDictionaryReader().loadConnectionMatrix(DictionaryFileKey.CONNECTION_ID)
+        val engine: KanaKanjiEngine = TestEngineFactory.create(connectionMatrix = productionMatrix)
+        val lexScorer = resolveLexBigramFile()?.let { Int8BilinearLexicalEdgeScorer.fromFile(it) }
+        if (lexScorer != null) engine.configureLexicalEdgeScorer(lexScorer)
+
+        val userDictionaryRepository = mock<UserDictionaryRepository>()
+        whenever(userDictionaryRepository.commonPrefixSearchInUserDict(any())).thenReturn(emptyList())
+        whenever(userDictionaryRepository.exactMatchesForConversion(any())).thenReturn(emptyList())
+
+        val sentences = listOf(
+            "わたしのなまえはなかのです",
+            "きょうはあさからあめがふっていたのでいえをでるのがすこしおっくうでした",
+            "にほんごにゅうりょくのへんかんそくどをちょうぶんでもみりびょうではなくなのびょうれべるまでひきあげるためのあーきてくちゃをけんしょうしています",
+            "きのうのよるおそくまでかいはつしていたぷろじぇくとのばぐがようやくかいけつしたのできょうはすこしはやめにかえってゆっくりやすみたいとおもっていますらいしゅうからはあたらしいきのうのじっそうにもとりかかるよていです",
+        )
+
+        val residentExact = engine.createNativeResidentSession(beamWidth = 20, enableOmission = false)
+            ?: error("Failed to create NativeResidentSession")
+        val residentWin12 = engine.createNativeResidentSession(beamWidth = 20, enableOmission = false)
+            ?: error("Failed to create NativeResidentSession")
+        val residentBest1 = engine.createNativeResidentSession(beamWidth = 20, enableOmission = false)
+            ?: error("Failed to create NativeResidentSession")
+
+        residentExact.use { exact ->
+            residentWin12.use { win12 ->
+                residentBest1.use { best1 ->
+                    for (sentence in sentences) {
+                        val req = KanaKanjiQueryRequest(
+                            input = sentence,
+                            mode = CandidateQueryMode.CONVERSION,
+                            bunsetsuSeparation = false,
+                            n = 8,
+                            enabledDictionaryCategories = emptySet(),
+                            userDictionaryRepository = userDictionaryRepository,
+                            learnRepository = null,
+                            omissionSearchEnabled = false,
+                            typoCorrectionJapaneseFlickEnabled = false,
+                            typoCorrectionQwertyEnglishEnabled = false,
+                            typoCorrectionOffsetScore = 3000,
+                            omissionSearchOffsetScore = 1900,
+                            beamWidth = 20,
+                            collectCandidateSegments = false,
+                        )
+                        ConverterNativeBridge.forceKotlinFallbackForTest = true
+                        val expectedTop = KanaKanjiConversionSession(engine, ConversionBackend.LEGACY)
+                            .query(req).candidates.first { it.type == 1.toByte() }
+                        ConverterNativeBridge.forceKotlinFallbackForTest = false
+
+                        // Incremental char-by-char append through JNI
+                        exact.reset()
+                        win12.reset()
+                        best1.reset()
+                        var lastExact: ConverterNativeBridge.NativeSessionResult? = null
+                        var lastWin12: ConverterNativeBridge.NativeSessionResult? = null
+                        var lastBest1: ConverterNativeBridge.NativeSessionResult? = null
+                        for (i in 1..sentence.length) {
+                            val prefix = sentence.substring(0, i)
+                            lastExact = exact.solve(prefix, nBest = 8, confluenceWindow = 0, best1Only = false)
+                            lastWin12 = win12.solve(prefix, nBest = 8, confluenceWindow = 12, best1Only = false)
+                            lastBest1 = best1.solve(prefix, nBest = 1, confluenceWindow = 0, best1Only = true)
+                        }
+                        assertEquals("Exact Top-1 mismatch on '$sentence'", expectedTop.string, lastExact!!.surfaces[0])
+                        assertEquals("Exact Top-1 cost mismatch on '$sentence'", expectedTop.score, lastExact.costs[0])
+                        assertEquals("Win12 Top-1 mismatch on '$sentence'", expectedTop.string, lastWin12!!.surfaces[0])
+                        assertEquals("Best1 Top-1 mismatch on '$sentence'", expectedTop.string, lastBest1!!.surfaces[0])
+                    }
+                }
+            }
+        }
+    }
+
     private fun List<Candidate>.fingerprint(): List<String> = map {
         "${it.string}|${it.type}|${it.length}|${it.score}|${it.yomi}|${it.leftId}|${it.rightId}|${it.correctionMask}|${it.tailIncompleteSignal}"
     }
