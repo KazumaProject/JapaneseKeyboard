@@ -6573,12 +6573,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (layoutManager?.orientation != LinearLayoutManager.HORIZONTAL) {
                 recyclerView.layoutManager =
                     LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+                recyclerView.recycledViewPool.clear()
                 recyclerView.scrollToPosition(0)
             }
         } else if (recyclerView.layoutManager !is FlexboxLayoutManager) {
             recyclerView.layoutManager = FlexboxLayoutManager(applicationContext).apply {
                 flexDirection = FlexDirection.COLUMN
             }
+            recyclerView.recycledViewPool.clear()
             recyclerView.scrollToPosition(0)
         }
     }
