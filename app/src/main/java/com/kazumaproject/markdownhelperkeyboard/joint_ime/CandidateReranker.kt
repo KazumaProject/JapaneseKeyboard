@@ -149,13 +149,15 @@ interface CandidateReranker {
         }
 
         fun clipLeftContext(text: String, maxChars: Int = MAX_LEFT_CONTEXT_CHARS): String {
-            if (text.length <= maxChars) return text
-            return text.substring(text.length - maxChars)
+            val sanitized = RerankerContextSanitizer.sanitizeFragment(text)
+            if (sanitized.length <= maxChars) return sanitized
+            return sanitized.substring(sanitized.length - maxChars)
         }
 
         fun clipRightContext(text: String, maxChars: Int = MAX_RIGHT_CONTEXT_CHARS): String {
-            if (text.length <= maxChars) return text
-            return text.substring(0, maxChars)
+            val sanitized = RerankerContextSanitizer.sanitizeFragment(text)
+            if (sanitized.length <= maxChars) return sanitized
+            return sanitized.substring(0, maxChars)
         }
     }
 }
