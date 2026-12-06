@@ -70,7 +70,7 @@ data class KanaKanjiQueryResult(
 class KanaKanjiConversionSession(
     private val engine: KanaKanjiEngine,
     val backend: ConversionBackend,
-) {
+) : AutoCloseable {
     private val mutex = Mutex()
     private val incrementalState = if (backend == ConversionBackend.INCREMENTAL_SESSION) {
         engine.createIncrementalSessionState()
@@ -79,6 +79,10 @@ class KanaKanjiConversionSession(
     }
 
     private var measureNBestSelection = false
+
+    override fun close() {
+        incrementalState?.close()
+    }
 
     internal fun enablePerformanceProbe() {
         measureNBestSelection = true

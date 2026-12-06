@@ -521,6 +521,7 @@ object ConverterNativeBridge {
     )
 
     class NativeResidentSession internal constructor(
+        @Volatile
         private var handle: Long,
         private val dictGeneration: Long,
         val beamWidth: Int,
@@ -529,6 +530,8 @@ object ConverterNativeBridge {
         val mozcSegmenterHandle: Long,
         val mozcBoundaryMode: Int,
     ) : AutoCloseable {
+        private val handleLock = ReentrantReadWriteLock()
+
         val isValid: Boolean
             get() = handle != 0L && isAvailable && systemDictGeneration.get() == dictGeneration
 
@@ -538,45 +541,57 @@ object ConverterNativeBridge {
         internal var lastHasLearnRepo: Boolean = false
 
         fun setCancelRevision(revision: Long) {
-            val h = handle
-            if (h != 0L && isAvailable) {
-                nativeSessionSetCancelRevision(h, revision)
+            if (handle == 0L || !isAvailable) return
+            handleLock.read {
+                val h = handle
+                if (h != 0L && isAvailable) {
+                    nativeSessionSetCancelRevision(h, revision)
+                }
             }
         }
 
         fun syncInputOnly(input: String): Boolean {
-            val h = handle
-            if (h == 0L || !isAvailable) return false
+            if (handle == 0L || !isAvailable) return false
             val chars = input.toCharArray()
-            val ok = systemDictLock.read {
-                if (systemDictGeneration.get() != dictGeneration) return@read false
-                nativeSessionSyncInput(h, chars) >= 0
+            val ok = handleLock.read {
+                val h = handle
+                if (h == 0L || !isAvailable) return@read false
+                systemDictLock.read {
+                    if (systemDictGeneration.get() != dictGeneration) return@read false
+                    nativeSessionSyncInput(h, chars) >= 0
+                }
             }
             if (ok) committedInput = input
             return ok
         }
 
         fun nonUnknownTailMask(maxTailLen: Int = 8): Int {
-            val h = handle
-            if (h == 0L || !isAvailable) return 0
-            return systemDictLock.read {
-                if (systemDictGeneration.get() != dictGeneration) return@read 0
-                nativeSessionNonUnknownTailMask(h, maxTailLen)
+            if (handle == 0L || !isAvailable) return 0
+            return handleLock.read {
+                val h = handle
+                if (h == 0L || !isAvailable) return@read 0
+                systemDictLock.read {
+                    if (systemDictGeneration.get() != dictGeneration) return@read 0
+                    nativeSessionNonUnknownTailMask(h, maxTailLen)
+                }
             }
         }
 
         fun clearEphemeralTail() {
-            val h = handle
-            if (h == 0L || !isAvailable) return
-            systemDictLock.read {
-                if (systemDictGeneration.get() != dictGeneration) return@read
-                nativeSessionInjectExternalNodes(
-                    handle = h, endPos = 0,
-                    sPos = null, len = null, l = null, r = null, baseCost = null,
-                    flags = null, corrMask = null, tangoUtf16 = null, tangoOffsets = null,
-                    tangoLens = null, yomiUtf16 = null, yomiOffsets = null, yomiLens = null,
-                    ephemeral = true,
-                )
+            if (handle == 0L || !isAvailable) return
+            handleLock.read {
+                val h = handle
+                if (h == 0L || !isAvailable) return@read
+                systemDictLock.read {
+                    if (systemDictGeneration.get() != dictGeneration) return@read
+                    nativeSessionInjectExternalNodes(
+                        handle = h, endPos = 0,
+                        sPos = null, len = null, l = null, r = null, baseCost = null,
+                        flags = null, corrMask = null, tangoUtf16 = null, tangoOffsets = null,
+                        tangoLens = null, yomiUtf16 = null, yomiOffsets = null, yomiLens = null,
+                        ephemeral = true,
+                    )
+                }
             }
         }
 
@@ -585,8 +600,7 @@ object ConverterNativeBridge {
             nodes: List<com.kazumaproject.graph.Node>,
             ephemeral: Boolean,
         ) {
-            val h = handle
-            if (h == 0L || !isAvailable) return
+            if (handle == 0L || !isAvailable) return
             val count = nodes.size
             if (count == 0) {
                 if (ephemeral) clearEphemeralTail()
@@ -653,26 +667,30 @@ object ConverterNativeBridge {
                 n.yomiUsed.toCharArray(yomiUtf16, yOff)
                 yOff += n.yomiUsed.length
             }
-            systemDictLock.read {
-                if (systemDictGeneration.get() != dictGeneration) return@read
-                nativeSessionInjectExternalNodes(
-                    handle = h,
-                    endPos = endPos,
-                    sPos = sPos,
-                    len = len,
-                    l = l,
-                    r = r,
-                    baseCost = baseCost,
-                    flags = flags,
-                    corrMask = corrMask,
-                    tangoUtf16 = tangoUtf16,
-                    tangoOffsets = tangoOffsets,
-                    tangoLens = tangoLens,
-                    yomiUtf16 = yomiUtf16,
-                    yomiOffsets = yomiOffsets,
-                    yomiLens = yomiLens,
-                    ephemeral = ephemeral,
-                )
+            handleLock.read {
+                val h = handle
+                if (h == 0L || !isAvailable) return@read
+                systemDictLock.read {
+                    if (systemDictGeneration.get() != dictGeneration) return@read
+                    nativeSessionInjectExternalNodes(
+                        handle = h,
+                        endPos = endPos,
+                        sPos = sPos,
+                        len = len,
+                        l = l,
+                        r = r,
+                        baseCost = baseCost,
+                        flags = flags,
+                        corrMask = corrMask,
+                        tangoUtf16 = tangoUtf16,
+                        tangoOffsets = tangoOffsets,
+                        tangoLens = tangoLens,
+                        yomiUtf16 = yomiUtf16,
+                        yomiOffsets = yomiOffsets,
+                        yomiLens = yomiLens,
+                        ephemeral = ephemeral,
+                    )
+                }
             }
         }
 
@@ -683,17 +701,21 @@ object ConverterNativeBridge {
             confluenceWindow: Int = 0,
             best1Only: Boolean = false,
         ): NativeSessionResult? {
-            val h = handle
-            if (h == 0L || !isAvailable) return null
-            val raw = systemDictLock.read {
-                if (systemDictGeneration.get() != dictGeneration) return@read null
-                nativeSessionSolve(
-                    handle = h,
-                    inputUtf16 = input.toCharArray(),
-                    nBest = nBest,
-                    confluenceWindow = confluenceWindow,
-                    best1Only = best1Only,
-                )
+            if (handle == 0L || !isAvailable) return null
+            val chars = input.toCharArray()
+            val raw = handleLock.read {
+                val h = handle
+                if (h == 0L || !isAvailable) return@read null
+                systemDictLock.read {
+                    if (systemDictGeneration.get() != dictGeneration) return@read null
+                    nativeSessionSolve(
+                        handle = h,
+                        inputUtf16 = chars,
+                        nBest = nBest,
+                        confluenceWindow = confluenceWindow,
+                        best1Only = best1Only,
+                    )
+                }
             } ?: return null
             val surfaces = raw[0] as Array<String>
             val costs = raw[1] as IntArray
@@ -719,20 +741,23 @@ object ConverterNativeBridge {
             collectSegments: Boolean = false,
             tailPredRequestedN: Int = 0,
         ): NativeRichSolveResult? {
-            val h = handle
-            if (h == 0L || !isAvailable) return null
-            val raw = systemDictLock.read {
-                if (systemDictGeneration.get() != dictGeneration) return@read null
-                nativeSessionSolveRich(
-                    handle = h,
-                    expectedRevision = expectedRevision,
-                    mode = mode,
-                    nBest = nBest,
-                    confluenceWindow = confluenceWindow,
-                    collectSplits = collectSplits,
-                    collectSegments = collectSegments,
-                    tailPredRequestedN = tailPredRequestedN,
-                )
+            if (handle == 0L || !isAvailable) return null
+            val raw = handleLock.read {
+                val h = handle
+                if (h == 0L || !isAvailable) return@read null
+                systemDictLock.read {
+                    if (systemDictGeneration.get() != dictGeneration) return@read null
+                    nativeSessionSolveRich(
+                        handle = h,
+                        expectedRevision = expectedRevision,
+                        mode = mode,
+                        nBest = nBest,
+                        confluenceWindow = confluenceWindow,
+                        collectSplits = collectSplits,
+                        collectSegments = collectSegments,
+                        tailPredRequestedN = tailPredRequestedN,
+                    )
+                }
             } ?: return null
             val surfaces = raw[0] as Array<String>
             val yomis = raw[1] as Array<String>
@@ -782,17 +807,24 @@ object ConverterNativeBridge {
 
         fun reset() {
             committedInput = ""
-            val h = handle
-            if (h != 0L && isAvailable) {
-                nativeResetConversionSession(h)
+            if (handle == 0L || !isAvailable) return
+            handleLock.read {
+                val h = handle
+                if (h != 0L && isAvailable) {
+                    nativeResetConversionSession(h)
+                }
             }
         }
 
         override fun close() {
-            val h = handle
-            handle = 0L
-            if (h != 0L && isAvailable) {
-                nativeReleaseConversionSession(h)
+            if (handle == 0L) return
+            setCancelRevision(Long.MAX_VALUE)
+            handleLock.write {
+                val h = handle
+                handle = 0L
+                if (h != 0L && isAvailable) {
+                    nativeReleaseConversionSession(h)
+                }
             }
         }
     }

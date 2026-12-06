@@ -2504,6 +2504,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var utilityCandidateConfig: UtilityCandidateConfig = UtilityCandidateConfig()
     private var dateCandidateConfig: DateCandidateConfig = DateCandidateConfig()
     private var predictionConfig: PredictionConfig = PredictionConfig()
+    private val kanaKanjiConversionSessionLock = Any()
     @Volatile
     private var kanaKanjiConversionSession: KanaKanjiConversionSession? = null
     private val candidateRequestTracker = CandidateRequestTracker()
@@ -4618,7 +4619,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         applyImePreferences(preferences)
         conversionBackend = preferences.conversionBackend
-        kanaKanjiConversionSession = null
+        replaceKanaKanjiConversionSession(null)
         editorMutationRevision.restart()
         candidateRequestTracker.restart(
             backend = preferences.conversionBackend,
@@ -4642,9 +4643,36 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainHandler.post { consumeMushroomResult(rejectChangedEditor = resultWasPending) }
     }
 
+    private fun replaceKanaKanjiConversionSession(next: KanaKanjiConversionSession?) {
+        val previous = synchronized(kanaKanjiConversionSessionLock) {
+            val old = kanaKanjiConversionSession
+            kanaKanjiConversionSession = next
+            old
+        }
+        if (previous !== next) {
+            previous?.close()
+        }
+    }
+
+    private fun getOrCreateKanaKanjiConversionSession(
+        engine: KanaKanjiEngine,
+    ): KanaKanjiConversionSession {
+        return synchronized(kanaKanjiConversionSessionLock) {
+            kanaKanjiConversionSession ?: KanaKanjiConversionSession(
+                engine = engine,
+                backend = conversionBackend,
+            ).also { session ->
+                if (BuildConfig.DEBUG && conversionBackend == ConversionBackend.INCREMENTAL_SESSION) {
+                    session.enablePerformanceProbe()
+                }
+                kanaKanjiConversionSession = session
+            }
+        }
+    }
+
     private fun startKanaKanjiConversionSession(backend: ConversionBackend) {
         conversionBackend = backend
-        kanaKanjiConversionSession = KanaKanjiConversionSession(
+        val nextSession = KanaKanjiConversionSession(
             engine = kanaKanjiEngine,
             backend = backend,
         ).also { session ->
@@ -4652,6 +4680,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 session.enablePerformanceProbe()
             }
         }
+        replaceKanaKanjiConversionSession(nextSession)
         candidateRequestTracker.restart(
             backend = backend,
             editorMutationRevision = editorMutationRevision.current(),
@@ -7224,6 +7253,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             inlineAutofillController?.clear()
         }
         clearPhysicalCandidateCompositionSession("finish input")
+        replaceKanaKanjiConversionSession(null)
         super.onFinishInput()
     }
 
@@ -7477,6 +7507,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         englishEngine.cancelQwertyGlideWarmup()
         clearZenzLiveSlot("onDestroy")
         kanaKanjiEngineActivationJob?.cancel()
+        replaceKanaKanjiConversionSession(null)
         suggestionAdapter?.release()
         suggestionAdapter = null
         shortcutAdapter = null
@@ -29893,13 +29924,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             insertString.length >= 2
         if (jointRerankerMayReorder) return null
         val engine = awaitKanaKanjiEngineOrNull() ?: return null
-        val session = kanaKanjiConversionSession ?: KanaKanjiConversionSession(
-            engine = engine,
-            backend = conversionBackend,
-        ).also {
-            if (BuildConfig.DEBUG) it.enablePerformanceProbe()
-            kanaKanjiConversionSession = it
-        }
+        val session = getOrCreateKanaKanjiConversionSession(engine)
         val corrections = CandidateCorrectionPolicy.resolve(
             queryMode = mode,
             keyboardMode = qwertyMode.value,
@@ -30879,15 +30904,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val engine = awaitKanaKanjiEngineOrNull()
             ?: return KanaKanjiQueryResult(candidates = emptyList())
         awaitSystemUserDictionaryLoad()
-        val session = kanaKanjiConversionSession ?: KanaKanjiConversionSession(
-            engine = engine,
-            backend = conversionBackend,
-        ).also {
-            if (BuildConfig.DEBUG) {
-                it.enablePerformanceProbe()
-            }
-            kanaKanjiConversionSession = it
-        }
+        val session = getOrCreateKanaKanjiConversionSession(engine)
         val corrections = CandidateCorrectionPolicy.resolve(
             queryMode = mode,
             keyboardMode = qwertyMode.value,

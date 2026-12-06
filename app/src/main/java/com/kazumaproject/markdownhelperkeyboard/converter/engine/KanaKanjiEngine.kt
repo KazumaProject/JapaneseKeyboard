@@ -150,7 +150,13 @@ class KanaKanjiEngine {
     class IncrementalSessionState internal constructor(
         internal val graphState: GraphBuilder.SessionState,
         internal val pathState: FindPath.SessionState,
-    ) {
+    ) : AutoCloseable {
+        private val residentSessionLock = Any()
+
+        @Volatile
+        internal var isClosed: Boolean = false
+            private set
+
         @Volatile
         internal var residentSession: com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeResidentSession? = null
 
@@ -180,8 +186,46 @@ class KanaKanjiEngine {
         }
 
         internal fun closeResidentSession() {
-            val s = residentSession
-            residentSession = null
+            val s = synchronized(residentSessionLock) {
+                val current = residentSession
+                residentSession = null
+                current
+            }
+            s?.close()
+        }
+
+        internal fun installResidentSession(
+            created: com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeResidentSession?,
+        ): com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeResidentSession? {
+            if (created == null) return null
+            var rejected = false
+            val displaced = synchronized(residentSessionLock) {
+                if (isClosed) {
+                    rejected = true
+                    null
+                } else {
+                    val previous = residentSession
+                    residentSession = created
+                    previous
+                }
+            }
+            if (rejected) {
+                created.close()
+                return null
+            }
+            if (displaced !== created) {
+                displaced?.close()
+            }
+            return created
+        }
+
+        override fun close() {
+            val s = synchronized(residentSessionLock) {
+                isClosed = true
+                val current = residentSession
+                residentSession = null
+                current
+            }
             s?.close()
         }
 
@@ -260,6 +304,7 @@ class KanaKanjiEngine {
         omissionOffsetScore: Int,
         useMozcSegmenter: Boolean,
     ): com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeResidentSession? {
+        if (state.isClosed) return null
         val mozcEnabled = useMozcSegmenter && isMozcParityEnabled()
         val mozcHandle = if (mozcEnabled) mozcSegmenter?.nativeHandle ?: 0L else 0L
         val mozcMode = if (mozcEnabled && mozcHandle != 0L) 3 else 0
@@ -276,14 +321,14 @@ class KanaKanjiEngine {
             return existing
         }
         state.closeResidentSession()
+        if (state.isClosed) return null
         val created = createNativeResidentSession(
             beamWidth = beamWidth,
             enableOmission = enableOmission,
             omissionOffsetScore = omissionOffsetScore,
             useMozcSegmenter = useMozcSegmenter,
         )
-        state.residentSession = created
-        return created
+        return state.installResidentSession(created)
     }
 
     private fun isPureJapaneseForResidentSession(input: String): Boolean {
