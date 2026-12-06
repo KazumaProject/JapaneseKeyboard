@@ -2,6 +2,21 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <PreferenceCategory android:title="@string/qwerty_romaji_glide_category_title">
+        <SwitchPreferenceCompat
+            android:key="qwerty_romaji_glide_input_preference"
+            android:defaultValue="true"
+            android:title="@string/qwerty_romaji_glide_input_preference_title"
+            app:summary="@string/qwerty_romaji_glide_input_preference_summary" />
+
+        <SwitchPreferenceCompat
+            android:key="qwerty_romaji_glide_delete_by_word_preference"
+            android:defaultValue="true"
+            android:dependency="qwerty_romaji_glide_input_preference"
+            android:title="@string/qwerty_romaji_glide_delete_by_word_preference_title"
+            app:summary="@string/qwerty_romaji_glide_delete_by_word_preference_summary" />
+    </PreferenceCategory>
+
     <PreferenceCategory android:title="@string/qwerty_romaji_category_title">
         <ListPreference
             android:defaultValue="japanese"
@@ -12,7 +27,6 @@
             app:useSimpleSummaryProvider="true" />
 
         <Preference android:key="qwerty_gap_preference" android:title="@string/qwerty_gap_title" android:summary="@string/qwerty_gap_summary" />
-
 
         <SwitchPreferenceCompat
             android:defaultValue="false"
