@@ -22,6 +22,7 @@ data class EnglishGlideWordCandidate(
 
 class RomajiGlideNativeEngine(
     private val appContext: Context,
+    private val isBundledEnglishDictionaryActive: () -> Boolean = { true },
 ) : QwertyGlideCandidateProvider {
 
     private val nativeLock = Any()
@@ -196,6 +197,7 @@ class RomajiGlideNativeEngine(
         proximityInfo: QwertyKeyboardProximityInfo,
         topK: Int = 12,
     ): List<EnglishGlideWordCandidate> {
+        if (!isBundledEnglishDictionaryActive()) return emptyList()
         if (!ensureEnglishLoaded()) return emptyList()
         val norm = normalizeSwipe(inputPointers, proximityInfo) ?: return emptyList()
 

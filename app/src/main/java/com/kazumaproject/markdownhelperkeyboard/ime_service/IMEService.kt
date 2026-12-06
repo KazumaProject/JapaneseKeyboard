@@ -26966,11 +26966,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     limit = limit
                                 )
                             } else {
-                                val neuralEnglish = getOrCreateRomajiGlideEngine().getEnglishGlideCandidates(
-                                    inputPointers = inputPointers,
-                                    proximityInfo = proximityInfo,
-                                    limit = limit
-                                )
+                                val useBundledEnglishGlide =
+                                    !dictionarySourceResolver.shouldUseOverrideCategory(
+                                        DictionaryCategory.ENGLISH
+                                    )
+                                val neuralEnglish = if (useBundledEnglishGlide) {
+                                    getOrCreateRomajiGlideEngine().getEnglishGlideCandidates(
+                                        inputPointers = inputPointers,
+                                        proximityInfo = proximityInfo,
+                                        limit = limit
+                                    )
+                                } else {
+                                    emptyList()
+                                }
                                 if (neuralEnglish.isNotEmpty()) {
                                     neuralEnglish
                                 } else {
@@ -27600,7 +27608,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun getOrCreateRomajiGlideEngine(): RomajiGlideNativeEngine {
         return romajiGlideNativeEngine ?: synchronized(this) {
-            romajiGlideNativeEngine ?: RomajiGlideNativeEngine(applicationContext).also {
+            romajiGlideNativeEngine ?: RomajiGlideNativeEngine(
+                appContext = applicationContext,
+                isBundledEnglishDictionaryActive = {
+                    !dictionarySourceResolver.shouldUseOverrideCategory(DictionaryCategory.ENGLISH)
+                },
+            ).also {
                 romajiGlideNativeEngine = it
             }
         }

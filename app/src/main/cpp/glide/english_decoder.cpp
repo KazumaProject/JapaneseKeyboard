@@ -5,9 +5,6 @@
 #include <cstring>
 #include <fstream>
 #include <unordered_map>
-#ifdef __ANDROID__
-#include <android/log.h>
-#endif
 
 namespace sumire::glide {
 
@@ -614,30 +611,6 @@ std::vector<KanaCandidate> GlideEngine::decode_romaji_hybrid_swipe(
             }
         }
     }
-
-#ifdef __ANDROID__
-    if (!ja_cands.empty()) {
-        const KanaCandidate& jt = ja_cands.front();
-        __android_log_print(
-            ANDROID_LOG_DEBUG,
-            "SumireGlideHybrid",
-            "frames=%d pick=%s | JA=%s (ctc=%.2f lm=%.2f tot=%.2f) | EN=%s (ctc=%.2f pr=%.2f tot=%.2f oov=%d)",
-            n_frames,
-            prefer_english ? "EN" : "JA",
-            jt.hiragana.c_str(), jt.ctc_score, jt.lm_score, jt.total_score,
-            en_top.word.c_str(), en_top.ctc_score, en_top.prior_score, en_top.total_score,
-            en_top.is_oov ? 1 : 0);
-    } else {
-        __android_log_print(
-            ANDROID_LOG_DEBUG,
-            "SumireGlideHybrid",
-            "frames=%d pick=%s | JA=<empty> | EN=%s (ctc=%.2f pr=%.2f tot=%.2f oov=%d)",
-            n_frames,
-            prefer_english ? "EN" : "JA",
-            en_top.word.c_str(), en_top.ctc_score, en_top.prior_score, en_top.total_score,
-            en_top.is_oov ? 1 : 0);
-    }
-#endif
 
     if (!prefer_english) {
         // Dual-hit English alternative (iOS 18 style):
