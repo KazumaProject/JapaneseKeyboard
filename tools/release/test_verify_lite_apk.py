@@ -51,6 +51,14 @@ class LiteApkTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             lite_apk.verify_apk(self.fixture(directory))
 
+    def test_sumire_glide_native_library_is_allowed_in_lite(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            lite_apk.verify_apk(self.fixture(directory, extra='lib/arm64-v8a/libsumire_glide.so'))
+            lite_apk.verify_apk(
+                self.fixture(directory, compression='zstd', extra='lib/arm64-v8a/libsumire_glide.so'),
+                'zstd',
+            )
+
     def test_valid_zstandard_packaging_passes(self):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             lite_apk.verify_apk(self.fixture(directory, compression='zstd'), 'zstd')

@@ -3941,7 +3941,7 @@ class KanaKanjiEngine {
             )
         } else {
             val connectionMatrix = connectionMatrixSnapshot()
-            findPath.backwardAStar(
+            val rawNBest = findPath.backwardAStar(
                 originalInput = input,
                 graph = graph,
                 length = input.length,
@@ -3953,6 +3953,7 @@ class KanaKanjiEngine {
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
             )
+            NumeralCounterOrthography.normalize(input, rawNBest)
         }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)

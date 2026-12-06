@@ -35,6 +35,7 @@ LEGACY_ASSETS = (
 
 
 ZSTD_LIBRARY = re.compile(r'lib/[^/]+/libzstd-jni-[^/]+\.so')
+GLIDE_LIBRARY = re.compile(r'lib/[^/]+/libsumire_glide\.so')
 
 
 @contextmanager
@@ -106,6 +107,8 @@ def verify_apk(apk, compression='xz'):
         for name in sorted(names):
             if compression == 'zstd' and ZSTD_LIBRARY.fullmatch(name):
                 has_zstd = True
+            elif GLIDE_LIBRARY.fullmatch(name):
+                continue
             elif name.startswith('lib/') or name.lower().endswith(('.gguf', '.tflite', '.litertlm')):
                 raise ValueError(f'{apk}: unexpected native library or AI model in Lite: {name}')
         if compression == 'zstd' and not has_zstd:
