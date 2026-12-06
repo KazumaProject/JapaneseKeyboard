@@ -3,12 +3,14 @@ package com.kazumaproject.markdownhelperkeyboard
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Rect
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.inspector.WindowInspector
 import android.widget.PopupWindow
 import android.widget.TextView
@@ -72,24 +74,18 @@ class PopupPositionVerificationDeviceTest {
             )
 
             ActivityScenario.launch<FastInputHostActivity>(Intent(context, FastInputHostActivity::class.java)).use { scenario ->
-                scenario.onActivity { it.restartEditorInput(clearText = true) }
-                SystemClock.sleep(300)
-
-                var qwertyView: View? = null
-                await("QWERTYKeyboardView in real IME") {
-                    ins.runOnMainSync {
-                        val roots = WindowInspector.getGlobalWindowViews()
-                        for (root in roots) {
-                            val qv = findViewByClassName(root, "QWERTYKeyboardView")
-                            if (qv != null && qv.isShown) {
-                                qwertyView = qv
-                                break
-                            }
-                        }
-                    }
-                    qwertyView != null
+                var hostDecorView: View? = null
+                scenario.onActivity {
+                    hostDecorView = it.window.decorView
+                    it.restartEditorInput(clearText = true)
                 }
-                verifyQwertyPopupOnView(requireNotNull(qwertyView), skin = null)
+
+                val qwertyView = waitForImeViewReady(
+                    viewClassName = "QWERTYKeyboardView",
+                    requiredKeyLabels = listOf("q", "g", "a", "p", "m", "w", "l"),
+                    hostDecorView = hostDecorView,
+                )
+                verifyQwertyPopupOnView(qwertyView, skin = null)
             }
         } finally {
             restorePreferences(prefs, savedPrefs)
@@ -140,39 +136,48 @@ class PopupPositionVerificationDeviceTest {
             val cy = keyRect.exactCenterY()
             val down = SystemClock.uptimeMillis()
             injectTouch(MotionEvent.ACTION_DOWN, down, down, cx, cy)
-            SystemClock.sleep(80)
 
             var snapshot: PopupSnapshot? = null
-            ins.runOnMainSync {
-                val field = kbView.javaClass.getDeclaredField("keyPreviewPopups").apply { isAccessible = true }
-                @Suppress("UNCHECKED_CAST")
-                val popups = field.get(kbView) as Map<Int, PopupWindow>
-                val popup = popups.values.firstOrNull()
-                assertNotNull("Expected showing popup for key '$keyLabel' ($passLabel, skin=$skin)", popup)
-                assertTrue("Popup should be showing for '$keyLabel' ($passLabel)", popup!!.isShowing)
-                val content = popup.contentView
-                val loc = IntArray(2)
-                content.getLocationOnScreen(loc)
-                val tv = if (content is TextView) content else content.findViewById(com.kazumaproject.qwerty_keyboard.R.id.preview_text)
-                snapshot = PopupSnapshot(
-                    rect = Rect(loc[0], loc[1], loc[0] + content.width, loc[1] + content.height),
-                    padLeft = tv?.paddingLeft ?: 0,
-                    padTop = tv?.paddingTop ?: 0,
-                    padRight = tv?.paddingRight ?: 0,
-                    padBottom = tv?.paddingBottom ?: 0,
-                    text = tv?.text?.toString().orEmpty(),
-                    popupIdentity = System.identityHashCode(popup),
-                )
+            try {
+                await("showing popup for key '$keyLabel' ($passLabel, skin=$skin)") {
+                    ins.runOnMainSync {
+                        val field = kbView.javaClass.getDeclaredField("keyPreviewPopups").apply { isAccessible = true }
+                        @Suppress("UNCHECKED_CAST")
+                        val popups = field.get(kbView) as Map<Int, PopupWindow>
+                        val popup = popups.values.firstOrNull()
+                        if (popup != null && popup.isShowing) {
+                            val content = popup.contentView
+                            if (content != null && content.width > 0 && content.height > 0) {
+                                val loc = IntArray(2)
+                                content.getLocationOnScreen(loc)
+                                val tv = if (content is TextView) content else content.findViewById(com.kazumaproject.qwerty_keyboard.R.id.preview_text)
+                                snapshot = PopupSnapshot(
+                                    rect = Rect(loc[0], loc[1], loc[0] + content.width, loc[1] + content.height),
+                                    padLeft = tv?.paddingLeft ?: 0,
+                                    padTop = tv?.paddingTop ?: 0,
+                                    padRight = tv?.paddingRight ?: 0,
+                                    padBottom = tv?.paddingBottom ?: 0,
+                                    text = tv?.text?.toString().orEmpty(),
+                                    popupIdentity = System.identityHashCode(popup),
+                                )
+                            }
+                        }
+                    }
+                    snapshot != null
+                }
+            } finally {
+                injectTouch(MotionEvent.ACTION_UP, down, SystemClock.uptimeMillis(), cx, cy)
             }
 
-            injectTouch(MotionEvent.ACTION_UP, down, SystemClock.uptimeMillis(), cx, cy)
-            SystemClock.sleep(120)
-
-            ins.runOnMainSync {
-                val f1 = kbView.javaClass.getDeclaredField("keyPreviewPopups").apply { isAccessible = true }
-                val f2 = kbView.javaClass.getDeclaredField("deferredPopupDismissals").apply { isAccessible = true }
-                assertTrue("keyPreviewPopups should be empty after UP", (f1.get(kbView) as Map<*, *>).isEmpty())
-                assertTrue("deferredPopupDismissals should be empty after hold", (f2.get(kbView) as Map<*, *>).isEmpty())
+            await("popup dismissal for key '$keyLabel' ($passLabel)") {
+                var dismissed = false
+                ins.runOnMainSync {
+                    val f1 = kbView.javaClass.getDeclaredField("keyPreviewPopups").apply { isAccessible = true }
+                    val f2 = kbView.javaClass.getDeclaredField("deferredPopupDismissals").apply { isAccessible = true }
+                    dismissed = (f1.get(kbView) as Map<*, *>).isEmpty() &&
+                        (f2.get(kbView) as Map<*, *>).isEmpty()
+                }
+                dismissed
             }
             return requireNotNull(snapshot)
         }
@@ -255,31 +260,46 @@ class PopupPositionVerificationDeviceTest {
             )
 
             ActivityScenario.launch<FastInputHostActivity>(Intent(context, FastInputHostActivity::class.java)).use { scenario ->
-                scenario.onActivity { it.restartEditorInput(clearText = true) }
-                SystemClock.sleep(300)
+                var hostDecorView: View? = null
+                scenario.onActivity {
+                    hostDecorView = it.window.decorView
+                    it.restartEditorInput(clearText = true)
+                }
 
                 val keyLabels = listOf("あ", "か", "さ", "た", "な", "わ")
+                val flickView = waitForImeViewReady(
+                    viewClassName = "FlickKeyboardView",
+                    requiredKeyLabels = keyLabels,
+                    hostDecorView = hostDecorView,
+                )
                 val keyRects = LinkedHashMap<String, Rect>()
-                var flickViewRef: View? = null
+                ins.runOnMainSync {
+                    for (lbl in keyLabels) {
+                        val tv = requireNotNull(findTextViewByLabel(flickView, lbl)) {
+                            "Key '$lbl' not found in FlickKeyboardView"
+                        }
+                        val loc = IntArray(2)
+                        tv.getLocationOnScreen(loc)
+                        keyRects[lbl] = Rect(loc[0], loc[1], loc[0] + tv.width, loc[1] + tv.height)
+                    }
+                }
 
-                await("Sumire FlickKeyboardView") {
-                    ins.runOnMainSync {
-                        val roots = WindowInspector.getGlobalWindowViews()
-                        for (root in roots) {
-                            val fv = findViewByClassName(root, "FlickKeyboardView")
-                            if (fv != null && fv.isShown) {
-                                flickViewRef = fv
-                                keyRects.clear()
-                                for (lbl in keyLabels) {
-                                    val tv = findTextViewByLabel(fv, lbl) ?: continue
-                                    val loc = IntArray(2)
-                                    tv.getLocationOnScreen(loc)
-                                    keyRects[lbl] = Rect(loc[0], loc[1], loc[0] + tv.width, loc[1] + tv.height)
-                                }
-                            }
+                fun findShowingTfbiPopup(): PopupWindow? {
+                    val controllers = buildList<Any> {
+                        for (fieldName in listOf("tfbiControllers", "stickyTfbiControllers")) {
+                            val f = flickView.javaClass.getDeclaredField(fieldName).apply { isAccessible = true }
+                            @Suppress("UNCHECKED_CAST")
+                            addAll(f.get(flickView) as List<Any>)
                         }
                     }
-                    flickViewRef != null && keyRects.size == keyLabels.size
+                    for (ctrl in controllers) {
+                        val pwField = ctrl.javaClass.getDeclaredField("popupWindow").apply { isAccessible = true }
+                        val pw = pwField.get(ctrl) as? PopupWindow
+                        if (pw != null && pw.isShowing) {
+                            return pw
+                        }
+                    }
+                    return null
                 }
 
                 fun pressAndCaptureTfbiPopup(label: String): PopupSnapshot {
@@ -288,44 +308,40 @@ class PopupPositionVerificationDeviceTest {
                     val cy = kr.exactCenterY()
                     val down = SystemClock.uptimeMillis()
                     injectTouch(MotionEvent.ACTION_DOWN, down, down, cx, cy)
-                    SystemClock.sleep(60)
-                    // Move left to stage 1 ('い'/'き'/'し'...) so popup shows 2nd-stage petals too
-                    injectTouch(MotionEvent.ACTION_MOVE, down, SystemClock.uptimeMillis(), cx - 140f, cy)
-                    SystemClock.sleep(60)
-
                     var snap: PopupSnapshot? = null
-                    ins.runOnMainSync {
-                        val fv = requireNotNull(flickViewRef)
-                        val controllers = buildList<Any> {
-                            for (fieldName in listOf("tfbiControllers", "stickyTfbiControllers")) {
-                                val f = fv.javaClass.getDeclaredField(fieldName).apply { isAccessible = true }
-                                @Suppress("UNCHECKED_CAST")
-                                addAll(f.get(fv) as List<Any>)
+                    try {
+                        SystemClock.sleep(60)
+                        // Move left to stage 1 ('い'/'き'/'し'...) so popup shows 2nd-stage petals too
+                        injectTouch(MotionEvent.ACTION_MOVE, down, SystemClock.uptimeMillis(), cx - 140f, cy)
+
+                        await("showing TFBI PopupWindow for key '$label'") {
+                            ins.runOnMainSync {
+                                val showingPopup = findShowingTfbiPopup()
+                                val cv = showingPopup?.contentView
+                                if (showingPopup != null && cv != null && cv.width > 0 && cv.height > 0) {
+                                    val loc = IntArray(2)
+                                    cv.getLocationOnScreen(loc)
+                                    snap = PopupSnapshot(
+                                        rect = Rect(loc[0], loc[1], loc[0] + cv.width, loc[1] + cv.height),
+                                        padLeft = 0, padTop = 0, padRight = 0, padBottom = 0,
+                                        text = label,
+                                        popupIdentity = System.identityHashCode(showingPopup),
+                                    )
+                                }
                             }
+                            snap != null
                         }
-                        var showingPopup: PopupWindow? = null
-                        for (ctrl in controllers) {
-                            val pwField = ctrl.javaClass.getDeclaredField("popupWindow").apply { isAccessible = true }
-                            val pw = pwField.get(ctrl) as? PopupWindow
-                            if (pw != null && pw.isShowing) {
-                                showingPopup = pw
-                                break
-                            }
-                        }
-                        assertNotNull("Expected showing TFBI PopupWindow for key '$label'", showingPopup)
-                        val cv = showingPopup!!.contentView
-                        val loc = IntArray(2)
-                        cv.getLocationOnScreen(loc)
-                        snap = PopupSnapshot(
-                            rect = Rect(loc[0], loc[1], loc[0] + cv.width, loc[1] + cv.height),
-                            padLeft = 0, padTop = 0, padRight = 0, padBottom = 0,
-                            text = label,
-                            popupIdentity = System.identityHashCode(showingPopup),
-                        )
+                    } finally {
+                        injectTouch(MotionEvent.ACTION_UP, down, SystemClock.uptimeMillis(), cx - 140f, cy)
                     }
 
-                    injectTouch(MotionEvent.ACTION_UP, down, SystemClock.uptimeMillis(), cx - 140f, cy)
-                    SystemClock.sleep(80)
+                    await("TFBI PopupWindow dismissal for key '$label'") {
+                        var dismissed = false
+                        ins.runOnMainSync {
+                            dismissed = findShowingTfbiPopup() == null
+                        }
+                        dismissed
+                    }
                     return requireNotNull(snap)
                 }
 
@@ -356,6 +372,67 @@ class PopupPositionVerificationDeviceTest {
             if (previousIme.isNotBlank() && previousIme != "null") shell("ime set $previousIme")
             if (!wasEnabled) shell("ime disable $target")
         }
+    }
+
+    private fun waitForImeViewReady(
+        viewClassName: String,
+        requiredKeyLabels: List<String>,
+        hostDecorView: View?,
+    ): View {
+        var matchedView: View? = null
+        var lastSnapshot: Pair<Rect, List<Rect>>? = null
+        var stableSinceMs = 0L
+
+        await("$viewClassName ready and settled in IME") {
+            var currentView: View? = null
+            var currentSnapshot: Pair<Rect, List<Rect>>? = null
+            ins.runOnMainSync {
+                val imeVisible = hostDecorView == null ||
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                    hostDecorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+                if (!imeVisible) return@runOnMainSync
+
+                val roots = WindowInspector.getGlobalWindowViews()
+                for (root in roots) {
+                    val v = findViewByClassName(root, viewClassName)
+                    if (v != null && v.isShown && v.isAttachedToWindow && v.width > 0 && v.height > 0) {
+                        val vLoc = IntArray(2)
+                        v.getLocationOnScreen(vLoc)
+                        val viewRect = Rect(vLoc[0], vLoc[1], vLoc[0] + v.width, vLoc[1] + v.height)
+                        val keyRects = ArrayList<Rect>(requiredKeyLabels.size)
+                        for (label in requiredKeyLabels) {
+                            val tv = findTextViewByLabel(v, label) ?: break
+                            val kLoc = IntArray(2)
+                            tv.getLocationOnScreen(kLoc)
+                            keyRects.add(Rect(kLoc[0], kLoc[1], kLoc[0] + tv.width, kLoc[1] + tv.height))
+                        }
+                        if (keyRects.size == requiredKeyLabels.size) {
+                            currentView = v
+                            currentSnapshot = viewRect to keyRects
+                            break
+                        }
+                    }
+                }
+            }
+
+            val now = SystemClock.uptimeMillis()
+            if (currentView != null && currentSnapshot != null) {
+                if (currentSnapshot == lastSnapshot) {
+                    if (now - stableSinceMs >= 250L) {
+                        matchedView = currentView
+                        return@await true
+                    }
+                } else {
+                    lastSnapshot = currentSnapshot
+                    stableSinceMs = now
+                }
+            } else {
+                lastSnapshot = null
+                stableSinceMs = 0L
+            }
+            false
+        }
+        return requireNotNull(matchedView)
     }
 
     private fun snapshotPreferences(prefs: SharedPreferences): Map<String, Any?> {
