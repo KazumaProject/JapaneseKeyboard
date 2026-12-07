@@ -23,10 +23,12 @@ object KanaTypoUserProtection {
 
     /**
      * Returns true when [candidate] originates from an explicit user-configured source
-     * (user dictionary, user template, or text macro) — excluding automatic learned history.
+     * (user dictionary, user template, text macro, or a manually-scored learned entry) —
+     * excluding automatic learned history.
      */
     fun isUserHardProtectedCandidate(candidate: Candidate): Boolean {
         if (candidate.type == CANDIDATE_TYPE_PARTIAL) return false
+        if (candidate.isManualLearnedScore) return true
         if (candidate.type == CANDIDATE_TYPE_USER_DICTIONARY ||
             candidate.type == CANDIDATE_TYPE_USER_TEMPLATE ||
             candidate.type == CANDIDATE_TYPE_TEXT_MACRO

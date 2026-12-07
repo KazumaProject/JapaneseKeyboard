@@ -2,13 +2,20 @@ package com.kazumaproject.markdownhelperkeyboard.learning
 
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.PersonalCandidateMerger
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnBigramEntity
+import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnDao
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnBigramRepository
+import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
 class LearningStrengthPolicyTest {
 
@@ -220,5 +227,49 @@ class LearningStrengthPolicyTest {
         assertTrue(mediumBonus > lowBonus)
         assertTrue(lowBonus > 0)
         assertEquals(0, offBonus)
+    }
+
+    @Test
+    fun predictiveSearchFiltersByStrengthBeforeApplyingDisplayLimit() = runBlocking {
+        val now = 100L * dayMs
+        val backing = listOf(
+            // Higher-ranked exact/prefix candidate with usageCount = 1 (ineligible under LOW).
+            LearnEntity(
+                id = 1,
+                input = "きょう",
+                out = "今日",
+                score = 2000,
+                usageCount = 1,
+                explicitCount = 1,
+                lastUsedAt = now,
+                baseScore = 3000,
+            ),
+            // Next candidate with usageCount = 3 (eligible under LOW).
+            LearnEntity(
+                id = 2,
+                input = "きょうかしょ",
+                out = "教科書",
+                score = 3200,
+                usageCount = 3,
+                explicitCount = 2,
+                lastUsedAt = now - dayMs,
+                baseScore = 4000,
+            ),
+        )
+        val dao = mock<LearnDao>()
+        whenever(dao.findByInputPrefix(any(), any())).doAnswer { backing }
+        whenever(dao.predictiveSearchByInput(any(), any(), any())).doAnswer { invocation ->
+            val limit = invocation.getArgument<Int>(2)
+            backing.take(limit)
+        }
+
+        val repo = LearnRepository(dao)
+        val results = repo.predictiveSearchByInput(
+            prefix = "きょう",
+            limit = 1,
+            nowMs = now,
+            strength = LearningStrength.LOW,
+        )
+        assertEquals(listOf("教科書"), results.map { it.out })
     }
 }

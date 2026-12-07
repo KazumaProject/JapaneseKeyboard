@@ -21011,6 +21011,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 beamWidth = conversionBeamWidth,
                 enabledDictionaryCategories = enabledDictionaryCategories,
                 learnRepository = learnedRepositoryForSuggestion(),
+                learningStrength = learningStrength,
             )
         } ?: return null
         val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
@@ -30706,6 +30707,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             yomi = it.input,
                             leftId = it.leftId,
                             rightId = it.rightId,
+                            isManualLearnedScore = it.isManualScore,
                         )
                     }
                 }
@@ -30844,6 +30846,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 yomi = it.input,
                                 leftId = it.leftId,
                                 rightId = it.rightId,
+                                isManualLearnedScore = it.isManualScore,
                             )
                         }
                     }
@@ -31002,6 +31005,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 yomi = entity.input,
                                 leftId = entity.leftId,
                                 rightId = entity.rightId,
+                                isManualLearnedScore = entity.isManualScore,
                             )
                         }
                 }

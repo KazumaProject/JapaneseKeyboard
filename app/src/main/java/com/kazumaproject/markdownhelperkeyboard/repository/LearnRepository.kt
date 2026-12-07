@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.repository
 
 import android.database.sqlite.SQLiteConstraintException
+import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.PersonalCandidateMerger
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnDao
@@ -264,15 +265,24 @@ class LearnRepository @Inject constructor(
         if (bucket.lengthsDescending.isEmpty() || bucket.lengthsDescending[0] < prefix.length) {
             return emptyList()
         }
-        val fetchLimit = maxOf(limit * 3, 12)
+        val fetchLimit = maxOf(limit * 4, 24)
         val raw = learnDao.predictiveSearchByInput(prefix, prefix.upperBound(), fetchLimit)
-        if (raw.size <= 1) return raw.take(limit)
+        if (raw.isEmpty()) return emptyList()
         val eventSeq = ensureEventSeqInitialized()
-        return raw.sortedWith(
-            compareBy<LearnEntity> { if (it.input == prefix) 0 else 1 }
-                .thenBy { LearningScorePolicy.predictionRankCost(it, prefix.length, nowMs, strength, eventSeq) }
-                .thenByDescending { it.lastUsedAt }
-                .thenBy { it.input.length }
+        val sorted = if (raw.size <= 1) {
+            raw
+        } else {
+            raw.sortedWith(
+                compareBy<LearnEntity> { if (it.input == prefix) 0 else 1 }
+                    .thenBy { LearningScorePolicy.predictionRankCost(it, prefix.length, nowMs, strength, eventSeq) }
+                    .thenByDescending { it.lastUsedAt }
+                    .thenBy { it.input.length }
+            )
+        }
+        return PersonalCandidateMerger.filterLearnedPredictions(
+            input = prefix,
+            entries = sorted,
+            strength = strength,
         ).take(limit)
     }
 
