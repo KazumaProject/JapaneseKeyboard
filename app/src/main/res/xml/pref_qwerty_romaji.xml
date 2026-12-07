@@ -5,7 +5,7 @@
     <PreferenceCategory android:title="@string/qwerty_romaji_glide_category_title">
         <SwitchPreferenceCompat
             android:key="qwerty_romaji_glide_input_preference"
-            android:defaultValue="true"
+            android:defaultValue="false"
             android:title="@string/qwerty_romaji_glide_input_preference_title"
             app:summary="@string/qwerty_romaji_glide_input_preference_summary" />
 

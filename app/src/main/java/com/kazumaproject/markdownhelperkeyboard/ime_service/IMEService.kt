@@ -2340,7 +2340,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var qwertyRomajiHankakuSymbolPreference: Boolean? = false
     private var qwertyShowPopupWindowPreference: Boolean? = true
     private var qwertyGlideInputPreference: Boolean = true
-    private var qwertyRomajiGlideInputPreference: Boolean = true
+    private var qwertyRomajiGlideInputPreference: Boolean = false
     private var qwertyRomajiGlideDeleteByWordPreference: Boolean = true
     private var qwertyGlideTrailFadeMsPreference: Int = 280
     private var qwertyGlideTrailWidthDpPreference: Float = 7.5f
@@ -7641,7 +7641,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyShowSwitchRomajiEnglishPreference = null
         qwertyEnglishDirectInputPreference = false
         qwertyGlideInputPreference = false
-        qwertyRomajiGlideInputPreference = true
+        qwertyRomajiGlideInputPreference = false
         qwertyRomajiGlideDeleteByWordPreference = true
         qwertyGlideTrailFadeMsPreference = 280
         qwertyGlideTrailWidthDpPreference = 7.5f
