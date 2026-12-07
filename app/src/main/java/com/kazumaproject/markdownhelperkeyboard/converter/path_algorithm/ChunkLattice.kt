@@ -72,13 +72,12 @@ data class ChunkLattice(
         var sourceMask = 0
         val categories = LinkedHashSet<DictionaryCategory>()
         var firstLeftId: Short = 0
-        var firstRightId: Short = 0
+        var lastRightId: Short = 0
         var lastTailIncomplete = false
         for (t in chunks.indices) {
             val cand = chunks[t][selectedIndices[t]]
             if (t == 0) {
                 firstLeftId = cand.leftId
-                firstRightId = cand.rightId
             }
             surface.append(cand.surface)
             yomi.append(cand.yomi)
@@ -86,6 +85,7 @@ data class ChunkLattice(
             sourceMask = sourceMask or cand.sourceMask
             categories.addAll(cand.categories)
             if (t == chunks.lastIndex) {
+                lastRightId = cand.rightId
                 lastTailIncomplete = cand.tailIncompleteSignal
             }
         }
@@ -110,7 +110,7 @@ data class ChunkLattice(
             length = length.toUByte(),
             score = totalViterbiCost,
             leftId = firstLeftId,
-            rightId = firstRightId,
+            rightId = lastRightId,
         )
     }
 }

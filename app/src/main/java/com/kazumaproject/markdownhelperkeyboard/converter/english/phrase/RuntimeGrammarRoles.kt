@@ -243,15 +243,27 @@ internal class RuntimeGrammarRoles private constructor(
             }
         }
 
-        internal fun read(source: ByteBuffer): RuntimeGrammarRoles = read(source, validateAllRecords = true)
+        internal fun read(source: ByteBuffer): RuntimeGrammarRoles =
+            read(source, validateAllRecords = true, verifyChecksum = true)
 
-        internal fun readBundled(source: ByteBuffer): RuntimeGrammarRoles = read(source, validateAllRecords = false)
+        internal fun readBundled(source: ByteBuffer): RuntimeGrammarRoles =
+            read(source, validateAllRecords = false, verifyChecksum = false)
 
-        private fun read(source: ByteBuffer, validateAllRecords: Boolean): RuntimeGrammarRoles {
+        private fun read(
+            source: ByteBuffer,
+            validateAllRecords: Boolean,
+            verifyChecksum: Boolean = true,
+        ): RuntimeGrammarRoles {
             val data = source.slice().asReadOnlyBuffer().order(ByteOrder.BIG_ENDIAN)
             require(data.capacity() in HEADER_SIZE..MAX_INDEX_SIZE && data.getInt(0) == MAGIC &&
                 data.getInt(4) in 1..2 && data.getInt(8) == data.capacity()) {
                 "Invalid role index header"
+            }
+            if (!verifyChecksum) {
+                // Bundled assets are already integrity-verified by APK signing or SHA-256 on extraction.
+                // Validate header, masks, and block directory directly from the mapped buffer without
+                // copying the full multi-megabyte file into heap.
+                return RuntimeGrammarRoles(data, data, validateAllRecords)
             }
             // Keep the mapping and validated block directory after this bulk check.
             val bytes = ByteArray(data.capacity())
