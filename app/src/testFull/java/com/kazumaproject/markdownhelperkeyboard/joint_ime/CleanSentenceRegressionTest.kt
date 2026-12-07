@@ -61,6 +61,8 @@ class CleanSentenceRegressionTest {
             engine.configureLexicalEdgeScorer(lexScorer)
             val expectedTop1s = listOf(
                 "わたしのなまえはなかのです" to "私の名前は中野です",
+                "わたしはなかのです" to "私は中野です",
+                "わたしはうえのです" to "私は上野です",
                 "わたしのなまえはたなかです" to "私の名前は田中です",
                 "わたしのなまえはすずきです" to "私の名前は鈴木です",
                 "わたしのなまえはやまだです" to "私の名前は山田です",
@@ -268,6 +270,8 @@ class CleanSentenceRegressionTest {
             for ((reading, expectedTop1) in listOf(
                 "わたしのなまえはなかのです" to "私の名前は中野です",
                 "わたしのなまえはなかのてす" to "私の名前は中野です",
+                "わたしはなかのです" to "私は中野です",
+                "わたしはうえのです" to "私は上野です",
                 "わたしのなまえはたなかです" to "私の名前は田中です",
                 "わたしのなまえはすずきです" to "私の名前は鈴木です",
                 "わたしのなまえはやまだです" to "私の名前は山田です",
@@ -291,6 +295,53 @@ class CleanSentenceRegressionTest {
                     JointCandidatePoolBuilder.mergeRerankedWithRemainder(reranked, cands)
                 } else cands).firstOrNull()?.string
                 org.junit.Assert.assertEquals("Rank #1 mismatch for $reading", expectedTop1, finalTop1)
+            }
+
+            // Verify contextual stability across editor variations, OOV emoji/rare kanji, and
+            // right-boundary cursor splits.
+            data class ContextualCase(
+                val left: String,
+                val right: String,
+                val reading: String,
+                val expected: String,
+            )
+            val contextualCases = listOf(
+                ContextualCase("私は", "", "なかのです", "中野です"),
+                ContextualCase("だから複数のフレームにすれば", "", "れんぶんせつ", "連文節"),
+                ContextualCase("だから複数のフレームにすれば", "", "れんぶんせつを", "連文節を"),
+                ContextualCase(" だから複数のフレームにすれば", "", "れんぶんせつを", "連文節を"),
+                ContextualCase("- だから複数のフレームにすれば", "", "れんぶんせつを", "連文節を"),
+                ContextualCase("だから複数のフレームにすれば", "。", "れんぶんせつを", "連文節を"),
+                ContextualCase("単一フレームでは難しい。だから複数のフレームにすれば", "", "れんぶんせつを", "連文節を"),
+                ContextualCase("フレームにすれば", "", "れんぶんせつを", "連文節を"),
+                ContextualCase("", "😊", "きのうはえいがをみました", "昨日は映画を見ました"),
+                ContextualCase("間違って", "会場に行ってしまった", "ひろうえんの", "披露宴の"),
+                ContextualCase("弊社が", "生き残るには", "このさき", "この先"),
+            )
+            for (tc in contextualCases) {
+                val cands = engine.getCandidates(
+                    input = tc.reading,
+                    n = 16,
+                    enabledDictionaryCategories = emptySet(),
+                    userDictionaryRepository = userDict,
+                    learnRepository = null,
+                    isOmissionSearchEnable = true,
+                    enableTypoCorrectionJapaneseFlick = true,
+                    typoCorrectionOffsetScore = 3000,
+                    omissionSearchOffsetScore = 1900,
+                    beamWidth = 20,
+                    predictionConfig = predCfg,
+                )
+                val pool = JointCandidatePoolBuilder.buildPool(tc.reading, cands, maxPoolSize = 5)
+                val reranked = reranker.rerank(tc.left, tc.right, tc.reading, "standard", pool, timeoutMs = 500L)
+                val finalTop1 = (if (reranked != null) {
+                    JointCandidatePoolBuilder.mergeRerankedWithRemainder(reranked, cands)
+                } else cands).firstOrNull()?.string
+                org.junit.Assert.assertEquals(
+                    "Contextual Rank #1 mismatch for L='${tc.left}' in='${tc.reading}' R='${tc.right}'",
+                    tc.expected,
+                    finalTop1,
+                )
             }
         } finally {
             engine.configureLexicalEdgeScorer(LexicalEdgeScorer.NO_OP)
