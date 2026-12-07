@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.sumire_special_key
 
+import com.kazumaproject.custom_keyboard.data.GridPlacement
 import com.kazumaproject.custom_keyboard.data.KeyItem
 import com.kazumaproject.custom_keyboard.data.KeyboardLayout
 import com.kazumaproject.custom_keyboard.data.KeyboardLayoutItem
@@ -13,14 +14,20 @@ import com.kazumaproject.custom_keyboard.data.isPlacementOverlapping
  * - The key grows downward from its default top row. When that crosses the bottom edge,
  *   it grows upward instead, so a bottom-row key like enter can span the rows above it.
  * - Special keys covered by the grown key are hidden.
- * - Hidden keys come back at their default placement once that area is free again.
+ * - Hidden keys come back where they were right before they were hidden (e.g. after a swap) once that
+ *   area is free again. When that area is taken, they fall back to their default placement.
  * - Overlapping a non-special (kana) key, a spacer or the keyboard edge is rejected.
  */
 object SumireSpecialKeyRowSpanChanger {
+    /**
+     * @param hiddenPlacements hidden special keys and where each one was right before it was hidden
+     */
     data class Result(
         val layout: KeyboardLayout,
-        val hiddenKeyIds: Set<String>
-    )
+        val hiddenPlacements: Map<String, GridPlacement>
+    ) {
+        val hiddenKeyIds: Set<String> get() = hiddenPlacements.keys
+    }
 
     /** Grid units that make up one visual row of [layout]. */
     fun rowUnitsPerRow(layout: KeyboardLayout): Int =
@@ -42,7 +49,8 @@ object SumireSpecialKeyRowSpanChanger {
     /**
      * @param current layout with the user's overrides applied (hidden keys removed)
      * @param base default layout before any placement override
-     * @param currentlyHiddenKeyIds special keys hidden by earlier changes
+     * @param hiddenPlacements special keys hidden by earlier changes, with where each one was right
+     *   before it was hidden (null when unknown)
      * @return null when the change is not allowed
      */
     fun change(
@@ -50,7 +58,7 @@ object SumireSpecialKeyRowSpanChanger {
         base: KeyboardLayout,
         keyId: String,
         rowCount: Int,
-        currentlyHiddenKeyIds: Set<String>
+        hiddenPlacements: Map<String, GridPlacement?>
     ): Result? {
         if (rowCount <= 0) return null
         val target = current.specialKeyItem(keyId) ?: return null
@@ -59,7 +67,7 @@ object SumireSpecialKeyRowSpanChanger {
         if (newTop < 0) return null
         val newPlacement = target.placement.copy(rowUnits = newTop, rowSpanUnits = newSpan)
 
-        val newlyHidden = mutableSetOf<String>()
+        val newlyHidden = mutableMapOf<String, GridPlacement>()
         val remaining = mutableListOf<KeyboardLayoutItem>()
         for (item in current.items) {
             if (item === target) {
@@ -75,19 +83,19 @@ object SumireSpecialKeyRowSpanChanger {
                 ?.keyData?.keyId
                 ?.takeIf(String::isNotBlank)
                 ?: return null
-            newlyHidden += coveredId
+            newlyHidden[coveredId] = item.placement
         }
 
-        val stillHidden = mutableSetOf<String>()
-        for (hiddenId in currentlyHiddenKeyIds) {
+        val stillHidden = mutableMapOf<String, GridPlacement>()
+        for ((hiddenId, lastPlacement) in hiddenPlacements) {
             if (hiddenId in newlyHidden) continue
             val baseItem = base.specialKeyItem(hiddenId)
-            val fits = baseItem != null &&
-                remaining.none { isPlacementOverlapping(it.placement, baseItem.placement) }
-            if (fits) {
-                remaining += baseItem!!
-            } else {
-                stillHidden += hiddenId
+            val restored = listOfNotNull(lastPlacement, baseItem?.placement)
+                .firstOrNull { candidate -> remaining.none { isPlacementOverlapping(it.placement, candidate) } }
+            if (baseItem != null && restored != null) {
+                remaining += baseItem.copy(placement = restored)
+            } else if (lastPlacement != null || baseItem != null) {
+                stillHidden[hiddenId] = lastPlacement ?: baseItem!!.placement
             }
         }
 
@@ -96,7 +104,7 @@ object SumireSpecialKeyRowSpanChanger {
         }
         return Result(
             layout = current.copyWithItems(remaining),
-            hiddenKeyIds = stillHidden + newlyHidden
+            hiddenPlacements = stillHidden + newlyHidden
         )
     }
 

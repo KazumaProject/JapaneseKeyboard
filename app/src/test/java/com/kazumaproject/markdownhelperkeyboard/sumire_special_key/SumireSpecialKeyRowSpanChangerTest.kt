@@ -4,6 +4,7 @@ import com.kazumaproject.custom_keyboard.data.GridPlacement
 import com.kazumaproject.custom_keyboard.data.KeyData
 import com.kazumaproject.custom_keyboard.data.KeyItem
 import com.kazumaproject.custom_keyboard.data.KeyboardLayout
+import com.kazumaproject.custom_keyboard.data.copyWithItems
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -23,7 +24,7 @@ class SumireSpecialKeyRowSpanChangerTest {
             base = layout,
             keyId = "enter_key",
             rowCount = 2,
-            currentlyHiddenKeyIds = emptySet()
+            hiddenPlacements = emptyMap()
         )!!
         assertEquals(GridPlacement(4, 2, 4, 2), result.layout.special("enter_key")?.placement)
         assertNull(result.layout.special("cursor_right_key"))
@@ -34,7 +35,7 @@ class SumireSpecialKeyRowSpanChangerTest {
             base = layout,
             keyId = "enter_key",
             rowCount = 1,
-            currentlyHiddenKeyIds = result.hiddenKeyIds
+            hiddenPlacements = result.hiddenPlacements
         )!!
         assertEquals(GridPlacement(6, 2, 2, 2), shrunk.layout.special("enter_key")?.placement)
         assertEquals(GridPlacement(4, 2, 2, 2), shrunk.layout.special("cursor_right_key")?.placement)
@@ -49,7 +50,7 @@ class SumireSpecialKeyRowSpanChangerTest {
             base = layout,
             keyId = "cursor_right_key",
             rowCount = 2,
-            currentlyHiddenKeyIds = emptySet()
+            hiddenPlacements = emptyMap()
         )
         assertNotNull(result)
         result!!
@@ -66,7 +67,7 @@ class SumireSpecialKeyRowSpanChangerTest {
             base = layout,
             keyId = "cursor_right_key",
             rowCount = 2,
-            currentlyHiddenKeyIds = emptySet()
+            hiddenPlacements = emptyMap()
         )
         assertNull(result)
     }
@@ -79,7 +80,7 @@ class SumireSpecialKeyRowSpanChangerTest {
             base = layout,
             keyId = "enter_key",
             rowCount = 5,
-            currentlyHiddenKeyIds = emptySet()
+            hiddenPlacements = emptyMap()
         )
         assertNull(result)
         assertEquals(4, SumireSpecialKeyRowSpanChanger.maxRowCount(layout, "enter_key"))
@@ -93,19 +94,72 @@ class SumireSpecialKeyRowSpanChangerTest {
             base = base,
             keyId = "cursor_right_key",
             rowCount = 2,
-            currentlyHiddenKeyIds = emptySet()
+            hiddenPlacements = emptyMap()
         )!!
         val shrunk = SumireSpecialKeyRowSpanChanger.change(
             current = grown.layout,
             base = base,
             keyId = "cursor_right_key",
             rowCount = 1,
-            currentlyHiddenKeyIds = grown.hiddenKeyIds
+            hiddenPlacements = grown.hiddenPlacements
         )
         assertNotNull(shrunk)
         assertTrue(shrunk!!.hiddenKeyIds.isEmpty())
         assertEquals(GridPlacement(6, 2, 2, 2), shrunk.layout.special("enter_key")?.placement)
         assertEquals(1, SumireSpecialKeyRowSpanChanger.currentRowCount(shrunk.layout, "cursor_right_key"))
+    }
+
+    @Test
+    fun hiddenKeyComesBackWhereItWasAfterSwap() {
+        val base = testLayout()
+        // delete と cursor_right を入れ替えた状態
+        val swapped = base.copyWithItems(base.items.map { item ->
+            when ((item as KeyItem).keyData.keyId) {
+                "delete_key" -> item.copy(placement = GridPlacement(4, 2, 2, 2))
+                "cursor_right_key" -> item.copy(placement = GridPlacement(0, 2, 2, 2))
+                else -> item
+            }
+        })
+        val grown = SumireSpecialKeyRowSpanChanger.change(
+            current = swapped,
+            base = base,
+            keyId = "enter_key",
+            rowCount = 2,
+            hiddenPlacements = emptyMap()
+        )!!
+        assertEquals(mapOf("delete_key" to GridPlacement(4, 2, 2, 2)), grown.hiddenPlacements)
+
+        val shrunk = SumireSpecialKeyRowSpanChanger.change(
+            current = grown.layout,
+            base = base,
+            keyId = "enter_key",
+            rowCount = 1,
+            hiddenPlacements = grown.hiddenPlacements
+        )!!
+        assertTrue(shrunk.hiddenKeyIds.isEmpty())
+        assertEquals(GridPlacement(4, 2, 2, 2), shrunk.layout.special("delete_key")?.placement)
+        assertEquals(GridPlacement(0, 2, 2, 2), shrunk.layout.special("cursor_right_key")?.placement)
+    }
+
+    @Test
+    fun hiddenKeyFallsBackToDefaultWhenLastPlaceIsTaken() {
+        val base = testLayout()
+        val grown = SumireSpecialKeyRowSpanChanger.change(
+            current = base,
+            base = base,
+            keyId = "enter_key",
+            rowCount = 2,
+            hiddenPlacements = emptyMap()
+        )!!
+        // 隠れる直前の位置（0,2）は delete が使っているので、初期配置（4,2）に戻る
+        val shrunk = SumireSpecialKeyRowSpanChanger.change(
+            current = grown.layout,
+            base = base,
+            keyId = "enter_key",
+            rowCount = 1,
+            hiddenPlacements = mapOf("cursor_right_key" to GridPlacement(0, 2, 2, 2))
+        )!!
+        assertEquals(GridPlacement(4, 2, 2, 2), shrunk.layout.special("cursor_right_key")?.placement)
     }
 
     private fun testLayout(kanaInRightColumnBottom: Boolean = false): KeyboardLayout {

@@ -98,13 +98,20 @@ class SumireSpecialKeyEditorViewModel @Inject constructor(
     fun changeRowSpan(keyId: String, rowCount: Int): Boolean {
         val state = _uiState.value
         val layout = state.previewLayout ?: return false
-        val hiddenKeyIds = currentPlacementOverrides.filter { it.isHidden }.map { it.keyId }.toSet()
+        val base = buildBaseLayout(state.layoutType, state.inputMode)
+        // A hidden key keeps only its last position; its size comes from the default layout.
+        val hiddenPlacements = currentPlacementOverrides.filter { it.isHidden }.associate { hidden ->
+            val baseSpan = base.items.filterIsInstance<KeyItem>()
+                .firstOrNull { it.keyData.isSpecialKey && it.keyData.keyId == hidden.keyId }
+                ?.placement
+            hidden.keyId to baseSpan?.copy(rowUnits = hidden.rowUnits, columnUnits = hidden.columnUnits)
+        }
         val result = SumireSpecialKeyRowSpanChanger.change(
             current = layout,
-            base = buildBaseLayout(state.layoutType, state.inputMode),
+            base = base,
             keyId = keyId,
             rowCount = rowCount,
-            currentlyHiddenKeyIds = hiddenKeyIds
+            hiddenPlacements = hiddenPlacements
         ) ?: return false
 
         _uiState.update { it.copy(previewLayout = result.layout) }
@@ -119,12 +126,14 @@ class SumireSpecialKeyEditorViewModel @Inject constructor(
                             layoutType = state.layoutType,
                             inputMode = state.inputMode.name
                         )
-                    } + result.hiddenKeyIds.map { hiddenId ->
+                    } + result.hiddenPlacements.map { (hiddenId, lastPlacement) ->
                     hiddenSumireSpecialKeyPlacement(
                         layoutType = state.layoutType,
                         inputMode = state.inputMode.name,
                         keyId = hiddenId,
-                        updatedAt = now
+                        updatedAt = now,
+                        lastRowUnits = lastPlacement.rowUnits,
+                        lastColumnUnits = lastPlacement.columnUnits
                     )
                 }
             )

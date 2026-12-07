@@ -22,6 +22,8 @@ data class SumireSpecialKeyPlacementOverrideEntity(
 /**
  * A placement override with zero spans marks a special key that another key covers.
  * The key is removed from the layout until the user resets the placement or the area becomes free.
+ * [SumireSpecialKeyPlacementOverrideEntity.rowUnits] and [SumireSpecialKeyPlacementOverrideEntity.columnUnits]
+ * keep where the key was right before it was hidden, so it can come back there.
  */
 val SumireSpecialKeyPlacementOverrideEntity.isHidden: Boolean
     get() = rowSpanUnits == 0 && columnSpanUnits == 0
@@ -30,13 +32,15 @@ fun hiddenSumireSpecialKeyPlacement(
     layoutType: String,
     inputMode: String,
     keyId: String,
-    updatedAt: Long
+    updatedAt: Long,
+    lastRowUnits: Int = 0,
+    lastColumnUnits: Int = 0
 ): SumireSpecialKeyPlacementOverrideEntity = SumireSpecialKeyPlacementOverrideEntity(
     layoutType = layoutType,
     inputMode = inputMode,
     keyId = keyId,
-    rowUnits = 0,
-    columnUnits = 0,
+    rowUnits = lastRowUnits,
+    columnUnits = lastColumnUnits,
     rowSpanUnits = 0,
     columnSpanUnits = 0,
     updatedAt = updatedAt
