@@ -193,4 +193,74 @@ class TailLatticePredictionTest {
         )
         assertEquals("推しキャラ", resUser.first().string)
     }
+
+    @Test
+    fun reserveTailPredictionsDoNotStarveBaseCandidatesAtTargetCount8() {
+        val base = listOf(
+            Candidate("おすすめで", 1, 5u, 5953, yomi = "おすすめで"),
+            Candidate("オススメで", 1, 5u, 6775, yomi = "おすすめで"),
+            Candidate("お勧めで", 1, 5u, 7649, yomi = "おすすめで"),
+            Candidate("お薦めで", 1, 5u, 8226, yomi = "おすすめで"),
+            Candidate("お進めで", 1, 5u, 9312, yomi = "おすすめで"),
+        )
+        val tails = listOf(
+            Candidate("おすすめです", 1, 5u, 6999, yomi = "おすすめです", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate("オススメです", 1, 5u, 7821, yomi = "おすすめです", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate("おすすめでした", 1, 5u, 8272, yomi = "おすすめでした", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate("お勧めです", 1, 5u, 8404, yomi = "おすすめです", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate("オススメでした", 1, 5u, 9094, yomi = "おすすめでした", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate("お薦めです", 1, 5u, 9272, yomi = "おすすめです", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+        )
+        val combined = (base + tails).sortedBy { it.score }
+
+        val res = TailPredictionPromotionPolicy.apply(
+            input = "おすすめで",
+            candidates = combined,
+            aggressiveness = PredictionAggressiveness.STANDARD,
+            targetCount = 8,
+        )
+        assertEquals(8, res.size)
+        assertEquals("おすすめで", res.first().string)
+        val nonPredInResult = res.filter { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }
+        assertEquals(
+            "Expected at least 5 exact-length base candidates preserved for reranking, got ${res.map { it.string }}",
+            5,
+            nonPredInResult.size,
+        )
+        assertTrue(
+            "Expected お勧めで to survive alongside tail predictions, got ${res.map { it.string }}",
+            nonPredInResult.any { it.string == "お勧めで" },
+        )
+    }
+
+    @Test
+    fun endToEndDefaultPredictionPreservesBaseVariantsForOsusumede() = runBlocking {
+        val cands = engine.getCandidatesOriginal(
+            input = "おすすめで",
+            n = 8,
+            enabledDictionaryCategories = emptySet(),
+            userDictionaryRepository = userDict,
+            learnRepository = null,
+            isOmissionSearchEnable = true,
+            enableTypoCorrectionJapaneseFlick = true,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+            beamWidth = 20,
+            predictionConfig = PredictionConfig(
+                japanesePredictionEnabled = true,
+                aggressiveness = PredictionAggressiveness.STANDARD,
+            ),
+        )
+        val baseCands = cands.filter {
+            it.type == 1.toByte() && (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0
+        }
+        assertTrue(
+            "Expected >= 5 base conversion candidates for おすすめで at n=8, got ${baseCands.map { it.string }}",
+            baseCands.size >= 5,
+        )
+        assertTrue(
+            "Expected お勧めで to remain in base conversion candidates for おすすめで, got ${baseCands.map { it.string }}",
+            baseCands.any { it.string == "お勧めで" },
+        )
+    }
 }

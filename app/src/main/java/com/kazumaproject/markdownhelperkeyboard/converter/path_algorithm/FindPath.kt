@@ -1202,7 +1202,7 @@ class FindPath(
             tailPredActive -> maxOf(n + 8, 16)
             else -> n
         }
-        val minRequiredNonPred = if (tailPredActive) minOf(n, 3) else 0
+        val minRequiredNonPred = if (tailPredActive) minOf(n, if (n >= 8) 5 else 3) else 0
         val maxTailPredKept = maxOf(n, MAX_TAIL_PRED_A_STAR_RESULTS)
 
         val connHandle = connectionMatrix.nativeHandle
@@ -2644,7 +2644,7 @@ class FindPath(
             baseCandidateCount
         }
         val returnLimit = if (tailPredActive) internalCandidateCount else n
-        val minRequiredNonPred = if (tailPredActive) minOf(n, 3) else 0
+        val minRequiredNonPred = if (tailPredActive) minOf(n, if (n >= 8) 5 else 3) else 0
         val maxTailPredKept = maxOf(n, MAX_TAIL_PRED_A_STAR_RESULTS)
 
         val searchScratch = sessionState?.backwardSearchScratch ?: BackwardSearchScratch()
@@ -3275,7 +3275,7 @@ class FindPath(
         val systemNgramSafetyCount = if (systemNgramDictionary.ruleCount == 0) n else maxOf(n * 4, 32).coerceAtMost(64)
         val baseCountPre = if (!systemNgramMayAffectPre) n else systemNgramSafetyCount
         val internalCountPre = if (tailPredActive) maxOf(baseCountPre, n + 8, 16) else baseCountPre
-        val minRequiredNonPred = if (tailPredActive) minOf(n, 3) else 0
+        val minRequiredNonPred = if (tailPredActive) minOf(n, if (n >= 8) 5 else 3) else 0
         val maxTailPredKept = maxOf(n, MAX_TAIL_PRED_A_STAR_RESULTS)
 
         val allNodes = arrayOfNulls<Node>(totalNodes)

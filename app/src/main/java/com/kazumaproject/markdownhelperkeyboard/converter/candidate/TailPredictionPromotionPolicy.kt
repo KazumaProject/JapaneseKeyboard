@@ -27,6 +27,13 @@ internal object TailPredictionPromotionPolicy {
     const val MAX_SECONDARY_GAP: Int = 3500
     const val MAX_SECONDARY_TAIL_CANDIDATES: Int = 2
     const val MAX_RESERVE_TAIL_CANDIDATES: Int = 4
+    /**
+     * Minimum exact-length base candidates preserved when tail prediction is NOT promoted to
+     * Rank #1 and [targetCount] >= 8 (matching Nazuna's default K=5 rerank pool), so reserve
+     * tail predictions never starve base homophones/variants (`お勧めで`, `お薦めで`, etc.)
+     * out of Layer C.
+     */
+    const val MIN_NON_PRED_QUOTA_FOR_RERANK: Int = 5
 
     fun apply(
         input: String,
@@ -122,8 +129,19 @@ internal object TailPredictionPromotionPolicy {
                 addUnique(guarded)
                 addedSecondary++
             }
-            val extraTails = if (targetCount >= 8 && competitiveTails.size > addedSecondary) {
-                competitiveTails.drop(addedSecondary).take(MAX_RESERVE_TAIL_CANDIDATES)
+            val minNonPredQuota = if (targetCount >= 8) {
+                minOf(nonPred.size, MIN_NON_PRED_QUOTA_FOR_RERANK)
+            } else {
+                0
+            }
+            val maxExtraTails = if (targetCount >= 8 && competitiveTails.size > addedSecondary) {
+                val reserveCapacity = (targetCount - addedSecondary - minNonPredQuota).coerceAtLeast(0)
+                minOf(MAX_RESERVE_TAIL_CANDIDATES, reserveCapacity)
+            } else {
+                0
+            }
+            val extraTails = if (maxExtraTails > 0) {
+                competitiveTails.drop(addedSecondary).take(maxExtraTails)
             } else {
                 emptyList()
             }
