@@ -22,6 +22,7 @@ import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerif
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -941,5 +942,141 @@ class JointCandidateRerankerTest {
             "Layer B candidate must be reserved inside K=5 pool",
             pool.any { it.surface == "校正候補" && it.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL },
         )
+    }
+
+    @Test
+    fun strongViterbiLayerBRescuesKonchihaWhileKeepingOriginalInTop3() {
+        // Real K=5 pool produced by KanaKanjiEngine + KanaTypoCorrector for `こんちは`:
+        // Clean candidates include both awkward kanji (`根治は`, 9204) and colloquial hiragana
+        // (`こんちは`, 9214), while verified Layer B `こんにちは` has calibrated Viterbi 6413 (-2791).
+        val layerA = listOf(
+            cand("根治は", 9204, "こんちは", 4, mask = 0),
+            cand("こんちは", 9214, "こんちは", 4, mask = 0),
+            cand("コンチは", 10133, "こんちは", 4, mask = 0),
+            cand("コーチは", 11279, "こーちは", 4, mask = ConversionCorrection.JAPANESE_FLICK),
+            cand("根地は", 11405, "こんちは", 4, mask = 0),
+        )
+        val verified = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = cand("こんにちは", Int.MIN_VALUE, "こんにちは", 4, type = CANDIDATE_TYPE_KANA_TYPO_CORRECTION),
+                readingCandidate = ReadingCandidate(
+                    reading = "こんにちは",
+                    confidence = 0.872f,
+                    maxKeepProbAtEdits = 0.069f,
+                    editCount = 1,
+                    isPrimary = true,
+                    viaTwoAxis = false,
+                    viaBranch = false,
+                    lengthDelta = 1,
+                ),
+                viterbiScore = 4613,
+                costImprovement = 4591,
+                combinedRankScore = 3305,
+            )
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "こんちは",
+            layerACandidates = layerA,
+            layerBVerified = verified,
+            maxPoolSize = 5,
+        )
+        assertEquals(listOf("根治は", "こんちは", "コンチは", "コーチは", "こんにちは"), pool.map { it.surface })
+
+        // Realistic Nazuna LM scores: `こんちは` is a plausible colloquial greeting (-8.5), so
+        // `こんにちは` (-5.8) beats `bestCleanLm` by +2.7 nats (< 6.50), yet far beats `根治は` (-15.0).
+        val fused = JointCandidateFusion.fuseAndRank(
+            candidates = pool,
+            lmScores = floatArrayOf(-15.0f, -8.5f, -13.5f, -12.0f, -5.8f),
+            hasExternalContext = false,
+            rawInputLength = 4,
+        )
+        assertNotNull(fused)
+        assertEquals("こんにちは", fused!![0].input.surface)
+        assertEquals(CANDIDATE_TYPE_KANA_TYPO_CORRECTION, fused[0].input.candidate.type)
+        assertTrue(
+            "Original colloquial reading こんちは must remain within Top-3 for reversibility, got ${fused.map { it.input.surface }}",
+            fused.take(3).any { it.input.surface == "こんちは" },
+        )
+    }
+
+    @Test
+    fun layerBStrongViterbiGateStillBlocksHallucinationsAndCleanWords() {
+        // 1. Even with huge Viterbi drop, a Layer B hallucination that loses (or barely ties) in LM
+        //    against the best clean candidate must remain suppressed.
+        val cleanIncumbent = RerankCandidateInput(
+            candidate = cand("根治は", 9204, "こんちは", 4),
+            surface = "根治は",
+            reading = "こんちは",
+            viterbiCost = 9204,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val cleanColloquial = RerankCandidateInput(
+            candidate = cand("こんちは", 9214, "こんちは", 4),
+            surface = "こんちは",
+            reading = "こんちは",
+            viterbiCost = 9214,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val lmWorseHallucination = RerankCandidateInput(
+            candidate = cand("誤補正", Int.MIN_VALUE, "ごほせい", 4, type = CANDIDATE_TYPE_KANA_TYPO_CORRECTION),
+            surface = "誤補正",
+            reading = "ごほせい",
+            viterbiCost = 6400,
+            typoChannelCost = 0.75f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+            sourceBucket = CandidatePoolBucket.LAYER_B_NEURAL,
+        )
+        val fusedHallucination = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(cleanIncumbent, cleanColloquial, lmWorseHallucination),
+            lmScores = floatArrayOf(-15.0f, -8.5f, -9.0f),
+            hasExternalContext = false,
+            rawInputLength = 4,
+        )
+        assertNotNull(fusedHallucination)
+        assertEquals("こんちは", fusedHallucination!!.first().input.surface)
+        assertTrue(
+            "LM-inferior Layer B candidate must be suppressed",
+            fusedHallucination.first { it.input.surface == "誤補正" }.finalScore <= -1000f,
+        )
+
+        // 2. Clean literal-hiragana word (`ありがとう`, low Viterbi cost) must not be hijacked by a
+        //    Layer B candidate whose calibrated Viterbi cost does not strongly beat clean.
+        val cleanArigatou = RerankCandidateInput(
+            candidate = cand("ありがとう", 4600, "ありがとう", 5),
+            surface = "ありがとう",
+            reading = "ありがとう",
+            viterbiCost = 4600,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = true,
+        )
+        val layerBOther = RerankCandidateInput(
+            candidate = cand("有難う", Int.MIN_VALUE, "ありがとう", 5, type = CANDIDATE_TYPE_KANA_TYPO_CORRECTION),
+            surface = "有難う",
+            reading = "ありがとう",
+            viterbiCost = 4100, // Only -500 (< 1500 threshold)
+            typoChannelCost = 0.70f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+            sourceBucket = CandidatePoolBucket.LAYER_B_NEURAL,
+        )
+        val fusedArigatou = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(cleanArigatou, layerBOther),
+            lmScores = floatArrayOf(-6.0f, -4.5f),
+            hasExternalContext = false,
+            rawInputLength = 5,
+        )
+        assertNotNull(fusedArigatou)
+        assertEquals("ありがとう", fusedArigatou!!.first().input.surface)
     }
 }

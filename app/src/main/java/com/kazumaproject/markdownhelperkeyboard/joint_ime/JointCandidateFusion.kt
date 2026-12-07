@@ -87,6 +87,26 @@ object JointCandidateFusion {
          * the true corrected reading (`手紙を丁寧に書きます`) and are still rescued.
          */
         val cleanTypoMaxViterbiExcess: Int = DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS,
+        /**
+         * Minimum calibrated Viterbi cost improvement below the lowest-cost clean candidate in the
+         * pool (`minCleanVit - c.viterbiCost >= layerBStrongViterbiImprovement`) for a verified
+         * [EditChannel.LAYER_B_NEURAL] correction to qualify for Viterbi-backed rescue.
+         *
+         * Because [JointCandidatePoolBuilder] already adds `+1800 * editCount` to Layer B's
+         * Viterbi cost, exceeding `1500` requires at least `3300` raw Viterbi improvement for a
+         * 1-character edit (e.g. `こんちは`: clean `根治は`/`こんちは` ~9204 vs `こんにちは`
+         * calibrated 6413 = `-2791`), while genuinely clean words (`平米`, `布で`, `字を書く`,
+         * `ありがとう`) never yield a lower calibrated Viterbi cost for a typo edit.
+         */
+        val layerBStrongViterbiImprovement: Int = 1500,
+        /**
+         * Minimum raw Nazuna LM advantage above `bestCleanLm` still required when a verified
+         * [EditChannel.LAYER_B_NEURAL] candidate qualifies via [layerBStrongViterbiImprovement].
+         * Ensures Nazuna strictly prefers the corrected surface over every clean candidate in the
+         * pool (including colloquial/literal-kana entries like `こんちは`) while blocking
+         * LM-unnatural Layer B hallucinations.
+         */
+        val layerBStrongViterbiMinLmAdvantageNats: Float = 0.50f,
         val minPromotionMarginNats: Float = 0.50f,
         /**
          * Hysteresis margin (nats) for clean same-reading swaps when external context is present.
@@ -232,19 +252,29 @@ object JointCandidateFusion {
         val incumbentIsClean = incumbentIdx >= 0 && channels[incumbentIdx] == EditChannel.CLEAN
         val incumbentLm = if (incumbentIdx >= 0) lmScores[incumbentIdx] else Float.NEGATIVE_INFINITY
         var bestCleanLm = incumbentLm
+        var minCleanVit = incumbent?.viterbiCost ?: Int.MAX_VALUE
         if (incumbentIsClean) {
             for (i in candidates.indices) {
-                if (channels[i] == EditChannel.CLEAN && lmScores[i] > bestCleanLm) {
-                    bestCleanLm = lmScores[i]
+                if (channels[i] == EditChannel.CLEAN) {
+                    if (lmScores[i] > bestCleanLm) {
+                        bestCleanLm = lmScores[i]
+                    }
+                    if (candidates[i].viterbiCost < minCleanVit) {
+                        minCleanVit = candidates[i].viterbiCost
+                    }
                 }
             }
         }
 
         // Clean-input guard: when Layer A's incumbent Rank #1 is a clean exact reading, suppress
         // flick-typo / Layer B challengers unless they overcome `cleanTypoNatGate` (+6.5 nats)
-        // above the best clean candidate in the pool (`bestCleanLm`). Using `bestCleanLm` prevents
-        // a typo candidate (`人格`) from bypassing the gate when Layer A's Rank #1 is a weaker
-        // clean homophone (`時を書く`) while a natural clean homophone (`字を書く`) is in the pool.
+        // above the best clean candidate in the pool (`bestCleanLm`), OR — for a verified
+        // `LAYER_B_NEURAL` correction — strongly beat every clean candidate in calibrated Viterbi
+        // cost (`minCleanVit - layerBStrongViterbiImprovement`) while also beating `bestCleanLm`
+        // in Nazuna LM (`+layerBStrongViterbiMinLmAdvantageNats`). This prevents Layer A flick
+        // typos (`人格`) from hijacking clean phrases (`時を書く`/`字を書く`) while rescuing
+        // genuine neural omissions (`こんちは` -> `[校正] こんにちは`) even when a colloquial clean
+        // entry (`こんちは`) is in the pool.
         // Pure dakuten/sokuon omission homophones (`しんく->寝具`, `こうけい->合計`, `しかん->時間`)
         // remain active whenever external left/right context is present.
         val activeIndices = ArrayList<Int>(candidates.size)
@@ -255,11 +285,17 @@ object JointCandidateFusion {
             val canRescueBrokenClean = incumbent != null &&
                 lmScores[i] >= bestCleanLm + config.cleanTypoNatGate &&
                 c.viterbiCost <= incumbent.viterbiCost + config.cleanTypoMaxViterbiExcess
+            val canRescueStrongLayerB = incumbent != null &&
+                ch == EditChannel.LAYER_B_NEURAL &&
+                minCleanVit != Int.MAX_VALUE &&
+                c.viterbiCost <= minCleanVit - config.layerBStrongViterbiImprovement &&
+                lmScores[i] >= bestCleanLm + config.layerBStrongViterbiMinLmAdvantageNats
             val suppress = incumbentIsClean &&
                 !isPinnedExact(c) &&
                 ch != EditChannel.CLEAN &&
                 !(hasExternalContext && ch == EditChannel.PURE_OMISSION) &&
-                !canRescueBrokenClean
+                !canRescueBrokenClean &&
+                !canRescueStrongLayerB
             if (suppress) {
                 suppressedIndices.add(i)
             } else {
