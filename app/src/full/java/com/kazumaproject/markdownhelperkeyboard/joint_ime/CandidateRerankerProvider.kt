@@ -253,6 +253,34 @@ object CandidateRerankerProvider {
         }
         return ProseBayesianCandidateReranker(scorer, fusionConfig) to scorer
     }
+
+    internal fun buildRerankCacheKey(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        candidates: List<RerankCandidateInput>,
+    ): String {
+        val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
+        val clippedRight = CandidateReranker.clipRightContext(rightContext)
+        val normalizedStyle = style.ifEmpty { "standard" }
+        return buildString(clippedLeft.length + clippedRight.length + rawInput.length + normalizedStyle.length + candidates.size * 32) {
+            append(normalizedStyle).append('\u001F')
+            append(clippedLeft).append('\u001F')
+            append(clippedRight).append('\u001F')
+            append(rawInput).append('\u001F')
+            for (c in candidates) {
+                append(c.surface).append('\u001D')
+                append(c.viterbiCost).append('\u001D')
+                append(if (c.typoChannelCost == 0f) 0 else c.typoChannelCost.toBits()).append('\u001D')
+                append(c.predictedExtraChars).append('\u001D')
+                append(if (c.isUserOrLearnedExact) '1' else '0')
+                append(if (c.isStandaloneUnigram) '1' else '0').append('\u001D')
+                append(c.candidate.correctionMask).append('\u001D')
+                append(c.sourceBucket.ordinal).append('\u001E')
+            }
+        }
+    }
 }
 
 /**
@@ -311,25 +339,13 @@ private class LazyAiRuntimeCandidateReranker(
         rawInput: String,
         style: String,
         candidates: List<RerankCandidateInput>,
-    ): String {
-        val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
-        val clippedRight = CandidateReranker.clipRightContext(rightContext)
-        val normalizedStyle = style.ifEmpty { "standard" }
-        return buildString(clippedLeft.length + clippedRight.length + rawInput.length + normalizedStyle.length + candidates.size * 24) {
-            append(normalizedStyle).append('\u001F')
-            append(clippedLeft).append('\u001F')
-            append(clippedRight).append('\u001F')
-            append(rawInput).append('\u001F')
-            for (c in candidates) {
-                append(c.surface).append('\u001D')
-                append(c.viterbiCost).append('\u001D')
-                append(if (c.isUserOrLearnedExact) '1' else '0')
-                append(if (c.isStandaloneUnigram) '1' else '0').append('\u001D')
-                append(c.candidate.correctionMask).append('\u001D')
-                append(c.sourceBucket.ordinal).append('\u001E')
-            }
-        }
-    }
+    ): String = CandidateRerankerProvider.buildRerankCacheKey(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        candidates = candidates,
+    )
 
     override fun getCachedRerank(
         leftContext: String,

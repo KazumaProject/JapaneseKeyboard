@@ -9313,9 +9313,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             return
         }
-        if (selectionChanged && cursorWrittenComposing == null && inputString.value.isEmpty()) {
-            invalidateRerankerAnchorContext()
-        }
         applyEditorSelectionUpdate(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
     }
 
@@ -9406,6 +9403,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cursorNativeComposingRange = null
         cursorWrittenComposing = null
         liveConversionDisplay = null
+        invalidateRerankerAnchorContext()
         followPreeditBoundary = false
         pendingEditorBoundaryInputState = null
         staleCandidatesAwaitingEditorBoundaryRefresh = false
