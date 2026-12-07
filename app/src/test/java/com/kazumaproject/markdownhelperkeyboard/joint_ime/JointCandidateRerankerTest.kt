@@ -942,4 +942,38 @@ class JointCandidateRerankerTest {
             pool.any { it.surface == "校正候補" && it.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL },
         )
     }
+
+    @Test
+    fun cleanViterbiWeightHasNoLengthCliffBetween4And5Chars() {
+        // Real Viterbi delta for `おすすめ` (4352 vs 6048 = +1696) and `おすすめの` (5448 vs 7080 = +1632).
+        // With the same LM advantage (+1.94 nats), 4-char and 5-char clean readings must not flip
+        // behavior purely because `betaVit` jumped from 1.00 to 0.40 at rawInputLength == 5.
+        val fourCharBase = RerankCandidateInput(cand("おすすめ", 4352, "おすすめ", 4), "おすすめ", "おすすめ", 4352, 0f, 0, false, false)
+        val fourCharAlt = RerankCandidateInput(cand("お勧め", 6048, "おすすめ", 4), "お勧め", "おすすめ", 6048, 0f, 0, false, false)
+        val fiveCharBase = RerankCandidateInput(cand("おすすめの", 5448, "おすすめの", 5), "おすすめの", "おすすめの", 5448, 0f, 0, false, false)
+        val fiveCharAlt = RerankCandidateInput(cand("お勧めの", 7080, "おすすめの", 5), "お勧めの", "おすすめの", 7080, 0f, 0, false, false)
+
+        val fused4 = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(fourCharBase, fourCharAlt),
+            lmScores = floatArrayOf(-9.51f, -7.57f),
+            hasExternalContext = false,
+            rawInputLength = 4,
+        )!!
+        val fused5 = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(fiveCharBase, fiveCharAlt),
+            lmScores = floatArrayOf(-9.51f, -7.57f),
+            hasExternalContext = false,
+            rawInputLength = 5,
+        )!!
+
+        // Both must apply `betaVitCleanSentence` (0.40) consistently instead of jumping from 1.00 -> 0.40.
+        assertEquals("お勧め", fused4.first().input.surface)
+        assertEquals("お勧めの", fused5.first().input.surface)
+        val gap4 = fused4[0].finalScore - fused4[1].finalScore
+        val gap5 = fused5[0].finalScore - fused5[1].finalScore
+        assertTrue(
+            "Expected continuous fused score gap across 4 vs 5 chars (gap4=$gap4, gap5=$gap5)",
+            kotlin.math.abs(gap4 - gap5) < 0.10f,
+        )
+    }
 }
