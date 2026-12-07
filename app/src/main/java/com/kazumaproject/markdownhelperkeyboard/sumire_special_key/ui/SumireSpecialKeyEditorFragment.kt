@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
@@ -12,6 +13,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.kazumaproject.custom_keyboard.data.KeyActionMapper
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -20,6 +22,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.view.Editable
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentSumireSpecialKeyEditorBinding
 import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyActionDisplayMetadata
 import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyActionDisplayOverrideApplier
+import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyRowSpanChanger
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -109,6 +112,10 @@ class SumireSpecialKeyEditorFragment : Fragment(R.layout.fragment_sumire_special
     }
 
     override fun onKeySelected(keyId: String) {
+        if (binding.rowSpanModeCheckbox.isChecked) {
+            showRowSpanDialog(keyId)
+            return
+        }
         val state = viewModel.uiState.value
         findNavController().navigate(
             R.id.action_sumireSpecialKeyEditorFragment_to_sumireSpecialKeyActionEditorFragment,
@@ -118,6 +125,32 @@ class SumireSpecialKeyEditorFragment : Fragment(R.layout.fragment_sumire_special
                 "keyId" to keyId
             )
         )
+    }
+
+    private fun showRowSpanDialog(keyId: String) {
+        val layout = viewModel.uiState.value.previewLayout ?: return
+        val maxRowCount = SumireSpecialKeyRowSpanChanger.maxRowCount(layout, keyId)
+        if (maxRowCount <= 0) return
+        val rowCounts = (1..maxRowCount).toList()
+        val checked = rowCounts.indexOf(SumireSpecialKeyRowSpanChanger.currentRowCount(layout, keyId))
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sumire_special_key_row_span_dialog_title)
+            .setSingleChoiceItems(
+                rowCounts.map { getString(R.string.sumire_special_key_row_span_option, it) }
+                    .toTypedArray(),
+                checked
+            ) { dialog, which ->
+                dialog.dismiss()
+                if (!viewModel.changeRowSpan(keyId, rowCounts[which])) {
+                    Toast.makeText(
+                        requireContext(),
+                        R.string.sumire_special_key_row_span_rejected,
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     override fun onKeysSwapped(draggedKeyId: String, targetKeyId: String) {

@@ -1546,6 +1546,10 @@
     <string name="sumire_special_key_editor_title">Sumire 特殊キー編集</string>
     <string name="sumire_special_key_action_editor_title">特殊キー動作編集</string>
     <string name="sumire_special_key_reset_placement">配置をリセット</string>
+    <string name="sumire_special_key_row_span_mode">タップしたキーの段数を変更</string>
+    <string name="sumire_special_key_row_span_dialog_title">段数</string>
+    <string name="sumire_special_key_row_span_option">%d 段</string>
+    <string name="sumire_special_key_row_span_rejected">変更できません。かなキーと重なるか、キーボードの端を越えます。重なった特殊キーは隠れ、「配置をリセット」で元に戻せます。</string>
     <string name="sumire_special_key_reset_all">すべてリセット</string>
     <string name="sumire_special_key_save">保存</string>
     <string name="sumire_special_key_reset_this_key">このキーをリセット</string>

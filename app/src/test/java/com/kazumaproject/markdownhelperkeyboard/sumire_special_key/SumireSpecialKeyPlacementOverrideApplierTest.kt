@@ -5,6 +5,7 @@ import com.kazumaproject.custom_keyboard.data.KeyData
 import com.kazumaproject.custom_keyboard.data.KeyItem
 import com.kazumaproject.custom_keyboard.data.KeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.database.SumireSpecialKeyPlacementOverrideEntity
+import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.database.hiddenSumireSpecialKeyPlacement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -51,6 +52,22 @@ class SumireSpecialKeyPlacementOverrideApplierTest {
             overrides = listOf(placement("special_a", row = 0, column = 0))
         )
         assertSame(layout, applied)
+    }
+
+    @Test
+    fun hiddenOverrideRemovesSpecialKeyFromLayout() {
+        val layout = testLayout()
+        val applied = SumireSpecialKeyPlacementOverrideApplier.apply(
+            layout = layout,
+            layoutType = "toggle",
+            inputMode = "HIRAGANA",
+            overrides = listOf(
+                hiddenSumireSpecialKeyPlacement("toggle", "HIRAGANA", "special_a", 1L)
+            )
+        )
+        assertTrue(applied.items.none { it.id == "special_a" })
+        assertTrue(applied.keys.none { it.keyId == "special_a" })
+        assertEquals(layout.normal("normal_a").placement, applied.normal("normal_a").placement)
     }
 
     private fun testLayout(): KeyboardLayout {

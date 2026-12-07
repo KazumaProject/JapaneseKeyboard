@@ -1594,6 +1594,10 @@
     <string name="sumire_special_key_editor_title">Sumire special keys</string>
     <string name="sumire_special_key_action_editor_title">Special key action</string>
     <string name="sumire_special_key_reset_placement">Reset placement</string>
+    <string name="sumire_special_key_row_span_mode">Tap a key to change its row count</string>
+    <string name="sumire_special_key_row_span_dialog_title">Row count</string>
+    <string name="sumire_special_key_row_span_option">%d rows</string>
+    <string name="sumire_special_key_row_span_rejected">Cannot change: the key would cover a non-special key or cross the edge. Covered special keys are hidden; restore them with Reset placement.</string>
     <string name="sumire_special_key_reset_all">Reset all</string>
     <string name="sumire_special_key_save">Save</string>
     <string name="sumire_special_key_reset_this_key">Reset this key</string>

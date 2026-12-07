@@ -6,6 +6,7 @@ import com.kazumaproject.custom_keyboard.data.KeyboardLayout
 import com.kazumaproject.custom_keyboard.data.copyWithItems
 import com.kazumaproject.custom_keyboard.data.hasPlacementIssues
 import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.database.SumireSpecialKeyPlacementOverrideEntity
+import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.database.isHidden
 
 object SumireSpecialKeyPlacementOverrideApplier {
     fun apply(
@@ -19,13 +20,15 @@ object SumireSpecialKeyPlacementOverrideApplier {
             .associateBy { it.keyId }
         if (applicable.isEmpty()) return layout
 
-        val newItems = layout.items.map { item ->
+        val newItems = layout.items.mapNotNull { item ->
             if (item is KeyItem &&
                 item.keyData.isSpecialKey &&
                 !item.keyData.keyId.isNullOrBlank()
             ) {
                 val override = applicable[item.keyData.keyId]
-                if (override != null) {
+                if (override != null && override.isHidden) {
+                    null
+                } else if (override != null) {
                     item.copy(
                         placement = GridPlacement(
                             rowUnits = override.rowUnits,

@@ -12,6 +12,9 @@ import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyPlacementOverrideApplier
 import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyRepository
+import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyRowSpanChanger
+import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.database.hiddenSumireSpecialKeyPlacement
+import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.database.isHidden
 import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.database.SumireSpecialKeyActionOverrideEntity
 import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.database.SumireSpecialKeyPlacementOverrideEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -88,6 +91,47 @@ class SumireSpecialKeyEditorViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Changes the number of rows [keyId] occupies.
+     * Returns false when the key would cross the keyboard edge or cover a non-special key.
+     */
+    fun changeRowSpan(keyId: String, rowCount: Int): Boolean {
+        val state = _uiState.value
+        val layout = state.previewLayout ?: return false
+        val hiddenKeyIds = currentPlacementOverrides.filter { it.isHidden }.map { it.keyId }.toSet()
+        val result = SumireSpecialKeyRowSpanChanger.change(
+            current = layout,
+            base = buildBaseLayout(state.layoutType, state.inputMode),
+            keyId = keyId,
+            rowCount = rowCount,
+            currentlyHiddenKeyIds = hiddenKeyIds
+        ) ?: return false
+
+        _uiState.update { it.copy(previewLayout = result.layout) }
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            repository.upsertPlacementOverrides(
+                result.layout.items
+                    .filterIsInstance<KeyItem>()
+                    .filter { it.keyData.isSpecialKey && !it.keyData.keyId.isNullOrBlank() }
+                    .map { item ->
+                        item.toPlacementEntity(
+                            layoutType = state.layoutType,
+                            inputMode = state.inputMode.name
+                        )
+                    } + result.hiddenKeyIds.map { hiddenId ->
+                    hiddenSumireSpecialKeyPlacement(
+                        layoutType = state.layoutType,
+                        inputMode = state.inputMode.name,
+                        keyId = hiddenId,
+                        updatedAt = now
+                    )
+                }
+            )
+        }
+        return true
+    }
+
     fun resetPlacement() {
         val state = _uiState.value
         viewModelScope.launch {
@@ -130,7 +174,19 @@ class SumireSpecialKeyEditorViewModel @Inject constructor(
         inputMode: KeyboardInputMode,
         placementOverrides: List<SumireSpecialKeyPlacementOverrideEntity>
     ): KeyboardLayout {
-        val baseLayout = KeyboardDefaultLayouts.createFinalLayout(
+        return SumireSpecialKeyPlacementOverrideApplier.apply(
+            layout = buildBaseLayout(layoutType, inputMode),
+            layoutType = layoutType,
+            inputMode = inputMode.name,
+            overrides = placementOverrides
+        )
+    }
+
+    private fun buildBaseLayout(
+        layoutType: String,
+        inputMode: KeyboardInputMode
+    ): KeyboardLayout {
+        return KeyboardDefaultLayouts.createFinalLayout(
             mode = inputMode,
             dynamicKeyStates = previewDynamicStates,
             inputLayoutType = layoutType,
@@ -141,12 +197,6 @@ class SumireSpecialKeyEditorViewModel @Inject constructor(
                 up = appPreference.delete_key_up_flick_preference,
                 down = appPreference.delete_key_down_flick_preference
             )
-        )
-        return SumireSpecialKeyPlacementOverrideApplier.apply(
-            layout = baseLayout,
-            layoutType = layoutType,
-            inputMode = inputMode.name,
-            overrides = placementOverrides
         )
     }
 

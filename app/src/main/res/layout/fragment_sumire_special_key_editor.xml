@@ -24,6 +24,13 @@
             android:layout_weight="1" />
     </LinearLayout>
 
+    <CheckBox
+        android:id="@+id/row_span_mode_checkbox"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/sumire_special_key_row_span_mode" />
+
     <com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.view.EditableFlickKeyboardView
         android:id="@+id/sumire_special_key_keyboard"
         android:layout_width="match_parent"
