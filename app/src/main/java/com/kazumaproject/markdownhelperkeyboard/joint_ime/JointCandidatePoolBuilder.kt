@@ -149,8 +149,13 @@ object JointCandidatePoolBuilder {
         }
         val allLayerABase = eligibleLayerA
             .filter { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }
+        val layerATopCandidate = eligibleLayerA.firstOrNull()
+        val layerATopIsTail = layerATopCandidate != null &&
+            (layerATopCandidate.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
         val incumbentBase = allLayerABase.firstOrNull()
-        val incumbentBaseIsClean = incumbentBase != null && incumbentBase.correctionMask == 0
+        val incumbentBaseIsClean = !layerATopIsTail &&
+            incumbentBase != null &&
+            incumbentBase.correctionMask == 0
         val maxEligibleTailScore = if (incumbentBaseIsClean) {
             incumbentBase!!.score + JointCandidateFusion.DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS
         } else {
@@ -203,22 +208,39 @@ object JointCandidatePoolBuilder {
             }
         }
 
-        // Pass 1: guaranteed per-bucket quota of semantically diverse candidates (up to maxPerBucket each).
+        // Pass 1: guaranteed per-bucket quota of semantically diverse candidates.
+        // Preserve Layer A's own Rank #1 at pool[0] even when it is a TAIL_PREDICTION candidate
+        // so JointCandidateFusion never demotes Layer A's true incumbent behind a lower-ranked
+        // clean parse (`きょうはあさからあめがふっていま` -> `今日は朝から雨が降っています`).
+        // Also reserve slots for verified Layer B neural corrections so small pools (default K=5)
+        // never starve Layer B out of the rerank pool.
+        val reservedLayerB = if (layerB.isNotEmpty() && maxPoolSize >= 3) {
+            minOf(layerB.size, if (maxPoolSize <= 5) 1 else minOf(2, maxPerBucket))
+        } else {
+            0
+        }
+        val pass1CapBeforeLayerB = (maxPoolSize - reservedLayerB).coerceAtLeast(1)
+        var tailAdded = 0
+        if (layerATopIsTail) {
+            if (offer(fromLayerACandidate(rawInput, layerATopCandidate!!, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION), enforceDiversity = true)) {
+                tailAdded++
+            }
+        }
         var baseAdded = 0
         for (cand in allLayerABase) {
-            if (baseAdded >= maxPerBucket || bySurface.size >= maxPoolSize) break
+            if (baseAdded >= maxPerBucket || bySurface.size >= pass1CapBeforeLayerB) break
             if (offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_BASE), enforceDiversity = true)) {
                 baseAdded++
             }
         }
-        var tailAdded = 0
         for (cand in allLayerATail) {
-            if (tailAdded >= maxPerBucket || bySurface.size >= maxPoolSize) break
+            if (tailAdded >= maxPerBucket || bySurface.size >= pass1CapBeforeLayerB) break
             if (offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION), enforceDiversity = true)) {
                 tailAdded++
             }
         }
         for (vc in layerB) {
+            if (bySurface.size >= maxPoolSize) break
             offer(fromLayerBVerified(rawInput, vc), enforceDiversity = true)
         }
         // Admit Phase 1b Nazuna chunk-beam candidates (preserving exact correctionMask bucket so

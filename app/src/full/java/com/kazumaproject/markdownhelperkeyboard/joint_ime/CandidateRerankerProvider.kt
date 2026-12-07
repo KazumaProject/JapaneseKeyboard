@@ -315,13 +315,18 @@ private class LazyAiRuntimeCandidateReranker(
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
         val clippedRight = CandidateReranker.clipRightContext(rightContext)
         val normalizedStyle = style.ifEmpty { "standard" }
-        return buildString(clippedLeft.length + clippedRight.length + rawInput.length + normalizedStyle.length + candidates.size * 8) {
+        return buildString(clippedLeft.length + clippedRight.length + rawInput.length + normalizedStyle.length + candidates.size * 24) {
             append(normalizedStyle).append('\u001F')
             append(clippedLeft).append('\u001F')
             append(clippedRight).append('\u001F')
             append(rawInput).append('\u001F')
             for (c in candidates) {
-                append(c.surface).append('\u001E')
+                append(c.surface).append('\u001D')
+                append(c.viterbiCost).append('\u001D')
+                append(if (c.isUserOrLearnedExact) '1' else '0')
+                append(if (c.isStandaloneUnigram) '1' else '0').append('\u001D')
+                append(c.candidate.correctionMask).append('\u001D')
+                append(c.sourceBucket.ordinal).append('\u001E')
             }
         }
     }
