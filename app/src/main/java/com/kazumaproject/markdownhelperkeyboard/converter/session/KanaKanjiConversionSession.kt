@@ -39,7 +39,6 @@ data class KanaKanjiQueryRequest(
     val enabledDictionaryCategories: Set<DictionaryCategory> = emptySet(),
     val userDictionaryRepository: UserDictionaryRepository,
     val learnRepository: LearnRepository?,
-    val learningStrength: LearningStrength = LearningStrength.HIGH,
     val omissionSearchEnabled: Boolean,
     val typoCorrectionJapaneseFlickEnabled: Boolean,
     val typoCorrectionQwertyEnglishEnabled: Boolean,
@@ -52,6 +51,7 @@ data class KanaKanjiQueryRequest(
     val dateCandidateConfig: DateCandidateConfig = DateCandidateConfig(),
     val spatialPriors: List<SpatialCharPrior?>? = null,
     val expectedRevision: Long = 0L,
+    val learningStrength: LearningStrength = LearningStrength.HIGH,
 )
 
 data class KanaKanjiQueryResult(
