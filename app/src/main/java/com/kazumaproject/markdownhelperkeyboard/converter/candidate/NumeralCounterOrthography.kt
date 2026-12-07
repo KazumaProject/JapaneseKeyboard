@@ -764,7 +764,7 @@ object NumeralCounterOrthography {
      * Excludes ambiguous surface `十分` vs `10分` because a surface-only PROSE LM cannot
      * distinguish `十分` (`じゅうぶん` = enough) from `十分` (`じゅっぷん` = 10 minutes).
      */
-    fun isOrthographyEquivalentPair(surfaceA: String, surfaceB: String, reading: String = ""): Boolean {
+    fun isNumeralOrthographyPair(surfaceA: String, surfaceB: String, reading: String = ""): Boolean {
         if (surfaceA == surfaceB || surfaceA.isEmpty() || surfaceB.isEmpty()) return false
         val hasTimeTenMin = surfaceA.contains("時十分") || surfaceB.contains("時十分")
         if (!hasTimeTenMin &&
@@ -775,7 +775,19 @@ object NumeralCounterOrthography {
         }
         val numA = extractNumeralForms(surfaceA, reading)
         val numB = extractNumeralForms(surfaceB, reading)
-        if (numA != null && numB != null && numA.arabic == numB.arabic) return true
+        return numA != null && numB != null && numA.arabic == numB.arabic
+    }
+
+    fun isOrthographyEquivalentPair(surfaceA: String, surfaceB: String, reading: String = ""): Boolean {
+        if (surfaceA == surfaceB || surfaceA.isEmpty() || surfaceB.isEmpty()) return false
+        val hasTimeTenMin = surfaceA.contains("時十分") || surfaceB.contains("時十分")
+        if (!hasTimeTenMin &&
+            ((surfaceA.contains("十分") && surfaceB.contains("10分")) ||
+                (surfaceA.contains("10分") && surfaceB.contains("十分")))
+        ) {
+            return false
+        }
+        if (isNumeralOrthographyPair(surfaceA, surfaceB, reading)) return true
         return canonicalOrthographyKey(surfaceA, reading) == canonicalOrthographyKey(surfaceB, reading)
     }
 

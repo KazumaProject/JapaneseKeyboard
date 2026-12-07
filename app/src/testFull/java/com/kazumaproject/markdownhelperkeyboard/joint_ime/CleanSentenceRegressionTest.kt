@@ -404,6 +404,37 @@ class CleanSentenceRegressionTest {
                     finalTop1,
                 )
             }
+
+            // Verify real-GGUF notation stability across zero-context and left contexts for
+            // standard / formal / kana styles.
+            val styleContexts = listOf("", "これは", "東京の", "ランチの", "本当に", "ここ")
+            val osusumeNoCands = engine.getCandidatesWithoutPrediction(
+                input = "おすすめの",
+                n = 16,
+                enabledDictionaryCategories = emptySet(),
+                userDictionaryRepository = userDict,
+                learnRepository = null,
+                isOmissionSearchEnable = true,
+                enableTypoCorrectionJapaneseFlick = true,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffsetScore = 1900,
+                beamWidth = 20,
+                predictionConfig = predCfg.copy(japanesePredictionEnabled = false),
+            )
+            val osusumeNoPool = JointCandidatePoolBuilder.buildPool("おすすめの", osusumeNoCands, maxPoolSize = 5)
+            for ((style, expectedSurface) in listOf("standard" to "おすすめの", "formal" to "お勧めの", "kana" to "おすすめの")) {
+                for (left in styleContexts) {
+                    val reranked = reranker.rerank(left, "", "おすすめの", style, osusumeNoPool, timeoutMs = 500L)
+                    val top1 = (if (reranked != null) {
+                        JointCandidatePoolBuilder.mergeRerankedWithRemainder(reranked, osusumeNoCands)
+                    } else osusumeNoCands).firstOrNull()?.string
+                    org.junit.Assert.assertEquals(
+                        "Style wobble on おすすめの (style=$style, left='$left')",
+                        expectedSurface,
+                        top1,
+                    )
+                }
+            }
         } finally {
             engine.configureLexicalEdgeScorer(LexicalEdgeScorer.NO_OP)
             scorer.close()

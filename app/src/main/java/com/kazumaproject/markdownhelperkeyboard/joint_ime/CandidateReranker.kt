@@ -205,6 +205,7 @@ class ProseBayesianCandidateReranker(
             hasExternalContext = hasExtCtx,
             rawInputLength = rawInput.length,
             hasRightContext = clippedRight.isNotBlank(),
+            style = style,
         ) ?: return null
         if (com.kazumaproject.markdownhelperkeyboard.BuildConfig.DEBUG && fused.size >= 2) {
             if (fused[0].input.surface != candidates.firstOrNull()?.surface) {

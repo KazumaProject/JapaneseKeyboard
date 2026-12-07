@@ -942,4 +942,75 @@ class JointCandidateRerankerTest {
             pool.any { it.surface == "校正候補" && it.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL },
         )
     }
+
+    @Test
+    fun standardStyleKeepsLongHiraganaIncumbentConsistentAcrossZeroAndLeftContext() {
+        val hira = RerankCandidateInput(cand("おすすめの", 5448, "おすすめの", 5), "おすすめの", "おすすめの", 5448, 0f, 0, false, false)
+        val kata = RerankCandidateInput(cand("オススメの", 6270, "おすすめの", 5), "オススメの", "おすすめの", 6270, 0f, 0, false, false)
+        val kanji = RerankCandidateInput(cand("お勧めの", 7080, "おすすめの", 5), "お勧めの", "おすすめの", 7080, 0f, 0, false, false)
+        val pool = listOf(hira, kata, kanji)
+
+        // Real GGUF LM deltas under standard: L="" (+2.39), L="これは" (+1.61), L="東京の" (+0.74), L="本当に" (+3.86).
+        // All must stay consistently `おすすめの` instead of wobbling between kanji and hiragana.
+        val scenarios = listOf(
+            false to floatArrayOf(-11.24f, -11.78f, -8.86f), // L=""
+            true to floatArrayOf(-11.80f, -12.41f, -10.19f), // L="これは"
+            true to floatArrayOf(-10.50f, -11.20f, -9.76f),  // L="東京の"
+            true to floatArrayOf(-12.00f, -12.50f, -8.14f),  // L="本当に"
+        )
+        for ((hasCtx, scores) in scenarios) {
+            val fused = JointCandidateFusion.fuseAndRank(
+                candidates = pool,
+                lmScores = scores,
+                hasExternalContext = hasCtx,
+                rawInputLength = 5,
+                style = "standard",
+            )!!
+            assertEquals(
+                "Expected おすすめの to stay consistent under standard (hasCtx=$hasCtx)",
+                "おすすめの",
+                fused.first().input.surface,
+            )
+        }
+    }
+
+    @Test
+    fun formalAndKanaStylesApplyWordListFreeScriptConsistency() {
+        // Test with an out-of-list word (`すてきな` / `素敵な`, NOT in LEXICAL_EQUIVALENCES) to prove
+        // script consistency works generally without any word list.
+        val hira = RerankCandidateInput(cand("すてきな", 5200, "すてきな", 4), "すてきな", "すてきな", 5200, 0f, 0, false, false)
+        val kanji = RerankCandidateInput(cand("素敵な", 6100, "すてきな", 4), "素敵な", "すてきな", 6100, 0f, 0, false, false)
+        val pool = listOf(hira, kanji)
+
+        // Formal style stabilizes kanji even under noisy left context where LM advantage is modest (+0.4).
+        val formalFused = JointCandidateFusion.fuseAndRank(
+            candidates = pool,
+            lmScores = floatArrayOf(-9.0f, -8.6f),
+            hasExternalContext = true,
+            rawInputLength = 4,
+            style = "formal",
+        )!!
+        assertEquals("素敵な", formalFused.first().input.surface)
+
+        // Kana style stabilizes hiragana even if kanji has slight LM advantage (+0.8).
+        val kanaFused = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(kanji, hira),
+            lmScores = floatArrayOf(-8.2f, -9.0f),
+            hasExternalContext = true,
+            rawInputLength = 4,
+            style = "kana",
+        )!!
+        assertEquals("すてきな", kanaFused.first().input.surface)
+
+        // Absurd rare ateji kanji (very bad LM and Viterbi) must STILL not hijack under formal.
+        val ateji = RerankCandidateInput(cand("素敵那", 9500, "すてきな", 4), "素敵那", "すてきな", 9500, 0f, 0, false, false)
+        val formalSafe = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(hira, ateji),
+            lmScores = floatArrayOf(-8.0f, -15.0f),
+            hasExternalContext = false,
+            rawInputLength = 4,
+            style = "formal",
+        )!!
+        assertEquals("すてきな", formalSafe.first().input.surface)
+    }
 }
