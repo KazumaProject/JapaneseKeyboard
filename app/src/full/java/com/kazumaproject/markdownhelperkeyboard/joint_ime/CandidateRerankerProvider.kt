@@ -271,6 +271,7 @@ object CandidateRerankerProvider {
             append(rawInput).append('\u001F')
             for (c in candidates) {
                 append(c.surface).append('\u001D')
+                append(c.reading).append('\u001D')
                 append(c.viterbiCost).append('\u001D')
                 append(if (c.typoChannelCost == 0f) 0 else c.typoChannelCost.toBits()).append('\u001D')
                 append(c.predictedExtraChars).append('\u001D')
