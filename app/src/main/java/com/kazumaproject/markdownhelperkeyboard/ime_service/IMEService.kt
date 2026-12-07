@@ -2523,6 +2523,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var isTablet: Boolean? = false
     private var isNgWordEnable: Boolean? = false
     private var deleteKeyHighLight: Boolean? = true
+    private var iosStyleConversion: Boolean = false
     private var customKeyboardSuggestionPreference: Boolean? = true
     private var customDirectInputReplaceComposingPreference = false
     private var zenzDebounceTimePreference: Int? = 300
@@ -5116,6 +5117,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyRomajiShiftConversionPreference = preferences.qwertyRomajiShiftConversionPreference
         isNgWordEnable = preferences.isNgWordEnable
         deleteKeyHighLight = preferences.deleteKeyHighLight
+        iosStyleConversion = preferences.iosStyleConversion
         customKeyboardSuggestionPreference = preferences.customKeyboardSuggestionPreference
         customDirectInputReplaceComposingPreference =
             preferences.customDirectInputReplaceComposingPreference
@@ -31773,6 +31775,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         restoreRawInputFromBunsetsuSession()
                         hasConvertedKatakana = isLiveConversionEnable == true
                         resetFlagsDeleteKey()
+                    } else if (iosStyleConversion) {
+                        // iOS と同じく、候補の選択を外して読みの最後の1文字を消す。
+                        cancelHenkanByLongPressDeleteKey()
+                        hasConvertedKatakana = isLiveConversionEnable == true
+                        deleteStringCommon(insertString)
+                        resetFlagsDeleteKey()
                     } else if (deleteKeyHighLight == true) {
                         handleDeleteKeyInHenkan(suggestions, insertString)
                     } else {
@@ -33774,6 +33782,37 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private var isFirstClickHasStringTail = false
 
+    /**
+     * iOS 風の変換操作: 候補を選んでも入力欄は読みのまま残し、候補バーの強調だけを動かす。
+     * 確定や続く入力では、選んだ候補（suggestionClickNum）で確定する既存の処理が働く。
+     */
+    private fun showReadingWhileCandidateSelected(candidate: Candidate, insertString: String) {
+        val candidateType = candidate.type.toInt()
+        val isPartialCandidate = candidateType == 5 || candidateType == 7 || candidateType == 8
+        if (isPartialCandidate && !isFirstClickHasStringTail) {
+            // 確定時に残す読みの後半。表示は読み全体のままにする。
+            stringInTail.set(insertString.substring(candidate.length.toInt().coerceAtMost(insertString.length)))
+        } else if (!isFirstClickHasStringTail) {
+            stringInTail.set("")
+        }
+        val reading = if (isFirstClickHasStringTail) insertString + stringInTail.get() else insertString
+        applyComposingText(
+            text = reading,
+            highlightLength = insertString.length,
+            backgroundColor = if (customComposingTextPreference == true) {
+                inputCompositionAfterBackgroundColor
+                    ?: getColor(com.kazumaproject.core.R.color.blue)
+            } else {
+                getColor(com.kazumaproject.core.R.color.blue)
+            },
+            textColor = if (customComposingTextPreference == true) {
+                inputCompositionTextColor
+            } else {
+                null
+            }
+        )
+    }
+
     private fun setSuggestionComposingText(suggestions: List<Candidate>, insertString: String) {
         if (suggestionClickNum == 1 && stringInTail.get().isNotEmpty()) {
             isFirstClickHasStringTail = true
@@ -33792,6 +33831,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         val nextSuggestion = suggestions[index]
         val candidateType = nextSuggestion.type.toInt()
+        if (iosStyleConversion && nextSuggestion.type != CANDIDATE_TYPE_TEXT_MACRO) {
+            showReadingWhileCandidateSelected(nextSuggestion, insertString)
+            return
+        }
         if (nextSuggestion.type == CANDIDATE_TYPE_TEXT_MACRO) {
             stringInTail.set("")
             applyComposingText(

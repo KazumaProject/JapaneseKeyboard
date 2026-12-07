@@ -43,6 +43,7 @@ object SettingSearchIndex {
         "floating_cursor_enabled" to "カーソル・トラックパッドフロート",
         "henkan_delete_key_action_preference" to "候補ハイライト時の削除キー動作",
         "hide_candidate_password_preference" to "パスワード入力時の変換候補",
+        "ios_style_conversion_preference" to "iOS 風の変換操作",
         "incremental_conversion_session_preference" to "セッション型変換エンジン",
         "japanese_prediction_enable_preference" to "日本語の予測変換",
         "keyboard_floating_preference" to "フローティングキーボード",

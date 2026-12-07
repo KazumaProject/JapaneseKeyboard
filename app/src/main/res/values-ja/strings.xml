@@ -217,6 +217,8 @@
     <string name="type_null_input_behavior_composing_text">ComposingText を使う</string>
     <string name="henkan_delete_key_action_title">候補選択中の削除キーで前の候補に戻す</string>
     <string name="henkan_delete_key_action_summary_on">削除キー長押し：ハイライト解除\n削除キータップ：選択位置を1つ前に戻す</string>
+    <string name="ios_style_conversion_title">iOS 風の変換操作</string>
+    <string name="ios_style_conversion_summary">変換キーで候補を選んでいる間も入力欄は読みのまま残し、候補バーの選択だけを動かします。候補を選んでいるときの削除キーは、変換を取り消して読みの最後の1文字を消します。オンのときは「候補選択中の削除キーで前の候補に戻す」より優先されます。</string>
     <string name="henkan_delete_key_action_summary_off">削除キータップ：ハイライト解除</string>
 
     <string name="category_function_title">機能</string>

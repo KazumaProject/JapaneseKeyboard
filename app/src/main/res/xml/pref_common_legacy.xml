@@ -237,6 +237,12 @@
             android:title="@string/henkan_delete_key_action_title" />
 
         <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="ios_style_conversion_preference"
+            android:summary="@string/ios_style_conversion_summary"
+            android:title="@string/ios_style_conversion_title" />
+
+        <SwitchPreferenceCompat
             android:key="floating_cursor_enabled"
             android:defaultValue="false"
             android:title="@string/floating_cursor_enabled"
