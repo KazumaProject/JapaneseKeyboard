@@ -400,7 +400,7 @@ object AppPreference {
         Pair("qwerty_glide_input_preference", true)
 
     private val QWERTY_ROMAJI_GLIDE_INPUT_PREFERENCE =
-        Pair("qwerty_romaji_glide_input_preference", true)
+        Pair("qwerty_romaji_glide_input_preference", false)
 
     private val QWERTY_ROMAJI_GLIDE_DELETE_BY_WORD_PREFERENCE =
         Pair("qwerty_romaji_glide_delete_by_word_preference", true)
