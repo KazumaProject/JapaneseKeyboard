@@ -11,6 +11,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
 import kotlinx.coroutines.CancellationException
@@ -37,6 +38,7 @@ data class KanaKanjiQueryRequest(
     val enabledDictionaryCategories: Set<DictionaryCategory> = emptySet(),
     val userDictionaryRepository: UserDictionaryRepository,
     val learnRepository: LearnRepository?,
+    val learningStrength: LearningStrength = LearningStrength.HIGH,
     val omissionSearchEnabled: Boolean,
     val typoCorrectionJapaneseFlickEnabled: Boolean,
     val typoCorrectionQwertyEnglishEnabled: Boolean,
@@ -108,6 +110,7 @@ class KanaKanjiConversionSession(
             incrementalSessionState = incrementalState,
             userDictionaryRepository = request.userDictionaryRepository,
             learnRepository = request.learnRepository,
+            learningStrength = request.learningStrength,
             enabledDictionaryCategories = request.enabledDictionaryCategories,
             isOmissionSearchEnable = request.omissionSearchEnabled,
             enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
@@ -187,6 +190,7 @@ class KanaKanjiConversionSession(
                 enabledDictionaryCategories = request.enabledDictionaryCategories,
                 userDictionaryRepository = request.userDictionaryRepository,
                 learnRepository = request.learnRepository,
+                learningStrength = request.learningStrength,
                 isOmissionSearchEnable = request.omissionSearchEnabled,
                 enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
                 enableTypoCorrectionQwertyEnglish = request.typoCorrectionQwertyEnglishEnabled,
@@ -209,6 +213,7 @@ class KanaKanjiConversionSession(
                     enabledDictionaryCategories = request.enabledDictionaryCategories,
                     userDictionaryRepository = request.userDictionaryRepository,
                     learnRepository = request.learnRepository,
+                    learningStrength = request.learningStrength,
                     isOmissionSearchEnable = request.omissionSearchEnabled,
                     enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
                     enableTypoCorrectionQwertyEnglish = request.typoCorrectionQwertyEnglishEnabled,
@@ -244,6 +249,7 @@ class KanaKanjiConversionSession(
                 enabledDictionaryCategories = request.enabledDictionaryCategories,
                 userDictionaryRepository = request.userDictionaryRepository,
                 learnRepository = request.learnRepository,
+                learningStrength = request.learningStrength,
                 isOmissionSearchEnable = request.omissionSearchEnabled,
                 enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
                 enableTypoCorrectionQwertyEnglish = request.typoCorrectionQwertyEnglishEnabled,
@@ -266,6 +272,7 @@ class KanaKanjiConversionSession(
                     enabledDictionaryCategories = request.enabledDictionaryCategories,
                     userDictionaryRepository = request.userDictionaryRepository,
                     learnRepository = request.learnRepository,
+                    learningStrength = request.learningStrength,
                     isOmissionSearchEnable = request.omissionSearchEnabled,
                     enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
                     enableTypoCorrectionQwertyEnglish = request.typoCorrectionQwertyEnglishEnabled,
@@ -295,6 +302,7 @@ class KanaKanjiConversionSession(
                 enabledDictionaryCategories = request.enabledDictionaryCategories,
                 userDictionaryRepository = request.userDictionaryRepository,
                 learnRepository = request.learnRepository,
+                learningStrength = request.learningStrength,
                 isOmissionSearchEnable = request.omissionSearchEnabled,
                 enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
                 typoCorrectionOffsetScore = request.typoCorrectionOffsetScore,
@@ -315,6 +323,7 @@ class KanaKanjiConversionSession(
                     enabledDictionaryCategories = request.enabledDictionaryCategories,
                     userDictionaryRepository = request.userDictionaryRepository,
                     learnRepository = request.learnRepository,
+                    learningStrength = request.learningStrength,
                     isOmissionSearchEnable = request.omissionSearchEnabled,
                     enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
                     typoCorrectionOffsetScore = request.typoCorrectionOffsetScore,

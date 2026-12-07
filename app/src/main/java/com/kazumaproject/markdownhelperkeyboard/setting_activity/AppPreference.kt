@@ -28,6 +28,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.utility.UnitTargetSett
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.UtilityCandidateConfig
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.CinematicWaveSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectQuality
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectType
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SprayPaintSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
@@ -244,6 +245,10 @@ object AppPreference {
     private val INLINE_SUGGESTION_ENABLED_PREFERENCE =
         Pair(INLINE_SUGGESTION_ENABLED_KEY, true)
     private val LEARN_DICTIONARY_PREFERENCE = Pair("learn_dictionary_preference", true)
+    private val LEARN_DICTIONARY_STRENGTH_PREFERENCE = Pair(
+        "learn_dictionary_strength_preference",
+        LearningStrength.DEFAULT_FRESH_INSTALL.preferenceValue,
+    )
     private val INCOGNITO_MODE_DETECTION_PREFERENCE =
         Pair("incognito_mode_detection_preference", true)
     private val SHOW_LEARNED_CANDIDATES_IN_INCOGNITO_PREFERENCE =
@@ -1105,7 +1110,9 @@ object AppPreference {
                 appContext.codeCacheDir.setReadOnly()
                 isTabletDevice = context.resources.getBoolean(CoreR.bool.isTablet)
                 loadedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
+                val isFreshStore = preferences.all.isEmpty()
                 initializeShortcutToolbarForNewUsers()
+                migrateLearningStrengthPreferenceIfNeeded(isFreshStore = isFreshStore)
                 CustomQwertyPopupPreferences.migrate(preferences)
                 com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizePreferences.migrate(preferences)
                 migrateCandidateHeightDefaultsIfNeeded()
@@ -2465,13 +2472,76 @@ object AppPreference {
             it.putBoolean(CANDIDATE_ORDER_OVERRIDE_ENABLE.first, value ?: false)
         }
 
-    var learn_dictionary_preference: Boolean?
-        get() = preferences.getBoolean(
-            LEARN_DICTIONARY_PREFERENCE.first, LEARN_DICTIONARY_PREFERENCE.second
-        )
-        set(value) = preferences.edit {
-            it.putBoolean(LEARN_DICTIONARY_PREFERENCE.first, value ?: true)
+    fun migrateLearningStrengthPreferenceIfNeeded(isFreshStore: Boolean = false) {
+        val strengthKey = LEARN_DICTIONARY_STRENGTH_PREFERENCE.first
+        val legacyKey = LEARN_DICTIONARY_PREFERENCE.first
+        if (preferences.contains(strengthKey)) {
+            val resolved = learningStrength
+            if (preferences.getBoolean(legacyKey, !resolved.isEnabled) != resolved.isEnabled ||
+                preferences.getString(strengthKey, null) != resolved.preferenceValue
+            ) {
+                preferences.edit {
+                    it.putString(strengthKey, resolved.preferenceValue)
+                    it.putBoolean(legacyKey, resolved.isEnabled)
+                }
+            }
+            return
         }
+        val migrated = LearningStrength.resolve(
+            storedStrength = null,
+            hasLegacyEnabledKey = preferences.contains(legacyKey),
+            legacyEnabled = preferences.getBoolean(legacyKey, LEARN_DICTIONARY_PREFERENCE.second),
+            isExistingStore = !isFreshStore && preferences.all.isNotEmpty(),
+        )
+        preferences.edit {
+            it.putString(strengthKey, migrated.preferenceValue)
+            it.putBoolean(legacyKey, migrated.isEnabled)
+        }
+    }
+
+    var learn_dictionary_preference: Boolean?
+        get() = learningStrength.isEnabled
+        set(value) {
+            val enabled = value ?: true
+            preferences.edit {
+                it.putBoolean(LEARN_DICTIONARY_PREFERENCE.first, enabled)
+                if (!enabled) {
+                    it.putString(
+                        LEARN_DICTIONARY_STRENGTH_PREFERENCE.first,
+                        LearningStrength.OFF.preferenceValue,
+                    )
+                } else if (
+                    !preferences.contains(LEARN_DICTIONARY_STRENGTH_PREFERENCE.first) ||
+                    preferences.getString(LEARN_DICTIONARY_STRENGTH_PREFERENCE.first, null) ==
+                        LearningStrength.OFF.preferenceValue
+                ) {
+                    it.putString(
+                        LEARN_DICTIONARY_STRENGTH_PREFERENCE.first,
+                        LearningStrength.HIGH.preferenceValue,
+                    )
+                }
+            }
+        }
+
+    var learn_dictionary_strength_preference: String
+        get() = learningStrength.preferenceValue
+        set(value) {
+            val normalized = LearningStrength.fromPreference(value)
+            preferences.edit {
+                it.putString(LEARN_DICTIONARY_STRENGTH_PREFERENCE.first, normalized.preferenceValue)
+                it.putBoolean(LEARN_DICTIONARY_PREFERENCE.first, normalized.isEnabled)
+            }
+        }
+
+    val learningStrength: LearningStrength
+        get() = LearningStrength.resolve(
+            storedStrength = preferences.getString(LEARN_DICTIONARY_STRENGTH_PREFERENCE.first, null),
+            hasLegacyEnabledKey = preferences.contains(LEARN_DICTIONARY_PREFERENCE.first),
+            legacyEnabled = preferences.getBoolean(
+                LEARN_DICTIONARY_PREFERENCE.first,
+                LEARN_DICTIONARY_PREFERENCE.second,
+            ),
+        )
 
     var incognito_mode_detection_preference: Boolean
         get() = preferences.getBoolean(
@@ -5565,6 +5635,7 @@ object AppPreference {
         }
         migrateSumireKeymapGuideModesIfNeeded()
         migrateGojuonKeyboardTypeIfNeeded()
+        migrateLearningStrengthPreferenceIfNeeded(isFreshStore = false)
         CustomQwertyPopupPreferences.migrate(preferences)
         com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizePreferences.migrate(preferences)
         return backup.shortcutIds

@@ -140,7 +140,7 @@ class PredictionPreferenceTest {
                 newSettings.first { it.key == key }.category,
             )
         }
-        assertEquals(SettingCategory.DICTIONARY, newSettings.first { it.key == "learn_dictionary_preference" }.category)
+        assertEquals(SettingCategory.DICTIONARY, newSettings.first { it.key == "learn_dictionary_strength_preference" }.category)
         assertEquals(SettingCategory.DICTIONARY, newSettings.first { it.key == "user_dictionary_preference" }.category)
     }
 

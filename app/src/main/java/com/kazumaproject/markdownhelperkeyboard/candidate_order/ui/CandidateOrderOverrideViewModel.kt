@@ -152,7 +152,7 @@ class CandidateOrderOverrideViewModel @Inject constructor(
                     n = appPreference.n_best_preference ?: 8,
                     enabledDictionaryCategories = kanaKanjiEngine.loadedClassifiedCategories(),
                     userDictionaryRepository = userDictionaryRepository,
-                    learnRepository = learnRepository,
+                    learnRepository = if (appPreference.learningStrength.isEnabled) learnRepository else null,
                     isOmissionSearchEnable = false,
                     enableTypoCorrectionJapaneseFlick = false,
                     enableTypoCorrectionQwertyEnglish = false,
@@ -161,6 +161,7 @@ class CandidateOrderOverrideViewModel @Inject constructor(
                     omissionSearchOffsetScore = appPreference.omission_search_offset_score_preference,
                     beamWidth = appPreference.conversion_beam_width_preference,
                     candidateSegmentCollector = candidateSegments,
+                    learningStrength = appPreference.learningStrength,
                 )
             }
                 .let { filterCandidateOrderEditableCandidates(reading, it) }

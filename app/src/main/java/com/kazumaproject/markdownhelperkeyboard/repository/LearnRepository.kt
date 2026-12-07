@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.repository
 
 import android.database.sqlite.SQLiteConstraintException
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnDao
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
@@ -189,8 +190,9 @@ class LearnRepository @Inject constructor(
         prefix: String,
         limit: Int,
         nowMs: Long = System.currentTimeMillis(),
+        strength: LearningStrength = LearningStrength.HIGH,
     ): List<LearnEntity> {
-        if (prefix.isEmpty() || limit <= 0) return emptyList()
+        if (prefix.isEmpty() || limit <= 0 || !strength.isEnabled) return emptyList()
         val bucket = getConversionBucket(prefix[0])
         if (bucket.lengthsDescending.isEmpty() || bucket.lengthsDescending[0] < prefix.length) {
             return emptyList()
@@ -200,7 +202,7 @@ class LearnRepository @Inject constructor(
         if (raw.size <= 1) return raw.take(limit)
         return raw.sortedWith(
             compareBy<LearnEntity> { if (it.input == prefix) 0 else 1 }
-                .thenBy { LearningScorePolicy.predictionRankCost(it, prefix.length, nowMs) }
+                .thenBy { LearningScorePolicy.predictionRankCost(it, prefix.length, nowMs, strength) }
                 .thenByDescending { it.lastUsedAt }
                 .thenBy { it.input.length }
         ).take(limit)

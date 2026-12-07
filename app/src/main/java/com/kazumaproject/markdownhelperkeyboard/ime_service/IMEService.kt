@@ -414,6 +414,8 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIM
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BigramContextReranker
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.PersonalCandidateMerger
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
+import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
 import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LastLearnedCommitGuard
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LearningFragment
@@ -1793,6 +1795,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val connection = currentInputConnection ?: return
         val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
         val allowLearnedBigram = learnedRepositoryForSuggestion() != null
+        val activeLearningStrength = learningStrength
         // The editor can report the commit before the lookup returns.
         zeroQuerySelectionUpdateSuppressCount = 1
         zeroQueryLookupJob = scope.launch {
@@ -1801,6 +1804,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     zeroQueryLookupUseCase.lookup(
                         key = key,
                         allowLearnedBigram = allowLearnedBigram,
+                        learningStrength = activeLearningStrength,
                     ).filterNot { candidate ->
                         NgWordMatcher.matchesAny(key, candidate.string, ngWords)
                     }
@@ -2294,6 +2298,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var isOmissionSearchEnable: Boolean? = false
     private var delayTime: Int? = 1000
     private var isLearnDictionaryMode: Boolean? = false
+    private var learningStrength: LearningStrength = LearningStrength.DEFAULT_FRESH_INSTALL
     private var isUserDictionaryEnable: Boolean? = false
     private var isUserTemplateEnable: Boolean? = false
     private var isTextMacroCandidateEnable: Boolean = true
@@ -5005,6 +5010,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isOmissionSearchEnable = preferences.isOmissionSearchEnable
         delayTime = preferences.delayTime
         isLearnDictionaryMode = preferences.isLearnDictionaryMode
+        learningStrength = preferences.learningStrength
         incognitoModeDetectionPreference = preferences.incognitoModeDetectionPreference
         showLearnedCandidatesInIncognitoPreference =
             preferences.showLearnedCandidatesInIncognitoPreference
@@ -5428,7 +5434,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun learnedRepositoryForSuggestion(): LearnRepository? {
-        if (isLearnDictionaryMode != true) return null
+        if (isLearnDictionaryMode != true || !learningStrength.isEnabled) return null
         if (isPrivateMode && !showLearnedCandidatesInIncognitoPreference) return null
         return learnRepository
     }
@@ -7571,6 +7577,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isOmissionSearchEnable = null
         delayTime = null
         isLearnDictionaryMode = null
+        learningStrength = LearningStrength.OFF
         incognitoModeDetectionPreference = true
         showLearnedCandidatesInIncognitoPreference = true
         isUserDictionaryEnable = null
@@ -29135,7 +29142,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun isLearningWriteEnabled(): Boolean =
-        isLearnDictionaryMode == true && !isPrivateMode && !learningPausedForSession && dictionaryInputConnection == null
+        isLearnDictionaryMode == true && learningStrength.isEnabled && !isPrivateMode && !learningPausedForSession && dictionaryInputConnection == null
 
     private fun recordCandidateLearning(
         currentInputMode: InputMode,
@@ -30169,6 +30176,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     enabledDictionaryCategories = enabledDictionaryCategories,
                     userDictionaryRepository = userDictionaryRepository,
                     learnRepository = learnedRepositoryForSuggestion(),
+                    learningStrength = learningStrength,
                     omissionSearchEnabled = corrections.omissionEnabled,
                     typoCorrectionJapaneseFlickEnabled = corrections.japaneseFlickEnabled,
                     typoCorrectionQwertyEnglishEnabled = corrections.englishQwertyEnabled,
@@ -30619,25 +30627,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val userTemplateDeferred = async { getUserTemplateCandidates(insertString) }
 
         val suggestionLearnRepository = learnedRepositoryForSuggestion()
+        val activeLearningStrength = learningStrength
         val learnDictionaryDeferred = async(Dispatchers.IO) {
             if (enablePredictionSearchLearnDictionaryPreference == true &&
                 suggestionLearnRepository != null
             ) {
                 val prefixMatchNumber = (learnPredictionPreference ?: 4) - 1
-                if (insertString.length <= prefixMatchNumber) {
+                val effectiveLimit = PersonalCandidateMerger.effectivePredictionLimit(
+                    configuredLimit = learnDictionaryPredictionCandidateLimit,
+                    strength = activeLearningStrength,
+                )
+                if (insertString.length <= prefixMatchNumber || effectiveLimit <= 0) {
                     emptyList()
                 } else {
+                    val nowMs = System.currentTimeMillis()
                     PersonalCandidateMerger.filterLearnedPredictions(
                         input = insertString,
                         entries = suggestionLearnRepository.predictiveSearchByInput(
-                            prefix = insertString, limit = learnDictionaryPredictionCandidateLimit
+                            prefix = insertString,
+                            limit = learnDictionaryPredictionCandidateLimit,
+                            nowMs = nowMs,
+                            strength = activeLearningStrength,
                         ),
+                        strength = activeLearningStrength,
                     ).map {
                         Candidate(
                             string = it.out,
                             type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
                             length = (it.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
-                            score = it.score,
+                            score = LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength),
                             yomi = it.input,
                             leftId = it.leftId,
                             rightId = it.rightId,
@@ -30746,27 +30764,36 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         val suggestionLearnRepository = learnedRepositoryForSuggestion()
+        val activeLearningStrength = learningStrength
         val learnDictionaryDeferred = async(Dispatchers.IO) {
             if (enablePredictionSearchLearnDictionaryPreference == true &&
                 suggestionLearnRepository != null
             ) {
                 measureDebugStage("IMEService.getSuggestionList.learnDictionary") {
                     val prefixMatchNumber = (learnPredictionPreference ?: 4) - 1
-                    if (insertString.length <= prefixMatchNumber) {
+                    val effectiveLimit = PersonalCandidateMerger.effectivePredictionLimit(
+                        configuredLimit = learnDictionaryPredictionCandidateLimit,
+                        strength = activeLearningStrength,
+                    )
+                    if (insertString.length <= prefixMatchNumber || effectiveLimit <= 0) {
                         emptyList()
                     } else {
+                        val nowMs = System.currentTimeMillis()
                         PersonalCandidateMerger.filterLearnedPredictions(
                             input = insertString,
                             entries = suggestionLearnRepository.predictiveSearchByInput(
                                 prefix = insertString,
                                 limit = learnDictionaryPredictionCandidateLimit,
+                                nowMs = nowMs,
+                                strength = activeLearningStrength,
                             ),
+                            strength = activeLearningStrength,
                         ).map {
                             Candidate(
                                 string = it.out,
                                 type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
                                 length = (it.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
-                                score = it.score,
+                                score = LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength),
                                 yomi = it.input,
                                 leftId = it.leftId,
                                 rightId = it.rightId,
@@ -30905,25 +30932,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val resultFromUserTemplate = getUserTemplateCandidates(insertString)
 
         val suggestionLearnRepository = learnedRepositoryForSuggestion()
+        val activeLearningStrength = learningStrength
         val resultFromLearnDictionary =
             if (enablePredictionSearchLearnDictionaryPreference == true &&
                 suggestionLearnRepository != null
             ) {
                 withContext(Dispatchers.IO) {
+                    val nowMs = System.currentTimeMillis()
                     suggestionLearnRepository.findExactMatchesForConversion(insertString)
+                        .filter { PersonalCandidateMerger.shouldPinExactLearned(it, activeLearningStrength) }
+                        .map { it to LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength) }
                         .sortedWith(
-                            compareBy<com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity> { it.score }
-                                .thenByDescending { it.lastUsedAt }
+                            compareBy<Pair<com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity, Int>> { it.second }
+                                .thenByDescending { it.first.lastUsedAt }
                         )
-                        .map {
+                        .map { (entity, effectiveScore) ->
                             Candidate(
-                                string = it.out,
+                                string = entity.out,
                                 type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
-                                length = (it.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
-                                score = it.score,
-                                yomi = it.input,
-                                leftId = it.leftId,
-                                rightId = it.rightId,
+                                length = (entity.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
+                                score = effectiveScore,
+                                yomi = entity.input,
+                                leftId = entity.leftId,
+                                rightId = entity.rightId,
                             )
                         }
                 }
@@ -31080,10 +31111,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (learnedRepositoryForSuggestion() == null) return emptyMap()
         if (isCurrentInputTypePasswordOrEmailForZeroQuery()) return emptyMap()
         val prevToken = resolveActiveBigramPrevToken() ?: return emptyMap()
+        val activeLearningStrength = learningStrength
         return withContext(Dispatchers.IO) {
             learnBigramRepository.lookupContextBonuses(
                 prevOut = prevToken,
                 nextInput = input,
+                strength = activeLearningStrength,
             )
         }
     }
@@ -31177,6 +31210,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 enabledDictionaryCategories = enabledDictionaryCategories,
                 userDictionaryRepository = userDictionaryRepository,
                 learnRepository = learnRepository,
+                learningStrength = learningStrength,
                 omissionSearchEnabled = corrections.omissionEnabled,
                 typoCorrectionJapaneseFlickEnabled = corrections.japaneseFlickEnabled,
                 typoCorrectionQwertyEnglishEnabled = corrections.englishQwertyEnabled,

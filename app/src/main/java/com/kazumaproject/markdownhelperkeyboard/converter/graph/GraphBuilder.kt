@@ -21,6 +21,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.Converte
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.GraphNodeTrace
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHalfWidthAscii
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
@@ -358,6 +359,7 @@ class GraphBuilder {
         spatialPriors: List<SpatialCharPrior?>? = null,
         predictionConfig: PredictionConfig? = null,
         connectionMatrix: ConnectionMatrix.CostTable? = null,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): MutableMap<Int, MutableList<Node>> {
         val performanceStartNs = if (sessionState?.performanceProbeEnabled == true) {
             System.nanoTime()
@@ -388,6 +390,7 @@ class GraphBuilder {
             graphNodeDedupMode = graphNodeDedupMode,
             mozcNodeAttributeTable = mozcNodeAttributeTable,
             tailPredictionEnabled = predictionConfig?.japanesePredictionEnabled == true,
+            learningStrength = learningStrength,
         )
         fun matchesAppendPrefix(candidate: CachedGraph): Boolean =
             graphNodeTrace == null &&
@@ -800,19 +803,23 @@ class GraphBuilder {
             }
 
             // 2. 学習辞書
-            val learnedWords = learnRepository?.let { repository ->
-                if (reusable != null && str.length == reusable.input.length + 1) {
-                    repository.findExactMatchesForConversion(subStr())
-                } else {
-                    repository.findCommonPrefixes(subStr())
-                }
-            } ?: emptyList()
+            val learnedWords = if (learningStrength.isEnabled) {
+                learnRepository?.let { repository ->
+                    if (reusable != null && str.length == reusable.input.length + 1) {
+                        repository.findExactMatchesForConversion(subStr())
+                    } else {
+                        repository.findCommonPrefixes(subStr())
+                    }
+                } ?: emptyList()
+            } else {
+                emptyList()
+            }
             if (learnedWords.isNotEmpty()) foundInAnyDictionary = true
             learnedWords.forEach { learnedWord ->
                 val endIndex = i + learnedWord.input.length
                 if (endIndex <= reusablePrefixLength) return@forEach
-                val dynamicScore = LearningScorePolicy.effectiveCost(learnedWord, learningNowMs)
-                val source = if (LearningScorePolicy.isStrongLearned(learnedWord)) {
+                val dynamicScore = LearningScorePolicy.effectiveCost(learnedWord, learningNowMs, learningStrength)
+                val source = if (LearningScorePolicy.isStrongLearned(learnedWord, learningStrength)) {
                     CandidateSource.LEARNED_DICTIONARY
                 } else {
                     CandidateSource.WEAK_LEARNED_DICTIONARY
@@ -1528,6 +1535,7 @@ class GraphBuilder {
         graphNodeDedupMode: GraphNodeDedupMode,
         mozcNodeAttributeTable: MozcNodeAttributeTable?,
         tailPredictionEnabled: Boolean = false,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): Int {
         var result = System.identityHashCode(yomiTrie)
         result = 31 * result + System.identityHashCode(englishReadingYomiTrie)
@@ -1542,6 +1550,7 @@ class GraphBuilder {
         result = 31 * result + (userDictionaryRepository?.conversionRevision?.hashCode() ?: 0)
         result = 31 * result + System.identityHashCode(learnRepository)
         result = 31 * result + (learnRepository?.conversionRevision?.hashCode() ?: 0)
+        result = 31 * result + learningStrength.ordinal
         result = 31 * result + isOmissionSearchEnable.hashCode()
         result = 31 * result + enableTypoCorrectionJapaneseFlick.hashCode()
         result = 31 * result + typoCorrectionOffsetScore
