@@ -50,40 +50,46 @@ object PersonalCandidateMerger {
         LearningStrength.OFF -> false
     }
 
+    fun isEligibleLearnedPrediction(
+        input: String,
+        entry: LearnEntity,
+        strength: LearningStrength = LearningStrength.HIGH,
+    ): Boolean {
+        if (strength == LearningStrength.OFF) return false
+        return if (entry.input == input) {
+            shouldPinExactLearned(entry, strength)
+        } else {
+            when (strength) {
+                LearningStrength.HIGH -> !(entry.isPhrase &&
+                    entry.usageCount <= 1 &&
+                    input.length < ONE_SHOT_PHRASE_PREDICTION_MIN_INPUT_LENGTH)
+
+                LearningStrength.MEDIUM -> when {
+                    entry.isManualScore -> true
+                    entry.isPhrase -> entry.usageCount >= 2
+                    else -> entry.usageCount >= 2 ||
+                        (entry.explicitCount >= 1 &&
+                            input.length >= MEDIUM_EXPLICIT_PREDICTION_MIN_INPUT_LENGTH)
+                }
+
+                LearningStrength.LOW -> when {
+                    entry.isManualScore -> true
+                    entry.isPhrase -> false
+                    else -> entry.usageCount >= 3
+                }
+
+                LearningStrength.OFF -> false
+            }
+        }
+    }
+
     fun filterLearnedPredictions(
         input: String,
         entries: List<LearnEntity>,
         strength: LearningStrength = LearningStrength.HIGH,
     ): List<LearnEntity> {
         if (entries.isEmpty() || strength == LearningStrength.OFF) return emptyList()
-        val filtered = entries.filter { entry ->
-            val isExact = entry.input == input
-            if (isExact) {
-                shouldPinExactLearned(entry, strength)
-            } else {
-                when (strength) {
-                    LearningStrength.HIGH -> !(entry.isPhrase &&
-                        entry.usageCount <= 1 &&
-                        input.length < ONE_SHOT_PHRASE_PREDICTION_MIN_INPUT_LENGTH)
-
-                    LearningStrength.MEDIUM -> when {
-                        entry.isManualScore -> true
-                        entry.isPhrase -> entry.usageCount >= 2
-                        else -> entry.usageCount >= 2 ||
-                            (entry.explicitCount >= 1 &&
-                                input.length >= MEDIUM_EXPLICIT_PREDICTION_MIN_INPUT_LENGTH)
-                    }
-
-                    LearningStrength.LOW -> when {
-                        entry.isManualScore -> true
-                        entry.isPhrase -> false
-                        else -> entry.usageCount >= 3
-                    }
-
-                    LearningStrength.OFF -> false
-                }
-            }
-        }
+        val filtered = entries.filter { entry -> isEligibleLearnedPrediction(input, entry, strength) }
         return if (strength == LearningStrength.LOW) {
             val exacts = filtered.filter { it.input == input }
             val prefixes = filtered.filterNot { it.input == input }.take(LOW_PREDICTION_MAX_CANDIDATES)

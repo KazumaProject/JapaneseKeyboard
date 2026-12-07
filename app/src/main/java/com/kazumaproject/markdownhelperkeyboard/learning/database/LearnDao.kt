@@ -132,11 +132,6 @@ interface LearnDao {
                 ELSE 0
             END
           )
-        ORDER BY CASE WHEN input = :prefix THEN 0 ELSE 1 END,
-                 score ASC,
-                 lastUsedAt DESC,
-                 LENGTH(input) ASC,
-                 id DESC
         """
     )
     suspend fun predictiveSearchByInputForStrength(

@@ -161,4 +161,77 @@ class PredictionDictionaryQueryTest {
         )
         assertEquals("手動五十音", lowResults.firstOrNull()?.out)
     }
+
+    @Test
+    fun largePrefixMatchSetSelectsExactTopKMatchesWithoutFullSortDivergence() = runBlocking {
+        val now = 1_700_000_000_000L
+        val entries = ArrayList<LearnEntity>(2_003)
+        for (idx in 1..2_000) {
+            entries.add(
+                LearnEntity(
+                    input = "ごじゅう%04d".format(idx),
+                    out = "候補$idx",
+                    score = 2600 + (idx % 500),
+                    usageCount = 2 + (idx % 4),
+                    explicitCount = 1,
+                    lastUsedAt = now - idx * 1_000L,
+                    baseScore = 4200,
+                ),
+            )
+        }
+        entries.add(
+            LearnEntity(
+                input = "ごじゅう",
+                out = "五十",
+                score = 2400,
+                usageCount = 5,
+                explicitCount = 3,
+                lastUsedAt = now,
+                baseScore = 4000,
+            ),
+        )
+        entries.add(
+            LearnEntity(
+                input = "ごじゅうおん",
+                out = "手動最優先",
+                score = 1800,
+                usageCount = 1,
+                explicitCount = 0,
+                lastUsedAt = now,
+                baseScore = 4000,
+                isManualScore = true,
+            ),
+        )
+        entries.add(
+            LearnEntity(
+                input = "ごじゅうだい",
+                out = "手動次点",
+                score = 2000,
+                usageCount = 1,
+                explicitCount = 0,
+                lastUsedAt = now,
+                baseScore = 4000,
+                isManualScore = true,
+            ),
+        )
+        database.learnDao().insertAll(entries)
+
+        val repo = LearnRepository(database.learnDao())
+        val mediumTop4 = repo.predictiveSearchByInput(
+            prefix = "ごじゅう",
+            limit = 4,
+            nowMs = now,
+            strength = LearningStrength.MEDIUM,
+        )
+        assertEquals(4, mediumTop4.size)
+        assertEquals(listOf("五十", "手動最優先", "手動次点"), mediumTop4.take(3).map { it.out })
+
+        val lowTop4 = repo.predictiveSearchByInput(
+            prefix = "ごじゅう",
+            limit = 4,
+            nowMs = now,
+            strength = LearningStrength.LOW,
+        )
+        assertEquals(listOf("手動最優先", "手動次点"), lowTop4.map { it.out })
+    }
 }

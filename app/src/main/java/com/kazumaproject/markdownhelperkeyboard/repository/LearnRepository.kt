@@ -363,21 +363,130 @@ class LearnRepository @Inject constructor(
         )
         if (raw.isEmpty()) return emptyList()
         val eventSeq = ensureEventSeqInitialized()
-        val sorted = if (raw.size <= 1) {
-            raw
-        } else {
-            raw.sortedWith(
-                compareBy<LearnEntity> { if (it.input == prefix) 0 else 1 }
-                    .thenBy { LearningScorePolicy.predictionRankCost(it, prefix.length, nowMs, strength, eventSeq) }
-                    .thenByDescending { it.lastUsedAt }
-                    .thenBy { it.input.length }
-            )
-        }
-        return PersonalCandidateMerger.filterLearnedPredictions(
-            input = prefix,
-            entries = sorted,
+        return rankAndSelectPredictions(
+            raw = raw,
+            prefix = prefix,
+            limit = limit,
             strength = strength,
-        ).take(limit)
+            rankCostOf = { entry ->
+                LearningScorePolicy.predictionRankCost(entry, prefix.length, nowMs, strength, eventSeq)
+            },
+        )
+    }
+
+    private class RankedPrediction(
+        val entity: LearnEntity,
+        val rankCost: Int,
+    )
+
+    private inline fun rankAndSelectPredictions(
+        raw: List<LearnEntity>,
+        prefix: String,
+        limit: Int,
+        strength: LearningStrength,
+        rankCostOf: (LearnEntity) -> Int,
+    ): List<LearnEntity> {
+        val prefixLimit = if (strength == LearningStrength.LOW) {
+            minOf(limit, PersonalCandidateMerger.LOW_PREDICTION_MAX_CANDIDATES)
+        } else {
+            limit
+        }
+        if (limit <= TOP_K_INSERTION_THRESHOLD) {
+            val bestExacts = ArrayList<RankedPrediction>(limit)
+            val bestPrefixes = ArrayList<RankedPrediction>(prefixLimit)
+            for (entry in raw) {
+                if (!PersonalCandidateMerger.isEligibleLearnedPrediction(prefix, entry, strength)) {
+                    continue
+                }
+                val isExact = entry.input == prefix
+                val target = if (isExact) bestExacts else bestPrefixes
+                val maxSize = if (isExact) limit else prefixLimit
+                if (maxSize <= 0) continue
+                val rankCost = rankCostOf(entry)
+                insertBoundedTopPrediction(target, maxSize, entry, rankCost)
+            }
+            if (bestExacts.isEmpty() && bestPrefixes.isEmpty()) return emptyList()
+            val resultSize = minOf(limit, bestExacts.size + bestPrefixes.size)
+            val result = ArrayList<LearnEntity>(resultSize)
+            for (item in bestExacts) {
+                if (result.size >= limit) break
+                result.add(item.entity)
+            }
+            for (item in bestPrefixes) {
+                if (result.size >= limit) break
+                result.add(item.entity)
+            }
+            return result
+        }
+
+        val exacts = ArrayList<RankedPrediction>()
+        val prefixes = ArrayList<RankedPrediction>()
+        for (entry in raw) {
+            if (!PersonalCandidateMerger.isEligibleLearnedPrediction(prefix, entry, strength)) {
+                continue
+            }
+            val ranked = RankedPrediction(entry, rankCostOf(entry))
+            if (entry.input == prefix) {
+                exacts.add(ranked)
+            } else {
+                prefixes.add(ranked)
+            }
+        }
+        if (exacts.isEmpty() && prefixes.isEmpty()) return emptyList()
+        exacts.sortWith(RANKED_PREDICTION_COMPARATOR)
+        prefixes.sortWith(RANKED_PREDICTION_COMPARATOR)
+        val result = ArrayList<LearnEntity>(minOf(limit, exacts.size + minOf(prefixes.size, prefixLimit)))
+        for (item in exacts) {
+            if (result.size >= limit) break
+            result.add(item.entity)
+        }
+        val prefixTake = minOf(prefixes.size, prefixLimit)
+        for (idx in 0 until prefixTake) {
+            if (result.size >= limit) break
+            result.add(prefixes[idx].entity)
+        }
+        return result
+    }
+
+    private fun insertBoundedTopPrediction(
+        selected: ArrayList<RankedPrediction>,
+        maxSize: Int,
+        entry: LearnEntity,
+        rankCost: Int,
+    ) {
+        val currentSize = selected.size
+        if (currentSize == maxSize) {
+            val worst = selected[currentSize - 1]
+            if (compareRankedPrediction(rankCost, entry, worst.rankCost, worst.entity) >= 0) {
+                return
+            }
+        }
+        var insertion = currentSize
+        while (insertion > 0) {
+            val prev = selected[insertion - 1]
+            if (compareRankedPrediction(rankCost, entry, prev.rankCost, prev.entity) >= 0) {
+                break
+            }
+            insertion--
+        }
+        if (currentSize == maxSize) {
+            selected.removeAt(maxSize - 1)
+        }
+        selected.add(insertion, RankedPrediction(entry, rankCost))
+    }
+
+    private fun compareRankedPrediction(
+        costA: Int,
+        a: LearnEntity,
+        costB: Int,
+        b: LearnEntity,
+    ): Int {
+        if (costA != costB) return costA.compareTo(costB)
+        if (a.lastUsedAt != b.lastUsedAt) return b.lastUsedAt.compareTo(a.lastUsedAt)
+        val lenCmp = a.input.length.compareTo(b.input.length)
+        if (lenCmp != 0) return lenCmp
+        if (a.score != b.score) return a.score.compareTo(b.score)
+        return (b.id ?: 0).compareTo(a.id ?: 0)
     }
 
     suspend fun findCommonPrefixes(searchTerm: String): List<LearnEntity> {
@@ -578,6 +687,17 @@ class LearnRepository @Inject constructor(
         const val PRUNE_TARGET_ENTRIES = 7_000
         const val PRUNE_CHECK_INTERVAL_WRITES = 50
         const val STALE_ONE_SHOT_PHRASE_TTL_MS = 30L * 24L * 60L * 60L * 1000L
+        private const val TOP_K_INSERTION_THRESHOLD = 64
+        private val RANKED_PREDICTION_COMPARATOR = Comparator<RankedPrediction> { a, b ->
+            if (a.rankCost != b.rankCost) return@Comparator a.rankCost.compareTo(b.rankCost)
+            if (a.entity.lastUsedAt != b.entity.lastUsedAt) {
+                return@Comparator b.entity.lastUsedAt.compareTo(a.entity.lastUsedAt)
+            }
+            val lenCmp = a.entity.input.length.compareTo(b.entity.input.length)
+            if (lenCmp != 0) return@Comparator lenCmp
+            if (a.entity.score != b.entity.score) return@Comparator a.entity.score.compareTo(b.entity.score)
+            (b.entity.id ?: 0).compareTo(a.entity.id ?: 0)
+        }
     }
 }
 
