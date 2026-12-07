@@ -198,7 +198,6 @@ class LearnRepository @Inject constructor(
         if (bucket.lengthsDescending.isEmpty() || bucket.lengthsDescending[0] < prefix.length) {
             return emptyList()
         }
-        val fetchLimit = maxOf(limit * 4, 24)
         val strengthLevel = when (strength) {
             LearningStrength.HIGH -> 0
             LearningStrength.MEDIUM -> 1
@@ -215,7 +214,6 @@ class LearnRepository @Inject constructor(
             strengthLevel = strengthLevel,
             allowOneShotPhrase = allowOneShotPhrase,
             allowMediumShortExplicit = allowMediumShortExplicit,
-            limit = fetchLimit,
         )
         if (raw.isEmpty()) return emptyList()
         val sorted = if (raw.size <= 1) {

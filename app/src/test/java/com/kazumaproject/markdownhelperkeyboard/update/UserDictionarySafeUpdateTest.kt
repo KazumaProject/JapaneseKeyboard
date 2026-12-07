@@ -241,8 +241,7 @@ private class FakeLearnDao(
         strengthLevel: Int,
         allowOneShotPhrase: Int,
         allowMediumShortExplicit: Int,
-        limit: Int,
-    ): List<LearnEntity> = predictiveSearchByInput(prefix, prefixUpperBound, limit)
+    ): List<LearnEntity> = entries.filter { it.input.startsWith(prefix) }
 
     override suspend fun findCommonPrefixes(searchTerm: String): List<LearnEntity> =
         entries.filter { searchTerm.startsWith(it.input) }
