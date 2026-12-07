@@ -31,14 +31,18 @@ object CandidateDisplayMerger {
                     candidate.dictionaryOrigins.isEmpty() && candidate.commitText == candidate.string
                 val addCategories = mergeDictionaryCategories &&
                     !first.dictionaryCategories.containsAll(candidate.dictionaryCategories)
-                val inheritManualLearnedScore = !first.isManualLearnedScore && candidate.isManualLearnedScore
+                val sameReadingForManualScore = first.length == candidate.length &&
+                    (first.yomi.isNullOrEmpty() || candidate.yomi.isNullOrEmpty() || first.yomi == candidate.yomi)
+                val inheritManualLearnedScore = !first.isManualLearnedScore &&
+                    candidate.isManualLearnedScore &&
+                    sameReadingForManualScore
                 if (inheritKanaType || addCategories || inheritManualLearnedScore) {
                     merged[key] = first.copy(
                         type = if (inheritKanaType) candidate.type else first.type,
                         dictionaryCategories = if (addCategories) {
                             first.dictionaryCategories + candidate.dictionaryCategories
                         } else first.dictionaryCategories,
-                        isManualLearnedScore = first.isManualLearnedScore || candidate.isManualLearnedScore,
+                        isManualLearnedScore = first.isManualLearnedScore || inheritManualLearnedScore,
                     )
                 }
             }

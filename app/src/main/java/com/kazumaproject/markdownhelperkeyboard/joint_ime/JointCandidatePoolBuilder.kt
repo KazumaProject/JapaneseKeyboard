@@ -181,7 +181,13 @@ object JointCandidatePoolBuilder {
         val skeletonCounts = HashMap<String, Int>(maxPoolSize * 2)
         val deferredVariants = ArrayList<RerankCandidateInput>(maxPoolSize * 2)
 
-        fun offer(item: RerankCandidateInput, enforceDiversity: Boolean): Boolean {
+        val pinLearnedExact = shouldPinLearnedExactInReranker(learningStrength, hasExternalContext)
+        fun offer(rawItem: RerankCandidateInput, enforceDiversity: Boolean): Boolean {
+            val item = if (!pinLearnedExact && rawItem.isLearnedExactOnly) {
+                rawItem.copy(isUserOrLearnedExact = false)
+            } else {
+                rawItem
+            }
             val existing = bySurface[item.surface]
             if (existing == null) {
                 if (bySurface.size >= maxPoolSize) return false
@@ -220,19 +226,18 @@ object JointCandidatePoolBuilder {
             }
         }
 
-        val pinLearnedExact = shouldPinLearnedExactInReranker(learningStrength, hasExternalContext)
         // Pass 1: guaranteed per-bucket quota of semantically diverse candidates (up to maxPerBucket each).
         var baseAdded = 0
         for (cand in allLayerABase) {
             if (baseAdded >= maxPerBucket || bySurface.size >= maxPoolSize) break
-            if (offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_BASE, pinLearnedExact), enforceDiversity = true)) {
+            if (offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_BASE), enforceDiversity = true)) {
                 baseAdded++
             }
         }
         var tailAdded = 0
         for (cand in allLayerATail) {
             if (tailAdded >= maxPerBucket || bySurface.size >= maxPoolSize) break
-            if (offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION, pinLearnedExact), enforceDiversity = true)) {
+            if (offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION), enforceDiversity = true)) {
                 tailAdded++
             }
         }
@@ -251,7 +256,7 @@ object JointCandidatePoolBuilder {
             } else {
                 CandidatePoolBucket.LAYER_A_BASE
             }
-            if (offer(fromLayerACandidate(rawInput, cand, bucket, pinLearnedExact), enforceDiversity = true)) {
+            if (offer(fromLayerACandidate(rawInput, cand, bucket), enforceDiversity = true)) {
                 beamAdded++
             }
         }
@@ -264,14 +269,14 @@ object JointCandidatePoolBuilder {
                 if (i < allLayerATail.size) {
                     val cand = allLayerATail[i]
                     if (cand.string !in bySurface) {
-                        offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION, pinLearnedExact), enforceDiversity = true)
+                        offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION), enforceDiversity = true)
                     }
                 }
                 if (bySurface.size >= maxPoolSize) break
                 if (i < allLayerABase.size) {
                     val cand = allLayerABase[i]
                     if (cand.string !in bySurface) {
-                        offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_BASE, pinLearnedExact), enforceDiversity = true)
+                        offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_BASE), enforceDiversity = true)
                     }
                 }
             }
@@ -378,7 +383,6 @@ object JointCandidatePoolBuilder {
         rawInput: String,
         cand: Candidate,
         bucket: CandidatePoolBucket,
-        pinLearnedExact: Boolean = true,
     ): RerankCandidateInput {
         val reading = cand.yomi?.takeIf { it.isNotEmpty() } ?: rawInput
         val isTail = (cand.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
@@ -386,7 +390,7 @@ object JointCandidatePoolBuilder {
         val isExactMatch = cand.length.toInt() == rawInput.length || cand.yomi == rawInput
         val isUserHardExact = isExactMatch && KanaTypoUserProtection.isUserHardProtectedCandidate(cand)
         val isLearnedOnlyExact = isExactMatch && KanaTypoUserProtection.isLearnedOnlyProtectedCandidate(cand)
-        val isProtected = isUserHardExact || (isLearnedOnlyExact && pinLearnedExact)
+        val isProtected = isUserHardExact || isLearnedOnlyExact
         return RerankCandidateInput(
             candidate = cand,
             surface = cand.string,

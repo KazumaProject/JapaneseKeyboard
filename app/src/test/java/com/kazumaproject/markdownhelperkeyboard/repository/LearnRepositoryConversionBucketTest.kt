@@ -38,10 +38,12 @@ class LearnRepositoryConversionBucketTest {
                 }
                 snapshot
             }
-            whenever(dao.predictiveSearchByInput(any(), any(), any())).doAnswer { invocation ->
+            whenever(
+                dao.predictiveSearchByInputForStrength(any(), any(), any(), any(), any(), any())
+            ).doAnswer { invocation ->
                 val prefix = invocation.getArgument<String>(0)
                 val upper = invocation.getArgument<String>(1)
-                val limit = invocation.getArgument<Int>(2)
+                val limit = invocation.getArgument<Int>(5)
                 backing.filter { it.input >= prefix && it.input < upper }.take(limit)
             }
             whenever(dao.insert(any())).doAnswer { invocation ->
