@@ -232,7 +232,24 @@ class LearnRepository @Inject constructor(
             return emptyList()
         }
         val fetchLimit = maxOf(limit * 4, 24)
-        val raw = learnDao.predictiveSearchByInput(prefix, prefix.upperBound(), fetchLimit)
+        val strengthLevel = when (strength) {
+            LearningStrength.HIGH -> 0
+            LearningStrength.MEDIUM -> 1
+            LearningStrength.LOW -> 2
+            LearningStrength.OFF -> return emptyList()
+        }
+        val allowOneShotPhrase =
+            if (prefix.length >= PersonalCandidateMerger.ONE_SHOT_PHRASE_PREDICTION_MIN_INPUT_LENGTH) 1 else 0
+        val allowMediumShortExplicit =
+            if (prefix.length >= PersonalCandidateMerger.MEDIUM_EXPLICIT_PREDICTION_MIN_INPUT_LENGTH) 1 else 0
+        val raw = learnDao.predictiveSearchByInputForStrength(
+            prefix = prefix,
+            prefixUpperBound = prefix.upperBound(),
+            strengthLevel = strengthLevel,
+            allowOneShotPhrase = allowOneShotPhrase,
+            allowMediumShortExplicit = allowMediumShortExplicit,
+            limit = fetchLimit,
+        )
         if (raw.isEmpty()) return emptyList()
         val sorted = if (raw.size <= 1) {
             raw

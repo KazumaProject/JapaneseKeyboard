@@ -80,6 +80,53 @@ interface LearnDao {
         limit: Int,
     ): List<LearnEntity>
 
+    /**
+     * Strength-aware predictive search that applies learning-strength eligibility rules in SQL
+     * before `LIMIT`, so ineligible low-usage entries cannot crowd out eligible candidates.
+     *
+     * `strengthLevel`: 0 = HIGH, 1 = MEDIUM, 2 = LOW.
+     */
+    @Query(
+        """
+        SELECT * FROM learn_table
+        WHERE input >= :prefix AND input < :prefixUpperBound
+          AND (
+            CASE :strengthLevel
+                WHEN 0 THEN
+                    input = :prefix
+                    OR isPhrase = 0
+                    OR usageCount > 1
+                    OR :allowOneShotPhrase = 1
+                WHEN 1 THEN
+                    isManualScore = 1
+                    OR (input = :prefix AND penaltyCount = 0 AND usageCount >= 3 AND explicitCount >= 2)
+                    OR (input != :prefix AND (
+                        (isPhrase = 1 AND usageCount >= 2)
+                        OR (isPhrase = 0 AND (usageCount >= 2 OR (explicitCount >= 1 AND :allowMediumShortExplicit = 1)))
+                    ))
+                WHEN 2 THEN
+                    isManualScore = 1
+                    OR (input != :prefix AND isPhrase = 0 AND usageCount >= 3)
+                ELSE 0
+            END
+          )
+        ORDER BY CASE WHEN input = :prefix THEN 0 ELSE 1 END,
+                 score ASC,
+                 lastUsedAt DESC,
+                 LENGTH(input) ASC,
+                 id DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun predictiveSearchByInputForStrength(
+        prefix: String,
+        prefixUpperBound: String,
+        strengthLevel: Int,
+        allowOneShotPhrase: Int,
+        allowMediumShortExplicit: Int,
+        limit: Int,
+    ): List<LearnEntity>
+
     @Query("SELECT * FROM learn_table WHERE :searchTerm LIKE input || '%' ORDER BY LENGTH(input) DESC")
     suspend fun findCommonPrefixes(searchTerm: String): List<LearnEntity>
 

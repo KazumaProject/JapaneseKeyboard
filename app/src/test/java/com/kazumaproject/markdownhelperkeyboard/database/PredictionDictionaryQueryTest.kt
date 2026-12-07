@@ -3,7 +3,9 @@ package com.kazumaproject.markdownhelperkeyboard.database
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
+import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWord
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -65,5 +67,58 @@ class PredictionDictionaryQueryTest {
         )
 
         assertEquals(listOf("low", "middle"), result.map { it.out })
+    }
+
+    @Test
+    fun lowStrengthPredictionIsNotCrowdedOutBy24SingleUseCandidates() = runBlocking {
+        val now = 1_700_000_000_000L
+        val singleUseCrowders = (1..24).map { idx ->
+            LearnEntity(
+                input = "ごじゅう%02d".format(idx),
+                out = "単発候補$idx",
+                score = 1000 + idx,
+                usageCount = 1,
+                explicitCount = 1,
+                lastUsedAt = now,
+                baseScore = 2000,
+            )
+        }
+        val eligibleTarget = LearnEntity(
+            input = "ごじゅうおん",
+            out = "五十音",
+            score = 3500,
+            usageCount = 3,
+            explicitCount = 2,
+            lastUsedAt = now - 60_000L,
+            baseScore = 4000,
+        )
+        database.learnDao().insertAll(singleUseCrowders + eligibleTarget)
+
+        val repo = LearnRepository(database.learnDao())
+        val lowResults = repo.predictiveSearchByInput(
+            prefix = "ごじゅう",
+            limit = 4,
+            nowMs = now,
+            strength = LearningStrength.LOW,
+        )
+        assertEquals(listOf("五十音"), lowResults.map { it.out })
+
+        val mediumResults = repo.predictiveSearchByInput(
+            prefix = "ごじゅう",
+            limit = 4,
+            nowMs = now,
+            strength = LearningStrength.MEDIUM,
+        )
+        // Under MEDIUM with 4-char prefix, explicitCount>=1 non-phrase words ARE eligible,
+        // while a 2-char prefix filters single-use entries in SQL before LIMIT.
+        assertEquals(4, mediumResults.size)
+
+        val mediumShortResults = repo.predictiveSearchByInput(
+            prefix = "ごじ",
+            limit = 4,
+            nowMs = now,
+            strength = LearningStrength.MEDIUM,
+        )
+        assertEquals(listOf("五十音"), mediumShortResults.map { it.out })
     }
 }
