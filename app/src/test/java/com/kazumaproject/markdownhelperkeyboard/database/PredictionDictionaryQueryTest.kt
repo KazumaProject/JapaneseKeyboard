@@ -121,4 +121,44 @@ class PredictionDictionaryQueryTest {
         )
         assertEquals(listOf("五十音"), mediumShortResults.map { it.out })
     }
+
+    @Test
+    fun lowStrengthManualCandidateIsNotDroppedBy24AutoCandidatesWithLowerStoredScore() = runBlocking {
+        val now = 1_700_000_000_000L
+        // 24 eligible auto candidates whose stored HIGH-strength score is lower (2600),
+        // but whose LOW-strength predictionRankCost is worse (~3809).
+        val autoEligible = (1..24).map { idx ->
+            LearnEntity(
+                input = "ごじゅう%02d".format(idx),
+                out = "自動候補$idx",
+                score = 2600 + idx,
+                usageCount = 3,
+                explicitCount = 1,
+                lastUsedAt = now,
+                baseScore = 4000,
+            )
+        }
+        // Manual candidate with higher stored score (3000 -> predictionRankCost 3180 with 2 extra chars),
+        // which MUST rank #1 under LOW strength instead of being truncated by SQL LIMIT 24.
+        val manualBest = LearnEntity(
+            input = "ごじゅうおん",
+            out = "手動五十音",
+            score = 3000,
+            usageCount = 1,
+            explicitCount = 0,
+            lastUsedAt = now - 60_000L,
+            baseScore = 4000,
+            isManualScore = true,
+        )
+        database.learnDao().insertAll(autoEligible + manualBest)
+
+        val repo = LearnRepository(database.learnDao())
+        val lowResults = repo.predictiveSearchByInput(
+            prefix = "ごじゅう",
+            limit = 4,
+            nowMs = now,
+            strength = LearningStrength.LOW,
+        )
+        assertEquals("手動五十音", lowResults.firstOrNull()?.out)
+    }
 }

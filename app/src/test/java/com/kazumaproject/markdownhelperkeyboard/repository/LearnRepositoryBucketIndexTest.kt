@@ -159,8 +159,7 @@ class LearnRepositoryBucketIndexTest {
             strengthLevel: Int,
             allowOneShotPhrase: Int,
             allowMediumShortExplicit: Int,
-            limit: Int,
-        ): List<LearnEntity> = predictiveSearchByInput(prefix, prefixUpperBound, limit)
+        ): List<LearnEntity> = rows.filter { it.input >= prefix && it.input < prefixUpperBound }
 
         override suspend fun findCommonPrefixes(searchTerm: String): List<LearnEntity> =
             rows.filter { searchTerm.startsWith(it.input) }.sortedByDescending { it.input.length }

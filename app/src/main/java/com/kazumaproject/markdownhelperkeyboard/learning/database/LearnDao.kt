@@ -81,8 +81,9 @@ interface LearnDao {
     ): List<LearnEntity>
 
     /**
-     * Strength-aware predictive search that applies learning-strength eligibility rules in SQL
-     * before `LIMIT`, so ineligible low-usage entries cannot crowd out eligible candidates.
+     * Strength-aware predictive search that returns all strength-eligible rows for the prefix so
+     * [LearnRepository] can rank every candidate under the active [LearningStrength], time decay,
+     * and event decay before applying the display limit (avoiding truncation by stale stored scores).
      *
      * `strengthLevel`: 0 = HIGH, 1 = MEDIUM, 2 = LOW.
      */
@@ -115,7 +116,6 @@ interface LearnDao {
                  lastUsedAt DESC,
                  LENGTH(input) ASC,
                  id DESC
-        LIMIT :limit
         """
     )
     suspend fun predictiveSearchByInputForStrength(
@@ -124,7 +124,6 @@ interface LearnDao {
         strengthLevel: Int,
         allowOneShotPhrase: Int,
         allowMediumShortExplicit: Int,
-        limit: Int,
     ): List<LearnEntity>
 
     @Query("SELECT * FROM learn_table WHERE :searchTerm LIKE input || '%' ORDER BY LENGTH(input) DESC")
