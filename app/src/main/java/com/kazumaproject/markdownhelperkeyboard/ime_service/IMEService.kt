@@ -354,6 +354,8 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.getLastCh
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.getQWERTYReturnTextInEn
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.getQWERTYReturnTextInJp
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllEnglishLetters
+import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHalfWidthAscii
+import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.toFullWidth
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHiraganaWithSymbols
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isPassword
 import com.kazumaproject.markdownhelperkeyboard.ime_service.feedback.VibrationFeedbackMoment
@@ -3614,6 +3616,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 kanaKanjiEngineReady.complete(engine)
                 runCatching { engine.prewarmNativeEngine() }
+                prepareEnglishDictionaryCacheInBackground()
                 Timber.d(
                     "KanaKanjiEngine core dictionary load complete: " +
                         "elapsed_ms=${(System.nanoTime() - startedAt) / 1_000_000.0} " +
@@ -3637,29 +3640,41 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         null
     }
 
-    private fun prepareEnglishDictionaryCache(editorInfo: EditorInfo?) {
+    private fun prepareEnglishDictionaryCacheInBackground() {
         if (englishDictionaryCachePrepared ||
-            englishDictionaryCacheJob?.isActive == true || !predictionConfig.englishPredictionEnabled
+            englishDictionaryCacheJob?.isActive == true ||
+            !::dictionaryBinaryReader.isInitialized ||
+            appPreference.english_prediction_enable_preference == false
         ) return
-        if (BuildConfig.APP_EDITION == "full") {
-            if (qwertyMode.value != TenKeyQWERTYMode.TenKeyQWERTY || qwertyEnglishDirectInputPreference) return
-        } else if (BuildConfig.DIST_CHANNEL != "standard" ||
-            currentInputModeForSession != InputMode.ModeEnglish ||
-            isQwertyEnglishDirectInputForced()
-        ) return
-        val editor = editorInfo ?: return
-        if ((editor.inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT ||
-            getCurrentInputTypeForIME2(editor).isPassword()
-        ) return
-
-        englishDictionaryCacheJob = scope.launch {
+        englishDictionaryCacheJob = ioScope.launch {
             try {
-                englishDictionaryCachePrepared = withContext(Dispatchers.IO) {
-                    dictionaryBinaryReader.prepareBundledEnglishCache()
-                }
+                englishDictionaryCachePrepared = dictionaryBinaryReader.prepareBundledEnglishCache()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
             } catch (error: IOException) {
                 Timber.d(error, "Bundled English cache preparation failed")
             }
+        }
+    }
+
+    private fun shouldWarmUpEnglishEngineForCurrentMode(editorInfo: EditorInfo?): Boolean {
+        val englishModeActive = currentInputModeForSession == InputMode.ModeEnglish ||
+            (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY &&
+                !currentQwertyRomajiModeForSession &&
+                currentInputModeForSession != InputMode.ModeNumber)
+        if (!englishModeActive || isQwertyEnglishDirectInputForced()) return false
+        val editor = editorInfo ?: return true
+        return (editor.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
+            !getCurrentInputTypeForIME2(editor).isPassword()
+    }
+
+    private fun warmUpEnglishEngineForCurrentMode(editorInfo: EditorInfo?) {
+        if (!shouldWarmUpEnglishEngineForCurrentMode(editorInfo)) return
+        prepareEnglishDictionaryCacheInBackground()
+        if (::englishEngine.isInitialized) {
+            englishEngine.warmUpDictionariesAsync(
+                includeGrammar = predictionConfig.englishPredictionEnabled,
+            )
         }
     }
 
@@ -4644,7 +4659,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         applyCandidateAppearance()
         applySymbolKeyboardAppearance()
         resetKeyboard()
-        prepareEnglishDictionaryCache(attribute)
+        warmUpEnglishEngineForCurrentMode(attribute)
         refreshClipboardPreviewSnapshot()
         syncCustomKeyboardSuggestionPreference()
         refreshCandidateStripContent()
@@ -5512,6 +5527,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             if (success) {
                 withContext(Dispatchers.Main.immediate) {
+                    if (!initialOptionalStateOnly) {
+                        englishDictionaryCacheJob?.cancel()
+                        englishDictionaryCacheJob = null
+                        englishDictionaryCachePrepared = false
+                        warmUpEnglishEngineForCurrentMode(currentInputEditorInfo)
+                    }
                     if (isInputViewActive) {
                         requestCandidateRefresh(CandidateShowFlag.Updating)
                     }
@@ -7233,7 +7254,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setMainSuggestionColumn(mainView)
         }
         updateIncognitoModeState(editorInfo)
-        prepareEnglishDictionaryCache(editorInfo)
+        warmUpEnglishEngineForCurrentMode(editorInfo)
         anchorActiveSuggestionStripStartIfLeadingContentExpected()
         if (hasPhysicalKeyboard) {
             floatingDockView.setText("あ")
@@ -7539,7 +7560,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cachedZenzModelSelectionVersion = null
         cachedZenzModelPath = null
         qwertyGlideInputCoordinator?.cancelPending()
-        englishEngine.cancelQwertyGlideWarmup()
+        if (::englishEngine.isInitialized) {
+            englishEngine.cancelQwertyGlideWarmup()
+            englishEngine.cancelDictionaryWarmup()
+        }
+        englishDictionaryCacheJob?.cancel()
+        englishDictionaryCacheJob = null
         clearZenzLiveSlot("onDestroy")
         kanaKanjiEngineActivationJob?.cancel()
         replaceKanaKanjiConversionSession(null)
@@ -11368,6 +11394,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setKeyboardHeightWithAdditional(mainView)
         }
         previousTenKeyQWERTYMode = sourceMode
+        warmUpEnglishEngineForCurrentMode(currentInputEditorInfo)
         return true
     }
 
@@ -11449,6 +11476,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun setCurrentInputModeForSession(inputMode: InputMode) {
         currentInputModeForSession = inputMode
         setInputModeOnActiveSurface(inputMode)
+        if (inputMode == InputMode.ModeEnglish) {
+            warmUpEnglishEngineForCurrentMode(currentInputEditorInfo)
+        }
     }
 
     private fun InputMode.toRestartPreferenceValue(): String {
@@ -18845,6 +18875,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resizeKeyboardAfterRestartQwertyProxy()
         syncFloatingKeyboardContentForMode(TenKeyQWERTYMode.TenKeyQWERTY)
         updateFloatingKeyboardSizeForMode(TenKeyQWERTYMode.TenKeyQWERTY)
+        warmUpEnglishEngineForCurrentMode(currentInputEditorInfo)
     }
 
     private fun applyTenkeyQwertyNumberProxyFromRestartState(state: RestartInputModeState) {
@@ -23224,11 +23255,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
                 refreshReconversionUi()
                 return
-            }
-            if (BuildConfig.APP_EDITION == "lite" && currentInputModeForSession == InputMode.ModeEnglish &&
-                string.length == 1 && string.isAllEnglishLetters()
-            ) {
-                prepareEnglishDictionaryCache(currentInputEditorInfo)
             }
             showInitialEnglishCaseCandidates(string, mainView)
             if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY) {
@@ -31127,6 +31153,61 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private fun queryEnglishEngineWhileCoreStarting(
+        input: String,
+        mode: CandidateQueryMode,
+    ): KanaKanjiQueryResult {
+        if (!::englishEngine.isInitialized) return KanaKanjiQueryResult(candidates = emptyList())
+        val corrections = CandidateCorrectionPolicy.resolve(
+            queryMode = mode,
+            keyboardMode = qwertyMode.value,
+            omissionEnabled = isOmissionSearchEnable == true,
+            japaneseFlickEnabled = enableTypoCorrectionJapaneseFlickKeyboardPreference == true,
+            englishQwertyEnabled = enableTypoCorrectionQwertyEnglishKeyboardPreference == true,
+            qwertyRomajiMode = currentQwertyRomajiModeForSession,
+        )
+        val legacyInput = if (input.isAllEnglishLetters()) input else null
+        val fallback = if (legacyInput == null) {
+            listOf(input, input.replaceFirstChar { it.uppercaseChar() }, input.uppercase())
+                .mapIndexed { index, text ->
+                    Candidate(
+                        string = text,
+                        type = 29,
+                        length = input.length.toUByte(),
+                        score = 10000 + index,
+                    )
+                }.distinctBy { it.string }
+        } else {
+            emptyList()
+        }
+        val englishCandidates = englishEngine.getConversionCandidates(
+            input = legacyInput ?: input.toHankakuAlphabet(),
+            legacyInput = legacyInput,
+            enableTypoCorrection = corrections.englishQwertyEnabled,
+            enablePrediction = predictionConfig.englishPredictionEnabled,
+            prefixMode = mode != CandidateQueryMode.CONVERSION,
+            fallback = fallback,
+        ).ifEmpty { fallback }
+        val fullWidthInput = input.toFullWidth()
+        val fullWidthCandidates = listOf(
+            Candidate(
+                string = fullWidthInput.lowercase(),
+                type = 30.toByte(),
+                length = input.length.toUByte(),
+                score = 30000,
+            ),
+            Candidate(
+                string = fullWidthInput.uppercase(),
+                type = 30.toByte(),
+                length = input.length.toUByte(),
+                score = 30000,
+            ),
+        )
+        return KanaKanjiQueryResult(
+            candidates = (englishCandidates + fullWidthCandidates).sortedBy { it.score },
+        )
+    }
+
     private suspend fun queryKanaKanjiCore(
         input: String,
         mode: CandidateQueryMode,
@@ -31134,6 +31215,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         minNBestOverride: Int = 0,
         collectChunkLatticeOverride: Boolean = false,
     ): KanaKanjiQueryResult {
+        val coreEngineReady = kanaKanjiEngineReady.isCompleted &&
+            systemUserDictionaryLoadJob?.isActive != true
+        if (!coreEngineReady &&
+            currentInputModeForSession == InputMode.ModeEnglish &&
+            mode != CandidateQueryMode.EISUKANA &&
+            !collectChunkLatticeOverride &&
+            input.isNotEmpty() &&
+            input.isAllHalfWidthAscii() &&
+            input.any(Char::isLetter)
+        ) {
+            return queryEnglishEngineWhileCoreStarting(input, mode)
+        }
         val engine = awaitKanaKanjiEngineOrNull()
             ?: return KanaKanjiQueryResult(candidates = emptyList())
         awaitSystemUserDictionaryLoad()

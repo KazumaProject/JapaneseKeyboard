@@ -132,6 +132,43 @@ class MappedDictionaryAssetCacheTest {
         }
     }
 
+    @Test fun multipleEnglishAssetsCanExtractConcurrently() {
+        val secondPath = "english/word.compact"
+        val secondBytes = "Second English asset".repeat(512).toByteArray()
+        val metadata = JsonParser.parseString(manifest(bytes)).asJsonObject
+        metadata.getAsJsonObject("assets").add(secondPath, JsonObject().apply {
+            addProperty("size", secondBytes.size)
+            addProperty("sha256", hash(secondBytes))
+        })
+        val firstCompressed = compress(bytes)
+        val secondCompressed = compress(secondBytes)
+        val firstStarted = CountDownLatch(1)
+        val finishFirst = CountDownLatch(1)
+        val cache = MappedDictionaryAssetCache(temp.newFolder(), metadata.toString()) { name ->
+            when (name) {
+                "$path.xz" -> {
+                    firstStarted.countDown()
+                    check(finishFirst.await(10, TimeUnit.SECONDS))
+                    ByteArrayInputStream(firstCompressed)
+                }
+                "$secondPath.xz" -> ByteArrayInputStream(secondCompressed)
+                else -> error("Unexpected asset: $name")
+            }
+        }
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val first = executor.submit<File> { cache.fileFor(path) }
+            assertTrue(firstStarted.await(5, TimeUnit.SECONDS))
+            val second = executor.submit<File> { cache.fileFor(secondPath) }
+            assertArrayEquals(secondBytes, second.get(5, TimeUnit.SECONDS).readBytes())
+            finishFirst.countDown()
+            assertArrayEquals(bytes, first.get(5, TimeUnit.SECONDS).readBytes())
+        } finally {
+            finishFirst.countDown()
+            executor.shutdownNow()
+        }
+    }
+
     private fun cache(directory: File, data: ByteArray, opens: AtomicInteger = AtomicInteger()): MappedDictionaryAssetCache {
         val compressed = compress(data)
         return MappedDictionaryAssetCache(directory, manifest(data)) { name ->

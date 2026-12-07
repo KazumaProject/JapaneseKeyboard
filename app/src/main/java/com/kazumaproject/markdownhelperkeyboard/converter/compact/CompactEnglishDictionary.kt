@@ -159,9 +159,11 @@ internal object BundledEnglishDictionaryReader {
             if (alphabet.isEmpty()) return EnglishLoudsLabels.Chars(readCharArray())
             // Keep the bundled alphabet indices rather than expanding each into a UTF-16 char.
             val indices = readByteArray()
-            for (value in indices) {
-                val index = value.toInt() and 0xff
-                require(index < alphabet.size) { "Invalid English label index: $index" }
+            if (alphabet.size < 256) {
+                for (value in indices) {
+                    val index = value.toInt() and 0xff
+                    require(index < alphabet.size) { "Invalid English label index: $index" }
+                }
             }
             return EnglishLoudsLabels.Indexed(indices, alphabet)
         }
