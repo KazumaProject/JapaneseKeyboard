@@ -5,6 +5,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin
+import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateDisplayMerger
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidateFusion
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidatePoolBuilder
 import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
@@ -285,5 +286,39 @@ class GboardStyleLearningRefinementsTest {
             runMultiSegmentHiragana(LearningStrength.MEDIUM, explicitlySelected = true)
                 .any { it.input == "かさです" && it.out == "かさです" },
         )
+    }
+
+    @Test
+    fun manualScoreOnDifferentReadingDoesNotPinSameSurfaceInNazuna() {
+        val nipponKata = Candidate("ニッポン", CANDIDATE_TYPE_CONVERSION, 4u, 2200, yomi = "にっぽん")
+        val japanNormal = Candidate("日本", CANDIDATE_TYPE_CONVERSION, 4u, 2400, yomi = "にっぽん")
+        val japanManualOtherReading = Candidate(
+            string = "日本",
+            type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
+            length = 6u,
+            score = 500,
+            yomi = "にっぽんこく",
+            isManualLearnedScore = true,
+        )
+
+        val merged = CandidateDisplayMerger.merge(listOf(nipponKata, japanNormal, japanManualOtherReading))
+        val mergedJapan = merged.first { it.string == "日本" }
+        assertFalse(mergedJapan.isManualLearnedScore)
+
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "にっぽん",
+            layerACandidates = merged,
+            learningStrength = LearningStrength.LOW,
+            hasExternalContext = true,
+        )
+        assertFalse(pool.first { it.surface == "日本" }.isUserOrLearnedExact)
+        val fused = JointCandidateFusion.fuseAndRank(
+            candidates = pool,
+            lmScores = floatArrayOf(-2.0f, -5.0f),
+            hasExternalContext = true,
+            rawInputLength = 4,
+            learningStrength = LearningStrength.LOW,
+        )!!
+        assertEquals("ニッポン", fused.first().input.surface)
     }
 }

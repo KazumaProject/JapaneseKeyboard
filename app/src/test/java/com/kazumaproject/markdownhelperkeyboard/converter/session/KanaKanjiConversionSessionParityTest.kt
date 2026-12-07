@@ -13,6 +13,11 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCo
 import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateConfig
 import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateFormat
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidateFusion
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidatePoolBuilder
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
+import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
+import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWord
 import kotlinx.coroutines.runBlocking
@@ -750,6 +755,68 @@ class KanaKanjiConversionSessionParityTest {
                         assertTrue("Expected forwardDp reuse on '$input'", snap.forwardDpReused)
                     }
                 }
+            }
+        }
+    }
+
+    @Test fun manualLearnedScoreFlagSurvivesBunsetsuConversionAcrossBothBackends() = runBlocking {
+        val manualEntry = LearnEntity(
+            id = 1,
+            input = "きしょう",
+            out = "徽章",
+            score = 500,
+            baseScore = 500,
+            usageCount = 1,
+            explicitCount = 1,
+            isManualScore = true,
+        )
+        val learnRepo = mock<LearnRepository>()
+        whenever(learnRepo.findExactMatchesForConversion("きしょう")).thenReturn(listOf(manualEntry))
+        whenever(learnRepo.findCommonPrefixes("きしょう")).thenReturn(listOf(manualEntry))
+        whenever(learnRepo.findSuffixMatchesForConversion("きしょう", 4)).thenReturn(listOf(0 to manualEntry))
+        whenever(learnRepo.findSuffixMatchesForConversion("きしょう", 1)).thenReturn(emptyList())
+        whenever(learnRepo.findSuffixMatchesForConversion("きしょう", 2)).thenReturn(emptyList())
+        whenever(learnRepo.findSuffixMatchesForConversion("きしょう", 3)).thenReturn(emptyList())
+
+        for (backend in ConversionBackend.entries) {
+            val session = KanaKanjiConversionSession(engine, backend)
+            try {
+                val result = session.query(
+                    request("きしょう", CandidateQueryMode.CONVERSION, bunsetsu = false).copy(
+                        learnRepository = learnRepo,
+                        learningStrength = LearningStrength.LOW,
+                    ),
+                )
+                val emblem = result.candidates.firstOrNull { it.string == "徽章" }
+                assertTrue("Expected 徽章 candidate for $backend", emblem != null)
+                assertTrue(
+                    "Expected isManualLearnedScore=true for $backend in bunsetsu conversion path",
+                    emblem!!.isManualLearnedScore,
+                )
+
+                val pool = JointCandidatePoolBuilder.buildPool(
+                    rawInput = "きしょう",
+                    layerACandidates = result.candidates,
+                    learningStrength = LearningStrength.LOW,
+                    hasExternalContext = true,
+                )
+                val emblemInput = pool.first { it.surface == "徽章" }
+                assertTrue("Expected 徽章 pinned in Nazuna under LOW for $backend", emblemInput.isUserOrLearnedExact)
+                assertFalse(emblemInput.isLearnedExactOnly)
+
+                val lmScores = FloatArray(pool.size) { idx ->
+                    if (pool[idx].surface == "徽章") -9.0f else -1.0f
+                }
+                val fused = JointCandidateFusion.fuseAndRank(
+                    candidates = pool,
+                    lmScores = lmScores,
+                    hasExternalContext = true,
+                    rawInputLength = 4,
+                    learningStrength = LearningStrength.LOW,
+                )!!
+                assertEquals("Expected 徽章 to remain Rank #1 for $backend", "徽章", fused.first().input.surface)
+            } finally {
+                session.close()
             }
         }
     }

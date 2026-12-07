@@ -10,6 +10,8 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CandidateDisplayMergerTest {
@@ -111,5 +113,57 @@ class CandidateDisplayMergerTest {
         }.map { it.copy(dictionaryCategories = emptySet()) }
         assertEquals(expected, CandidateDisplayMerger.merge(candidates)
             .map { it.copy(dictionaryCategories = emptySet()) })
+    }
+
+    @Test fun manualLearnedScoreIsOnlyInheritedWhenReadingMatches() {
+        val exactJapan = Candidate(
+            string = "日本",
+            type = CANDIDATE_TYPE_CONVERSION,
+            length = 4u,
+            score = 2200,
+            yomi = "にっぽん",
+        )
+        val differentReadingManual = Candidate(
+            string = "日本",
+            type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
+            length = 6u,
+            score = 500,
+            yomi = "にっぽんこく",
+            isManualLearnedScore = true,
+        )
+        val mergedDifferent = CandidateDisplayMerger.merge(listOf(exactJapan, differentReadingManual))
+        assertEquals(1, mergedDifferent.size)
+        assertFalse(
+            "Manual flag from a different reading must not bleed onto exact candidate",
+            mergedDifferent.first().isManualLearnedScore,
+        )
+
+        val sameLengthDifferentYomiManual = Candidate(
+            string = "日本",
+            type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
+            length = 4u,
+            score = 500,
+            yomi = "にっほん",
+            isManualLearnedScore = true,
+        )
+        val mergedDifferentYomi = CandidateDisplayMerger.merge(listOf(exactJapan, sameLengthDifferentYomiManual))
+        assertFalse(
+            "Manual flag from a different yomi of same length must not bleed onto exact candidate",
+            mergedDifferentYomi.first().isManualLearnedScore,
+        )
+
+        val sameReadingManual = Candidate(
+            string = "日本",
+            type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
+            length = 4u,
+            score = 500,
+            yomi = "にっぽん",
+            isManualLearnedScore = true,
+        )
+        val mergedSame = CandidateDisplayMerger.merge(listOf(exactJapan, sameReadingManual))
+        assertTrue(
+            "Manual flag from matching reading should be preserved across deduplication",
+            mergedSame.first().isManualLearnedScore,
+        )
     }
 }
