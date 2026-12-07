@@ -6,6 +6,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -130,6 +131,116 @@ class MappedDictionaryAssetCacheTest {
             finishCore.countDown()
             executor.shutdownNow()
         }
+    }
+
+    @Test fun multipleEnglishAssetsCanExtractConcurrently() {
+        val secondPath = "english/word.compact"
+        val secondBytes = "Second English asset".repeat(512).toByteArray()
+        val metadata = JsonParser.parseString(manifest(bytes)).asJsonObject
+        metadata.getAsJsonObject("assets").add(secondPath, JsonObject().apply {
+            addProperty("size", secondBytes.size)
+            addProperty("sha256", hash(secondBytes))
+        })
+        val firstCompressed = compress(bytes)
+        val secondCompressed = compress(secondBytes)
+        val firstStarted = CountDownLatch(1)
+        val finishFirst = CountDownLatch(1)
+        val cache = MappedDictionaryAssetCache(temp.newFolder(), metadata.toString()) { name ->
+            when (name) {
+                "$path.xz" -> {
+                    firstStarted.countDown()
+                    check(finishFirst.await(10, TimeUnit.SECONDS))
+                    ByteArrayInputStream(firstCompressed)
+                }
+                "$secondPath.xz" -> ByteArrayInputStream(secondCompressed)
+                else -> error("Unexpected asset: $name")
+            }
+        }
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val first = executor.submit<File> { cache.fileFor(path) }
+            assertTrue(firstStarted.await(5, TimeUnit.SECONDS))
+            val second = executor.submit<File> { cache.fileFor(secondPath) }
+            assertArrayEquals(secondBytes, second.get(5, TimeUnit.SECONDS).readBytes())
+            finishFirst.countDown()
+            assertArrayEquals(bytes, first.get(5, TimeUnit.SECONDS).readBytes())
+        } finally {
+            finishFirst.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test fun staleCleanupPreservesLockedTemporaryFileAndDeletesUnlockedOrphan() {
+        val directory = temp.newFolder()
+        val lockedForeignTmp = File(directory, "dictionary-foreign-active.tmp")
+        val orphanedTmp = File(directory, "dictionary-orphaned.tmp").apply { writeBytes(byteArrayOf(7, 8, 9)) }
+
+        RandomAccessFile(lockedForeignTmp, "rw").use { raf ->
+            raf.channel.lock().use {
+                val file = cache(directory, bytes).fileFor(path)
+                assertArrayEquals(bytes, file.readBytes())
+                assertTrue("Locked temp file from another writer must not be deleted", lockedForeignTmp.exists())
+                assertFalse("Unlocked orphan temp file should be cleaned up", orphanedTmp.exists())
+            }
+        }
+
+        // Once the external lock is released, a subsequent stale cleanup removes the orphan.
+        val updated = bytes + byteArrayOf(2)
+        val file = cache(directory, updated).fileFor(path)
+        assertArrayEquals(updated, file.readBytes())
+        assertFalse("Released orphan temp file should be cleaned up", lockedForeignTmp.exists())
+    }
+
+    @Test fun staleCleanupDeletesReadOnlyOrphanedTemporaryFile() {
+        val directory = temp.newFolder()
+        val readOnlyOrphan = File(directory, "dictionary-readonly-orphan.tmp").apply {
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+            assertTrue(setReadOnly())
+        }
+
+        val file = cache(directory, bytes).fileFor(path)
+        assertArrayEquals(bytes, file.readBytes())
+        assertFalse(
+            "Read-only orphan temp file left after crash before rename must be cleaned up",
+            readOnlyOrphan.exists(),
+        )
+    }
+
+    @Test fun openingCachedCoreDictionaryFirstDoesNotSkipEnglishOrphanCleanup() {
+        val directory = temp.newFolder()
+        val corePath = "system/system.compact.kdict"
+        val coreBytes = byteArrayOf(1, 2, 3, 4, 5)
+        val metadata = JsonParser.parseString(manifest(bytes)).asJsonObject
+        metadata.getAsJsonObject("assets").add(corePath, JsonObject().apply {
+            addProperty("size", coreBytes.size)
+            addProperty("sha256", hash(coreBytes))
+        })
+        val coreCompressed = compress(coreBytes)
+        val englishCompressed = compress(bytes)
+        fun newCache() = MappedDictionaryAssetCache(directory, metadata.toString()) { name ->
+            when (name) {
+                "$corePath.xz" -> ByteArrayInputStream(coreCompressed)
+                "$path.xz" -> ByteArrayInputStream(englishCompressed)
+                else -> error("Unexpected asset: $name")
+            }
+        }
+
+        // Warm both dictionaries into cache.
+        assertArrayEquals(coreBytes, newCache().fileFor(corePath).readBytes())
+        assertArrayEquals(bytes, newCache().fileFor(path).readBytes())
+
+        // Leave a read-only orphaned English temp file and open core -> english with a fresh cache.
+        val englishOrphan = File(directory, "dictionary-readonly-orphan.tmp").apply {
+            writeBytes(byteArrayOf(9, 8, 7))
+            assertTrue(setReadOnly())
+        }
+        val reopened = newCache()
+        assertArrayEquals(coreBytes, reopened.fileFor(corePath).readBytes())
+        assertArrayEquals(bytes, reopened.fileFor(path).readBytes())
+        assertFalse(
+            "Opening cached core dictionary first must not suppress English temp cleanup",
+            englishOrphan.exists(),
+        )
     }
 
     private fun cache(directory: File, data: ByteArray, opens: AtomicInteger = AtomicInteger()): MappedDictionaryAssetCache {
