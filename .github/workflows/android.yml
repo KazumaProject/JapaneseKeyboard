@@ -10,6 +10,7 @@ on:
       - 'gradle.properties'
       - 'gradle/**'
       - 'app/build.gradle'
+      - 'app/src/main/cpp/**'
       - 'app/src/main/assets/**'
       - 'app/src/main/java/com/kazumaproject/markdownhelperkeyboard/converter/compact/**'
       - 'app/src/main/java/com/kazumaproject/markdownhelperkeyboard/dictionary_override/**'
@@ -148,12 +149,17 @@ jobs:
     strategy:
       matrix:
         build: [first, second]
+    defaults:
+      run:
+        working-directory: ${{ matrix.build }}
     steps:
       - name: Checkout the exact workflow commit
         uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          # Different checkout paths expose build IDs that include local paths.
+          path: ${{ matrix.build }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -201,7 +207,7 @@ jobs:
         with:
           name: fdroid-unsigned-${{ matrix.build }}-${{ github.sha }}
           if-no-files-found: error
-          path: app/build/outputs/apk/liteFdroid/release/app-liteFdroid-release.apk
+          path: ${{ matrix.build }}/app/build/outputs/apk/liteFdroid/release/app-liteFdroid-release.apk
 
   verify-fdroid:
     needs: fdroid

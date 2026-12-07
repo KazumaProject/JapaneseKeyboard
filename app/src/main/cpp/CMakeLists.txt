@@ -31,7 +31,13 @@ add_library(sumire_glide SHARED
 )
 
 target_include_directories(sumire_glide PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/glide)
-target_compile_options(sumire_glide PRIVATE -fno-fast-math -ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.)
+target_compile_options(sumire_glide PRIVATE
+    -fno-fast-math
+    "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=."
+    # LLD hashes debug information into the build ID before the APK is stripped.
+    "$<$<NOT:$<CONFIG:Debug>>:-fdebug-compilation-dir=.>"
+    "$<$<NOT:$<CONFIG:Debug>>:-fdebug-prefix-map=${CMAKE_ANDROID_NDK}=/ndk>"
+)
 target_link_options(sumire_glide PRIVATE -Wl,--build-id=sha1)
 
 find_library(log-lib log)
