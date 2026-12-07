@@ -20,6 +20,11 @@ import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWord
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +33,7 @@ import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
@@ -818,6 +824,78 @@ class KanaKanjiConversionSessionParityTest {
             } finally {
                 session.close()
             }
+        }
+    }
+
+    @Test fun cancellationDuringManualScoreLookupPropagatesAndRollsBackIncrementalSession() = runBlocking {
+        val lookupEntered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val exactCallsForTarget = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val learnRepo = mock<LearnRepository>()
+        whenever(learnRepo.findCommonPrefixes(any())).thenReturn(emptyList())
+        whenever(learnRepo.findSuffixMatchesForConversion(any(), any())).thenReturn(emptyList())
+        whenever(learnRepo.findExactMatchesForConversion(any())).doSuspendableAnswer { invocation ->
+            val queryInput = invocation.getArgument<String>(0)
+            // First call for "きしょう" happens during graph build; the second happens in
+            // resolveManualLearnedOutputs() right before commitQueryTransaction().
+            if (queryInput == "きしょう" && exactCallsForTarget.incrementAndGet() >= 2) {
+                lookupEntered.complete(Unit)
+                gate.await()
+            }
+            emptyList()
+        }
+
+        val session = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+        try {
+            // Prime incremental session at "きしょ".
+            session.query(
+                request("きしょ", CandidateQueryMode.CONVERSION, bunsetsu = false).copy(
+                    learnRepository = learnRepo,
+                    learningStrength = LearningStrength.MEDIUM,
+                ),
+            )
+            assertEquals("きしょ", session.committedInput())
+
+            var queryReturnedNormally = false
+            var queryThrewCancellation = false
+            val job = async(Dispatchers.Default) {
+                try {
+                    session.query(
+                        request("きしょう", CandidateQueryMode.CONVERSION, bunsetsu = false).copy(
+                            learnRepository = learnRepo,
+                            learningStrength = LearningStrength.MEDIUM,
+                        ),
+                    )
+                    queryReturnedNormally = true
+                } catch (e: CancellationException) {
+                    queryThrewCancellation = true
+                    throw e
+                }
+            }
+            lookupEntered.await()
+            job.cancelAndJoin()
+            assertFalse(
+                "Expected query() not to return normally when cancelled during manual score lookup",
+                queryReturnedNormally,
+            )
+            assertTrue(
+                "Expected query() to propagate CancellationException instead of swallowing it",
+                queryThrewCancellation,
+            )
+
+            // Verify rollback left the incremental session transaction clean for subsequent queries.
+            exactCallsForTarget.set(Int.MIN_VALUE)
+            val followUp = session.query(
+                request("きしょう", CandidateQueryMode.CONVERSION, bunsetsu = false).copy(
+                    learnRepository = learnRepo,
+                    learningStrength = LearningStrength.MEDIUM,
+                ),
+            )
+            assertTrue(followUp.candidates.isNotEmpty())
+        } finally {
+            gate.cancel()
+            session.close()
         }
     }
 
