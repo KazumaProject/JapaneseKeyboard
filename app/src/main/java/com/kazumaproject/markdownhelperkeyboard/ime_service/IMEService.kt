@@ -4039,6 +4039,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var cursorPreviewGesture: Pair<FlickPreviewSource, Long>? = null
     private var cursorNativeComposingRange: IntRange? = null
     private var cursorWrittenComposing: CursorComposingExpectation? = null
+    @Volatile
+    private var rerankerAnchorContext: Pair<String, String>? = null
+    private val rerankerRecentComposingLock = Any()
+    private val rerankerRecentComposing = ArrayDeque<String>(6)
     private data class LiveConversionDisplay(
         val reading: String,
         val text: String,
@@ -4256,6 +4260,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             backspaceHistoryCoordinator.cancel()
             resetSoftwareModifiers()
             resetCursorInputSession()
+        invalidateRerankerAnchorContext()
             keyboardPopupRequests.invalidate()
             // Undo entries contain editor text and must never cross input targets.
             deletedBuffer.clear()
@@ -4604,6 +4609,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         restoreFeverWindow()
         floatingCursor?.stop()
         resetCursorInputSession()
+        invalidateRerankerAnchorContext()
         cursorInputTracking = cursorSettings.enabled
         cursorNativeSelectionStart = attribute?.initialSelStart ?: -1
         cursorNativeSelectionEnd = attribute?.initialSelEnd ?: -1
@@ -6947,6 +6953,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             isDevicePhysicalKeyboard(inputManager.getInputDevice(deviceId))
         }
         clearZenzLiveSlot("onStartInputView")
+        invalidateRerankerAnchorContext()
         setSuggestionAdapterSuggestionsOnMain(emptyList())
         val candidateTextSize = appPreference.candidate_letter_size ?: 14.0f
         suggestionAdapter?.setCandidateTextSize(candidateTextSize)
@@ -7293,6 +7300,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         restoreFeverWindow()
         floatingCursor?.stop()
         resetCursorInputSession()
+        invalidateRerankerAnchorContext()
         dismissKeyboardSelectionPopups()
         if (!dictionaryConfigurationChanging) clipboardFloat?.hide()
         physicalKeyboardPopupPositions.reset()
@@ -7325,6 +7333,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         restoreFeverWindow()
         floatingCursor?.stop()
         resetCursorInputSession()
+        invalidateRerankerAnchorContext()
         dismissKeyboardSelectionPopups()
         if (!dictionaryConfigurationChanging) clipboardFloat?.hide()
         physicalKeyboardPopupPositions.reset()
@@ -7387,6 +7396,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         restoreFeverWindow()
         floatingCursor?.stop()
         resetCursorInputSession()
+        invalidateRerankerAnchorContext()
         dismissKeyboardSelectionPopups()
         if (!dictionaryConfigurationChanging) clipboardFloat?.hide()
         floatingPhysicalToolbarWindow?.dismiss()
@@ -7488,6 +7498,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingCursor?.destroy()
         floatingCursor = null
         resetCursorInputSession()
+        invalidateRerankerAnchorContext()
         cursorWorker?.cancel()
         cursorMoves.close()
         localFontScope.cancel()
@@ -9418,6 +9429,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cursorNativeComposingRange = null
         cursorWrittenComposing = null
         liveConversionDisplay = null
+        invalidateRerankerAnchorContext()
         followPreeditBoundary = false
         pendingEditorBoundaryInputState = null
         staleCandidatesAwaitingEditorBoundaryRefresh = false
@@ -21414,6 +21426,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // Skip Layer C on short clean standalone words with NO external context (`ろく`, `ろぐ`, `きる`)
         // so dictionary frequency ordering stays 100% deterministic at 0ms.
         val rerankerEligibleForInput = jointRerankerEnabled &&
+            currentInputModeForSession == InputMode.ModeJapanese &&
+            currentInputType !in passwordTypes &&
+            stringInTail.get().isEmpty() &&
             insertString.length >= 2 &&
             (baseDisplayedCandidates.size > 1 || resolvedVerified.isNotEmpty())
         val rerankerContext = if (rerankerEligibleForInput) {
@@ -21497,6 +21512,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     bigramContextBonuses = bigramBonuses,
                 ),
             )
+        } else if (!shouldPreMergeCorrections && !resolvedCorrections.isNullOrEmpty()) {
+            KanaTypoCandidateMerger.mergeWithOriginal(baseDisplayedCandidates, resolvedCorrections)
         } else {
             baseDisplayedCandidates
         }
@@ -21511,6 +21528,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     bigramContextBonuses = bigramBonuses,
                 ),
             )
+        } else if (!shouldPreMergeCorrections && !resolvedCorrections.isNullOrEmpty()) {
+            KanaTypoCandidateMerger.mergeWithOriginal(baseFullCandidates, resolvedCorrections)
         } else {
             baseFullCandidates
         }
@@ -21695,15 +21714,60 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         kanaTypoJob = null
     }
 
+    private fun invalidateRerankerAnchorContext() {
+        rerankerAnchorContext = null
+        synchronized(rerankerRecentComposingLock) {
+            rerankerRecentComposing.clear()
+        }
+    }
+
+    private fun recordRerankerComposingText(text: String) {
+        if (text.isEmpty()) return
+        synchronized(rerankerRecentComposingLock) {
+            if (rerankerRecentComposing.lastOrNull() != text) {
+                if (rerankerRecentComposing.size >= 6) {
+                    rerankerRecentComposing.removeFirst()
+                }
+                rerankerRecentComposing.addLast(text)
+            }
+        }
+    }
+
+    private fun captureRerankerAnchorIfIdle() {
+        if (rerankerAnchorContext != null) return
+        if (cursorWrittenComposing != null) return
+        if (!isNazunaRerankerActive()) return
+        if (currentInputModeForSession != InputMode.ModeJapanese || currentInputType in passwordTypes) return
+        val ic = currentInputConnection ?: return
+        val leftRaw = runCatching {
+            ic.getTextBeforeCursor(CandidateReranker.MAX_LEFT_CONTEXT_CHARS + 8, 0)?.toString().orEmpty()
+        }.getOrDefault("")
+        val rightRaw = runCatching {
+            ic.getTextAfterCursor(CandidateReranker.MAX_RIGHT_CONTEXT_CHARS + 8, 0)?.toString().orEmpty()
+        }.getOrDefault("")
+        rerankerAnchorContext = RerankerContextSanitizer.extractContext(
+            leftRaw = leftRaw,
+            rightRaw = rightRaw,
+            insertString = "",
+            tailText = stringInTail.get(),
+        )
+    }
+
     private fun readRerankerContext(insertString: String): Pair<String, String> {
+        rerankerAnchorContext?.let { return it }
         val activeComposing = lastCandidate?.takeIf {
             it.isNotEmpty() && (isHenkan.get() || shouldStartLiveConversion(insertString))
         }
         val writtenComposing = cursorWrittenComposing?.text?.takeIf { it.isNotEmpty() }
+        val recentComposing = synchronized(rerankerRecentComposingLock) {
+            rerankerRecentComposing.toList()
+        }
+        val tailText = stringInTail.get()
         val extraStripLen = maxOf(
             insertString.length,
             activeComposing?.length ?: 0,
             writtenComposing?.length ?: 0,
+            recentComposing.maxOfOrNull { it.length } ?: 0,
         ) + 8
         val leftRaw = runCatching {
             currentInputConnection?.getTextBeforeCursor(
@@ -21713,7 +21777,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }.getOrDefault("")
         val rightRaw = runCatching {
             currentInputConnection?.getTextAfterCursor(
-                CandidateReranker.MAX_RIGHT_CONTEXT_CHARS + 8,
+                CandidateReranker.MAX_RIGHT_CONTEXT_CHARS + tailText.length + 8,
                 0,
             )?.toString().orEmpty()
         }.getOrDefault("")
@@ -21723,6 +21787,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             insertString = insertString,
             activeComposing = activeComposing,
             writtenComposing = writtenComposing,
+            recentComposingCandidates = recentComposing,
+            tailText = tailText,
         )
     }
 
@@ -23373,8 +23439,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * TenKeyQWERTYモードの入力処理を担当します。
      */
     private fun handleTenKeyQwertyInput(string: String) {
+        captureRerankerAnchorIfIdle()
         val spannable = createSpannableWithTail(string)
-        requestCandidateRefresh(CandidateShowFlag.Updating, string)
         if (!shouldDeferComposingForLiveConversion(string)) {
             setComposingTextPreEdit(
                 inputString = string,
@@ -23388,6 +23454,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 textColor = if (customComposingTextPreference == true) inputCompositionTextColor else null
             )
         }
+        requestCandidateRefresh(CandidateShowFlag.Updating, string)
         if (isLiveConversionEnable != true) {
             // ライブ変換が無効な場合は、入力されたテキストをそのまま表示します。
             setComposingTextAfterEdit(
@@ -23412,6 +23479,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * TenKeyQWERTY以外のモードの入力処理を担当します。
      */
     private fun handleDefaultInput(string: String) {
+        captureRerankerAnchorIfIdle()
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
             renderCustomKeyboardComposingText(string)
             requestCandidateRefresh(CandidateShowFlag.Updating, string)
@@ -34395,6 +34463,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelCandidateTranslationIfPreEditMutates()
         val deleted = connection.deleteSurroundingText(p0, p1)
         if (deleted) {
+            invalidateRerankerAnchorContext()
             editorMutationRevision.advance()
             runOnMainThread { clearEnglishCorrection() }
             fever.noteCue(FeverCue.DELETE)
@@ -34409,6 +34478,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelCandidateTranslationIfPreEditMutates()
         val deleted = connection.deleteSurroundingTextInCodePoints(p0, p1)
         if (deleted) {
+            invalidateRerankerAnchorContext()
             editorMutationRevision.advance()
             runOnMainThread { clearEnglishCorrection() }
             fever.noteCue(FeverCue.DELETE)
@@ -34423,6 +34493,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // A reported composing range establishes the start. The last caret can lag an editor move.
         val start = cursorNativeComposingRange?.first ?: cursorWrittenComposing?.start
         val visible = text?.toString().orEmpty()
+        if (visible.isNotEmpty() && cursorWrittenComposing == null) {
+            captureRerankerAnchorIfIdle()
+        }
         val tail = stringInTail.get()
         val boundaryCaret = if (
             start != null && followPreeditBoundary && cursorPreviewGesture == null && !isHenkan.get() &&
@@ -34438,6 +34511,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else requestedOffset
             cursorWrittenComposing = visible.takeIf { it.isNotEmpty() }
                 ?.let { CursorComposingExpectation(start, it, caretOffset) }
+            if (visible.isNotEmpty()) {
+                recordRerankerComposingText(visible)
+            } else if (inputString.value.isEmpty()) {
+                invalidateRerankerAnchorContext()
+            }
             return true
         } finally {
             if (boundaryCaret != null) editor.endBatchEdit()
@@ -34472,6 +34550,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun setComposingRegion(p0: Int, p1: Int): Boolean {
         val connection = currentInputConnection ?: return false
+        invalidateRerankerAnchorContext()
         flickInputPreviewCoordinator.cancel(restore = true)
         return connection.setComposingRegion(p0, p1)
     }
@@ -34479,6 +34558,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     override fun finishComposingText(): Boolean {
         cursorNativeComposingRange = null
         liveConversionDisplay = null
+        invalidateRerankerAnchorContext()
         followPreeditBoundary = false
         pendingEditorBoundaryInputState = null
         staleCandidatesAwaitingEditorBoundaryRefresh = false
@@ -34516,6 +34596,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (committed) {
             clearGemmaFloating()
             cursorWrittenComposing = null
+            val prevAnchor = rerankerAnchorContext
+            rerankerAnchorContext = if (p1 == 1 && prevAnchor != null) {
+                RerankerContextSanitizer.advanceAnchorAfterCommit(prevAnchor, p0)
+            } else {
+                null
+            }
+            synchronized(rerankerRecentComposingLock) {
+                rerankerRecentComposing.clear()
+            }
             editorMutationRevision.advance()
             composingTextArbiter.markCanonicalFinished()
             composingGuide?.update(null)
@@ -34535,6 +34624,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val committed = connection.commitCompletion(p0)
         if (committed) {
             cursorWrittenComposing = null
+            invalidateRerankerAnchorContext()
             editorMutationRevision.advance()
         }
         return committed
@@ -34547,6 +34637,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val committed = connection.commitCorrection(p0)
         if (committed) {
             cursorWrittenComposing = null
+            invalidateRerankerAnchorContext()
             editorMutationRevision.advance()
         }
         return committed
@@ -34557,6 +34648,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flickInputPreviewCoordinator.cancel(restore = true)
         val changed = connection.setSelection(p0, p1)
         if (changed) {
+            invalidateRerankerAnchorContext()
             editorMutationRevision.advance()
             runOnMainThread { clearEnglishCorrection() }
         }

@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.converter.engine
 
 import com.kazumaproject.hiraToKata
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.graph.GraphBuilder
 
 private data class PredictionToken(
     val dictionary: TripleDictionaryData,
@@ -22,7 +23,7 @@ internal fun predictSystemDictionaryCandidates(
     val limit = config.normalizedSystemCandidateLimit
     val selected = ArrayList<PredictionToken>(limit)
 
-    fun collect(dictionary: TripleDictionaryData) {
+    fun collect(dictionary: TripleDictionaryData, filterTruncatedSystemFragments: Boolean) {
         dictionary.yomiTrie.forEachPredictiveMatch(
             prefix = input,
             maxReadingLength = maxReadingLength,
@@ -30,11 +31,23 @@ internal fun predictSystemDictionaryCandidates(
             leafIndex = dictionary.succinctBitVectorIsLeafYomi,
         ) { reading, termId ->
             if (reading.length == input.length) return@forEachPredictiveMatch
+            val readingEndsWithNo = filterTruncatedSystemFragments && reading.endsWith('の')
             val penalty = config.completionPenalty(input.length, reading.length)
             dictionary.tokenArray.forEachDictionaryByYomiTermId(
                 termId,
                 dictionary.succinctBitVectorTokenArray,
             ) { pos, cost, nodeId ->
+                if (readingEndsWithNo && nodeId >= 0) {
+                    val posInt = pos.toInt()
+                    val leftId = dictionary.tokenArray.leftIds[posInt]
+                    val rightId = dictionary.tokenArray.rightIds[posInt]
+                    if (leftId == 1924.toShort() && rightId == 1924.toShort()) {
+                        val surface = dictionary.tangoTrie.getLetter(nodeId, dictionary.succinctBitVectorTangoLBS)
+                        if (GraphBuilder.isTruncatedPos1924NoFragment(leftId, rightId, surface, reading)) {
+                            return@forEachDictionaryByYomiTermId
+                        }
+                    }
+                }
                 val score = cost.toInt() + penalty
                 if (selected.size == limit && score >= selected.last().score) {
                     return@forEachDictionaryByYomiTermId
@@ -48,8 +61,10 @@ internal fun predictSystemDictionaryCandidates(
         }
     }
 
-    if (config.systemDictionaryEnabled) collect(systemDictionary)
-    if (config.systemUserDictionaryEnabled && systemUserDictionary != null) collect(systemUserDictionary)
+    if (config.systemDictionaryEnabled) collect(systemDictionary, filterTruncatedSystemFragments = true)
+    if (config.systemUserDictionaryEnabled && systemUserDictionary != null) {
+        collect(systemUserDictionary, filterTruncatedSystemFragments = false)
+    }
 
     // Only the winners need a surface lookup or a Candidate.
     return selected.map { token ->

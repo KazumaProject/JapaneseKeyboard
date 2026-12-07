@@ -55,6 +55,23 @@ object JointCandidateFusion {
         val betaVitNoisy: Float = 1.00f,
         val betaVitCleanSentence: Float = 0.40f,
         val betaVitWithContext: Float = 0.25f,
+        /**
+         * Viterbi weight for clean exact-reading candidates when external context is present.
+         * Stronger than [betaVitWithContext] (which stays lighter for `PURE_OMISSION` / typo
+         * channels that already carry explicit Layer A edit-offset costs) so strong lexicalized
+         * dictionary compounds are not displaced by weak contextual LM noise.
+         */
+        val betaVitCleanWithContext: Float = 0.35f,
+        /**
+         * Extra Viterbi slope applied to clean exact-reading challengers that sit more than
+         * [highViterbiDeltaThresholdUnits] (default `2.0f` = +2000 Viterbi cost) behind the pool
+         * minimum. Protects strongly lexicalized dictionary compounds (`連文節`, `私は中野です`,
+         * `アメリカ`, `スキンヘッドで`) from being overridden by noisy LM variance on awkward
+         * multi-node splices (`連分節`/`レン文節`, `私は仲のです`, `米`, `スキンヘッド出`) while
+         * leaving genuine close homophones (`dVit <= 2.0`) untouched.
+         */
+        val highViterbiDeltaThresholdUnits: Float = 2.0f,
+        val highViterbiExtraBetaClean: Float = 0.50f,
         val betaOmissionWithContext: Float = 0.0f,
         val betaFlickTypo: Float = 0.0f,
         val betaLayerBTypo: Float = 2.50f,
@@ -70,6 +87,12 @@ object JointCandidateFusion {
          */
         val cleanTypoMaxViterbiExcess: Int = DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS,
         val minPromotionMarginNats: Float = 0.50f,
+        /**
+         * Hysteresis margin (nats) for clean same-reading swaps when external context is present.
+         * Eliminates sub-0.75-nat coin-flip jitter and Q4_K rounding flips across editors on both
+         * `xsmall` and `small` models while preserving genuine contextual homophone wins.
+         */
+        val withContextCleanPromotionMarginNats: Float = 0.75f,
         /**
          * Stronger raw-nat hysteresis margin applied when Layer A's Rank #1 incumbent is already
          * a clean exact-reading parse with no external context. Prevents small LM noise on proper
@@ -259,6 +282,15 @@ object JointCandidateFusion {
             val c = candidates[i]
             val ch = channels[i]
             val deltaVitUnits = ((c.viterbiCost - minActiveVit).coerceAtLeast(0)) / 1000.0f
+            val highVitExtraPenalty = if (
+                ch == EditChannel.CLEAN &&
+                deltaVitUnits > config.highViterbiDeltaThresholdUnits &&
+                config.highViterbiExtraBetaClean > 0f
+            ) {
+                config.highViterbiExtraBetaClean * (deltaVitUnits - config.highViterbiDeltaThresholdUnits)
+            } else {
+                0f
+            }
             val predPenalty = if (c.predictedExtraChars > 0) {
                 config.wPred * lengthPenaltyPhi(c.predictedExtraChars)
             } else {
@@ -274,8 +306,14 @@ object JointCandidateFusion {
                 EditChannel.FLICK_OR_TAIL -> config.betaFlickTypo * c.typoChannelCost
                 EditChannel.LAYER_B_NEURAL -> config.betaLayerBTypo * c.typoChannelCost
             }
+            val candidateBetaVit = if (hasExternalContext && ch == EditChannel.CLEAN) {
+                config.betaVitCleanWithContext
+            } else {
+                effectiveBetaVit
+            }
             val finalScore = config.wLm * lmScores[i] -
-                effectiveBetaVit * deltaVitUnits -
+                candidateBetaVit * deltaVitUnits -
+                highVitExtraPenalty -
                 editPenalty -
                 predPenalty
             scored.add(
@@ -395,6 +433,16 @@ object JointCandidateFusion {
             effectivePromotionMargin = maxOf(
                 effectivePromotionMargin,
                 config.cleanPromotionMarginNats,
+            )
+        } else if (
+            (incumbentIsClean || sameReadingSwap) &&
+            hasExternalContext &&
+            !isOrthographyPair &&
+            challenger.channel == EditChannel.CLEAN
+        ) {
+            effectivePromotionMargin = maxOf(
+                effectivePromotionMargin,
+                config.withContextCleanPromotionMarginNats,
             )
         }
         if (isShortLiteralHiraganaIncumbent) {
