@@ -736,27 +736,29 @@ class GraphBuilder {
                 val yomiLen = m[off + 6]
                 val tango = String(u, tangoOff, tangoLen)
                 val yomiStr = if (tangoOff == yomiOff && tangoLen == yomiLen) tango else String(u, yomiOff, yomiLen)
-                addOrUpdateNode(
-                    graph,
-                    endIndex,
-                    Node(
-                        correctionMask = correctionMask,
-                        l = leftId,
-                        r = rightId,
-                        score = cost,
-                        f = cost,
-                        g = cost,
-                        tango = tango,
-                        yomiUsed = yomiStr,
-                        len = yomiLen.toShort(),
-                        sPos = sPos,
-                        mozcAttributes = mozcAttributesFor(leftId),
-                    ),
-                    graphNodeDedupMode,
-                    graphNodeTrace,
-                    str,
-                    traceSource,
-                )
+                if (!isTruncatedPos1924NoFragment(leftId, rightId, tango, yomiStr)) {
+                    addOrUpdateNode(
+                        graph,
+                        endIndex,
+                        Node(
+                            correctionMask = correctionMask,
+                            l = leftId,
+                            r = rightId,
+                            score = cost,
+                            f = cost,
+                            g = cost,
+                            tango = tango,
+                            yomiUsed = yomiStr,
+                            len = yomiLen.toShort(),
+                            sPos = sPos,
+                            mozcAttributes = mozcAttributesFor(leftId),
+                        ),
+                        graphNodeDedupMode,
+                        graphNodeTrace,
+                        str,
+                        traceSource,
+                    )
+                }
                 nativeNodeCursor++
             }
         }
@@ -1084,6 +1086,8 @@ class GraphBuilder {
                         termId,
                         succinctBitVectorTokenArray
                     ) { posTableIndex, wordCost, tokenNodeId ->
+                        val leftId = tokenArray.leftIds[posTableIndex.toInt()]
+                        val rightId = tokenArray.rightIds[posTableIndex.toInt()]
                         val tango = when (tokenNodeId) {
                             -2 -> yomiStr
                             -1 -> yomiStr.hiraToKata()
@@ -1092,10 +1096,12 @@ class GraphBuilder {
                                 succinctBitVector = succinctBitVectorTangoLBS
                             )
                         }
-                        val leftId = tokenArray.leftIds[posTableIndex.toInt()]
+                        if (isTruncatedPos1924NoFragment(leftId, rightId, tango, yomiStr)) {
+                            return@forEachDictionaryByYomiTermId
+                        }
                         val node = Node(
                             l = leftId,
-                            r = tokenArray.rightIds[posTableIndex.toInt()],
+                            r = rightId,
                             score = wordCost.toInt(),
                             f = wordCost.toInt(),
                             g = wordCost.toInt(),
@@ -1226,10 +1232,15 @@ class GraphBuilder {
                         succinctBitVector = succinctBitVectorTokenArray,
                         scratchIndices = typoTopTokenScratch,
                     ) { posTableIndex, wordCost, tokenNodeId ->
+                        val leftId = tokenArray.leftIds[posTableIndex.toInt()]
+                        val rightId = tokenArray.rightIds[posTableIndex.toInt()]
                         val tango = when (tokenNodeId) {
                             -2 -> yomiStr
                             -1 -> yomiStr.hiraToKata()
                             else -> tangoTrie.getLetter(tokenNodeId, succinctBitVectorTangoLBS)
+                        }
+                        if (isTruncatedPos1924NoFragment(leftId, rightId, tango, yomiStr)) {
+                            return@forEachLowestCostDictionaryByYomiTermId
                         }
 
                         val cost = wordCost.toInt() + penalty
@@ -1239,8 +1250,8 @@ class GraphBuilder {
                             endIndex,
                             Node(
                                 correctionMask = ConversionCorrection.JAPANESE_FLICK,
-                                l = tokenArray.leftIds[posTableIndex.toInt()],
-                                r = tokenArray.rightIds[posTableIndex.toInt()],
+                                l = leftId,
+                                r = rightId,
                                 score = cost,
                                 f = cost,
                                 g = cost,
@@ -1288,6 +1299,8 @@ class GraphBuilder {
                         val endIndex = i + yomiStr.length
                         if (endIndex <= reusablePrefixLength) continue
                         listToken.sortedBy { it.wordCost }.take(12).forEach { token ->
+                            val leftId = tokenArray.leftIds[token.posTableIndex.toInt()]
+                            val rightId = tokenArray.rightIds[token.posTableIndex.toInt()]
                             val tango = when (token.nodeId) {
                                 -2 -> yomiStr
                                 -1 -> yomiStr.hiraToKata()
@@ -1296,11 +1309,14 @@ class GraphBuilder {
                                     succinctBitVector = succinctBitVectorTangoLBS
                                 )
                             }
+                            if (isTruncatedPos1924NoFragment(leftId, rightId, tango, yomiStr)) {
+                                return@forEach
+                            }
                             val scoreOffset = if (didOmit) omissionSearchOffSetScore else 0
                             val node = Node(
                                 correctionMask = ConversionCorrection.OMISSION,
-                                l = tokenArray.leftIds[token.posTableIndex.toInt()],
-                                r = tokenArray.rightIds[token.posTableIndex.toInt()],
+                                l = leftId,
+                                r = rightId,
                                 score = token.wordCost.toInt() + scoreOffset,
                                 f = token.wordCost.toInt() + scoreOffset,
                                 g = token.wordCost.toInt() + scoreOffset,
@@ -1308,7 +1324,7 @@ class GraphBuilder {
                                 yomiUsed = yomiStr,
                                 len = yomiStr.length.toShort(),
                                 sPos = i,
-                                mozcAttributes = mozcAttributesFor(tokenArray.leftIds[token.posTableIndex.toInt()]),
+                                mozcAttributes = mozcAttributesFor(leftId),
                             )
                             addOrUpdateNode(graph, endIndex, node, graphNodeDedupMode, graphNodeTrace, str, "SYSTEM_OMISSION")
                         }
@@ -1640,14 +1656,34 @@ class GraphBuilder {
         return omissionCost + slipCost
     }
 
-    private companion object {
+    internal companion object {
         // app/src/main/assets/id.def: 名詞,サ変接続,*,*,*,*,*
         const val MOZC_UNKNOWN_POS_ID: Short = 1841
+        // app/src/main/assets/id.def: 名詞,固有名詞,地域,一般,*,*,*
+        const val MOZC_PLACE_GENERAL_POS_ID: Short = 1924
         const val MOZC_MAX_WORD_COST = 32767
         const val SHORT_WORD_NON_SPATIAL_EXTRA_PENALTY = 1600
         const val LEN3_NON_SPATIAL_EXTRA_PENALTY = 1200
         const val COMPOUND_LEN3_EXTRA_PENALTY = 600
         const val LEN4_NON_SPATIAL_EXTRA_PENALTY = 750
         const val SINGLE_CHAR_GRAMMAR_EXTRA_PENALTY = 2200
+
+        /**
+         * Filters truncated POS 1924 (`名詞,固有名詞,地域,一般`) two-character `Xの` fragments
+         * from upstream system dictionaries (e.g., `仲の`, `上の`, `桜の`) at graph-build time
+         * so re-importing upstream dictionary releases preserves `中野`/`上野`/`桜野` conversions
+         * without mutating distributed dictionary archives.
+         */
+        internal fun isTruncatedPos1924NoFragment(
+            leftId: Short,
+            rightId: Short,
+            surface: String,
+            yomi: String,
+        ): Boolean =
+            leftId == MOZC_PLACE_GENERAL_POS_ID &&
+                rightId == MOZC_PLACE_GENERAL_POS_ID &&
+                surface.length == 2 &&
+                surface[1] == 'の' &&
+                yomi.endsWith('の')
     }
 }

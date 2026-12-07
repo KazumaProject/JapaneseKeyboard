@@ -28,6 +28,26 @@ class RuntimeGrammarRolesTest {
     }
 
     @Test
+    fun readBundledMatchesFullReadAndStillRejectsCorruptHeaders() {
+        for (version in 1..2) {
+            val bytes = fixture(version)
+            val reader = RuntimeGrammarRoles.readBundled(ByteBuffer.wrap(bytes))
+            for (key in keys + listOf("", "A", "Long", "ZZZ", "Pokém", "東京")) {
+                val normalized = key.lowercase()
+                val expected = roles[key].orEmpty() + roles[normalized].orEmpty()
+                assertEquals("bundled v$version: $key", expected, reader.lookup(key, normalized))
+            }
+            for (offset in listOf(0, 4, 8)) {
+                val corrupted = bytes.copyOf()
+                corrupted[offset] = (corrupted[offset].toInt() xor 0x40).toByte()
+                assertThrows(IllegalArgumentException::class.java) {
+                    RuntimeGrammarRoles.readBundled(ByteBuffer.wrap(corrupted))
+                }
+            }
+        }
+    }
+
+    @Test
     fun readsOnlyTheRequestedSliceOfADirectBuffer() {
         val bytes = fixture(2)
         val direct = ByteBuffer.allocateDirect(bytes.size + 13)

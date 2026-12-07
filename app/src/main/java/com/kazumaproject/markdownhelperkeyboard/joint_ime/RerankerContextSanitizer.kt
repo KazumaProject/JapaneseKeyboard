@@ -47,8 +47,10 @@ object RerankerContextSanitizer {
 
     /**
      * Extracts sanitized single-line `(leftContext, rightContext)` from raw `InputConnection`
-     * strings, stripping the active composing suffix from [leftRaw] after removing invisible
-     * sentinels. Blank-only lines collapse to `""`.
+     * strings, stripping the active composing suffix from [leftRaw] (including fallback matching
+     * against [recentComposingCandidates] for async/lagging editors) and stripping any active
+     * unconverted [tailText] prefix from [rightRaw] after removing invisible sentinels.
+     * Blank-only lines collapse to `""`.
      */
     fun extractContext(
         leftRaw: String,
@@ -56,27 +58,68 @@ object RerankerContextSanitizer {
         insertString: String,
         activeComposing: String? = null,
         writtenComposing: String? = null,
+        recentComposingCandidates: List<String> = emptyList(),
+        tailText: String = "",
     ): Pair<String, String> {
         val sanitizedLeft = sanitize(leftRaw)
-        val sanitizedActive = activeComposing?.let(::sanitize)
-        val sanitizedWritten = writtenComposing?.let(::sanitize)
-        val strippedLeft = when {
-            insertString.isNotEmpty() && sanitizedLeft.endsWith(insertString) ->
-                sanitizedLeft.dropLast(insertString.length)
-            !sanitizedActive.isNullOrEmpty() && sanitizedLeft.endsWith(sanitizedActive) ->
-                sanitizedLeft.dropLast(sanitizedActive.length)
-            !sanitizedWritten.isNullOrEmpty() && sanitizedLeft.endsWith(sanitizedWritten) ->
-                sanitizedLeft.dropLast(sanitizedWritten.length)
-            else -> sanitizedLeft
+        val stripCandidates = buildList {
+            if (insertString.isNotEmpty()) add(insertString)
+            activeComposing?.let(::sanitize)?.takeIf { it.isNotEmpty() }?.let(::add)
+            writtenComposing?.let(::sanitize)?.takeIf { it.isNotEmpty() }?.let(::add)
+            for (recent in recentComposingCandidates) {
+                val clean = sanitize(recent)
+                if (clean.isNotEmpty()) add(clean)
+            }
+            if (insertString.length > 1) {
+                add(insertString.dropLast(1))
+            }
+        }
+        // Prefer the longest matching composing suffix so partial overlaps cannot leave stale
+        // fragments behind (e.g. `れんぶんせつ` vs `れんぶんせ` or live-converted `連分せ`).
+        val matchedSuffix = stripCandidates
+            .asSequence()
+            .filter { sanitizedLeft.endsWith(it) }
+            .maxByOrNull { it.length }
+        val strippedLeft = if (matchedSuffix != null) {
+            sanitizedLeft.dropLast(matchedSuffix.length)
+        } else {
+            sanitizedLeft
         }
         val leftLine = substringAfterLastLineBreak(strippedLeft)
         val leftContext = if (leftLine.isBlank()) "" else leftLine
 
-        val sanitizedRight = sanitize(rightRaw)
-        val rightLine = substringBeforeFirstLineBreak(sanitizedRight)
+        val sanitizedRightRaw = sanitize(rightRaw)
+        val sanitizedTail = sanitize(tailText)
+        val strippedRight = if (sanitizedTail.isNotEmpty() && sanitizedRightRaw.startsWith(sanitizedTail)) {
+            sanitizedRightRaw.substring(sanitizedTail.length)
+        } else {
+            sanitizedRightRaw
+        }
+        val rightLine = substringBeforeFirstLineBreak(strippedRight)
         val rightContext = if (rightLine.isBlank()) "" else rightLine
 
         return leftContext to rightContext
+    }
+
+    /**
+     * Advances a previously captured single-line `(leftContext, rightContext)` anchor after
+     * committing [committedText], clipping to [maxLeftChars] without needing an extra IPC read.
+     */
+    fun advanceAnchorAfterCommit(
+        anchor: Pair<String, String>,
+        committedText: CharSequence?,
+        maxLeftChars: Int = CandidateReranker.MAX_LEFT_CONTEXT_CHARS,
+    ): Pair<String, String> {
+        val committed = sanitize(committedText?.toString().orEmpty())
+        if (committed.isEmpty()) return anchor
+        val combined = anchor.first + committed
+        val line = substringAfterLastLineBreak(combined)
+        val nextLeft = when {
+            line.isBlank() -> ""
+            line.length <= maxLeftChars -> line
+            else -> line.substring(line.length - maxLeftChars)
+        }
+        return nextLeft to anchor.second
     }
 
     /**
