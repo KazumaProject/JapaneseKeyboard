@@ -41,27 +41,41 @@ internal class MappedDictionaryAssetCache(
     }
 
     @Volatile
-    private var staleFilesCleaned = false
+    private var englishStaleFilesCleaned = false
+
+    @Volatile
+    private var coreStaleFilesCleaned = false
+
+    private fun isStaleFilesCleaned(english: Boolean): Boolean =
+        if (english) englishStaleFilesCleaned else coreStaleFilesCleaned
+
+    private fun markStaleFilesCleaned(english: Boolean) {
+        if (english) {
+            englishStaleFilesCleaned = true
+        } else {
+            coreStaleFilesCleaned = true
+        }
+    }
 
     fun contains(path: String): Boolean = path in assets
 
     fun fileFor(path: String): File {
         val asset = assets.getValue(path)
         val destination = File(directory, asset.sha256)
-        if (staleFilesCleaned && destination.isFile && destination.length() == asset.size) {
+        val english = path.startsWith("english/")
+        if (isStaleFilesCleaned(english) && destination.isFile && destination.length() == asset.size) {
             return destination
         }
-        val english = path.startsWith("english/")
         val publishLock = if (english) englishProcessLock else coreProcessLock
         val lockName = if (english) ".lock" else ".core.lock"
         val temporaryPrefix = if (english) "dictionary-" else "core-dictionary-"
         val pathLock = pathLocks.computeIfAbsent("${directory.absoluteFile.normalize().path}:$path") { Any() }
         return synchronized(pathLock) {
             if (destination.isFile && destination.length() == asset.size) {
-                if (!staleFilesCleaned) {
+                if (!isStaleFilesCleaned(english)) {
                     withPublishLock(publishLock, lockName) {
                         cleanStaleFiles(temporaryPrefix)
-                        staleFilesCleaned = true
+                        markStaleFilesCleaned(english)
                     }
                 }
                 return@synchronized destination
@@ -73,9 +87,9 @@ internal class MappedDictionaryAssetCache(
             var tempLock: FileLock? = null
             val temporary: File = withPublishLock(publishLock, lockName) {
                 if (destination.isFile && destination.length() == asset.size) {
-                    if (!staleFilesCleaned) {
+                    if (!isStaleFilesCleaned(english)) {
                         cleanStaleFiles(temporaryPrefix)
-                        staleFilesCleaned = true
+                        markStaleFilesCleaned(english)
                     }
                     return@synchronized destination
                 }
@@ -101,7 +115,7 @@ internal class MappedDictionaryAssetCache(
                 withPublishLock(publishLock, lockName) {
                     cleanStaleFiles(temporaryPrefix)
                     if (destination.isFile && destination.length() == asset.size) {
-                        staleFilesCleaned = true
+                        markStaleFilesCleaned(english)
                         return@withPublishLock destination
                     }
                     tempLock?.release()
@@ -114,7 +128,7 @@ internal class MappedDictionaryAssetCache(
                     if (!temporary.renameTo(destination)) {
                         throw IOException("Cannot publish private dictionary: $path")
                     }
-                    staleFilesCleaned = true
+                    markStaleFilesCleaned(english)
                     destination
                 }
             } finally {
