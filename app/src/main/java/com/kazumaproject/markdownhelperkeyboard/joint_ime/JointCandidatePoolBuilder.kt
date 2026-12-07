@@ -16,6 +16,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ExactInputCa
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoUserProtection
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerifier
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 
 /**
  * Extracts and deduplicates the unified candidate pool (max K=12) across:
@@ -132,6 +133,15 @@ object JointCandidatePoolBuilder {
             cand.leftId == null &&
             cand.rightId == null
 
+    fun shouldPinLearnedExactInReranker(
+        learningStrength: LearningStrength,
+        hasExternalContext: Boolean,
+    ): Boolean = when (learningStrength) {
+        LearningStrength.HIGH -> true
+        LearningStrength.MEDIUM -> !hasExternalContext
+        LearningStrength.LOW, LearningStrength.OFF -> false
+    }
+
     fun buildPool(
         rawInput: String,
         layerACandidates: List<Candidate>,
@@ -139,6 +149,8 @@ object JointCandidatePoolBuilder {
         maxPoolSize: Int = MAX_POOL_SIZE,
         maxPerBucket: Int = MAX_PER_BUCKET,
         beamCandidates: List<Candidate> = emptyList(),
+        learningStrength: LearningStrength = LearningStrength.HIGH,
+        hasExternalContext: Boolean = false,
     ): List<RerankCandidateInput> {
         if (rawInput.isEmpty() || maxPoolSize <= 0) return emptyList()
 
@@ -174,7 +186,13 @@ object JointCandidatePoolBuilder {
         val skeletonCounts = HashMap<String, Int>(maxPoolSize * 2)
         val deferredVariants = ArrayList<RerankCandidateInput>(maxPoolSize * 2)
 
-        fun offer(item: RerankCandidateInput, enforceDiversity: Boolean): Boolean {
+        val pinLearnedExact = shouldPinLearnedExactInReranker(learningStrength, hasExternalContext)
+        fun offer(rawItem: RerankCandidateInput, enforceDiversity: Boolean): Boolean {
+            val item = if (!pinLearnedExact && rawItem.isLearnedExactOnly) {
+                rawItem.copy(isUserOrLearnedExact = false)
+            } else {
+                rawItem
+            }
             val existing = bySurface[item.surface]
             if (existing == null) {
                 if (bySurface.size >= maxPoolSize) return false
@@ -191,17 +209,22 @@ object JointCandidatePoolBuilder {
                 return true
             } else {
                 val mergedProtected = existing.isUserOrLearnedExact || item.isUserOrLearnedExact
+                val mergedLearnedOnly = (existing.isLearnedExactOnly || item.isLearnedExactOnly) &&
+                    !(existing.isUserOrLearnedExact && !existing.isLearnedExactOnly) &&
+                    !(item.isUserOrLearnedExact && !item.isLearnedExactOnly)
                 val mergedStandalone = existing.isStandaloneUnigram || item.isStandaloneUnigram
                 val preferNew = item.viterbiCost < existing.viterbiCost && !existing.isUserOrLearnedExact
                 bySurface[item.surface] = if (preferNew) {
                     item.copy(
                         isUserOrLearnedExact = mergedProtected,
                         isStandaloneUnigram = mergedStandalone,
+                        isLearnedExactOnly = mergedLearnedOnly,
                     )
                 } else {
                     existing.copy(
                         isUserOrLearnedExact = mergedProtected,
                         isStandaloneUnigram = mergedStandalone,
+                        isLearnedExactOnly = mergedLearnedOnly,
                     )
                 }
                 return false
@@ -386,8 +409,10 @@ object JointCandidatePoolBuilder {
         val reading = cand.yomi?.takeIf { it.isNotEmpty() } ?: rawInput
         val isTail = (cand.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
         val extraChars = if (isTail) (reading.length - rawInput.length).coerceAtLeast(0) else 0
-        val isProtected = KanaTypoUserProtection.isProtectedCandidate(cand) &&
-            (cand.length.toInt() == rawInput.length || cand.yomi == rawInput)
+        val isExactMatch = cand.length.toInt() == rawInput.length || cand.yomi == rawInput
+        val isUserHardExact = isExactMatch && KanaTypoUserProtection.isUserHardProtectedCandidate(cand)
+        val isLearnedOnlyExact = isExactMatch && KanaTypoUserProtection.isLearnedOnlyProtectedCandidate(cand)
+        val isProtected = isUserHardExact || isLearnedOnlyExact
         return RerankCandidateInput(
             candidate = cand,
             surface = cand.string,
@@ -398,6 +423,7 @@ object JointCandidatePoolBuilder {
             isUserOrLearnedExact = isProtected,
             isStandaloneUnigram = cand.standaloneUnigramMatched,
             sourceBucket = bucket,
+            isLearnedExactOnly = isLearnedOnlyExact,
         )
     }
 

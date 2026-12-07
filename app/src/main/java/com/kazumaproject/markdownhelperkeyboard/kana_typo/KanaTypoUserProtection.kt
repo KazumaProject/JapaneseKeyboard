@@ -18,10 +18,18 @@ object KanaTypoUserProtection {
      * Returns true when [candidate] originates from the user dictionary, learned dictionary,
      * user template, or text macro.
      */
-    fun isProtectedCandidate(candidate: Candidate): Boolean {
+    fun isProtectedCandidate(candidate: Candidate): Boolean =
+        isUserHardProtectedCandidate(candidate) || isLearnedCandidate(candidate)
+
+    /**
+     * Returns true when [candidate] originates from an explicit user-configured source
+     * (user dictionary, user template, text macro, or a manually-scored learned entry) —
+     * excluding automatic learned history.
+     */
+    fun isUserHardProtectedCandidate(candidate: Candidate): Boolean {
         if (candidate.type == CANDIDATE_TYPE_PARTIAL) return false
+        if (candidate.isManualLearnedScore) return true
         if (candidate.type == CANDIDATE_TYPE_USER_DICTIONARY ||
-            candidate.type == CANDIDATE_TYPE_LEARNED_DICTIONARY ||
             candidate.type == CANDIDATE_TYPE_USER_TEMPLATE ||
             candidate.type == CANDIDATE_TYPE_TEXT_MACRO
         ) {
@@ -29,10 +37,25 @@ object KanaTypoUserProtection {
         }
         return candidate.dictionaryOrigins.any { origin ->
             origin == CandidateDictionaryOrigin.USER_DICTIONARY ||
-                origin == CandidateDictionaryOrigin.LEARNED_DICTIONARY ||
                 origin == CandidateDictionaryOrigin.USER_TEMPLATE
         }
     }
+
+    /**
+     * Returns true when [candidate] carries learned-dictionary provenance.
+     */
+    fun isLearnedCandidate(candidate: Candidate): Boolean {
+        if (candidate.type == CANDIDATE_TYPE_PARTIAL) return false
+        return candidate.type == CANDIDATE_TYPE_LEARNED_DICTIONARY ||
+            CandidateDictionaryOrigin.LEARNED_DICTIONARY in candidate.dictionaryOrigins
+    }
+
+    /**
+     * Returns true when [candidate] is protected solely by learned history (not user dictionary,
+     * user template, or text macro).
+     */
+    fun isLearnedOnlyProtectedCandidate(candidate: Candidate): Boolean =
+        isLearnedCandidate(candidate) && !isUserHardProtectedCandidate(candidate)
 
     /**
      * Returns true when [rawInput] has an exact full-length match among [originalCandidates]

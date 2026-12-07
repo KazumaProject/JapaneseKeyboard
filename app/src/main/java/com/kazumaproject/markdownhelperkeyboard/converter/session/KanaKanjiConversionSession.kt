@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.converter.session
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NBestCandidateCollector
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BunsetsuCandidateResult
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PARTIAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateConversionSegment
 import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateComposer
@@ -142,20 +143,31 @@ class KanaKanjiConversionSession(
                 CandidateQueryMode.PREDICTION -> queryPrediction(request, nBestCollector)
                 CandidateQueryMode.CONVERSION -> queryConversion(request, nBestCollector)
             }
+            val manualOutputs = resolveManualLearnedOutputs(request)
             val composedResult = result.copy(
-                bestNBestCandidate = nBestCollector.best,
+                bestNBestCandidate = nBestCollector.best?.let {
+                    annotateManualLearnedScores(request.input, listOf(it), manualOutputs).first()
+                },
                 nBestSelectionNs = nBestCollector.selectionNs,
-                candidates = DateCandidateComposer.compose(
+                candidates = annotateManualLearnedScores(
                     request.input,
-                    result.candidates,
-                    request.dateCandidateConfig,
+                    DateCandidateComposer.compose(
+                        request.input,
+                        result.candidates,
+                        request.dateCandidateConfig,
+                    ),
+                    manualOutputs,
                 ),
                 bunsetsuResult = result.bunsetsuResult?.let { bunsetsuResult ->
                     bunsetsuResult.copy(
-                        candidates = DateCandidateComposer.compose(
+                        candidates = annotateManualLearnedScores(
                             request.input,
-                            bunsetsuResult.candidates,
-                            request.dateCandidateConfig,
+                            DateCandidateComposer.compose(
+                                request.input,
+                                bunsetsuResult.candidates,
+                                request.dateCandidateConfig,
+                            ),
+                            manualOutputs,
                         ),
                     )
                 },
@@ -352,4 +364,45 @@ class KanaKanjiConversionSession(
         bunsetsuResult = this,
         candidateSegmentsByString = segmentCollector.orEmpty(),
     )
+
+    private suspend fun resolveManualLearnedOutputs(request: KanaKanjiQueryRequest): Set<String> {
+        if (!request.learningStrength.isEnabled || request.input.isEmpty()) return emptySet()
+        val repo = request.learnRepository ?: return emptySet()
+        val matches = try {
+            repo.findExactMatchesForConversion(request.input)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        if (matches.isEmpty()) return emptySet()
+        var result: HashSet<String>? = null
+        for (entry in matches) {
+            if (entry.isManualScore) {
+                (result ?: HashSet<String>().also { result = it }).add(entry.out)
+            }
+        }
+        return result ?: emptySet()
+    }
+
+    private fun annotateManualLearnedScores(
+        input: String,
+        candidates: List<Candidate>,
+        manualOutputs: Set<String>,
+    ): List<Candidate> {
+        if (manualOutputs.isEmpty() || candidates.isEmpty()) return candidates
+        return candidates.map { candidate ->
+            if (
+                !candidate.isManualLearnedScore &&
+                candidate.type != CANDIDATE_TYPE_PARTIAL &&
+                candidate.string in manualOutputs &&
+                candidate.length.toInt() == input.length &&
+                (candidate.yomi.isNullOrEmpty() || candidate.yomi == input)
+            ) {
+                candidate.copy(isManualLearnedScore = true)
+            } else {
+                candidate
+            }
+        }
+    }
 }

@@ -152,6 +152,39 @@ class LearnRepository @Inject constructor(
         }
     }
 
+    suspend fun applyNegativeFeedback(
+        input: String,
+        output: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (input.isEmpty() || output.isEmpty()) return false
+        val updated = learnDao.applyNegativeFeedback(input, output, nowMs)
+        if (updated) {
+            invalidateConversionBucketsForInputs(listOf(input))
+        }
+        return updated
+    }
+
+    suspend fun applyNegativeFeedbackBatch(
+        rejectedPairs: List<Pair<String, String>>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int {
+        if (rejectedPairs.isEmpty()) return 0
+        val affectedInputs = HashSet<String>()
+        var count = 0
+        for ((input, output) in rejectedPairs.distinct()) {
+            if (input.isEmpty() || output.isEmpty()) continue
+            if (learnDao.applyNegativeFeedback(input, output, nowMs)) {
+                affectedInputs.add(input)
+                count++
+            }
+        }
+        if (affectedInputs.isNotEmpty()) {
+            invalidateConversionBucketsForInputs(affectedInputs)
+        }
+        return count
+    }
+
     suspend fun pruneIfOverLimit(
         maxEntries: Int = MAX_UNIGRAM_ENTRIES,
         targetEntries: Int = PRUNE_TARGET_ENTRIES,

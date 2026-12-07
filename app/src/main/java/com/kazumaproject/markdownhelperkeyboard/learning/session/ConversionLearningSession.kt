@@ -1,5 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.learning.session
 
+import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHiragana
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
 
@@ -42,19 +44,22 @@ class ConversionLearningSession {
     fun finish(
         learnFirstCandidate: Boolean,
         timestamp: Long = System.currentTimeMillis(),
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): List<LearnEntity> = finishWithContext(
         learnFirstCandidate = learnFirstCandidate,
         timestamp = timestamp,
+        learningStrength = learningStrength,
     )?.entries.orEmpty()
 
     fun finishWithContext(
         learnFirstCandidate: Boolean,
         timestamp: Long = System.currentTimeMillis(),
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): CompletedLearningSession? {
         val reading = originalReading
         val recorded = fragments.toList()
         cancel()
-        if (reading.isNullOrEmpty() || recorded.isEmpty()) return null
+        if (reading.isNullOrEmpty() || recorded.isEmpty() || !learningStrength.isEnabled) return null
 
         val learnable = recorded.filter {
             learnFirstCandidate || it.explicitlySelected || it.candidateIndex != 0
@@ -62,12 +67,7 @@ class ConversionLearningSession {
         if (learnable.isEmpty()) return null
 
         val segmentEntries = learnable.mapNotNull { fragment ->
-            val isUnselectedSingleIdentity =
-                fragment.reading.length == 1 &&
-                    fragment.reading == fragment.output &&
-                    !fragment.explicitlySelected &&
-                    fragment.candidateIndex == 0
-            if (isUnselectedSingleIdentity) {
+            if (isUnconfirmedHiraganaIdentity(fragment, learningStrength)) {
                 null
             } else {
                 fragment.toEntity(timestamp = timestamp, isPhrase = false)
@@ -75,10 +75,34 @@ class ConversionLearningSession {
         }
         val completeOutput = recorded.joinToString(separator = "") { it.output }
         val isPhraseCandidate = recorded.size > 1 || reading != recorded.first().reading
+        val maxSegments = if (learningStrength == LearningStrength.HIGH) {
+            MAX_PHRASE_SEGMENTS
+        } else {
+            REFINED_MAX_PHRASE_SEGMENTS
+        }
+        val maxReadingLen = if (learningStrength == LearningStrength.HIGH) {
+            MAX_PHRASE_READING_LENGTH
+        } else {
+            REFINED_MAX_PHRASE_READING_LENGTH
+        }
+        val maxOutputLen = if (learningStrength == LearningStrength.HIGH) {
+            MAX_PHRASE_OUTPUT_LENGTH
+        } else {
+            REFINED_MAX_PHRASE_OUTPUT_LENGTH
+        }
+        val hasDisallowedPhrasePunctuation = learningStrength != LearningStrength.HIGH &&
+            completeOutput.any { it in PHRASE_BOUNDARY_PUNCTUATION }
+        val isUnconfirmedCompleteHiraganaIdentity =
+            recorded.none { it.explicitlySelected || it.candidateIndex != 0 } &&
+                reading == completeOutput &&
+                (reading.length == 1 ||
+                    (learningStrength != LearningStrength.HIGH && completeOutput.isAllHiragana()))
         val shouldRecordComplete = if (isPhraseCandidate) {
-            recorded.size <= MAX_PHRASE_SEGMENTS &&
-                reading.length <= MAX_PHRASE_READING_LENGTH &&
-                completeOutput.length <= MAX_PHRASE_OUTPUT_LENGTH
+            recorded.size <= maxSegments &&
+                reading.length <= maxReadingLen &&
+                completeOutput.length <= maxOutputLen &&
+                !hasDisallowedPhrasePunctuation &&
+                !isUnconfirmedCompleteHiraganaIdentity
         } else {
             segmentEntries.isNotEmpty()
         }
@@ -141,9 +165,23 @@ class ConversionLearningSession {
         return raw.copy(score = LearningScorePolicy.effectiveCost(raw, nowMs = timestamp))
     }
 
+    private fun isUnconfirmedHiraganaIdentity(
+        fragment: LearningFragment,
+        learningStrength: LearningStrength,
+    ): Boolean {
+        if (fragment.explicitlySelected || fragment.candidateIndex != 0) return false
+        if (fragment.reading != fragment.output) return false
+        if (fragment.reading.length == 1) return true
+        return learningStrength != LearningStrength.HIGH && fragment.output.isAllHiragana()
+    }
+
     companion object {
         const val MAX_PHRASE_SEGMENTS = 4
         const val MAX_PHRASE_READING_LENGTH = 20
         const val MAX_PHRASE_OUTPUT_LENGTH = 24
+        const val REFINED_MAX_PHRASE_SEGMENTS = 3
+        const val REFINED_MAX_PHRASE_READING_LENGTH = 16
+        const val REFINED_MAX_PHRASE_OUTPUT_LENGTH = 20
+        private val PHRASE_BOUNDARY_PUNCTUATION = setOf('。', '、', '！', '？', '!', '?', '.', ',')
     }
 }
