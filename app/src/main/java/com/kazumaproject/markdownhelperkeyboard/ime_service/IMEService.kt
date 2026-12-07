@@ -21011,6 +21011,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 beamWidth = conversionBeamWidth,
                 enabledDictionaryCategories = enabledDictionaryCategories,
                 learnRepository = learnedRepositoryForSuggestion(),
+                learningStrength = learningStrength,
             )
         } ?: return null
         val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
