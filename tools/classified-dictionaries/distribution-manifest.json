@@ -2047,9 +2047,9 @@
     "app/src/main/assets/symbol/tango_symbol.dat": "9faab166ff0bcad1b0dcf1a31d0fec0ec1092febff8e7487b40b9432fe70fac2",
     "app/src/main/assets/symbol/token_symbol.dat": "060cf0087684bc9c794a167685978884f4b5c86a4d5784ec12487c17b6e9654c",
     "app/src/main/assets/symbol/yomi_symbol.dat": "663baad9a46f7ed2f6ab9ec786c0cb57dac1d91805986622d077f8b952ffac59",
-    "app/src/main/assets/system/tango.dat.zip": "698cc6ed8968e3316442579d56419d9e0bab3ac6b30877e949e06528648dc6c6",
-    "app/src/main/assets/system/token.dat.zip": "e7462baa8bbe7553fbd83b03bebf99bf27a2a162d50571a6bae9afc3e0640eee",
-    "app/src/main/assets/system/yomi.dat.zip": "a2a6e57d7993bdb23e786932e96d47f53d4cb92236de56587db632917568c7b2"
+    "app/src/main/assets/system/tango.dat.zip": "92ea2a936200fb34121a8673d93b42e238639d75e1dde468d701a5cf979c49de",
+    "app/src/main/assets/system/token.dat.zip": "9137f55251aeb3257ac922d51016ffca5561aeccc20a031b5af84123662b30ac",
+    "app/src/main/assets/system/yomi.dat.zip": "2599b9ea6b04394591a41cc7bde8da534ff75f7c61eaaa6be0bd7b9ae535d468"
   },
   "licensePagesSha256": "b32f50181e601d23fc1510e8a0b59bf294aecefb99ffb3a22752e44ff44d3b90"
 }
