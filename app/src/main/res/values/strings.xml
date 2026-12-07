@@ -216,8 +216,10 @@
     <string name="type_null_input_behavior_composing_text">Use ComposingText</string>
     <string name="henkan_delete_key_action_title">Delete key action on highlighted candidate</string>
     <string name="henkan_delete_key_action_summary_on">Long press Delete: Unhighlight\nTap Delete: Move selection back one place</string>
-    <string name="ios_style_conversion_title">iOS-style conversion</string>
-    <string name="ios_style_conversion_summary">While choosing a candidate with the convert key, keep the reading in the text field and only move the selection in the candidate bar. Delete cancels the conversion and removes the last character of the reading. Takes priority over the delete key action on highlighted candidates.</string>
+    <string name="keep_reading_while_selecting_candidate_title">Keep reading while selecting candidates</string>
+    <string name="keep_reading_while_selecting_candidate_summary">While choosing a candidate with the convert key, keep the reading in the text field and only move the selection in the candidate bar. Committing uses the selected candidate.</string>
+    <string name="delete_reading_char_while_selecting_candidate_title">Delete removes a reading character while selecting candidates</string>
+    <string name="delete_reading_char_while_selecting_candidate_summary">While a candidate is selected, Delete cancels the conversion and removes the last character of the reading. Takes priority over the delete key action on highlighted candidates.</string>
     <string name="henkan_delete_key_action_summary_off">Tap Delete: Unhighlight</string>
     <string name="category_function_title">Features</string>
     <string name="category_flick_input_title">Flick input</string>

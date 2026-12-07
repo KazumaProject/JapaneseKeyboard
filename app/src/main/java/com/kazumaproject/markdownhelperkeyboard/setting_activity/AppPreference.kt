@@ -527,7 +527,8 @@ object AppPreference {
         Pair("sumire_last_input_mode_saved_at_epoch_millis_preference", 0L)
 
     private val DELETE_KEY_HIGH_LIGHT = Pair("henkan_delete_key_action_preference", true)
-    private val IOS_STYLE_CONVERSION = Pair("ios_style_conversion_preference", false)
+    private val KEEP_READING_WHILE_SELECTING_CANDIDATE = Pair("keep_reading_while_selecting_candidate_preference", false)
+    private val DELETE_READING_CHAR_WHILE_SELECTING_CANDIDATE = Pair("delete_reading_char_while_selecting_candidate_preference", false)
     private val CUSTOM_KEYBOARD_SUGGESTION_PREFERENCE =
         Pair("custom_keyboard_suggestion_preference", true)
     private val CUSTOM_KEYBOARD_INPUT_IN_EMPTY_AREAS_PREFERENCE =
@@ -2923,10 +2924,16 @@ object AppPreference {
             it.putBoolean(DELETE_KEY_HIGH_LIGHT.first, value ?: true)
         }
 
-    var ios_style_conversion_preference: Boolean
-        get() = preferences.getBoolean(IOS_STYLE_CONVERSION.first, IOS_STYLE_CONVERSION.second)
+    var keep_reading_while_selecting_candidate_preference: Boolean
+        get() = preferences.getBoolean(KEEP_READING_WHILE_SELECTING_CANDIDATE.first, KEEP_READING_WHILE_SELECTING_CANDIDATE.second)
         set(value) = preferences.edit {
-            it.putBoolean(IOS_STYLE_CONVERSION.first, value)
+            it.putBoolean(KEEP_READING_WHILE_SELECTING_CANDIDATE.first, value)
+        }
+
+    var delete_reading_char_while_selecting_candidate_preference: Boolean
+        get() = preferences.getBoolean(DELETE_READING_CHAR_WHILE_SELECTING_CANDIDATE.first, DELETE_READING_CHAR_WHILE_SELECTING_CANDIDATE.second)
+        set(value) = preferences.edit {
+            it.putBoolean(DELETE_READING_CHAR_WHILE_SELECTING_CANDIDATE.first, value)
         }
 
     var custom_keyboard_suggestion_preference: Boolean?

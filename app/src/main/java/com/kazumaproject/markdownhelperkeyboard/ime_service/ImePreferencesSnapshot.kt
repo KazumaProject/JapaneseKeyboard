@@ -136,7 +136,8 @@ data class ImePreferencesSnapshot(
     val qwertyRomajiShiftConversionPreference: Boolean,
     val isNgWordEnable: Boolean,
     val deleteKeyHighLight: Boolean,
-    val iosStyleConversion: Boolean = false,
+    val keepReadingWhileSelectingCandidate: Boolean = false,
+    val deleteReadingCharWhileSelectingCandidate: Boolean = false,
     val customKeyboardSuggestionPreference: Boolean,
     val customDirectInputReplaceComposingPreference: Boolean,
     val userDictionaryPrefixMatchNumber: Int,
@@ -506,7 +507,9 @@ data class ImePreferencesSnapshot(
                     appPreference.qwerty_romaji_shift_conversion_preference,
                 isNgWordEnable = appPreference.ng_word_preference ?: true,
                 deleteKeyHighLight = appPreference.delete_key_high_light_preference ?: true,
-                iosStyleConversion = appPreference.ios_style_conversion_preference,
+                keepReadingWhileSelectingCandidate = appPreference.keep_reading_while_selecting_candidate_preference,
+                deleteReadingCharWhileSelectingCandidate =
+                    appPreference.delete_reading_char_while_selecting_candidate_preference,
                 customDirectInputReplaceComposingPreference =
                     appPreference.custom_direct_input_replace_composing_preference,
                 customKeyboardSuggestionPreference =

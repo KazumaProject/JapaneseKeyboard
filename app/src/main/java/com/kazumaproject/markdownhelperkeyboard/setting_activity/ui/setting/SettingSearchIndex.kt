@@ -29,6 +29,8 @@ object SettingSearchIndex {
     private val previousJapaneseTitles = mapOf(
         "candidate_tab_visibility_preference" to "変換候補タブ",
         "keyboard_key_letter_size_fragment_preference" to "キー・変換候補の文字サイズ",
+        "delete_reading_char_while_selecting_candidate_preference" to "候補選択中の削除キーで読みを1文字消す",
+        "keep_reading_while_selecting_candidate_preference" to "候補選択中は読みを維持する",
         "delete_key_flick_down_preference" to "削除キーの下フリック",
         "delete_key_flick_left_preference" to "削除キーの左フリック",
         "delete_key_flick_up_preference" to "削除キーの上フリック",
@@ -43,7 +45,6 @@ object SettingSearchIndex {
         "floating_cursor_enabled" to "カーソル・トラックパッドフロート",
         "henkan_delete_key_action_preference" to "候補ハイライト時の削除キー動作",
         "hide_candidate_password_preference" to "パスワード入力時の変換候補",
-        "ios_style_conversion_preference" to "iOS 風の変換操作",
         "incremental_conversion_session_preference" to "セッション型変換エンジン",
         "japanese_prediction_enable_preference" to "日本語の予測変換",
         "keyboard_floating_preference" to "フローティングキーボード",

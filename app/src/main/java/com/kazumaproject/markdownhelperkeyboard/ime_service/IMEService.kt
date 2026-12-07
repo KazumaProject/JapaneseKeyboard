@@ -2523,7 +2523,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var isTablet: Boolean? = false
     private var isNgWordEnable: Boolean? = false
     private var deleteKeyHighLight: Boolean? = true
-    private var iosStyleConversion: Boolean = false
+    private var keepReadingWhileSelectingCandidate: Boolean = false
+    private var deleteReadingCharWhileSelectingCandidate: Boolean = false
     private var customKeyboardSuggestionPreference: Boolean? = true
     private var customDirectInputReplaceComposingPreference = false
     private var zenzDebounceTimePreference: Int? = 300
@@ -5117,7 +5118,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyRomajiShiftConversionPreference = preferences.qwertyRomajiShiftConversionPreference
         isNgWordEnable = preferences.isNgWordEnable
         deleteKeyHighLight = preferences.deleteKeyHighLight
-        iosStyleConversion = preferences.iosStyleConversion
+        keepReadingWhileSelectingCandidate = preferences.keepReadingWhileSelectingCandidate
+        deleteReadingCharWhileSelectingCandidate = preferences.deleteReadingCharWhileSelectingCandidate
         customKeyboardSuggestionPreference = preferences.customKeyboardSuggestionPreference
         customDirectInputReplaceComposingPreference =
             preferences.customDirectInputReplaceComposingPreference
@@ -31775,8 +31777,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         restoreRawInputFromBunsetsuSession()
                         hasConvertedKatakana = isLiveConversionEnable == true
                         resetFlagsDeleteKey()
-                    } else if (iosStyleConversion) {
-                        // iOS と同じく、候補の選択を外して読みの最後の1文字を消す。
+                    } else if (deleteReadingCharWhileSelectingCandidate) {
+                        // 候補の選択を外して、読みの最後の1文字を消す。
                         cancelHenkanByLongPressDeleteKey()
                         hasConvertedKatakana = isLiveConversionEnable == true
                         deleteStringCommon(insertString)
@@ -33783,7 +33785,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var isFirstClickHasStringTail = false
 
     /**
-     * iOS 風の変換操作: 候補を選んでも入力欄は読みのまま残し、候補バーの強調だけを動かす。
+     * 候補選択中は読みを維持する: 候補を選んでも入力欄は読みのまま残し、候補バーの強調だけを動かす。
      * 確定や続く入力では、選んだ候補（suggestionClickNum）で確定する既存の処理が働く。
      */
     private fun showReadingWhileCandidateSelected(candidate: Candidate, insertString: String) {
@@ -33831,7 +33833,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         val nextSuggestion = suggestions[index]
         val candidateType = nextSuggestion.type.toInt()
-        if (iosStyleConversion && nextSuggestion.type != CANDIDATE_TYPE_TEXT_MACRO) {
+        if (keepReadingWhileSelectingCandidate && nextSuggestion.type != CANDIDATE_TYPE_TEXT_MACRO) {
             showReadingWhileCandidateSelected(nextSuggestion, insertString)
             return
         }

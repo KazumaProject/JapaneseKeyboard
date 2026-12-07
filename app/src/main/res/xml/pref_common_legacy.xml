@@ -238,9 +238,15 @@
 
         <SwitchPreferenceCompat
             android:defaultValue="false"
-            android:key="ios_style_conversion_preference"
-            android:summary="@string/ios_style_conversion_summary"
-            android:title="@string/ios_style_conversion_title" />
+            android:key="keep_reading_while_selecting_candidate_preference"
+            android:summary="@string/keep_reading_while_selecting_candidate_summary"
+            android:title="@string/keep_reading_while_selecting_candidate_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="delete_reading_char_while_selecting_candidate_preference"
+            android:summary="@string/delete_reading_char_while_selecting_candidate_summary"
+            android:title="@string/delete_reading_char_while_selecting_candidate_title" />
 
         <SwitchPreferenceCompat
             android:key="floating_cursor_enabled"
