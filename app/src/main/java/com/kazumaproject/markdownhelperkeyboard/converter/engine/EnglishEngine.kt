@@ -59,10 +59,16 @@ internal fun candidateCaseVariants(input: String, candidate: String): List<Pair<
     ).distinctBy { (surface, _) -> surface }
 
 class EnglishEngine : QwertyGlideCandidateProvider {
+    private val dictionaryLoadLock = Any()
+    private val dictionaryWarmupStateLock = Any()
     @Volatile
     private var dictionaryData: EnglishDictionaryData? = null
     @Volatile
     private var dictionaryLoader: (() -> EnglishDictionaryData)? = null
+    @Volatile
+    private var dictionaryWarmupJob: Job? = null
+    @Volatile
+    private var dictionaryWarmupIncludesGrammar: Boolean = false
     @Volatile
     private var qwertyGlideDecoder: QwertyGlideDecoder? = null
     @Volatile
@@ -75,6 +81,7 @@ class EnglishEngine : QwertyGlideCandidateProvider {
     private var qwertyGlideInputEnabled: Boolean = false
     private val qwertyGlideCandidateCaseExpander = QwertyGlideCandidateCaseExpander()
     private val qwertyGlideWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val dictionaryWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun buildEngine(
         englishReadingLOUDS: LOUDSWithTermId,
@@ -85,14 +92,17 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         englishSuccinctBitVectorReadingIsLeaf: SuccinctBitVector,
         englishSuccinctBitVectorTokenArray: SuccinctBitVector,
     ) {
-        dictionaryData = EnglishDictionaryData(
-            CompactEnglishDictionary(
-                englishReadingLOUDS, englishWordLOUDS, englishTokenArray,
-                englishSuccinctBitVectorLBSReading, englishSuccinctBitVectorReadingIsLeaf,
-                englishSuccinctBitVectorLBSWord, englishSuccinctBitVectorTokenArray,
-            ),
-        )
-        dictionaryLoader = null
+        cancelDictionaryWarmup()
+        synchronized(dictionaryLoadLock) {
+            dictionaryData = EnglishDictionaryData(
+                CompactEnglishDictionary(
+                    englishReadingLOUDS, englishWordLOUDS, englishTokenArray,
+                    englishSuccinctBitVectorLBSReading, englishSuccinctBitVectorReadingIsLeaf,
+                    englishSuccinctBitVectorLBSWord, englishSuccinctBitVectorTokenArray,
+                ),
+            )
+            dictionaryLoader = null
+        }
         qwertyGlideDictionaryReady = false
         qwertyGlideDecoder = null
         qwertyGlideInputEnabled = false
@@ -103,8 +113,11 @@ class EnglishEngine : QwertyGlideCandidateProvider {
     }
 
     fun configureLazyDictionaryLoading(reader: DictionaryBinaryReader) {
-        dictionaryLoader = { loadDictionaryData(reader) }
-        dictionaryData = null
+        cancelDictionaryWarmup()
+        synchronized(dictionaryLoadLock) {
+            dictionaryLoader = { loadDictionaryData(reader) }
+            dictionaryData = null
+        }
         qwertyGlideDictionaryReady = false
         qwertyGlideDecoder = null
         qwertyGlideInputEnabled = false
@@ -112,6 +125,81 @@ class EnglishEngine : QwertyGlideCandidateProvider {
             entries = fallbackGlideDictionaryEntries(),
             dictionaryReady = false,
         )
+    }
+
+    fun isDictionaryWarm(includeGrammar: Boolean = false): Boolean {
+        val data = dictionaryData ?: return false
+        return !includeGrammar || data.isGrammarWarmedUp
+    }
+
+    /**
+     * Loads the English dictionary (and optionally grammar/phrase tables) off the calling thread
+     * so the first English keystrokes do not stall on cold deserialization.
+     */
+    fun warmUpDictionariesAsync(includeGrammar: Boolean = true) {
+        if (isDictionaryWarm(includeGrammar)) return
+        if (dictionaryData == null && dictionaryLoader == null) return
+        val jobToStart = synchronized(dictionaryWarmupStateLock) {
+            if (isDictionaryWarm(includeGrammar)) return
+            if (dictionaryData == null && dictionaryLoader == null) return
+            val existing = dictionaryWarmupJob
+            if (existing?.isActive == true) {
+                if (includeGrammar && !dictionaryWarmupIncludesGrammar) {
+                    dictionaryWarmupIncludesGrammar = true
+                }
+                return
+            }
+            dictionaryWarmupIncludesGrammar = includeGrammar
+            val job = dictionaryWarmupScope.launch(start = CoroutineStart.LAZY) {
+                val startedAt = System.nanoTime()
+                runCatching {
+                    val data = ensureDictionariesLoaded()
+                    while (isActive) {
+                        val needGrammar = synchronized(dictionaryWarmupStateLock) {
+                            if (dictionaryWarmupIncludesGrammar && !data.isGrammarWarmedUp) {
+                                true
+                            } else {
+                                if (dictionaryWarmupJob === coroutineContext[Job]) {
+                                    dictionaryWarmupJob = null
+                                }
+                                false
+                            }
+                        }
+                        if (!needGrammar) break
+                        data.warmUpGrammar()
+                    }
+                    if (BuildConfig.DEBUG) {
+                        Timber.d(
+                            "English dictionary warmup complete: includeGrammar=%s elapsed_ms=%d",
+                            dictionaryWarmupIncludesGrammar,
+                            (System.nanoTime() - startedAt) / 1_000_000L,
+                        )
+                    }
+                }.onFailure { error ->
+                    synchronized(dictionaryWarmupStateLock) {
+                        if (dictionaryWarmupJob === coroutineContext[Job]) {
+                            dictionaryWarmupJob = null
+                        }
+                    }
+                    Timber.w(error, "English dictionary warmup failed")
+                }
+            }
+            dictionaryWarmupJob = job
+            job
+        }
+        jobToStart.start()
+    }
+
+    internal suspend fun awaitDictionaryWarmup() {
+        dictionaryWarmupJob?.join()
+    }
+
+    fun cancelDictionaryWarmup() {
+        synchronized(dictionaryWarmupStateLock) {
+            dictionaryWarmupJob?.cancel()
+            dictionaryWarmupJob = null
+            dictionaryWarmupIncludesGrammar = false
+        }
     }
 
     override suspend fun getGlideCandidates(
@@ -181,10 +269,13 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         qwertyGlidePrebuiltDictionaryLoader: QwertyGlidePrebuiltDictionaryLoader?,
         canUseBundledPrebuiltIndex: Boolean,
     ) {
-        synchronized(this) {
-            cancelQwertyGlideWarmup()
+        cancelDictionaryWarmup()
+        synchronized(dictionaryLoadLock) {
             dictionaryLoader = { loadDictionaryData(reader) }
             dictionaryData = null
+        }
+        synchronized(this) {
+            cancelQwertyGlideWarmup()
             this.qwertyGlideInputEnabled = qwertyGlideInputEnabled
             qwertyGlideDictionaryReady = false
             qwertyGlideDecoder = null
@@ -835,7 +926,7 @@ class EnglishEngine : QwertyGlideCandidateProvider {
 
     private fun ensureDictionariesLoaded(): EnglishDictionaryData {
         dictionaryData?.let { return it }
-        return synchronized(this) {
+        return synchronized(dictionaryLoadLock) {
             dictionaryData ?: checkNotNull(dictionaryLoader) {
                 "English dictionary loader is not configured"
             }.invoke().also {
@@ -867,6 +958,10 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         val dictionary: CompactEnglishDictionary,
         loadGrammar: (() -> GrammarRoles?)? = null,
     ) {
+        @Volatile
+        var isGrammarWarmedUp: Boolean = loadGrammar == null
+            private set
+
         val grammar by lazy { loadGrammar?.invoke() }
         val words by lazy { grammar?.let { EnglishPhraseDictionary(dictionary, it) } }
         val phraseConverter by lazy {
@@ -875,6 +970,12 @@ class EnglishEngine : QwertyGlideCandidateProvider {
                 // search narrower than the standalone reference converter.
                 PhraseConverter(it, beamWidth = 24, completionLimit = 32)
             }
+        }
+
+        fun warmUpGrammar() {
+            if (isGrammarWarmedUp) return
+            phraseConverter
+            isGrammarWarmedUp = true
         }
     }
 

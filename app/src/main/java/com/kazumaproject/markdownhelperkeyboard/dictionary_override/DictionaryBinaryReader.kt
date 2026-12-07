@@ -387,7 +387,7 @@ class DictionaryBinaryReader @Inject constructor(
         }
     }
 
-    internal fun prepareBundledEnglishCache(): Boolean {
+    internal suspend fun prepareBundledEnglishCache(): Boolean {
         if (resolver.shouldUseOverrideCategory(DictionaryCategory.ENGLISH)) return false
         resolver.prepareBundledAssetCache(ENGLISH_CACHE_ASSETS)
         return true

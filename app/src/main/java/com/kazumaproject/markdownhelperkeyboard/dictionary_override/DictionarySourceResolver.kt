@@ -4,6 +4,10 @@ import android.content.Context
 import android.content.res.AssetFileDescriptor
 import android.os.ParcelFileDescriptor
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import java.io.InputStream
 import java.io.File
 import java.io.FileInputStream
@@ -33,10 +37,18 @@ class DictionarySourceResolver @Inject constructor(
         }
     }
 
-    internal fun prepareBundledAssetCache(paths: List<String>) {
+    internal suspend fun prepareBundledAssetCache(paths: List<String>) {
         val cache = mappedDictionaryCache ?: return
-        for (path in paths) {
-            if (cache.contains(path)) cache.fileFor(path)
+        val targets = paths.filter(cache::contains)
+        if (targets.isEmpty()) return
+        if (targets.size == 1) {
+            cache.fileFor(targets[0])
+            return
+        }
+        coroutineScope {
+            targets.map { path ->
+                async(Dispatchers.IO) { cache.fileFor(path) }
+            }.awaitAll()
         }
     }
 

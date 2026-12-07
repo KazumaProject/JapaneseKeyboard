@@ -2,11 +2,13 @@ package com.kazumaproject.markdownhelperkeyboard.dictionary_override
 
 import com.google.gson.JsonParser
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import org.tukaani.xz.XZInputStream
 
 /** Private, reproducible dictionary copies used by the existing memory-mapped readers. */
@@ -38,44 +40,150 @@ internal class MappedDictionaryAssetCache(
         }.also { require(it.isNotEmpty()) { "Empty dictionary asset manifest" } }
     }
 
+    @Volatile
+    private var englishStaleFilesCleaned = false
+
+    @Volatile
+    private var coreStaleFilesCleaned = false
+
+    private fun isStaleFilesCleaned(english: Boolean): Boolean =
+        if (english) englishStaleFilesCleaned else coreStaleFilesCleaned
+
+    private fun markStaleFilesCleaned(english: Boolean) {
+        if (english) {
+            englishStaleFilesCleaned = true
+        } else {
+            coreStaleFilesCleaned = true
+        }
+    }
+
     fun contains(path: String): Boolean = path in assets
 
     fun fileFor(path: String): File {
+        val asset = assets.getValue(path)
+        val destination = File(directory, asset.sha256)
         val english = path.startsWith("english/")
-        val processLock = if (english) englishProcessLock else coreProcessLock
+        if (isStaleFilesCleaned(english) && destination.isFile && destination.length() == asset.size) {
+            return destination
+        }
+        val publishLock = if (english) englishProcessLock else coreProcessLock
         val lockName = if (english) ".lock" else ".core.lock"
         val temporaryPrefix = if (english) "dictionary-" else "core-dictionary-"
-        val asset = assets.getValue(path)
-        return synchronized(processLock) {
+        val pathLock = pathLocks.computeIfAbsent("${directory.absoluteFile.normalize().path}:$path") { Any() }
+        return synchronized(pathLock) {
+            if (destination.isFile && destination.length() == asset.size) {
+                if (!isStaleFilesCleaned(english)) {
+                    withPublishLock(publishLock, lockName) {
+                        cleanStaleFiles(temporaryPrefix)
+                        markStaleFilesCleaned(english)
+                    }
+                }
+                return@synchronized destination
+            }
             if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
                 throw IOException("Cannot create private dictionary directory")
             }
-            // Keep English preparation independent of the core dictionary load.
-            RandomAccessFile(File(directory, lockName), "rw").channel.use { channel ->
-                channel.lock().use {
-                    val liveFiles = assets.values.mapTo(HashSet()) { it.sha256 }
-                    directory.listFiles()?.filter {
-                        // The other cache writer can still be using its own temporary file.
-                        (it.name.startsWith(temporaryPrefix) && it.name.endsWith(".tmp")) ||
-                            (SHA256.matches(it.name) && it.name !in liveFiles)
-                    }?.forEach { it.delete() }
-                    val destination = File(directory, asset.sha256)
-                    if (destination.isFile && destination.length() == asset.size) return@synchronized destination
-                    val temporary = File.createTempFile(temporaryPrefix, ".tmp", directory)
-                    try {
-                        FileOutputStream(temporary).use { output ->
-                            copyVerified(path) { bytes, count -> output.write(bytes, 0, count) }
-                            output.fd.sync()
-                        }
-                        if (!temporary.setReadOnly() || !temporary.renameTo(destination)) {
-                            throw IOException("Cannot publish private dictionary: $path")
-                        }
-                        destination
-                    } finally {
-                        temporary.delete()
+            var tempRaf: RandomAccessFile? = null
+            var tempLock: FileLock? = null
+            val temporary: File = withPublishLock(publishLock, lockName) {
+                if (destination.isFile && destination.length() == asset.size) {
+                    if (!isStaleFilesCleaned(english)) {
+                        cleanStaleFiles(temporaryPrefix)
+                        markStaleFilesCleaned(english)
                     }
+                    return@synchronized destination
+                }
+                val file = File.createTempFile(temporaryPrefix, ".tmp", directory)
+                activeTemporaryFiles.add(file.name)
+                try {
+                    val raf = RandomAccessFile(file, "rw")
+                    tempRaf = raf
+                    tempLock = raf.channel.lock()
+                    file
+                } catch (error: Throwable) {
+                    runCatching { tempLock?.release() }
+                    runCatching { tempRaf?.close() }
+                    file.delete()
+                    activeTemporaryFiles.remove(file.name)
+                    throw error
                 }
             }
+            try {
+                val raf = checkNotNull(tempRaf)
+                copyVerified(path) { bytes, count -> raf.write(bytes, 0, count) }
+                raf.fd.sync()
+                withPublishLock(publishLock, lockName) {
+                    cleanStaleFiles(temporaryPrefix)
+                    if (destination.isFile && destination.length() == asset.size) {
+                        markStaleFilesCleaned(english)
+                        return@withPublishLock destination
+                    }
+                    tempLock?.release()
+                    tempLock = null
+                    raf.close()
+                    tempRaf = null
+                    if (!temporary.setReadOnly()) {
+                        throw IOException("Cannot mark private dictionary read-only: $path")
+                    }
+                    if (!temporary.renameTo(destination)) {
+                        throw IOException("Cannot publish private dictionary: $path")
+                    }
+                    markStaleFilesCleaned(english)
+                    destination
+                }
+            } finally {
+                runCatching { tempLock?.release() }
+                runCatching { tempRaf?.close() }
+                temporary.delete()
+                activeTemporaryFiles.remove(temporary.name)
+            }
+        }
+    }
+
+    private inline fun <T> withPublishLock(publishLock: Any, lockName: String, action: () -> T): T =
+        synchronized(publishLock) {
+            // Keep English preparation independent of the core dictionary load.
+            RandomAccessFile(File(directory, lockName), "rw").channel.use { channel ->
+                channel.lock().use { action() }
+            }
+        }
+
+    private fun cleanStaleFiles(temporaryPrefix: String) {
+        val liveFiles = assets.values.mapTo(HashSet()) { it.sha256 }
+        directory.listFiles()?.forEach { candidate ->
+            when {
+                SHA256.matches(candidate.name) && candidate.name !in liveFiles -> {
+                    candidate.delete()
+                }
+                candidate.name.startsWith(temporaryPrefix) &&
+                    candidate.name.endsWith(".tmp") &&
+                    candidate.name !in activeTemporaryFiles &&
+                    isOrphanedTemporaryFile(candidate) -> {
+                    if (!candidate.canWrite()) {
+                        candidate.setWritable(true)
+                    }
+                    candidate.delete()
+                }
+            }
+        }
+    }
+
+    private fun isOrphanedTemporaryFile(candidate: File): Boolean {
+        if (!candidate.isFile) return false
+        // Active writers keep temporary files writable until publish inside withPublishLock.
+        // A read-only .tmp seen while holding publishLock can only come from a crashed publish
+        // between setReadOnly() and renameTo().
+        if (!candidate.canWrite()) return true
+        return try {
+            RandomAccessFile(candidate, "rw").channel.use { channel ->
+                val lock = channel.tryLock() ?: return false
+                lock.release()
+                true
+            }
+        } catch (_: OverlappingFileLockException) {
+            false
+        } catch (_: IOException) {
+            false
         }
     }
 
@@ -122,6 +230,8 @@ internal class MappedDictionaryAssetCache(
     companion object {
         private val englishProcessLock = Any()
         private val coreProcessLock = Any()
+        private val pathLocks = ConcurrentHashMap<String, Any>()
+        private val activeTemporaryFiles = ConcurrentHashMap.newKeySet<String>()
         private val SHA256 = Regex("[0-9a-f]{64}")
         private const val MAX_ASSET_BYTES = 128L * 1024 * 1024
     }
