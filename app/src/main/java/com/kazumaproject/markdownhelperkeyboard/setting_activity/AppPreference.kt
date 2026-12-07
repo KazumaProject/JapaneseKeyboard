@@ -154,6 +154,7 @@ object AppPreference {
     const val TFBI_DIAGONAL_RECOGNITION_MODE_KEY = "tfbi_diagonal_recognition_mode_preference"
     const val SUMIRE_FLICK_ROTATION_KEY = "sumire_flick_rotation_preference"
     const val SUMIRE_MODE_KEY_HIGHLIGHT_KEY = "sumire_mode_key_highlight_preference"
+    const val SUMIRE_ENTER_KEY_COMPOSING_LABEL_KEY = "sumire_enter_key_composing_label_preference"
     const val FLICK_TFBI_POPUP_PRESENTATION_KEY = "flick_tfbi_popup_presentation_preference"
     const val FLICK_TFBI_FLICK_START_POSITION_KEY =
         "flick_tfbi_flick_start_position_preference"
@@ -2097,6 +2098,11 @@ object AppPreference {
     var sumire_mode_key_highlight_preference: Boolean
         get() = preferences.getBoolean(SUMIRE_MODE_KEY_HIGHLIGHT_KEY, false)
         set(value) = preferences.edit { it.putBoolean(SUMIRE_MODE_KEY_HIGHLIGHT_KEY, value) }
+
+    /** Label shown on the Sumire Enter key while composing. Blank keeps the default 「確定」. */
+    var sumire_enter_key_composing_label_preference: String
+        get() = preferences.getString(SUMIRE_ENTER_KEY_COMPOSING_LABEL_KEY, "") ?: ""
+        set(value) = preferences.edit { it.putString(SUMIRE_ENTER_KEY_COMPOSING_LABEL_KEY, value) }
 
     var independent_multi_touch_preference: Boolean
         get() = preferences.getBoolean(INDEPENDENT_MULTI_TOUCH_KEY, false)

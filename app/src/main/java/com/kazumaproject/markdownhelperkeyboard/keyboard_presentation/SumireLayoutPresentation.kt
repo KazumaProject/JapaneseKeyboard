@@ -35,7 +35,11 @@ internal object SumireLayoutPresentation {
             tfbiFlickRotation = prefs.sumire_flick_rotation_preference,
             highlightSelectedMode = prefs.sumire_mode_key_highlight_preference,
         )
-        val circular = CircularSlotActionApplier.apply(base, mode, prefs.getCircularSlotActionSettings())
+        val enterLabeled = EnterKeyComposingLabelApplier.apply(
+            base, prefs.sumire_enter_key_composing_label_preference,
+            dynamicStates[EnterKeyComposingLabelApplier.ENTER_KEY_ID],
+        )
+        val circular = CircularSlotActionApplier.apply(enterLabeled, mode, prefs.getCircularSlotActionSettings())
         val repository = com.kazumaproject.markdownhelperkeyboard.sumire_popup.SumirePopupRepository(context)
         val popups = if (circular.keys.none { it.popupMapConfig != null }) circular else
             circular.copyWithKeys(circular.keys.map { key ->

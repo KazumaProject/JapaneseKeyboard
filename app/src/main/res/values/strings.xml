@@ -2050,6 +2050,9 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="mushroom_unsupported">Mushroom is unavailable in this input field</string>
     <string name="sumire_mode_key_highlight_title">Keep the selected mode key highlighted</string>
     <string name="sumire_mode_key_highlight_summary">In the flick key layout, keep the current Hiragana, English, or Number mode key highlighted after switching modes.</string>
+    <string name="sumire_enter_key_composing_label_title">Enter key label while composing</string>
+    <string name="sumire_enter_key_composing_label_summary">Text shown on the Enter key while composing. Leave blank to show the default (確定).</string>
+    <string name="sumire_enter_key_composing_label_dialog_message">Leave blank to use the default label (確定).</string>
 
     <string name="qwerty_input_style">QWERTY</string>
     <string name="qwerty_layer_normal">Normal</string>

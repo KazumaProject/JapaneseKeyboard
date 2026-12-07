@@ -1106,6 +1106,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.TFBI_DIAGONAL_RECOGNITION_MODE_KEY,
         AppPreference.SUMIRE_FLICK_ROTATION_KEY,
         AppPreference.SUMIRE_MODE_KEY_HIGHLIGHT_KEY,
+        AppPreference.SUMIRE_ENTER_KEY_COMPOSING_LABEL_KEY,
         AppPreference.FLICK_EDITOR_PREVIEW_KEY,
         AppPreference.TENKEY_SHOW_FLICK_POPUP_KEY,
         AppPreference.TENKEY_FLICK_POPUP_POSITION_KEY,
@@ -2504,6 +2505,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var sumireInputStyle: String? = "default"
     private var sumireFlickRotation = TfbiFlickRotation.DEFAULT
     private var sumireModeKeyHighlight = false
+    private var sumireEnterKeyComposingLabel = ""
     private var candidateColumns: String? = "1"
     private var candidateColumnsLandscape: String? = "1"
     private var candidateViewHeight: String? = "2"
@@ -4773,6 +4775,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val latestSumireModeKeyHighlight = appPreference.sumire_mode_key_highlight_preference
         val sumireModeKeyHighlightChanged = sumireModeKeyHighlight != latestSumireModeKeyHighlight
         sumireModeKeyHighlight = latestSumireModeKeyHighlight
+        val latestSumireEnterKeyComposingLabel =
+            appPreference.sumire_enter_key_composing_label_preference
+        val sumireEnterKeyComposingLabelChanged =
+            sumireEnterKeyComposingLabel != latestSumireEnterKeyComposingLabel
+        sumireEnterKeyComposingLabel = latestSumireEnterKeyComposingLabel
 
         flickSensitivityPreferenceValue = sensitivity
         flickThresholdShapePreferenceValue = thresholdShape
@@ -4873,8 +4880,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         syncKeyPopupVisibility()
         applyIndependentMultiTouchPreference()
         syncCustomKeyboardHitTestPreference()
-        if (sumireModeKeyHighlightChanged || sumireFlickRotationChanged) {
-            refreshSumireLayouts(hiraganaOnly = !sumireModeKeyHighlightChanged)
+        if (sumireModeKeyHighlightChanged || sumireFlickRotationChanged ||
+            sumireEnterKeyComposingLabelChanged
+        ) {
+            refreshSumireLayouts(
+                hiraganaOnly = !sumireModeKeyHighlightChanged && !sumireEnterKeyComposingLabelChanged
+            )
         }
     }
 
@@ -5131,6 +5142,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             preferences.tfbiFlickRotationPreferenceValue
         )
         sumireModeKeyHighlight = preferences.sumireModeKeyHighlight
+        sumireEnterKeyComposingLabel = preferences.sumireEnterKeyComposingLabel
         candidateColumns = preferences.candidateColumns
         candidateColumnsLandscape = preferences.candidateColumnsLandscape
         candidateTabVisibility = preferences.candidateTabVisibility

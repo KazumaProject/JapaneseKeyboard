@@ -103,6 +103,7 @@ data class ImePreferencesSnapshot(
     val tfbiDiagonalRecognitionModePreferenceValue: String,
     val tfbiFlickRotationPreferenceValue: String,
     val sumireModeKeyHighlight: Boolean,
+    val sumireEnterKeyComposingLabel: String = "",
     val longPressTimeoutPreferenceValue: Int,
     val qwertyShowIMEButtonPreference: Boolean,
     val qwertyShowEmojiButtonPreference: Boolean,
@@ -454,6 +455,8 @@ data class ImePreferencesSnapshot(
                 tfbiFlickRotationPreferenceValue =
                     appPreference.sumire_flick_rotation_preference.preferenceValue,
                 sumireModeKeyHighlight = appPreference.sumire_mode_key_highlight_preference,
+                sumireEnterKeyComposingLabel =
+                    appPreference.sumire_enter_key_composing_label_preference,
                 longPressTimeoutPreferenceValue =
                     appPreference.long_press_timeout_preference ?: 300,
                 qwertyShowIMEButtonPreference = appPreference.qwerty_show_ime_button ?: true,
