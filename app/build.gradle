@@ -1878,3 +1878,198 @@ tasks.matching { it.name.startsWith("generateFull") && it.name.endsWith("Assets"
 tasks.matching { it.name.contains("Full") && it.name.toLowerCase(Locale.ROOT).contains("lint") }.configureEach {
     dependsOn(prepareNazunaModel)
 }
+
+abstract class VerifyLearnBackupR8RoundTripTask extends DefaultTask {
+    @PathSensitive(PathSensitivity.RELATIVE)
+    @InputFile
+    abstract RegularFileProperty getProguardRulesFile()
+
+    @PathSensitive(PathSensitivity.RELATIVE)
+    @InputDirectory
+    abstract DirectoryProperty getKotlinClassesDir()
+
+    @Classpath
+    abstract ConfigurableFileCollection getRuntimeClasspath()
+
+    @OutputFile
+    abstract RegularFileProperty getStampFile()
+
+    @TaskAction
+    void verify() {
+        File classesRoot = kotlinClassesDir.get().asFile
+        File workDir = stampFile.get().asFile.parentFile
+        workDir.mkdirs()
+
+        File inputJar = new File(workDir, "learn-backup-input.jar")
+        File minifiedJar = new File(workDir, "learn-backup-r8.jar")
+        File extraRules = new File(workDir, "r8-test-extra.pro")
+
+        List<File> targetClasses = []
+        [
+            "com/kazumaproject/markdownhelperkeyboard/learning/backup",
+            "com/kazumaproject/markdownhelperkeyboard/learning/database",
+        ].each { relDir ->
+            File dir = new File(classesRoot, relDir)
+            if (dir.isDirectory()) {
+                dir.listFiles()?.each { f ->
+                    if (f.isFile() && f.name.endsWith(".class") &&
+                        (relDir.endsWith("/backup") || f.name == "LearnEntity.class" || f.name.startsWith("LearnEntity\$"))) {
+                        targetClasses.add(f)
+                    }
+                }
+            }
+        }
+        if (targetClasses.isEmpty()) {
+            throw new GradleException("verifyLearnBackupR8RoundTrip: no compiled backup/LearnEntity classes found in ${classesRoot}")
+        }
+
+        new java.util.jar.JarOutputStream(new FileOutputStream(inputJar)).withCloseable { jos ->
+            targetClasses.each { classFile ->
+                String entryName = classesRoot.toPath().relativize(classFile.toPath()).toString().replace(File.separatorChar, '/' as char)
+                jos.putNextEntry(new java.util.jar.JarEntry(entryName))
+                jos.write(classFile.bytes)
+                jos.closeEntry()
+            }
+        }
+
+        List<File> gsonJars = []
+        List<File> libraryJars = []
+        runtimeClasspath.files.each { f ->
+            if (!f.exists() || !f.name.endsWith(".jar")) return
+            if (f.name.startsWith("gson-")) {
+                gsonJars.add(f)
+            } else {
+                libraryJars.add(f)
+            }
+        }
+        if (gsonJars.isEmpty()) {
+            throw new GradleException("verifyLearnBackupR8RoundTrip: gson jar not found on runtime classpath")
+        }
+
+        // Only silence missing Android/optional references in the minimal subset; keep rules come
+        // solely from app/proguard-rules.pro so missing keep rules genuinely fail this check.
+        extraRules.text = """
+            -dontwarn **
+            -ignorewarnings
+        """.stripIndent()
+
+        List<String> r8Args = [
+            "--release",
+            "--classfile",
+            "--pg-conf", proguardRulesFile.get().asFile.absolutePath,
+            "--pg-conf", extraRules.absolutePath,
+            "--lib", System.getProperty("java.home"),
+            "--output", minifiedJar.absolutePath,
+        ]
+        libraryJars.each { lib ->
+            r8Args.add("--classpath")
+            r8Args.add(lib.absolutePath)
+        }
+        r8Args.add(inputJar.absolutePath)
+        gsonJars.each { g ->
+            r8Args.add(g.absolutePath)
+        }
+
+        Class<?> r8Class = Class.forName("com.android.tools.r8.R8")
+        r8Class.getMethod("main", String[].class).invoke(null, [r8Args as String[]] as Object[])
+
+        List<URL> loaderUrls = [minifiedJar.toURI().toURL()]
+        libraryJars.each { lib -> loaderUrls.add(lib.toURI().toURL()) }
+
+        ClassLoader platformParent = ClassLoader.getPlatformClassLoader()
+        new URLClassLoader(loaderUrls as URL[], platformParent).withCloseable { loader ->
+            Class<?> entityCls = loader.loadClass("com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity")
+            Class<?> codecCls = loader.loadClass("com.kazumaproject.markdownhelperkeyboard.learning.backup.LearnDictionaryBackupCodec")
+            Object codec = codecCls.getField("INSTANCE").get(null)
+
+            def ctor = entityCls.getConstructor(
+                String.class, String.class, int.class, Short.class, Short.class,
+                int.class, long.class, boolean.class, int.class, int.class,
+                int.class, boolean.class, long.class, Integer.class,
+            )
+            Object umbrella = ctor.newInstance(
+                "かさ", "傘", 2772, (short) 1851, (short) 1851,
+                2, 1_700_000_000_000L, false, 4500, 1,
+                0, false, 1L, 7,
+            )
+
+            // Resolve encode/decode regardless of obfuscated Gson class name in minified JAR.
+            def encodeMethod = codecCls.methods.find { it.name == "encode" && it.parameterCount == 3 }
+            def decodeMethod = codecCls.methods.find { it.name == "decode" && it.parameterCount == 2 }
+            if (encodeMethod == null || decodeMethod == null) {
+                throw new GradleException("verifyLearnBackupR8RoundTrip: encode/decode methods missing after R8")
+            }
+            Class<?> gsonCls = encodeMethod.parameterTypes[2]
+            Object gson = gsonCls.getDeclaredConstructor().newInstance()
+
+            String encoded = (String) encodeMethod.invoke(codec, [umbrella], 10_000L, gson)
+            if (!encoded.contains('"formatVersion":2') ||
+                !encoded.contains('"lastEventSeq":10000') ||
+                !encoded.contains('"entries":') ||
+                !encoded.contains('"input":"かさ"') ||
+                !encoded.contains('"out":"傘"')) {
+                throw new GradleException("verifyLearnBackupR8RoundTrip: unexpected R8-encoded JSON: ${encoded}")
+            }
+
+            Object payload = decodeMethod.invoke(codec, encoded, gson)
+            long decodedSeq = (long) payload.class.getMethod("getLastEventSeq").invoke(payload)
+            List<?> decodedEntries = (List<?>) payload.class.getMethod("getEntries").invoke(payload)
+            if (decodedSeq != 10_000L || decodedEntries.size() != 1) {
+                throw new GradleException("verifyLearnBackupR8RoundTrip: unexpected decoded payload seq=${decodedSeq}, size=${decodedEntries.size()}")
+            }
+            Object restored = decodedEntries[0]
+            if (!entityCls.isInstance(restored)) {
+                throw new GradleException("verifyLearnBackupR8RoundTrip: decoded element is ${restored?.class?.name}, expected LearnEntity")
+            }
+            if (entityCls.getMethod("getInput").invoke(restored) != "かさ" ||
+                entityCls.getMethod("getOut").invoke(restored) != "傘" ||
+                entityCls.getMethod("getLastUsedEventSeq").invoke(restored) != 1L) {
+                throw new GradleException("verifyLearnBackupR8RoundTrip: decoded LearnEntity fields mismatch: ${restored}")
+            }
+
+            // Legacy JSON array format must also round-trip on the R8-minified bytecode.
+            String legacyJson = '[{"input":"かさ","out":"傘","score":2772,"usageCount":2,"lastUsedAt":1700000000000,"isPhrase":false,"baseScore":4500,"explicitCount":1,"penaltyCount":0,"isManualScore":false,"lastUsedEventSeq":1}]'
+            Object legacyPayload = decodeMethod.invoke(codec, legacyJson, gson)
+            List<?> legacyEntries = (List<?>) legacyPayload.class.getMethod("getEntries").invoke(legacyPayload)
+            if (legacyEntries.size() != 1 || !entityCls.isInstance(legacyEntries[0])) {
+                throw new GradleException("verifyLearnBackupR8RoundTrip: legacy array decode failed on R8 bytecode")
+            }
+
+            // Foreign backup JSON (e.g. N-gram rule backup) must be rejected with IllegalArgumentException.
+            boolean rejectedForeign = false
+            try {
+                decodeMethod.invoke(codec, '{"version":2,"rules":[]}', gson)
+            } catch (java.lang.reflect.InvocationTargetException ite) {
+                if (ite.targetException instanceof IllegalArgumentException) {
+                    rejectedForeign = true
+                } else {
+                    throw ite.targetException
+                }
+            }
+            if (!rejectedForeign) {
+                throw new GradleException("verifyLearnBackupR8RoundTrip: foreign N-gram JSON was not rejected on R8 bytecode")
+            }
+        }
+
+        stampFile.get().asFile.text = "OK\n"
+    }
+}
+
+def verifyLearnBackupR8RoundTrip = tasks.register("verifyLearnBackupR8RoundTrip", VerifyLearnBackupR8RoundTripTask) {
+    dependsOn("compileFullStandardDebugKotlin")
+    proguardRulesFile.set(layout.projectDirectory.file("proguard-rules.pro"))
+    kotlinClassesDir.set(layout.buildDirectory.dir("intermediates/built_in_kotlinc/fullStandardDebug/compileFullStandardDebugKotlin/classes"))
+    runtimeClasspath.from(
+        configurations.named("fullStandardDebugCompileClasspath").map { cfg ->
+            cfg.incoming.artifactView { view ->
+                view.attributes { attrs ->
+                    attrs.attribute(Attribute.of("artifactType", String), "android-classes-jar")
+                }
+            }.files
+        }
+    )
+    stampFile.set(layout.buildDirectory.file("intermediates/verifyLearnBackupR8RoundTrip/verified.stamp"))
+}
+tasks.named("check").configure {
+    dependsOn(verifyLearnBackupR8RoundTrip)
+}

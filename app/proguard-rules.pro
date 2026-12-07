@@ -27,6 +27,7 @@
 -keep class com.kazumaproject.custom_keyboard.data.** { *; }
 -keep enum com.kazumaproject.custom_keyboard.data.KeyboardLayoutUsageMode { *; }
 -keep class com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity { *; }
+-keep class com.kazumaproject.markdownhelperkeyboard.learning.backup.** { *; }
 -keep class com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryItem { *; }
 -keep class com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapEntity { *; }
 -keep class com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord { *; }
