@@ -96,7 +96,11 @@ Java_com_kazumaproject_ai_ImeRerankerEngine_nativeLoad(
     opts.quiet_logs = true;
 
     auto holder = std::make_shared<RerankerHandle>();
-    if (!holder->reranker.load(path, opts)) {
+    try {
+        if (!holder->reranker.load(path, opts)) {
+            return 0;
+        }
+    } catch (...) {
         return 0;
     }
 
@@ -172,7 +176,7 @@ Java_com_kazumaproject_ai_ImeRerankerEngine_nativeScore(
     }
 
     ime::ScoreResult res;
-    {
+    try {
         std::lock_guard<std::mutex> lock(holder->mu);
         if (!holder->reranker.is_loaded()) return nullptr;
         res = holder->reranker.score_with_metrics(
@@ -184,6 +188,8 @@ Java_com_kazumaproject_ai_ImeRerankerEngine_nativeScore(
             static_cast<double>(timeout_ms),
             style_str
         );
+    } catch (...) {
+        return nullptr;
     }
 
     if (static_cast<jsize>(res.scores.size()) != count) return nullptr;

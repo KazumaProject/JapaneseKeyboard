@@ -392,12 +392,126 @@ std::vector<int32_t> FimReranker::tokenize(const std::string & text) const {
         return buf;
     }
 
-    // Slow path (only when UGM emitted <unk>): split around out-of-vocab codepoints and
-    // emit exact UTF-8 byte tokens matching SentencePiece Unigram(byte_fallback=True).
+    // Slow path (only when UGM emitted <unk>): preserve every valid multi-char token already
+    // produced by raw_llama_tokenize (e.g. `昨日`, `披露`, `嬉しい`, whose leading kanji have no
+    // standalone 1-char token) and replace ONLY the actual `<unk>` byte spans with UTF-8 byte
+    // tokens matching SentencePiece Unigram(byte_fallback=True).
+    auto piece_for_token = [&](llama_token tok, bool is_first) -> std::string {
+        const char * raw = llama_vocab_get_text(vocab, tok);
+        if (raw == nullptr || raw[0] == '\0') {
+            return {};
+        }
+        if (raw[0] == '<' && raw[1] == '0' && raw[2] == 'x' &&
+            raw[5] == '>' && raw[6] == '\0') {
+            unsigned int byte_val = 0;
+            if (std::sscanf(raw + 3, "%2x", &byte_val) == 1 && byte_val < 256) {
+                return std::string(1, static_cast<char>(byte_val));
+            }
+        }
+        std::string s(raw);
+        // SentencePiece represents ASCII space as U+2581 ("\xE2\x96\x81").
+        static const std::string kSpSpace = "\xE2\x96\x81";
+        std::string norm;
+        norm.reserve(s.size());
+        for (size_t i = 0; i < s.size();) {
+            if (s.compare(i, kSpSpace.size(), kSpSpace) == 0) {
+                norm.push_back(' ');
+                i += kSpSpace.size();
+            } else {
+                norm.push_back(s[i]);
+                ++i;
+            }
+        }
+        if (is_first && !norm.empty() && norm[0] == ' ' && (text.empty() || text[0] != ' ')) {
+            norm.erase(norm.begin());
+        }
+        return norm;
+    };
+
+    std::vector<std::string> pieces(buf.size());
+    for (size_t i = 0; i < buf.size(); ++i) {
+        if (buf[i] != unk_token_id_) {
+            pieces[i] = piece_for_token(buf[i], i == 0);
+        }
+    }
+
+    std::vector<llama_token> out;
+    out.reserve(buf.size() + 16);
+    size_t pos = 0;
+    bool aligned = true;
+    for (size_t i = 0; i < buf.size();) {
+        if (buf[i] != unk_token_id_) {
+            const std::string & p = pieces[i];
+            if (!p.empty()) {
+                if (pos + p.size() <= text.size() && text.compare(pos, p.size(), p) == 0) {
+                    pos += p.size();
+                } else {
+                    aligned = false;
+                    break;
+                }
+            }
+            out.push_back(buf[i]);
+            ++i;
+        } else {
+            size_t j = i;
+            while (j < buf.size() && buf[j] == unk_token_id_) {
+                ++j;
+            }
+            size_t end_pos = text.size();
+            if (j < buf.size()) {
+                // Anchor on up to 3 consecutive non-<unk> pieces so an embedded piece
+                // cannot false-match inside the unknown byte span.
+                std::string anchor;
+                for (size_t k = j; k < buf.size() && k < j + 3 && buf[k] != unk_token_id_; ++k) {
+                    anchor += pieces[k];
+                }
+                if (anchor.empty()) {
+                    aligned = false;
+                    break;
+                }
+                // Advance at least 1 UTF-8 codepoint for the unknown span before searching.
+                size_t search_from = pos;
+                if (search_from < text.size()) {
+                    uint32_t dummy_cp = 0;
+                    decode_utf8_next(text, search_from, dummy_cp);
+                }
+                size_t found = std::string::npos;
+                size_t scan = search_from;
+                while (scan <= text.size()) {
+                    if (scan + anchor.size() <= text.size() &&
+                        text.compare(scan, anchor.size(), anchor) == 0) {
+                        found = scan;
+                        break;
+                    }
+                    if (scan >= text.size()) {
+                        break;
+                    }
+                    uint32_t dummy_cp = 0;
+                    decode_utf8_next(text, scan, dummy_cp);
+                }
+                if (found == std::string::npos) {
+                    aligned = false;
+                    break;
+                }
+                end_pos = found;
+            }
+            for (size_t b = pos; b < end_pos; ++b) {
+                const unsigned char byte_val = static_cast<unsigned char>(text[b]);
+                out.push_back(byte_token_ids_[byte_val]);
+            }
+            pos = end_pos;
+            i = j;
+        }
+    }
+    if (aligned && pos == text.size()) {
+        return out;
+    }
+
+    // Fallback (e.g. NFKC-normalized characters adjacent to <unk>): codepoint byte-fallback.
     static const std::array<std::string, 5> kSpecials = {
         "<PRE>", "<SUF>", "<READ>", "<MID>", "<END>"};
 
-    std::vector<llama_token> out;
+    out.clear();
     out.reserve(buf.size() + 16);
     std::string chunk;
 
@@ -409,7 +523,7 @@ std::vector<int32_t> FimReranker::tokenize(const std::string & text) const {
         }
     };
 
-    size_t pos = 0;
+    pos = 0;
     while (pos < text.size()) {
         // Preserve FIM special tokens verbatim inside chunks (FIM mode only).
         bool matched_special = false;
@@ -643,9 +757,17 @@ ScoreResult FimReranker::score_with_metrics(
 
         const size_t max_cand_budget = static_cast<size_t>(
             std::max<int32_t>(1, options_.max_seq_len - static_cast<int32_t>(pinned_prefix_len)));
+        // Tokenize `clipped_right` separately once outside the candidate loop so characters across
+        // the cursor boundary cannot fuse into unrelated tokens (e.g. `この先` + `生き残るには`
+        // erroneously merging `先`+`生` into `先生`). Symmetric with left|candidate boundary.
+        const std::vector<llama_token> right_toks =
+            clipped_right.empty() ? std::vector<llama_token>{} : tokenize(clipped_right);
         for (size_t k = 0; k < k_total; ++k) {
-            const std::string target = candidates[k] + clipped_right;
-            cand_tokens[k] = has_left ? tokenize(target) : tokenize(" " + target);
+            auto toks = has_left ? tokenize(candidates[k]) : tokenize(" " + candidates[k]);
+            if (!right_toks.empty()) {
+                toks.insert(toks.end(), right_toks.begin(), right_toks.end());
+            }
+            cand_tokens[k] = std::move(toks);
             if (cand_tokens[k].empty()) {
                 cand_tokens[k].push_back(unk_token_id_ >= 0 ? unk_token_id_ : 0);
             }
