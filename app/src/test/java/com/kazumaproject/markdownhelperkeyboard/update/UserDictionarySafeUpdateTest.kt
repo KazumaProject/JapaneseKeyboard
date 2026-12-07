@@ -220,6 +220,17 @@ private class FakeLearnDao(
 
     override suspend fun maxLastUsedEventSeq(): Long = entries.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
 
+    override suspend fun shiftLastUsedEventSeq(delta: Long): Int {
+        var count = 0
+        for (i in entries.indices) {
+            if (entries[i].lastUsedEventSeq > 0L) {
+                entries[i] = entries[i].copy(lastUsedEventSeq = entries[i].lastUsedEventSeq + delta)
+                count++
+            }
+        }
+        return count
+    }
+
     override suspend fun deleteRejectedEntries(): Int = 0
 
     override suspend fun deleteStaleOneShotPhrases(cutoffMs: Long): Int = 0

@@ -70,18 +70,17 @@ class LearnRepository @Inject constructor(
     private suspend fun ensureEventSeqInitialized(): Long {
         if (eventSeqInitialized) return eventSeqCounter.get()
         return eventSeqMutex.withLock {
-            if (!eventSeqInitialized) {
-                val maxSeq = runCatching { learnDao.maxLastUsedEventSeq() }.getOrDefault(0L).coerceAtLeast(0L)
-                eventSeqCounter.updateAndGet { current -> maxOf(current, maxSeq) }
-                eventSeqInitialized = true
-            }
-            eventSeqCounter.get()
+            ensureEventSeqInitializedLocked()
         }
     }
 
-    private suspend fun nextEventSeq(): Long {
-        ensureEventSeqInitialized()
-        return eventSeqCounter.incrementAndGet()
+    private suspend fun ensureEventSeqInitializedLocked(): Long {
+        if (!eventSeqInitialized) {
+            val maxSeq = runCatching { learnDao.maxLastUsedEventSeq() }.getOrDefault(0L).coerceAtLeast(0L)
+            eventSeqCounter.updateAndGet { current -> maxOf(current, maxSeq) }
+            eventSeqInitialized = true
+        }
+        return eventSeqCounter.get()
     }
 
     private val snapshotStateLock = Any()
@@ -101,25 +100,44 @@ class LearnRepository @Inject constructor(
 
     suspend fun mergeImportedEntries(learnDataList: List<LearnEntity>) {
         if (learnDataList.isEmpty()) return
-        val localSeq = ensureEventSeqInitialized()
-        val importedMaxSeq = learnDataList.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
-        val normalizedEntries = if (importedMaxSeq <= 0L || localSeq <= 0L) {
-            learnDataList
-        } else {
-            // Rebase remote event sequence numbers onto the local device's baseline so importing
-            // another device's backup never jumps currentEventSeq ahead of recent local entries.
-            learnDataList.map { entry ->
-                if (entry.lastUsedEventSeq <= 0L) {
-                    entry
-                } else {
-                    val age = (importedMaxSeq - entry.lastUsedEventSeq).coerceAtLeast(0L)
-                    entry.copy(lastUsedEventSeq = (localSeq - age).coerceAtLeast(1L))
+        eventSeqMutex.withLock {
+            val localSeq = ensureEventSeqInitializedLocked()
+            val importedMaxSeq = learnDataList.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
+            val localShiftDelta: Long
+            val normalizedEntries: List<LearnEntity>
+            when {
+                importedMaxSeq <= 0L || localSeq <= 0L -> {
+                    localShiftDelta = 0L
+                    normalizedEntries = learnDataList
+                }
+                importedMaxSeq > localSeq -> {
+                    // Shift existing local entries UP onto importedMaxSeq so neither local nor
+                    // imported relative event ages are distorted or clamped.
+                    localShiftDelta = importedMaxSeq - localSeq
+                    normalizedEntries = learnDataList
+                }
+                else -> {
+                    // Local baseline is >= importedMaxSeq: shift imported entries UP onto localSeq
+                    // while preserving relative event ages and legacy 0L rows.
+                    localShiftDelta = 0L
+                    val importShiftDelta = localSeq - importedMaxSeq
+                    normalizedEntries = if (importShiftDelta == 0L) {
+                        learnDataList
+                    } else {
+                        learnDataList.map { entry ->
+                            if (entry.lastUsedEventSeq <= 0L) {
+                                entry
+                            } else {
+                                entry.copy(lastUsedEventSeq = entry.lastUsedEventSeq + importShiftDelta)
+                            }
+                        }
+                    }
                 }
             }
-        }
-        learnDao.mergeImportedEntries(normalizedEntries)
-        if (localSeq <= 0L && importedMaxSeq > 0L) {
-            eventSeqCounter.updateAndGet { current -> maxOf(current, importedMaxSeq) }
+            learnDao.mergeImportedEntriesWithLocalShift(normalizedEntries, localShiftDelta)
+            if (importedMaxSeq > localSeq) {
+                eventSeqCounter.updateAndGet { current -> maxOf(current, importedMaxSeq) }
+            }
         }
         invalidateConversionSnapshot()
     }
@@ -167,11 +185,15 @@ class LearnRepository @Inject constructor(
             )
         }
         if (eligibleEntries.isEmpty()) return emptySet()
-        val commitEventSeq = nextEventSeq()
-        val stampedEntries = eligibleEntries.map { entry ->
-            if (entry.lastUsedEventSeq > 0L) entry else entry.copy(lastUsedEventSeq = commitEventSeq)
+        val (stampedEntries, insertedKeys) = eventSeqMutex.withLock {
+            ensureEventSeqInitializedLocked()
+            val commitEventSeq = eventSeqCounter.incrementAndGet()
+            val stamped = eligibleEntries.map { entry ->
+                if (entry.lastUsedEventSeq > 0L) entry else entry.copy(lastUsedEventSeq = commitEventSeq)
+            }
+            val inserted = learnDao.upsertLearningEntriesWithResult(stamped)
+            stamped to inserted
         }
-        val insertedKeys = learnDao.upsertLearningEntriesWithResult(stampedEntries)
         invalidateConversionBucketsForInputs(stampedEntries.map { it.input })
         if (writesSinceLastPrune.incrementAndGet() >= PRUNE_CHECK_INTERVAL_WRITES) {
             writesSinceLastPrune.set(0)
@@ -374,9 +396,11 @@ class LearnRepository @Inject constructor(
     }
 
     suspend fun deleteAll() {
-        learnDao.deleteAll()
-        eventSeqCounter.set(0L)
-        eventSeqInitialized = true
+        eventSeqMutex.withLock {
+            learnDao.deleteAll()
+            eventSeqCounter.set(0L)
+            eventSeqInitialized = true
+        }
         invalidateConversionSnapshot()
     }
 

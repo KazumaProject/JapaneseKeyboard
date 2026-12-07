@@ -115,7 +115,7 @@ class LearningLruEventDecayTest {
     }
 
     @Test
-    fun importingEntriesFromHigherEventSeqDeviceRebasesToLocalBaselineWithoutAgingLocalWords() = runBlocking {
+    fun importingEntriesFromHigherEventSeqDeviceShiftsLocalUpAndPreservesBothRelativeAges() = runBlocking {
         val now = 100L * dayMs
         val localRecentWord = LearnEntity(
             input = "こうせい",
@@ -127,10 +127,12 @@ class LearningLruEventDecayTest {
             lastUsedEventSeq = 100L,
         )
         var capturedImported: List<LearnEntity> = emptyList()
+        var capturedShiftDelta = -1L
         val dao = mock<LearnDao>()
         whenever(dao.maxLastUsedEventSeq()).thenReturn(100L)
-        whenever(dao.mergeImportedEntries(any())).doAnswer { invocation ->
+        whenever(dao.mergeImportedEntriesWithLocalShift(any(), any())).doAnswer { invocation ->
             capturedImported = invocation.getArgument(0)
+            capturedShiftDelta = invocation.getArgument(1)
             Unit
         }
 
@@ -150,31 +152,62 @@ class LearningLruEventDecayTest {
         )
         repo.mergeImportedEntries(remoteBackup)
 
-        // Local event counter must NOT jump to 10_000.
-        assertEquals(100L, repo.currentEventSeq)
+        // Existing local rows shift UP by +9900 and currentEventSeq advances to 10_000,
+        // preserving exact relative ages for BOTH local and imported words.
+        assertEquals(9_900L, capturedShiftDelta)
+        assertEquals(10_000L, repo.currentEventSeq)
+        val shiftedLocal = localRecentWord.copy(lastUsedEventSeq = localRecentWord.lastUsedEventSeq + capturedShiftDelta)
         val costAfterImport = LearningScorePolicy.effectiveCost(
-            localRecentWord,
+            shiftedLocal,
             nowMs = now,
             strength = LearningStrength.MEDIUM,
             currentEventSeq = repo.currentEventSeq,
         )
         assertEquals(costBeforeImport, costAfterImport)
 
-        // Imported entries are rebased relative to localSeq=100 while preserving legacy 0L.
+        // Imported entries retain their full relative age spread (including legacy 0L).
         assertEquals(
-            listOf(100L, 60L, 1L, 0L),
+            listOf(10_000L, 9_960L, 500L, 0L),
             capturedImported.map { it.lastUsedEventSeq },
         )
+    }
+
+    @Test
+    fun importingEntriesFromLowerEventSeqDeviceShiftsImportedUpOntoLocalBaseline() = runBlocking {
+        val now = 100L * dayMs
+        var capturedImported: List<LearnEntity> = emptyList()
+        var capturedShiftDelta = -1L
+        val dao = mock<LearnDao>()
+        whenever(dao.maxLastUsedEventSeq()).thenReturn(20_000L)
+        whenever(dao.mergeImportedEntriesWithLocalShift(any(), any())).doAnswer { invocation ->
+            capturedImported = invocation.getArgument(0)
+            capturedShiftDelta = invocation.getArgument(1)
+            Unit
+        }
+
+        val repo = LearnRepository(dao)
+        val remoteBackup = listOf(
+            LearnEntity(input = "とうきょう", out = "東京", lastUsedAt = now, lastUsedEventSeq = 10_000L),
+            LearnEntity(input = "ほっかいどう", out = "北海道", lastUsedAt = now, lastUsedEventSeq = 1L),
+            LearnEntity(input = "おきなわ", out = "沖縄", lastUsedAt = now, lastUsedEventSeq = 0L),
+        )
+        repo.mergeImportedEntries(remoteBackup)
+
+        assertEquals(0L, capturedShiftDelta)
+        assertEquals(20_000L, repo.currentEventSeq)
+        assertEquals(listOf(20_000L, 10_001L, 0L), capturedImported.map { it.lastUsedEventSeq })
     }
 
     @Test
     fun importingIntoEmptyLocalDevicePreservesRemoteRelativeEventSeq() = runBlocking {
         val now = 100L * dayMs
         var capturedImported: List<LearnEntity> = emptyList()
+        var capturedShiftDelta = -1L
         val dao = mock<LearnDao>()
         whenever(dao.maxLastUsedEventSeq()).thenReturn(0L)
-        whenever(dao.mergeImportedEntries(any())).doAnswer { invocation ->
+        whenever(dao.mergeImportedEntriesWithLocalShift(any(), any())).doAnswer { invocation ->
             capturedImported = invocation.getArgument(0)
+            capturedShiftDelta = invocation.getArgument(1)
             Unit
         }
 
@@ -185,6 +218,7 @@ class LearningLruEventDecayTest {
         )
         repo.mergeImportedEntries(remoteBackup)
 
+        assertEquals(0L, capturedShiftDelta)
         assertEquals(10_000L, repo.currentEventSeq)
         assertEquals(listOf(10_000L, 8_000L), capturedImported.map { it.lastUsedEventSeq })
     }

@@ -58,6 +58,9 @@ interface LearnDao {
     @Query("SELECT COALESCE(MAX(lastUsedEventSeq), 0) FROM learn_table")
     suspend fun maxLastUsedEventSeq(): Long
 
+    @Query("UPDATE learn_table SET lastUsedEventSeq = lastUsedEventSeq + :delta WHERE lastUsedEventSeq > 0")
+    suspend fun shiftLastUsedEventSeq(delta: Long): Int
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(learnDataList: List<LearnEntity>)
 
@@ -214,6 +217,17 @@ interface LearnDao {
             }
         }
         return insertedKeys
+    }
+
+    @Transaction
+    suspend fun mergeImportedEntriesWithLocalShift(
+        learnDataList: List<LearnEntity>,
+        localShiftDelta: Long = 0L,
+    ) {
+        if (localShiftDelta > 0L) {
+            shiftLastUsedEventSeq(localShiftDelta)
+        }
+        mergeImportedEntries(learnDataList)
     }
 
     @Transaction
