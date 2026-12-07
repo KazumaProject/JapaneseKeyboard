@@ -258,8 +258,10 @@ class LearningStrengthPolicyTest {
         )
         val dao = mock<LearnDao>()
         whenever(dao.findByInputPrefix(any(), any())).doAnswer { backing }
-        whenever(dao.predictiveSearchByInput(any(), any(), any())).doAnswer { invocation ->
-            val limit = invocation.getArgument<Int>(2)
+        whenever(
+            dao.predictiveSearchByInputForStrength(any(), any(), any(), any(), any(), any())
+        ).doAnswer { invocation ->
+            val limit = invocation.getArgument<Int>(5)
             backing.take(limit)
         }
 
