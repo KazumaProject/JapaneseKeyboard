@@ -1,9 +1,15 @@
 package com.kazumaproject.markdownhelperkeyboard.learning.database
 
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
+import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
 class LearningLruEventDecayTest {
 
@@ -106,5 +112,80 @@ class LearningLruEventDecayTest {
             950,
             LearningScorePolicy.effectiveCost(manual, nowMs = now, strength = LearningStrength.LOW, currentEventSeq = 10_000L),
         )
+    }
+
+    @Test
+    fun importingEntriesFromHigherEventSeqDeviceRebasesToLocalBaselineWithoutAgingLocalWords() = runBlocking {
+        val now = 100L * dayMs
+        val localRecentWord = LearnEntity(
+            input = "こうせい",
+            out = "校正",
+            baseScore = 4500,
+            usageCount = 3,
+            explicitCount = 2,
+            lastUsedAt = now,
+            lastUsedEventSeq = 100L,
+        )
+        var capturedImported: List<LearnEntity> = emptyList()
+        val dao = mock<LearnDao>()
+        whenever(dao.maxLastUsedEventSeq()).thenReturn(100L)
+        whenever(dao.mergeImportedEntries(any())).doAnswer { invocation ->
+            capturedImported = invocation.getArgument(0)
+            Unit
+        }
+
+        val repo = LearnRepository(dao)
+        val costBeforeImport = LearningScorePolicy.effectiveCost(
+            localRecentWord,
+            nowMs = now,
+            strength = LearningStrength.MEDIUM,
+            currentEventSeq = 100L,
+        )
+
+        val remoteBackup = listOf(
+            LearnEntity(input = "とうきょう", out = "東京", lastUsedAt = now, lastUsedEventSeq = 10_000L),
+            LearnEntity(input = "おおさか", out = "大阪", lastUsedAt = now, lastUsedEventSeq = 9_960L),
+            LearnEntity(input = "ほっかいどう", out = "北海道", lastUsedAt = now, lastUsedEventSeq = 500L),
+            LearnEntity(input = "おきなわ", out = "沖縄", lastUsedAt = now, lastUsedEventSeq = 0L),
+        )
+        repo.mergeImportedEntries(remoteBackup)
+
+        // Local event counter must NOT jump to 10_000.
+        assertEquals(100L, repo.currentEventSeq)
+        val costAfterImport = LearningScorePolicy.effectiveCost(
+            localRecentWord,
+            nowMs = now,
+            strength = LearningStrength.MEDIUM,
+            currentEventSeq = repo.currentEventSeq,
+        )
+        assertEquals(costBeforeImport, costAfterImport)
+
+        // Imported entries are rebased relative to localSeq=100 while preserving legacy 0L.
+        assertEquals(
+            listOf(100L, 60L, 1L, 0L),
+            capturedImported.map { it.lastUsedEventSeq },
+        )
+    }
+
+    @Test
+    fun importingIntoEmptyLocalDevicePreservesRemoteRelativeEventSeq() = runBlocking {
+        val now = 100L * dayMs
+        var capturedImported: List<LearnEntity> = emptyList()
+        val dao = mock<LearnDao>()
+        whenever(dao.maxLastUsedEventSeq()).thenReturn(0L)
+        whenever(dao.mergeImportedEntries(any())).doAnswer { invocation ->
+            capturedImported = invocation.getArgument(0)
+            Unit
+        }
+
+        val repo = LearnRepository(dao)
+        val remoteBackup = listOf(
+            LearnEntity(input = "とうきょう", out = "東京", lastUsedAt = now, lastUsedEventSeq = 10_000L),
+            LearnEntity(input = "おおさか", out = "大阪", lastUsedAt = now, lastUsedEventSeq = 8_000L),
+        )
+        repo.mergeImportedEntries(remoteBackup)
+
+        assertEquals(10_000L, repo.currentEventSeq)
+        assertEquals(listOf(10_000L, 8_000L), capturedImported.map { it.lastUsedEventSeq })
     }
 }

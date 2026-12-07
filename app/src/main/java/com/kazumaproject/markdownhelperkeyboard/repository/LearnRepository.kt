@@ -101,9 +101,24 @@ class LearnRepository @Inject constructor(
 
     suspend fun mergeImportedEntries(learnDataList: List<LearnEntity>) {
         if (learnDataList.isEmpty()) return
-        learnDao.mergeImportedEntries(learnDataList)
+        val localSeq = ensureEventSeqInitialized()
         val importedMaxSeq = learnDataList.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
-        if (importedMaxSeq > 0L) {
+        val normalizedEntries = if (importedMaxSeq <= 0L || localSeq <= 0L) {
+            learnDataList
+        } else {
+            // Rebase remote event sequence numbers onto the local device's baseline so importing
+            // another device's backup never jumps currentEventSeq ahead of recent local entries.
+            learnDataList.map { entry ->
+                if (entry.lastUsedEventSeq <= 0L) {
+                    entry
+                } else {
+                    val age = (importedMaxSeq - entry.lastUsedEventSeq).coerceAtLeast(0L)
+                    entry.copy(lastUsedEventSeq = (localSeq - age).coerceAtLeast(1L))
+                }
+            }
+        }
+        learnDao.mergeImportedEntries(normalizedEntries)
+        if (localSeq <= 0L && importedMaxSeq > 0L) {
             eventSeqCounter.updateAndGet { current -> maxOf(current, importedMaxSeq) }
         }
         invalidateConversionSnapshot()
