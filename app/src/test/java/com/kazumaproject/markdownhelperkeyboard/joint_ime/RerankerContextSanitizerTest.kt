@@ -156,4 +156,54 @@ class RerankerContextSanitizerTest {
         assertEquals("", capturedRight)
         assertEquals("はい", result?.first()?.string)
     }
+
+    @Test
+    fun stripsLaggingComposingHistoryAndTailTextFromAsyncEditors() {
+        // Async editor lags 1 char behind raw input (`れんぶんせつ` still in editor when `を` typed).
+        assertEquals(
+            "だから複数のフレームにすれば" to "",
+            RerankerContextSanitizer.extractContext(
+                leftRaw = "だから複数のフレームにすればれんぶんせつ",
+                rightRaw = "",
+                insertString = "れんぶんせつを",
+                writtenComposing = "れんぶんせつを",
+                recentComposingCandidates = listOf("れんぶんせ", "れんぶんせつ"),
+            ),
+        )
+        // Live conversion 1-keystroke-lagging text (`連分せ` / `レン分せ`) must not leak into leftContext.
+        assertEquals(
+            "だから複数のフレームにすれば" to "",
+            RerankerContextSanitizer.extractContext(
+                leftRaw = "だから複数のフレームにすれば連分せ",
+                rightRaw = "",
+                insertString = "れんぶんせつ",
+                activeComposing = null,
+                writtenComposing = "れんぶんせつ",
+                recentComposingCandidates = listOf("連分", "連分せ"),
+            ),
+        )
+        // Unconverted `stringInTail` prefix must be stripped from rightContext.
+        assertEquals(
+            "だから" to "です",
+            RerankerContextSanitizer.extractContext(
+                leftRaw = "だかられんぶん",
+                rightRaw = "せつをです",
+                insertString = "れんぶん",
+                tailText = "せつを",
+            ),
+        )
+    }
+
+    @Test
+    fun advancesAnchorAfterCommitAndResetsOnNewline() {
+        val anchor = "" to "。"
+        val afterFirst = RerankerContextSanitizer.advanceAnchorAfterCommit(anchor, "だから複数のフレームにすれば")
+        assertEquals("だから複数のフレームにすれば" to "。", afterFirst)
+
+        val afterNewline = RerankerContextSanitizer.advanceAnchorAfterCommit(afterFirst, "\n次の行")
+        assertEquals("次の行" to "。", afterNewline)
+
+        val afterBlankNewline = RerankerContextSanitizer.advanceAnchorAfterCommit(afterNewline, "\n")
+        assertEquals("" to "。", afterBlankNewline)
+    }
 }

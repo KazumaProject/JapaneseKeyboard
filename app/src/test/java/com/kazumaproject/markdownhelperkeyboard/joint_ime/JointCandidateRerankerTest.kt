@@ -856,4 +856,90 @@ class JointCandidateRerankerTest {
         )
         assertEquals("転機", withOmission?.first()?.input?.surface)
     }
+
+    @Test
+    fun highViterbiDeltaCompoundIsProtectedAgainstNoisyContextualLmFlip() {
+        // Real Layer A costs for `れんぶんせつ`: 連文節 (9232) vs 連分節 (13507, +4.28) vs レン文節 (13740, +4.51)
+        val renbunsetsu = RerankCandidateInput(cand("連文節", 9232, "れんぶんせつ", 6), "連文節", "れんぶんせつ", 9232, 0f, 0, false, false)
+        val renbunsetsuAlt = RerankCandidateInput(cand("連分節", 13507, "れんぶんせつ", 6), "連分節", "れんぶんせつ", 13507, 0f, 0, false, false)
+        val renKatakana = RerankCandidateInput(cand("レン文節", 13740, "れんぶんせつ", 6), "レン文節", "れんぶんせつ", 13740, 0f, 0, false, false)
+        val fused = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(renbunsetsu, renbunsetsuAlt, renKatakana),
+            lmScores = floatArrayOf(-26.95f, -24.63f, -25.98f), // actual xsmall scores after だから複数のフレームにすれば
+            hasExternalContext = true,
+            rawInputLength = 6,
+            hasRightContext = false,
+        )
+        assertEquals("連文節", fused?.first()?.input?.surface)
+    }
+
+    @Test
+    fun tailPredictionRank1IncumbentIsNotSuppressedByLowerCleanParse() {
+        // Layer A ranks TAIL_PREDICTION (`今日は朝から雨が降っています`, 19133) ahead of
+        // broken exact-length CLEAN (`今日は朝から雨が降って今`, 21735).
+        val layerATail = cand(
+            "今日は朝から雨が降っています",
+            19133,
+            "きょうはあさからあめがふっています",
+            17,
+            mask = ConversionCorrection.TAIL_PREDICTION,
+        )
+        val layerAClean = cand(
+            "今日は朝から雨が降って今",
+            21735,
+            "きょうはあさからあめがふっていま",
+            16,
+            mask = 0,
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "きょうはあさからあめがふっていま",
+            layerACandidates = listOf(layerATail, layerAClean),
+            maxPoolSize = 5,
+        )
+        assertEquals("今日は朝から雨が降っています", pool.first().surface)
+        val fused = JointCandidateFusion.fuseAndRank(
+            candidates = pool,
+            lmScores = floatArrayOf(-30.07f, -32.23f),
+            hasExternalContext = false,
+            rawInputLength = 16,
+        )
+        assertEquals("今日は朝から雨が降っています", fused?.first()?.input?.surface)
+    }
+
+    @Test
+    fun smallPoolK5ReservesSlotForVerifiedLayerBCorrection() {
+        val layerA = (1..5).map { i ->
+            cand("候補$i", 5000 + i * 100, "てすと", 3, mask = 0)
+        }
+        val layerBCand = cand("校正候補", 4800, "てすと", 3, mask = 0)
+        val rc = ReadingCandidate(
+            reading = "てすと",
+            confidence = 0.9f,
+            maxKeepProbAtEdits = 0.1f,
+            editCount = 1,
+            isPrimary = true,
+            viaTwoAxis = false,
+            viaBranch = false,
+        )
+        val verified = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = layerBCand,
+                readingCandidate = rc,
+                viterbiScore = 4800,
+                costImprovement = 500,
+                combinedRankScore = 4800,
+            )
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "てすと",
+            layerACandidates = layerA,
+            layerBVerified = verified,
+            maxPoolSize = 5,
+        )
+        assertEquals(5, pool.size)
+        org.junit.Assert.assertTrue(
+            "Layer B candidate must be reserved inside K=5 pool",
+            pool.any { it.surface == "校正候補" && it.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL },
+        )
+    }
 }
