@@ -368,8 +368,13 @@ class KanaKanjiConversionSession(
     private suspend fun resolveManualLearnedOutputs(request: KanaKanjiQueryRequest): Set<String> {
         if (!request.learningStrength.isEnabled || request.input.isEmpty()) return emptySet()
         val repo = request.learnRepository ?: return emptySet()
-        val matches = runCatching { repo.findExactMatchesForConversion(request.input) }
-            .getOrDefault(emptyList())
+        val matches = try {
+            repo.findExactMatchesForConversion(request.input)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            emptyList()
+        }
         if (matches.isEmpty()) return emptySet()
         var result: HashSet<String>? = null
         for (entry in matches) {
