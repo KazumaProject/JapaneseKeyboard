@@ -207,4 +207,83 @@ class GboardStyleLearningRefinementsTest {
         }
         assertTrue(cleanPhrase.any { it.isPhrase && it.out == "よろしくお願い" })
     }
+
+    @Test
+    fun manualScoredExactLearnedCandidateStaysPinnedInNazunaUnderLowAndMedium() {
+        val manualEmblem = Candidate(
+            string = "徽章",
+            type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
+            length = 4u,
+            score = 1500,
+            yomi = "きしょう",
+            isManualLearnedScore = true,
+        )
+        val weather = Candidate("気象", CANDIDATE_TYPE_CONVERSION, 4u, 2200, yomi = "きしょう")
+
+        for (strength in listOf(LearningStrength.LOW, LearningStrength.MEDIUM)) {
+            val pool = JointCandidatePoolBuilder.buildPool(
+                rawInput = "きしょう",
+                layerACandidates = listOf(manualEmblem, weather),
+                learningStrength = strength,
+                hasExternalContext = true,
+            )
+            val emblemInput = pool.first { it.surface == "徽章" }
+            assertTrue("Manual-scored learned exact must stay pinned under $strength", emblemInput.isUserOrLearnedExact)
+            assertFalse("Manual-scored learned exact must not be treated as auto-learned-only", emblemInput.isLearnedExactOnly)
+
+            val fused = JointCandidateFusion.fuseAndRank(
+                candidates = pool,
+                lmScores = floatArrayOf(-9.0f, -1.0f),
+                hasExternalContext = true,
+                rawInputLength = 4,
+                learningStrength = strength,
+            )!!
+            assertEquals("徽章", fused.first().input.surface)
+        }
+
+        // Manual-scored learned candidate must also not be implicitly demoted on skip.
+        assertNull(
+            LearnedCandidateRejectionDetector.findSkippedTopLearnedCandidate(
+                reading = "きしょう",
+                selectedOutput = "気象",
+                selectedIndex = 1,
+                displayedCandidates = listOf(manualEmblem, weather),
+            ),
+        )
+    }
+
+    @Test
+    fun multiSegmentUnconfirmedHiraganaIdentityIsNotLearnedAsConcatenatedPhrase() {
+        fun runMultiSegmentHiragana(strength: LearningStrength, explicitlySelected: Boolean = false) =
+            ConversionLearningSession().run {
+                beginIfNeeded("かさです")
+                record(
+                    LearningFragment(
+                        reading = "かさ",
+                        output = "かさ",
+                        candidateScore = 3000,
+                        candidateIndex = 0,
+                        explicitlySelected = explicitlySelected,
+                    ),
+                )
+                record(
+                    LearningFragment(
+                        reading = "です",
+                        output = "です",
+                        candidateScore = 3000,
+                        candidateIndex = 0,
+                        explicitlySelected = false,
+                    ),
+                )
+                finish(learnFirstCandidate = true, learningStrength = strength)
+            }
+
+        assertTrue(runMultiSegmentHiragana(LearningStrength.MEDIUM).isEmpty())
+        assertTrue(runMultiSegmentHiragana(LearningStrength.LOW).isEmpty())
+        assertTrue(runMultiSegmentHiragana(LearningStrength.HIGH).any { it.input == "かさです" && it.out == "かさです" })
+        assertTrue(
+            runMultiSegmentHiragana(LearningStrength.MEDIUM, explicitlySelected = true)
+                .any { it.input == "かさです" && it.out == "かさです" },
+        )
+    }
 }

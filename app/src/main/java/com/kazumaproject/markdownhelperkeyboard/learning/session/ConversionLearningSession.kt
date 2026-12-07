@@ -92,11 +92,17 @@ class ConversionLearningSession {
         }
         val hasDisallowedPhrasePunctuation = learningStrength != LearningStrength.HIGH &&
             completeOutput.any { it in PHRASE_BOUNDARY_PUNCTUATION }
+        val isUnconfirmedCompleteHiraganaIdentity =
+            recorded.none { it.explicitlySelected || it.candidateIndex != 0 } &&
+                reading == completeOutput &&
+                (reading.length == 1 ||
+                    (learningStrength != LearningStrength.HIGH && completeOutput.isAllHiragana()))
         val shouldRecordComplete = if (isPhraseCandidate) {
             recorded.size <= maxSegments &&
                 reading.length <= maxReadingLen &&
                 completeOutput.length <= maxOutputLen &&
-                !hasDisallowedPhrasePunctuation
+                !hasDisallowedPhrasePunctuation &&
+                !isUnconfirmedCompleteHiraganaIdentity
         } else {
             segmentEntries.isNotEmpty()
         }

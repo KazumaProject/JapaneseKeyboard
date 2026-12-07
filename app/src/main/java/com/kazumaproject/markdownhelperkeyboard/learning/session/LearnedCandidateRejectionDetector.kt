@@ -35,7 +35,8 @@ object LearnedCandidateRejectionDetector {
     }
 
     private fun isDemotableLearnedCandidate(candidate: Candidate): Boolean {
-        val isUserOwned = candidate.type == CANDIDATE_TYPE_USER_DICTIONARY ||
+        val isUserOwned = candidate.isManualLearnedScore ||
+            candidate.type == CANDIDATE_TYPE_USER_DICTIONARY ||
             candidate.type == CANDIDATE_TYPE_USER_TEMPLATE ||
             candidate.type == CANDIDATE_TYPE_TEXT_MACRO ||
             candidate.dictionaryOrigins.any { origin ->

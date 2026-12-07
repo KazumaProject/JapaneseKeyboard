@@ -30707,6 +30707,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             yomi = it.input,
                             leftId = it.leftId,
                             rightId = it.rightId,
+                            isManualLearnedScore = it.isManualScore,
                         )
                     }
                 }
@@ -30845,6 +30846,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 yomi = it.input,
                                 leftId = it.leftId,
                                 rightId = it.rightId,
+                                isManualLearnedScore = it.isManualScore,
                             )
                         }
                     }
@@ -31003,6 +31005,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 yomi = entity.input,
                                 leftId = entity.leftId,
                                 rightId = entity.rightId,
+                                isManualLearnedScore = entity.isManualScore,
                             )
                         }
                 }

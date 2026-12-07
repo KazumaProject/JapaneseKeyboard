@@ -33,4 +33,6 @@ data class Candidate(
     val correctionMask: Int = 0,
     /** True when the path ends with an incomplete/unnatural tail signal (high EOS cost, unknown, or tail typo). */
     val tailIncompleteSignal: Boolean = false,
+    /** True when backed by a learned entry whose score was manually fixed by the user. */
+    val isManualLearnedScore: Boolean = false,
 )
