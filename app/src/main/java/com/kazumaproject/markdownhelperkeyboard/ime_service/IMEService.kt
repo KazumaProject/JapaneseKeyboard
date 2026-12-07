@@ -30806,7 +30806,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             string = it.out,
                             type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
                             length = (it.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
-                            score = LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength),
+                            score = LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength, suggestionLearnRepository.currentEventSeq),
                             yomi = it.input,
                             leftId = it.leftId,
                             rightId = it.rightId,
@@ -30945,7 +30945,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 string = it.out,
                                 type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
                                 length = (it.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
-                                score = LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength),
+                                score = LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength, suggestionLearnRepository.currentEventSeq),
                                 yomi = it.input,
                                 leftId = it.leftId,
                                 rightId = it.rightId,
@@ -31094,7 +31094,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     val nowMs = System.currentTimeMillis()
                     suggestionLearnRepository.findExactMatchesForConversion(insertString)
                         .filter { PersonalCandidateMerger.shouldPinExactLearned(it, activeLearningStrength) }
-                        .map { it to LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength) }
+                        .map { it to LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength, suggestionLearnRepository.currentEventSeq) }
                         .sortedWith(
                             compareBy<Pair<com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity, Int>> { it.second }
                                 .thenByDescending { it.first.lastUsedAt }

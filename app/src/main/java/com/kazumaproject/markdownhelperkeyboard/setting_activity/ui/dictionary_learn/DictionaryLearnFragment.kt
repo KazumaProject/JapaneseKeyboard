@@ -27,11 +27,10 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.textfield.TextInputEditText
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentLearnDictionaryBinding
 import com.kazumaproject.markdownhelperkeyboard.learning.adapter.LearnDictionaryAdapter
+import com.kazumaproject.markdownhelperkeyboard.learning.backup.LearnDictionaryBackupCodec
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnBigramRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
@@ -329,7 +328,11 @@ class DictionaryLearnFragment : Fragment() {
                 return@launch
             }
             try {
-                val jsonString = Gson().toJson(wordsToExport)
+                val currentEventSeq = learnRepository.getCurrentEventSeq()
+                val jsonString = LearnDictionaryBackupCodec.encode(
+                    entries = wordsToExport,
+                    lastEventSeq = currentEventSeq,
+                )
                 requireContext().contentResolver.openFileDescriptor(uri, "w")?.use {
                     FileOutputStream(it.fileDescriptor).use { fos ->
                         fos.write(jsonString.toByteArray(Charsets.UTF_8))
@@ -362,21 +365,14 @@ class DictionaryLearnFragment : Fragment() {
                 }
 
                 if (jsonString != null) {
-                    val type = object : TypeToken<List<LearnEntity>>() {}.type
-                    val words: List<LearnEntity> = Gson().fromJson(jsonString, type)
-                    val wordsToInsert = words.map {
-                        it.copy(
-                            id = null,
-                            usageCount = it.usageCount.coerceAtLeast(1),
-                            explicitCount = it.explicitCount.coerceAtLeast(0),
-                            penaltyCount = it.penaltyCount.coerceAtLeast(0),
-                            baseScore = if (it.baseScore > 0) it.baseScore else it.score.coerceIn(2500, 7500),
-                        )
-                    }
-                    learnRepository.mergeImportedEntries(wordsToInsert)
+                    val payload = LearnDictionaryBackupCodec.decode(jsonString)
+                    learnRepository.mergeImportedEntries(
+                        learnDataList = payload.entries,
+                        importedEventSeqBaseline = payload.lastEventSeq,
+                    )
                     Toast.makeText(
                         context,
-                        "${words.size}${getString(R.string.import_text_string)}",
+                        "${payload.entries.size}${getString(R.string.import_text_string)}",
                         Toast.LENGTH_SHORT
                     ).show()
                 }

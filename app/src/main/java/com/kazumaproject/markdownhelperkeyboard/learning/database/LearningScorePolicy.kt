@@ -18,6 +18,8 @@ object LearningScorePolicy {
         val minEffectiveCost: Int,
         val wordHalfLifeDays: Double,
         val phraseHalfLifeDays: Double,
+        val wordEventHalfLife: Double,
+        val phraseEventHalfLife: Double,
         val explicitBaseBonus: Double,
         val implicitBaseBonus: Double,
         val freqWeight: Double,
@@ -33,6 +35,8 @@ object LearningScorePolicy {
         minEffectiveCost = MIN_EFFECTIVE_COST,
         wordHalfLifeDays = 30.0,
         phraseHalfLifeDays = 14.0,
+        wordEventHalfLife = 0.0,
+        phraseEventHalfLife = 0.0,
         explicitBaseBonus = 900.0,
         implicitBaseBonus = 250.0,
         freqWeight = 550.0,
@@ -48,6 +52,8 @@ object LearningScorePolicy {
         minEffectiveCost = 1400,
         wordHalfLifeDays = 14.0,
         phraseHalfLifeDays = 7.0,
+        wordEventHalfLife = 400.0,
+        phraseEventHalfLife = 150.0,
         explicitBaseBonus = 450.0,
         implicitBaseBonus = 120.0,
         freqWeight = 400.0,
@@ -63,6 +69,8 @@ object LearningScorePolicy {
         minEffectiveCost = 2000,
         wordHalfLifeDays = 7.0,
         phraseHalfLifeDays = 3.0,
+        wordEventHalfLife = 150.0,
+        phraseEventHalfLife = 60.0,
         explicitBaseBonus = 180.0,
         implicitBaseBonus = 50.0,
         freqWeight = 240.0,
@@ -151,6 +159,7 @@ object LearningScorePolicy {
         entity: LearnEntity,
         nowMs: Long = System.currentTimeMillis(),
         strength: LearningStrength = LearningStrength.HIGH,
+        currentEventSeq: Long = 0L,
     ): Int {
         if (entity.isManualScore) return entity.score.coerceAtLeast(0)
 
@@ -160,7 +169,20 @@ object LearningScorePolicy {
         val elapsedMs = if (entity.lastUsedAt > 0L) (nowMs - entity.lastUsedAt).coerceAtLeast(0L) else 0L
         val elapsedDays = elapsedMs / MILLIS_PER_DAY
         val halfLife = if (entity.isPhrase) profile.phraseHalfLifeDays else profile.wordHalfLifeDays
-        val decay = 0.5.pow(elapsedDays / halfLife)
+        val timeDecay = 0.5.pow(elapsedDays / halfLife)
+
+        val eventHalfLife = if (entity.isPhrase) profile.phraseEventHalfLife else profile.wordEventHalfLife
+        val eventDecay = if (
+            eventHalfLife > 0.0 &&
+            currentEventSeq > 0L &&
+            entity.lastUsedEventSeq > 0L
+        ) {
+            val elapsedEvents = (currentEventSeq - entity.lastUsedEventSeq).coerceAtLeast(0L)
+            0.5.pow(elapsedEvents / eventHalfLife)
+        } else {
+            1.0
+        }
+        val decay = minOf(timeDecay, eventDecay)
 
         val usage = entity.usageCount.coerceAtLeast(1)
         val explicit = entity.explicitCount.coerceAtLeast(0)
@@ -197,8 +219,9 @@ object LearningScorePolicy {
         prefixLength: Int,
         nowMs: Long = System.currentTimeMillis(),
         strength: LearningStrength = LearningStrength.HIGH,
+        currentEventSeq: Long = 0L,
     ): Int {
         val extraChars = (entity.input.length - prefixLength).coerceAtLeast(0)
-        return effectiveCost(entity, nowMs, strength) + extraChars * PREDICTION_EXTRA_CHAR_PENALTY
+        return effectiveCost(entity, nowMs, strength, currentEventSeq) + extraChars * PREDICTION_EXTRA_CHAR_PENALTY
     }
 }

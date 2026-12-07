@@ -523,8 +523,9 @@ class KanaKanjiEngine {
                         )
                     )
                 }
+                val learningEventSeq = learnRepository?.currentEventSeq ?: 0L
                 for ((sPos, learnedWord) in learnMatches) {
-                    val dynamicScore = com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy.effectiveCost(learnedWord, learningNowMs, learningStrength)
+                    val dynamicScore = com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy.effectiveCost(learnedWord, learningNowMs, learningStrength, learningEventSeq)
                     val source = if (com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy.isStrongLearned(learnedWord, learningStrength)) {
                         com.kazumaproject.graph.CandidateSource.LEARNED_DICTIONARY
                     } else {

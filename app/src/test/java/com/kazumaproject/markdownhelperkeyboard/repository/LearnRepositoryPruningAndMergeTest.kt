@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.repository
 
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnDao
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
+import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEventSeqMeta
 import com.kazumaproject.markdownhelperkeyboard.learning.model.LearnResult
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LastLearnedCommitGuard
 import kotlinx.coroutines.flow.Flow
@@ -164,6 +165,27 @@ class LearnRepositoryPruningAndMergeTest {
         override suspend fun getAllSuspend(): List<LearnEntity> = rows.toList()
 
         override suspend fun countAll(): Int = rows.size
+
+        private var persistedEventSeq: Long? = null
+
+        override suspend fun maxLastUsedEventSeq(): Long = rows.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
+
+        override suspend fun getPersistedEventSeq(): Long? = persistedEventSeq
+
+        override suspend fun upsertPersistedEventSeq(meta: LearnEventSeqMeta) {
+            persistedEventSeq = meta.lastEventSeq
+        }
+
+        override suspend fun shiftLastUsedEventSeq(delta: Long): Int {
+            var count = 0
+            for (i in rows.indices) {
+                if (rows[i].lastUsedEventSeq > 0L) {
+                    rows[i] = rows[i].copy(lastUsedEventSeq = rows[i].lastUsedEventSeq + delta)
+                    count++
+                }
+            }
+            return count
+        }
 
         override suspend fun insertAll(learnDataList: List<LearnEntity>) {
             learnDataList.forEach { insert(it) }

@@ -26,6 +26,7 @@ data class LearnEntity(
     val explicitCount: Int = 0,
     val penaltyCount: Int = 0,
     val isManualScore: Boolean = false,
+    val lastUsedEventSeq: Long = 0L,
     @PrimaryKey(autoGenerate = true)
     val id: Int? = null
 )
