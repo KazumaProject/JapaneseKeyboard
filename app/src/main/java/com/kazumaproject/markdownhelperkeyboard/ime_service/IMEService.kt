@@ -6886,11 +6886,52 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    /**
+     * 手のひら対策: キーボードより下の帯（下の余白とナビゲーションバーの分）で始まったジェスチャーでは、
+     * 帯のポインターを取り除き、あとから押した指を新しい押し始めとしてキーボードに渡す（[PalmBandTouchFilter]）。
+     */
+    private var imeTouchCallbackWindow: android.view.Window? = null
+
+    private fun installImeWindowTouchCallback() {
+        val imeWindow = window.window ?: return
+        if (imeTouchCallbackWindow === imeWindow) return
+        val original = imeWindow.callback ?: return
+        imeTouchCallbackWindow = imeWindow
+        val filter = PalmBandTouchFilter(
+            isInPalmBand = ::isInPalmBand,
+            deliver = { event -> original.dispatchTouchEvent(event) },
+        )
+        imeWindow.callback = object : android.view.Window.Callback by original {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean = filter.onTouchEvent(event)
+        }
+    }
+
+    /**
+     * 画面座標 (rawX, rawY) が、表示中のキーボードより下の帯にあるか。
+     * 帯の上端は、見えているキーボード本体（テンキー・スミレ入力など）の下端の最大値。
+     * フローティングキーボードのときや、本体が見えていないときは帯なし（false）。
+     */
+    private fun isInPalmBand(@Suppress("UNUSED_PARAMETER") rawX: Float, rawY: Float): Boolean {
+        if (isKeyboardFloatingMode == true) return false
+        val mainView = mainLayoutBinding ?: return false
+        val location = IntArray(2)
+        val bottom = listOf(
+            mainView.customLayoutDefault, mainView.keyboardView, mainView.qwertyView,
+            mainView.gojuonView, mainView.morseView, mainView.keyboardSymbolView,
+        ).filter { it.isShown && it.height > 0 }
+            .maxOfOrNull { view ->
+                view.getLocationOnScreen(location)
+                location[1] + view.height * view.scaleY
+            } ?: return false
+        return rawY >= bottom
+    }
+
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
         lastAppliedUpdatingLayoutKey = null
         beginKeyboardTrial(editorInfo)
         stopSplitKeyboard()
         super.onStartInputView(editorInfo, restarting)
+        installImeWindowTouchCallback()
         flickInputPreviewCoordinator.cancel(restore = true)
         clearZeroQueryAllState(refresh = false)
         // The input view can restart without onStartInput() after returning from settings.
