@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
 import kotlin.math.sqrt
 
@@ -190,14 +191,20 @@ object JointCandidateFusion {
         hasExternalContext: Boolean = false,
         rawInputLength: Int = candidates.firstOrNull()?.reading?.length ?: 0,
         hasRightContext: Boolean = false,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): List<FusedCandidate>? {
         if (candidates.isEmpty() || lmScores.size != candidates.size) return null
         for (s in lmScores) {
             if (s.isNaN() || s.isInfinite()) return null
         }
 
+        val hasAnyContext = hasExternalContext || hasRightContext
+        fun isPinnedExact(c: RerankCandidateInput): Boolean =
+            c.isUserOrLearnedExact &&
+                !(c.isLearnedExactOnly && hasAnyContext && learningStrength != LearningStrength.HIGH)
+
         val channels = Array(candidates.size) { classifyChannel(candidates[it]) }
-        val incumbentIdx = candidates.indexOfFirst { !it.isUserOrLearnedExact }
+        val incumbentIdx = candidates.indexOfFirst { !isPinnedExact(it) }
         val incumbent = if (incumbentIdx >= 0) candidates[incumbentIdx] else null
         val incumbentIsClean = incumbentIdx >= 0 && channels[incumbentIdx] == EditChannel.CLEAN
         val incumbentLm = if (incumbentIdx >= 0) lmScores[incumbentIdx] else Float.NEGATIVE_INFINITY
@@ -226,7 +233,7 @@ object JointCandidateFusion {
                 lmScores[i] >= bestCleanLm + config.cleanTypoNatGate &&
                 c.viterbiCost <= incumbent.viterbiCost + config.cleanTypoMaxViterbiExcess
             val suppress = incumbentIsClean &&
-                !c.isUserOrLearnedExact &&
+                !isPinnedExact(c) &&
                 ch != EditChannel.CLEAN &&
                 !(hasExternalContext && ch == EditChannel.PURE_OMISSION) &&
                 !canRescueBrokenClean
@@ -290,11 +297,13 @@ object JointCandidateFusion {
             )
         }
 
-        // Partition protected exact user/learned candidates so they are always pinned at Rank #1.
-        val protectedExact = scored.filter { it.input.isUserOrLearnedExact }
+        // Partition protected exact user/learned candidates so they are pinned at Rank #1.
+        // Learned-only entries may unpin when context is present under MEDIUM/LOW so Nazuna
+        // and learned Viterbi cost discounts collaborate instead of bypassing context.
+        val protectedExact = scored.filter { isPinnedExact(it.input) }
         val incumbentSurface = incumbent?.surface
         val unProtected = scored
-            .filterNot { it.input.isUserOrLearnedExact }
+            .filterNot { isPinnedExact(it.input) }
             .sortedByDescending { it.finalScore }
             .toMutableList()
 

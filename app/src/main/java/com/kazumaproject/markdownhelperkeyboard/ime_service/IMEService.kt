@@ -418,6 +418,7 @@ import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
 import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LastLearnedCommitGuard
+import com.kazumaproject.markdownhelperkeyboard.learning.session.LearnedCandidateRejectionDetector
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LearningFragment
 import com.kazumaproject.markdownhelperkeyboard.ng_word.NgWordMatcher
 import com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord
@@ -19925,6 +19926,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             layerBVerified = emptyList(),
             maxPoolSize = 12,
             beamCandidates = beamCandidates,
+            learningStrength = learningStrength,
+            hasExternalContext = JointCandidateFusion.hasEffectiveExternalContext(lc, rc),
         )
         val reranked = if (deepPool.size > 1) {
             runCatching {
@@ -21426,6 +21429,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 layerACandidates = baseDisplayedCandidates,
                 layerBVerified = resolvedVerified,
                 maxPoolSize = rerankerMaxK,
+                learningStrength = learningStrength,
+                hasExternalContext = hasEffectiveContext,
             )
             if (basePool.size > 1) {
                 candidateReranker.getCachedRerank(lc, rc, insertString, rerankerStyle, basePool)
@@ -23895,6 +23900,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 layerACandidates = candidates,
                 layerBVerified = emptyList(),
                 maxPoolSize = appPreference.joint_ime_reranker_max_candidates_preference,
+                learningStrength = learningStrength,
+                hasExternalContext = JointCandidateFusion.hasEffectiveExternalContext(segLeft, segRight),
             )
             if (pool.size > 1) {
                 val reranked = candidateReranker.getCachedRerank(segLeft, segRight, targetSegment.reading, style, pool)
@@ -28800,6 +28807,27 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentInputMode: InputMode,
         position: Int
     ) {
+        if (currentInputMode == InputMode.ModeJapanese && isLearningWriteEnabled() && position > 0) {
+            val displayed = suggestionAdapter?.suggestions.orEmpty()
+            val skipped = LearnedCandidateRejectionDetector.findSkippedTopLearnedCandidate(
+                reading = insertString,
+                selectedOutput = candidateString,
+                selectedIndex = position,
+                displayedCandidates = displayed,
+            )
+            if (skipped != null) {
+                val nowMs = System.currentTimeMillis()
+                ioScope.launch {
+                    runCatching {
+                        learnRepository.applyNegativeFeedback(
+                            input = skipped.first,
+                            output = skipped.second,
+                            nowMs = nowMs,
+                        )
+                    }
+                }
+            }
+        }
         recordCandidateLearning(
             currentInputMode = currentInputMode,
             originalReading = insertString + stringInTail.get(),
@@ -28808,6 +28836,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             candidate = candidate,
             candidateIndex = position,
             complete = stringInTail.get().isEmpty(),
+            explicitlySelected = true,
         )
         commitLearnedCandidate(insertString, candidateString)
     }
@@ -29182,10 +29211,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             conversionLearningSession.cancel()
             return
         }
+        val skippedTopLearned = mutableListOf<Pair<String, String>>()
         conversionLearningSession.beginIfNeeded(originalReading)
         segments.forEach { segment ->
             val candidate = segment.overrideDisplayCandidate
                 ?: segment.candidates.getOrNull(segment.selectedIndex)
+            if (segment.selectedIndex > 0) {
+                LearnedCandidateRejectionDetector.findSkippedTopLearnedCandidate(
+                    reading = segment.reading,
+                    selectedOutput = segment.displayText,
+                    selectedIndex = segment.selectedIndex,
+                    displayedCandidates = segment.candidates,
+                )?.let { skippedTopLearned += it }
+            }
             conversionLearningSession.record(
                 LearningFragment(
                     reading = segment.reading,
@@ -29198,12 +29236,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
             )
         }
+        if (skippedTopLearned.isNotEmpty()) {
+            val nowMs = System.currentTimeMillis()
+            ioScope.launch {
+                runCatching {
+                    learnRepository.applyNegativeFeedbackBatch(skippedTopLearned, nowMs = nowMs)
+                }
+            }
+        }
         if (complete) persistCompletedLearningSession()
     }
 
     private fun persistCompletedLearningSession() {
         val completed = conversionLearningSession.finishWithContext(
             learnFirstCandidate = learnFirstCandidateDictionaryPreference == true,
+            learningStrength = learningStrength,
         ) ?: return
         val allowMixedSymbolsAndNumbers = learnDictionaryAllowMixedSymbolsNumbersPreference
         val nowMs = System.currentTimeMillis()

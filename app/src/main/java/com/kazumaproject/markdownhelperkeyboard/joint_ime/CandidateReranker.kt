@@ -25,6 +25,8 @@ data class RerankCandidateInput(
     val isUserOrLearnedExact: Boolean,
     val isStandaloneUnigram: Boolean,
     val sourceBucket: CandidatePoolBucket = CandidatePoolBucket.LAYER_A_BASE,
+    /** True when exact protection comes solely from automatic learned history (not user dict/template/macro). */
+    val isLearnedExactOnly: Boolean = false,
 )
 
 /** Raw batch log-likelihood result returned by a PROSE LM scorer backend. */
