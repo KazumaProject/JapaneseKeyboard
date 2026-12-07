@@ -733,27 +733,29 @@ class GraphBuilder {
                 val yomiLen = m[off + 6]
                 val tango = String(u, tangoOff, tangoLen)
                 val yomiStr = if (tangoOff == yomiOff && tangoLen == yomiLen) tango else String(u, yomiOff, yomiLen)
-                addOrUpdateNode(
-                    graph,
-                    endIndex,
-                    Node(
-                        correctionMask = correctionMask,
-                        l = leftId,
-                        r = rightId,
-                        score = cost,
-                        f = cost,
-                        g = cost,
-                        tango = tango,
-                        yomiUsed = yomiStr,
-                        len = yomiLen.toShort(),
-                        sPos = sPos,
-                        mozcAttributes = mozcAttributesFor(leftId),
-                    ),
-                    graphNodeDedupMode,
-                    graphNodeTrace,
-                    str,
-                    traceSource,
-                )
+                if (!isTruncatedPos1924NoFragment(leftId, rightId, tango, yomiStr)) {
+                    addOrUpdateNode(
+                        graph,
+                        endIndex,
+                        Node(
+                            correctionMask = correctionMask,
+                            l = leftId,
+                            r = rightId,
+                            score = cost,
+                            f = cost,
+                            g = cost,
+                            tango = tango,
+                            yomiUsed = yomiStr,
+                            len = yomiLen.toShort(),
+                            sPos = sPos,
+                            mozcAttributes = mozcAttributesFor(leftId),
+                        ),
+                        graphNodeDedupMode,
+                        graphNodeTrace,
+                        str,
+                        traceSource,
+                    )
+                }
                 nativeNodeCursor++
             }
         }

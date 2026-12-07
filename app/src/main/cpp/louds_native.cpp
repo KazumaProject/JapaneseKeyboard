@@ -887,6 +887,23 @@ void NativeSystemDictionary::searchSystemGraph(
 
     const int32_t total_tokens = static_cast<int32_t>(token_pos_indices.size());
 
+    auto isTruncatedPos1924NoFragment = [&](
+        int16_t left_id,
+        int16_t right_id,
+        int32_t token_node_id,
+        const uint16_t* yomi_ptr,
+        int32_t yomi_len
+    ) -> bool {
+        if (left_id != 1924 || right_id != 1924 || token_node_id < 0 || yomi_len <= 0) {
+            return false;
+        }
+        if (yomi_ptr[yomi_len - 1] != 0x306E) {
+            return false;
+        }
+        tangoGetLetter(token_node_id, scratch.tango_tmp);
+        return scratch.tango_tmp.size() == 2 && scratch.tango_tmp[1] == 0x306E;
+    };
+
     auto appendYomiAndTango = [&](
         int32_t kind,
         int32_t s_pos,
@@ -898,6 +915,11 @@ void NativeSystemDictionary::searchSystemGraph(
         int32_t yomi_len,
         int32_t yomi_off_cached
     ) {
+        const int16_t left_id = token_left_ids[static_cast<size_t>(pos_idx)];
+        const int16_t right_id = token_right_ids[static_cast<size_t>(pos_idx)];
+        if (isTruncatedPos1924NoFragment(left_id, right_id, token_node_id, yomi_ptr, yomi_len)) {
+            return;
+        }
         const int32_t yomi_off = (yomi_off_cached >= 0) ? yomi_off_cached : static_cast<int32_t>(out.utf16_buf.size());
         if (yomi_off_cached < 0) {
             out.utf16_buf.insert(out.utf16_buf.end(), yomi_ptr, yomi_ptr + yomi_len);
@@ -924,8 +946,8 @@ void NativeSystemDictionary::searchSystemGraph(
             kind,
             s_pos,
             end_index,
-            token_left_ids[static_cast<size_t>(pos_idx)],
-            token_right_ids[static_cast<size_t>(pos_idx)],
+            left_id,
+            right_id,
             cost,
             tango_off,
             tango_len,
@@ -965,6 +987,12 @@ void NativeSystemDictionary::searchSystemGraph(
         if (!getTokenRange(term_id, start_r, end_r)) return;
         int32_t selected = 0;
         for (int32_t ti = start_r; ti < end_r; ++ti) {
+            const int16_t pos_idx = token_pos_indices[static_cast<size_t>(ti)];
+            const int16_t left_id = token_left_ids[static_cast<size_t>(pos_idx)];
+            const int16_t right_id = token_right_ids[static_cast<size_t>(pos_idx)];
+            if (isTruncatedPos1924NoFragment(left_id, right_id, token_node_ids.get(ti), yomi_ptr, yomi_len)) {
+                continue;
+            }
             const int16_t wc = token_word_costs[static_cast<size_t>(ti)];
             int32_t ins = selected;
             while (ins > 0 && wc < token_word_costs[static_cast<size_t>(top_scratch[ins - 1])]) {

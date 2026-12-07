@@ -91,6 +91,67 @@ class CleanSentenceRegressionTest {
     }
 
     @Test
+    fun truncatedPos1924NoFragmentsAreExcludedAcrossPredictionAndExactPaths() = runBlocking {
+        val predCfg = PredictionConfig(
+            japanesePredictionEnabled = true,
+            aggressiveness = PredictionAggressiveness.STANDARD,
+        )
+        val sakuraCandidates = engine.getCandidates(
+            input = "さくら",
+            n = 16,
+            enabledDictionaryCategories = emptySet(),
+            userDictionaryRepository = userDict,
+            learnRepository = null,
+            isOmissionSearchEnable = true,
+            enableTypoCorrectionJapaneseFlick = true,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+            beamWidth = 20,
+            predictionConfig = predCfg,
+        )
+        org.junit.Assert.assertFalse(
+            "Truncated POS 1924 fragment 桜の must not appear in さくら predictions",
+            sakuraCandidates.any { it.string == "桜の" && it.leftId == 1924.toShort() && it.rightId == 1924.toShort() },
+        )
+        for ((reading, forbiddenSurface) in listOf("なかの" to "仲の", "うえの" to "上の")) {
+            val predCands = engine.getCandidates(
+                input = reading,
+                n = 16,
+                enabledDictionaryCategories = emptySet(),
+                userDictionaryRepository = userDict,
+                learnRepository = null,
+                isOmissionSearchEnable = true,
+                enableTypoCorrectionJapaneseFlick = true,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffsetScore = 1900,
+                beamWidth = 20,
+                predictionConfig = predCfg,
+            )
+            org.junit.Assert.assertFalse(
+                "Truncated POS 1924 fragment $forbiddenSurface must not appear in $reading prediction candidates",
+                predCands.any { it.string == forbiddenSurface && it.leftId == 1924.toShort() && it.rightId == 1924.toShort() },
+            )
+            val convCands = engine.getCandidatesWithoutPrediction(
+                input = reading,
+                n = 16,
+                enabledDictionaryCategories = emptySet(),
+                userDictionaryRepository = userDict,
+                learnRepository = null,
+                isOmissionSearchEnable = true,
+                enableTypoCorrectionJapaneseFlick = true,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffsetScore = 1900,
+                beamWidth = 20,
+                predictionConfig = predCfg.copy(japanesePredictionEnabled = false),
+            )
+            org.junit.Assert.assertFalse(
+                "Truncated POS 1924 fragment $forbiddenSurface must not appear in $reading conversion candidates",
+                convCands.any { it.string == forbiddenSurface && it.leftId == 1924.toShort() && it.rightId == 1924.toShort() },
+            )
+        }
+    }
+
+    @Test
     fun diagnoseCleanSentencesAcrossPipelineStages() = runBlocking {
         val lexFile = resolveLexFile()
         org.junit.Assume.assumeTrue("Lexical scorer asset not found", lexFile != null && lexFile.isFile)

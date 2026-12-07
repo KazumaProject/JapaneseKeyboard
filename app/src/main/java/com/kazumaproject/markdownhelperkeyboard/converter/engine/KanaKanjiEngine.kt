@@ -1978,32 +1978,10 @@ class KanaKanjiEngine {
         val predictiveSearchResult: List<Candidate> =
             buildPredictiveCandidatesIncludingSystemUser(input, predictionConfig)
 
-        val yomiPartListDeferred: List<Candidate> = yomiPartOfDeferred.flatMap { yomi ->
-            val termId = systemYomiTrie.getTermId(
-                systemYomiTrie.getNodeIndex(
-                    yomi,
-                    systemSuccinctBitVectorLBSYomi,
-                ), systemSuccinctBitVectorIsLeafYomi
-            )
-            systemTokenArray.getListDictionaryByYomiTermId(
-                termId, succinctBitVector = systemSuccinctBitVectorTokenArray
-            ).map {
-                Candidate(
-                    string = when (it.nodeId) {
-                        -2 -> yomi
-                        -1 -> yomi.hiraToKata()
-                        else -> systemTangoTrie.getLetter(
-                            it.nodeId, systemSuccinctBitVectorTangoLBS
-                        )
-                    },
-                    type = if (yomi.length == input.length) 2 else 5,
-                    length = yomi.length.toUByte(),
-                    score = it.wordCost.toInt(),
-                    leftId = systemTokenArray.leftIds[it.posTableIndex.toInt()],
-                    rightId = systemTokenArray.rightIds[it.posTableIndex.toInt()]
-                )
-            }
-        }
+        val yomiPartListDeferred: List<Candidate> = buildSystemYomiPartCandidates(
+            input = input,
+            yomiPartOfDeferred = yomiPartOfDeferred,
+        )
 
         val readingCorrectionListDeferred: List<Candidate> =
             readingCorrectionCommonPrefixDeferred.flatMap { yomi ->
@@ -2533,32 +2511,10 @@ class KanaKanjiEngine {
         val predictiveSearchResult: List<Candidate> =
             buildPredictiveCandidatesIncludingSystemUser(input, predictionConfig)
 
-        val yomiPartListDeferred: List<Candidate> = yomiPartOfDeferred.flatMap { yomi ->
-            val termId = systemYomiTrie.getTermId(
-                systemYomiTrie.getNodeIndex(
-                    yomi,
-                    systemSuccinctBitVectorLBSYomi,
-                ), systemSuccinctBitVectorIsLeafYomi
-            )
-            systemTokenArray.getListDictionaryByYomiTermId(
-                termId, succinctBitVector = systemSuccinctBitVectorTokenArray
-            ).map {
-                Candidate(
-                    string = when (it.nodeId) {
-                        -2 -> yomi
-                        -1 -> yomi.hiraToKata()
-                        else -> systemTangoTrie.getLetter(
-                            it.nodeId, systemSuccinctBitVectorTangoLBS
-                        )
-                    },
-                    type = if (yomi.length == input.length) 2 else 5,
-                    length = yomi.length.toUByte(),
-                    score = it.wordCost.toInt(),
-                    leftId = systemTokenArray.leftIds[it.posTableIndex.toInt()],
-                    rightId = systemTokenArray.rightIds[it.posTableIndex.toInt()]
-                )
-            }
-        }
+        val yomiPartListDeferred: List<Candidate> = buildSystemYomiPartCandidates(
+            input = input,
+            yomiPartOfDeferred = yomiPartOfDeferred,
+        )
 
         val readingCorrectionListDeferred: List<Candidate> =
             readingCorrectionCommonPrefixDeferred.flatMap { yomi ->
@@ -3075,32 +3031,10 @@ class KanaKanjiEngine {
         val predictiveSearchResult: List<Candidate> =
             buildPredictiveCandidatesIncludingSystemUser(input, predictionConfig)
 
-        val yomiPartListDeferred: List<Candidate> = yomiPartOfDeferred.flatMap { yomi ->
-            val termId = systemYomiTrie.getTermId(
-                systemYomiTrie.getNodeIndex(
-                    yomi,
-                    systemSuccinctBitVectorLBSYomi,
-                ), systemSuccinctBitVectorIsLeafYomi
-            )
-            systemTokenArray.getListDictionaryByYomiTermId(
-                termId, succinctBitVector = systemSuccinctBitVectorTokenArray
-            ).map {
-                Candidate(
-                    string = when (it.nodeId) {
-                        -2 -> yomi
-                        -1 -> yomi.hiraToKata()
-                        else -> systemTangoTrie.getLetter(
-                            it.nodeId, systemSuccinctBitVectorTangoLBS
-                        )
-                    },
-                    type = if (yomi.length == input.length) 2 else 5,
-                    length = yomi.length.toUByte(),
-                    score = it.wordCost.toInt(),
-                    leftId = systemTokenArray.leftIds[it.posTableIndex.toInt()],
-                    rightId = systemTokenArray.rightIds[it.posTableIndex.toInt()]
-                )
-            }
-        }
+        val yomiPartListDeferred: List<Candidate> = buildSystemYomiPartCandidates(
+            input = input,
+            yomiPartOfDeferred = yomiPartOfDeferred,
+        )
 
         val readingCorrectionListDeferred: List<Candidate> =
             readingCorrectionCommonPrefixDeferred.flatMap { yomi ->
@@ -3609,32 +3543,10 @@ class KanaKanjiEngine {
         val predictiveSearchResult: List<Candidate> =
             buildPredictiveCandidatesIncludingSystemUser(input, predictionConfig)
 
-        val yomiPartListDeferred: List<Candidate> = yomiPartOfDeferred.flatMap { yomi ->
-            val termId = systemYomiTrie.getTermId(
-                systemYomiTrie.getNodeIndex(
-                    yomi,
-                    systemSuccinctBitVectorLBSYomi,
-                ), systemSuccinctBitVectorIsLeafYomi
-            )
-            systemTokenArray.getListDictionaryByYomiTermId(
-                termId, succinctBitVector = systemSuccinctBitVectorTokenArray
-            ).map {
-                Candidate(
-                    string = when (it.nodeId) {
-                        -2 -> yomi
-                        -1 -> yomi.hiraToKata()
-                        else -> systemTangoTrie.getLetter(
-                            it.nodeId, systemSuccinctBitVectorTangoLBS
-                        )
-                    },
-                    type = if (yomi.length == input.length) 2 else 5,
-                    length = yomi.length.toUByte(),
-                    score = it.wordCost.toInt(),
-                    leftId = systemTokenArray.leftIds[it.posTableIndex.toInt()],
-                    rightId = systemTokenArray.rightIds[it.posTableIndex.toInt()]
-                )
-            }
-        }
+        val yomiPartListDeferred: List<Candidate> = buildSystemYomiPartCandidates(
+            input = input,
+            yomiPartOfDeferred = yomiPartOfDeferred,
+        )
 
         val readingCorrectionListDeferred: List<Candidate> =
             readingCorrectionCommonPrefixDeferred.flatMap { yomi ->
@@ -4238,32 +4150,10 @@ class KanaKanjiEngine {
             emptyList()
         }
 
-        val yomiPartListDeferred: List<Candidate> = yomiPartOfDeferred.flatMap { yomi ->
-            val termId = systemYomiTrie.getTermId(
-                systemYomiTrie.getNodeIndex(
-                    yomi,
-                    systemSuccinctBitVectorLBSYomi,
-                ), systemSuccinctBitVectorIsLeafYomi
-            )
-            systemTokenArray.getListDictionaryByYomiTermId(
-                termId, succinctBitVector = systemSuccinctBitVectorTokenArray
-            ).map {
-                Candidate(
-                    string = when (it.nodeId) {
-                        -2 -> yomi
-                        -1 -> yomi.hiraToKata()
-                        else -> systemTangoTrie.getLetter(
-                            it.nodeId, systemSuccinctBitVectorTangoLBS
-                        )
-                    },
-                    type = if (yomi.length == input.length) 2 else 5,
-                    length = yomi.length.toUByte(),
-                    score = it.wordCost.toInt(),
-                    leftId = systemTokenArray.leftIds[it.posTableIndex.toInt()],
-                    rightId = systemTokenArray.rightIds[it.posTableIndex.toInt()]
-                )
-            }
-        }
+        val yomiPartListDeferred: List<Candidate> = buildSystemYomiPartCandidates(
+            input = input,
+            yomiPartOfDeferred = yomiPartOfDeferred,
+        )
 
         val readingCorrectionListDeferred: List<Candidate> =
             readingCorrectionCommonPrefixDeferred.flatMap { yomi ->
@@ -4767,32 +4657,10 @@ class KanaKanjiEngine {
             emptyList()
         }
 
-        val yomiPartListDeferred: List<Candidate> = yomiPartOfDeferred.flatMap { yomi ->
-            val termId = systemYomiTrie.getTermId(
-                systemYomiTrie.getNodeIndex(
-                    yomi,
-                    systemSuccinctBitVectorLBSYomi,
-                ), systemSuccinctBitVectorIsLeafYomi
-            )
-            systemTokenArray.getListDictionaryByYomiTermId(
-                termId, succinctBitVector = systemSuccinctBitVectorTokenArray
-            ).map {
-                Candidate(
-                    string = when (it.nodeId) {
-                        -2 -> yomi
-                        -1 -> yomi.hiraToKata()
-                        else -> systemTangoTrie.getLetter(
-                            it.nodeId, systemSuccinctBitVectorTangoLBS
-                        )
-                    },
-                    type = if (yomi.length == input.length) 2 else 5,
-                    length = yomi.length.toUByte(),
-                    score = it.wordCost.toInt(),
-                    leftId = systemTokenArray.leftIds[it.posTableIndex.toInt()],
-                    rightId = systemTokenArray.rightIds[it.posTableIndex.toInt()]
-                )
-            }
-        }
+        val yomiPartListDeferred: List<Candidate> = buildSystemYomiPartCandidates(
+            input = input,
+            yomiPartOfDeferred = yomiPartOfDeferred,
+        )
 
         val readingCorrectionListDeferred: List<Candidate> =
             readingCorrectionCommonPrefixDeferred.flatMap { yomi ->
@@ -5827,6 +5695,46 @@ class KanaKanjiEngine {
             ?: return emptyList()
         return yomiTrie.predictiveSearch(input, succinctBitVector, maxReadingLength)
             .filter { it.length > input.length }
+    }
+
+    private fun buildSystemYomiPartCandidates(
+        input: String,
+        yomiPartOfDeferred: List<String>,
+    ): List<Candidate> = yomiPartOfDeferred.flatMap { yomi ->
+        val termId = systemYomiTrie.getTermId(
+            systemYomiTrie.getNodeIndex(
+                yomi,
+                systemSuccinctBitVectorLBSYomi,
+            ),
+            systemSuccinctBitVectorIsLeafYomi,
+        )
+        systemTokenArray.getListDictionaryByYomiTermId(
+            termId,
+            succinctBitVector = systemSuccinctBitVectorTokenArray,
+        ).mapNotNull { token ->
+            val pos = token.posTableIndex.toInt()
+            val leftId = systemTokenArray.leftIds[pos]
+            val rightId = systemTokenArray.rightIds[pos]
+            val surface = when (token.nodeId) {
+                -2 -> yomi
+                -1 -> yomi.hiraToKata()
+                else -> systemTangoTrie.getLetter(
+                    token.nodeId,
+                    systemSuccinctBitVectorTangoLBS,
+                )
+            }
+            if (GraphBuilder.isTruncatedPos1924NoFragment(leftId, rightId, surface, yomi)) {
+                return@mapNotNull null
+            }
+            Candidate(
+                string = surface,
+                type = if (yomi.length == input.length) 2 else 5,
+                length = yomi.length.toUByte(),
+                score = token.wordCost.toInt(),
+                leftId = leftId,
+                rightId = rightId,
+            )
+        }
     }
 
     private fun buildPredictiveCandidatesIncludingSystemUser(
