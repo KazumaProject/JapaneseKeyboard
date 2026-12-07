@@ -177,6 +177,14 @@ class LearnRepositoryPruningAndMergeTest {
             .filter { it.input >= prefix && it.input < prefixUpperBound }
             .take(limit)
 
+        override suspend fun predictiveSearchByInputForStrength(
+            prefix: String,
+            prefixUpperBound: String,
+            strengthLevel: Int,
+            allowOneShotPhrase: Int,
+            allowMediumShortExplicit: Int,
+        ): List<LearnEntity> = rows.filter { it.input >= prefix && it.input < prefixUpperBound }
+
         override suspend fun findCommonPrefixes(searchTerm: String): List<LearnEntity> =
             rows.filter { searchTerm.startsWith(it.input) }
 

@@ -89,6 +89,10 @@ object SettingSearchIndex {
     )
 
     private val extraKeywordsByKey = mapOf(
+        "learn_dictionary_strength_preference" to listOf(
+            "learning", "learn", "strength", "dictionary", "high", "medium", "low", "off",
+            "学習", "学習辞書", "学習の強さ", "高", "中", "低", "なし",
+        ),
         "floating_keyboard_hide_button_position" to listOf(
             "floating", "hide", "arrow", "position", "フローティング", "下向き矢印", "やじるし", "隠す", "位置",
         ),
@@ -637,6 +641,7 @@ object SettingSearchIndex {
             }
             if (key.startsWith("live_conversion_candidate_yomi_")) add("settings_theme_enable_live_conversion_link")
             if (key == "composing_guide_show_live_reading" || key == "composing_guide_text_size_setting") add("settings_theme_enable_composing_guide_link")
+            if (key in setOf("learn_first_candidate_dictionary_preference", "learn_dictionary_allow_mixed_symbols_numbers_preference")) add("learn_dictionary_strength_preference")
             if (key in setOf("enable_prediction_search_learn_dictionary_preference", "learn_prediction_preference", "learn_dictionary_prediction_candidate_limit_preference")) add("settings_engine_enable_learning_dictionary_link")
             if (key in setOf("user_dictionary_prefix_match_number", "user_dictionary_prediction_candidate_limit_preference")) add("settings_engine_enable_user_dictionary_link")
             if (key.startsWith("keyboard_touch_effect_") && key != "keyboard_touch_effect_type_preference") {

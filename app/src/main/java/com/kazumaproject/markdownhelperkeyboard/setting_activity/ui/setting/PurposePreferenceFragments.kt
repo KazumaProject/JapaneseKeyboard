@@ -388,7 +388,7 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
             }
         }
         listOf(
-            "settings_engine_enable_learning_dictionary_link" to "learn_dictionary_preference",
+            "settings_engine_enable_learning_dictionary_link" to "learn_dictionary_strength_preference",
             "settings_engine_enable_user_dictionary_link" to "user_dictionary_preference",
         ).forEach { (link, parent) ->
             findPreference<Preference>(link)?.setOnPreferenceClickListener {
@@ -437,7 +437,8 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
     }
 
     private val dictionaryListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "learn_dictionary_preference" ||
+        if (key == "learn_dictionary_strength_preference" ||
+            key == "learn_dictionary_preference" ||
             key == "user_dictionary_preference" ||
             key == "enable_typo_correction_japanese_flick_keyboard_preference" ||
             key == "omission_search_preference" ||
@@ -462,7 +463,11 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
 
     private fun syncDictionaryDependencies() {
         val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
-        val learningEnabled = preferences.getBoolean("learn_dictionary_preference", true)
+        val learningEnabled = com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength.resolve(
+            storedStrength = preferences.getString("learn_dictionary_strength_preference", null),
+            hasLegacyEnabledKey = preferences.contains("learn_dictionary_preference"),
+            legacyEnabled = preferences.getBoolean("learn_dictionary_preference", true),
+        ).isEnabled
         val userEnabled = preferences.getBoolean("user_dictionary_preference", true)
         findPreference<Preference>("enable_prediction_search_learn_dictionary_preference")?.isEnabled = learningEnabled
         findPreference<Preference>("user_dictionary_prefix_match_number")?.isEnabled = userEnabled

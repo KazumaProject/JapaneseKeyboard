@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.zeroquery
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnBigramEntity
 import com.kazumaproject.markdownhelperkeyboard.repository.CustomZeroQueryRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnBigramRepository
@@ -16,16 +17,18 @@ class ZeroQueryLookupUseCase(
         key: String,
         allowLearnedBigram: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): List<Candidate> {
         if (key.isBlank()) return emptyList()
 
         val customCandidates = customZeroQueryRepository.lookup(key)
             .map { it.toCandidate() }
-        val learnedCandidates = if (allowLearnedBigram && learnBigramRepository != null) {
+        val learnedCandidates = if (allowLearnedBigram && learningStrength.isEnabled && learnBigramRepository != null) {
             learnBigramRepository.lookupZeroQueryNext(
                 prevOut = key,
                 limit = LearnBigramRepository.DEFAULT_ZERO_QUERY_LIMIT,
                 nowMs = nowMs,
+                strength = learningStrength,
             ).map { it.toZeroQueryCandidate() }
         } else {
             emptyList()

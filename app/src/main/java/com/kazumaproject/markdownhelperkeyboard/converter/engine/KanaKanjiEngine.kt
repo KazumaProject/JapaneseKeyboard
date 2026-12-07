@@ -48,6 +48,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.trace.BoundaryTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.CandidateTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.ConversionTrace
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.ForwardDpTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.GraphNodeTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.PenaltyTrace
@@ -365,6 +366,7 @@ class KanaKanjiEngine {
         bunsetsuSeparation: Boolean = false,
         predictionConfig: PredictionConfig = PredictionConfig(),
         expectedRevision: Long = 0L,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): Candidate? {
         val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
         if (bridge.disableResidentSessionForTest || !bridge.isAvailable) return null
@@ -392,6 +394,7 @@ class KanaKanjiEngine {
                 userDictionaryRepository = userDictionaryRepository,
                 userEmpty = userEmpty,
                 learnRepository = learnRepository,
+                learningStrength = learningStrength,
             )
         ) return null
         session.clearEphemeralTail()
@@ -448,10 +451,15 @@ class KanaKanjiEngine {
         userDictionaryRepository: UserDictionaryRepository,
         userEmpty: Boolean,
         learnRepository: LearnRepository?,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): Boolean {
         val userRev = userDictionaryRepository.conversionRevision
-        val learnRev = learnRepository?.conversionRevision ?: -1L
-        val hasLearn = learnRepository != null
+        val hasLearn = learnRepository != null && learningStrength.isEnabled
+        val learnRev = if (hasLearn) {
+            (learnRepository!!.conversionRevision * 31L) + learningStrength.ordinal
+        } else {
+            -1L
+        }
         if (
             session.lastUserDictRevision != userRev ||
             session.lastLearnDictRevision != learnRev ||
@@ -488,8 +496,8 @@ class KanaKanjiEngine {
             } else {
                 emptyList()
             }
-            val learnMatches = if (learnRepository != null) {
-                runCatching { learnRepository.findSuffixMatchesForConversion(input, endPos) }.getOrNull().orEmpty()
+            val learnMatches = if (hasLearn) {
+                runCatching { learnRepository!!.findSuffixMatchesForConversion(input, endPos) }.getOrNull().orEmpty()
             } else {
                 emptyList()
             }
@@ -516,8 +524,8 @@ class KanaKanjiEngine {
                     )
                 }
                 for ((sPos, learnedWord) in learnMatches) {
-                    val dynamicScore = com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy.effectiveCost(learnedWord, learningNowMs)
-                    val source = if (com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy.isStrongLearned(learnedWord)) {
+                    val dynamicScore = com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy.effectiveCost(learnedWord, learningNowMs, learningStrength)
+                    val source = if (com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy.isStrongLearned(learnedWord, learningStrength)) {
                         com.kazumaproject.graph.CandidateSource.LEARNED_DICTIONARY
                     } else {
                         com.kazumaproject.graph.CandidateSource.WEAK_LEARNED_DICTIONARY
@@ -626,6 +634,7 @@ class KanaKanjiEngine {
         expectedRevision: Long = 0L,
         normalizeNumeralCounter: Boolean = true,
         allowTailPrediction: Boolean = true,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): BunsetsuCandidateResult? {
         val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
         if (bridge.disableResidentSessionForTest || !bridge.isAvailable) return null
@@ -652,6 +661,7 @@ class KanaKanjiEngine {
                 userDictionaryRepository = userDictionaryRepository,
                 userEmpty = userEmpty,
                 learnRepository = learnRepository,
+                learningStrength = learningStrength,
             )
         ) return null
 
@@ -1602,6 +1612,7 @@ class KanaKanjiEngine {
         spatialPriors: List<SpatialCharPrior?>? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
         expectedRevision: Long = 0L,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
         lastResidentExactHit = false
@@ -1614,6 +1625,7 @@ class KanaKanjiEngine {
             enabledDictionaryCategories = enabledDictionaryCategories,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             omissionSearchOffsetScore = omissionSearchOffsetScore,
@@ -1642,6 +1654,7 @@ class KanaKanjiEngine {
             succinctBitVectorTangoLBS = systemSuccinctBitVectorTangoLBS,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             classifiedDictionaries = activeClassifiedDictionaries(enabledDictionaryCategories),
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
@@ -2108,6 +2121,7 @@ class KanaKanjiEngine {
         spatialPriors: List<SpatialCharPrior?>? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
         expectedRevision: Long = 0L,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
         lastResidentExactHit = false
@@ -2120,6 +2134,7 @@ class KanaKanjiEngine {
             enabledDictionaryCategories = enabledDictionaryCategories,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             omissionSearchOffsetScore = omissionSearchOffsetScore,
@@ -2147,6 +2162,7 @@ class KanaKanjiEngine {
             succinctBitVectorTangoLBS = systemSuccinctBitVectorTangoLBS,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             classifiedDictionaries = activeClassifiedDictionaries(enabledDictionaryCategories),
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
@@ -2649,6 +2665,7 @@ class KanaKanjiEngine {
         spatialPriors: List<SpatialCharPrior?>? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
         expectedRevision: Long = 0L,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
         lastResidentExactHit = false
@@ -2661,6 +2678,7 @@ class KanaKanjiEngine {
             enabledDictionaryCategories = enabledDictionaryCategories,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             omissionSearchOffsetScore = omissionSearchOffsetScore,
@@ -2688,6 +2706,7 @@ class KanaKanjiEngine {
             succinctBitVectorTangoLBS = systemSuccinctBitVectorTangoLBS,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             classifiedDictionaries = activeClassifiedDictionaries(enabledDictionaryCategories),
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
@@ -3171,6 +3190,7 @@ class KanaKanjiEngine {
         spatialPriors: List<SpatialCharPrior?>? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
         expectedRevision: Long = 0L,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
         lastResidentExactHit = false
@@ -3183,6 +3203,7 @@ class KanaKanjiEngine {
             enabledDictionaryCategories = enabledDictionaryCategories,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             omissionSearchOffsetScore = omissionSearchOffsetScore,
@@ -3211,6 +3232,7 @@ class KanaKanjiEngine {
             succinctBitVectorTangoLBS = systemSuccinctBitVectorTangoLBS,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             classifiedDictionaries = activeClassifiedDictionaries(enabledDictionaryCategories),
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
@@ -3665,6 +3687,7 @@ class KanaKanjiEngine {
         beamWidth: Int,
         enabledDictionaryCategories: Set<DictionaryCategory> = emptySet(),
         learnRepository: LearnRepository? = null,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): ZenzaiDrafts {
         val context = currentCoroutineContext()
         val graph = buildWholeInputGraph(
@@ -3672,6 +3695,7 @@ class KanaKanjiEngine {
             enabledDictionaryCategories = enabledDictionaryCategories,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             isOmissionSearchEnable = false,
             enableTypoCorrectionJapaneseFlick = false,
             typoCorrectionOffsetScore = 0,
@@ -3707,6 +3731,7 @@ class KanaKanjiEngine {
         beamWidth: Int,
         graphState: GraphBuilder.SessionState?,
         spatialPriors: List<SpatialCharPrior?>? = null,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ) = graphBuilder.constructGraph(
         input,
         systemYomiTrie,
@@ -3718,6 +3743,7 @@ class KanaKanjiEngine {
         succinctBitVectorTangoLBS = systemSuccinctBitVectorTangoLBS,
         userDictionaryRepository = userDictionaryRepository,
         learnRepository = learnRepository,
+        learningStrength = learningStrength,
         classifiedDictionaries = activeClassifiedDictionaries(enabledDictionaryCategories),
         isOmissionSearchEnable = isOmissionSearchEnable,
         enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
@@ -3747,6 +3773,7 @@ class KanaKanjiEngine {
         isOmissionSearchEnable: Boolean = false,
         enableTypoCorrectionJapaneseFlick: Boolean = false,
         spatialPriors: List<SpatialCharPrior?>? = null,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
         val graph = buildWholeInputGraph(
@@ -3754,6 +3781,7 @@ class KanaKanjiEngine {
             enabledDictionaryCategories = enabledDictionaryCategories,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             typoCorrectionOffsetScore = typoCorrectionOffsetScore,
@@ -3803,6 +3831,7 @@ class KanaKanjiEngine {
         spatialPriors: List<SpatialCharPrior?>? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
         expectedRevision: Long = 0L,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
         lastResidentExactHit = false
@@ -3815,6 +3844,7 @@ class KanaKanjiEngine {
             enabledDictionaryCategories = enabledDictionaryCategories,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             omissionSearchOffsetScore = omissionSearchOffsetScore,
@@ -3833,6 +3863,7 @@ class KanaKanjiEngine {
             enabledDictionaryCategories = enabledDictionaryCategories,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             typoCorrectionOffsetScore = typoCorrectionOffsetScore,
@@ -4278,6 +4309,7 @@ class KanaKanjiEngine {
         spatialPriors: List<SpatialCharPrior?>? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
         expectedRevision: Long = 0L,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
         lastResidentExactHit = false
@@ -4290,6 +4322,7 @@ class KanaKanjiEngine {
             enabledDictionaryCategories = enabledDictionaryCategories,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             omissionSearchOffsetScore = omissionSearchOffsetScore,
@@ -4313,6 +4346,7 @@ class KanaKanjiEngine {
             succinctBitVectorTangoLBS = systemSuccinctBitVectorTangoLBS,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
+            learningStrength = learningStrength,
             classifiedDictionaries = activeClassifiedDictionaries(enabledDictionaryCategories),
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,

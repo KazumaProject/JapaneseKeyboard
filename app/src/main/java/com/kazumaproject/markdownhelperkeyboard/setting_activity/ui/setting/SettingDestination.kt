@@ -608,7 +608,7 @@ object SettingDestinations {
         "n_gram_rule_preference",
         "candidate_order_override_preference",
         "ng_word_preference",
-        "learn_dictionary_preference",
+        "learn_dictionary_strength_preference",
         "incognito_mode_detection_preference",
         "show_learned_candidates_in_incognito_preference",
         "user_dictionary_preference",

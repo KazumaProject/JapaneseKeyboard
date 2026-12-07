@@ -366,6 +366,15 @@
     <string name="learn_dictionary_title">学習辞書</string>
     <string name="learn_dictionary_summary_on">学習辞書を有効化\n学習した変換候補を表示します</string>
     <string name="learn_dictionary_summary_off">学習辞書を無効化\n学習した変換候補を表示しません</string>
+    <string name="learn_dictionary_strength_title">学習の強さ</string>
+    <string name="learn_dictionary_strength_high">高</string>
+    <string name="learn_dictionary_strength_medium">中</string>
+    <string name="learn_dictionary_strength_low">低</string>
+    <string name="learn_dictionary_strength_off">なし</string>
+    <string name="learn_dictionary_strength_summary_high">高 — 変換した語を即座に強く優先して学習します</string>
+    <string name="learn_dictionary_strength_summary_medium">中 — 繰り返し使う語をバランスよく優先し、1回きりの誤学習を抑えます</string>
+    <string name="learn_dictionary_strength_summary_low">低 — 辞書と文脈を優先しつつ、よく使う語だけを控えめに後押しします</string>
+    <string name="learn_dictionary_strength_summary_off">なし — 学習の記録と候補への反映を停止します</string>
     <string name="incognito_mode_detection_title">シークレットモードの検知</string>
     <string name="incognito_mode_detection_summary_on">入力先が個人用学習の無効化を要求したとき、アイコンを表示し、新しい学習を保存しません。</string>
     <string name="incognito_mode_detection_summary_off">入力先からの個人用学習無効化要求を無視します。</string>

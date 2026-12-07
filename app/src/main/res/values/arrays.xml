@@ -85,6 +85,20 @@
         <item>aggressive</item>
     </string-array>
 
+    <string-array name="learn_dictionary_strength_entries">
+        <item>@string/learn_dictionary_strength_high</item>
+        <item>@string/learn_dictionary_strength_medium</item>
+        <item>@string/learn_dictionary_strength_low</item>
+        <item>@string/learn_dictionary_strength_off</item>
+    </string-array>
+
+    <string-array name="learn_dictionary_strength_values">
+        <item>high</item>
+        <item>medium</item>
+        <item>low</item>
+        <item>off</item>
+    </string-array>
+
     <string-array name="keyboard_background_image_display_mode_entries">
         <item>@string/keyboard_background_image_display_mode_fit</item>
         <item>@string/keyboard_background_image_display_mode_center_crop</item>

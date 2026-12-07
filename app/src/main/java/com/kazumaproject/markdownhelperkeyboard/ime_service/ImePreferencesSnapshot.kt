@@ -14,6 +14,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionAggre
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.UtilityCandidateConfig
 import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateConfig
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSettings
 import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
@@ -75,6 +76,7 @@ data class ImePreferencesSnapshot(
     val isOmissionSearchEnable: Boolean,
     val delayTime: Int,
     val isLearnDictionaryMode: Boolean,
+    val learningStrength: LearningStrength = if (isLearnDictionaryMode) LearningStrength.HIGH else LearningStrength.OFF,
     val incognitoModeDetectionPreference: Boolean,
     val showLearnedCandidatesInIncognitoPreference: Boolean,
     val isUserDictionaryEnable: Boolean,
@@ -375,7 +377,8 @@ data class ImePreferencesSnapshot(
                 flickEditorPreviewDelayMillis = appPreference.flick_editor_preview_delay_ms,
                 isOmissionSearchEnable = appPreference.omission_search_preference ?: false,
                 delayTime = appPreference.time_same_pronounce_typing_preference ?: 1000,
-                isLearnDictionaryMode = appPreference.learn_dictionary_preference ?: true,
+                isLearnDictionaryMode = appPreference.learningStrength.isEnabled,
+                learningStrength = appPreference.learningStrength,
                 incognitoModeDetectionPreference =
                     appPreference.incognito_mode_detection_preference,
                 showLearnedCandidatesInIncognitoPreference =
