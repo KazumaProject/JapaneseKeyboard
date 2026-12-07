@@ -856,6 +856,16 @@ int32_t NativeConversionSession::addNodeAtPos(
         ? (input_u16_.data() + yomi_off)
         : (om_yomi_arena_.data() + yomi_off);
 
+    // Filter truncated POS 1924 (名詞,固有名詞,地域,一般) two-char "Xの" fragments bundled in
+    // upstream system dictionaries (e.g., 仲の, 上の, 桜の) so re-importing upstream assets keeps
+    // normal surname/place conversions (中野, 上野, 桜野) intact without binary asset patches.
+    if (l == 1924 && r == 1924 && token_nid >= 0 && yomi_len > 0 && yptr[yomi_len - 1] == 0x306E) {
+        dict_->tangoGetLetter(token_nid, tango_tmp_);
+        if (tango_tmp_.size() == 2 && tango_tmp_[1] == 0x306E) {
+            return -1;
+        }
+    }
+
     int32_t materialized_off = -1;
     int16_t materialized_len = 0;
     const uint16_t* tptr = nullptr;
