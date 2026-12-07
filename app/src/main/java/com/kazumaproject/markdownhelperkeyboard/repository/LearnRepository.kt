@@ -42,12 +42,14 @@ class LearnRepository @Inject constructor(
     }
 
     suspend fun deleteById(id: Int) {
+        ensureEventSeqInitialized()
         learnDao.deleteById(id)
         invalidateConversionSnapshot()
     }
 
     suspend fun insertStrict(entry: LearnEntity) {
         learnDao.insertStrict(entry)
+        recordExplicitEventSeqIfPresent(entry.lastUsedEventSeq)
         invalidateConversionBucketsForInputs(listOf(entry.input))
     }
 
@@ -76,11 +78,44 @@ class LearnRepository @Inject constructor(
 
     private suspend fun ensureEventSeqInitializedLocked(): Long {
         if (!eventSeqInitialized) {
-            val maxSeq = runCatching { learnDao.maxLastUsedEventSeq() }.getOrDefault(0L).coerceAtLeast(0L)
-            eventSeqCounter.updateAndGet { current -> maxOf(current, maxSeq) }
+            val maxTableSeq = try {
+                learnDao.maxLastUsedEventSeq().coerceAtLeast(0L)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                0L
+            }
+            val persistedSeq = try {
+                (learnDao.getPersistedEventSeq() ?: 0L).coerceAtLeast(0L)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                0L
+            }
+            val baseline = maxOf(maxTableSeq, persistedSeq)
+            eventSeqCounter.updateAndGet { current -> maxOf(current, baseline) }
+            if (baseline > persistedSeq) {
+                try {
+                    learnDao.persistEventSeq(baseline)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
+            }
             eventSeqInitialized = true
         }
         return eventSeqCounter.get()
+    }
+
+    private suspend fun recordExplicitEventSeqIfPresent(maxSeq: Long) {
+        if (maxSeq <= 0L) return
+        eventSeqMutex.withLock {
+            val current = ensureEventSeqInitializedLocked()
+            if (maxSeq > current) {
+                eventSeqCounter.updateAndGet { existing -> maxOf(existing, maxSeq) }
+                learnDao.persistEventSeq(maxSeq)
+            }
+        }
     }
 
     private val snapshotStateLock = Any()
@@ -90,11 +125,13 @@ class LearnRepository @Inject constructor(
 
     suspend fun insertLearnedData(learnData: LearnEntity) {
         learnDao.insert(learnData)
+        recordExplicitEventSeqIfPresent(learnData.lastUsedEventSeq)
         invalidateConversionBucketsForInputs(listOf(learnData.input))
     }
 
     suspend fun insertAll(learnDataList: List<LearnEntity>) {
         learnDao.insertAll(learnDataList)
+        recordExplicitEventSeqIfPresent(learnDataList.maxOfOrNull { it.lastUsedEventSeq } ?: 0L)
         invalidateConversionSnapshot()
     }
 
@@ -191,6 +228,10 @@ class LearnRepository @Inject constructor(
             val stamped = eligibleEntries.map { entry ->
                 if (entry.lastUsedEventSeq > 0L) entry else entry.copy(lastUsedEventSeq = commitEventSeq)
             }
+            val maxStampedSeq = stamped.maxOfOrNull { it.lastUsedEventSeq } ?: commitEventSeq
+            if (maxStampedSeq > commitEventSeq) {
+                eventSeqCounter.updateAndGet { current -> maxOf(current, maxStampedSeq) }
+            }
             val inserted = learnDao.upsertLearningEntriesWithResult(stamped)
             stamped to inserted
         }
@@ -207,6 +248,7 @@ class LearnRepository @Inject constructor(
         nowMs: Long = System.currentTimeMillis(),
     ) {
         if (plan.isEmpty) return
+        ensureEventSeqInitialized()
         val affectedInputs = HashSet<String>()
         for ((input, output) in plan.toDelete) {
             if (learnDao.deleteByInputAndOutput(input, output) > 0) {
@@ -389,13 +431,14 @@ class LearnRepository @Inject constructor(
     suspend fun allSuspend(): List<LearnEntity> = learnDao.getAllSuspend()
 
     suspend fun delete(learnData: LearnEntity) {
+        ensureEventSeqInitialized()
         learnDao.delete(learnData)
         invalidateConversionBucketsForInputs(listOf(learnData.input))
     }
 
     suspend fun deleteAll() {
         eventSeqMutex.withLock {
-            learnDao.deleteAll()
+            learnDao.deleteAllWithEventSeqReset()
             eventSeqCounter.set(0L)
             eventSeqInitialized = true
         }
@@ -403,17 +446,20 @@ class LearnRepository @Inject constructor(
     }
 
     suspend fun deleteByInput(input: String): Int {
+        ensureEventSeqInitialized()
         return learnDao.deleteByInput(input)
             .also { invalidateConversionBucketsForInputs(listOf(input)) }
     }
 
     suspend fun deleteByInputAndOutput(input: String, output: String): Int {
+        ensureEventSeqInitialized()
         return learnDao.deleteByInputAndOutput(input, output)
             .also { invalidateConversionBucketsForInputs(listOf(input)) }
     }
 
     suspend fun deleteMatchingEntries(pairs: List<Pair<String, String>>): List<Pair<String, String>> {
         if (pairs.isEmpty()) return emptyList()
+        ensureEventSeqInitialized()
         val deleted = mutableListOf<Pair<String, String>>()
         for ((input, output) in pairs.distinct()) {
             if (input.isEmpty() || output.isEmpty()) continue

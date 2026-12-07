@@ -76,6 +76,13 @@ class LearnMigration54To55Test {
                     assertTrue(cursor.moveToFirst())
                     assertEquals(42L, cursor.getLong(0))
                 }
+
+            db.execSQL("INSERT INTO learn_event_seq_meta (id, lastEventSeq) VALUES (1, 10000)")
+            db.query("SELECT lastEventSeq FROM learn_event_seq_meta WHERE id = 1")
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(10_000L, cursor.getLong(0))
+                }
         } finally {
             helper.close()
             context.deleteDatabase(name)

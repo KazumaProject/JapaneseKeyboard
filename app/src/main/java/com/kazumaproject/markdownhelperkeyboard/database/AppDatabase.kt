@@ -33,6 +33,7 @@ import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnBigramDao
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnBigramEntity
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnDao
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
+import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEventSeqMeta
 import com.kazumaproject.markdownhelperkeyboard.ngram_rule.database.NgramRuleDao
 import com.kazumaproject.markdownhelperkeyboard.ngram_rule.database.NgramRuleEntity
 import com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord
@@ -60,6 +61,7 @@ import com.kazumaproject.markdownhelperkeyboard.zeroquery.custom.CustomZeroQuery
 @Database(
     entities = [
         LearnEntity::class,
+        LearnEventSeqMeta::class,
         LearnBigramEntity::class,
         ClickedSymbol::class,
         UserWord::class,
@@ -123,6 +125,15 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_54_55 = object : Migration(54, 55) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `learn_table` ADD COLUMN `lastUsedEventSeq` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `learn_event_seq_meta` (
+                        `id` INTEGER NOT NULL,
+                        `lastEventSeq` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
             }
         }
 

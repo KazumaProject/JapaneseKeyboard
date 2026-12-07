@@ -58,6 +58,21 @@ interface LearnDao {
     @Query("SELECT COALESCE(MAX(lastUsedEventSeq), 0) FROM learn_table")
     suspend fun maxLastUsedEventSeq(): Long
 
+    @Query("SELECT lastEventSeq FROM learn_event_seq_meta WHERE id = 1")
+    suspend fun getPersistedEventSeq(): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPersistedEventSeq(meta: LearnEventSeqMeta)
+
+    suspend fun persistEventSeq(seq: Long) {
+        upsertPersistedEventSeq(
+            LearnEventSeqMeta(
+                id = LearnEventSeqMeta.SINGLETON_ID,
+                lastEventSeq = seq.coerceAtLeast(0L),
+            ),
+        )
+    }
+
     @Query("UPDATE learn_table SET lastUsedEventSeq = lastUsedEventSeq + :delta WHERE lastUsedEventSeq > 0")
     suspend fun shiftLastUsedEventSeq(delta: Long): Int
 
@@ -215,6 +230,13 @@ interface LearnDao {
                 updateLearnedData(merged.copy(score = nextScore))
             }
         }
+        val maxEventSeq = learnDataList.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
+        if (maxEventSeq > 0L) {
+            val currentPersisted = getPersistedEventSeq() ?: 0L
+            if (maxEventSeq > currentPersisted) {
+                persistEventSeq(maxEventSeq)
+            }
+        }
         return insertedKeys
     }
 
@@ -225,6 +247,10 @@ interface LearnDao {
     ) {
         if (localShiftDelta > 0L) {
             shiftLastUsedEventSeq(localShiftDelta)
+            val currentPersisted = getPersistedEventSeq() ?: 0L
+            if (currentPersisted > 0L) {
+                persistEventSeq(currentPersisted + localShiftDelta)
+            }
         }
         mergeImportedEntries(learnDataList)
     }
@@ -250,7 +276,16 @@ interface LearnDao {
             } else {
                 val mergedManual = existing.isManualScore || incoming.isManualScore
                 val mergedLastUsed = maxOf(existing.lastUsedAt, incoming.lastUsedAt)
-                val mergedLastUsedEventSeq = maxOf(existing.lastUsedEventSeq, incoming.lastUsedEventSeq)
+                val incomingHasNewerUsage =
+                    incoming.lastUsedAt > existing.lastUsedAt ||
+                        incoming.usageCount > existing.usageCount ||
+                        incoming.explicitCount > existing.explicitCount
+                val mergedLastUsedEventSeq = when {
+                    existing.lastUsedEventSeq <= 0L -> incoming.lastUsedEventSeq
+                    incoming.lastUsedEventSeq <= 0L -> existing.lastUsedEventSeq
+                    incomingHasNewerUsage -> maxOf(existing.lastUsedEventSeq, incoming.lastUsedEventSeq)
+                    else -> existing.lastUsedEventSeq
+                }
                 val mergedUsage = maxOf(existing.usageCount, incoming.usageCount)
                 val mergedExplicit = maxOf(existing.explicitCount, incoming.explicitCount)
                 val mergedBase = minOf(
@@ -278,6 +313,13 @@ interface LearnDao {
                     )
                 }
                 updateLearnedData(merged.copy(score = mergedScore))
+            }
+        }
+        val maxEventSeq = learnDataList.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
+        if (maxEventSeq > 0L) {
+            val currentPersisted = getPersistedEventSeq() ?: 0L
+            if (maxEventSeq > currentPersisted) {
+                persistEventSeq(maxEventSeq)
             }
         }
     }
@@ -342,6 +384,12 @@ interface LearnDao {
 
     @Query("DELETE FROM learn_table")
     suspend fun deleteAll()
+
+    @Transaction
+    suspend fun deleteAllWithEventSeqReset() {
+        deleteAll()
+        persistEventSeq(0L)
+    }
 
     @Query("DELETE FROM learn_table WHERE input = :input")
     suspend fun deleteByInput(input: String): Int

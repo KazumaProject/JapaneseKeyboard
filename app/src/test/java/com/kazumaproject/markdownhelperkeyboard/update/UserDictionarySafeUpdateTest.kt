@@ -7,6 +7,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnDao
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
+import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEventSeqMeta
 import com.kazumaproject.markdownhelperkeyboard.learning.model.LearnResult
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnUpdateResult
@@ -218,7 +219,15 @@ private class FakeLearnDao(
 
     override suspend fun countAll(): Int = entries.size
 
+    private var persistedEventSeq: Long? = null
+
     override suspend fun maxLastUsedEventSeq(): Long = entries.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
+
+    override suspend fun getPersistedEventSeq(): Long? = persistedEventSeq
+
+    override suspend fun upsertPersistedEventSeq(meta: LearnEventSeqMeta) {
+        persistedEventSeq = meta.lastEventSeq
+    }
 
     override suspend fun shiftLastUsedEventSeq(delta: Long): Int {
         var count = 0
