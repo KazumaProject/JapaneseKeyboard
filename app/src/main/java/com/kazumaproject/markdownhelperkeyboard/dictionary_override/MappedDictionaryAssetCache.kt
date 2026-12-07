@@ -2,10 +2,11 @@ package com.kazumaproject.markdownhelperkeyboard.dictionary_override
 
 import com.google.gson.JsonParser
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import org.tukaani.xz.XZInputStream
@@ -68,23 +69,47 @@ internal class MappedDictionaryAssetCache(
             if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
                 throw IOException("Cannot create private dictionary directory")
             }
-            val lockFile = File(directory, lockName)
-            RandomAccessFile(lockFile, "rw").close()
-            val temporary = File.createTempFile(temporaryPrefix, ".tmp", directory)
-            activeTemporaryFiles.add(temporary.name)
+            var tempRaf: RandomAccessFile? = null
+            var tempLock: FileLock? = null
+            val temporary: File = withPublishLock(publishLock, lockName) {
+                if (destination.isFile && destination.length() == asset.size) {
+                    if (!staleFilesCleaned) {
+                        cleanStaleFiles(temporaryPrefix)
+                        staleFilesCleaned = true
+                    }
+                    return@synchronized destination
+                }
+                val file = File.createTempFile(temporaryPrefix, ".tmp", directory)
+                activeTemporaryFiles.add(file.name)
+                try {
+                    val raf = RandomAccessFile(file, "rw")
+                    tempRaf = raf
+                    tempLock = raf.channel.lock()
+                    file
+                } catch (error: Throwable) {
+                    runCatching { tempLock?.release() }
+                    runCatching { tempRaf?.close() }
+                    file.delete()
+                    activeTemporaryFiles.remove(file.name)
+                    throw error
+                }
+            }
             try {
-                FileOutputStream(temporary).use { output ->
-                    copyVerified(path) { bytes, count -> output.write(bytes, 0, count) }
-                    output.fd.sync()
-                }
-                if (!temporary.setReadOnly()) {
-                    throw IOException("Cannot mark private dictionary read-only: $path")
-                }
+                val raf = checkNotNull(tempRaf)
+                copyVerified(path) { bytes, count -> raf.write(bytes, 0, count) }
+                raf.fd.sync()
                 withPublishLock(publishLock, lockName) {
                     cleanStaleFiles(temporaryPrefix)
                     if (destination.isFile && destination.length() == asset.size) {
                         staleFilesCleaned = true
                         return@withPublishLock destination
+                    }
+                    tempLock?.release()
+                    tempLock = null
+                    raf.close()
+                    tempRaf = null
+                    if (!temporary.setReadOnly()) {
+                        throw IOException("Cannot mark private dictionary read-only: $path")
                     }
                     if (!temporary.renameTo(destination)) {
                         throw IOException("Cannot publish private dictionary: $path")
@@ -93,6 +118,8 @@ internal class MappedDictionaryAssetCache(
                     destination
                 }
             } finally {
+                runCatching { tempLock?.release() }
+                runCatching { tempRaf?.close() }
                 temporary.delete()
                 activeTemporaryFiles.remove(temporary.name)
             }
@@ -109,11 +136,34 @@ internal class MappedDictionaryAssetCache(
 
     private fun cleanStaleFiles(temporaryPrefix: String) {
         val liveFiles = assets.values.mapTo(HashSet()) { it.sha256 }
-        directory.listFiles()?.filter {
-            // Other concurrent extractions in this process can still be writing their own temp file.
-            (it.name.startsWith(temporaryPrefix) && it.name.endsWith(".tmp") && it.name !in activeTemporaryFiles) ||
-                (SHA256.matches(it.name) && it.name !in liveFiles)
-        }?.forEach { it.delete() }
+        directory.listFiles()?.forEach { candidate ->
+            when {
+                SHA256.matches(candidate.name) && candidate.name !in liveFiles -> {
+                    candidate.delete()
+                }
+                candidate.name.startsWith(temporaryPrefix) &&
+                    candidate.name.endsWith(".tmp") &&
+                    candidate.name !in activeTemporaryFiles &&
+                    isOrphanedTemporaryFile(candidate) -> {
+                    candidate.delete()
+                }
+            }
+        }
+    }
+
+    private fun isOrphanedTemporaryFile(candidate: File): Boolean {
+        if (!candidate.isFile) return false
+        return try {
+            RandomAccessFile(candidate, "rw").channel.use { channel ->
+                val lock = channel.tryLock() ?: return false
+                lock.release()
+                true
+            }
+        } catch (_: OverlappingFileLockException) {
+            false
+        } catch (_: IOException) {
+            false
+        }
     }
 
     /** A full/read-only filesystem must not make the bundled dictionary unavailable. */

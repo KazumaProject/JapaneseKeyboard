@@ -12403,6 +12403,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (mainView != null && switchTenkeyEnglishToQwertyIfNeeded(inputMode, mainView)) {
                     return@setOnInputModeChangedListener
                 }
+                if (inputMode == InputMode.ModeEnglish) {
+                    warmUpEnglishEngineForCurrentMode(currentInputEditorInfo)
+                }
                 setTenkeyIconsInHenkanFloating(inputString.value, floatingKeyboardLayoutBinding)
             }
         }
@@ -12618,6 +12621,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         currentInputModeForSession = inputMode
         if (switchTenkeyEnglishToQwertyIfNeeded(inputMode, mainView)) return
+        if (inputMode == InputMode.ModeEnglish) {
+            warmUpEnglishEngineForCurrentMode(currentInputEditorInfo)
+        }
         setTenkeyIconsInHenkan(inputString.value, mainView)
     }
 
@@ -12968,6 +12974,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 currentInputModeForSession = inputMode
                 if (switchTenkeyEnglishToQwertyIfNeeded(inputMode, mainView)) {
                     return@setOnInputModeChangedListener
+                }
+                if (inputMode == InputMode.ModeEnglish) {
+                    warmUpEnglishEngineForCurrentMode(currentInputEditorInfo)
                 }
                 if (floatingView != null) {
                     setTenkeyIconsInHenkanFloating(inputString.value, floatingView)

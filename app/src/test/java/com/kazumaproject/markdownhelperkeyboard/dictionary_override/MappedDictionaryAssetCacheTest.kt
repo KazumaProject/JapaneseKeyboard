@@ -6,6 +6,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -167,6 +168,27 @@ class MappedDictionaryAssetCacheTest {
             finishFirst.countDown()
             executor.shutdownNow()
         }
+    }
+
+    @Test fun staleCleanupPreservesLockedTemporaryFileAndDeletesUnlockedOrphan() {
+        val directory = temp.newFolder()
+        val lockedForeignTmp = File(directory, "dictionary-foreign-active.tmp")
+        val orphanedTmp = File(directory, "dictionary-orphaned.tmp").apply { writeBytes(byteArrayOf(7, 8, 9)) }
+
+        RandomAccessFile(lockedForeignTmp, "rw").use { raf ->
+            raf.channel.lock().use {
+                val file = cache(directory, bytes).fileFor(path)
+                assertArrayEquals(bytes, file.readBytes())
+                assertTrue("Locked temp file from another writer must not be deleted", lockedForeignTmp.exists())
+                assertFalse("Unlocked orphan temp file should be cleaned up", orphanedTmp.exists())
+            }
+        }
+
+        // Once the external lock is released, a subsequent stale cleanup removes the orphan.
+        val updated = bytes + byteArrayOf(2)
+        val file = cache(directory, updated).fileFor(path)
+        assertArrayEquals(updated, file.readBytes())
+        assertFalse("Released orphan temp file should be cleaned up", lockedForeignTmp.exists())
     }
 
     private fun cache(directory: File, data: ByteArray, opens: AtomicInteger = AtomicInteger()): MappedDictionaryAssetCache {

@@ -3,12 +3,14 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service
 import android.content.Context
 import android.text.InputType
 import android.view.ContextThemeWrapper
+import android.view.LayoutInflater
 import android.view.inputmethod.EditorInfo
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ENGLISH
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.EnglishEngine
@@ -83,6 +85,23 @@ class EnglishFirstInputWarmupTest {
             service,
             "setCurrentInputModeForSession",
             ClassParameter.from(InputMode::class.java, InputMode.ModeEnglish),
+        )
+        verify(englishEngine).warmUpDictionariesAsync(eq(true))
+    }
+
+    @Test
+    fun tenKeyEnglishModeSwitchWarmsEnglishEngineWithoutQwertyAutoSwitch() {
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value =
+            TenKeyQWERTYMode.Default
+        Reflect.setField(service, "tenkeyQWERTYSwitchNumber", false)
+        val mainView = MainLayoutBinding.inflate(LayoutInflater.from(context))
+        Reflect.setField(service, "mainLayoutBinding", mainView)
+
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleTenKeyInputModeChanged",
+            ClassParameter.from(InputMode::class.java, InputMode.ModeEnglish),
+            ClassParameter.from(MainLayoutBinding::class.java, mainView),
         )
         verify(englishEngine).warmUpDictionariesAsync(eq(true))
     }
