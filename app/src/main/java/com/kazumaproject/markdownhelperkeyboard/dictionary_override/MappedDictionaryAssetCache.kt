@@ -145,6 +145,9 @@ internal class MappedDictionaryAssetCache(
                     candidate.name.endsWith(".tmp") &&
                     candidate.name !in activeTemporaryFiles &&
                     isOrphanedTemporaryFile(candidate) -> {
+                    if (!candidate.canWrite()) {
+                        candidate.setWritable(true)
+                    }
                     candidate.delete()
                 }
             }
@@ -153,6 +156,10 @@ internal class MappedDictionaryAssetCache(
 
     private fun isOrphanedTemporaryFile(candidate: File): Boolean {
         if (!candidate.isFile) return false
+        // Active writers keep temporary files writable until publish inside withPublishLock.
+        // A read-only .tmp seen while holding publishLock can only come from a crashed publish
+        // between setReadOnly() and renameTo().
+        if (!candidate.canWrite()) return true
         return try {
             RandomAccessFile(candidate, "rw").channel.use { channel ->
                 val lock = channel.tryLock() ?: return false

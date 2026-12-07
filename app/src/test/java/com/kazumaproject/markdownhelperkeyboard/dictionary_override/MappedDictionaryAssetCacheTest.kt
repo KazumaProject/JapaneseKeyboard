@@ -191,6 +191,21 @@ class MappedDictionaryAssetCacheTest {
         assertFalse("Released orphan temp file should be cleaned up", lockedForeignTmp.exists())
     }
 
+    @Test fun staleCleanupDeletesReadOnlyOrphanedTemporaryFile() {
+        val directory = temp.newFolder()
+        val readOnlyOrphan = File(directory, "dictionary-readonly-orphan.tmp").apply {
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+            assertTrue(setReadOnly())
+        }
+
+        val file = cache(directory, bytes).fileFor(path)
+        assertArrayEquals(bytes, file.readBytes())
+        assertFalse(
+            "Read-only orphan temp file left after crash before rename must be cleaned up",
+            readOnlyOrphan.exists(),
+        )
+    }
+
     private fun cache(directory: File, data: ByteArray, opens: AtomicInteger = AtomicInteger()): MappedDictionaryAssetCache {
         val compressed = compress(data)
         return MappedDictionaryAssetCache(directory, manifest(data)) { name ->
