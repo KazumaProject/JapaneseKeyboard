@@ -89,7 +89,7 @@ import com.kazumaproject.markdownhelperkeyboard.zeroquery.custom.CustomZeroQuery
         CustomZeroQueryEntry::class,
         TextMacro::class,
     ],
-    version = 55,
+    version = 56,
     exportSchema = false
 )
 @TypeConverters(
@@ -122,9 +122,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun textMacroDao(): TextMacroDao
 
     companion object {
-        val MIGRATION_54_55 = object : Migration(54, 55) {
+        val MIGRATION_55_56 = object : Migration(55, 56) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE `learn_table` ADD COLUMN `lastUsedEventSeq` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `learn_event_seq_meta` (
@@ -134,6 +133,18 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     """.trimIndent()
                 )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `learn_event_seq_meta` (`id`, `lastEventSeq`)
+                    SELECT 1, COALESCE(MAX(`lastUsedEventSeq`), 0) FROM `learn_table`
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_54_55 = object : Migration(54, 55) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `learn_table` ADD COLUMN `lastUsedEventSeq` INTEGER NOT NULL DEFAULT 0")
             }
         }
 

@@ -3,8 +3,10 @@ package com.kazumaproject.markdownhelperkeyboard.learning.database
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.google.gson.Gson
 import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
+import com.kazumaproject.markdownhelperkeyboard.learning.backup.LearnDictionaryBackupCodec
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -383,5 +385,145 @@ class LearningLruEventDecayRoomTest {
         repo.mergeImportedEntries(newerBackup)
         val starAfterNewerImport = database.learnDao().findByInputAndOutput("ほし", "星")!!
         assertEquals(10_401L, starAfterNewerImport.lastUsedEventSeq)
+    }
+
+    @Test
+    fun backupAfterDeletingLatestWordPreservesEventSeqCounterWhenRestoredToEmptyDb() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceDbName = "learn-backup-source-${System.nanoTime()}.db"
+        val targetDbName = "learn-backup-target-${System.nanoTime()}.db"
+        val now = 1_700_000_000_000L
+        var sourceDb: AppDatabase? = null
+        var targetDb: AppDatabase? = null
+        var reopenedTargetDb: AppDatabase? = null
+        try {
+            sourceDb = Room.databaseBuilder(context, AppDatabase::class.java, sourceDbName)
+                .allowMainThreadQueries()
+                .build()
+            val sourceRepo = LearnRepository(sourceDb.learnDao())
+            val umbrella = LearnEntity(
+                input = "かさ",
+                out = "傘",
+                baseScore = 4500,
+                usageCount = 2,
+                explicitCount = 1,
+                lastUsedAt = now,
+                lastUsedEventSeq = 1L,
+            )
+            val latest = LearnEntity(
+                input = "さいしん",
+                out = "最新",
+                baseScore = 4500,
+                usageCount = 2,
+                explicitCount = 1,
+                lastUsedAt = now,
+                lastUsedEventSeq = 10_000L,
+            )
+            sourceRepo.mergeImportedEntries(listOf(umbrella, latest))
+            val umbrellaCostBefore = LearningScorePolicy.effectiveCost(
+                sourceDb.learnDao().findByInputAndOutput("かさ", "傘")!!,
+                nowMs = now,
+                strength = LearningStrength.MEDIUM,
+                currentEventSeq = sourceRepo.getCurrentEventSeq(),
+            )
+
+            // Delete the latest word (seq 10_000), then export backup JSON.
+            sourceRepo.deleteByInputAndOutput("さいしん", "最新")
+            val exportedJson = LearnDictionaryBackupCodec.encode(
+                entries = sourceRepo.allSuspend(),
+                lastEventSeq = sourceRepo.getCurrentEventSeq(),
+            )
+            sourceDb.close()
+            sourceDb = null
+
+            // Restore into a completely empty target Room DB.
+            targetDb = Room.databaseBuilder(context, AppDatabase::class.java, targetDbName)
+                .allowMainThreadQueries()
+                .build()
+            val targetRepo = LearnRepository(targetDb.learnDao())
+            val decoded = LearnDictionaryBackupCodec.decode(exportedJson)
+            assertEquals(10_000L, decoded.lastEventSeq)
+            assertEquals(1, decoded.entries.size)
+
+            targetRepo.mergeImportedEntries(
+                learnDataList = decoded.entries,
+                importedEventSeqBaseline = decoded.lastEventSeq,
+            )
+            assertEquals(10_000L, targetRepo.currentEventSeq)
+            val restoredUmbrella = targetRepo.findExactMatchesForConversion("かさ").single()
+            assertEquals(1L, restoredUmbrella.lastUsedEventSeq)
+            assertEquals(
+                umbrellaCostBefore,
+                LearningScorePolicy.effectiveCost(
+                    restoredUmbrella,
+                    nowMs = now,
+                    strength = LearningStrength.MEDIUM,
+                    currentEventSeq = targetRepo.currentEventSeq,
+                ),
+            )
+            targetDb.close()
+            targetDb = null
+
+            // Reopen the restored Room DB and verify counter & cost remain intact after restart.
+            reopenedTargetDb = Room.databaseBuilder(context, AppDatabase::class.java, targetDbName)
+                .allowMainThreadQueries()
+                .build()
+            val reopenedRepo = LearnRepository(reopenedTargetDb.learnDao())
+            val reopenedUmbrella = reopenedRepo.findExactMatchesForConversion("かさ").single()
+            assertEquals(10_000L, reopenedRepo.currentEventSeq)
+            assertEquals(
+                umbrellaCostBefore,
+                LearningScorePolicy.effectiveCost(
+                    reopenedUmbrella,
+                    nowMs = now,
+                    strength = LearningStrength.MEDIUM,
+                    currentEventSeq = reopenedRepo.currentEventSeq,
+                ),
+            )
+        } finally {
+            sourceDb?.close()
+            targetDb?.close()
+            reopenedTargetDb?.close()
+            context.deleteDatabase(sourceDbName)
+            context.deleteDatabase(targetDbName)
+        }
+    }
+
+    @Test
+    fun legacyArrayBackupJsonDecodesAndRestoresCleanly() = runBlocking {
+        val now = 1_700_000_000_000L
+        val legacyEntries = listOf(
+            LearnEntity(
+                input = "かさ",
+                out = "傘",
+                baseScore = 4500,
+                usageCount = 2,
+                explicitCount = 1,
+                lastUsedAt = now,
+                lastUsedEventSeq = 1L,
+            ),
+            LearnEntity(
+                input = "さいしん",
+                out = "最新",
+                baseScore = 4500,
+                usageCount = 2,
+                explicitCount = 1,
+                lastUsedAt = now,
+                lastUsedEventSeq = 10_000L,
+            ),
+        )
+        val legacyJson = Gson().toJson(legacyEntries)
+        val decoded = LearnDictionaryBackupCodec.decode(legacyJson)
+        assertEquals(2, decoded.entries.size)
+        assertEquals(10_000L, decoded.lastEventSeq)
+
+        val repo = LearnRepository(database.learnDao())
+        repo.mergeImportedEntries(
+            learnDataList = decoded.entries,
+            importedEventSeqBaseline = decoded.lastEventSeq,
+        )
+        assertEquals(10_000L, repo.currentEventSeq)
+        assertEquals(1L, database.learnDao().findByInputAndOutput("かさ", "傘")!!.lastUsedEventSeq)
+        assertEquals(10_000L, database.learnDao().findByInputAndOutput("さいしん", "最新")!!.lastUsedEventSeq)
     }
 }

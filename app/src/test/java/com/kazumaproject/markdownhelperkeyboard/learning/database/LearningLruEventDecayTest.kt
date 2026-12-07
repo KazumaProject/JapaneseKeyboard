@@ -130,7 +130,7 @@ class LearningLruEventDecayTest {
         var capturedShiftDelta = -1L
         val dao = mock<LearnDao>()
         whenever(dao.maxLastUsedEventSeq()).thenReturn(100L)
-        whenever(dao.mergeImportedEntriesWithLocalShift(any(), any())).doAnswer { invocation ->
+        whenever(dao.mergeImportedEntriesWithLocalShift(any(), any(), any())).doAnswer { invocation ->
             capturedImported = invocation.getArgument(0)
             capturedShiftDelta = invocation.getArgument(1)
             Unit
@@ -179,7 +179,7 @@ class LearningLruEventDecayTest {
         var capturedShiftDelta = -1L
         val dao = mock<LearnDao>()
         whenever(dao.maxLastUsedEventSeq()).thenReturn(20_000L)
-        whenever(dao.mergeImportedEntriesWithLocalShift(any(), any())).doAnswer { invocation ->
+        whenever(dao.mergeImportedEntriesWithLocalShift(any(), any(), any())).doAnswer { invocation ->
             capturedImported = invocation.getArgument(0)
             capturedShiftDelta = invocation.getArgument(1)
             Unit
@@ -205,7 +205,7 @@ class LearningLruEventDecayTest {
         var capturedShiftDelta = -1L
         val dao = mock<LearnDao>()
         whenever(dao.maxLastUsedEventSeq()).thenReturn(0L)
-        whenever(dao.mergeImportedEntriesWithLocalShift(any(), any())).doAnswer { invocation ->
+        whenever(dao.mergeImportedEntriesWithLocalShift(any(), any(), any())).doAnswer { invocation ->
             capturedImported = invocation.getArgument(0)
             capturedShiftDelta = invocation.getArgument(1)
             Unit

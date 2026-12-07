@@ -77,7 +77,15 @@ class LearnMigration54To55Test {
                     assertEquals(42L, cursor.getLong(0))
                 }
 
-            db.execSQL("INSERT INTO learn_event_seq_meta (id, lastEventSeq) VALUES (1, 10000)")
+            // Simulate upgrading a pre-meta v55 DB to v56: table is created and seeded with MAX(lastUsedEventSeq).
+            AppDatabase.MIGRATION_55_56.migrate(db)
+            db.query("SELECT lastEventSeq FROM learn_event_seq_meta WHERE id = 1")
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(42L, cursor.getLong(0))
+                }
+
+            db.execSQL("INSERT OR REPLACE INTO learn_event_seq_meta (id, lastEventSeq) VALUES (1, 10000)")
             db.query("SELECT lastEventSeq FROM learn_event_seq_meta WHERE id = 1")
                 .use { cursor ->
                     assertTrue(cursor.moveToFirst())

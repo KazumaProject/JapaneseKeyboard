@@ -239,6 +239,7 @@ interface LearnDao {
     suspend fun mergeImportedEntriesWithLocalShift(
         learnDataList: List<LearnEntity>,
         localShiftDelta: Long = 0L,
+        targetEventSeq: Long = 0L,
     ) {
         if (localShiftDelta > 0L) {
             shiftLastUsedEventSeq(localShiftDelta)
@@ -248,6 +249,12 @@ interface LearnDao {
             }
         }
         mergeImportedEntries(learnDataList)
+        if (targetEventSeq > 0L) {
+            val currentPersisted = getPersistedEventSeq() ?: 0L
+            if (targetEventSeq > currentPersisted) {
+                persistEventSeq(targetEventSeq)
+            }
+        }
     }
 
     @Transaction

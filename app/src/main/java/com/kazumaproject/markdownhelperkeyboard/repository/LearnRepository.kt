@@ -69,6 +69,9 @@ class LearnRepository @Inject constructor(
     val currentEventSeq: Long
         get() = eventSeqCounter.get()
 
+    /** Ensures the persisted event sequence counter is loaded from Room and returns it. */
+    suspend fun getCurrentEventSeq(): Long = ensureEventSeqInitialized()
+
     private suspend fun ensureEventSeqInitialized(): Long {
         if (eventSeqInitialized) return eventSeqCounter.get()
         return eventSeqMutex.withLock {
@@ -135,11 +138,15 @@ class LearnRepository @Inject constructor(
         invalidateConversionSnapshot()
     }
 
-    suspend fun mergeImportedEntries(learnDataList: List<LearnEntity>) {
+    suspend fun mergeImportedEntries(
+        learnDataList: List<LearnEntity>,
+        importedEventSeqBaseline: Long = 0L,
+    ) {
         if (learnDataList.isEmpty()) return
         eventSeqMutex.withLock {
             val localSeq = ensureEventSeqInitializedLocked()
-            val importedMaxSeq = learnDataList.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
+            val entriesMaxSeq = learnDataList.maxOfOrNull { it.lastUsedEventSeq }?.coerceAtLeast(0L) ?: 0L
+            val importedMaxSeq = maxOf(entriesMaxSeq, importedEventSeqBaseline.coerceAtLeast(0L))
             val localShiftDelta: Long
             val normalizedEntries: List<LearnEntity>
             when {
@@ -171,9 +178,14 @@ class LearnRepository @Inject constructor(
                     }
                 }
             }
-            learnDao.mergeImportedEntriesWithLocalShift(normalizedEntries, localShiftDelta)
-            if (importedMaxSeq > localSeq) {
-                eventSeqCounter.updateAndGet { current -> maxOf(current, importedMaxSeq) }
+            val targetEventSeq = maxOf(localSeq, importedMaxSeq)
+            learnDao.mergeImportedEntriesWithLocalShift(
+                learnDataList = normalizedEntries,
+                localShiftDelta = localShiftDelta,
+                targetEventSeq = targetEventSeq,
+            )
+            if (targetEventSeq > localSeq) {
+                eventSeqCounter.updateAndGet { current -> maxOf(current, targetEventSeq) }
             }
         }
         invalidateConversionSnapshot()
