@@ -55,6 +55,9 @@ interface LearnDao {
     @Query("SELECT COUNT(*) FROM learn_table")
     suspend fun countAll(): Int
 
+    @Query("SELECT COALESCE(MAX(lastUsedEventSeq), 0) FROM learn_table")
+    suspend fun maxLastUsedEventSeq(): Long
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(learnDataList: List<LearnEntity>)
 
@@ -138,6 +141,7 @@ interface LearnDao {
                     ).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 val nextPenalty = (existing.penaltyCount - 1).coerceAtLeast(0)
                 val nextLastUsedAt = maxOf(existing.lastUsedAt, nowMs)
+                val nextLastUsedEventSeq = maxOf(existing.lastUsedEventSeq, incoming.lastUsedEventSeq)
                 val nextBase = if (existing.baseScore > 0) {
                     existing.baseScore
                 } else {
@@ -150,6 +154,7 @@ interface LearnDao {
                     explicitCount = nextExplicit,
                     penaltyCount = nextPenalty,
                     lastUsedAt = nextLastUsedAt,
+                    lastUsedEventSeq = nextLastUsedEventSeq,
                     isPhrase = existing.isPhrase || incoming.isPhrase,
                     baseScore = nextBase,
                 )
@@ -185,6 +190,7 @@ interface LearnDao {
             } else {
                 val mergedManual = existing.isManualScore || incoming.isManualScore
                 val mergedLastUsed = maxOf(existing.lastUsedAt, incoming.lastUsedAt)
+                val mergedLastUsedEventSeq = maxOf(existing.lastUsedEventSeq, incoming.lastUsedEventSeq)
                 val mergedUsage = maxOf(existing.usageCount, incoming.usageCount)
                 val mergedExplicit = maxOf(existing.explicitCount, incoming.explicitCount)
                 val mergedBase = minOf(
@@ -198,6 +204,7 @@ interface LearnDao {
                     explicitCount = mergedExplicit,
                     penaltyCount = minOf(existing.penaltyCount, incoming.penaltyCount),
                     lastUsedAt = mergedLastUsed,
+                    lastUsedEventSeq = mergedLastUsedEventSeq,
                     isPhrase = existing.isPhrase || incoming.isPhrase,
                     baseScore = mergedBase,
                     isManualScore = mergedManual,
@@ -263,7 +270,7 @@ interface LearnDao {
         WHERE id IN (
             SELECT id FROM learn_table
             WHERE isManualScore = 0
-            ORDER BY usageCount ASC, explicitCount ASC, lastUsedAt ASC, id ASC
+            ORDER BY usageCount ASC, explicitCount ASC, lastUsedEventSeq ASC, lastUsedAt ASC, id ASC
             LIMIT :limit
         )
         """

@@ -57,6 +57,32 @@ class LearnRepository @Inject constructor(
     val conversionRevision: Long
         get() = conversionRevisionCounter.get()
 
+    private val eventSeqCounter = AtomicLong(0L)
+    @Volatile
+    private var eventSeqInitialized: Boolean = false
+    private val eventSeqMutex = Mutex()
+
+    /** Current monotonic learning-commit sequence counter for event-based LRU decay. */
+    val currentEventSeq: Long
+        get() = eventSeqCounter.get()
+
+    private suspend fun ensureEventSeqInitialized(): Long {
+        if (eventSeqInitialized) return eventSeqCounter.get()
+        return eventSeqMutex.withLock {
+            if (!eventSeqInitialized) {
+                val maxSeq = runCatching { learnDao.maxLastUsedEventSeq() }.getOrDefault(0L).coerceAtLeast(0L)
+                eventSeqCounter.updateAndGet { current -> maxOf(current, maxSeq) }
+                eventSeqInitialized = true
+            }
+            eventSeqCounter.get()
+        }
+    }
+
+    private suspend fun nextEventSeq(): Long {
+        ensureEventSeqInitialized()
+        return eventSeqCounter.incrementAndGet()
+    }
+
     private val snapshotStateLock = Any()
     private val bucketRevisions = HashMap<Char, Long>()
     private var globalInvalidationRevision: Long = 0L
@@ -75,6 +101,10 @@ class LearnRepository @Inject constructor(
     suspend fun mergeImportedEntries(learnDataList: List<LearnEntity>) {
         if (learnDataList.isEmpty()) return
         learnDao.mergeImportedEntries(learnDataList)
+        val importedMaxSeq = learnDataList.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
+        if (importedMaxSeq > 0L) {
+            eventSeqCounter.updateAndGet { current -> maxOf(current, importedMaxSeq) }
+        }
         invalidateConversionSnapshot()
     }
 
@@ -121,8 +151,12 @@ class LearnRepository @Inject constructor(
             )
         }
         if (eligibleEntries.isEmpty()) return emptySet()
-        val insertedKeys = learnDao.upsertLearningEntriesWithResult(eligibleEntries)
-        invalidateConversionBucketsForInputs(eligibleEntries.map { it.input })
+        val commitEventSeq = nextEventSeq()
+        val stampedEntries = eligibleEntries.map { entry ->
+            if (entry.lastUsedEventSeq > 0L) entry else entry.copy(lastUsedEventSeq = commitEventSeq)
+        }
+        val insertedKeys = learnDao.upsertLearningEntriesWithResult(stampedEntries)
+        invalidateConversionBucketsForInputs(stampedEntries.map { it.input })
         if (writesSinceLastPrune.incrementAndGet() >= PRUNE_CHECK_INTERVAL_WRITES) {
             writesSinceLastPrune.set(0)
             pruneIfOverLimit(nowMs = nowMs)
@@ -233,9 +267,10 @@ class LearnRepository @Inject constructor(
         val fetchLimit = maxOf(limit * 3, 12)
         val raw = learnDao.predictiveSearchByInput(prefix, prefix.upperBound(), fetchLimit)
         if (raw.size <= 1) return raw.take(limit)
+        val eventSeq = ensureEventSeqInitialized()
         return raw.sortedWith(
             compareBy<LearnEntity> { if (it.input == prefix) 0 else 1 }
-                .thenBy { LearningScorePolicy.predictionRankCost(it, prefix.length, nowMs, strength) }
+                .thenBy { LearningScorePolicy.predictionRankCost(it, prefix.length, nowMs, strength, eventSeq) }
                 .thenByDescending { it.lastUsedAt }
                 .thenBy { it.input.length }
         ).take(limit)
@@ -298,6 +333,8 @@ class LearnRepository @Inject constructor(
 
     suspend fun deleteAll() {
         learnDao.deleteAll()
+        eventSeqCounter.set(0L)
+        eventSeqInitialized = true
         invalidateConversionSnapshot()
     }
 
@@ -349,6 +386,9 @@ class LearnRepository @Inject constructor(
     }
 
     private suspend fun getConversionBucket(firstCharacter: Char): ConversionBucket {
+        if (!eventSeqInitialized) {
+            ensureEventSeqInitialized()
+        }
         conversionSnapshot[firstCharacter]?.let { return it }
         conversionSnapshotMutex.withLock {
             conversionSnapshot[firstCharacter]?.let { return it }

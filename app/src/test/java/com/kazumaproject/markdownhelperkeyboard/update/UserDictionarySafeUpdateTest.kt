@@ -218,6 +218,8 @@ private class FakeLearnDao(
 
     override suspend fun countAll(): Int = entries.size
 
+    override suspend fun maxLastUsedEventSeq(): Long = entries.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
+
     override suspend fun deleteRejectedEntries(): Int = 0
 
     override suspend fun deleteStaleOneShotPhrases(cutoffMs: Long): Int = 0

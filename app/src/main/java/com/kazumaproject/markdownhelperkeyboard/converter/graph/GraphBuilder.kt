@@ -815,10 +815,16 @@ class GraphBuilder {
                 emptyList()
             }
             if (learnedWords.isNotEmpty()) foundInAnyDictionary = true
+            val learningEventSeq = learnRepository?.currentEventSeq ?: 0L
             learnedWords.forEach { learnedWord ->
                 val endIndex = i + learnedWord.input.length
                 if (endIndex <= reusablePrefixLength) return@forEach
-                val dynamicScore = LearningScorePolicy.effectiveCost(learnedWord, learningNowMs, learningStrength)
+                val dynamicScore = LearningScorePolicy.effectiveCost(
+                    learnedWord,
+                    learningNowMs,
+                    learningStrength,
+                    learningEventSeq,
+                )
                 val source = if (LearningScorePolicy.isStrongLearned(learnedWord, learningStrength)) {
                     CandidateSource.LEARNED_DICTIONARY
                 } else {

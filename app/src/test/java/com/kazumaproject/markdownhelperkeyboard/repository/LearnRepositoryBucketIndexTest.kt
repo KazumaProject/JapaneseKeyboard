@@ -115,6 +115,8 @@ class LearnRepositoryBucketIndexTest {
 
         override suspend fun countAll(): Int = rows.size
 
+        override suspend fun maxLastUsedEventSeq(): Long = rows.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
+
         override suspend fun deleteRejectedEntries(): Int {
             val before = rows.size
             rows.removeAll { !it.isManualScore && it.penaltyCount >= 2 && it.usageCount <= it.penaltyCount }

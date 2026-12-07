@@ -165,6 +165,8 @@ class LearnRepositoryPruningAndMergeTest {
 
         override suspend fun countAll(): Int = rows.size
 
+        override suspend fun maxLastUsedEventSeq(): Long = rows.maxOfOrNull { it.lastUsedEventSeq } ?: 0L
+
         override suspend fun insertAll(learnDataList: List<LearnEntity>) {
             learnDataList.forEach { insert(it) }
         }
