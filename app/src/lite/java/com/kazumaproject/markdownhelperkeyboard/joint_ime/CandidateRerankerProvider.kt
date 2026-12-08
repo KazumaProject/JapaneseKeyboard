@@ -11,6 +11,8 @@ object CandidateRerankerProvider {
     const val isSupported: Boolean = false
     const val TARGET_GGUF_FILENAME: String = "nazuna-xsmall-q4_k_m.gguf"
 
+    internal fun isCpuSupported(): Boolean = false
+
     fun hasBundledModelAsset(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = false
 
     fun bundledModelSizeBytes(@Suppress("UNUSED_PARAMETER") context: Context): Long = -1L
@@ -24,7 +26,10 @@ object CandidateRerankerProvider {
         @Suppress("UNUSED_PARAMETER") uri: Uri,
     ): File = error("Nazuna is not available in Lite edition.")
 
-    fun ensureModelReady(@Suppress("UNUSED_PARAMETER") context: Context): File? = null
+    fun ensureModelReady(
+        @Suppress("UNUSED_PARAMETER") context: Context,
+        @Suppress("UNUSED_PARAMETER") checkCancelled: () -> Unit = {},
+    ): File? = null
 
     fun findInstalledModel(@Suppress("UNUSED_PARAMETER") context: Context): File? = null
 
