@@ -82,7 +82,10 @@ class UltraLongWindowAndLengthTest {
             preferredMode = ImeRerankerEngine.MODE_AUTO,
             defaultStyle = "standard",
         )
-        assumeTrue("Host JNI / GGUF failed to load", scorer.load(gguf!!.absolutePath, threads = 2))
+        assumeTrue(
+            "Native reranker JNI unavailable on host",
+            runCatching { scorer.load(gguf!!.absolutePath, threads = 2) }.getOrDefault(false),
+        )
         try {
             val reranker = ProseBayesianCandidateReranker(scorer)
             val inputs = surfaces.mapIndexed { idx, s ->
