@@ -59,7 +59,11 @@ internal class MappedDictionaryAssetCache(
 
     fun contains(path: String): Boolean = path in assets
 
-    fun fileFor(path: String): File {
+    fun fileFor(
+        path: String,
+        checkCancelled: () -> Unit = {},
+    ): File {
+        checkCancelled()
         val asset = assets.getValue(path)
         val destination = File(directory, asset.sha256)
         val english = path.startsWith("english/")
@@ -71,6 +75,7 @@ internal class MappedDictionaryAssetCache(
         val temporaryPrefix = if (english) "dictionary-" else "core-dictionary-"
         val pathLock = pathLocks.computeIfAbsent("${directory.absoluteFile.normalize().path}:$path") { Any() }
         return synchronized(pathLock) {
+            checkCancelled()
             if (destination.isFile && destination.length() == asset.size) {
                 if (!isStaleFilesCleaned(english)) {
                     withPublishLock(publishLock, lockName) {
@@ -86,6 +91,7 @@ internal class MappedDictionaryAssetCache(
             var tempRaf: RandomAccessFile? = null
             var tempLock: FileLock? = null
             val temporary: File = withPublishLock(publishLock, lockName) {
+                checkCancelled()
                 if (destination.isFile && destination.length() == asset.size) {
                     if (!isStaleFilesCleaned(english)) {
                         cleanStaleFiles(temporaryPrefix)
@@ -110,9 +116,13 @@ internal class MappedDictionaryAssetCache(
             }
             try {
                 val raf = checkNotNull(tempRaf)
-                copyVerified(path) { bytes, count -> raf.write(bytes, 0, count) }
+                copyVerified(path, checkCancelled = checkCancelled) { bytes, count ->
+                    raf.write(bytes, 0, count)
+                }
+                checkCancelled()
                 raf.fd.sync()
                 withPublishLock(publishLock, lockName) {
+                    checkCancelled()
                     cleanStaleFiles(temporaryPrefix)
                     if (destination.isFile && destination.length() == asset.size) {
                         markStaleFilesCleaned(english)
@@ -198,12 +208,18 @@ internal class MappedDictionaryAssetCache(
         return bytes
     }
 
-    private fun copyVerified(path: String, consume: (ByteArray, Int) -> Unit) {
+    private fun copyVerified(
+        path: String,
+        checkCancelled: () -> Unit = {},
+        consume: (ByteArray, Int) -> Unit,
+    ) {
+        checkCancelled()
         val asset = assets.getValue(path)
         val digest = MessageDigest.getInstance("SHA-256")
         var size = 0L
         val extension = asset.compression.extension
         openAsset("$path.$extension").use { raw ->
+            checkCancelled()
             val decoded = when (asset.compression) {
                 // The build uses an 8 MiB XZ dictionary. Also bound memory on damaged streams.
                 Compression.XZ -> XZInputStream(raw, 32 * 1024)
@@ -212,8 +228,10 @@ internal class MappedDictionaryAssetCache(
             decoded.use { input ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
+                    checkCancelled()
                     val count = input.read(buffer)
                     if (count < 0) break
+                    checkCancelled()
                     size += count
                     if (size > asset.size) throw IOException("Dictionary exceeds expected size: $path")
                     digest.update(buffer, 0, count)
@@ -221,6 +239,7 @@ internal class MappedDictionaryAssetCache(
                 }
             }
         }
+        checkCancelled()
         val hash = digest.digest().joinToString("") { "%02x".format(it) }
         if (size != asset.size || hash != asset.sha256) {
             throw IOException("Dictionary checksum/size mismatch: $path")

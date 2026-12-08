@@ -15,9 +15,6 @@ import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVect
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.EnglishEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.graph.GraphBuilder
-import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTableReader
-import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter
-import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenterDataReader
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.LexicalEdgeScorerProvider
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.FindPath
@@ -712,24 +709,12 @@ object AppModule {
         val bundledMozcDictionaryActive =
             dictionaryBinaryReader.resolveCategoryLoadState(DictionaryCategory.SYSTEM) == DictionaryCategoryLoadState.Bundled
         val mozcSegmenter = if (bundledMozcDictionaryActive) {
-            runCatching {
-                context.assets.open("mozc/segmenter.dat").use { input ->
-                    MozcSegmenter(MozcSegmenterDataReader().read(input))
-                }
-            }.onFailure {
-                Timber.w(it, "Mozc segmenter asset is unavailable. Falling back to legacy conversion path.")
-            }.getOrNull()
+            dictionaryBinaryReader.loadBundledMozcSegmenter()
         } else {
             null
         }
         val mozcNodeAttributeTable = if (bundledMozcDictionaryActive) {
-            runCatching {
-                context.assets.open("mozc/node_attribute_by_lid.dat").use { input ->
-                    MozcNodeAttributeTableReader().read(input)
-                }
-            }.onFailure {
-                Timber.w(it, "Mozc node attribute asset is unavailable. Falling back to legacy conversion path.")
-            }.getOrNull()
+            dictionaryBinaryReader.loadBundledMozcNodeAttributeTable()
         } else {
             null
         }

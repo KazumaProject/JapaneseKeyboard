@@ -132,6 +132,7 @@ class EnglishFirstInputWarmupTest {
                 enablePrediction = eq(true),
                 prefixMode = eq(true),
                 fallback = any(),
+                blockForGrammar = eq(false),
             ),
         ).thenReturn(
             listOf(

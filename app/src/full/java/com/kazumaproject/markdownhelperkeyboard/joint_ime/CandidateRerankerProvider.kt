@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.preference.PreferenceManager
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -171,7 +172,11 @@ object CandidateRerankerProvider {
      * Ensures the active Nazuna GGUF exists on disk (extracting the bundled APK asset atomically
      * on first run or after an app update changes asset byte size). Safe to call on Dispatchers.IO.
      */
-    fun ensureModelReady(context: Context): File? {
+    fun ensureModelReady(
+        context: Context,
+        checkCancelled: () -> Unit = {},
+    ): File? {
+        checkCancelled()
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
         val customPath = prefs.getString(PREF_CUSTOM_MODEL_PATH, "").orEmpty()
         if (customPath.isNotBlank()) {
@@ -181,6 +186,7 @@ object CandidateRerankerProvider {
 
         if (hasBundledModelAsset(context)) {
             synchronized(extractLock) {
+                checkCancelled()
                 val destDir = File(context.filesDir, MODEL_SUBDIR).apply { mkdirs() }
                 val dest = File(destDir, TARGET_GGUF_FILENAME)
                 val expectedSize = bundledModelSizeBytes(context)
@@ -191,8 +197,19 @@ object CandidateRerankerProvider {
                     val tmp = File(destDir, "$TARGET_GGUF_FILENAME.tmp")
                     try {
                         context.assets.open(BUNDLED_ASSET_PATH).use { input ->
-                            FileOutputStream(tmp).use { output -> input.copyTo(output) }
+                            checkCancelled()
+                            FileOutputStream(tmp).use { output ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) {
+                                    checkCancelled()
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    checkCancelled()
+                                    output.write(buffer, 0, count)
+                                }
+                            }
                         }
+                        checkCancelled()
                         if (!tmp.renameTo(dest)) {
                             tmp.copyTo(dest, overwrite = true)
                             tmp.delete()
@@ -202,6 +219,9 @@ object CandidateRerankerProvider {
                             dest.name,
                             dest.length() / (1024.0 * 1024.0),
                         )
+                    } catch (cancellation: CancellationException) {
+                        tmp.delete()
+                        throw cancellation
                     } catch (t: Throwable) {
                         tmp.delete()
                         Timber.e(t, "Nazuna: failed to extract bundled asset %s", BUNDLED_ASSET_PATH)
