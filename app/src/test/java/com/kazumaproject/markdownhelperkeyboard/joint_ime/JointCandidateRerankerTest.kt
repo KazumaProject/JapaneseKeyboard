@@ -942,4 +942,403 @@ class JointCandidateRerankerTest {
             pool.any { it.surface == "校正候補" && it.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL },
         )
     }
+
+    @Test
+    fun poolBuilderBalancesCleanAndDiverseOmissionCandidatesWhenIncumbentIsClean() {
+        val layerA = listOf(
+            cand("ダイスで", 8257, "だいすで", 4, mask = ConversionCorrection.NONE),
+            cand("第ずで", 8807, "だいずで", 4, mask = ConversionCorrection.OMISSION),
+            cand("第ずデ", 8807, "だいずで", 4, mask = ConversionCorrection.OMISSION),
+            cand("第ず出", 8845, "だいずで", 4, mask = ConversionCorrection.OMISSION),
+            cand("大豆で", 9264, "だいずで", 4, mask = ConversionCorrection.OMISSION),
+            cand("台子で", 9924, "だいすで", 4, mask = ConversionCorrection.NONE),
+            cand("大素手", 10111, "だいすで", 4, mask = ConversionCorrection.NONE),
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "だいすで",
+            layerACandidates = layerA,
+            maxPoolSize = 5,
+        )
+        assertEquals(5, pool.size)
+        val cleanCount = pool.count { it.candidate.correctionMask == ConversionCorrection.NONE }
+        assertEquals(
+            "Expected 3 clean exact-reading candidates in K=5 pool, got ${pool.map { it.surface }}",
+            3,
+            cleanCount,
+        )
+        assertEquals(
+            listOf("ダイスで", "第ずで", "大豆で", "台子で", "大素手"),
+            pool.map { it.surface },
+        )
+
+        // When 1 Layer B neural correction slot is reserved inside K=5, the base-candidate quota
+        // shrinks to 4 slots and must STILL preserve all 3 clean exact-reading candidates
+        // (`ダイスで`, `台子で`, `大素手`) alongside the reserved correction.
+        val layerBCand = cand("題数で", 8500, "だいすうで", 4, mask = ConversionCorrection.NONE)
+        val rc = ReadingCandidate(
+            reading = "だいすうで",
+            confidence = 0.85f,
+            maxKeepProbAtEdits = 0.15f,
+            editCount = 1,
+            isPrimary = true,
+            viaTwoAxis = false,
+            viaBranch = false,
+        )
+        val verified = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = layerBCand,
+                readingCandidate = rc,
+                viterbiScore = 8500,
+                costImprovement = 400,
+                combinedRankScore = 8500,
+            ),
+        )
+        val poolWithLayerB = JointCandidatePoolBuilder.buildPool(
+            rawInput = "だいすで",
+            layerACandidates = layerA,
+            layerBVerified = verified,
+            maxPoolSize = 5,
+        )
+        assertEquals(5, poolWithLayerB.size)
+        val cleanWithLayerB = poolWithLayerB.filter {
+            it.sourceBucket == CandidatePoolBucket.LAYER_A_BASE &&
+                it.candidate.correctionMask == ConversionCorrection.NONE
+        }
+        assertEquals(
+            "Expected 3 clean Layer A candidates preserved even with 1 reserved Layer B slot, got ${poolWithLayerB.map { it.surface }}",
+            3,
+            cleanWithLayerB.size,
+        )
+        assertEquals(
+            listOf("ダイスで", "台子で", "大素手"),
+            cleanWithLayerB.map { it.surface },
+        )
+        org.junit.Assert.assertTrue(
+            "Reserved Layer B correction must still be present in K=5 pool",
+            poolWithLayerB.any { it.surface == "題数で" && it.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL },
+        )
+
+        // When Layer B's candidate duplicates an already-admitted Layer A surface (`第ずで`),
+        // it must not waste a reserved slot and evict diverse omission rescue `大豆で` in favor
+        // of duplicate-stem `第ずデ`.
+        val dupLayerBCand = cand("第ずで", 8700, "だいずで", 4, mask = ConversionCorrection.OMISSION)
+        val dupVerified = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = dupLayerBCand,
+                readingCandidate = rc.copy(reading = "だいずで"),
+                viterbiScore = 8700,
+                costImprovement = 107,
+                combinedRankScore = 8700,
+            ),
+        )
+        val poolWithDupLayerB = JointCandidatePoolBuilder.buildPool(
+            rawInput = "だいすで",
+            layerACandidates = layerA,
+            layerBVerified = dupVerified,
+            maxPoolSize = 5,
+        )
+        assertEquals(5, poolWithDupLayerB.size)
+        assertEquals(
+            "Duplicate Layer B surface must not evict diverse omission 大豆で",
+            listOf("ダイスで", "第ずで", "大豆で", "台子で", "大素手"),
+            poolWithDupLayerB.map { it.surface },
+        )
+    }
+
+    @Test
+    fun duplicateLayerBVerifiedScoreStillMergesWhenPoolIsAlreadyFull() {
+        // When maxPoolSize=3 is already filled by Layer A candidates (`こんちは` -> `根治は`,
+        // `こんちは`, `こんにちは`(12500)), a duplicate Layer B verified candidate for `こんにちは`
+        // with a lower verified Viterbi cost (6413) must still merge its improved score instead
+        // of being skipped by an early full-pool break.
+        val layerA = listOf(
+            cand("根治は", 7500, "こんちは", 4, mask = ConversionCorrection.NONE),
+            cand("こんちは", 8200, "こんちは", 4, mask = ConversionCorrection.NONE),
+            cand("こんにちは", 12500, "こんにちは", 5, mask = ConversionCorrection.JAPANESE_FLICK),
+        )
+        val layerBCand = cand("こんにちは", 4613, "こんにちは", 5, mask = ConversionCorrection.NONE)
+        val rc = ReadingCandidate(
+            reading = "こんにちは",
+            confidence = 0.92f,
+            maxKeepProbAtEdits = 0.08f,
+            editCount = 1,
+            isPrimary = true,
+            viaTwoAxis = false,
+            viaBranch = false,
+        )
+        val verified = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = layerBCand,
+                readingCandidate = rc,
+                viterbiScore = 4613,
+                costImprovement = 2887,
+                combinedRankScore = 4613,
+            ),
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "こんちは",
+            layerACandidates = layerA,
+            layerBVerified = verified,
+            maxPoolSize = 3,
+        )
+        assertEquals(3, pool.size)
+        val konnichiwa = pool.first { it.surface == "こんにちは" }
+        assertEquals(
+            "Verified Layer B cost (6413) must replace higher Layer A cost (12500) even when pool is full",
+            6413,
+            konnichiwa.viterbiCost,
+        )
+        val fused = JointCandidateFusion.fuseAndRank(
+            candidates = pool,
+            lmScores = floatArrayOf(-15.5f, -14.0f, -7.0f),
+            hasExternalContext = false,
+            rawInputLength = 4,
+        )!!
+        assertEquals("こんにちは", fused.first().input.surface)
+    }
+
+    @Test
+    fun duplicateLayerBVerifiedMergePreservesCleanIncumbentProvenance() {
+        // Input `からい`: Layer A Rank #1 is clean exact-reading `辛い` (`からい`, mask=0).
+        // When Layer B also produces `辛い` from rewritten reading `つらい` with a lower calibrated
+        // Viterbi cost, merging must preserve `辛い`'s CLEAN exact-reading provenance so
+        // JointCandidateFusion keeps `incumbentIsClean == true` and does not let a flick-typo
+        // challenger (`軽い`) hijack Rank #1.
+        val layerA = listOf(
+            cand("辛い", 7000, "からい", 3, mask = ConversionCorrection.NONE),
+            cand("からい", 7600, "からい", 3, mask = ConversionCorrection.NONE),
+            cand("軽い", 7100, "かるい", 3, mask = ConversionCorrection.JAPANESE_FLICK),
+        )
+        val layerBCand = cand("辛い", 4800, "つらい", 3, mask = ConversionCorrection.NONE)
+        val rc = ReadingCandidate(
+            reading = "つらい",
+            confidence = 0.90f,
+            maxKeepProbAtEdits = 0.10f,
+            editCount = 1,
+            isPrimary = true,
+            viaTwoAxis = false,
+            viaBranch = false,
+        )
+        val verified = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = layerBCand,
+                readingCandidate = rc,
+                viterbiScore = 4800, // calibrated = 4800 + 1800 = 6600 < 7000
+                costImprovement = 400,
+                combinedRankScore = 4800,
+            ),
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "からい",
+            layerACandidates = layerA,
+            layerBVerified = verified,
+            maxPoolSize = 3,
+        )
+        assertEquals(3, pool.size)
+        val tsurai = pool.first()
+        assertEquals("辛い", tsurai.surface)
+        assertEquals(
+            "Clean exact-reading candidate must keep its own exact-reading Viterbi cost (7000), not graft Layer B's rewritten-reading cost",
+            7000,
+            tsurai.viterbiCost,
+        )
+        assertEquals(
+            "Clean exact-reading incumbent must remain CLEAN after duplicate Layer B merge",
+            JointCandidateFusion.EditChannel.CLEAN,
+            JointCandidateFusion.classifyChannel(tsurai),
+        )
+        assertEquals("からい", tsurai.reading)
+
+        // With `軽い` having a modest LM edge (+2.0 nats, far below cleanTypoNatGate=6.50),
+        // `辛い` must remain Rank #1 instead of losing to flick-typo `軽い`.
+        val fused = JointCandidateFusion.fuseAndRank(
+            candidates = pool,
+            lmScores = floatArrayOf(-10.0f, -11.5f, -8.0f),
+            hasExternalContext = false,
+            rawInputLength = 3,
+        )!!
+        assertEquals("辛い", fused.first().input.surface)
+
+        // Input `あったかい` (with left context `お茶が`): `温かい` (vit=7850) vs `暖かい` (vit=7971).
+        // When Layer B proposes `暖かい` from rewritten reading `あたたかい` with lower calibrated
+        // Viterbi cost (7470), `暖かい` must keep its own exact-reading cost (7971) rather than
+        // borrowing 7470 on the zero-edit CLEAN channel and overtaking `温かい`.
+        val attakaiLayerA = listOf(
+            cand("温かい", 7850, "あったかい", 5, mask = ConversionCorrection.NONE),
+            cand("暖かい", 7971, "あったかい", 5, mask = ConversionCorrection.NONE),
+            cand("あったかい", 8400, "あったかい", 5, mask = ConversionCorrection.NONE),
+        )
+        val atatakaiLayerB = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = cand("暖かい", 5670, "あたたかい", 5, mask = ConversionCorrection.NONE),
+                readingCandidate = rc.copy(reading = "あたたかい"),
+                viterbiScore = 5670, // calibrated = 5670 + 1800 = 7470 < 7971
+                costImprovement = 380,
+                combinedRankScore = 5670,
+            ),
+        )
+        val attakaiPool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "あったかい",
+            layerACandidates = attakaiLayerA,
+            layerBVerified = atatakaiLayerB,
+            maxPoolSize = 5,
+        )
+        val warmSun = attakaiPool.first { it.surface == "暖かい" }
+        assertEquals(7971, warmSun.viterbiCost)
+        assertEquals("あったかい", warmSun.reading)
+        assertEquals(JointCandidateFusion.EditChannel.CLEAN, JointCandidateFusion.classifyChannel(warmSun))
+        // With `温かい` and `暖かい` close in LM (`お茶が` favors `温かい` slightly), `温かい` stays #1.
+        val attakaiFused = JointCandidateFusion.fuseAndRank(
+            candidates = attakaiPool,
+            lmScores = floatArrayOf(-9.0f, -9.05f, -10.5f),
+            hasExternalContext = true,
+            rawInputLength = 5,
+        )!!
+        assertEquals("温かい", attakaiFused.first().input.surface)
+
+        // Input `あいた` (K=3): Layer B verified correction `すいた` -> `空いた` wins Rank #1
+        // on its own against CLEAN incumbent `開いた`. Adding a high-cost CLEAN dictionary entry
+        // for `空いた` must NOT discard the lower-cost Layer B route before scoring — both routes
+        // must be evaluated under their own `(reading, viterbiCost, channel)` pair so `空いた`
+        // remains Rank #1 in both conditions without duplicate surfaces in the output.
+        val suitaLayerB = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = cand("空いた", 4500, "すいた", 3, mask = ConversionCorrection.NONE),
+                readingCandidate = rc.copy(reading = "すいた"),
+                viterbiScore = 4500, // calibrated = 4500 + 1800 = 6300 (<= 6000 + 500)
+                costImprovement = 500,
+                combinedRankScore = 4500,
+            ),
+        )
+        val aitaWithoutCleanSuita = listOf(
+            cand("開いた", 6000, "あいた", 3, mask = ConversionCorrection.NONE),
+            cand("あいた", 6800, "あいた", 3, mask = ConversionCorrection.NONE),
+        )
+        val aitaPoolWithout = JointCandidatePoolBuilder.buildPool(
+            rawInput = "あいた",
+            layerACandidates = aitaWithoutCleanSuita,
+            layerBVerified = suitaLayerB,
+            maxPoolSize = 3,
+        )
+        assertEquals(listOf("開いた", "あいた", "空いた"), aitaPoolWithout.map { it.surface })
+        val aitaFusedWithout = JointCandidateFusion.fuseAndRank(
+            candidates = aitaPoolWithout,
+            lmScores = floatArrayOf(-15.0f, -16.0f, -7.5f),
+            hasExternalContext = false,
+            rawInputLength = 3,
+        )!!
+        assertEquals("空いた", aitaFusedWithout.first().input.surface)
+
+        // Now add a high-cost CLEAN dictionary candidate `空いた` (vit=12000) to Layer A:
+        val aitaWithHighCostCleanSuita = listOf(
+            cand("開いた", 6000, "あいた", 3, mask = ConversionCorrection.NONE),
+            cand("あいた", 6800, "あいた", 3, mask = ConversionCorrection.NONE),
+            cand("空いた", 12000, "あいた", 3, mask = ConversionCorrection.NONE),
+        )
+        val aitaPoolWith = JointCandidatePoolBuilder.buildPool(
+            rawInput = "あいた",
+            layerACandidates = aitaWithHighCostCleanSuita,
+            layerBVerified = suitaLayerB,
+            maxPoolSize = 3,
+        )
+        assertEquals(listOf("開いた", "あいた", "空いた"), aitaPoolWith.map { it.surface })
+        val aitaFusedWith = JointCandidateFusion.fuseAndRank(
+            candidates = aitaPoolWith,
+            lmScores = floatArrayOf(-15.0f, -16.0f, -7.5f),
+            hasExternalContext = false,
+            rawInputLength = 3,
+        )!!
+        assertEquals("空いた", aitaFusedWith.first().input.surface)
+        assertEquals(
+            "Output must not contain duplicate surfaces after multi-hypothesis scoring",
+            aitaFusedWith.size,
+            aitaFusedWith.map { it.input.surface }.distinct().size,
+        )
+
+        // Flick correction + PURE_OMISSION duplicate (`金額は` + `ぜんぶのこうけい` -> `全部の合計`):
+        // Even if a FLICK route for `全部の合計` has slightly lower Viterbi cost than the
+        // PURE_OMISSION route, buildPool must retain the PURE_OMISSION route in alternateHypotheses
+        // because PURE_OMISSION is eligible under external context while FLICK is suppressed.
+        val koukeiLayerA = listOf(
+            cand("全部の光景", 8000, "ぜんぶのこうけい", 8, mask = ConversionCorrection.NONE),
+            cand("全部の合計", 8400, "ぜんぶのごうけい", 8, mask = ConversionCorrection.JAPANESE_FLICK),
+            cand("全部の合計", 8600, "ぜんぶのごうけい", 8, mask = ConversionCorrection.OMISSION),
+            cand("全部の後継", 8900, "ぜんぶのこうけい", 8, mask = ConversionCorrection.NONE),
+        )
+        val koukeiPool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "ぜんぶのこうけい",
+            layerACandidates = koukeiLayerA,
+            maxPoolSize = 5,
+        )
+        val goukeiEntry = koukeiPool.first { it.surface == "全部の合計" }
+        org.junit.Assert.assertTrue(
+            "PURE_OMISSION route must be retained alongside lower-cost FLICK route",
+            goukeiEntry.alternateHypotheses.any {
+                JointCandidateFusion.classifyChannel(it) == JointCandidateFusion.EditChannel.PURE_OMISSION
+            },
+        )
+        val koukeiFused = JointCandidateFusion.fuseAndRank(
+            candidates = koukeiPool,
+            lmScores = floatArrayOf(-16.0f, -11.5f, -18.0f), // +4.5 nats (> omission floor 3.5, < flick gate 6.5)
+            hasExternalContext = true,
+            rawInputLength = 8,
+        )!!
+        assertEquals("全部の合計", koukeiFused.first().input.surface)
+
+        // CLEAN route stored in alternateHypotheses must still participate in bestCleanLm so
+        // another flick-typo candidate (`さすがに飽きたらしい`, +4.09 < +6.50 over CLEAN
+        // `さすがに空いたらしい`) cannot bypass cleanTypoNatGate.
+        val sasugaIncumbent = RerankCandidateInput(
+            candidate = cand("さすがに開いたらしい", 9000, "さすがにあいたらしい", 10, mask = ConversionCorrection.NONE),
+            surface = "さすがに開いたらしい",
+            reading = "さすがにあいたらしい",
+            viterbiCost = 9000,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val sasugaSuitaCleanAlt = RerankCandidateInput(
+            candidate = cand("さすがに空いたらしい", 9300, "さすがにあいたらしい", 10, mask = ConversionCorrection.NONE),
+            surface = "さすがに空いたらしい",
+            reading = "さすがにあいたらしい",
+            viterbiCost = 9300,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val sasugaSuitaFlickPrimary = RerankCandidateInput(
+            candidate = cand("さすがに空いたらしい", 9100, "さすがにすいたらしい", 10, mask = ConversionCorrection.JAPANESE_FLICK),
+            surface = "さすがに空いたらしい",
+            reading = "さすがにすいたらしい",
+            viterbiCost = 9100,
+            typoChannelCost = 1.0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+            alternateHypotheses = listOf(sasugaSuitaCleanAlt),
+        )
+        val sasugaAkitaFlick = RerankCandidateInput(
+            candidate = cand("さすがに飽きたらしい", 9200, "さすがにあきたらしい", 10, mask = ConversionCorrection.JAPANESE_FLICK),
+            surface = "さすがに飽きたらしい",
+            reading = "さすがにあきたらしい",
+            viterbiCost = 9200,
+            typoChannelCost = 1.0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val sasugaFused = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(sasugaIncumbent, sasugaSuitaFlickPrimary, sasugaAkitaFlick),
+            lmScores = floatArrayOf(-20.0f, -13.0f, -8.91f), // Akita is +4.09 over Suita (< 6.50), +11.09 over Hiraita
+            hasExternalContext = false,
+            rawInputLength = 10,
+        )!!
+        assertEquals(
+            "CLEAN alternate for さすがに空いたらしい must raise bestCleanLm and suppress さすがに飽きたらしい",
+            "さすがに空いたらしい",
+            sasugaFused.first().input.surface,
+        )
+    }
 }
