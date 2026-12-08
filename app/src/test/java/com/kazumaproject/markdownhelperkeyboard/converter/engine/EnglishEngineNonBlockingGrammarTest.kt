@@ -59,7 +59,8 @@ class EnglishEngineNonBlockingGrammarTest {
         assertTrue(engine.isDictionaryWarm(includeGrammar = false))
         assertFalse(engine.isDictionaryWarm(includeGrammar = true))
 
-        // Real bundled trie has prefix hits for all of these; none may synchronously load grammar.
+        // Interactive IME queries opt into blockForGrammar = false; real bundled trie has prefix
+        // hits for all of these and must not synchronously load grammar on the query thread.
         for (query in listOf("he", "He", "HE", "head")) {
             val conversionCandidates = engine.getConversionCandidates(
                 input = query,
@@ -68,6 +69,7 @@ class EnglishEngineNonBlockingGrammarTest {
                 enablePrediction = true,
                 prefixMode = true,
                 fallback = emptyList(),
+                blockForGrammar = false,
             )
             assertTrue("Expected immediate candidates for '$query'", conversionCandidates.any { it.string == query })
             assertTrue(
@@ -79,6 +81,7 @@ class EnglishEngineNonBlockingGrammarTest {
                 input = query,
                 enableTypoCorrection = false,
                 enablePrediction = true,
+                blockForGrammar = false,
             )
             assertTrue("Expected direct trie candidates for '$query'", directCandidates.any { it.string == query })
         }
@@ -95,6 +98,39 @@ class EnglishEngineNonBlockingGrammarTest {
         engine.awaitDictionaryWarmup()
         assertTrue(engine.isDictionaryWarm(includeGrammar = true))
         assertTrue("Grammar should only be loaded once", grammarLoads.get() == 1)
+    }
+
+    @Test
+    fun nonImeQueryLoadsGrammarSynchronouslyEvenWhenInteractiveListenerIsRegistered() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+        val resolver = DictionarySourceResolver(context, store)
+        val reader = DictionaryBinaryReader(resolver, store)
+
+        val engine = EnglishEngine().apply {
+            configureLazyDictionaryLoading(reader)
+            // Simulates an active IMEService having registered its refresh listener on the shared engine.
+            setInteractiveGrammarWarmupListener { }
+        }
+        engine.warmUpDictionariesAsync(includeGrammar = false)
+        engine.awaitDictionaryWarmup()
+        assertFalse(engine.isDictionaryWarm(includeGrammar = true))
+        assertTrue(PredictionConfig().blockForEnglishGrammar)
+
+        // Default blockForGrammar = true (used by settings screens such as CandidateOrderOverrideViewModel)
+        // must still return English phrase candidates on the very first search.
+        val candidates = engine.getConversionCandidates(
+            input = "goodmorning",
+            legacyInput = null,
+            enableTypoCorrection = false,
+            enablePrediction = true,
+            prefixMode = true,
+            fallback = emptyList(),
+        )
+        assertTrue(
+            "Non-IME query must include 'good morning' on first search, got=${candidates.map { it.string }}",
+            candidates.any { it.string == "good morning" },
+        )
     }
 
     @Test
@@ -128,6 +164,7 @@ class EnglishEngineNonBlockingGrammarTest {
             enablePrediction = true,
             prefixMode = true,
             fallback = emptyList(),
+            blockForGrammar = false,
         )
         assertFalse(
             "Cold query should return immediately without waiting for phrase converter",
@@ -145,6 +182,7 @@ class EnglishEngineNonBlockingGrammarTest {
             enablePrediction = true,
             prefixMode = true,
             fallback = emptyList(),
+            blockForGrammar = false,
         )
         assertTrue(
             "Re-query after grammar warmup must include 'good morning', got=${warmCandidates.map { it.string }}",

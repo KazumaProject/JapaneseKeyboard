@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.InputStream
 import java.io.File
 import java.io.FileInputStream
@@ -42,12 +44,16 @@ class DictionarySourceResolver @Inject constructor(
         val targets = paths.filter(cache::contains)
         if (targets.isEmpty()) return
         if (targets.size == 1) {
-            cache.fileFor(targets[0])
+            val ctx = currentCoroutineContext()
+            cache.fileFor(targets[0], checkCancelled = ctx::ensureActive)
             return
         }
         coroutineScope {
             targets.map { path ->
-                async(Dispatchers.IO) { cache.fileFor(path) }
+                async(Dispatchers.IO) {
+                    val ctx = currentCoroutineContext()
+                    cache.fileFor(path, checkCancelled = ctx::ensureActive)
+                }
             }.awaitAll()
         }
     }

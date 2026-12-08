@@ -72,8 +72,6 @@ class EnglishEngine : QwertyGlideCandidateProvider {
     @Volatile
     private var interactiveGrammarWarmupListener: (() -> Unit)? = null
     @Volatile
-    private var nonBlockingInteractiveGrammar: Boolean = false
-    @Volatile
     private var qwertyGlideDecoder: QwertyGlideDecoder? = null
     @Volatile
     private var qwertyFallbackGlideDecoder: QwertyGlideDecoder? = null
@@ -138,13 +136,12 @@ class EnglishEngine : QwertyGlideCandidateProvider {
 
     /**
      * Registers a callback invoked once the optional English grammar/phrase table finishes warming
-     * up in the background. When a listener is installed (interactive IME sessions), 2+ letter
-     * queries return fast trie candidates immediately instead of blocking on grammar loading, and
-     * the listener refreshes candidates once phrases are ready.
+     * up in the background. Interactive IME queries pass `blockForGrammar = false` so 2+ letter
+     * keystrokes return fast trie candidates immediately while non-IME callers (such as settings
+     * screens) keep synchronous grammar loading by default.
      */
     fun setInteractiveGrammarWarmupListener(listener: (() -> Unit)?) {
         interactiveGrammarWarmupListener = listener
-        nonBlockingInteractiveGrammar = listener != null
     }
 
     /**
@@ -618,12 +615,24 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         input: String,
         enableTypoCorrection: Boolean,
         enablePrediction: Boolean,
+    ): List<Candidate> = getCandidates(
+        input = input,
+        enableTypoCorrection = enableTypoCorrection,
+        enablePrediction = enablePrediction,
+        blockForGrammar = true,
+    )
+
+    internal fun getCandidates(
+        input: String,
+        enableTypoCorrection: Boolean,
+        enablePrediction: Boolean,
+        blockForGrammar: Boolean,
     ): List<Candidate> {
         if (input.isEmpty()) return emptyList()
         return getCandidates(
             input, enableTypoCorrection, enablePrediction, ensureDictionariesLoaded(),
             rankWordCompletions = true,
-            blockForGrammar = !nonBlockingInteractiveGrammar,
+            blockForGrammar = blockForGrammar,
         )
     }
 
@@ -654,7 +663,7 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         enablePrediction = enablePrediction,
         prefixMode = prefixMode,
         fallback = fallback,
-        blockForGrammar = !nonBlockingInteractiveGrammar,
+        blockForGrammar = true,
     )
 
     internal fun getConversionCandidates(

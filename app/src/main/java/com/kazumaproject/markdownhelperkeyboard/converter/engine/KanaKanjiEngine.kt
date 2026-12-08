@@ -1942,6 +1942,7 @@ class KanaKanjiEngine {
             enableTypoCorrection = enableTypoCorrectionQwertyEnglish,
             enablePrediction = predictionConfig.englishPredictionEnabled,
             prefixMode = true,
+            blockForGrammar = predictionConfig.blockForEnglishGrammar,
         )
 
         val englishZenkaku = if (input.isAllHalfWidthAscii()) {
@@ -2481,6 +2482,7 @@ class KanaKanjiEngine {
             enableTypoCorrection = enableTypoCorrectionQwertyEnglish,
             enablePrediction = predictionConfig.englishPredictionEnabled,
             prefixMode = true,
+            blockForGrammar = predictionConfig.blockForEnglishGrammar,
         )
 
         val englishZenkaku = if (input.isAllHalfWidthAscii()) {
@@ -2949,6 +2951,7 @@ class KanaKanjiEngine {
             enableTypoCorrection = enableTypoCorrectionQwertyEnglish,
             enablePrediction = predictionConfig.englishPredictionEnabled,
             prefixMode = true,
+            blockForGrammar = predictionConfig.blockForEnglishGrammar,
         )
 
         val englishZenkaku = if (input.isAllHalfWidthAscii()) {
@@ -3468,6 +3471,7 @@ class KanaKanjiEngine {
             enableTypoCorrection = enableTypoCorrectionQwertyEnglish,
             enablePrediction = predictionConfig.englishPredictionEnabled,
             prefixMode = true,
+            blockForGrammar = predictionConfig.blockForEnglishGrammar,
         )
 
         val englishZenkaku = if (input.isAllHalfWidthAscii()) {
@@ -4183,6 +4187,7 @@ class KanaKanjiEngine {
             input = input,
             enablePrediction = predictionConfig.englishPredictionEnabled,
             prefixMode = false,
+            blockForGrammar = predictionConfig.blockForEnglishGrammar,
         )
 
         val englishZenkaku = if (input.isAllHalfWidthAscii()) {
@@ -4696,6 +4701,7 @@ class KanaKanjiEngine {
             input = input,
             enablePrediction = predictionConfig.englishPredictionEnabled,
             prefixMode = false,
+            blockForGrammar = predictionConfig.blockForEnglishGrammar,
         )
 
         val englishZenkaku = if (input.isAllHalfWidthAscii()) {
@@ -4931,6 +4937,7 @@ class KanaKanjiEngine {
         enableTypoCorrection: Boolean = false,
         enablePrediction: Boolean,
         prefixMode: Boolean,
+        blockForGrammar: Boolean = true,
     ): List<Candidate> {
         if (input.isEmpty() || isPureKanaWithoutAsciiOrFullWidthAscii(input)) {
             return emptyList()
@@ -4941,27 +4948,46 @@ class KanaKanjiEngine {
             else -> null
         }
         val fallback = if (legacyInput == null) createAsciiCaseCandidates(input) else emptyList()
-        return englishEngine.getConversionCandidates(
-            input = legacyInput ?: input.toHankakuAlphabet(),
-            legacyInput = legacyInput,
-            enableTypoCorrection = enableTypoCorrection,
-            enablePrediction = enablePrediction,
-            prefixMode = prefixMode,
-            fallback = fallback,
-        ).ifEmpty { fallback }
+        val converted = if (blockForGrammar) {
+            englishEngine.getConversionCandidates(
+                input = legacyInput ?: input.toHankakuAlphabet(),
+                legacyInput = legacyInput,
+                enableTypoCorrection = enableTypoCorrection,
+                enablePrediction = enablePrediction,
+                prefixMode = prefixMode,
+                fallback = fallback,
+            )
+        } else {
+            englishEngine.getConversionCandidates(
+                input = legacyInput ?: input.toHankakuAlphabet(),
+                legacyInput = legacyInput,
+                enableTypoCorrection = enableTypoCorrection,
+                enablePrediction = enablePrediction,
+                prefixMode = prefixMode,
+                fallback = fallback,
+                blockForGrammar = false,
+            )
+        }
+        return converted.ifEmpty { fallback }
     }
 
     private fun getEnglishCandidates(
         input: String,
         enableTypoCorrection: Boolean = false,
         enablePrediction: Boolean,
-    ): List<Candidate> = if (enablePrediction) {
-        englishEngine.getCandidates(
+        blockForGrammar: Boolean = true,
+    ): List<Candidate> = when {
+        !blockForGrammar -> englishEngine.getCandidates(
+            input = input,
+            enableTypoCorrection = enableTypoCorrection,
+            enablePrediction = enablePrediction,
+            blockForGrammar = false,
+        )
+        enablePrediction -> englishEngine.getCandidates(
             input = input,
             enableTypoCorrection = enableTypoCorrection,
         )
-    } else {
-        englishEngine.getCandidates(
+        else -> englishEngine.getCandidates(
             input = input,
             enableTypoCorrection = enableTypoCorrection,
             enablePrediction = false,
@@ -5063,11 +5089,13 @@ class KanaKanjiEngine {
             getEnglishCandidates(
                 input = input,
                 enablePrediction = predictionConfig.englishPredictionEnabled,
+                blockForGrammar = predictionConfig.blockForEnglishGrammar,
             )
         } else if (input.isAllFullWidthAscii()) {
             getEnglishCandidates(
                 input = input.toHankakuAlphabet(),
                 enablePrediction = predictionConfig.englishPredictionEnabled,
+                blockForGrammar = predictionConfig.blockForEnglishGrammar,
             )
         } else {
             createAsciiCaseCandidates(input)

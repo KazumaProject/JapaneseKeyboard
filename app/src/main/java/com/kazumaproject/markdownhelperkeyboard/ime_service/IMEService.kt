@@ -30379,7 +30379,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 3000,
                     omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1900,
                     beamWidth = conversionBeamWidth,
-                    predictionConfig = predictionConfig,
+                    predictionConfig = predictionConfig.copy(blockForEnglishGrammar = false),
                     expectedRevision = candidateRefreshCoordinator.requests.value.revision,
                 )
             )
@@ -31393,6 +31393,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             enablePrediction = predictionConfig.englishPredictionEnabled,
             prefixMode = mode != CandidateQueryMode.CONVERSION,
             fallback = fallback,
+            blockForGrammar = false,
         ).ifEmpty { fallback }
         val fullWidthInput = input.toFullWidth()
         val fullWidthCandidates = listOf(
@@ -31486,7 +31487,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 3000,
                 omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1900,
                 beamWidth = conversionBeamWidth,
-                predictionConfig = predictionConfig,
+                predictionConfig = predictionConfig.copy(blockForEnglishGrammar = false),
                 collectCandidateSegments =
                     appPreference.candidate_order_override_enable_preference == true ||
                         shouldUseBunsetsuCursorMoveSession() || attachCandidateSegments,

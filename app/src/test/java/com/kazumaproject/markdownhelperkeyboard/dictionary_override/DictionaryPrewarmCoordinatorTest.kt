@@ -5,6 +5,7 @@ import android.app.job.JobScheduler
 import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
+import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -21,10 +22,21 @@ import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers as Reflect
+import org.tukaani.xz.LZMA2Options
+import org.tukaani.xz.XZOutputStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FilterInputStream
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.Random
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -46,6 +58,7 @@ class DictionaryPrewarmCoordinatorTest {
             shouldPrewarmNazuna = { true },
             prepareNazunaModel = {
                 events += "nazuna"
+                true
             },
             ioDispatcher = Dispatchers.Unconfined,
         )
@@ -74,6 +87,7 @@ class DictionaryPrewarmCoordinatorTest {
             shouldPrewarmNazuna = { false },
             prepareNazunaModel = {
                 events += "nazuna"
+                true
             },
             ioDispatcher = Dispatchers.Unconfined,
         )
@@ -102,6 +116,7 @@ class DictionaryPrewarmCoordinatorTest {
             shouldPrewarmNazuna = { true },
             prepareNazunaModel = {
                 events += "nazuna"
+                true
             },
             ioDispatcher = Dispatchers.Unconfined,
         )
@@ -112,6 +127,55 @@ class DictionaryPrewarmCoordinatorTest {
         assertFalse(outcome.corePrepared)
         assertTrue(outcome.englishPrepared)
         assertTrue(outcome.nazunaPrepared)
+    }
+
+    @Test
+    fun prewarmAllReportsNazunaPreparedFalseWhenModelPreparationReturnsFalse() = runBlocking {
+        val coordinator = DictionaryPrewarmCoordinator(
+            prepareCoreCache = { true },
+            shouldPrewarmEnglish = { false },
+            prepareEnglishCache = { false },
+            shouldPrewarmNazuna = { true },
+            prepareNazunaModel = { false },
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+
+        val outcome = coordinator.prewarmAll()
+
+        assertTrue(outcome.corePrepared)
+        assertFalse(outcome.nazunaPrepared)
+    }
+
+    @Test
+    fun shouldPrewarmNazunaRequiresSupportedEditionCpuAndPreference() {
+        assertTrue(
+            DictionaryPrewarmJobService.shouldPrewarmNazuna(
+                isSupported = true,
+                isCpuSupported = true,
+                preferenceEnabled = true,
+            ),
+        )
+        assertFalse(
+            DictionaryPrewarmJobService.shouldPrewarmNazuna(
+                isSupported = true,
+                isCpuSupported = false,
+                preferenceEnabled = true,
+            ),
+        )
+        assertFalse(
+            DictionaryPrewarmJobService.shouldPrewarmNazuna(
+                isSupported = false,
+                isCpuSupported = true,
+                preferenceEnabled = true,
+            ),
+        )
+        assertFalse(
+            DictionaryPrewarmJobService.shouldPrewarmNazuna(
+                isSupported = true,
+                isCpuSupported = true,
+                preferenceEnabled = false,
+            ),
+        )
     }
 
     @Test
@@ -130,7 +194,7 @@ class DictionaryPrewarmCoordinatorTest {
                 true
             },
             shouldPrewarmNazuna = { false },
-            prepareNazunaModel = {},
+            prepareNazunaModel = { false },
             ioDispatcher = Dispatchers.Default,
         )
 
@@ -193,7 +257,7 @@ class DictionaryPrewarmCoordinatorTest {
                 shouldPrewarmEnglish = { false },
                 prepareEnglishCache = { false },
                 shouldPrewarmNazuna = { false },
-                prepareNazunaModel = {},
+                prepareNazunaModel = { false },
             )
         }
 
@@ -225,7 +289,7 @@ class DictionaryPrewarmCoordinatorTest {
                     true
                 },
                 shouldPrewarmNazuna = { false },
-                prepareNazunaModel = {},
+                prepareNazunaModel = { false },
             )
         }
 
@@ -239,5 +303,118 @@ class DictionaryPrewarmCoordinatorTest {
 
         assertFalse("Subsequent prewarm step must not run after onStopJob", englishRan.get())
         assertEquals("jobFinished must not be called after onStopJob", 0, finishCount.get())
+    }
+
+    @Test
+    fun jobServiceAbortsInFlightAssetExtractionAndCleansUpTempFileOnStopJob() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cacheDir = Files.createTempDirectory("prewarm-cancel-test").toFile()
+        try {
+            // Generate ~512 KiB of incompressible random bytes so XZ output spans multiple chunks.
+            val rawBytes = ByteArray(512 * 1024).also { Random(42).nextBytes(it) }
+            val sha256 = MessageDigest.getInstance("SHA-256")
+                .digest(rawBytes)
+                .joinToString("") { "%02x".format(it) }
+            val xzBytes = ByteArrayOutputStream().use { out ->
+                XZOutputStream(out, LZMA2Options(1)).use { xz -> xz.write(rawBytes) }
+                out.toByteArray()
+            }
+            val manifestJson = JsonObject().apply {
+                addProperty("version", 1)
+                add(
+                    "assets",
+                    JsonObject().apply {
+                        add(
+                            "system/system.compact.kdict",
+                            JsonObject().apply {
+                                addProperty("size", rawBytes.size.toLong())
+                                addProperty("sha256", sha256)
+                                addProperty("compression", "xz")
+                            },
+                        )
+                    },
+                )
+            }.toString()
+
+            val readStarted = CountDownLatch(1)
+            val allowReadContinue = CountDownLatch(1)
+            val compressedBytesRead = AtomicLong(0L)
+            val streamClosed = CountDownLatch(1)
+            val cache = MappedDictionaryAssetCache(cacheDir, manifestJson) {
+                object : FilterInputStream(ByteArrayInputStream(xzBytes)) {
+                    private var blockedFirstRead = false
+
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        if (!blockedFirstRead) {
+                            blockedFirstRead = true
+                            readStarted.countDown()
+                            allowReadContinue.await(5, TimeUnit.SECONDS)
+                        }
+                        val n = super.read(b, off, len)
+                        if (n > 0) compressedBytesRead.addAndGet(n.toLong())
+                        return n
+                    }
+
+                    override fun close() {
+                        try {
+                            super.close()
+                        } finally {
+                            streamClosed.countDown()
+                        }
+                    }
+                }
+            }
+
+            val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+            val resolver = DictionarySourceResolver(context, store).also {
+                Reflect.setField(it, "mappedDictionaryCache\$delegate", lazyOf(cache))
+            }
+            val reader = DictionaryBinaryReader(resolver, store)
+
+            val finishCount = AtomicInteger()
+            val service = Robolectric.buildService(DictionaryPrewarmJobService::class.java).create().get()
+            service.finishJobCallback = { _, _ -> finishCount.incrementAndGet() }
+            service.coordinatorFactory = {
+                DictionaryPrewarmCoordinator(
+                    prepareCoreCache = { reader.prepareBundledCoreCache() },
+                    shouldPrewarmEnglish = { false },
+                    prepareEnglishCache = { false },
+                    shouldPrewarmNazuna = { false },
+                    prepareNazunaModel = { false },
+                )
+            }
+
+            val params = mock<JobParameters>()
+            assertTrue(service.onStartJob(params))
+            assertTrue("Extraction did not start reading", readStarted.await(5, TimeUnit.SECONDS))
+
+            assertFalse(service.onStopJob(params))
+            allowReadContinue.countDown()
+            assertTrue("Stream should close promptly after cancellation", streamClosed.await(5, TimeUnit.SECONDS))
+
+            // Give finally block a brief moment to remove temporary files.
+            val deadline = System.nanoTime() + 2_000_000_000L
+            while ((cacheDir.listFiles()?.any { it.name.endsWith(".tmp") } == true) &&
+                System.nanoTime() < deadline
+            ) {
+                Thread.sleep(10)
+            }
+
+            assertTrue(
+                "Expected extraction to abort before reading full compressed asset (${compressedBytesRead.get()} / ${xzBytes.size})",
+                compressedBytesRead.get() < xzBytes.size / 2,
+            )
+            assertFalse(
+                "Cancelled extraction must not publish destination cache file",
+                File(cacheDir, sha256).exists(),
+            )
+            assertTrue(
+                "Cancelled extraction must clean up temporary files",
+                cacheDir.listFiles()?.none { it.name.endsWith(".tmp") } == true,
+            )
+            assertEquals("jobFinished must not be called after onStopJob", 0, finishCount.get())
+        } finally {
+            cacheDir.deleteRecursively()
+        }
     }
 }

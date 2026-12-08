@@ -35,7 +35,7 @@ internal class DictionaryPrewarmCoordinator(
     private val shouldPrewarmEnglish: () -> Boolean,
     private val prepareEnglishCache: suspend () -> Boolean,
     private val shouldPrewarmNazuna: () -> Boolean,
-    private val prepareNazunaModel: () -> Unit,
+    private val prepareNazunaModel: suspend () -> Boolean,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     data class Outcome(
@@ -57,10 +57,7 @@ internal class DictionaryPrewarmCoordinator(
 
         currentCoroutineContext().ensureActive()
         val nazunaPrepared = if (shouldPrewarmNazuna()) {
-            runStep("Nazuna model asset") {
-                prepareNazunaModel()
-                true
-            } == true
+            runStep("Nazuna model asset") { prepareNazunaModel() } == true
         } else {
             false
         }
@@ -169,6 +166,12 @@ class DictionaryPrewarmJobService : JobService() {
             return scheduler.schedule(jobInfo) == JobScheduler.RESULT_SUCCESS
         }
 
+        internal fun shouldPrewarmNazuna(
+            isSupported: Boolean,
+            isCpuSupported: Boolean,
+            preferenceEnabled: Boolean,
+        ): Boolean = isSupported && isCpuSupported && preferenceEnabled
+
         private fun defaultCoordinator(appContext: Context): DictionaryPrewarmCoordinator {
             val entryPoint = EntryPointAccessors.fromApplication(
                 appContext,
@@ -183,11 +186,18 @@ class DictionaryPrewarmJobService : JobService() {
                 },
                 prepareEnglishCache = { reader.prepareBundledEnglishCache() },
                 shouldPrewarmNazuna = {
-                    CandidateRerankerProvider.isSupported &&
-                        prefs.getBoolean(PREF_JOINT_IME_RERANKER_ENABLE, true)
+                    shouldPrewarmNazuna(
+                        isSupported = CandidateRerankerProvider.isSupported,
+                        isCpuSupported = CandidateRerankerProvider.isCpuSupported(),
+                        preferenceEnabled = prefs.getBoolean(PREF_JOINT_IME_RERANKER_ENABLE, true),
+                    )
                 },
                 prepareNazunaModel = {
-                    CandidateRerankerProvider.ensureModelReady(appContext)
+                    val ctx = currentCoroutineContext()
+                    CandidateRerankerProvider.ensureModelReady(
+                        context = appContext,
+                        checkCancelled = ctx::ensureActive,
+                    ) != null
                 },
             )
         }
