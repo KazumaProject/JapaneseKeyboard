@@ -226,40 +226,101 @@ object JointCandidateFusion {
             c.isUserOrLearnedExact &&
                 !(c.isLearnedExactOnly && hasAnyContext && learningStrength != LearningStrength.HIGH)
 
-        val channels = Array(candidates.size) { classifyChannel(candidates[it]) }
+        val primaryChannels = Array(candidates.size) { classifyChannel(candidates[it]) }
         val incumbentIdx = candidates.indexOfFirst { !isPinnedExact(it) }
         val incumbent = if (incumbentIdx >= 0) candidates[incumbentIdx] else null
-        val incumbentIsClean = incumbentIdx >= 0 && channels[incumbentIdx] == EditChannel.CLEAN
+        val incumbentIsClean = incumbentIdx >= 0 && primaryChannels[incumbentIdx] == EditChannel.CLEAN
         val incumbentLm = if (incumbentIdx >= 0) lmScores[incumbentIdx] else Float.NEGATIVE_INFINITY
         var bestCleanLm = incumbentLm
+        var bestCleanSurface: String? = if (incumbentIsClean) incumbent?.surface else null
+        var secondBestCleanLm = Float.NEGATIVE_INFINITY
         if (incumbentIsClean) {
             for (i in candidates.indices) {
-                if (channels[i] == EditChannel.CLEAN && lmScores[i] > bestCleanLm) {
-                    bestCleanLm = lmScores[i]
+                if (primaryChannels[i] == EditChannel.CLEAN) {
+                    val lm = lmScores[i]
+                    if (lm > bestCleanLm) {
+                        if (bestCleanSurface != null && bestCleanSurface != candidates[i].surface) {
+                            secondBestCleanLm = maxOf(secondBestCleanLm, bestCleanLm)
+                        }
+                        bestCleanLm = lm
+                        bestCleanSurface = candidates[i].surface
+                    } else if (candidates[i].surface != bestCleanSurface && lm > secondBestCleanLm) {
+                        secondBestCleanLm = lm
+                    }
+                }
+            }
+        }
+
+        // Expand any duplicate-surface alternate hypotheses (sharing their primary candidate's LM
+        // score) so each `(reading, viterbiCost, channel)` route is evaluated independently under
+        // its own suppression & edit-channel penalty rules before deduplicating by surface.
+        var hasAnyAlternates = false
+        var totalHypotheses = candidates.size
+        for (c in candidates) {
+            if (c.alternateHypotheses.isNotEmpty()) {
+                hasAnyAlternates = true
+                totalHypotheses += c.alternateHypotheses.size
+            }
+        }
+        val hypInputs = ArrayList<RerankCandidateInput>(totalHypotheses)
+        val hypLmScores = FloatArray(totalHypotheses)
+        val hypChannels = Array(totalHypotheses) { EditChannel.CLEAN }
+        val hypIsPrimary = BooleanArray(totalHypotheses)
+        var hCursor = 0
+        for (i in candidates.indices) {
+            hypInputs.add(candidates[i])
+            hypLmScores[hCursor] = lmScores[i]
+            hypChannels[hCursor] = primaryChannels[i]
+            hypIsPrimary[hCursor] = true
+            hCursor++
+        }
+        if (hasAnyAlternates) {
+            for (i in candidates.indices) {
+                val alts = candidates[i].alternateHypotheses
+                if (alts.isEmpty()) continue
+                val sharedLm = lmScores[i]
+                for (alt in alts) {
+                    hypInputs.add(alt)
+                    hypLmScores[hCursor] = sharedLm
+                    hypChannels[hCursor] = classifyChannel(alt)
+                    hypIsPrimary[hCursor] = false
+                    hCursor++
                 }
             }
         }
 
         // Clean-input guard: when Layer A's incumbent Rank #1 is a clean exact reading, suppress
         // flick-typo / Layer B challengers unless they overcome `cleanTypoNatGate` (+6.5 nats)
-        // above the best clean candidate in the pool (`bestCleanLm`). Using `bestCleanLm` prevents
-        // a typo candidate (`人格`) from bypassing the gate when Layer A's Rank #1 is a weaker
-        // clean homophone (`時を書く`) while a natural clean homophone (`字を書く`) is in the pool.
-        // Pure dakuten/sokuon omission homophones (`しんく->寝具`, `こうけい->合計`, `しかん->時間`)
-        // remain active whenever external left/right context is present.
-        val activeIndices = ArrayList<Int>(candidates.size)
+        // above the best competing clean candidate in the pool (`competingCleanLm`). Excluding the
+        // hypothesis's own surface prevents a high-cost clean parse of the same surface (`空いた`)
+        // from blocking its own Layer B rescue (`すいた` -> `空いた`), while still blocking
+        // different-surface typos (`人格` vs `字を書く`, `暖かい` vs `温かい`).
+        val activeIndices = ArrayList<Int>(totalHypotheses)
         val suppressedIndices = ArrayList<Int>()
-        for (i in candidates.indices) {
-            val c = candidates[i]
-            val ch = channels[i]
+        for (i in 0 until totalHypotheses) {
+            val c = hypInputs[i]
+            val ch = hypChannels[i]
+            val isAltOfCleanIncumbent = !hypIsPrimary[i] &&
+                incumbentIsClean &&
+                incumbent != null &&
+                c.surface == incumbent.surface
+            val competingCleanLm = if (!hypIsPrimary[i] && c.surface == bestCleanSurface) {
+                secondBestCleanLm
+            } else {
+                bestCleanLm
+            }
             val canRescueBrokenClean = incumbent != null &&
-                lmScores[i] >= bestCleanLm + config.cleanTypoNatGate &&
+                !isAltOfCleanIncumbent &&
+                competingCleanLm > Float.NEGATIVE_INFINITY &&
+                hypLmScores[i] >= competingCleanLm + config.cleanTypoNatGate &&
                 c.viterbiCost <= incumbent.viterbiCost + config.cleanTypoMaxViterbiExcess
-            val suppress = incumbentIsClean &&
-                !isPinnedExact(c) &&
-                ch != EditChannel.CLEAN &&
-                !(hasExternalContext && ch == EditChannel.PURE_OMISSION) &&
-                !canRescueBrokenClean
+            val suppress = isAltOfCleanIncumbent || (
+                incumbentIsClean &&
+                    !isPinnedExact(c) &&
+                    ch != EditChannel.CLEAN &&
+                    !(hasExternalContext && ch == EditChannel.PURE_OMISSION) &&
+                    !canRescueBrokenClean
+                )
             if (suppress) {
                 suppressedIndices.add(i)
             } else {
@@ -270,9 +331,9 @@ object JointCandidateFusion {
         var minActiveVit = Int.MAX_VALUE
         var maxActiveLm = Float.NEGATIVE_INFINITY
         for (i in activeIndices) {
-            val v = candidates[i].viterbiCost
+            val v = hypInputs[i].viterbiCost
             if (v < minActiveVit) minActiveVit = v
-            val lm = lmScores[i]
+            val lm = hypLmScores[i]
             if (lm > maxActiveLm) maxActiveLm = lm
         }
         if (minActiveVit == Int.MAX_VALUE) minActiveVit = 0
@@ -286,8 +347,8 @@ object JointCandidateFusion {
 
         val scored = ArrayList<FusedCandidate>(activeIndices.size)
         for (i in activeIndices) {
-            val c = candidates[i]
-            val ch = channels[i]
+            val c = hypInputs[i]
+            val ch = hypChannels[i]
             val deltaVitUnits = ((c.viterbiCost - minActiveVit).coerceAtLeast(0)) / 1000.0f
             val highVitExtraPenalty = if (
                 ch == EditChannel.CLEAN &&
@@ -318,7 +379,7 @@ object JointCandidateFusion {
             } else {
                 effectiveBetaVit
             }
-            val finalScore = config.wLm * lmScores[i] -
+            val finalScore = config.wLm * hypLmScores[i] -
                 candidateBetaVit * deltaVitUnits -
                 highVitExtraPenalty -
                 editPenalty -
@@ -326,8 +387,8 @@ object JointCandidateFusion {
             scored.add(
                 FusedCandidate(
                     input = c,
-                    lmScore = lmScores[i],
-                    zProse = lmScores[i] - maxActiveLm,
+                    lmScore = hypLmScores[i],
+                    zProse = hypLmScores[i] - maxActiveLm,
                     zVit = deltaVitUnits,
                     finalScore = finalScore,
                     channel = ch,
@@ -339,7 +400,6 @@ object JointCandidateFusion {
         // Learned-only entries may unpin when context is present under MEDIUM/LOW so Nazuna
         // and learned Viterbi cost discounts collaborate instead of bypassing context.
         val protectedExact = scored.filter { isPinnedExact(it.input) }
-        val incumbentSurface = incumbent?.surface
         val unProtected = scored
             .filterNot { isPinnedExact(it.input) }
             .sortedByDescending { it.finalScore }
@@ -351,8 +411,8 @@ object JointCandidateFusion {
         // `PURE_OMISSION` candidate failing the omission guard), re-select the best eligible
         // remaining challenger (such as another clean exact-reading homophone) before falling back
         // to the Layer A incumbent.
-        if (incumbentSurface != null && unProtected.size > 1) {
-            val incIdx = unProtected.indexOfFirst { it.input.surface == incumbentSurface }
+        if (incumbent != null && unProtected.size > 1) {
+            val incIdx = unProtected.indexOfFirst { it.input === incumbent }
             if (incIdx > 0) {
                 val incumbentCandidate = unProtected[incIdx]
                 val winnerIdx = (0 until incIdx).firstOrNull { candidateIdx ->
@@ -388,21 +448,35 @@ object JointCandidateFusion {
         val suppressed = suppressedIndices
             .map { i ->
                 FusedCandidate(
-                    input = candidates[i],
-                    lmScore = lmScores[i],
-                    zProse = lmScores[i] - maxActiveLm,
-                    zVit = ((candidates[i].viterbiCost - minActiveVit).coerceAtLeast(0)) / 1000.0f,
-                    finalScore = -1000f - candidates[i].viterbiCost / 10000f,
-                    channel = channels[i],
+                    input = hypInputs[i],
+                    lmScore = hypLmScores[i],
+                    zProse = hypLmScores[i] - maxActiveLm,
+                    zVit = ((hypInputs[i].viterbiCost - minActiveVit).coerceAtLeast(0)) / 1000.0f,
+                    finalScore = -1000f - hypInputs[i].viterbiCost / 10000f,
+                    channel = hypChannels[i],
                 )
             }
             .sortedBy { it.input.viterbiCost }
 
-        return ArrayList<FusedCandidate>(candidates.size).apply {
-            addAll(protectedExact)
-            addAll(unProtected)
-            addAll(suppressed)
+        val combined = ArrayList<FusedCandidate>(candidates.size)
+        if (!hasAnyAlternates) {
+            combined.addAll(protectedExact)
+            combined.addAll(unProtected)
+            combined.addAll(suppressed)
+        } else {
+            val seenSurfaces = HashSet<String>(candidates.size * 2)
+            fun addUnique(list: List<FusedCandidate>) {
+                for (item in list) {
+                    if (seenSurfaces.add(item.input.surface)) {
+                        combined.add(item)
+                    }
+                }
+            }
+            addUnique(protectedExact)
+            addUnique(unProtected)
+            addUnique(suppressed)
         }
+        return combined
     }
 
     private fun canPromoteChallengerOverIncumbent(

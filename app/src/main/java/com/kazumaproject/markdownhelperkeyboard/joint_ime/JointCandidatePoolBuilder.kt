@@ -260,24 +260,43 @@ object JointCandidatePoolBuilder {
                 val mergedStandalone = existing.isStandaloneUnigram || item.isStandaloneUnigram
                 val existingIsClean = JointCandidateFusion.classifyChannel(existing) == JointCandidateFusion.EditChannel.CLEAN
                 val itemIsClean = JointCandidateFusion.classifyChannel(item) == JointCandidateFusion.EditChannel.CLEAN
-                // Never overwrite a CLEAN exact-reading candidate (neither its provenance nor its
-                // exact-reading Viterbi cost) with a corrected/rewritten-reading duplicate: mixing
-                // a rewritten reading's lower Viterbi cost onto a zero-edit CLEAN channel gives an
-                // unearned discount without paying the rewrite edit penalty.
+                // Keep a CLEAN exact-reading candidate as the primary entry so its provenance and
+                // exact-reading Viterbi cost are never overwritten by a rewritten-reading duplicate,
+                // while retaining the alternate hypothesis so JointCandidateFusion can score each
+                // `(reading, viterbiCost, channel)` pair independently using the shared LM score.
                 val preferNew = item.viterbiCost < existing.viterbiCost &&
                     !existing.isUserOrLearnedExact &&
                     !(existingIsClean && !itemIsClean)
+                val existingAlts = existing.alternateHypotheses
                 bySurface[item.surface] = if (preferNew) {
+                    val displaced = existing.copy(alternateHypotheses = emptyList())
+                    val mergedAlts = ArrayList<RerankCandidateInput>(existingAlts.size + 1).apply {
+                        addAll(existingAlts)
+                        add(displaced)
+                    }
                     item.copy(
                         isUserOrLearnedExact = mergedProtected,
                         isStandaloneUnigram = mergedStandalone,
                         isLearnedExactOnly = mergedLearnedOnly,
+                        alternateHypotheses = mergedAlts,
                     )
                 } else {
+                    val mergedAlts = if (
+                        !existing.isUserOrLearnedExact &&
+                        (item.viterbiCost < existing.viterbiCost || (itemIsClean && !existingIsClean))
+                    ) {
+                        ArrayList<RerankCandidateInput>(existingAlts.size + 1).apply {
+                            addAll(existingAlts)
+                            add(item.copy(alternateHypotheses = emptyList()))
+                        }
+                    } else {
+                        existingAlts
+                    }
                     existing.copy(
                         isUserOrLearnedExact = mergedProtected,
                         isStandaloneUnigram = mergedStandalone,
                         isLearnedExactOnly = mergedLearnedOnly,
+                        alternateHypotheses = mergedAlts,
                     )
                 }
                 return false

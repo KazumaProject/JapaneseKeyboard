@@ -1195,5 +1195,64 @@ class JointCandidateRerankerTest {
             rawInputLength = 5,
         )!!
         assertEquals("温かい", attakaiFused.first().input.surface)
+
+        // Input `あいた` (K=3): Layer B verified correction `すいた` -> `空いた` wins Rank #1
+        // on its own against CLEAN incumbent `開いた`. Adding a high-cost CLEAN dictionary entry
+        // for `空いた` must NOT discard the lower-cost Layer B route before scoring — both routes
+        // must be evaluated under their own `(reading, viterbiCost, channel)` pair so `空いた`
+        // remains Rank #1 in both conditions without duplicate surfaces in the output.
+        val suitaLayerB = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = cand("空いた", 4500, "すいた", 3, mask = ConversionCorrection.NONE),
+                readingCandidate = rc.copy(reading = "すいた"),
+                viterbiScore = 4500, // calibrated = 4500 + 1800 = 6300 (<= 6000 + 500)
+                costImprovement = 500,
+                combinedRankScore = 4500,
+            ),
+        )
+        val aitaWithoutCleanSuita = listOf(
+            cand("開いた", 6000, "あいた", 3, mask = ConversionCorrection.NONE),
+            cand("あいた", 6800, "あいた", 3, mask = ConversionCorrection.NONE),
+        )
+        val aitaPoolWithout = JointCandidatePoolBuilder.buildPool(
+            rawInput = "あいた",
+            layerACandidates = aitaWithoutCleanSuita,
+            layerBVerified = suitaLayerB,
+            maxPoolSize = 3,
+        )
+        assertEquals(listOf("開いた", "あいた", "空いた"), aitaPoolWithout.map { it.surface })
+        val aitaFusedWithout = JointCandidateFusion.fuseAndRank(
+            candidates = aitaPoolWithout,
+            lmScores = floatArrayOf(-15.0f, -16.0f, -7.5f),
+            hasExternalContext = false,
+            rawInputLength = 3,
+        )!!
+        assertEquals("空いた", aitaFusedWithout.first().input.surface)
+
+        // Now add a high-cost CLEAN dictionary candidate `空いた` (vit=12000) to Layer A:
+        val aitaWithHighCostCleanSuita = listOf(
+            cand("開いた", 6000, "あいた", 3, mask = ConversionCorrection.NONE),
+            cand("あいた", 6800, "あいた", 3, mask = ConversionCorrection.NONE),
+            cand("空いた", 12000, "あいた", 3, mask = ConversionCorrection.NONE),
+        )
+        val aitaPoolWith = JointCandidatePoolBuilder.buildPool(
+            rawInput = "あいた",
+            layerACandidates = aitaWithHighCostCleanSuita,
+            layerBVerified = suitaLayerB,
+            maxPoolSize = 3,
+        )
+        assertEquals(listOf("開いた", "あいた", "空いた"), aitaPoolWith.map { it.surface })
+        val aitaFusedWith = JointCandidateFusion.fuseAndRank(
+            candidates = aitaPoolWith,
+            lmScores = floatArrayOf(-15.0f, -16.0f, -7.5f),
+            hasExternalContext = false,
+            rawInputLength = 3,
+        )!!
+        assertEquals("空いた", aitaFusedWith.first().input.surface)
+        assertEquals(
+            "Output must not contain duplicate surfaces after multi-hypothesis scoring",
+            aitaFusedWith.size,
+            aitaFusedWith.map { it.input.surface }.distinct().size,
+        )
     }
 }

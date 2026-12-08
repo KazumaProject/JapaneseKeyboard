@@ -155,5 +155,18 @@ class CandidateRerankerCacheKeyTest {
         )
         assertEquals("開く", rankedSame?.firstOrNull()?.input?.surface)
         assertEquals("空く", rankedDifferent?.firstOrNull()?.input?.surface)
+
+        // Adding a duplicate-surface alternate hypothesis must also invalidate the rerank cache key.
+        val withAlternate = sameReadingChallenger.copy(
+            alternateHypotheses = listOf(differentReadingChallenger.copy(sourceBucket = CandidatePoolBucket.LAYER_B_NEURAL)),
+        )
+        val keyWithAlt = CandidateRerankerProvider.buildRerankCacheKey(
+            leftContext = "",
+            rightContext = "",
+            rawInput = "かく",
+            style = "standard",
+            candidates = listOf(openCandidate, withAlternate),
+        )
+        assertNotEquals(keySame, keyWithAlt)
     }
 }

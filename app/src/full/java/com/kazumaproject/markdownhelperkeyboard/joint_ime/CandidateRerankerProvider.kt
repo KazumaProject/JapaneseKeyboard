@@ -269,7 +269,7 @@ object CandidateRerankerProvider {
             append(clippedLeft).append('\u001F')
             append(clippedRight).append('\u001F')
             append(rawInput).append('\u001F')
-            for (c in candidates) {
+            fun appendCandidateFeatures(c: RerankCandidateInput) {
                 append(c.surface).append('\u001D')
                 append(c.reading).append('\u001D')
                 append(c.viterbiCost).append('\u001D')
@@ -278,7 +278,17 @@ object CandidateRerankerProvider {
                 append(if (c.isUserOrLearnedExact) '1' else '0')
                 append(if (c.isStandaloneUnigram) '1' else '0').append('\u001D')
                 append(c.candidate.correctionMask).append('\u001D')
-                append(c.sourceBucket.ordinal).append('\u001E')
+                append(c.sourceBucket.ordinal)
+            }
+            for (c in candidates) {
+                appendCandidateFeatures(c)
+                if (c.alternateHypotheses.isNotEmpty()) {
+                    for (alt in c.alternateHypotheses) {
+                        append('\u001C')
+                        appendCandidateFeatures(alt)
+                    }
+                }
+                append('\u001E')
             }
         }
     }
