@@ -1102,7 +1102,12 @@ ScoreResult FimReranker::score_with_metrics(
                 }
 
                 // Update seq_id=0 cache state to reflect the newly prefilled prefix.
-                cached_seq0_tokens_.assign(prefix_tokens.begin(), prefix_tokens.end());
+                // Truncate cached_seq0_rows_ back to p_lcp FIRST so overwritten positions
+                // [p_lcp .. p_len - 2] never retain stale valid logits from an earlier sentence!
+                const size_t keep_pref_rows = std::min(
+                    cached_seq0_rows_.size(),
+                    static_cast<size_t>(std::max<int32_t>(0, p_lcp)));
+                cached_seq0_rows_.resize(keep_pref_rows);
                 cached_seq0_rows_.resize(static_cast<size_t>(p_len));
                 {
                     auto & rrow = cached_seq0_rows_[static_cast<size_t>(p_len - 1)];
@@ -1110,11 +1115,50 @@ ScoreResult FimReranker::score_with_metrics(
                     rrow.lse = prefilled_root_lse;
                     rrow.valid = true;
                 }
+                const size_t pref_logit_keep_from =
+                    (p_len > 9) ? static_cast<size_t>(p_len - 9) : 0;
+                for (size_t idx = 0; idx < pref_logit_keep_from && idx < cached_seq0_rows_.size(); ++idx) {
+                    auto & stale = cached_seq0_rows_[idx];
+                    if (stale.valid || !stale.logits.empty()) {
+                        stale.valid = false;
+                        stale.lse = 0.0;
+                        std::vector<float>().swap(stale.logits);
+                    }
+                }
+                cached_seq0_tokens_.assign(prefix_tokens.begin(), prefix_tokens.end());
                 p_lcp = p_len;
                 copy_len.assign(k_total, p_len);
                 nodes[0].cached_pos = p_len - 1;
                 new_prefix_tokens = 0;
                 decode_tokens = uncached_cand_nodes;
+            }
+
+            // If chunked prefix prefill already satisfied every trie node (e.g. all candidates
+            // are 1-token tails after common_c hoisting), score directly from seq_id=0 cached
+            // root logits BEFORE copying any seq_id=1..K-1 KV ranges so no candidate sequences leak.
+            if (decode_tokens == 0) {
+                for (const auto & node : nodes) {
+                    if (node.score_edges.empty()) continue;
+                    const auto & row = cached_seq0_rows_[static_cast<size_t>(node.cached_pos)];
+                    for (const auto & edge : node.score_edges) {
+                        sum_logp[edge.first] +=
+                            static_cast<double>(row.logits[edge.second]) - row.lse;
+                    }
+                }
+                guard.preserve_kv_cache = true;
+                result.scores.resize(k_total);
+                for (size_t k = 0; k < k_total; ++k) {
+                    const double denom = (length_penalty == 0.0f)
+                        ? 1.0
+                        : std::pow(
+                              static_cast<double>(cand_tokens[k].size()),
+                              static_cast<double>(length_penalty));
+                    result.scores[k] = static_cast<float>(sum_logp[k] / denom);
+                }
+                result.elapsed_ms =
+                    std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+                result.timed_out = false;
+                return result;
             }
 
             if (decode_tokens <= options_.n_batch) {
@@ -1148,30 +1192,6 @@ ScoreResult FimReranker::score_with_metrics(
 
             new_prefix_tokens = p_len - p_lcp;
             decode_tokens = new_prefix_tokens + uncached_cand_nodes;
-            if (decode_tokens == 0) {
-                for (const auto & node : nodes) {
-                    if (node.score_edges.empty()) continue;
-                    const auto & row = cached_seq0_rows_[static_cast<size_t>(node.cached_pos)];
-                    for (const auto & edge : node.score_edges) {
-                        sum_logp[edge.first] +=
-                            static_cast<double>(row.logits[edge.second]) - row.lse;
-                    }
-                }
-                guard.preserve_kv_cache = true;
-                result.scores.resize(k_total);
-                for (size_t k = 0; k < k_total; ++k) {
-                    const double denom = (length_penalty == 0.0f)
-                        ? 1.0
-                        : std::pow(
-                              static_cast<double>(cand_tokens[k].size()),
-                              static_cast<double>(length_penalty));
-                    result.scores[k] = static_cast<float>(sum_logp[k] / denom);
-                }
-                result.elapsed_ms =
-                    std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
-                result.timed_out = false;
-                return result;
-            }
             if (decode_tokens <= options_.n_batch) {
             llama_batch tbatch = llama_batch_init(decode_tokens, 0, static_cast<int32_t>(k_total));
             struct BatchFreeGuard {

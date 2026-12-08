@@ -180,4 +180,81 @@ class NazunaLongKvCacheParityTest {
             scorer.close()
         }
     }
+
+    @Test
+    fun chunkedPrefillRewritesInvalidateStaleLogitRowsAndNeverLeakCandidateKvSequences() = runBlocking {
+        val gguf = resolveBundledGguf()
+        assumeTrue("Bundled Nazuna GGUF not found", gguf != null && gguf.isFile)
+
+        val scorer = AiRuntimeProseLmScorer(
+            defaultThreads = 2,
+            preferredMode = ImeRerankerEngine.MODE_AUTO,
+            defaultStyle = "standard",
+        )
+        assumeTrue(
+            "Native reranker JNI unavailable on host",
+            runCatching { scorer.load(gguf!!.absolutePath, threads = 2) }.getOrDefault(false),
+        )
+
+        try {
+            // Regression 1 (P1): rewriting a long prefix via chunked prefill ("猫"*147 -> "犬"*151 -> "犬"*147)
+            // must NOT retain stale valid logit rows from "猫"*147 at positions [p_lcp .. p_len - 2].
+            val cat147 = "猫".repeat(147)
+            val dog151 = "犬".repeat(151)
+            val dog147 = "犬".repeat(147)
+            val tailOptions = listOf("が", "猫")
+
+            // Fresh cold reference on dog147
+            val freshScorer = AiRuntimeProseLmScorer(
+                defaultThreads = 2,
+                preferredMode = ImeRerankerEngine.MODE_AUTO,
+                defaultStyle = "standard",
+            )
+            val freshLoaded = runCatching { freshScorer.load(gguf!!.absolutePath, threads = 2) }.getOrDefault(false)
+            assertTrue("Fresh scorer must load", freshLoaded)
+            val coldDog147 = try {
+                freshScorer.scoreCandidates("", "", "dog147", tailOptions.map { dog147 + it }, "standard", 5000L)!!
+            } finally {
+                freshScorer.close()
+            }
+
+            // Repro sequence on stateful scorer: cat147 -> dog151 -> dog147
+            val r1 = scorer.scoreCandidates("", "", "cat147", tailOptions.map { cat147 + it }, "standard", 5000L)
+            assertNotNull(r1)
+            val r2 = scorer.scoreCandidates("", "", "dog151", tailOptions.map { dog151 + it }, "standard", 5000L)
+            assertNotNull(r2)
+            val r3 = scorer.scoreCandidates("", "", "dog147", tailOptions.map { dog147 + it }, "standard", 5000L)
+            assertNotNull(r3)
+
+            val coldTop = tailOptions.indices.maxByOrNull { coldDog147.scores[it] }
+            val warmTop = tailOptions.indices.maxByOrNull { r3!!.scores[it] }
+            assertEquals(
+                "Stale logit rows must not invert ranking after long prefix rewrite (cold=${coldDog147.scores.toList()}, warm=${r3!!.scores.toList()})",
+                coldTop,
+                warmTop,
+            )
+            assertEquals("Expected 'が' to outrank '猫' after '犬'*147", 0, warmTop)
+
+            // Regression 2 (P2): repeated long-sentence replacements hitting chunked prefill +
+            // decode_tokens == 0 early return must never leak seq_id=1..K-1 KV cells (previously
+            // caused llama_decode rc=1 on the 5th replacement).
+            val animals = listOf("猫", "犬", "鳥", "魚", "馬", "羊", "猿", "兎")
+            for ((step, ch) in animals.withIndex()) {
+                val prefix = ch.repeat(148 + (step % 3))
+                val res = scorer.scoreCandidates(
+                    "",
+                    "",
+                    "rep_$step",
+                    listOf(prefix + "が", prefix + "は", prefix + "を", prefix + "に", prefix + "で"),
+                    "standard",
+                    5000L,
+                )
+                assertNotNull("Replacement step $step failed (possible KV seq leak)", res)
+                assertTrue("Replacement step $step timed out", !res!!.timedOut)
+                assertEquals(5, res.scores.size)
+            }
+        } finally {
+            scorer.close()
+        }
+    }
 }
