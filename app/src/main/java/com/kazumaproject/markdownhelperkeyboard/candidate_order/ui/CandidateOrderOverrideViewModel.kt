@@ -48,7 +48,7 @@ internal fun filterCandidateOrderEditableCandidates(
     return candidates
         .filter { candidate ->
             candidate.string.isNotBlank() &&
-                    candidate.length.toInt() == reading.length
+                    candidate.effectiveLength == reading.length
         }
         .distinctBy { it.string }
 }

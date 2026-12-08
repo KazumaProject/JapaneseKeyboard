@@ -26,7 +26,7 @@ object LearnedCandidateRejectionDetector {
         val top = displayedCandidates.firstOrNull() ?: return null
         if (top.string.isEmpty() || top.string == selectedOutput) return null
 
-        val isExactSameReading = top.length.toInt() == reading.length &&
+        val isExactSameReading = top.effectiveLength == reading.length &&
             (top.yomi == null || top.yomi == reading)
         if (!isExactSameReading) return null
 

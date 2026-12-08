@@ -13,4 +13,13 @@ data class CandidateItem(
     val label: String = "",
     /** Alternate label with character type labels; allows rebinding existing rows. */
     val characterLabel: String = label,
-)
+    /**
+     * Exact reading length when input may exceed [UByte.MAX_VALUE] (255 chars).
+     * Defaults to `-1` for legacy callers so existing constructors stay binary-compatible.
+     */
+    val fullLength: Int = -1,
+) {
+    /** Exact reading length without 8-bit `UByte` wraparound on 256+ char inputs. */
+    val effectiveLength: Int
+        get() = if (fullLength >= 0) fullLength else length.toInt()
+}

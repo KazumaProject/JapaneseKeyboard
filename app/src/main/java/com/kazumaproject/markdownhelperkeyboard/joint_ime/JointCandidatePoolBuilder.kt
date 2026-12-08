@@ -499,7 +499,7 @@ object JointCandidatePoolBuilder {
         val reading = cand.yomi?.takeIf { it.isNotEmpty() } ?: rawInput
         val isTail = (cand.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
         val extraChars = if (isTail) (reading.length - rawInput.length).coerceAtLeast(0) else 0
-        val isExactMatch = cand.length.toInt() == rawInput.length || cand.yomi == rawInput
+        val isExactMatch = cand.effectiveLength == rawInput.length || cand.yomi == rawInput
         val isUserHardExact = isExactMatch && KanaTypoUserProtection.isUserHardProtectedCandidate(cand)
         val isLearnedOnlyExact = isExactMatch && KanaTypoUserProtection.isLearnedOnlyProtectedCandidate(cand)
         val isProtected = isUserHardExact || isLearnedOnlyExact

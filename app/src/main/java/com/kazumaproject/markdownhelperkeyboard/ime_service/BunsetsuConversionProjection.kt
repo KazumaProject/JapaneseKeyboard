@@ -54,7 +54,7 @@ internal fun buildConvertedBunsetsuSegments(
     return boundaries.zipWithNext().map { (start, end) ->
         val reading = input.substring(start, end)
         val wholeCandidate = current?.candidates?.firstOrNull()?.takeIf {
-            val matchesWholeReading = it.length.toInt() == input.length ||
+            val matchesWholeReading = it.effectiveLength == input.length ||
                 it.type == CANDIDATE_TYPE_KANA_TYPO_CORRECTION ||
                 (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
             start == 0 && end == input.length && matchesWholeReading &&

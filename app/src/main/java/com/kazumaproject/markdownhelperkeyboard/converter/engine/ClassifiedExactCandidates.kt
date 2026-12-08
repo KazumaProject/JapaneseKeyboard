@@ -98,7 +98,7 @@ internal object ClassifiedExactCandidates {
         for (index in 0 until primaryCandidateCount) {
             val candidate = candidates[index]
             if (candidate.string !in matches || candidate.sourceId != null || candidate.presentation != null ||
-                candidate.commitText != candidate.string || candidate.length.toInt() != input.length ||
+                candidate.commitText != candidate.string || candidate.effectiveLength != input.length ||
                 (candidate.yomi != null && candidate.yomi != input)) continue
             val previous = bestExisting[candidate.string]
             if (previous == null || comparator.compare(candidate, candidates[previous]) < 0) bestExisting[candidate.string] = index

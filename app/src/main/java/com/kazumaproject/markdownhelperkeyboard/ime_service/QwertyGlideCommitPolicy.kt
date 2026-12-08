@@ -26,8 +26,9 @@ object QwertyGlideCommitPolicy {
         if (isQwertyGlideCandidate(candidate)) {
             return QwertyGlideTapCommitDecision.CommitQwertyGlideCandidate(candidate.string)
         }
-        val tail = if (insertString.length > candidate.length.toInt()) {
-            insertString.substring(candidate.length.toInt())
+        val candidateLength = candidate.effectiveLength
+        val tail = if (insertString.length > candidateLength) {
+            insertString.substring(candidateLength)
         } else {
             null
         }
