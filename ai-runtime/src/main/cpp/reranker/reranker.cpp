@@ -953,24 +953,20 @@ ScoreResult FimReranker::score_with_metrics(
         }
 
         const int32_t tree_tokens = p_len + static_cast<int32_t>(nodes.size() - 1);
-        const int32_t max_single_pass = std::min(
-            options_.n_batch,
-            static_cast<int32_t>(llama_n_ctx(ctx_)));
+        const int32_t n_ctx = static_cast<int32_t>(llama_n_ctx(ctx_));
 
-        if (tree_tokens <= max_single_pass) {
+        if (tree_tokens <= n_ctx) {
             // Reuse persistent seq_id=0 KV cache (prefix + candidate 0 spine) across consecutive
             // keystrokes, including partial-branch reuse when outlier candidates diverge at token 0.
+            // Because unshared cells [max_copy_len, old_size) are freed via llama_memory_seq_rm
+            // before llama_decode, peak KV occupancy is exact `tree_tokens <= n_ctx` (not
+            // `old_size + tree_tokens`), and batch size is only the uncached `decode_tokens <= n_batch`.
             int32_t p_lcp = 0;
-            const bool kv_has_headroom =
-                static_cast<int32_t>(cached_seq0_tokens_.size()) + tree_tokens <=
-                static_cast<int32_t>(llama_n_ctx(ctx_));
-            if (kv_has_headroom) {
-                const size_t min_pref = std::min(cached_seq0_tokens_.size(), prefix_tokens.size());
-                while (static_cast<size_t>(p_lcp) < min_pref &&
-                       cached_seq0_tokens_[static_cast<size_t>(p_lcp)] ==
-                           prefix_tokens[static_cast<size_t>(p_lcp)]) {
-                    ++p_lcp;
-                }
+            const size_t min_pref = std::min(cached_seq0_tokens_.size(), prefix_tokens.size());
+            while (static_cast<size_t>(p_lcp) < min_pref &&
+                   cached_seq0_tokens_[static_cast<size_t>(p_lcp)] ==
+                       prefix_tokens[static_cast<size_t>(p_lcp)]) {
+                ++p_lcp;
             }
             const bool prefix_exact_hit =
                 (p_lcp == p_len) &&
@@ -1039,6 +1035,89 @@ ScoreResult FimReranker::score_with_metrics(
                 return result;
             }
 
+            int32_t new_prefix_tokens = p_len - p_lcp;
+            int32_t decode_tokens = new_prefix_tokens + uncached_cand_nodes;
+            const int32_t n_ubatch = static_cast<int32_t>(llama_n_ubatch(ctx_));
+
+            // If prefix + candidate trie exceeds n_ubatch, prefill the uncached prefix on seq_id=0
+            // first in <= n_ubatch chunks so the multi-sequence candidate trie always executes inside
+            // a single ubatch (ensuring exact cold/warm parity and staying within +0 MB RAM).
+            bool prefilled_root_logits = false;
+            std::vector<float> prefilled_root_row;
+            double prefilled_root_lse = 0.0;
+            if (new_prefix_tokens > 0 && decode_tokens > n_ubatch &&
+                uncached_cand_nodes <= options_.n_batch) {
+                if (p_lcp > 0 && static_cast<size_t>(p_lcp) < cached_seq0_tokens_.size()) {
+                    if (!llama_memory_seq_rm(mem, /*seq_id=*/0, /*p0=*/p_lcp, /*p1=*/-1)) {
+                        p_lcp = 0;
+                    }
+                }
+                if (p_lcp == 0) {
+                    llama_memory_clear(mem, /*data=*/false);
+                    cached_seq0_tokens_.clear();
+                    cached_seq0_rows_.clear();
+                }
+                for (auto & n : nodes) n.cached_pos = -1;
+                uncached_cand_nodes = static_cast<int32_t>(nodes.size() - 1);
+
+                int32_t pref_pos = p_lcp;
+                while (pref_pos < p_len) {
+                    const int32_t chunk = std::min<int32_t>(n_ubatch, p_len - pref_pos);
+                    llama_batch pbatch = llama_batch_init(chunk, 0, 1);
+                    struct PBatchFreeGuard {
+                        llama_batch * b;
+                        ~PBatchFreeGuard() { llama_batch_free(*b); }
+                    } pguard{&pbatch};
+                    pbatch.n_tokens = chunk;
+                    for (int32_t i = 0; i < chunk; ++i) {
+                        const int32_t pos = pref_pos + i;
+                        pbatch.token[i] = prefix_tokens[static_cast<size_t>(pos)];
+                        pbatch.pos[i] = pos;
+                        pbatch.n_seq_id[i] = 1;
+                        pbatch.seq_id[i][0] = 0;
+                        pbatch.logits[i] = (pos == p_len - 1) ? 1 : 0;
+                    }
+                    const int32_t prc = llama_decode(ctx_, pbatch);
+                    if (prc == 2 || abort_state.aborted) {
+                        result.timed_out = true;
+                        result.scores = make_baseline_fallback_scores(k_total);
+                        result.elapsed_ms =
+                            std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+                        return result;
+                    }
+                    if (prc != 0) {
+                        throw std::runtime_error(
+                            "llama_decode failed during chunked prefix prefill (rc=" + std::to_string(prc) + ").");
+                    }
+                    if (pref_pos + chunk == p_len) {
+                        const float * root_logits = llama_get_logits_ith(ctx_, chunk - 1);
+                        if (root_logits == nullptr) {
+                            throw std::runtime_error("llama_get_logits_ith returned null after chunked prefix prefill.");
+                        }
+                        prefilled_root_row.assign(root_logits, root_logits + n_vocab);
+                        prefilled_root_lse = compute_log_sum_exp(root_logits, n_vocab);
+                        prefilled_root_logits = true;
+                    }
+                    pref_pos += chunk;
+                }
+
+                // Update seq_id=0 cache state to reflect the newly prefilled prefix.
+                cached_seq0_tokens_.assign(prefix_tokens.begin(), prefix_tokens.end());
+                cached_seq0_rows_.resize(static_cast<size_t>(p_len));
+                {
+                    auto & rrow = cached_seq0_rows_[static_cast<size_t>(p_len - 1)];
+                    rrow.logits = std::move(prefilled_root_row);
+                    rrow.lse = prefilled_root_lse;
+                    rrow.valid = true;
+                }
+                p_lcp = p_len;
+                copy_len.assign(k_total, p_len);
+                nodes[0].cached_pos = p_len - 1;
+                new_prefix_tokens = 0;
+                decode_tokens = uncached_cand_nodes;
+            }
+
+            if (decode_tokens <= options_.n_batch) {
             // Share per-sequence cached KV ranges from seq_id=0 BEFORE trimming seq_id=0.
             if (p_lcp > 0 && k_total > 1) {
                 for (size_t k = 1; k < k_total; ++k) {
@@ -1050,7 +1129,7 @@ ScoreResult FimReranker::score_with_metrics(
                         /*p1=*/copy_len[k]);
                 }
             }
-            if (p_lcp > 0 && static_cast<size_t>(copy_len[0]) < cached_seq0_tokens_.size()) {
+            if (!prefilled_root_logits && p_lcp > 0 && static_cast<size_t>(copy_len[0]) < cached_seq0_tokens_.size()) {
                 if (!llama_memory_seq_rm(mem, /*seq_id=*/0, /*p0=*/copy_len[0], /*p1=*/-1)) {
                     p_lcp = 0;
                     for (auto & n : nodes) n.cached_pos = -1;
@@ -1067,8 +1146,33 @@ ScoreResult FimReranker::score_with_metrics(
                 copy_len.assign(k_total, 0);
             }
 
-            const int32_t new_prefix_tokens = p_len - p_lcp;
-            const int32_t decode_tokens = new_prefix_tokens + uncached_cand_nodes;
+            new_prefix_tokens = p_len - p_lcp;
+            decode_tokens = new_prefix_tokens + uncached_cand_nodes;
+            if (decode_tokens == 0) {
+                for (const auto & node : nodes) {
+                    if (node.score_edges.empty()) continue;
+                    const auto & row = cached_seq0_rows_[static_cast<size_t>(node.cached_pos)];
+                    for (const auto & edge : node.score_edges) {
+                        sum_logp[edge.first] +=
+                            static_cast<double>(row.logits[edge.second]) - row.lse;
+                    }
+                }
+                guard.preserve_kv_cache = true;
+                result.scores.resize(k_total);
+                for (size_t k = 0; k < k_total; ++k) {
+                    const double denom = (length_penalty == 0.0f)
+                        ? 1.0
+                        : std::pow(
+                              static_cast<double>(cand_tokens[k].size()),
+                              static_cast<double>(length_penalty));
+                    result.scores[k] = static_cast<float>(sum_logp[k] / denom);
+                }
+                result.elapsed_ms =
+                    std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+                result.timed_out = false;
+                return result;
+            }
+            if (decode_tokens <= options_.n_batch) {
             llama_batch tbatch = llama_batch_init(decode_tokens, 0, static_cast<int32_t>(k_total));
             struct BatchFreeGuard {
                 llama_batch * b;
@@ -1195,6 +1299,21 @@ ScoreResult FimReranker::score_with_metrics(
                     cur = next_node;
                 }
             }
+            // Release float32[n_vocab] logit vectors for stale prefix positions well before `p_len - 1`
+            // so long-sentence incremental typing does not accumulate tens of MB of unused logits.
+            // Keeping a small trailing window (8 tokens before `p_len - 1`) preserves 0-decode hits
+            // on short backspaces while capping native logit cache RAM; deeper backspaces cleanly
+            // re-decode 1 token with identical log-probabilities.
+            const size_t logit_keep_from =
+                (p_len > 9) ? static_cast<size_t>(p_len - 9) : 0;
+            for (size_t idx = 0; idx < logit_keep_from && idx < cached_seq0_rows_.size(); ++idx) {
+                auto & stale = cached_seq0_rows_[idx];
+                if (stale.valid || !stale.logits.empty()) {
+                    stale.valid = false;
+                    stale.lse = 0.0;
+                    std::vector<float>().swap(stale.logits);
+                }
+            }
             cached_seq0_tokens_ = std::move(new_seq0_tokens);
 
             // Release seq_id=1..K-1 while preserving seq_id=0 (prefix + candidate 0 spine).
@@ -1219,6 +1338,8 @@ ScoreResult FimReranker::score_with_metrics(
                 std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
             result.timed_out = false;
             return result;
+            }
+            }
         }
     }
 
