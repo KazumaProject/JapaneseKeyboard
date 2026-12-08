@@ -182,26 +182,49 @@ object JointCandidatePoolBuilder {
         val layerB = layerBVerified
             .filter { it.candidate.string.isNotBlank() }
             .take(maxPerBucket)
-        // Reserve slots for verified Layer B neural corrections so small pools (default K=5)
-        // never starve Layer B out of the rerank pool, and pass the actual base-candidate slot
-        // budget to CleanOmissionQuotaPolicy so the minimum 3 clean candidates are preserved
-        // inside the slots actually admitted before Layer B / tail / beam candidates.
-        val reservedLayerB = if (layerB.isNotEmpty() && maxPoolSize >= 3) {
-            minOf(layerB.size, if (maxPoolSize <= 5) 1 else minOf(2, maxPerBucket))
+        // Reserve slots only for verified Layer B neural corrections whose surfaces are NOT
+        // already admitted inside the unreserved base quota, so duplicate Layer B candidates
+        // never shrink the base quota unnecessarily and drop diverse omissions (`大豆で`).
+        // When genuinely new Layer B / competing candidates require slots, re-prioritize the base
+        // list to the actual base-candidate slot budget so >= 3 clean candidates are preserved.
+        val maxLayerBReserve = if (maxPoolSize >= 3) {
+            if (maxPoolSize <= 5) 1 else minOf(2, maxPerBucket)
         } else {
             0
         }
+        val unreservedBaseCap = if (allLayerATail.isNotEmpty()) {
+            minOf(maxPerBucket, maxPoolSize)
+        } else {
+            maxPoolSize
+        }
+        val unreservedLayerABase = if (incumbentBaseIsClean) {
+            CleanOmissionQuotaPolicy.prioritize(rawLayerABase, targetSlots = unreservedBaseCap)
+        } else {
+            rawLayerABase
+        }
+        val unreservedBasePrefix = HashSet<String>(unreservedBaseCap * 2).apply {
+            for (i in 0 until minOf(unreservedBaseCap, unreservedLayerABase.size)) {
+                add(unreservedLayerABase[i].string)
+            }
+        }
+        val newLayerBSurfaceCount = layerB
+            .asSequence()
+            .map { it.candidate.string }
+            .distinct()
+            .count { it !in unreservedBasePrefix }
+        val reservedLayerB = minOf(newLayerBSurfaceCount, maxLayerBReserve)
         val pass1CapBeforeLayerB = (maxPoolSize - reservedLayerB).coerceAtLeast(1)
-        val hasCompetingPass1Buckets = allLayerATail.isNotEmpty() || beamCandidates.any { it.string.isNotBlank() }
+        val hasCompetingPass1Buckets = allLayerATail.isNotEmpty() ||
+            beamCandidates.any { it.string.isNotBlank() && it.string !in unreservedBasePrefix }
         val baseQuotaTargetSlots = if (hasCompetingPass1Buckets) {
             minOf(maxPerBucket, pass1CapBeforeLayerB)
         } else {
             pass1CapBeforeLayerB
         }
-        val allLayerABase = if (incumbentBaseIsClean) {
-            CleanOmissionQuotaPolicy.prioritize(rawLayerABase, targetSlots = baseQuotaTargetSlots)
+        val allLayerABase = if (!incumbentBaseIsClean || baseQuotaTargetSlots == unreservedBaseCap) {
+            unreservedLayerABase
         } else {
-            rawLayerABase
+            CleanOmissionQuotaPolicy.prioritize(rawLayerABase, targetSlots = baseQuotaTargetSlots)
         }
 
         val bySurface = LinkedHashMap<String, RerankCandidateInput>(maxPoolSize * 2)

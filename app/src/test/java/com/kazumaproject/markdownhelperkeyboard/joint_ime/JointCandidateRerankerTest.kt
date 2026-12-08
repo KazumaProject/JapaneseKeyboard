@@ -1017,5 +1017,31 @@ class JointCandidateRerankerTest {
             "Reserved Layer B correction must still be present in K=5 pool",
             poolWithLayerB.any { it.surface == "題数で" && it.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL },
         )
+
+        // When Layer B's candidate duplicates an already-admitted Layer A surface (`第ずで`),
+        // it must not waste a reserved slot and evict diverse omission rescue `大豆で` in favor
+        // of duplicate-stem `第ずデ`.
+        val dupLayerBCand = cand("第ずで", 8700, "だいずで", 4, mask = ConversionCorrection.OMISSION)
+        val dupVerified = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = dupLayerBCand,
+                readingCandidate = rc.copy(reading = "だいずで"),
+                viterbiScore = 8700,
+                costImprovement = 107,
+                combinedRankScore = 8700,
+            ),
+        )
+        val poolWithDupLayerB = JointCandidatePoolBuilder.buildPool(
+            rawInput = "だいすで",
+            layerACandidates = layerA,
+            layerBVerified = dupVerified,
+            maxPoolSize = 5,
+        )
+        assertEquals(5, poolWithDupLayerB.size)
+        assertEquals(
+            "Duplicate Layer B surface must not evict diverse omission 大豆で",
+            listOf("ダイスで", "第ずで", "大豆で", "台子で", "大素手"),
+            poolWithDupLayerB.map { it.surface },
+        )
     }
 }
