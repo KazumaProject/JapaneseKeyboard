@@ -4,6 +4,7 @@ import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.content.Context
 import android.content.Intent
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
@@ -21,6 +22,7 @@ import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers as Reflect
 import org.tukaani.xz.LZMA2Options
@@ -263,7 +265,12 @@ class DictionaryPrewarmCoordinatorTest {
 
         val params = mock<JobParameters>()
         assertTrue(service.onStartJob(params))
-        assertTrue("Expected jobFinished to be called", finishedLatch.await(5, TimeUnit.SECONDS))
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (finishedLatch.count > 0 && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertEquals("Expected jobFinished to be called", 0L, finishedLatch.count)
         assertTrue(ranCore.get())
         assertEquals(1, finishCount.get())
     }
@@ -300,9 +307,84 @@ class DictionaryPrewarmCoordinatorTest {
         assertFalse(service.onStopJob(params))
         allowStepReturn.countDown()
         Thread.sleep(100)
+        shadowOf(Looper.getMainLooper()).idle()
 
         assertFalse("Subsequent prewarm step must not run after onStopJob", englishRan.get())
         assertEquals("jobFinished must not be called after onStopJob", 0, finishCount.get())
+    }
+
+    @Test
+    fun jobServiceStoppedJobADoesNotCallJobFinishedAfterJobBStarts() {
+        val jobAStarted = CountDownLatch(1)
+        val allowJobAReturn = CountDownLatch(1)
+        val jobAReturned = CountDownLatch(1)
+        val jobBStarted = CountDownLatch(1)
+        val allowJobBReturn = CountDownLatch(1)
+        val jobBFinished = CountDownLatch(1)
+        val finishedParams = java.util.Collections.synchronizedList(mutableListOf<JobParameters>())
+        val callIndex = AtomicInteger(0)
+
+        val service = Robolectric.buildService(DictionaryPrewarmJobService::class.java).create().get()
+        service.finishJobCallback = { params, _ ->
+            finishedParams.add(params)
+            if (finishedParams.size >= 1) jobBFinished.countDown()
+        }
+        service.coordinatorFactory = {
+            val run = callIndex.incrementAndGet()
+            if (run == 1) {
+                DictionaryPrewarmCoordinator(
+                    prepareCoreCache = {
+                        jobAStarted.countDown()
+                        allowJobAReturn.await(5, TimeUnit.SECONDS)
+                        jobAReturned.countDown()
+                        true
+                    },
+                    shouldPrewarmEnglish = { false },
+                    prepareEnglishCache = { false },
+                    shouldPrewarmNazuna = { false },
+                    prepareNazunaModel = { false },
+                )
+            } else {
+                DictionaryPrewarmCoordinator(
+                    prepareCoreCache = {
+                        jobBStarted.countDown()
+                        allowJobBReturn.await(5, TimeUnit.SECONDS)
+                        true
+                    },
+                    shouldPrewarmEnglish = { false },
+                    prepareEnglishCache = { false },
+                    shouldPrewarmNazuna = { false },
+                    prepareNazunaModel = { false },
+                )
+            }
+        }
+
+        val paramsA = mock<JobParameters>()
+        val paramsB = mock<JobParameters>()
+
+        assertTrue(service.onStartJob(paramsA))
+        assertTrue(jobAStarted.await(5, TimeUnit.SECONDS))
+
+        // Stop Job A and immediately start Job B while Job A's blocking I/O has not returned yet.
+        assertFalse(service.onStopJob(paramsA))
+        assertTrue(service.onStartJob(paramsB))
+        assertTrue(jobBStarted.await(5, TimeUnit.SECONDS))
+
+        // Let Job A unwind and drain main looper; Job A must NOT notify jobFinished(paramsA).
+        allowJobAReturn.countDown()
+        assertTrue(jobAReturned.await(5, TimeUnit.SECONDS))
+        Thread.sleep(100)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Stopped Job A must not call jobFinished after Job B started", finishedParams.isEmpty())
+
+        // Now let Job B finish and verify ONLY paramsB is reported to jobFinished.
+        allowJobBReturn.countDown()
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (jobBFinished.count > 0 && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertEquals(listOf(paramsB), finishedParams.toList())
     }
 
     @Test

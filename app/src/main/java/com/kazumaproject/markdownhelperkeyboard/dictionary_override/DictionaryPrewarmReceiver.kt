@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -24,7 +25,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Extracts compressed bundled dictionary caches (and optional Nazuna GGUF file copy) into
@@ -97,19 +97,28 @@ class DictionaryPrewarmReceiver : BroadcastReceiver() {
  */
 class DictionaryPrewarmJobService : JobService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val stateLock = Any()
     private var prewarmJob: Job? = null
-    private val stoppedBySystem = AtomicBoolean(false)
+    private var activeRunId: Long = 0L
+    private var nextRunId: Long = 0L
 
+    internal var mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
     internal var coordinatorFactory: (Context) -> DictionaryPrewarmCoordinator = ::defaultCoordinator
     internal var finishJobCallback: (JobParameters, Boolean) -> Unit = { params, wantsReschedule ->
         jobFinished(params, wantsReschedule)
     }
 
     override fun onStartJob(params: JobParameters): Boolean {
-        stoppedBySystem.set(false)
-        prewarmJob?.cancel()
+        val runId: Long
+        val previousJob: Job?
+        synchronized(stateLock) {
+            previousJob = prewarmJob
+            runId = ++nextRunId
+            activeRunId = runId
+        }
+        previousJob?.cancel()
         val appContext = applicationContext
-        prewarmJob = serviceScope.launch {
+        val launched = serviceScope.launch {
             try {
                 val outcome = coordinatorFactory(appContext).prewarmAll()
                 Timber.i(
@@ -123,25 +132,52 @@ class DictionaryPrewarmJobService : JobService() {
             } catch (error: Throwable) {
                 Timber.w(error, "Post-update dictionary prewarm aborted")
             } finally {
-                if (!stoppedBySystem.get()) {
-                    finishJobCallback(params, false)
+                withContext(NonCancellable + mainDispatcher) {
+                    val shouldFinish = synchronized(stateLock) {
+                        if (activeRunId == runId) {
+                            activeRunId = 0L
+                            prewarmJob = null
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (shouldFinish) {
+                        finishJobCallback(params, false)
+                    }
                 }
             }
+        }
+        val cancelImmediately = synchronized(stateLock) {
+            if (activeRunId == runId) {
+                prewarmJob = launched
+                false
+            } else {
+                true
+            }
+        }
+        if (cancelImmediately) {
+            launched.cancel()
         }
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        stoppedBySystem.set(true)
-        prewarmJob?.cancel()
-        prewarmJob = null
+        val jobToCancel = synchronized(stateLock) {
+            activeRunId = 0L
+            prewarmJob.also { prewarmJob = null }
+        }
+        jobToCancel?.cancel()
         // Any already-extracted files remain atomically cached; remaining assets extract on demand.
         return false
     }
 
     override fun onDestroy() {
-        prewarmJob?.cancel()
-        prewarmJob = null
+        val jobToCancel = synchronized(stateLock) {
+            activeRunId = 0L
+            prewarmJob.also { prewarmJob = null }
+        }
+        jobToCancel?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
