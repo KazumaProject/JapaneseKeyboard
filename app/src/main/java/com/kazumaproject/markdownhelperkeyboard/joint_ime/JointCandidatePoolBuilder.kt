@@ -260,21 +260,21 @@ object JointCandidatePoolBuilder {
                 val mergedStandalone = existing.isStandaloneUnigram || item.isStandaloneUnigram
                 val existingIsClean = JointCandidateFusion.classifyChannel(existing) == JointCandidateFusion.EditChannel.CLEAN
                 val itemIsClean = JointCandidateFusion.classifyChannel(item) == JointCandidateFusion.EditChannel.CLEAN
-                val preserveExistingCleanProvenance = existingIsClean && !itemIsClean
-                val preferNew = item.viterbiCost < existing.viterbiCost && !existing.isUserOrLearnedExact
-                bySurface[item.surface] = when {
-                    preferNew && preserveExistingCleanProvenance -> existing.copy(
-                        viterbiCost = item.viterbiCost,
+                // Never overwrite a CLEAN exact-reading candidate (neither its provenance nor its
+                // exact-reading Viterbi cost) with a corrected/rewritten-reading duplicate: mixing
+                // a rewritten reading's lower Viterbi cost onto a zero-edit CLEAN channel gives an
+                // unearned discount without paying the rewrite edit penalty.
+                val preferNew = item.viterbiCost < existing.viterbiCost &&
+                    !existing.isUserOrLearnedExact &&
+                    !(existingIsClean && !itemIsClean)
+                bySurface[item.surface] = if (preferNew) {
+                    item.copy(
                         isUserOrLearnedExact = mergedProtected,
                         isStandaloneUnigram = mergedStandalone,
                         isLearnedExactOnly = mergedLearnedOnly,
                     )
-                    preferNew -> item.copy(
-                        isUserOrLearnedExact = mergedProtected,
-                        isStandaloneUnigram = mergedStandalone,
-                        isLearnedExactOnly = mergedLearnedOnly,
-                    )
-                    else -> existing.copy(
+                } else {
+                    existing.copy(
                         isUserOrLearnedExact = mergedProtected,
                         isStandaloneUnigram = mergedStandalone,
                         isLearnedExactOnly = mergedLearnedOnly,

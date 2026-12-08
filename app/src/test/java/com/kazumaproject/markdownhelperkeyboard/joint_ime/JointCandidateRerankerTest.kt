@@ -1137,7 +1137,11 @@ class JointCandidateRerankerTest {
         assertEquals(3, pool.size)
         val tsurai = pool.first()
         assertEquals("辛い", tsurai.surface)
-        assertEquals(6600, tsurai.viterbiCost)
+        assertEquals(
+            "Clean exact-reading candidate must keep its own exact-reading Viterbi cost (7000), not graft Layer B's rewritten-reading cost",
+            7000,
+            tsurai.viterbiCost,
+        )
         assertEquals(
             "Clean exact-reading incumbent must remain CLEAN after duplicate Layer B merge",
             JointCandidateFusion.EditChannel.CLEAN,
@@ -1154,5 +1158,42 @@ class JointCandidateRerankerTest {
             rawInputLength = 3,
         )!!
         assertEquals("辛い", fused.first().input.surface)
+
+        // Input `あったかい` (with left context `お茶が`): `温かい` (vit=7850) vs `暖かい` (vit=7971).
+        // When Layer B proposes `暖かい` from rewritten reading `あたたかい` with lower calibrated
+        // Viterbi cost (7470), `暖かい` must keep its own exact-reading cost (7971) rather than
+        // borrowing 7470 on the zero-edit CLEAN channel and overtaking `温かい`.
+        val attakaiLayerA = listOf(
+            cand("温かい", 7850, "あったかい", 5, mask = ConversionCorrection.NONE),
+            cand("暖かい", 7971, "あったかい", 5, mask = ConversionCorrection.NONE),
+            cand("あったかい", 8400, "あったかい", 5, mask = ConversionCorrection.NONE),
+        )
+        val atatakaiLayerB = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = cand("暖かい", 5670, "あたたかい", 5, mask = ConversionCorrection.NONE),
+                readingCandidate = rc.copy(reading = "あたたかい"),
+                viterbiScore = 5670, // calibrated = 5670 + 1800 = 7470 < 7971
+                costImprovement = 380,
+                combinedRankScore = 5670,
+            ),
+        )
+        val attakaiPool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "あったかい",
+            layerACandidates = attakaiLayerA,
+            layerBVerified = atatakaiLayerB,
+            maxPoolSize = 5,
+        )
+        val warmSun = attakaiPool.first { it.surface == "暖かい" }
+        assertEquals(7971, warmSun.viterbiCost)
+        assertEquals("あったかい", warmSun.reading)
+        assertEquals(JointCandidateFusion.EditChannel.CLEAN, JointCandidateFusion.classifyChannel(warmSun))
+        // With `温かい` and `暖かい` close in LM (`お茶が` favors `温かい` slightly), `温かい` stays #1.
+        val attakaiFused = JointCandidateFusion.fuseAndRank(
+            candidates = attakaiPool,
+            lmScores = floatArrayOf(-9.0f, -9.05f, -10.5f),
+            hasExternalContext = true,
+            rawInputLength = 5,
+        )!!
+        assertEquals("温かい", attakaiFused.first().input.surface)
     }
 }
