@@ -518,17 +518,37 @@ object JointCandidateFusion {
             val incIdx = unProtected.indexOfFirst { it.input.surface == incumbentSurface }
             if (incIdx > 0) {
                 val incumbentCandidate = unProtected[incIdx]
-                val winnerIdx = (0 until incIdx).firstOrNull { candidateIdx ->
-                    canPromoteChallengerOverIncumbent(
-                        challenger = unProtected[candidateIdx],
-                        incumbent = incumbentCandidate,
-                        incumbentIsClean = incumbentIsClean,
-                        hasExternalContext = hasExternalContext,
-                        hasRightContext = hasRightContext,
-                        rawInputLength = rawInputLength,
-                        config = config,
-                        notationStyle = notationStyle,
-                    )
+                var winnerIdx: Int? = null
+                for (candidateIdx in 0 until incIdx) {
+                    val challenger = unProtected[candidateIdx]
+                    if (canPromoteChallengerOverIncumbent(
+                            challenger = challenger,
+                            incumbent = incumbentCandidate,
+                            incumbentIsClean = incumbentIsClean,
+                            hasExternalContext = hasExternalContext,
+                            hasRightContext = hasRightContext,
+                            rawInputLength = rawInputLength,
+                            config = config,
+                            notationStyle = notationStyle,
+                        )
+                    ) {
+                        winnerIdx = candidateIdx
+                        break
+                    }
+                    // If the higher-scoring clean kanji challenger was held back by the standard
+                    // hiragana-incumbent stability guard (e.g. `お勧めの` over `おすすめの`), do not
+                    // fall through to a lower-scoring stylistic spelling variant (`オススメの`).
+                    if (isStandardLongHiraganaKanjiGuard(
+                            challenger = challenger,
+                            incumbent = incumbentCandidate,
+                            incumbentIsClean = incumbentIsClean,
+                            hasRightContext = hasRightContext,
+                            rawInputLength = rawInputLength,
+                            notationStyle = notationStyle,
+                        )
+                    ) {
+                        break
+                    }
                 }
                 if (winnerIdx == null) {
                     val inc = unProtected.removeAt(incIdx)
@@ -567,6 +587,32 @@ object JointCandidateFusion {
             addAll(unProtected)
             addAll(suppressed)
         }
+    }
+
+    private fun isStandardLongHiraganaKanjiGuard(
+        challenger: FusedCandidate,
+        incumbent: FusedCandidate,
+        incumbentIsClean: Boolean,
+        hasRightContext: Boolean,
+        rawInputLength: Int,
+        notationStyle: NotationStyle,
+    ): Boolean {
+        val sameReadingSwap = challenger.input.reading == incumbent.input.reading
+        if (!sameReadingSwap) return false
+        val isNumeralPair = NumeralCounterOrthography.isNumeralOrthographyPair(
+            surfaceA = challenger.input.surface,
+            surfaceB = incumbent.input.surface,
+            reading = challenger.input.reading,
+        )
+        return notationStyle == NotationStyle.STANDARD &&
+            incumbentIsClean &&
+            challenger.channel == EditChannel.CLEAN &&
+            !hasRightContext &&
+            !isNumeralPair &&
+            rawInputLength > SHORT_KANA_GUARD_MAX_LENGTH &&
+            incumbent.input.surface == incumbent.input.reading &&
+            isAllHiragana(incumbent.input.surface) &&
+            containsKanji(challenger.input.surface)
     }
 
     private fun canPromoteChallengerOverIncumbent(
@@ -616,17 +662,14 @@ object JointCandidateFusion {
             rawInputLength in 1..SHORT_KANA_GUARD_MAX_LENGTH &&
             incumbent.input.surface == incumbent.input.reading &&
             isAllHiragana(incumbent.input.surface)
-        val isStandardLongHiraganaIncumbent = notationStyle == NotationStyle.STANDARD &&
-            incumbentIsClean &&
-            sameReadingSwap &&
-            challenger.channel == EditChannel.CLEAN &&
-            !hasRightContext &&
-            !isNumeralPair &&
-            rawInputLength > SHORT_KANA_GUARD_MAX_LENGTH &&
-            incumbent.input.surface == incumbent.input.reading &&
-            isAllHiragana(incumbent.input.surface) &&
-            !isAllHiragana(challenger.input.surface) &&
-            !isAllKatakana(challenger.input.surface)
+        val isStandardLongHiraganaIncumbent = isStandardLongHiraganaKanjiGuard(
+            challenger = challenger,
+            incumbent = incumbent,
+            incumbentIsClean = incumbentIsClean,
+            hasRightContext = hasRightContext,
+            rawInputLength = rawInputLength,
+            notationStyle = notationStyle,
+        )
         val applyPureOmissionGuard = incumbentIsClean &&
             hasExternalContext &&
             !isOrthographyPair &&

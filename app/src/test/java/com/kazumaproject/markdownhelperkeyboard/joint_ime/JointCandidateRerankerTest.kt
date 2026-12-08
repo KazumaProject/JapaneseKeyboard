@@ -951,12 +951,12 @@ class JointCandidateRerankerTest {
         val pool = listOf(hira, kata, kanji)
 
         // Real GGUF LM deltas under standard: L="" (+2.39), L="これは" (+1.61), L="東京の" (+0.74), L="本当に" (+3.86).
-        // All must stay consistently `おすすめの` instead of wobbling between kanji and hiragana.
+        // All must stay consistently `おすすめの` instead of wobbling between kanji, katakana, and hiragana.
         val scenarios = listOf(
             false to floatArrayOf(-11.24f, -11.78f, -8.86f), // L=""
             true to floatArrayOf(-11.80f, -12.41f, -10.19f), // L="これは"
             true to floatArrayOf(-10.50f, -11.20f, -9.76f),  // L="東京の"
-            true to floatArrayOf(-12.00f, -12.50f, -8.14f),  // L="本当に"
+            true to floatArrayOf(-10.38f, -9.05f, -6.52f),   // L="本当に" (real GGUF: オススメの > おすすめの, お勧めの top)
         )
         for ((hasCtx, scores) in scenarios) {
             val fused = JointCandidateFusion.fuseAndRank(
@@ -1030,6 +1030,20 @@ class JointCandidateRerankerTest {
             style = "standard",
         )!!
         assertEquals("マスカラ", fused.first().input.surface)
+
+        // Katakana + hiragana particle (`動物園で` + `いるかの` -> `イルカの`):
+        // `!isAllKatakana("イルカの")` is true because of `の`, yet it contains no kanji and must
+        // not be caught by the standard kanji-promotion guard.
+        val irukaHira = RerankCandidateInput(cand("いるかの", 5200, "いるかの", 4), "いるかの", "いるかの", 5200, 0f, 0, false, false)
+        val irukaKata = RerankCandidateInput(cand("イルカの", 6300, "いるかの", 4), "イルカの", "いるかの", 6300, 0f, 0, false, false)
+        val fusedIruka = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(irukaHira, irukaKata),
+            lmScores = floatArrayOf(-12.80f, -11.20f),
+            hasExternalContext = true,
+            rawInputLength = 4,
+            style = "standard",
+        )!!
+        assertEquals("イルカの", fusedIruka.first().input.surface)
     }
 
     @Test

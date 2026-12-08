@@ -437,47 +437,55 @@ class CleanSentenceRegressionTest {
             }
 
             // Regression: standard-style hiragana stability guard must not suppress contextual
-            // katakana (`目元に` + `ますから` -> `マスカラ`, both prediction ON and OFF).
-            for (predEnabled in listOf(false, true)) {
-                val maskaraCands = if (predEnabled) {
-                    engine.getCandidates(
-                        input = "ますから",
-                        n = 16,
-                        enabledDictionaryCategories = emptySet(),
-                        userDictionaryRepository = userDict,
-                        learnRepository = null,
-                        isOmissionSearchEnable = true,
-                        enableTypoCorrectionJapaneseFlick = true,
-                        typoCorrectionOffsetScore = 3000,
-                        omissionSearchOffsetScore = 1900,
-                        beamWidth = 20,
-                        predictionConfig = predCfg.copy(japanesePredictionEnabled = true),
-                    )
-                } else {
-                    engine.getCandidatesWithoutPrediction(
-                        input = "ますから",
-                        n = 16,
-                        enabledDictionaryCategories = emptySet(),
-                        userDictionaryRepository = userDict,
-                        learnRepository = null,
-                        isOmissionSearchEnable = true,
-                        enableTypoCorrectionJapaneseFlick = true,
-                        typoCorrectionOffsetScore = 3000,
-                        omissionSearchOffsetScore = 1900,
-                        beamWidth = 20,
-                        predictionConfig = predCfg.copy(japanesePredictionEnabled = false),
+            // katakana (`目元に` + `ますから` -> `マスカラ`) or katakana+particle phrases
+            // (`動物園で` + `いるかの` -> `イルカの`), both prediction ON and OFF.
+            data class ContextualKatakanaCase(val left: String, val input: String, val expected: String)
+            val contextualKatakanaCases = listOf(
+                ContextualKatakanaCase("目元に", "ますから", "マスカラ"),
+                ContextualKatakanaCase("動物園で", "いるかの", "イルカの"),
+            )
+            for (kc in contextualKatakanaCases) {
+                for (predEnabled in listOf(false, true)) {
+                    val cands = if (predEnabled) {
+                        engine.getCandidates(
+                            input = kc.input,
+                            n = 16,
+                            enabledDictionaryCategories = emptySet(),
+                            userDictionaryRepository = userDict,
+                            learnRepository = null,
+                            isOmissionSearchEnable = true,
+                            enableTypoCorrectionJapaneseFlick = true,
+                            typoCorrectionOffsetScore = 3000,
+                            omissionSearchOffsetScore = 1900,
+                            beamWidth = 20,
+                            predictionConfig = predCfg.copy(japanesePredictionEnabled = true),
+                        )
+                    } else {
+                        engine.getCandidatesWithoutPrediction(
+                            input = kc.input,
+                            n = 16,
+                            enabledDictionaryCategories = emptySet(),
+                            userDictionaryRepository = userDict,
+                            learnRepository = null,
+                            isOmissionSearchEnable = true,
+                            enableTypoCorrectionJapaneseFlick = true,
+                            typoCorrectionOffsetScore = 3000,
+                            omissionSearchOffsetScore = 1900,
+                            beamWidth = 20,
+                            predictionConfig = predCfg.copy(japanesePredictionEnabled = false),
+                        )
+                    }
+                    val pool = JointCandidatePoolBuilder.buildPool(kc.input, cands, maxPoolSize = 5)
+                    val reranked = reranker.rerank(kc.left, "", kc.input, "standard", pool, timeoutMs = 500L)
+                    val top1 = (if (reranked != null) {
+                        JointCandidatePoolBuilder.mergeRerankedWithRemainder(reranked, cands)
+                    } else cands).firstOrNull()?.string
+                    org.junit.Assert.assertEquals(
+                        "Standard style must not suppress katakana conversion for ${kc.left}+${kc.input} (pred=$predEnabled)",
+                        kc.expected,
+                        top1,
                     )
                 }
-                val maskaraPool = JointCandidatePoolBuilder.buildPool("ますから", maskaraCands, maxPoolSize = 5)
-                val maskaraReranked = reranker.rerank("目元に", "", "ますから", "standard", maskaraPool, timeoutMs = 500L)
-                val maskaraTop1 = (if (maskaraReranked != null) {
-                    JointCandidatePoolBuilder.mergeRerankedWithRemainder(maskaraReranked, maskaraCands)
-                } else maskaraCands).firstOrNull()?.string
-                org.junit.Assert.assertEquals(
-                    "Standard style must not suppress katakana conversion for 目元に+ますから (pred=$predEnabled)",
-                    "マスカラ",
-                    maskaraTop1,
-                )
             }
 
             // Regression: explicit `formal` style must preserve semantic homophone disambiguation
