@@ -27,6 +27,13 @@ data class RerankCandidateInput(
     val sourceBucket: CandidatePoolBucket = CandidatePoolBucket.LAYER_A_BASE,
     /** True when exact protection comes solely from automatic learned history (not user dict/template/macro). */
     val isLearnedExactOnly: Boolean = false,
+    /**
+     * Alternate hypotheses sharing the same [surface] from another reading/channel (e.g. a
+     * verified Layer B correction coinciding with a CLEAN dictionary entry). Scored with the same
+     * LM score under each hypothesis's own `(reading, viterbiCost, channel, typoChannelCost)` pair
+     * inside [JointCandidateFusion.fuseAndRank], keeping the best evaluation per surface.
+     */
+    val alternateHypotheses: List<RerankCandidateInput> = emptyList(),
 )
 
 /** Raw batch log-likelihood result returned by a PROSE LM scorer backend. */
@@ -205,6 +212,7 @@ class ProseBayesianCandidateReranker(
             hasExternalContext = hasExtCtx,
             rawInputLength = rawInput.length,
             hasRightContext = clippedRight.isNotBlank(),
+            style = style,
         ) ?: return null
         if (com.kazumaproject.markdownhelperkeyboard.BuildConfig.DEBUG && fused.size >= 2) {
             if (fused[0].input.surface != candidates.firstOrNull()?.surface) {

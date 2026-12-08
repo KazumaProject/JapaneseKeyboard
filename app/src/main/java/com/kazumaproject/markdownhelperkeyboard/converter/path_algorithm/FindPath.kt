@@ -200,7 +200,7 @@ class FindPath(
     }
 
     /** Canonical persistent character paths make equal output text share one integer id. */
-    internal class CharPathArena(initialNodeCapacity: Int = 512) {
+    internal class CharPathArena(private val initialNodeCapacity: Int = 512) {
         private var characters = CharArray(initialNodeCapacity.coerceAtLeast(2))
         private var nextIds = IntArray(characters.size)
         private var lengths = IntArray(characters.size)
@@ -211,6 +211,20 @@ class FindPath(
         fun reset() {
             nodeCount = 1
             tableIds.fill(0)
+        }
+
+        fun shrinkIfOversized() {
+            nodeCount = 1
+            if (characters.size > MAX_RETAINED_ARENA_CAPACITY) {
+                val base = initialNodeCapacity.coerceAtLeast(2)
+                characters = CharArray(base)
+                nextIds = IntArray(base)
+                lengths = IntArray(base)
+                containsDigit = BooleanArray(base)
+                tableIds = IntArray(tableSize(base * 2))
+            } else {
+                tableIds.fill(0)
+            }
         }
 
         fun prepend(segment: String, suffixId: Int): Int {
@@ -279,6 +293,8 @@ class FindPath(
         }
 
         private companion object {
+            const val MAX_RETAINED_ARENA_CAPACITY = 4_096
+
             fun tableSize(requested: Int): Int {
                 var result = 1
                 while (result < requested.coerceAtLeast(16)) result = result shl 1
@@ -294,7 +310,7 @@ class FindPath(
         }
     }
 
-    internal class PathPriorityQueue(initialCapacity: Int = 256) {
+    internal class PathPriorityQueue(private val initialCapacity: Int = 256) {
         private var elements = arrayOfNulls<PathQueueElement>(initialCapacity.coerceAtLeast(1))
         private var nextInsertionOrder = 0L
         var size: Int = 0
@@ -306,6 +322,16 @@ class FindPath(
             for (index in 0 until size) elements[index] = null
             size = 0
             nextInsertionOrder = 0L
+        }
+
+        fun shrinkIfOversized() {
+            if (elements.size > MAX_RETAINED_QUEUE_CAPACITY) {
+                elements = arrayOfNulls(initialCapacity.coerceAtLeast(1))
+                size = 0
+                nextInsertionOrder = 0L
+            } else {
+                clear()
+            }
         }
 
         fun add(element: PathQueueElement) {
@@ -361,6 +387,10 @@ class FindPath(
             // Paths through the same node can have different suffixes. Keep their enqueue order.
             if (comparison == 0) comparison = first.insertionOrder.compareTo(second.insertionOrder)
             return comparison
+        }
+
+        private companion object {
+            const val MAX_RETAINED_QUEUE_CAPACITY = 4_096
         }
     }
 
@@ -434,13 +464,16 @@ class FindPath(
         }
 
         fun reset() {
-            queue.clear()
+            queue.shrinkIfOversized()
             nodeIds.clear()
-            bestBackwardCostByState.clear()
-            bestSplitCostsByState.clear()
-            expansionCache.reset()
+            splitNodeIds.clear()
+            splitNodeIdByKey.clear()
+            bestBackwardCostByState.shrinkIfOversized()
+            bestSplitCostsByState.shrinkIfOversized()
+            expansionCache.reset(shrink = true)
             queueElementPool.clear()
-            charPathArena.reset()
+            queueElementPool.trimToSize()
+            charPathArena.shrinkIfOversized()
             queueElementCount = 0
             stateRejectionCount = 0
             expansionCacheHitCount = 0
@@ -546,7 +579,7 @@ class FindPath(
      * Boundary validation, matrix lookup and n-gram scoring for those states therefore need to be
      * performed only once per session.
      */
-    internal class ExpansionCache(initialCapacity: Int = 256) {
+    internal class ExpansionCache(private val initialCapacity: Int = 256) {
         private var currentNode = IntArray(tableSize(initialCapacity))
         private var nextNode1 = IntArray(currentNode.size)
         private var nextNode2 = IntArray(currentNode.size)
@@ -594,10 +627,24 @@ class FindPath(
             }
         }
 
-        fun reset() {
-            clear()
-            predecessorLists.fill(null)
-            values.fill(null)
+        fun reset(shrink: Boolean = false) {
+            if (shrink && stamps.size > MAX_RETAINED_TABLE_CAPACITY) {
+                val base = tableSize(initialCapacity)
+                currentNode = IntArray(base)
+                nextNode1 = IntArray(base)
+                nextNode2 = IntArray(base)
+                nextNode3 = IntArray(base)
+                adjustedScore = IntArray(base)
+                predecessorLists = arrayOfNulls(base)
+                values = arrayOfNulls(base)
+                stamps = IntArray(base)
+                generation = 1
+                entryCount = 0
+            } else {
+                clear()
+                predecessorLists.fill(null)
+                values.fill(null)
+            }
             configured = false
             configuredConnectionMatrix = null
             configuredNgramRuleScorer = null
@@ -607,9 +654,23 @@ class FindPath(
 
         fun prepareForIncrementalQuery() {
             if (entryCount < MAX_RETAINED_ENTRY_COUNT) return
-            clear()
-            predecessorLists.fill(null)
-            values.fill(null)
+            if (stamps.size > MAX_RETAINED_TABLE_CAPACITY) {
+                val base = tableSize(initialCapacity)
+                currentNode = IntArray(base)
+                nextNode1 = IntArray(base)
+                nextNode2 = IntArray(base)
+                nextNode3 = IntArray(base)
+                adjustedScore = IntArray(base)
+                predecessorLists = arrayOfNulls(base)
+                values = arrayOfNulls(base)
+                stamps = IntArray(base)
+                generation = 1
+                entryCount = 0
+            } else {
+                clear()
+                predecessorLists.fill(null)
+                values.fill(null)
+            }
         }
 
         fun get(
@@ -745,12 +806,13 @@ class FindPath(
                 return result xor (result ushr 16)
             }
 
-            const val MAX_RETAINED_ENTRY_COUNT = 32_768
+            const val MAX_RETAINED_ENTRY_COUNT = 8_192
+            const val MAX_RETAINED_TABLE_CAPACITY = 4_096
         }
     }
 
     /** Open-addressed state table; clearing it retains capacity and allocates no entry objects. */
-    internal class StateCostTable(initialCapacity: Int = 256) {
+    internal class StateCostTable(private val initialCapacity: Int = 256) {
         private var nodeIdentity = IntArray(tableSize(initialCapacity))
         private var nextIdentity1 = IntArray(nodeIdentity.size)
         private var nextIdentity2 = IntArray(nodeIdentity.size)
@@ -768,6 +830,24 @@ class FindPath(
             if (generation == 0) {
                 stamps.fill(0)
                 generation = 1
+            }
+        }
+
+        fun shrinkIfOversized() {
+            if (stamps.size > MAX_RETAINED_STATE_TABLE_CAPACITY) {
+                val base = tableSize(initialCapacity)
+                nodeIdentity = IntArray(base)
+                nextIdentity1 = IntArray(base)
+                nextIdentity2 = IntArray(base)
+                nextIdentity3 = IntArray(base)
+                outputPathId = IntArray(base)
+                sourceMask = IntArray(base)
+                costs = IntArray(base)
+                stamps = IntArray(base)
+                generation = 1
+                entryCount = 0
+            } else {
+                clear()
             }
         }
 
@@ -884,6 +964,8 @@ class FindPath(
         }
 
         private companion object {
+            const val MAX_RETAINED_STATE_TABLE_CAPACITY = 4_096
+
             fun tableSize(requested: Int): Int {
                 var result = 1
                 while (result < requested.coerceAtLeast(16)) result = result shl 1
@@ -912,7 +994,7 @@ class FindPath(
     /** Primitive open-addressed table retaining the exact K best suffixes per lattice context. */
     internal class KBestStateCostTable(
         private val k: Int,
-        initialCapacity: Int = 256,
+        private val initialCapacity: Int = 256,
     ) {
         private var nodeIdentity = IntArray(tableSize(initialCapacity))
         private var nextIdentity1 = IntArray(nodeIdentity.size)
@@ -931,6 +1013,24 @@ class FindPath(
             if (generation == 0) {
                 stamps.fill(0)
                 generation = 1
+            }
+        }
+
+        fun shrinkIfOversized() {
+            if (stamps.size > MAX_RETAINED_STATE_TABLE_CAPACITY) {
+                val base = tableSize(initialCapacity)
+                nodeIdentity = IntArray(base)
+                nextIdentity1 = IntArray(base)
+                nextIdentity2 = IntArray(base)
+                nextIdentity3 = IntArray(base)
+                pathIds = IntArray(base * k)
+                costs = IntArray(base * k)
+                counts = ByteArray(base)
+                stamps = IntArray(base)
+                generation = 1
+                entryCount = 0
+            } else {
+                clear()
             }
         }
 
@@ -1062,6 +1162,8 @@ class FindPath(
         }
 
         private companion object {
+            const val MAX_RETAINED_STATE_TABLE_CAPACITY = 4_096
+
             fun tableSize(requested: Int): Int {
                 var result = 1
                 while (result < requested.coerceAtLeast(16)) result = result shl 1
@@ -1202,7 +1304,7 @@ class FindPath(
             tailPredActive -> maxOf(n + 8, 16)
             else -> n
         }
-        val minRequiredNonPred = if (tailPredActive) minOf(n, 3) else 0
+        val minRequiredNonPred = if (tailPredActive) minOf(n, if (n >= 8) 5 else 3) else 0
         val maxTailPredKept = maxOf(n, MAX_TAIL_PRED_A_STAR_RESULTS)
 
         val connHandle = connectionMatrix.nativeHandle
@@ -2644,7 +2746,7 @@ class FindPath(
             baseCandidateCount
         }
         val returnLimit = if (tailPredActive) internalCandidateCount else n
-        val minRequiredNonPred = if (tailPredActive) minOf(n, 3) else 0
+        val minRequiredNonPred = if (tailPredActive) minOf(n, if (n >= 8) 5 else 3) else 0
         val maxTailPredKept = maxOf(n, MAX_TAIL_PRED_A_STAR_RESULTS)
 
         val searchScratch = sessionState?.backwardSearchScratch ?: BackwardSearchScratch()
@@ -3275,7 +3377,7 @@ class FindPath(
         val systemNgramSafetyCount = if (systemNgramDictionary.ruleCount == 0) n else maxOf(n * 4, 32).coerceAtMost(64)
         val baseCountPre = if (!systemNgramMayAffectPre) n else systemNgramSafetyCount
         val internalCountPre = if (tailPredActive) maxOf(baseCountPre, n + 8, 16) else baseCountPre
-        val minRequiredNonPred = if (tailPredActive) minOf(n, 3) else 0
+        val minRequiredNonPred = if (tailPredActive) minOf(n, if (n >= 8) 5 else 3) else 0
         val maxTailPredKept = maxOf(n, MAX_TAIL_PRED_A_STAR_RESULTS)
 
         val allNodes = arrayOfNulls<Node>(totalNodes)
