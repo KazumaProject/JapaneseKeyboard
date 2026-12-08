@@ -59,8 +59,18 @@ class CompactDictionaryZeroCopyParityTest {
             assertEquals(bitSet.length(), mappedBs.length())
             assertEquals(bitSet.cardinality(), mappedBs.cardinality())
             assertArrayEquals(words, mappedBs.toLongArray())
+            assertArrayEquals(bitSet.toByteArray(), mappedBs.toByteArray())
+            assertEquals(bitSet.toString(), mappedBs.toString())
             assertTrue("MappedBitSet.equals(BitSet) must be true", mappedBs == bitSet)
             assertEquals(bitSet.hashCode(), mappedBs.hashCode())
+            assertTrue(mappedBs.intersects(bitSet))
+            for ((from, to) in listOf(0 to 4, 0 to 64, 5 to 70, 63 to 129, 100 to 100, 12000 to 13000)) {
+                assertEquals("get($from, $to) order=$order", bitSet.get(from, to), mappedBs.get(from, to))
+            }
+            for (i in listOf(-1, 0, 1, 63, 64, 65, 500, nBits - 1, nBits + 100)) {
+                assertEquals("previousSetBit($i) order=$order", bitSet.previousSetBit(i), mappedBs.previousSetBit(i))
+                assertEquals("previousClearBit($i) order=$order", bitSet.previousClearBit(i), mappedBs.previousClearBit(i))
+            }
 
             val bbBuf = ByteBuffer.allocateDirect(snap.bigBlockRanks.size * Int.SIZE_BYTES).order(order)
             for (r in snap.bigBlockRanks) bbBuf.putInt(r)
@@ -218,6 +228,10 @@ class CompactDictionaryZeroCopyParityTest {
 
         val allOptionalCategories = ClassifiedDictionaries.all.map { it.category } + DictionaryCategory.ENGLISH_READING
         assertEquals(142, allOptionalCategories.size)
+        // With default settings (0 classified categories enabled), english_reading lives in
+        // system.compact.kdict so KDC1 must NOT be considered enabled/required.
+        assertTrue(!reader.hasEnabledOptionalBundledCategories())
+        assertTrue(reader.isBundledClassifiedCacheReadyForFastMmap())
 
         for (category in allOptionalCategories) {
             val specs = DictionaryFileSpecs.forCategory(category)
@@ -354,5 +368,55 @@ class CompactDictionaryZeroCopyParityTest {
                 !prefs.contains("joint_ime_reranker_threads_preference"),
             )
         }
+    }
+
+    @Test
+    fun unreadableKdc1InReleaseModeSkipsBrokenBundledCategoryWithoutFailingOtherDictionaries() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("kdc1-corrupt-test", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val defaults = context.getSharedPreferences("kdc1-corrupt-defaults", Context.MODE_PRIVATE)
+        defaults.edit().clear().commit()
+        val dir = java.io.File(context.cacheDir, "kdc1-corrupt-test").apply { deleteRecursively() }
+        val store = DictionaryOverrideStore(dir, prefs, defaults)
+        store.setOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_STATION, true)
+        store.setOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_PERSON_ACTOR, true)
+
+        // Install a valid external override for CLASSIFIED_PERSON_ACTOR so we can verify it still
+        // loads cleanly even when bundled KDC1 is corrupt and release .dat.zip assets are excluded.
+        for (spec in DictionaryFileSpecs.forCategory(DictionaryCategory.CLASSIFIED_PERSON_ACTOR)) {
+            assertTrue(
+                store.saveOverrideFromInputStream(spec.key, context.assets.open(spec.bundledAssetPath)).isValid,
+            )
+        }
+        store.setDisableableCategoryEnabled(DictionaryCategory.CLASSIFIED_PERSON_ACTOR, true, true)
+
+        val spiedResolver = spy(DictionarySourceResolver(context, store))
+        org.mockito.kotlin.doAnswer {
+            throw java.io.IOException("Simulated corrupt KDC1")
+        }.`when`(spiedResolver).readBundledAssetBuffer<Any?>(
+            org.mockito.kotlin.eq("categories/classified.compact.kdict"),
+            org.mockito.kotlin.any(),
+        )
+        for (spec in DictionaryFileSpecs.forCategory(DictionaryCategory.CLASSIFIED_STATION)) {
+            org.mockito.kotlin.doAnswer {
+                throw java.io.FileNotFoundException("Excluded from release APK: ${spec.bundledAssetPath}")
+            }.`when`(spiedResolver).openBundledForKey(spec.key)
+        }
+
+        val reader = DictionaryBinaryReader(spiedResolver, store)
+        val engine = com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine()
+        engine.setDictionaryBinaryReader(reader)
+        engine.initializeOptionalDictionaryStateFromCurrentSources()
+
+        assertTrue("Optional state must finish even if one bundled KDC1 category is unreadable", engine.isInitialOptionalDictionaryStateLoaded())
+        assertTrue("english_reading (in system.compact.kdict) must still load cleanly", engine.isEnglishReadingDictionaryLoaded())
+        @Suppress("UNCHECKED_CAST")
+        val loadedClassified = org.robolectric.util.ReflectionHelpers.getField<Map<DictionaryCategory, Any>>(
+            engine,
+            "classifiedDictionaries",
+        )
+        assertTrue("External classified override must still load", DictionaryCategory.CLASSIFIED_PERSON_ACTOR in loadedClassified)
+        assertTrue("Unreadable bundled category must be skipped safely", DictionaryCategory.CLASSIFIED_STATION !in loadedClassified)
     }
 }

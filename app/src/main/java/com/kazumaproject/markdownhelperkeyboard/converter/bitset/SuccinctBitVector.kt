@@ -5,8 +5,16 @@ import java.util.BitSet
 import kotlin.math.min
 
 /**
- * Read-only zero-copy [BitSet] backed directly by an aligned [ByteBuffer] (either Little-Endian
- * KDS2 or Big-Endian English `.compact`). Allocates 0 bytes in `BitSet`'s internal word array.
+ * Internal read-only zero-copy [BitSet] backed directly by an aligned [ByteBuffer] (either
+ * Little-Endian KDS2/KDC1 or Big-Endian English `.compact`). Allocates 0 bytes in `BitSet`'s
+ * internal `words` array.
+ *
+ * All standard read-only [BitSet] operations (`get`, range `get(from, to)`, `length`, `size`,
+ * `cardinality`, `nextSetBit`, `nextClearBit`, `previousSetBit`, `previousClearBit`, `intersects`,
+ * `toLongArray`, `toByteArray`, `stream`, `clone`, `toString`, `equals`, `hashCode`) are supported.
+ * Note: JDK's `java.util.BitSet.equals(Object)` accesses its private `wordsInUse` field directly
+ * on the receiver, so `heapBitSet == mappedBitSet` cannot delegate to [MappedBitSet.equals];
+ * compare via `mappedBitSet == heapBitSet` or `toLongArray().contentEquals(...)`.
  */
 internal class MappedBitSet(
     internal val wordsBuf: ByteBuffer,
@@ -24,6 +32,42 @@ internal class MappedBitSet(
         if (wi >= wordCount) return false
         return (wordsBuf.getLong(wi shl 3) and (1L shl (bitIndex and 63))) != 0L
     }
+
+    override fun get(fromIndex: Int, toIndex: Int): BitSet {
+        if (fromIndex < 0) throw IndexOutOfBoundsException("fromIndex < 0: $fromIndex")
+        if (toIndex < 0) throw IndexOutOfBoundsException("toIndex < 0: $toIndex")
+        if (fromIndex > toIndex) {
+            throw IndexOutOfBoundsException("fromIndex: $fromIndex > toIndex: $toIndex")
+        }
+        val len = length()
+        if (len <= fromIndex || fromIndex == toIndex) return BitSet(0)
+        val clampedTo = min(toIndex, len)
+        val targetBitCount = clampedTo - fromIndex
+        val targetWords = LongArray((targetBitCount + 63) ushr 6)
+        var sourceWordIndex = fromIndex ushr 6
+        val bitOffset = fromIndex and 63
+        val wordAligned = bitOffset == 0
+        for (i in 0 until targetWords.size - 1) {
+            targetWords[i] = if (wordAligned) {
+                wordAt(sourceWordIndex)
+            } else {
+                (wordAt(sourceWordIndex) ushr bitOffset) or
+                    (wordAt(sourceWordIndex + 1) shl (64 - bitOffset))
+            }
+            sourceWordIndex++
+        }
+        val lastWordMask = -1L ushr -clampedTo
+        targetWords[targetWords.lastIndex] = if (((clampedTo - 1) and 63) < bitOffset) {
+            (wordAt(sourceWordIndex) ushr bitOffset) or
+                ((wordAt(sourceWordIndex + 1) and lastWordMask) shl (64 - bitOffset))
+        } else {
+            (wordAt(sourceWordIndex) and lastWordMask) ushr bitOffset
+        }
+        return BitSet.valueOf(targetWords)
+    }
+
+    private fun wordAt(wordIndex: Int): Long =
+        if (wordIndex in 0 until wordCount) wordsBuf.getLong(wordIndex shl 3) else 0L
 
     override fun size(): Int = wordCount shl 6
 
@@ -71,6 +115,52 @@ internal class MappedBitSet(
         }
     }
 
+    override fun previousSetBit(fromIndex: Int): Int {
+        if (fromIndex < 0) {
+            if (fromIndex == -1) return -1
+            throw IndexOutOfBoundsException("fromIndex < -1: $fromIndex")
+        }
+        var u = fromIndex ushr 6
+        if (u >= wordCount) return length() - 1
+        var word = wordsBuf.getLong(u shl 3) and (-1L ushr -(fromIndex + 1))
+        while (true) {
+            if (word != 0L) return (u + 1) * Long.SIZE_BITS - 1 - java.lang.Long.numberOfLeadingZeros(word)
+            if (u-- == 0) return -1
+            word = wordsBuf.getLong(u shl 3)
+        }
+    }
+
+    override fun previousClearBit(fromIndex: Int): Int {
+        if (fromIndex < 0) {
+            if (fromIndex == -1) return -1
+            throw IndexOutOfBoundsException("fromIndex < -1: $fromIndex")
+        }
+        var u = fromIndex ushr 6
+        if (u >= wordCount) return fromIndex
+        var word = wordsBuf.getLong(u shl 3).inv() and (-1L ushr -(fromIndex + 1))
+        while (true) {
+            if (word != 0L) return (u + 1) * Long.SIZE_BITS - 1 - java.lang.Long.numberOfLeadingZeros(word)
+            if (u-- == 0) return -1
+            word = wordsBuf.getLong(u shl 3).inv()
+        }
+    }
+
+    override fun intersects(set: BitSet): Boolean {
+        if (set is MappedBitSet) {
+            val limit = min(wordCount, set.wordCount)
+            for (i in 0 until limit) {
+                if ((wordsBuf.getLong(i shl 3) and set.wordsBuf.getLong(i shl 3)) != 0L) return true
+            }
+            return false
+        }
+        val other = set.toLongArray()
+        val limit = min(wordCount, other.size)
+        for (i in 0 until limit) {
+            if ((wordsBuf.getLong(i shl 3) and other[i]) != 0L) return true
+        }
+        return false
+    }
+
     override fun toLongArray(): LongArray {
         var used = wordCount
         while (used > 0 && wordsBuf.getLong((used - 1) shl 3) == 0L) used--
@@ -79,7 +169,31 @@ internal class MappedBitSet(
         return out
     }
 
+    override fun toByteArray(): ByteArray = BitSet.valueOf(toLongArray()).toByteArray()
+
+    override fun stream(): java.util.stream.IntStream = BitSet.valueOf(toLongArray()).stream()
+
     override fun clone(): Any = BitSet.valueOf(toLongArray())
+
+    override fun toString(): String {
+        val sb = StringBuilder()
+        sb.append('{')
+        var i = nextSetBit(0)
+        if (i != -1) {
+            sb.append(i)
+            while (true) {
+                if (++i < 0) break
+                i = nextSetBit(i)
+                if (i < 0) break
+                val endOfRun = nextClearBit(i)
+                do {
+                    sb.append(", ").append(i)
+                } while (++i != endOfRun)
+            }
+        }
+        sb.append('}')
+        return sb.toString()
+    }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

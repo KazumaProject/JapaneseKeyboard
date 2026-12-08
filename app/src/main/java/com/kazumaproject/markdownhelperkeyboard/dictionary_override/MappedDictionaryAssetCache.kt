@@ -73,6 +73,12 @@ internal class MappedDictionaryAssetCache(
 
     fun contains(path: String): Boolean = path in assets
 
+    fun isCached(path: String): Boolean {
+        val asset = assets[path] ?: return false
+        val destination = File(directory, asset.sha256)
+        return destination.isFile && destination.length() == asset.size
+    }
+
     fun fileFor(
         path: String,
         checkCancelled: () -> Unit = {},

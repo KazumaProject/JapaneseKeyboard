@@ -695,11 +695,11 @@ def bundledCoreDictionaryTriples = [
     [id: 4, zipped: false, tango: file("src/main/assets/symbol/tango_symbol.dat"), yomi: file("src/main/assets/symbol/yomi_symbol.dat"), token: file("src/main/assets/symbol/token_symbol.dat")],
     [id: 5, zipped: false, tango: file("src/main/assets/reading_correction/tango_reading_correction.dat"), yomi: file("src/main/assets/reading_correction/yomi_reading_correction.dat"), token: file("src/main/assets/reading_correction/token_reading_correction.dat")],
     [id: 6, zipped: false, tango: file("src/main/assets/kotowaza/tango_kotowaza.dat"), yomi: file("src/main/assets/kotowaza/yomi_kotowaza.dat"), token: file("src/main/assets/kotowaza/token_kotowaza.dat")],
+    [id: 7, zipped: true, tango: file("src/main/assets/english_reading/tango.dat.zip"), yomi: file("src/main/assets/english_reading/yomi.dat.zip"), token: file("src/main/assets/english_reading/token.dat.zip")],
 ]
 def compactSystemDictionaryAsset = generatedDictionaryAssets.map { it.file("system/system.compact.kdict") }
 def compactClassifiedDictionaryAsset = generatedDictionaryAssets.map { it.file("categories/classified.compact.kdict") }
 def bundledCategoriesDir = file("src/main/assets/categories")
-def bundledEnglishReadingDir = file("src/main/assets/english_reading")
 def bundledEnglishReading = file("src/main/assets/english/reading.dat.zip")
 def bundledEnglishWord = file("src/main/assets/english/word.dat")
 def bundledEnglishToken = file("src/main/assets/english/token.dat.zip")
@@ -711,7 +711,6 @@ tasks.register("generateCompactSystemDictionary") {
             [bundledPosTable, bundledEnglishReading, bundledEnglishWord, bundledEnglishToken]
     )
     inputs.dir(bundledCategoriesDir)
-    inputs.dir(bundledEnglishReadingDir)
     outputs.dir(generatedDictionaryAssets)
 
     doLast {
@@ -1064,8 +1063,10 @@ tasks.register("generateCompactSystemDictionary") {
             throw new GradleException("Compact system dictionary was not generated")
         }
 
-        // Pack all bundled classified category dictionaries + english_reading into a single
+        // Pack all bundled optional classified category dictionaries into a single
         // zero-copy KDC1 container reusing the exact same KDS2 v4 section format.
+        // (`english_reading` is enabled by default and ~70 KB, so it lives in `system.compact.kdict`
+        // to ensure default-settings users never decompress `classified.compact.kdict`.)
         def classifiedSources = []
         def categoriesRootPath = bundledCategoriesDir.toPath()
         bundledCategoriesDir.eachFileRecurse(groovy.io.FileType.DIRECTORIES) { File dir ->
@@ -1076,12 +1077,6 @@ tasks.register("generateCompactSystemDictionary") {
                 def id = categoriesRootPath.relativize(dir.toPath()).toString().replace(File.separatorChar, '/' as char)
                 classifiedSources.add([id: id, tango: tangoFile, yomi: yomiFile, token: tokenFile])
             }
-        }
-        def erTango = new File(bundledEnglishReadingDir, "tango.dat.zip")
-        def erYomi = new File(bundledEnglishReadingDir, "yomi.dat.zip")
-        def erToken = new File(bundledEnglishReadingDir, "token.dat.zip")
-        if (erTango.isFile() && erYomi.isFile() && erToken.isFile()) {
-            classifiedSources.add([id: "english_reading", tango: erTango, yomi: erYomi, token: erToken])
         }
         classifiedSources.sort { it.id }
 

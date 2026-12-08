@@ -1320,7 +1320,7 @@
     <string name="joint_ime_reranker_threads_1">1 thread (Power saver)</string>
     <string name="joint_ime_reranker_threads_2">2 threads</string>
     <string name="joint_ime_reranker_threads_3">3 threads</string>
-    <string name="joint_ime_reranker_threads_4">4 threads (Recommended)</string>
+    <string name="joint_ime_reranker_threads_4">4 threads</string>
     <string name="joint_ime_reranker_max_candidates_preference_title">Rerank Candidates (K)</string>
     <string name="joint_ime_reranker_max_candidates_2">2 candidates (Fastest)</string>
     <string name="joint_ime_reranker_max_candidates_3">3 candidates (Fast)</string>

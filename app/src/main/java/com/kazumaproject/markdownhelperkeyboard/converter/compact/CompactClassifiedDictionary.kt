@@ -5,11 +5,11 @@ import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Zero-copy mmap container for all bundled classified category dictionaries and `english_reading`
+ * Zero-copy mmap container for all bundled optional classified category dictionaries
  * (`categories/classified.compact.kdict`, magic `KDC1`).
  *
  * Each category is sliced out of the shared read-only [ByteBuffer] only when enabled/requested,
- * sharing the system POS table without copying any trie or token arrays into Java heap.
+ * binding the active POS table without copying any trie or token arrays into Java heap.
  */
 internal class CompactClassifiedDictionary(
     private val directory: Map<String, DirectoryEntry>,

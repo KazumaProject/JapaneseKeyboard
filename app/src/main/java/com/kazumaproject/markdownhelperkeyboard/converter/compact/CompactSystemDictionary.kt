@@ -21,6 +21,7 @@ enum class CompactDictionaryKind(val id: Int) {
     SYMBOL(4),
     READING_CORRECTION(5),
     KOTOWAZA(6),
+    ENGLISH_READING(7),
     ;
 
     companion object {
@@ -43,14 +44,25 @@ data class CompactDictionaryTriple(
 class CompactSystemDictionary internal constructor(
     val sharedLeftIds: ShortArray,
     val sharedRightIds: ShortArray,
-    private val loader: (CompactDictionaryKind) -> CompactDictionaryTriple,
+    private val loader: (CompactDictionaryKind, ShortArray, ShortArray) -> CompactDictionaryTriple,
 ) {
     private val loaded = ConcurrentHashMap<CompactDictionaryKind, CompactDictionaryTriple>(
         CompactDictionaryKind.entries.size,
     )
 
     fun get(kind: CompactDictionaryKind): CompactDictionaryTriple =
-        loaded.computeIfAbsent(kind) { loader(it) }
+        loaded.computeIfAbsent(kind) { loader(it, sharedLeftIds, sharedRightIds) }
+
+    internal fun get(
+        kind: CompactDictionaryKind,
+        leftIds: ShortArray,
+        rightIds: ShortArray,
+    ): CompactDictionaryTriple =
+        if (leftIds === sharedLeftIds && rightIds === sharedRightIds) {
+            get(kind)
+        } else {
+            loader(kind, leftIds, rightIds)
+        }
 
     val dictionaries: Map<CompactDictionaryKind, CompactDictionaryTriple>
         get() = CompactDictionaryKind.entries.associateWith { get(it) }
@@ -144,7 +156,7 @@ object CompactSystemDictionaryReader {
         return CompactSystemDictionary(
             sharedLeftIds = sharedLeftIds,
             sharedRightIds = sharedRightIds,
-        ) { kind ->
+        ) { kind, leftIds, rightIds ->
             val entry = directory[kind] ?: error("Compact dictionary is missing: $kind")
             val slice = retained.duplicate().order(ByteOrder.LITTLE_ENDIAN)
             slice.position(entry.offset)
@@ -152,8 +164,8 @@ object CompactSystemDictionaryReader {
             readSection(
                 section = slice.slice().order(ByteOrder.LITTLE_ENDIAN),
                 flags = entry.flags,
-                sharedLeftIds = sharedLeftIds,
-                sharedRightIds = sharedRightIds,
+                sharedLeftIds = leftIds,
+                sharedRightIds = rightIds,
             )
         }
     }

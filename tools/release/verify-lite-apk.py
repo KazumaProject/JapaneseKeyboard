@@ -37,6 +37,10 @@ LEGACY_ASSETS = (
 
 ZSTD_LIBRARY = re.compile(r'lib/[^/]+/libzstd-jni-[^/]+\.so')
 GLIDE_LIBRARY = re.compile(r'lib/[^/]+/libsumire_glide\.so')
+LEGACY_ASSET_PATTERNS = (
+    re.compile(r'assets/categories/.+\.dat\.zip'),
+    re.compile(r'assets/english_reading/.+\.dat\.zip'),
+)
 
 
 @contextmanager
@@ -104,6 +108,9 @@ def verify_apk(apk, compression='xz'):
         for asset in LEGACY_ASSETS:
             if f'assets/{asset}' in names:
                 raise ValueError(f'{apk}: duplicate legacy dictionary: {asset}')
+        for name in sorted(names):
+            if any(pattern.fullmatch(name) for pattern in LEGACY_ASSET_PATTERNS):
+                raise ValueError(f'{apk}: duplicate legacy dictionary: {name}')
         has_zstd = False
         for name in sorted(names):
             if compression == 'zstd' and ZSTD_LIBRARY.fullmatch(name):

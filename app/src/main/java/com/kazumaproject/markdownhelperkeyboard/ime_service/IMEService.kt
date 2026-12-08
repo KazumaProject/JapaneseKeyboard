@@ -3645,15 +3645,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     val engineAlreadyInitialized = engine.isInitialOptionalDictionaryStateLoaded()
                     val engineRevision = engine.currentAppliedOverrideRevision()
                     if (!engineAlreadyInitialized && currentRevision == revisionBeforeCore) {
-                        val ok = runCatching {
-                            engine.initializeOptionalDictionaryStateFromCurrentSources()
-                        }.onFailure {
-                            Timber.w(it, "Failed to load optional dictionaries during core startup")
-                        }.isSuccess
-                        if (ok) {
-                            syncedRevision = currentRevision
-                            syncedEnglishReadingEnabled = englishReadingEnabled
-                            shouldMarkRevisionSynced = true
+                        if (dictionaryBinaryReader.isBundledClassifiedCacheReadyForFastMmap()) {
+                            val ok = runCatching {
+                                engine.initializeOptionalDictionaryStateFromCurrentSources()
+                            }.onFailure {
+                                Timber.w(it, "Failed to load optional dictionaries during core startup")
+                            }.isSuccess
+                            if (ok) {
+                                syncedRevision = currentRevision
+                                syncedEnglishReadingEnabled = englishReadingEnabled
+                                shouldMarkRevisionSynced = true
+                            }
+                        } else {
+                            // Release build opened before post-update prewarm extracted the 16 MiB
+                            // classified pack: load only `english_reading` (already mapped inside
+                            // `system.compact.kdict`) now so first candidates are never blocked,
+                            // and let Stage 2 / `applyDictionaryOverrideRevisionIfNeeded()` finish
+                            // extracting and attaching classified categories off the critical path.
+                            runCatching {
+                                engine.initializeEnglishReadingStateFromCurrentSources()
+                            }.onFailure {
+                                Timber.w(it, "Failed to load english_reading during core startup")
+                            }
                         }
                     } else if (
                         engineAlreadyInitialized &&
@@ -3711,6 +3724,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private suspend fun runPostCoreStartupWarmup(engine: KanaKanjiEngine) {
         runCatching { engine.prewarmNativeEngine() }
         runCatching { LexicalEdgeScorerProvider.get(applicationContext).nativeHandle }
+        if (::dictionaryBinaryReader.isInitialized &&
+            ::dictionaryOverrideStore.isInitialized &&
+            ::dictionarySourceResolver.isInitialized &&
+            !engine.isInitialOptionalDictionaryStateLoaded() &&
+            dictionaryBinaryReader.hasEnabledOptionalBundledCategories()
+        ) {
+            withContext(Dispatchers.Main.immediate) {
+                applyDictionaryOverrideRevisionIfNeeded()
+            }
+        }
         prepareEnglishDictionaryCacheInBackground()
         if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true) {
             runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK) }
@@ -5574,7 +5597,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (initialOptionalStateOnly) {
                     kanaKanjiEngine.initializeOptionalDictionaryStateFromCurrentSources()
                 } else {
-                    kanaKanjiEngine.applyDictionaryOverrideState(applicationContext)
+                    if (kanaKanjiEngine.currentAppliedOverrideRevision() != revisionToApply ||
+                        kanaKanjiEngine.isEnglishReadingDictionaryLoaded() != englishReadingEnabledToApply
+                    ) {
+                        kanaKanjiEngine.applyDictionaryOverrideState(applicationContext)
+                    }
                     englishEngine.reloadDictionariesFromCurrentSources(
                         reader = dictionaryBinaryReader,
                         qwertyGlideInputEnabled = qwertyGlideInputPreference,
