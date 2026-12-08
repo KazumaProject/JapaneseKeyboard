@@ -377,7 +377,7 @@ object JointCandidateFusion {
 
         val effectiveBetaVit = when {
             hasExternalContext -> config.betaVitWithContext
-            incumbentIsClean && rawInputLength >= 5 -> config.betaVitCleanSentence
+            incumbentIsClean -> config.betaVitCleanSentence
             else -> config.betaVitNoisy
         }
 

@@ -1550,4 +1550,53 @@ class JointCandidateRerankerTest {
         assertNotNull(fusedArigatou)
         assertEquals("ありがとう", fusedArigatou!!.first().input.surface)
     }
+
+    @Test
+    fun cleanViterbiWeightHasNoLengthCliffBetween4And5Chars() {
+        // Real Viterbi delta for `おすすめ` (4352 vs 6048 = +1696) and `おすすめの` (5448 vs 7080 = +1632).
+        // With the same LM advantage (+1.94 nats), 4-char and 5-char clean readings must not flip
+        // behavior purely because `betaVit` jumped from 1.00 to 0.40 at rawInputLength == 5.
+        val fourCharBase = RerankCandidateInput(cand("おすすめ", 4352, "おすすめ", 4), "おすすめ", "おすすめ", 4352, 0f, 0, false, false)
+        val fourCharAlt = RerankCandidateInput(cand("お勧め", 6048, "おすすめ", 4), "お勧め", "おすすめ", 6048, 0f, 0, false, false)
+        val fiveCharBase = RerankCandidateInput(cand("おすすめの", 5448, "おすすめの", 5), "おすすめの", "おすすめの", 5448, 0f, 0, false, false)
+        val fiveCharAlt = RerankCandidateInput(cand("お勧めの", 7080, "おすすめの", 5), "お勧めの", "おすすめの", 7080, 0f, 0, false, false)
+
+        val fused4 = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(fourCharBase, fourCharAlt),
+            lmScores = floatArrayOf(-9.51f, -7.57f),
+            hasExternalContext = false,
+            rawInputLength = 4,
+        )!!
+        val fused5 = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(fiveCharBase, fiveCharAlt),
+            lmScores = floatArrayOf(-9.51f, -7.57f),
+            hasExternalContext = false,
+            rawInputLength = 5,
+        )!!
+
+        // Both must apply `betaVitCleanSentence` (0.40) consistently instead of jumping from 1.00 -> 0.40.
+        // Verify score continuity and identical promotion behavior across 4 vs 5 chars without pinning
+        // a specific `standard`-style surface outcome (which is governed separately by notation guards).
+        assertEquals(
+            "Expected identical promotion outcome across 4 vs 5 chars",
+            fused4.first().input.surface == "お勧め",
+            fused5.first().input.surface == "お勧めの",
+        )
+        val gap4 = fused4.first { it.input.surface == "お勧め" }.finalScore -
+            fused4.first { it.input.surface == "おすすめ" }.finalScore
+        val gap5 = fused5.first { it.input.surface == "お勧めの" }.finalScore -
+            fused5.first { it.input.surface == "おすすめの" }.finalScore
+        assertTrue(
+            "Expected 4-char clean input to use betaVitCleanSentence=0.40 (gap4=$gap4)",
+            gap4 > 1.20f,
+        )
+        assertTrue(
+            "Expected 5-char clean input to use betaVitCleanSentence=0.40 (gap5=$gap5)",
+            gap5 > 1.20f,
+        )
+        assertTrue(
+            "Expected continuous fused score gap across 4 vs 5 chars (gap4=$gap4, gap5=$gap5)",
+            kotlin.math.abs(gap4 - gap5) < 0.10f,
+        )
+    }
 }
