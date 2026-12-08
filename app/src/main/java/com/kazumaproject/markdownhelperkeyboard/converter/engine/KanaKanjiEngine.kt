@@ -3483,22 +3483,26 @@ class KanaKanjiEngine {
                     string = input.replaceFirstChar { it.uppercaseChar() },
                     type = (1).toByte(),
                     length = input.length.toUByte(),
-                    score = 4001
+                    score = 4001,
+                    fullLength = input.length,
                 ), Candidate(
                     string = input.uppercase(),
                     type = (1).toByte(),
                     length = input.length.toUByte(),
-                    score = 4002
+                    score = 4002,
+                    fullLength = input.length,
                 ), Candidate(
                     string = fullWidthInput.lowercase(),
                     type = (30).toByte(),
                     length = input.length.toUByte(),
-                    score = 30000
+                    score = 30000,
+                    fullLength = input.length,
                 ), Candidate(
                     string = fullWidthInput.uppercase(),
                     type = (30).toByte(),
                     length = input.length.toUByte(),
-                    score = 30000
+                    score = 30000,
+                    fullLength = input.length,
                 )
             )
         } else {

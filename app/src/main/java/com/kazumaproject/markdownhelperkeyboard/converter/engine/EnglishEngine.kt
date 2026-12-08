@@ -782,6 +782,7 @@ class EnglishEngine : QwertyGlideCandidateProvider {
                     type = defaultType,
                     length = surface.length.toUByte(),
                     score = cost + casePenalty,
+                    fullLength = surface.length,
                 )
             }
         }
@@ -877,7 +878,8 @@ class EnglishEngine : QwertyGlideCandidateProvider {
                             surface,
                             typoType,
                             surface.length.toUByte(),
-                            entry.wordCost.toInt() + casePenalty + penalty
+                            entry.wordCost.toInt() + casePenalty + penalty,
+                            fullLength = surface.length,
                         )
                     }
                 }

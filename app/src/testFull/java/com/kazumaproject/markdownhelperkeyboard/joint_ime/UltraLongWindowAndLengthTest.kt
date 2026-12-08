@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.ai.ImeRerankerEngine
 import com.kazumaproject.core.data.floating_candidate.CandidateItem
 import com.kazumaproject.core.domain.extensions.toHankakuKatakana
+import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.toFullWidth
 import com.kazumaproject.core.domain.physical_keyboard.FloatingCandidateComposition
 import com.kazumaproject.core.domain.physical_keyboard.FloatingCandidateTailResolver
 import com.kazumaproject.core.domain.physical_keyboard.PhysicalCandidateCompositionSession
@@ -12,6 +13,7 @@ import com.kazumaproject.hiraToKata
 import com.kazumaproject.markdownhelperkeyboard.candidate_order.ui.filterCandidateOrderEditableCandidates
 import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.buildRomajiCandidates
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionAggressiveness
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
 import com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService
@@ -453,6 +455,59 @@ class UltraLongWindowAndLengthTest {
             val symbolCommit = symbolSession.commit(symbolComp!!, commitAll = false)
             assertEquals("①", symbolCommit.committedText)
             assertEquals("", symbolCommit.remainingReading)
+
+            // 300-char ASCII input ("ab"*150) without bunsetsu split + prediction ON:
+            // lowercase, capitalized, uppercase, full-width lowercase, full-width uppercase must
+            // all preserve effectiveLength == 300 and commit cleanly via physical floating path.
+            val ascii300 = "ab".repeat(150)
+            val asciiCands = engine.getCandidates(
+                input = ascii300,
+                n = 8,
+                enabledDictionaryCategories = emptySet(),
+                userDictionaryRepository = userDict,
+                learnRepository = null,
+                isOmissionSearchEnable = true,
+                enableTypoCorrectionJapaneseFlick = true,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffsetScore = 1900,
+                beamWidth = 20,
+                predictionConfig = predCfg,
+            )
+            val expectedAsciiForms = listOf(
+                ascii300,
+                ascii300.replaceFirstChar { it.uppercaseChar() },
+                ascii300.uppercase(),
+                ascii300.toFullWidth().lowercase(),
+                ascii300.toFullWidth().uppercase(),
+            )
+            for (expectedForm in expectedAsciiForms) {
+                val cand = asciiCands.firstOrNull { it.string == expectedForm }
+                assertNotNull("Expected 300-char ASCII candidate form ${expectedForm.take(8)}", cand)
+                assertEquals(300, cand!!.effectiveLength)
+                val floatingItem = ReflectionHelpers.callInstanceMethod<CandidateItem>(
+                    service,
+                    "toFloatingCandidateItem",
+                    ClassParameter.from(Candidate::class.java, cand),
+                    ClassParameter.from(String::class.java, cand.string),
+                )
+                assertEquals(300, floatingItem.effectiveLength)
+                val asciiSession = PhysicalCandidateCompositionSession(ascii300, "", 4L)
+                val asciiComp = asciiSession.resolve(floatingItem.word, floatingItem.effectiveLength)
+                assertNotNull(asciiComp)
+                val asciiCommit = asciiSession.commit(asciiComp!!, commitAll = false)
+                assertEquals(expectedForm, asciiCommit.committedText)
+                assertEquals("", asciiCommit.remainingReading)
+            }
+            for (cand in asciiCands) {
+                assertEquals(
+                    "Every 300-char ASCII candidate must report effectiveLength == 300 (type=${cand.type})",
+                    300,
+                    cand.effectiveLength,
+                )
+            }
+            for (romajiCand in buildRomajiCandidates(readingLength = 300, romaji = ascii300)) {
+                assertEquals(300, romajiCand.effectiveLength)
+            }
         } finally {
             listOf("scope", "ioScope").forEach {
                 ReflectionHelpers.getField<CoroutineScope>(service, it).cancel()
