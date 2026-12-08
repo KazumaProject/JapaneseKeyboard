@@ -146,9 +146,15 @@ internal object TailPredictionPromotionPolicy {
                 emptyList()
             }
             val nonPredLimit = (targetCount - extraTails.size).coerceAtLeast(out.size)
+            val nonPredQuotaSlots = (nonPredLimit - out.size + 1).coerceAtLeast(1)
+            val orderedNonPred = if (targetCount >= 8) {
+                CleanOmissionQuotaPolicy.prioritize(nonPred, targetSlots = nonPredQuotaSlots)
+            } else {
+                nonPred
+            }
             var nextNonPredIdx = 1
-            while (nextNonPredIdx < nonPred.size && out.size < nonPredLimit) {
-                addUnique(nonPred[nextNonPredIdx])
+            while (nextNonPredIdx < orderedNonPred.size && out.size < nonPredLimit) {
+                addUnique(orderedNonPred[nextNonPredIdx])
                 nextNonPredIdx++
             }
             for ((idx, c) in extraTails.withIndex()) {
@@ -159,8 +165,8 @@ internal object TailPredictionPromotionPolicy {
                 }
                 addUnique(guarded)
             }
-            while (nextNonPredIdx < nonPred.size && out.size < targetCount) {
-                addUnique(nonPred[nextNonPredIdx])
+            while (nextNonPredIdx < orderedNonPred.size && out.size < targetCount) {
+                addUnique(orderedNonPred[nextNonPredIdx])
                 nextNonPredIdx++
             }
         }

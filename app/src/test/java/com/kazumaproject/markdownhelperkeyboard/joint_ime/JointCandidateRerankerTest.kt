@@ -942,4 +942,33 @@ class JointCandidateRerankerTest {
             pool.any { it.surface == "校正候補" && it.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL },
         )
     }
+
+    @Test
+    fun poolBuilderBalancesCleanAndDiverseOmissionCandidatesWhenIncumbentIsClean() {
+        val layerA = listOf(
+            cand("ダイスで", 8257, "だいすで", 4, mask = ConversionCorrection.NONE),
+            cand("第ずで", 8807, "だいずで", 4, mask = ConversionCorrection.OMISSION),
+            cand("第ずデ", 8807, "だいずで", 4, mask = ConversionCorrection.OMISSION),
+            cand("第ず出", 8845, "だいずで", 4, mask = ConversionCorrection.OMISSION),
+            cand("大豆で", 9264, "だいずで", 4, mask = ConversionCorrection.OMISSION),
+            cand("台子で", 9924, "だいすで", 4, mask = ConversionCorrection.NONE),
+            cand("大素手", 10111, "だいすで", 4, mask = ConversionCorrection.NONE),
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "だいすで",
+            layerACandidates = layerA,
+            maxPoolSize = 5,
+        )
+        assertEquals(5, pool.size)
+        val cleanCount = pool.count { it.candidate.correctionMask == ConversionCorrection.NONE }
+        assertEquals(
+            "Expected 3 clean exact-reading candidates in K=5 pool, got ${pool.map { it.surface }}",
+            3,
+            cleanCount,
+        )
+        assertEquals(
+            listOf("ダイスで", "第ずで", "大豆で", "台子で", "大素手"),
+            pool.map { it.surface },
+        )
+    }
 }

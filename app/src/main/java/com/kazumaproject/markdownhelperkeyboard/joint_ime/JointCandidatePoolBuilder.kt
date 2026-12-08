@@ -11,6 +11,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_TEMPLATE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CleanOmissionQuotaPolicy
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ExactInputCandidatePromotionPolicy
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
@@ -159,15 +160,20 @@ object JointCandidatePoolBuilder {
                 !isSyntheticKanaEcho(cand) &&
                 cand.string.isNotBlank()
         }
-        val allLayerABase = eligibleLayerA
+        val rawLayerABase = eligibleLayerA
             .filter { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }
         val layerATopCandidate = eligibleLayerA.firstOrNull()
         val layerATopIsTail = layerATopCandidate != null &&
             (layerATopCandidate.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
-        val incumbentBase = allLayerABase.firstOrNull()
+        val incumbentBase = rawLayerABase.firstOrNull()
         val incumbentBaseIsClean = !layerATopIsTail &&
             incumbentBase != null &&
             incumbentBase.correctionMask == 0
+        val allLayerABase = if (incumbentBaseIsClean) {
+            CleanOmissionQuotaPolicy.prioritize(rawLayerABase, targetSlots = maxPoolSize)
+        } else {
+            rawLayerABase
+        }
         val maxEligibleTailScore = if (incumbentBaseIsClean) {
             incumbentBase!!.score + JointCandidateFusion.DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS
         } else {
