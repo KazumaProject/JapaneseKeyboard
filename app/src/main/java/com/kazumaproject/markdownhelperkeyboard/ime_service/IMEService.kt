@@ -21449,13 +21449,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val (lc, rc) = rerankerContext
         val rerankerStyle = appPreference.joint_ime_reranker_style_preference
-        val hasStyleSensitiveTopPair = rerankerStyle != "none" &&
+        val hasStyleSensitiveTopPair = rerankerStyle != "none" && (
             com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
                 .hasTopCandidateOrthographyPair(
                     candidates = baseDisplayedCandidates,
                     limit = 5,
                     reading = insertString,
+                ) ||
+                JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(
+                    candidates = baseDisplayedCandidates,
+                    style = rerankerStyle,
+                    reading = insertString,
+                    limit = 5,
                 )
+            )
         val hasEffectiveContext = JointCandidateFusion.hasEffectiveExternalContext(lc, rc)
         val isZeroContextShortClean = !hasEffectiveContext &&
             insertString.length <= JointCandidateFusion.SHORT_KANA_GUARD_MAX_LENGTH &&

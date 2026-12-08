@@ -1599,4 +1599,310 @@ class JointCandidateRerankerTest {
             kotlin.math.abs(gap4 - gap5) < 0.10f,
         )
     }
+
+    @Test
+    fun standardStyleKeepsLongHiraganaIncumbentConsistentAcrossZeroAndLeftContext() {
+        val hira = RerankCandidateInput(cand("おすすめの", 5448, "おすすめの", 5), "おすすめの", "おすすめの", 5448, 0f, 0, false, false)
+        val kata = RerankCandidateInput(cand("オススメの", 6270, "おすすめの", 5), "オススメの", "おすすめの", 6270, 0f, 0, false, false)
+        val kanji = RerankCandidateInput(cand("お勧めの", 7080, "おすすめの", 5), "お勧めの", "おすすめの", 7080, 0f, 0, false, false)
+        val pool = listOf(hira, kata, kanji)
+
+        // Real GGUF LM deltas under standard: L="" (+2.39), L="これは" (+1.61), L="東京の" (+0.74), L="本当に" (+3.86).
+        // All must stay consistently `おすすめの` instead of wobbling between kanji, katakana, and hiragana.
+        val scenarios = listOf(
+            false to floatArrayOf(-11.24f, -11.78f, -8.86f), // L=""
+            true to floatArrayOf(-11.80f, -12.41f, -10.19f), // L="これは"
+            true to floatArrayOf(-10.50f, -11.20f, -9.76f),  // L="東京の"
+            true to floatArrayOf(-10.38f, -9.05f, -6.52f),   // L="本当に" (real GGUF: オススメの > おすすめの, お勧めの top)
+        )
+        for ((hasCtx, scores) in scenarios) {
+            val fused = JointCandidateFusion.fuseAndRank(
+                candidates = pool,
+                lmScores = scores,
+                hasExternalContext = hasCtx,
+                rawInputLength = 5,
+                style = "standard",
+            )!!
+            assertEquals(
+                "Expected おすすめの to stay consistent under standard (hasCtx=$hasCtx)",
+                "おすすめの",
+                fused.first().input.surface,
+            )
+        }
+    }
+
+    @Test
+    fun formalAndKanaStylesApplyWordListFreeScriptConsistency() {
+        // Test with an out-of-list word (`すてきな` / `素敵な`, NOT in LEXICAL_EQUIVALENCES) to prove
+        // script consistency works generally without any word list.
+        val hira = RerankCandidateInput(cand("すてきな", 5200, "すてきな", 4), "すてきな", "すてきな", 5200, 0f, 0, false, false)
+        val kanji = RerankCandidateInput(cand("素敵な", 6100, "すてきな", 4), "素敵な", "すてきな", 6100, 0f, 0, false, false)
+        val pool = listOf(hira, kanji)
+
+        // Formal style stabilizes kanji even under noisy left context where LM advantage is modest (+0.4).
+        val formalFused = JointCandidateFusion.fuseAndRank(
+            candidates = pool,
+            lmScores = floatArrayOf(-9.0f, -8.6f),
+            hasExternalContext = true,
+            rawInputLength = 4,
+            style = "formal",
+        )!!
+        assertEquals("素敵な", formalFused.first().input.surface)
+
+        // Kana style stabilizes hiragana even if kanji has slight LM advantage (+0.8).
+        val kanaFused = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(kanji, hira),
+            lmScores = floatArrayOf(-8.2f, -9.0f),
+            hasExternalContext = true,
+            rawInputLength = 4,
+            style = "kana",
+        )!!
+        assertEquals("すてきな", kanaFused.first().input.surface)
+
+        // Absurd rare ateji kanji (very bad LM and Viterbi) must STILL not hijack under formal.
+        val ateji = RerankCandidateInput(cand("素敵那", 9500, "すてきな", 4), "素敵那", "すてきな", 9500, 0f, 0, false, false)
+        val formalSafe = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(hira, ateji),
+            lmScores = floatArrayOf(-8.0f, -15.0f),
+            hasExternalContext = false,
+            rawInputLength = 4,
+            style = "formal",
+        )!!
+        assertEquals("すてきな", formalSafe.first().input.surface)
+    }
+
+    @Test
+    fun standardLongHiraganaGuardDoesNotSuppressContextualKatakana() {
+        // Real Layer A & Nazuna scores for `目元に` + `ますから` under `standard`:
+        // `ますから` (vit=5320, lm=-13.10) vs `マスカラ` (vit=6596, lm=-11.58).
+        // The standard hiragana-incumbent stability guard must target kanji variants only,
+        // never suppressing contextual katakana conversions.
+        val hira = RerankCandidateInput(cand("ますから", 5320, "ますから", 4), "ますから", "ますから", 5320, 0f, 0, false, false)
+        val kata = RerankCandidateInput(cand("マスカラ", 6596, "ますから", 4), "マスカラ", "ますから", 6596, 0f, 0, false, false)
+        val fused = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(hira, kata),
+            lmScores = floatArrayOf(-13.10f, -11.58f),
+            hasExternalContext = true,
+            rawInputLength = 4,
+            style = "standard",
+        )!!
+        assertEquals("マスカラ", fused.first().input.surface)
+
+        // Katakana + hiragana particle (`動物園で` + `いるかの` -> `イルカの`):
+        // `!isAllKatakana("イルカの")` is true because of `の`, yet it contains no kanji and must
+        // not be caught by the standard kanji-promotion guard.
+        val irukaHira = RerankCandidateInput(cand("いるかの", 5200, "いるかの", 4), "いるかの", "いるかの", 5200, 0f, 0, false, false)
+        val irukaKata = RerankCandidateInput(cand("イルカの", 6300, "いるかの", 4), "イルカの", "いるかの", 6300, 0f, 0, false, false)
+        val fusedIruka = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(irukaHira, irukaKata),
+            lmScores = floatArrayOf(-12.80f, -11.20f),
+            hasExternalContext = true,
+            rawInputLength = 4,
+            style = "standard",
+        )!!
+        assertEquals("イルカの", fusedIruka.first().input.surface)
+
+        // Holding back a same-reading kanji challenger (`光景の`) under the standard hiragana
+        // stability guard must NOT stop evaluating a different-reading correction challenger
+        // (`合計の`, PURE_OMISSION) that clears its own omission promotion threshold.
+        val koukeiHira = RerankCandidateInput(
+            cand("こうけいの", 6000, "こうけいの", 5, mask = ConversionCorrection.NONE),
+            "こうけいの",
+            "こうけいの",
+            6000,
+            0f,
+            0,
+            false,
+            false,
+        )
+        val koukeiKanji = RerankCandidateInput(
+            cand("光景の", 6500, "こうけいの", 5, mask = ConversionCorrection.NONE),
+            "光景の",
+            "こうけいの",
+            6500,
+            0f,
+            0,
+            false,
+            false,
+        )
+        val goukeiOmission = RerankCandidateInput(
+            cand("合計の", 7200, "ごうけいの", 5, mask = ConversionCorrection.OMISSION),
+            "合計の",
+            "ごうけいの",
+            7200,
+            1.0f,
+            0,
+            false,
+            false,
+        )
+        val fusedOmissionAlone = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(koukeiHira, goukeiOmission),
+            lmScores = floatArrayOf(-14.0f, -10.0f),
+            hasExternalContext = true,
+            rawInputLength = 5,
+            style = "standard",
+        )!!
+        assertEquals("合計の", fusedOmissionAlone.first().input.surface)
+
+        // Adding `光景の` with higher fused score than `合計の` (lm=-9.9, below +4.20 kanji guard
+        // floor) must still allow `合計の` to win instead of falling back to `こうけいの`.
+        val fusedWithBlockedKanji = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(koukeiHira, koukeiKanji, goukeiOmission),
+            lmScores = floatArrayOf(-14.0f, -9.9f, -10.0f),
+            hasExternalContext = true,
+            rawInputLength = 5,
+            style = "standard",
+        )!!
+        assertEquals("合計の", fusedWithBlockedKanji.first().input.surface)
+
+        // Holding back one same-reading kanji challenger (`後悔の`, below +4.20 LM floor despite
+        // slightly higher fused score due to lower Viterbi cost) must NOT skip another same-reading
+        // kanji challenger (`公開の`) that clears its own >= +4.20 LM & >= +3.50 margin thresholds.
+        val koukaiHira = RerankCandidateInput(
+            cand("こうかいの", 5000, "こうかいの", 5, mask = ConversionCorrection.NONE),
+            "こうかいの",
+            "こうかいの",
+            5000,
+            0f,
+            0,
+            false,
+            false,
+        )
+        val koukaiRegret = RerankCandidateInput(
+            cand("後悔の", 5200, "こうかいの", 5, mask = ConversionCorrection.NONE),
+            "後悔の",
+            "こうかいの",
+            5200,
+            0f,
+            0,
+            false,
+            false,
+        )
+        val koukaiPublic = RerankCandidateInput(
+            cand("公開の", 6800, "こうかいの", 5, mask = ConversionCorrection.NONE),
+            "公開の",
+            "こうかいの",
+            6800,
+            0f,
+            0,
+            false,
+            false,
+        )
+        // `公開の` alone clears +4.30 LM (>= 4.20) and +3.67 fused (>= 3.50) -> wins Rank #1.
+        val fusedPublicAlone = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(koukaiHira, koukaiPublic),
+            lmScores = floatArrayOf(-15.0f, -10.7f),
+            hasExternalContext = true,
+            rawInputLength = 5,
+            style = "standard",
+        )!!
+        assertEquals("公開の", fusedPublicAlone.first().input.surface)
+
+        // Adding `後悔の` with higher fused score (-11.0 - 0.07 = -11.07 > -11.33) but failing
+        // the +4.20 LM floor (+4.00 < 4.20) must still let `公開の` be evaluated and win Rank #1.
+        val fusedWithBlockedSiblingKanji = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(koukaiHira, koukaiRegret, koukaiPublic),
+            lmScores = floatArrayOf(-15.0f, -11.0f, -10.7f),
+            hasExternalContext = true,
+            rawInputLength = 5,
+            style = "standard",
+        )!!
+        assertEquals("公開の", fusedWithBlockedSiblingKanji.first().input.surface)
+    }
+
+    @Test
+    fun formalStyleDoesNotOverrideDifferentMeaningHomophones() {
+        // 1. `贅沢で` + `りっち` under `formal`: Nazuna scores `リッチ` +1.85 nats over `立地`.
+        //    Explicit `formal` style must not stack a flat kanji prior onto an existing kanji
+        //    incumbent strong enough to overturn contextual disambiguation.
+        val ritchiKanji = RerankCandidateInput(cand("立地", 5522, "りっち", 3), "立地", "りっち", 5522, 0f, 0, false, false)
+        val ritchiKata = RerankCandidateInput(cand("リッチ", 6038, "りっち", 3), "リッチ", "りっち", 6038, 0f, 0, false, false)
+        val fusedRitchi = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(ritchiKanji, ritchiKata),
+            lmScores = floatArrayOf(-12.00f, -10.15f),
+            hasExternalContext = true,
+            rawInputLength = 3,
+            style = "formal",
+        )!!
+        assertEquals("リッチ", fusedRitchi.first().input.surface)
+
+        // 2. `ほんの` + `さっき` under `formal`: distant unrelated kanji `数奇` (+3096 Viterbi)
+        //    and lower-LM `殺気` must not hijack `さっき`.
+        val sakkiHira = RerankCandidateInput(cand("さっき", 5617, "さっき", 3), "さっき", "さっき", 5617, 0f, 0, false, false)
+        val sakkiKill = RerankCandidateInput(cand("殺気", 7522, "さっき", 3), "殺気", "さっき", 7522, 0f, 0, false, false)
+        val sakkiOdd = RerankCandidateInput(cand("数奇", 8713, "さっき", 3), "数奇", "さっき", 8713, 0f, 0, false, false)
+        val fusedSakki = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(sakkiHira, sakkiKill, sakkiOdd),
+            lmScores = floatArrayOf(-13.62f, -14.04f, -11.69f),
+            hasExternalContext = true,
+            rawInputLength = 3,
+            style = "formal",
+        )!!
+        assertEquals("さっき", fusedSakki.first().input.surface)
+
+        // 3. Genuine orthographic kanji variant `ばら` -> `薔薇` still promotes consistently at
+        //    both line-start (`L=""`) and with left context (`L="庭に"`).
+        val baraKata = RerankCandidateInput(cand("バラ", 5399, "ばら", 2), "バラ", "ばら", 5399, 0f, 0, false, false)
+        val baraKanji = RerankCandidateInput(cand("薔薇", 6177, "ばら", 2), "薔薇", "ばら", 6177, 0f, 0, false, false)
+        val baraHira = RerankCandidateInput(cand("ばら", 6241, "ばら", 2), "ばら", "ばら", 6241, 0f, 0, false, false)
+        val fusedBaraZero = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(baraKata, baraKanji, baraHira),
+            lmScores = floatArrayOf(-10.78f, -10.20f, -9.98f),
+            hasExternalContext = false,
+            rawInputLength = 2,
+            style = "formal",
+        )!!
+        assertEquals("薔薇", fusedBaraZero.first().input.surface)
+        val fusedBaraCtx = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(baraKata, baraKanji, baraHira),
+            lmScores = floatArrayOf(-8.63f, -9.10f, -8.25f),
+            hasExternalContext = true,
+            rawInputLength = 2,
+            style = "formal",
+        )!!
+        assertEquals("薔薇", fusedBaraCtx.first().input.surface)
+    }
+
+    @Test
+    fun explicitStyleShortWordHelperDetectsScriptPairsAtLineStart() {
+        val baraCands = listOf(
+            cand("バラ", 5399, "ばら", 2),
+            cand("薔薇", 6177, "ばら", 2),
+            cand("ばら", 6241, "ばら", 2),
+        )
+        assertTrue(
+            "Explicit formal style must not skip short line-start words like ばら",
+            JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(baraCands, "formal", "ばら", limit = 5),
+        )
+        assertFalse(
+            "Standard style must preserve 0ms short-word line-start skip for non-orthography words",
+            JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(baraCands, "standard", "ばら", limit = 5),
+        )
+        assertFalse(
+            "None style must preserve 0ms short-word line-start skip",
+            JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(baraCands, "none", "ばら", limit = 5),
+        )
+        assertTrue(
+            "Explicit kana style must detect non-hiragana incumbent + hiragana variant at line-start",
+            JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(baraCands, "kana", "ばら", limit = 5),
+        )
+
+        // When incumbent already satisfies `formal` (contains kanji), no explicit swap trigger is needed.
+        val ritchiCands = listOf(
+            cand("立地", 5522, "りっち", 3),
+            cand("リッチ", 6038, "りっち", 3),
+        )
+        assertFalse(
+            JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(ritchiCands, "formal", "りっち", limit = 5),
+        )
+
+        // Distant kanji homophones beyond explicitStyleMaxViterbiDeltaUnits (+2000) must not trigger skip bypass.
+        val distantKanjiCands = listOf(
+            cand("さっき", 5617, "さっき", 3),
+            cand("数奇", 8713, "さっき", 3),
+        )
+        assertFalse(
+            JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(distantKanjiCands, "formal", "さっき", limit = 5),
+        )
+    }
 }
