@@ -4,10 +4,13 @@ import com.kazumaproject.Louds.with_term_id.LOUDSWithTermId
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionAggressiveness
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
+import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito
@@ -20,6 +23,17 @@ import java.util.Locale
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class LongSentenceLayerAMemoryAndParityTest {
+
+    @Before
+    fun keepJavaCopiesForDualPathTesting() {
+        ConverterNativeBridge.keepJavaCopiesForTest = true
+    }
+
+    @After
+    fun restoreConverterNativeFlags() {
+        ConverterNativeBridge.forceKotlinFallbackForTest = false
+        ConverterNativeBridge.keepJavaCopiesForTest = false
+    }
 
     private fun usedHeapBytes(): Long {
         repeat(3) {
@@ -60,27 +74,14 @@ class LongSentenceLayerAMemoryAndParityTest {
             base300.substring(0, 200),
         )
 
-        for (sentence in parityCases) {
-            val fresh = engine.getCandidates(
-                input = sentence,
-                n = 8,
-                enabledDictionaryCategories = emptySet(),
-                userDictionaryRepository = userDict,
-                learnRepository = null,
-                isOmissionSearchEnable = true,
-                enableTypoCorrectionJapaneseFlick = true,
-                typoCorrectionOffsetScore = 3000,
-                omissionSearchOffsetScore = 1900,
-                beamWidth = 20,
-                incrementalSessionState = null,
-                predictionConfig = predCfg,
-            )
-
-            val session = engine.createIncrementalSessionState()
-            var incremental: List<Candidate> = emptyList()
-            for (i in 1..sentence.length) {
-                incremental = engine.getCandidates(
-                    input = sentence.substring(0, i),
+        suspend fun verifyParityPass(
+            pathLabel: String,
+            assertKotlinTypoCompaction: Boolean,
+        ): Map<Int, List<String>> {
+            val signaturesByLen = LinkedHashMap<Int, List<String>>()
+            for (sentence in parityCases) {
+                val fresh = engine.getCandidates(
+                    input = sentence,
                     n = 8,
                     enabledDictionaryCategories = emptySet(),
                     userDictionaryRepository = userDict,
@@ -90,39 +91,87 @@ class LongSentenceLayerAMemoryAndParityTest {
                     typoCorrectionOffsetScore = 3000,
                     omissionSearchOffsetScore = 1900,
                     beamWidth = 20,
-                    incrementalSessionState = session,
+                    incrementalSessionState = null,
                     predictionConfig = predCfg,
                 )
-            }
 
-            assertEquals(
-                "Incremental vs fresh candidates diverged for len=${sentence.length}",
-                fresh.signature(),
-                incremental.signature(),
-            )
+                val session = engine.createIncrementalSessionState()
+                var incremental: List<Candidate> = emptyList()
+                for (i in 1..sentence.length) {
+                    incremental = engine.getCandidates(
+                        input = sentence.substring(0, i),
+                        n = 8,
+                        enabledDictionaryCategories = emptySet(),
+                        userDictionaryRepository = userDict,
+                        learnRepository = null,
+                        isOmissionSearchEnable = true,
+                        enableTypoCorrectionJapaneseFlick = true,
+                        typoCorrectionOffsetScore = 3000,
+                        omissionSearchOffsetScore = 1900,
+                        beamWidth = 20,
+                        incrementalSessionState = session,
+                        predictionConfig = predCfg,
+                    )
+                }
 
-            // Verify exhausted typo frontiers do not retain dead acceptedPenalties / results maps
-            val cachedGraph = session.graphState.cachedGraph
-            if (cachedGraph != null && sentence.length >= 50) {
-                var exhaustedCount = 0
-                for ((_, progress) in cachedGraph.systemTypoProgress) {
-                    assertTrue("Cached TypoSearchProgress must not retain consumed results", progress.results.isEmpty())
-                    if (progress.terminalStates.isEmpty()) {
-                        exhaustedCount++
+                val freshSig = fresh.signature()
+                val incrementalSig = incremental.signature()
+                assertEquals(
+                    "[$pathLabel] Incremental vs fresh candidates diverged for len=${sentence.length}",
+                    freshSig,
+                    incrementalSig,
+                )
+                signaturesByLen[sentence.length] = incrementalSig
+
+                // Kotlin-side typo frontier compaction only populates cachedGraph.systemTypoProgress
+                // on the pure-Kotlin graph builder path (native search maintains its own C++ state).
+                if (assertKotlinTypoCompaction) {
+                    val cachedGraph = session.graphState.cachedGraph
+                    if (cachedGraph != null && sentence.length >= 50) {
+                        var exhaustedCount = 0
+                        for ((_, progress) in cachedGraph.systemTypoProgress) {
+                            assertTrue(
+                                "Cached TypoSearchProgress must not retain consumed results",
+                                progress.results.isEmpty(),
+                            )
+                            if (progress.terminalStates.isEmpty()) {
+                                exhaustedCount++
+                                assertTrue(
+                                    "Exhausted TypoSearchProgress must not retain acceptedPenalties",
+                                    progress.acceptedPenalties.isEmpty(),
+                                )
+                                assertTrue(
+                                    "Exhausted TypoSearchProgress should reuse EMPTY singleton",
+                                    progress === LOUDSWithTermId.TypoSearchProgress.EMPTY,
+                                )
+                            }
+                        }
                         assertTrue(
-                            "Exhausted TypoSearchProgress must not retain acceptedPenalties",
-                            progress.acceptedPenalties.isEmpty(),
-                        )
-                        assertTrue(
-                            "Exhausted TypoSearchProgress should reuse EMPTY singleton",
-                            progress === LOUDSWithTermId.TypoSearchProgress.EMPTY,
+                            "Expected exhausted typo frontiers on Kotlin path for len=${sentence.length}",
+                            exhaustedCount > 0,
                         )
                     }
                 }
-                assertTrue("Expected exhausted typo frontiers for len=${sentence.length}", exhaustedCount > 0)
-            }
 
-            session.reset()
+                session.reset()
+            }
+            return signaturesByLen
+        }
+
+        // 1. Always verify Kotlin path (candidate parity + dead typo-frontier compaction).
+        ConverterNativeBridge.forceKotlinFallbackForTest = true
+        val kotlinSignatures = verifyParityPass(pathLabel = "kotlin", assertKotlinTypoCompaction = true)
+
+        // 2. When host converter JNI is loaded, also verify native path incremental parity &
+        //    exact candidate parity against the Kotlin path.
+        ConverterNativeBridge.forceKotlinFallbackForTest = false
+        if (ConverterNativeBridge.isAvailable) {
+            val nativeSignatures = verifyParityPass(pathLabel = "native", assertKotlinTypoCompaction = false)
+            assertEquals(
+                "Native vs Kotlin incremental candidates diverged",
+                kotlinSignatures,
+                nativeSignatures,
+            )
         }
 
         // Measure incremental typing latency & retained session heap at 100 / 200 / 300 chars
