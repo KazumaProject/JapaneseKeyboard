@@ -970,5 +970,52 @@ class JointCandidateRerankerTest {
             listOf("ダイスで", "第ずで", "大豆で", "台子で", "大素手"),
             pool.map { it.surface },
         )
+
+        // When 1 Layer B neural correction slot is reserved inside K=5, the base-candidate quota
+        // shrinks to 4 slots and must STILL preserve all 3 clean exact-reading candidates
+        // (`ダイスで`, `台子で`, `大素手`) alongside the reserved correction.
+        val layerBCand = cand("題数で", 8500, "だいすうで", 4, mask = ConversionCorrection.NONE)
+        val rc = ReadingCandidate(
+            reading = "だいすうで",
+            confidence = 0.85f,
+            maxKeepProbAtEdits = 0.15f,
+            editCount = 1,
+            isPrimary = true,
+            viaTwoAxis = false,
+            viaBranch = false,
+        )
+        val verified = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = layerBCand,
+                readingCandidate = rc,
+                viterbiScore = 8500,
+                costImprovement = 400,
+                combinedRankScore = 8500,
+            ),
+        )
+        val poolWithLayerB = JointCandidatePoolBuilder.buildPool(
+            rawInput = "だいすで",
+            layerACandidates = layerA,
+            layerBVerified = verified,
+            maxPoolSize = 5,
+        )
+        assertEquals(5, poolWithLayerB.size)
+        val cleanWithLayerB = poolWithLayerB.filter {
+            it.sourceBucket == CandidatePoolBucket.LAYER_A_BASE &&
+                it.candidate.correctionMask == ConversionCorrection.NONE
+        }
+        assertEquals(
+            "Expected 3 clean Layer A candidates preserved even with 1 reserved Layer B slot, got ${poolWithLayerB.map { it.surface }}",
+            3,
+            cleanWithLayerB.size,
+        )
+        assertEquals(
+            listOf("ダイスで", "台子で", "大素手"),
+            cleanWithLayerB.map { it.surface },
+        )
+        org.junit.Assert.assertTrue(
+            "Reserved Layer B correction must still be present in K=5 pool",
+            poolWithLayerB.any { it.surface == "題数で" && it.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL },
+        )
     }
 }

@@ -169,11 +169,6 @@ object JointCandidatePoolBuilder {
         val incumbentBaseIsClean = !layerATopIsTail &&
             incumbentBase != null &&
             incumbentBase.correctionMask == 0
-        val allLayerABase = if (incumbentBaseIsClean) {
-            CleanOmissionQuotaPolicy.prioritize(rawLayerABase, targetSlots = maxPoolSize)
-        } else {
-            rawLayerABase
-        }
         val maxEligibleTailScore = if (incumbentBaseIsClean) {
             incumbentBase!!.score + JointCandidateFusion.DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS
         } else {
@@ -187,6 +182,27 @@ object JointCandidatePoolBuilder {
         val layerB = layerBVerified
             .filter { it.candidate.string.isNotBlank() }
             .take(maxPerBucket)
+        // Reserve slots for verified Layer B neural corrections so small pools (default K=5)
+        // never starve Layer B out of the rerank pool, and pass the actual base-candidate slot
+        // budget to CleanOmissionQuotaPolicy so the minimum 3 clean candidates are preserved
+        // inside the slots actually admitted before Layer B / tail / beam candidates.
+        val reservedLayerB = if (layerB.isNotEmpty() && maxPoolSize >= 3) {
+            minOf(layerB.size, if (maxPoolSize <= 5) 1 else minOf(2, maxPerBucket))
+        } else {
+            0
+        }
+        val pass1CapBeforeLayerB = (maxPoolSize - reservedLayerB).coerceAtLeast(1)
+        val hasCompetingPass1Buckets = allLayerATail.isNotEmpty() || beamCandidates.any { it.string.isNotBlank() }
+        val baseQuotaTargetSlots = if (hasCompetingPass1Buckets) {
+            minOf(maxPerBucket, pass1CapBeforeLayerB)
+        } else {
+            pass1CapBeforeLayerB
+        }
+        val allLayerABase = if (incumbentBaseIsClean) {
+            CleanOmissionQuotaPolicy.prioritize(rawLayerABase, targetSlots = baseQuotaTargetSlots)
+        } else {
+            rawLayerABase
+        }
 
         val bySurface = LinkedHashMap<String, RerankCandidateInput>(maxPoolSize * 2)
         val skeletonCounts = HashMap<String, Int>(maxPoolSize * 2)
@@ -241,14 +257,6 @@ object JointCandidatePoolBuilder {
         // Preserve Layer A's own Rank #1 at pool[0] even when it is a TAIL_PREDICTION candidate
         // so JointCandidateFusion never demotes Layer A's true incumbent behind a lower-ranked
         // clean parse (`きょうはあさからあめがふっていま` -> `今日は朝から雨が降っています`).
-        // Also reserve slots for verified Layer B neural corrections so small pools (default K=5)
-        // never starve Layer B out of the rerank pool.
-        val reservedLayerB = if (layerB.isNotEmpty() && maxPoolSize >= 3) {
-            minOf(layerB.size, if (maxPoolSize <= 5) 1 else minOf(2, maxPerBucket))
-        } else {
-            0
-        }
-        val pass1CapBeforeLayerB = (maxPoolSize - reservedLayerB).coerceAtLeast(1)
         var tailAdded = 0
         if (layerATopIsTail) {
             if (offer(fromLayerACandidate(rawInput, layerATopCandidate!!, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION), enforceDiversity = true)) {
