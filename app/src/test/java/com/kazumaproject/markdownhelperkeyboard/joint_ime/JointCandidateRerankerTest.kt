@@ -1013,4 +1013,118 @@ class JointCandidateRerankerTest {
         )!!
         assertEquals("すてきな", formalSafe.first().input.surface)
     }
+
+    @Test
+    fun standardLongHiraganaGuardDoesNotSuppressContextualKatakana() {
+        // Real Layer A & Nazuna scores for `目元に` + `ますから` under `standard`:
+        // `ますから` (vit=5320, lm=-13.10) vs `マスカラ` (vit=6596, lm=-11.58).
+        // The standard hiragana-incumbent stability guard must target kanji variants only,
+        // never suppressing contextual katakana conversions.
+        val hira = RerankCandidateInput(cand("ますから", 5320, "ますから", 4), "ますから", "ますから", 5320, 0f, 0, false, false)
+        val kata = RerankCandidateInput(cand("マスカラ", 6596, "ますから", 4), "マスカラ", "ますから", 6596, 0f, 0, false, false)
+        val fused = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(hira, kata),
+            lmScores = floatArrayOf(-13.10f, -11.58f),
+            hasExternalContext = true,
+            rawInputLength = 4,
+            style = "standard",
+        )!!
+        assertEquals("マスカラ", fused.first().input.surface)
+    }
+
+    @Test
+    fun formalStyleDoesNotOverrideDifferentMeaningHomophones() {
+        // 1. `贅沢で` + `りっち` under `formal`: Nazuna scores `リッチ` +1.85 nats over `立地`.
+        //    Explicit `formal` style must not stack a flat kanji prior onto an existing kanji
+        //    incumbent strong enough to overturn contextual disambiguation.
+        val ritchiKanji = RerankCandidateInput(cand("立地", 5522, "りっち", 3), "立地", "りっち", 5522, 0f, 0, false, false)
+        val ritchiKata = RerankCandidateInput(cand("リッチ", 6038, "りっち", 3), "リッチ", "りっち", 6038, 0f, 0, false, false)
+        val fusedRitchi = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(ritchiKanji, ritchiKata),
+            lmScores = floatArrayOf(-12.00f, -10.15f),
+            hasExternalContext = true,
+            rawInputLength = 3,
+            style = "formal",
+        )!!
+        assertEquals("リッチ", fusedRitchi.first().input.surface)
+
+        // 2. `ほんの` + `さっき` under `formal`: distant unrelated kanji `数奇` (+3096 Viterbi)
+        //    and lower-LM `殺気` must not hijack `さっき`.
+        val sakkiHira = RerankCandidateInput(cand("さっき", 5617, "さっき", 3), "さっき", "さっき", 5617, 0f, 0, false, false)
+        val sakkiKill = RerankCandidateInput(cand("殺気", 7522, "さっき", 3), "殺気", "さっき", 7522, 0f, 0, false, false)
+        val sakkiOdd = RerankCandidateInput(cand("数奇", 8713, "さっき", 3), "数奇", "さっき", 8713, 0f, 0, false, false)
+        val fusedSakki = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(sakkiHira, sakkiKill, sakkiOdd),
+            lmScores = floatArrayOf(-13.62f, -14.04f, -11.69f),
+            hasExternalContext = true,
+            rawInputLength = 3,
+            style = "formal",
+        )!!
+        assertEquals("さっき", fusedSakki.first().input.surface)
+
+        // 3. Genuine orthographic kanji variant `ばら` -> `薔薇` still promotes consistently at
+        //    both line-start (`L=""`) and with left context (`L="庭に"`).
+        val baraKata = RerankCandidateInput(cand("バラ", 5399, "ばら", 2), "バラ", "ばら", 5399, 0f, 0, false, false)
+        val baraKanji = RerankCandidateInput(cand("薔薇", 6177, "ばら", 2), "薔薇", "ばら", 6177, 0f, 0, false, false)
+        val baraHira = RerankCandidateInput(cand("ばら", 6241, "ばら", 2), "ばら", "ばら", 6241, 0f, 0, false, false)
+        val fusedBaraZero = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(baraKata, baraKanji, baraHira),
+            lmScores = floatArrayOf(-10.78f, -10.20f, -9.98f),
+            hasExternalContext = false,
+            rawInputLength = 2,
+            style = "formal",
+        )!!
+        assertEquals("薔薇", fusedBaraZero.first().input.surface)
+        val fusedBaraCtx = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(baraKata, baraKanji, baraHira),
+            lmScores = floatArrayOf(-8.63f, -9.10f, -8.25f),
+            hasExternalContext = true,
+            rawInputLength = 2,
+            style = "formal",
+        )!!
+        assertEquals("薔薇", fusedBaraCtx.first().input.surface)
+    }
+
+    @Test
+    fun explicitStyleShortWordHelperDetectsScriptPairsAtLineStart() {
+        val baraCands = listOf(
+            cand("バラ", 5399, "ばら", 2),
+            cand("薔薇", 6177, "ばら", 2),
+            cand("ばら", 6241, "ばら", 2),
+        )
+        assertTrue(
+            "Explicit formal style must not skip short line-start words like ばら",
+            JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(baraCands, "formal", "ばら", limit = 5),
+        )
+        assertFalse(
+            "Standard style must preserve 0ms short-word line-start skip for non-orthography words",
+            JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(baraCands, "standard", "ばら", limit = 5),
+        )
+        assertFalse(
+            "None style must preserve 0ms short-word line-start skip",
+            JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(baraCands, "none", "ばら", limit = 5),
+        )
+        assertTrue(
+            "Explicit kana style must detect non-hiragana incumbent + hiragana variant at line-start",
+            JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(baraCands, "kana", "ばら", limit = 5),
+        )
+
+        // When incumbent already satisfies `formal` (contains kanji), no explicit swap trigger is needed.
+        val ritchiCands = listOf(
+            cand("立地", 5522, "りっち", 3),
+            cand("リッチ", 6038, "りっち", 3),
+        )
+        assertFalse(
+            JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(ritchiCands, "formal", "りっち", limit = 5),
+        )
+
+        // Distant kanji homophones beyond explicitStyleMaxViterbiDeltaUnits (+2000) must not trigger skip bypass.
+        val distantKanjiCands = listOf(
+            cand("さっき", 5617, "さっき", 3),
+            cand("数奇", 8713, "さっき", 3),
+        )
+        assertFalse(
+            JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(distantKanjiCands, "formal", "さっき", limit = 5),
+        )
+    }
 }

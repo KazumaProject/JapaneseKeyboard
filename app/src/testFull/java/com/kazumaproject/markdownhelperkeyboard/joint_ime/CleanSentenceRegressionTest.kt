@@ -435,6 +435,96 @@ class CleanSentenceRegressionTest {
                     )
                 }
             }
+
+            // Regression: standard-style hiragana stability guard must not suppress contextual
+            // katakana (`目元に` + `ますから` -> `マスカラ`, both prediction ON and OFF).
+            for (predEnabled in listOf(false, true)) {
+                val maskaraCands = if (predEnabled) {
+                    engine.getCandidates(
+                        input = "ますから",
+                        n = 16,
+                        enabledDictionaryCategories = emptySet(),
+                        userDictionaryRepository = userDict,
+                        learnRepository = null,
+                        isOmissionSearchEnable = true,
+                        enableTypoCorrectionJapaneseFlick = true,
+                        typoCorrectionOffsetScore = 3000,
+                        omissionSearchOffsetScore = 1900,
+                        beamWidth = 20,
+                        predictionConfig = predCfg.copy(japanesePredictionEnabled = true),
+                    )
+                } else {
+                    engine.getCandidatesWithoutPrediction(
+                        input = "ますから",
+                        n = 16,
+                        enabledDictionaryCategories = emptySet(),
+                        userDictionaryRepository = userDict,
+                        learnRepository = null,
+                        isOmissionSearchEnable = true,
+                        enableTypoCorrectionJapaneseFlick = true,
+                        typoCorrectionOffsetScore = 3000,
+                        omissionSearchOffsetScore = 1900,
+                        beamWidth = 20,
+                        predictionConfig = predCfg.copy(japanesePredictionEnabled = false),
+                    )
+                }
+                val maskaraPool = JointCandidatePoolBuilder.buildPool("ますから", maskaraCands, maxPoolSize = 5)
+                val maskaraReranked = reranker.rerank("目元に", "", "ますから", "standard", maskaraPool, timeoutMs = 500L)
+                val maskaraTop1 = (if (maskaraReranked != null) {
+                    JointCandidatePoolBuilder.mergeRerankedWithRemainder(maskaraReranked, maskaraCands)
+                } else maskaraCands).firstOrNull()?.string
+                org.junit.Assert.assertEquals(
+                    "Standard style must not suppress katakana conversion for 目元に+ますから (pred=$predEnabled)",
+                    "マスカラ",
+                    maskaraTop1,
+                )
+            }
+
+            // Regression: explicit `formal` style must preserve semantic homophone disambiguation
+            // (`贅沢で` + `りっち` -> `リッチ`, `ほんの` + `さっき` -> `さっき`) while still
+            // applying consistent kanji orthography at line-start and in context (`ばら` -> `薔薇`).
+            data class FormalCheck(val left: String, val input: String, val expected: String)
+            for (fc in listOf(
+                FormalCheck("贅沢で", "りっち", "リッチ"),
+                FormalCheck("ほんの", "さっき", "さっき"),
+                FormalCheck("", "ばら", "薔薇"),
+                FormalCheck("庭に", "ばら", "薔薇"),
+            )) {
+                val cands = engine.getCandidatesWithoutPrediction(
+                    input = fc.input,
+                    n = 16,
+                    enabledDictionaryCategories = emptySet(),
+                    userDictionaryRepository = userDict,
+                    learnRepository = null,
+                    isOmissionSearchEnable = true,
+                    enableTypoCorrectionJapaneseFlick = true,
+                    typoCorrectionOffsetScore = 3000,
+                    omissionSearchOffsetScore = 1900,
+                    beamWidth = 20,
+                    predictionConfig = predCfg.copy(japanesePredictionEnabled = false),
+                )
+                if (fc.input == "ばら" && fc.left.isEmpty()) {
+                    org.junit.Assert.assertTrue(
+                        "Expected IME line-start short-word helper to allow reranking ばら under formal",
+                        JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(
+                            candidates = cands,
+                            style = "formal",
+                            reading = "ばら",
+                            limit = 5,
+                        ),
+                    )
+                }
+                val pool = JointCandidatePoolBuilder.buildPool(fc.input, cands, maxPoolSize = 5)
+                val reranked = reranker.rerank(fc.left, "", fc.input, "formal", pool, timeoutMs = 500L)
+                val top1 = (if (reranked != null) {
+                    JointCandidatePoolBuilder.mergeRerankedWithRemainder(reranked, cands)
+                } else cands).firstOrNull()?.string
+                org.junit.Assert.assertEquals(
+                    "Formal style mismatch for L='${fc.left}' in='${fc.input}'",
+                    fc.expected,
+                    top1,
+                )
+            }
         } finally {
             engine.configureLexicalEdgeScorer(LexicalEdgeScorer.NO_OP)
             scorer.close()
