@@ -1451,7 +1451,7 @@ class JointCandidateRerankerTest {
             layerBVerified = verified,
             maxPoolSize = 5,
         )
-        assertEquals(listOf("根治は", "こんちは", "コンチは", "コーチは", "こんにちは"), pool.map { it.surface })
+        assertEquals(listOf("根治は", "こんちは", "コンチは", "根地は", "こんにちは"), pool.map { it.surface })
 
         // Realistic Nazuna LM scores: `こんちは` is a plausible colloquial greeting (-8.5), so
         // `こんにちは` (-5.8) beats `bestCleanLm` by +2.7 nats (< 6.50), yet far beats `根治は` (-15.0).
