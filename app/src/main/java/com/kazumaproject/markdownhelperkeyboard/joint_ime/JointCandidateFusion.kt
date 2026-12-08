@@ -524,12 +524,14 @@ object JointCandidateFusion {
                     val challenger = unProtected[candidateIdx]
                     // If a higher-scoring clean kanji challenger was held back by the standard
                     // hiragana-incumbent stability guard (e.g. `お勧めの` over `おすすめの`), skip
-                    // lower-scoring same-reading clean spelling variants (`オススメの`) while still
-                    // evaluating different-reading correction challengers (e.g. `PURE_OMISSION`
-                    // `合計の` for `こうけいの`).
+                    // lower-scoring same-reading non-kanji stylistic variants (`オススメの`) while
+                    // still evaluating other kanji challengers (`公開の` after blocked `後悔の`)
+                    // against their own kanji guard as well as different-reading corrections
+                    // (`PURE_OMISSION` `合計の` for `こうけいの`).
                     if (blockedStandardKanjiVariant &&
                         challenger.channel == EditChannel.CLEAN &&
-                        challenger.input.reading == incumbentCandidate.input.reading
+                        challenger.input.reading == incumbentCandidate.input.reading &&
+                        !containsKanji(challenger.input.surface)
                     ) {
                         continue
                     }

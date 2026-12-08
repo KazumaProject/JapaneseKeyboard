@@ -1097,6 +1097,60 @@ class JointCandidateRerankerTest {
             style = "standard",
         )!!
         assertEquals("合計の", fusedWithBlockedKanji.first().input.surface)
+
+        // Holding back one same-reading kanji challenger (`後悔の`, below +4.20 LM floor despite
+        // slightly higher fused score due to lower Viterbi cost) must NOT skip another same-reading
+        // kanji challenger (`公開の`) that clears its own >= +4.20 LM & >= +3.50 margin thresholds.
+        val koukaiHira = RerankCandidateInput(
+            cand("こうかいの", 5000, "こうかいの", 5, mask = ConversionCorrection.NONE),
+            "こうかいの",
+            "こうかいの",
+            5000,
+            0f,
+            0,
+            false,
+            false,
+        )
+        val koukaiRegret = RerankCandidateInput(
+            cand("後悔の", 5200, "こうかいの", 5, mask = ConversionCorrection.NONE),
+            "後悔の",
+            "こうかいの",
+            5200,
+            0f,
+            0,
+            false,
+            false,
+        )
+        val koukaiPublic = RerankCandidateInput(
+            cand("公開の", 6800, "こうかいの", 5, mask = ConversionCorrection.NONE),
+            "公開の",
+            "こうかいの",
+            6800,
+            0f,
+            0,
+            false,
+            false,
+        )
+        // `公開の` alone clears +4.30 LM (>= 4.20) and +3.67 fused (>= 3.50) -> wins Rank #1.
+        val fusedPublicAlone = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(koukaiHira, koukaiPublic),
+            lmScores = floatArrayOf(-15.0f, -10.7f),
+            hasExternalContext = true,
+            rawInputLength = 5,
+            style = "standard",
+        )!!
+        assertEquals("公開の", fusedPublicAlone.first().input.surface)
+
+        // Adding `後悔の` with higher fused score (-11.0 - 0.07 = -11.07 > -11.33) but failing
+        // the +4.20 LM floor (+4.00 < 4.20) must still let `公開の` be evaluated and win Rank #1.
+        val fusedWithBlockedSiblingKanji = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(koukaiHira, koukaiRegret, koukaiPublic),
+            lmScores = floatArrayOf(-15.0f, -11.0f, -10.7f),
+            hasExternalContext = true,
+            rawInputLength = 5,
+            style = "standard",
+        )!!
+        assertEquals("公開の", fusedWithBlockedSiblingKanji.first().input.surface)
     }
 
     @Test
