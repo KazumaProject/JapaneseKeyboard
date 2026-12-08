@@ -1044,4 +1044,56 @@ class JointCandidateRerankerTest {
             poolWithDupLayerB.map { it.surface },
         )
     }
+
+    @Test
+    fun duplicateLayerBVerifiedScoreStillMergesWhenPoolIsAlreadyFull() {
+        // When maxPoolSize=3 is already filled by Layer A candidates (`こんちは` -> `根治は`,
+        // `こんちは`, `こんにちは`(12500)), a duplicate Layer B verified candidate for `こんにちは`
+        // with a lower verified Viterbi cost (6413) must still merge its improved score instead
+        // of being skipped by an early full-pool break.
+        val layerA = listOf(
+            cand("根治は", 7500, "こんちは", 4, mask = ConversionCorrection.NONE),
+            cand("こんちは", 8200, "こんちは", 4, mask = ConversionCorrection.NONE),
+            cand("こんにちは", 12500, "こんにちは", 5, mask = ConversionCorrection.JAPANESE_FLICK),
+        )
+        val layerBCand = cand("こんにちは", 4613, "こんにちは", 5, mask = ConversionCorrection.NONE)
+        val rc = ReadingCandidate(
+            reading = "こんにちは",
+            confidence = 0.92f,
+            maxKeepProbAtEdits = 0.08f,
+            editCount = 1,
+            isPrimary = true,
+            viaTwoAxis = false,
+            viaBranch = false,
+        )
+        val verified = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = layerBCand,
+                readingCandidate = rc,
+                viterbiScore = 4613,
+                costImprovement = 2887,
+                combinedRankScore = 4613,
+            ),
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "こんちは",
+            layerACandidates = layerA,
+            layerBVerified = verified,
+            maxPoolSize = 3,
+        )
+        assertEquals(3, pool.size)
+        val konnichiwa = pool.first { it.surface == "こんにちは" }
+        assertEquals(
+            "Verified Layer B cost (6413) must replace higher Layer A cost (12500) even when pool is full",
+            6413,
+            konnichiwa.viterbiCost,
+        )
+        val fused = JointCandidateFusion.fuseAndRank(
+            candidates = pool,
+            lmScores = floatArrayOf(-15.5f, -14.0f, -7.0f),
+            hasExternalContext = false,
+            rawInputLength = 4,
+        )!!
+        assertEquals("こんにちは", fused.first().input.surface)
+    }
 }

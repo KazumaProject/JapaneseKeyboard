@@ -300,15 +300,16 @@ object JointCandidatePoolBuilder {
             }
         }
         for (vc in layerB) {
-            if (bySurface.size >= maxPoolSize) break
+            if (bySurface.size >= maxPoolSize && vc.candidate.string !in bySurface) continue
             offer(fromLayerBVerified(rawInput, vc), enforceDiversity = true)
         }
         // Admit Phase 1b Nazuna chunk-beam candidates (preserving exact correctionMask bucket so
         // JointCandidateFusion enforces identical clean-input & typo-channel safeguards).
         var beamAdded = 0
         for (cand in beamCandidates) {
-            if (beamAdded >= maxPerBucket || bySurface.size >= maxPoolSize) break
             if (cand.string.isBlank()) continue
+            val isDuplicate = cand.string in bySurface
+            if (!isDuplicate && (beamAdded >= maxPerBucket || bySurface.size >= maxPoolSize)) continue
             val isTail = (cand.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
             val bucket = if (isTail) {
                 CandidatePoolBucket.LAYER_A_TAIL_PREDICTION
