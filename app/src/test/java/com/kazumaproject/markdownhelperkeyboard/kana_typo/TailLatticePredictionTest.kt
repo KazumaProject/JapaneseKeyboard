@@ -3,8 +3,10 @@ package com.kazumaproject.markdownhelperkeyboard.kana_typo
 import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CleanOmissionQuotaPolicy
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.TailPredictionPromotionPolicy
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidatePoolBuilder
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionAggressiveness
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
@@ -192,5 +194,174 @@ class TailLatticePredictionTest {
             targetCount = 4,
         )
         assertEquals("推しキャラ", resUser.first().string)
+    }
+
+    @Test
+    fun reserveTailPredictionsDoNotStarveBaseCandidatesAtTargetCount8() {
+        val base = listOf(
+            Candidate("おすすめで", 1, 5u, 5953, yomi = "おすすめで"),
+            Candidate("オススメで", 1, 5u, 6775, yomi = "おすすめで"),
+            Candidate("お勧めで", 1, 5u, 7649, yomi = "おすすめで"),
+            Candidate("お薦めで", 1, 5u, 8226, yomi = "おすすめで"),
+            Candidate("お進めで", 1, 5u, 9312, yomi = "おすすめで"),
+        )
+        val tails = listOf(
+            Candidate("おすすめです", 1, 5u, 6999, yomi = "おすすめです", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate("オススメです", 1, 5u, 7821, yomi = "おすすめです", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate("おすすめでした", 1, 5u, 8272, yomi = "おすすめでした", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate("お勧めです", 1, 5u, 8404, yomi = "おすすめです", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate("オススメでした", 1, 5u, 9094, yomi = "おすすめでした", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate("お薦めです", 1, 5u, 9272, yomi = "おすすめです", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+        )
+        val combined = (base + tails).sortedBy { it.score }
+
+        val res = TailPredictionPromotionPolicy.apply(
+            input = "おすすめで",
+            candidates = combined,
+            aggressiveness = PredictionAggressiveness.STANDARD,
+            targetCount = 8,
+        )
+        assertEquals(8, res.size)
+        assertEquals("おすすめで", res.first().string)
+        val nonPredInResult = res.filter { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }
+        assertEquals(
+            "Expected at least 5 exact-length base candidates preserved for reranking, got ${res.map { it.string }}",
+            5,
+            nonPredInResult.size,
+        )
+        assertTrue(
+            "Expected お勧めで to survive alongside tail predictions, got ${res.map { it.string }}",
+            nonPredInResult.any { it.string == "お勧めで" },
+        )
+    }
+
+    @Test
+    fun endToEndDefaultPredictionPreservesBaseVariantsForOsusumede() = runBlocking {
+        val cands = engine.getCandidatesOriginal(
+            input = "おすすめで",
+            n = 8,
+            enabledDictionaryCategories = emptySet(),
+            userDictionaryRepository = userDict,
+            learnRepository = null,
+            isOmissionSearchEnable = true,
+            enableTypoCorrectionJapaneseFlick = true,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+            beamWidth = 20,
+            predictionConfig = PredictionConfig(
+                japanesePredictionEnabled = true,
+                aggressiveness = PredictionAggressiveness.STANDARD,
+            ),
+        )
+        val baseCands = cands.filter {
+            it.type == 1.toByte() && (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0
+        }
+        assertTrue(
+            "Expected >= 5 base conversion candidates for おすすめで at n=8, got ${baseCands.map { it.string }}",
+            baseCands.size >= 5,
+        )
+        assertTrue(
+            "Expected お勧めで to remain in base conversion candidates for おすすめで, got ${baseCands.map { it.string }}",
+            baseCands.any { it.string == "お勧めで" },
+        )
+    }
+
+    @Test
+    fun balancedQuotaPreservesCleanAndDiverseOmissionCandidatesForDaisude() {
+        val combined = listOf(
+            Candidate("ダイスで", 1, 4u, 8257, yomi = "だいすで", correctionMask = ConversionCorrection.NONE),
+            Candidate("第ずで", 1, 4u, 8807, yomi = "だいずで", correctionMask = ConversionCorrection.OMISSION),
+            Candidate("第ずデ", 1, 4u, 8807, yomi = "だいずで", correctionMask = ConversionCorrection.OMISSION),
+            Candidate("第ず出", 1, 4u, 8845, yomi = "だいずで", correctionMask = ConversionCorrection.OMISSION),
+            Candidate("ダイスです", 1, 4u, 9096, yomi = "だいすです", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate("第ずです", 1, 4u, 9097, yomi = "だいずです", correctionMask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.OMISSION),
+            Candidate("大豆で", 1, 4u, 9264, yomi = "だいずで", correctionMask = ConversionCorrection.OMISSION),
+            Candidate("第ずでした", 1, 4u, 9322, yomi = "だいずでした", correctionMask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.OMISSION),
+            Candidate("第ずでしょう", 1, 4u, 9843, yomi = "だいずでしょう", correctionMask = ConversionCorrection.TAIL_PREDICTION or ConversionCorrection.OMISSION),
+            Candidate("台子で", 1, 4u, 9924, yomi = "だいすで", correctionMask = ConversionCorrection.NONE),
+            Candidate("大素手", 1, 4u, 10111, yomi = "だいすで", correctionMask = ConversionCorrection.NONE),
+            Candidate("大すで", 1, 4u, 10556, yomi = "だいすで", correctionMask = ConversionCorrection.NONE),
+        )
+        val res = TailPredictionPromotionPolicy.apply(
+            input = "だいすで",
+            candidates = combined,
+            aggressiveness = PredictionAggressiveness.STANDARD,
+            targetCount = 8,
+        )
+        val nonPred = res.filter { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }
+        val cleanNonPred = nonPred.filter { it.correctionMask == ConversionCorrection.NONE }
+        assertEquals(5, nonPred.size)
+        assertEquals(
+            "Expected >= 3 clean exact-reading candidates preserved, got ${nonPred.map { it.string }}",
+            3,
+            cleanNonPred.size,
+        )
+        assertTrue(cleanNonPred.any { it.string == "ダイスで" })
+        assertTrue(cleanNonPred.any { it.string == "台子で" })
+        assertTrue(cleanNonPred.any { it.string == "大素手" })
+        assertTrue(
+            "Expected diverse PURE_OMISSION rescue 大豆で to survive alongside clean quota, got ${nonPred.map { it.string }}",
+            nonPred.any { it.string == "大豆で" },
+        )
+
+        // When Rank #1 itself is a non-clean omission (`学校`), original order must stay untouched.
+        val nonCleanTop = listOf(
+            Candidate("学校", 1, 4u, 6224, yomi = "がっこう", correctionMask = ConversionCorrection.OMISSION),
+            Candidate("格好", 1, 4u, 7808, yomi = "かっこう", correctionMask = ConversionCorrection.OMISSION),
+            Candidate("結構", 1, 4u, 8573, yomi = "けっこう", correctionMask = ConversionCorrection.JAPANESE_FLICK),
+            Candidate("かつ高", 1, 4u, 8739, yomi = "かつこう", correctionMask = ConversionCorrection.NONE),
+            Candidate("かつこう", 1, 4u, 9178, yomi = "かつこう", correctionMask = ConversionCorrection.NONE),
+        )
+        assertEquals(
+            nonCleanTop.map { it.string },
+            CleanOmissionQuotaPolicy.prioritize(nonCleanTop, targetSlots = 5).map { it.string },
+        )
+
+        // When Viterbi order already contains >= 3 clean + 1 omission (`こうけい`), preserve exact order.
+        val koukei = listOf(
+            Candidate("光景", 1, 4u, 5657, yomi = "こうけい", correctionMask = ConversionCorrection.NONE),
+            Candidate("後継", 1, 4u, 5831, yomi = "こうけい", correctionMask = ConversionCorrection.NONE),
+            Candidate("口径", 1, 4u, 6334, yomi = "こうけい", correctionMask = ConversionCorrection.NONE),
+            Candidate("合計", 1, 4u, 7026, yomi = "ごうけい", correctionMask = ConversionCorrection.OMISSION),
+            Candidate("後傾", 1, 4u, 7629, yomi = "こうけい", correctionMask = ConversionCorrection.NONE),
+        )
+        assertEquals(
+            koukei.map { it.string },
+            CleanOmissionQuotaPolicy.prioritize(koukei, targetSlots = 5).map { it.string },
+        )
+    }
+
+    @Test
+    fun endToEndDaisudePredictionOnPreservesCleanAndOmissionInNazunaPool() = runBlocking {
+        val cands = engine.getCandidatesOriginal(
+            input = "だいすで",
+            n = 8,
+            enabledDictionaryCategories = emptySet(),
+            userDictionaryRepository = userDict,
+            learnRepository = null,
+            isOmissionSearchEnable = true,
+            enableTypoCorrectionJapaneseFlick = true,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+            beamWidth = 20,
+            predictionConfig = PredictionConfig(
+                japanesePredictionEnabled = true,
+                aggressiveness = PredictionAggressiveness.STANDARD,
+            ),
+        )
+        val pool = JointCandidatePoolBuilder.buildPool("だいすで", cands, maxPoolSize = 5)
+        val cleanInPool = pool.filter { it.candidate.correctionMask == ConversionCorrection.NONE }
+        assertTrue(
+            "Expected >= 3 clean exact-reading candidates in K=5 pool for だいすで, got ${pool.map { "${it.surface}(m=${it.candidate.correctionMask})" }}",
+            cleanInPool.size >= 3,
+        )
+        assertTrue(
+            "Expected 台子で to reach K=5 pool for だいすで, got ${pool.map { it.surface }}",
+            pool.any { it.surface == "台子で" },
+        )
+        assertTrue(
+            "Expected 大豆で omission rescue to remain in K=5 pool for だいすで, got ${pool.map { it.surface }}",
+            pool.any { it.surface == "大豆で" },
+        )
     }
 }
