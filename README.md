@@ -385,7 +385,6 @@ zenzModelAssetName=ggml-model-Q5_K_M.gguf
 ### 🔐 プライバシーとセキュリティ
 
 * **ネットワーク権限なし**: `AndroidManifest.xml`に`INTERNET`権限は含まれていません。音声入力では、端末側の音声認識を使うときにマイク権限を利用します。
-* **暗号化された学習データ**: 予測変換のための学習履歴は、AES-256で暗号化され、安全にローカル保存されます。
 
 ### 📝 謝辞
 
@@ -477,8 +476,6 @@ if your idea is already being discussed.
 
 * **No Network Permission**: The `AndroidManifest.xml` does not contain the `INTERNET` permission.
   Voice input uses the microphone permission only when the device-side speech recognizer is used.
-* **Encrypted Learning Data**: Your personal dictionary and learning data are stored locally,
-  encrypted with AES-256.
 
 ### 📝 Acknowledgements
 
