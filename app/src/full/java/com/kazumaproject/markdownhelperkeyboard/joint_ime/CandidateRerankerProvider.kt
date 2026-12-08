@@ -269,7 +269,7 @@ object CandidateRerankerProvider {
             append(clippedLeft).append('\u001F')
             append(clippedRight).append('\u001F')
             append(rawInput).append('\u001F')
-            for (c in candidates) {
+            fun appendCandidateFeatures(c: RerankCandidateInput) {
                 append(c.surface).append('\u001D')
                 append(c.reading).append('\u001D')
                 append(c.viterbiCost).append('\u001D')
@@ -278,9 +278,69 @@ object CandidateRerankerProvider {
                 append(if (c.isUserOrLearnedExact) '1' else '0')
                 append(if (c.isStandaloneUnigram) '1' else '0').append('\u001D')
                 append(c.candidate.correctionMask).append('\u001D')
-                append(c.sourceBucket.ordinal).append('\u001E')
+                append(c.sourceBucket.ordinal)
+            }
+            for (c in candidates) {
+                appendCandidateFeatures(c)
+                if (c.alternateHypotheses.isNotEmpty()) {
+                    for (alt in c.alternateHypotheses) {
+                        append('\u001C')
+                        appendCandidateFeatures(alt)
+                    }
+                }
+                append('\u001E')
             }
         }
+    }
+
+    internal data class CachedRerankSelection(
+        val surface: String,
+        /** `0` = primary [RerankCandidateInput.candidate], `1..k` = `alternateHypotheses[idx - 1].candidate`. */
+        val hypothesisIndex: Int = 0,
+    )
+
+    internal fun encodeRerankCacheSelection(
+        reranked: List<Candidate>,
+        candidates: List<RerankCandidateInput>,
+    ): List<CachedRerankSelection> {
+        val bySurface = candidates.associateBy { it.surface }
+        return reranked.map { chosen ->
+            val entry = bySurface[chosen.string]
+            val hypIdx = when {
+                entry == null -> 0
+                entry.candidate === chosen -> 0
+                else -> {
+                    val altRefIdx = entry.alternateHypotheses.indexOfFirst { it.candidate === chosen }
+                    when {
+                        altRefIdx >= 0 -> altRefIdx + 1
+                        entry.candidate == chosen -> 0
+                        else -> {
+                            val altEqIdx = entry.alternateHypotheses.indexOfFirst { it.candidate == chosen }
+                            if (altEqIdx >= 0) altEqIdx + 1 else 0
+                        }
+                    }
+                }
+            }
+            CachedRerankSelection(surface = chosen.string, hypothesisIndex = hypIdx)
+        }
+    }
+
+    internal fun resolveRerankCacheSelection(
+        selections: List<CachedRerankSelection>,
+        candidates: List<RerankCandidateInput>,
+    ): List<Candidate>? {
+        val bySurface = candidates.associateBy { it.surface }
+        val resolved = ArrayList<Candidate>(selections.size)
+        for (sel in selections) {
+            val entry = bySurface[sel.surface] ?: return null
+            val cand = if (sel.hypothesisIndex == 0) {
+                entry.candidate
+            } else {
+                entry.alternateHypotheses.getOrNull(sel.hypothesisIndex - 1)?.candidate ?: return null
+            }
+            resolved.add(cand)
+        }
+        return if (resolved.size == candidates.size) resolved else null
     }
 }
 
@@ -319,9 +379,10 @@ private class LazyAiRuntimeCandidateReranker(
     private val scorer = AiRuntimeProseLmScorer(defaultThreads = threads)
     private val delegate = ProseBayesianCandidateReranker(scorer, fusionConfig)
     private val cacheLock = Any()
-    private val rerankCache = object : LinkedHashMap<String, List<String>>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?): Boolean =
-            size > 64
+    private val rerankCache = object : LinkedHashMap<String, List<CandidateRerankerProvider.CachedRerankSelection>>(64, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, List<CandidateRerankerProvider.CachedRerankSelection>>?,
+        ): Boolean = size > 64
     }
 
     @Volatile
@@ -357,10 +418,8 @@ private class LazyAiRuntimeCandidateReranker(
     ): List<Candidate>? {
         if (!isReady || candidates.size <= 1) return null
         val key = buildCacheKey(leftContext, rightContext, rawInput, style, candidates)
-        val orderedSurfaces = synchronized(cacheLock) { rerankCache[key] } ?: return null
-        val bySurface = candidates.associateBy { it.surface }
-        val resolved = orderedSurfaces.mapNotNull { bySurface[it]?.candidate }
-        return if (resolved.size == candidates.size) resolved else null
+        val selections = synchronized(cacheLock) { rerankCache[key] } ?: return null
+        return CandidateRerankerProvider.resolveRerankCacheSelection(selections, candidates)
     }
 
     override suspend fun syncEnabled(enabled: Boolean): Boolean {
@@ -465,7 +524,7 @@ private class LazyAiRuntimeCandidateReranker(
         if (reranked != null) {
             val key = buildCacheKey(leftContext, rightContext, rawInput, effectiveStyle, candidates)
             synchronized(cacheLock) {
-                rerankCache[key] = reranked.map { it.string }
+                rerankCache[key] = CandidateRerankerProvider.encodeRerankCacheSelection(reranked, candidates)
             }
             Timber.d(
                 "JointReranker: K=%d %.1fms style=%s left='%s'(%d) '%s' -> '%s' (was '%s')",
