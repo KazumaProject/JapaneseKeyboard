@@ -662,10 +662,10 @@ class EnglishEngine : QwertyGlideCandidateProvider {
 
         val seen = hashSetOf(input)
         return buildList {
-            add(Candidate(input, CANDIDATE_TYPE_ENGLISH, input.length.toUByte(), 500))
+            add(Candidate(input, CANDIDATE_TYPE_ENGLISH, input.length.toUByte(), 500, fullLength = input.length))
             phraseTexts.forEachIndexed { index, text ->
                 if (seen.add(text)) {
-                    add(Candidate(text, CANDIDATE_TYPE_ENGLISH, input.length.toUByte(), 501 + index))
+                    add(Candidate(text, CANDIDATE_TYPE_ENGLISH, input.length.toUByte(), 501 + index, fullLength = input.length))
                 }
             }
             val legacyScoreFloor = 501 + maxOf(phraseLimit, phraseTexts.size)
@@ -728,19 +728,22 @@ class EnglishEngine : QwertyGlideCandidateProvider {
             string = input,
             score = 500,
             type = defaultType,
-            length = input.length.toUByte()
+            length = input.length.toUByte(),
+            fullLength = input.length,
         )
         predictions += Candidate(
             string = input.replaceFirstChar { it.uppercaseChar() },
             score = if (input.length <= 3) 9000 else if (input.length <= 4) 12000 else 57000,
             type = defaultType,
-            length = input.length.toUByte()
+            length = input.length.toUByte(),
+            fullLength = input.length,
         )
         predictions += Candidate(
             string = input.uppercase(),
             score = if (input.length <= 3) 9001 else if (input.length <= 4) 22001 else 57001,
             type = defaultType,
-            length = input.length.toUByte()
+            length = input.length.toUByte(),
+            fullLength = input.length,
         )
 
         // ★ fallback は predictive も (typo有効時のtypoも) 空のときだけ
@@ -750,19 +753,22 @@ class EnglishEngine : QwertyGlideCandidateProvider {
                     string = input,
                     type = defaultType,
                     length = input.length.toUByte(),
-                    score = 10000
+                    score = 10000,
+                    fullLength = input.length,
                 ),
                 Candidate(
                     string = input.replaceFirstChar { it.uppercaseChar() },
                     type = defaultType,
                     length = input.length.toUByte(),
-                    score = if (input.first().isUpperCase()) 8500 else 10001
+                    score = if (input.first().isUpperCase()) 8500 else 10001,
+                    fullLength = input.length,
                 ),
                 Candidate(
                     string = input.uppercase(),
                     type = defaultType,
                     length = input.length.toUByte(),
-                    score = 10002
+                    score = 10002,
+                    fullLength = input.length,
                 )
             ).sortedBy { it.score }
         }

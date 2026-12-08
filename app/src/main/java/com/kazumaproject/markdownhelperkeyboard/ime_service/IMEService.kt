@@ -3841,7 +3841,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             val tail = FloatingCandidateTailResolver.resolveTail(
                 originalInput = inputString.value,
-                selectedCandidateLength = suggestion.length.toInt()
+                selectedCandidateLength = suggestion.effectiveLength
             )
             val commitWord = suggestion.formulaFallbackText ?: suggestion.word
             stringInTail.set(tail)
@@ -10838,7 +10838,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val session = ensurePhysicalCandidateCompositionSession(insertString) ?: return null
         val composition = session.resolve(
             suggestion.formulaFallbackText ?: suggestion.word,
-            suggestion.length.toInt(),
+            suggestion.effectiveLength,
         ) ?: run {
             Timber.e("Invalid physical candidate range: reason=%s generation=%d", reason, session.generation)
             return null
@@ -10981,11 +10981,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // existing composing behavior when this shared navigation method is reached.
         val tail = FloatingCandidateTailResolver.resolveTail(
             originalInput = insertString,
-            selectedCandidateLength = selectedSuggestion.length.toInt()
+            selectedCandidateLength = selectedSuggestion.effectiveLength
         )
         val commitWord = selectedSuggestion.formulaFallbackText ?: selectedSuggestion.word
         stringInTail.set(tail)
-        Timber.d("displayComposingTextInHardwareKeyboardConnected: $commitWord ${selectedSuggestion.length} $insertString $tail ${insertString.length} ${selectedSuggestion.length.toInt()}")
+        Timber.d("displayComposingTextInHardwareKeyboardConnected: $commitWord ${selectedSuggestion.length} $insertString $tail ${insertString.length} ${selectedSuggestion.effectiveLength}")
         val spannableString = SpannableString(commitWord + tail)
         setComposingTextAfterEdit(
             inputString = commitWord,
@@ -21609,6 +21609,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             this@IMEService, this, appPreference.show_dictionary_candidate_labels_preference,
             true
         ).toString(),
+        fullLength = effectiveLength,
     )
 
     private fun candidateForAutomaticApplication(
@@ -29178,7 +29179,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun processCandidate(
         candidate: Candidate, insertString: String, currentInputMode: InputMode, position: Int
     ) {
-        Timber.d("processCandidate ${candidate.type.toInt()} ${insertString.length == candidate.length.toInt()}")
+        Timber.d("processCandidate ${candidate.type.toInt()} ${insertString.length == candidate.effectiveLength}")
         val qwertyGlideDecision = QwertyGlideCommitPolicy.resolveTapCommitDecision(
             candidate = candidate,
             insertString = insertString
@@ -31336,6 +31337,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         type = 29,
                         length = input.length.toUByte(),
                         score = 10000 + index,
+                        fullLength = input.length,
                     )
                 }.distinctBy { it.string }
         } else {
@@ -31356,12 +31358,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 type = 30.toByte(),
                 length = input.length.toUByte(),
                 score = 30000,
+                fullLength = input.length,
             ),
             Candidate(
                 string = fullWidthInput.uppercase(),
                 type = 30.toByte(),
                 length = input.length.toUByte(),
                 score = 30000,
+                fullLength = input.length,
             ),
         )
         return KanaKanjiQueryResult(

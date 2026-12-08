@@ -1,13 +1,25 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.ai.ImeRerankerEngine
+import com.kazumaproject.core.data.floating_candidate.CandidateItem
 import com.kazumaproject.core.domain.extensions.toHankakuKatakana
+import com.kazumaproject.core.domain.physical_keyboard.FloatingCandidateComposition
+import com.kazumaproject.core.domain.physical_keyboard.FloatingCandidateTailResolver
+import com.kazumaproject.core.domain.physical_keyboard.PhysicalCandidateCompositionSession
 import com.kazumaproject.hiraToKata
 import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionAggressiveness
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
+import com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,9 +30,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito
 import org.mockito.kotlin.any
+import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
 import java.util.Locale
 
@@ -267,5 +282,134 @@ class UltraLongWindowAndLengthTest {
         val clippedRight = CandidateReranker.clipRightContext(rightStraddle)
         assertValidUtf16("clippedRight", clippedRight)
         assertFalse(clippedRight.contains("\uD842"))
+    }
+
+    @Test
+    fun digitsOnly300CharCandidatesAndPhysicalFloatingCommitPreserveFullLength() = runBlocking {
+        val engine = TestEngineFactory.create()
+        val userDict = Mockito.mock(UserDictionaryRepository::class.java, Mockito.withSettings().stubOnly())
+        whenever(userDict.commonPrefixSearchInUserDict(any())).thenReturn(emptyList())
+        whenever(userDict.exactMatchesForConversion(any())).thenReturn(emptyList())
+
+        val digits300 = "1".repeat(300)
+        val predCfg = PredictionConfig(
+            japanesePredictionEnabled = true,
+            aggressiveness = PredictionAggressiveness.STANDARD,
+        )
+        val digitCands = engine.getCandidates(
+            input = digits300,
+            n = 8,
+            enabledDictionaryCategories = emptySet(),
+            userDictionaryRepository = userDict,
+            learnRepository = null,
+            isOmissionSearchEnable = true,
+            enableTypoCorrectionJapaneseFlick = true,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+            beamWidth = 20,
+            predictionConfig = predCfg,
+        )
+        assertTrue("Expected digit candidates for 300-char digits input", digitCands.isNotEmpty())
+        assertTrue("Expected full-width digit candidate", digitCands.any { it.string == "１".repeat(300) })
+        assertTrue("Expected half-width digit candidate", digitCands.any { it.string == digits300 })
+        assertTrue("Expected superscript digit candidate", digitCands.any { it.string == "¹".repeat(300) })
+        assertTrue("Expected subscript digit candidate", digitCands.any { it.string == "₁".repeat(300) })
+        for (cand in digitCands) {
+            assertEquals(
+                "Digit-only candidate must preserve effectiveLength == 300 (type=${cand.type})",
+                300,
+                cand.effectiveLength,
+            )
+        }
+
+        val digitCandsNoPred = engine.getCandidatesWithoutPrediction(
+            input = digits300,
+            n = 8,
+            enabledDictionaryCategories = emptySet(),
+            userDictionaryRepository = userDict,
+            learnRepository = null,
+            isOmissionSearchEnable = true,
+            enableTypoCorrectionJapaneseFlick = true,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+            beamWidth = 20,
+            predictionConfig = predCfg.copy(japanesePredictionEnabled = false),
+        )
+        assertTrue(digitCandsNoPred.isNotEmpty())
+        for (cand in digitCandsNoPred) {
+            assertEquals(300, cand.effectiveLength)
+        }
+
+        val englishKanaDigitCands = engine.getCandidatesEnglishKana(digits300, predCfg)
+        assertTrue(englishKanaDigitCands.isNotEmpty())
+        for (cand in englishKanaDigitCands) {
+            assertEquals(300, cand.effectiveLength)
+        }
+
+        // Verify physical-keyboard floating candidate conversion (IMEService.toFloatingCandidateItem)
+        // and physical composition resolution preserve 300 chars without leaving 256 uncommitted chars.
+        val service = IMEService().also {
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                it,
+                "attachBaseContext",
+                ClassParameter.from(Context::class.java, ApplicationProvider.getApplicationContext<Context>()),
+            )
+            it.appPreference = mock<AppPreference>()
+            ReflectionHelpers.getField<MutableSharedFlow<Boolean>>(it, "_physicalKeyboardEnable").tryEmit(true)
+        }
+        try {
+            val hira300 = "あ".repeat(300)
+            ReflectionHelpers.getField<MutableStateFlow<String>>(service, "_inputString").value = hira300
+            val literalHira = Candidate(hira300, 3, hira300.length.toUByte(), 6000, fullLength = 300)
+            val floatingHira = ReflectionHelpers.callInstanceMethod<CandidateItem>(
+                service,
+                "toFloatingCandidateItem",
+                ClassParameter.from(Candidate::class.java, literalHira),
+                ClassParameter.from(String::class.java, literalHira.string),
+            )
+            assertEquals(44, floatingHira.length.toInt())
+            assertEquals(300, floatingHira.effectiveLength)
+            assertEquals(
+                "",
+                FloatingCandidateTailResolver.resolveTail(hira300, floatingHira.effectiveLength),
+            )
+
+            val composition = ReflectionHelpers.callInstanceMethod<FloatingCandidateComposition?>(
+                service,
+                "resolvePhysicalCandidateComposition",
+                ClassParameter.from(CandidateItem::class.java, floatingHira),
+                ClassParameter.from(String::class.java, hira300),
+                ClassParameter.from(String::class.java, "commit"),
+            )
+            assertNotNull("Physical candidate composition should resolve for 300-char input", composition)
+            assertEquals("", composition!!.tail)
+            val session = ReflectionHelpers.getField<PhysicalCandidateCompositionSession>(
+                service,
+                "physicalCandidateCompositionSession",
+            )
+            val commit = session.commit(composition, commitAll = false)
+            assertEquals(hira300, commit.committedText)
+            assertEquals("", commit.remainingReading)
+
+            // Same check for digit candidate converted to floating CandidateItem
+            val fullWidthDigit = digitCands.first { it.string == "１".repeat(300) }
+            val floatingDigit = ReflectionHelpers.callInstanceMethod<CandidateItem>(
+                service,
+                "toFloatingCandidateItem",
+                ClassParameter.from(Candidate::class.java, fullWidthDigit),
+                ClassParameter.from(String::class.java, fullWidthDigit.string),
+            )
+            assertEquals(300, floatingDigit.effectiveLength)
+            val digitSession = PhysicalCandidateCompositionSession(digits300, "", 2L)
+            val digitComp = digitSession.resolve(floatingDigit.word, floatingDigit.effectiveLength)
+            assertNotNull(digitComp)
+            val digitCommit = digitSession.commit(digitComp!!, commitAll = false)
+            assertEquals("１".repeat(300), digitCommit.committedText)
+            assertEquals("", digitCommit.remainingReading)
+        } finally {
+            listOf("scope", "ioScope").forEach {
+                ReflectionHelpers.getField<CoroutineScope>(service, it).cancel()
+            }
+        }
     }
 }
