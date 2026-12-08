@@ -111,6 +111,7 @@ data class ChunkLattice(
             score = totalViterbiCost,
             leftId = firstLeftId,
             rightId = lastRightId,
+            fullLength = length,
         )
     }
 }

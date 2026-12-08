@@ -1427,6 +1427,7 @@ class FindPath(
                             score = element.priorityCost,
                             leftId = element.next?.node?.l,
                             rightId = lastRealNodeFromPath(element)?.r ?: element.next?.node?.r,
+                            fullLength = length,
                         )
                         resultFinal.add(candidate)
                         if (isTailPred) tailPredCount++ else nonPredCount++
@@ -2744,6 +2745,7 @@ class FindPath(
                             score = totalCost,
                             leftId = element.next?.node?.l,
                             rightId = lastRealNodeFromPath(element)?.r ?: element.next?.node?.r,
+                            fullLength = length,
                         )
                         resultFinal.add(candidate)
                         if (isTailPred) tailPredCount++ else nonPredCount++
@@ -4195,6 +4197,7 @@ class FindPath(
             score = bestTotal,
             leftId = reversed.first().l,
             rightId = reversed.last().r,
+            fullLength = length,
         )
     }
 
@@ -4431,6 +4434,7 @@ class FindPath(
                 score = totalCost,
                 leftId = replacedNodes.first().l,
                 rightId = replacedNodes.last().r,
+                fullLength = length,
             )
             produced.add(ScoredSwap(cand, deprioritizeKanaEcho))
         }

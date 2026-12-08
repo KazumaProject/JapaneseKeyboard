@@ -14147,7 +14147,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ].reading
         }
         candidate.yomi?.takeIf { it.isNotEmpty() }?.let { return it }
-        val readingLength = candidate.length.toInt().coerceAtMost(insertString.length)
+        val readingLength = candidate.effectiveLength.coerceAtMost(insertString.length)
         return insertString.take(readingLength)
     }
 
@@ -19369,7 +19369,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 continue
             }
 
-            if (candidate.length.toInt() != displayInput.length) {
+            if (candidate.effectiveLength != displayInput.length) {
                 continue
             }
 
@@ -19527,7 +19527,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (state.requestToken != zenzLiveRequestToken) return false
         if (state.candidate != candidate) return false
         if (candidate.yomi != state.displayInput) return false
-        if (candidate.length.toInt() != state.displayInput.length) return false
+        if (candidate.effectiveLength != state.displayInput.length) return false
         if (!shouldRequestZenzLiveGenerate(state.displayInput, state.source)) return false
         if (isBunsetsuCursorMoveSessionActive()) return false
         if (state.source == ZenzRequestSource.ManualConvertLongPress) return true
@@ -21128,7 +21128,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val rerankTargets = candidates.withIndex()
             .filter {
                 it.value.type != CANDIDATE_TYPE_TEXT_MACRO &&
-                    it.value.length.toInt() == insertString.length
+                    it.value.effectiveLength == insertString.length
             }
             .take(ZENZ_RERANK_TOP_K)
 
@@ -21873,7 +21873,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // Reuse already-computed exact-length Layer A top candidate when available to avoid a
         // redundant Viterbi pass on the raw reading.
         val cachedExactOriginal = originalDisplayedCandidates
-            .filter { it.length.toInt() == insertString.length && it.type != 9.toByte() }
+            .filter { it.effectiveLength == insertString.length && it.type != 9.toByte() }
             .take(1)
         val hasCleanNonHiraganaOriginal = cachedExactOriginal.firstOrNull()?.let { cand ->
             cand.correctionMask == 0 && cand.string.any { ch -> ch !in '\u3040'..'\u309F' && ch != 'ー' }
@@ -23754,7 +23754,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         if (cursorWrittenComposing !== previousWrite || composingTextArbiter.isPreviewVisible()) {
             val resolvedSegments = when {
-                candidate.length.toInt() != input.length -> emptyList()
+                candidate.effectiveLength != input.length -> emptyList()
                 candidate.conversionSegments.isNotEmpty() -> candidate.conversionSegments
                 latestCandidateSegmentInput == input -> latestCandidateSegmentsByString[commitString].orEmpty()
                 else -> emptyList()
@@ -23822,7 +23822,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ): List<Int> {
         val result = engineResult ?: return emptyList()
         for (candidate in mergedCandidates) {
-            if (candidate.length.toInt() != input.length) continue
+            if (candidate.effectiveLength != input.length) continue
             // Merging can attach ruby paths or keep a dictionary duplicate with different
             // scores/types. Those changes must not discard the engine's reading boundaries.
             val engineCandidate = result.candidates.firstOrNull {
@@ -23938,7 +23938,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val templateCandidates = getLegacyUserTemplateCandidates(input)
         val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
         val filteredCandidates = (templateCandidates + result.candidates + romajiCandidates).filter {
-            it.length.toInt() == input.length &&
+            it.effectiveLength == input.length &&
                 !NgWordMatcher.matchesAny(input, it.string, ngWords)
         }.withoutHentaiganaCandidatesIfNeeded()
         val candidates = CandidateDisplayMerger.merge(
@@ -23971,7 +23971,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 ?.candidates
                 ?.withoutZenzLiveSlot(targetSegment.reading)
                 ?.filter { cand ->
-                    (cand.length.toInt() == targetSegment.reading.length ||
+                    (cand.effectiveLength == targetSegment.reading.length ||
                         cand.type == CANDIDATE_TYPE_KANA_TYPO_CORRECTION ||
                         (cand.correctionMask and com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection.TAIL_PREDICTION) != 0) &&
                         !NgWordMatcher.matchesAny(targetSegment.reading, cand.string, ngWords)
@@ -29036,7 +29036,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!isAutoCommitLearnableCandidate(candidate)) return
 
         val commitString = getCandidateCommitString(candidate)
-        val candidateLength = candidate.length.toInt()
+        val candidateLength = candidate.effectiveLength
         val currentMode = currentInputModeForSession
         when {
             currentInput.length == candidateLength -> {
@@ -29132,7 +29132,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentInputMode: InputMode,
         position: Int,
     ) {
-        val candidateLength = candidate.length.toInt()
+        val candidateLength = candidate.effectiveLength
         val candidateString = candidate.commitText
         if (insertString.length > candidateLength) {
             recordCandidateLearning(
@@ -29240,7 +29240,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             else -> {
-                if (insertString.length == candidate.length.toInt()) {
+                if (insertString.length == candidate.effectiveLength) {
                     handleExactLengthMatch(
                         insertString = insertString,
                         candidateString = candidate.string,
@@ -30372,7 +30372,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         val candidates = getSuggestionList(insertString, mainView, token)
         val filtered = if (stringInTail.get().isNotEmpty()) {
-            candidates.filter { it.length.toInt() == insertString.length }
+            candidates.filter { it.effectiveLength == insertString.length }
         } else {
             candidates
         }
@@ -30523,7 +30523,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             getSuggestionListOriginal(insertString, mainView, token)
         }
         val filtered = if (stringInTail.get().isNotEmpty()) {
-            candidates.filter { it.length.toInt() == insertString.length }
+            candidates.filter { it.effectiveLength == insertString.length }
         } else {
             candidates
         }
@@ -30632,7 +30632,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         val candidates = getSuggestionListWithoutPrediction(insertString, token)
         val filtered = if (stringInTail.get().isNotEmpty()) {
-            candidates.filter { it.length.toInt() == insertString.length }
+            candidates.filter { it.effectiveLength == insertString.length }
         } else {
             candidates
         }
@@ -30699,7 +30699,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearZenzLiveSlot("eisukana tab")
         val candidates = getSuggestionListEnglishKana(insertString)
         val filtered = if (stringInTail.get().isNotEmpty()) {
-            candidates.filter { it.length.toInt() == insertString.length }
+            candidates.filter { it.effectiveLength == insertString.length }
         } else {
             candidates
         }
@@ -34067,7 +34067,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         val suggestionText = nextSuggestion.string
-        val suggestionLength = nextSuggestion.length.toInt()
+        val suggestionLength = nextSuggestion.effectiveLength
         if (candidateType == 5 || candidateType == 7 || candidateType == 8) {
             val tail = insertString.substring(suggestionLength)
             if (!isFirstClickHasStringTail) stringInTail.set(tail)

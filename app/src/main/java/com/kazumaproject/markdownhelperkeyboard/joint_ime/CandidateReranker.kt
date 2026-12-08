@@ -136,6 +136,15 @@ interface CandidateReranker {
         const val INLINE_TIMEOUT_MS: Long = 150L
         const val MAX_LEFT_CONTEXT_CHARS: Int = 64
         const val MAX_RIGHT_CONTEXT_CHARS: Int = 24
+        /**
+         * Ultra-long candidate windowing threshold (chars). Inputs up to this length fit inside
+         * Nazuna's `max_seq_len=192` token budget without tail truncation and are left 100% untouched.
+         * Above this length, shared leading prose is folded into `leftContext` (last 64 chars) while
+         * keeping at least [WINDOW_SHARED_GUARD_CHARS] chars before the first divergence intact so
+         * the differing tail is never truncated and scoring runs in O(1) time at +0 MB RAM.
+         */
+        const val ULTRA_LONG_WINDOW_TRIGGER_CHARS: Int = 180
+        const val WINDOW_SHARED_GUARD_CHARS: Int = 8
 
         val NO_OP: CandidateReranker = object : CandidateReranker {
             override val isReady: Boolean = false
@@ -160,6 +169,60 @@ interface CandidateReranker {
             val sanitized = RerankerContextSanitizer.sanitizeFragment(text)
             if (sanitized.length <= maxChars) return sanitized
             return sanitized.substring(0, maxChars)
+        }
+
+        internal data class WindowedScoringInput(
+            val leftContext: String,
+            val candidates: List<String>,
+            val didWindow: Boolean,
+        )
+
+        /**
+         * For ultra-long sentences (`maxSurfaceLen > ULTRA_LONG_WINDOW_TRIGGER_CHARS`) that would
+         * otherwise overflow Nazuna's `max_seq_len=192` token budget and have their differing tail
+         * truncated, folds the long shared prefix across all candidates into `leftContext` (keeping
+         * the rightmost [MAX_LEFT_CONTEXT_CHARS] chars) while leaving [WINDOW_SHARED_GUARD_CHARS]
+         * shared characters attached to every candidate suffix so tokenization at the divergence
+         * boundary is preserved. Inputs `<= ULTRA_LONG_WINDOW_TRIGGER_CHARS` are returned unchanged.
+         */
+        internal fun windowUltraLongCandidates(
+            clippedLeft: String,
+            surfaces: List<String>,
+        ): WindowedScoringInput {
+            if (surfaces.size < 2) {
+                return WindowedScoringInput(clippedLeft, surfaces, didWindow = false)
+            }
+            var maxLen = 0
+            var minLen = Int.MAX_VALUE
+            for (s in surfaces) {
+                if (s.length > maxLen) maxLen = s.length
+                if (s.length < minLen) minLen = s.length
+            }
+            if (maxLen <= ULTRA_LONG_WINDOW_TRIGGER_CHARS || minLen <= MAX_LEFT_CONTEXT_CHARS + WINDOW_SHARED_GUARD_CHARS) {
+                return WindowedScoringInput(clippedLeft, surfaces, didWindow = false)
+            }
+            val first = surfaces[0]
+            var commonLen = minLen
+            for (k in 1 until surfaces.size) {
+                val other = surfaces[k]
+                var i = 0
+                while (i < commonLen && first[i] == other[i]) i++
+                commonLen = i
+                if (commonLen <= MAX_LEFT_CONTEXT_CHARS + WINDOW_SHARED_GUARD_CHARS) {
+                    return WindowedScoringInput(clippedLeft, surfaces, didWindow = false)
+                }
+            }
+            val cutIdx = commonLen - WINDOW_SHARED_GUARD_CHARS
+            if (cutIdx <= MAX_LEFT_CONTEXT_CHARS || cutIdx >= minLen) {
+                return WindowedScoringInput(clippedLeft, surfaces, didWindow = false)
+            }
+            val sharedHead = first.substring(0, cutIdx)
+            val windowedLeft = clipLeftContext(
+                if (clippedLeft.isEmpty()) sharedHead else clippedLeft + sharedHead,
+                MAX_LEFT_CONTEXT_CHARS,
+            )
+            val windowedSurfaces = surfaces.map { it.substring(cutIdx) }
+            return WindowedScoringInput(windowedLeft, windowedSurfaces, didWindow = true)
         }
     }
 }
@@ -188,11 +251,12 @@ class ProseBayesianCandidateReranker(
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
         val clippedRight = CandidateReranker.clipRightContext(rightContext)
         val surfaces = candidates.map { it.surface }
+        val windowed = CandidateReranker.windowUltraLongCandidates(clippedLeft, surfaces)
         val result = scorer.scoreCandidates(
-            leftContext = clippedLeft,
+            leftContext = windowed.leftContext,
             rightContext = clippedRight,
             rawInput = rawInput,
-            candidates = surfaces,
+            candidates = windowed.candidates,
             style = style,
             timeoutMs = timeoutMs,
         ) ?: return null

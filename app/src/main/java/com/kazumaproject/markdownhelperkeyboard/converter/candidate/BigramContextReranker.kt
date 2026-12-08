@@ -117,7 +117,7 @@ object BigramContextReranker {
         val eligibleIndices = ArrayList<Int>()
         for (idx in candidates.indices) {
             val cand = candidates[idx]
-            val isExactLength = cand.length.toInt() == input.length &&
+            val isExactLength = cand.effectiveLength == input.length &&
                 (cand.yomi == null || cand.yomi == input)
             val isEligible = isExactLength &&
                 cand.type in ELIGIBLE_TYPES &&

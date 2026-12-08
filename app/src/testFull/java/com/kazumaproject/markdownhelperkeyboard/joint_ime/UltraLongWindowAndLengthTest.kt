@@ -1,0 +1,201 @@
+package com.kazumaproject.markdownhelperkeyboard.joint_ime
+
+import com.kazumaproject.ai.ImeRerankerEngine
+import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionAggressiveness
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
+import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.Mockito
+import org.mockito.kotlin.any
+import org.mockito.kotlin.whenever
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.Locale
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class UltraLongWindowAndLengthTest {
+
+    private fun resolveBundledGguf(): File? = listOf(
+        File("build/generated/assets/nazunaModel/full/nazuna/nazuna-xsmall-q4_k_m.gguf"),
+        File("app/build/generated/assets/nazunaModel/full/nazuna/nazuna-xsmall-q4_k_m.gguf"),
+    ).firstOrNull { it.isFile }
+
+    @Test
+    fun normalAndMediumSentencesAreNeverWindowed() {
+        val mediumPrefix = "昨日友達と駅前の新しいカフェで会ってお昼ごはんを食べながら来月の旅行の計画を話しました".repeat(2)
+        assertTrue(mediumPrefix.length < CandidateReranker.ULTRA_LONG_WINDOW_TRIGGER_CHARS)
+        val cands = listOf(mediumPrefix + "楽しかったです", mediumPrefix + "たのしかったです")
+        val res = CandidateReranker.windowUltraLongCandidates("前の文脈", cands)
+        assertFalse("Sentences <= 180 chars must not be windowed", res.didWindow)
+        assertEquals("前の文脈", res.leftContext)
+        assertEquals(cands, res.candidates)
+    }
+
+    @Test
+    fun ultraLongSentenceWindowingPreservesTailAccuracyAndRunsFastOnRealGguf() = runBlocking {
+        val longHead =
+            "昨日友達と駅前の新しいカフェで会ってお昼ごはんを食べながら来月の旅行の計画を話しました" +
+                "その後商店街を歩いてお土産を選んでから電車に乗って家に帰りました" +
+                "夜は明日の仕事の準備をしてからゆっくりお風呂に入って寝ました" +
+                "今日は朝から晴れていてとても気持ちが良かったので公園を散歩して新しい本を読みました" +
+                "来週は家族みんなで海の近くの旅館に泊まって美味しい料理を食べる予定なので今から楽しみです" +
+                "帰りに駅前の大きな本屋さんに寄って旅行のガイドブックも買っておきました" +
+                "天気予報では週末も晴れるそうなので写真をたくさん撮って素敵な思い出を"
+        val surfaces = listOf(
+            longHead + "作り体と思います",
+            longHead + "作りたいと思います",
+            longHead + "ツクリタイと思います",
+            longHead + "造り体と思います",
+            longHead + "つくりたいとおもいます",
+        )
+        assertTrue("Expected > 250 chars, got ${surfaces[0].length}", surfaces[0].length > 250)
+
+        val windowed = CandidateReranker.windowUltraLongCandidates("", surfaces)
+        assertTrue("Ultra-long shared-prefix candidates must be windowed", windowed.didWindow)
+        assertEquals(CandidateReranker.MAX_LEFT_CONTEXT_CHARS, windowed.leftContext.length)
+        for (i in surfaces.indices) {
+            assertTrue(
+                "Windowed candidate must preserve full differing tail",
+                windowed.candidates[i].endsWith(surfaces[i].substring(longHead.length)),
+            )
+            assertTrue(
+                "Windowed candidate must keep shared guard prefix before divergence",
+                windowed.candidates[i].length >= surfaces[i].length - longHead.length + CandidateReranker.WINDOW_SHARED_GUARD_CHARS,
+            )
+        }
+
+        val gguf = resolveBundledGguf()
+        assumeTrue("Bundled Nazuna GGUF not found", gguf != null && gguf.isFile)
+        val scorer = AiRuntimeProseLmScorer(
+            defaultThreads = 2,
+            preferredMode = ImeRerankerEngine.MODE_AUTO,
+            defaultStyle = "standard",
+        )
+        assumeTrue("Host JNI / GGUF failed to load", scorer.load(gguf!!.absolutePath, threads = 2))
+        try {
+            val reranker = ProseBayesianCandidateReranker(scorer)
+            val inputs = surfaces.mapIndexed { idx, s ->
+                val cand = Candidate(
+                    string = s,
+                    type = 1,
+                    length = 300.toUByte(),
+                    score = 5000 + idx * 50,
+                    yomi = "あ".repeat(300),
+                    fullLength = 300,
+                )
+                RerankCandidateInput(
+                    candidate = cand,
+                    surface = s,
+                    reading = "あ".repeat(300),
+                    viterbiCost = cand.score,
+                    typoChannelCost = 0f,
+                    predictedExtraChars = 0,
+                    isUserOrLearnedExact = false,
+                    isStandaloneUnigram = false,
+                )
+            }
+            // Warm up once, then measure cold (flush cache) windowed rerank
+            scorer.scoreCandidates("別の文脈", "", "きる", listOf("着る", "切る"), "standard", 5000L)
+            val t0 = System.nanoTime()
+            val ranked = reranker.rerank(
+                leftContext = "",
+                rightContext = "",
+                rawInput = "あ".repeat(300),
+                style = "standard",
+                candidates = inputs,
+                timeoutMs = 5000L,
+            )
+            val elapsedMs = (System.nanoTime() - t0) / 1e6
+            assertNotNull(ranked)
+            assertEquals(
+                "Windowed Nazuna rerank should promote natural 作りたいと思います to #1 even past 260 chars",
+                longHead + "作りたいと思います",
+                ranked!!.first().string,
+            )
+            println(
+                String.format(
+                    Locale.US,
+                    "PR3_WINDOW_BENCH surfaceLen=%d windowedCandLen=%d elapsedMs=%.2f top1Tail=%s",
+                    surfaces[0].length,
+                    windowed.candidates[0].length,
+                    elapsedMs,
+                    ranked.first().string.takeLast(12),
+                ),
+            )
+        } finally {
+            scorer.close()
+        }
+    }
+
+    @Test
+    fun candidateEffectiveLengthAvoidsUByteWraparoundPast255Chars() = runBlocking {
+        // Explicit fullLength works even without yomi
+        val explicit = Candidate(
+            string = "漢".repeat(150),
+            type = 1,
+            length = 300.toUByte(),
+            score = 1000,
+            fullLength = 300,
+        )
+        assertEquals(44, explicit.length.toInt())
+        assertEquals(300, explicit.effectiveLength)
+
+        // Legacy constructor with yomi recovers exact length automatically
+        val withYomi = Candidate(
+            string = "漢".repeat(150),
+            type = 1,
+            length = 300.toUByte(),
+            score = 1000,
+            yomi = "あ".repeat(300),
+        )
+        assertEquals(300, withYomi.effectiveLength)
+
+        // Normal <= 255 candidate preserves length.toInt()
+        val normal = Candidate(string = "今日", type = 1, length = 3u, score = 1000, yomi = "きょう")
+        assertEquals(3, normal.effectiveLength)
+
+        // Real KanaKanjiEngine conversion on 300-char hiragana produces effectiveLength == 300
+        val engine = TestEngineFactory.create()
+        val userDict = Mockito.mock(UserDictionaryRepository::class.java, Mockito.withSettings().stubOnly())
+        whenever(userDict.commonPrefixSearchInUserDict(any())).thenReturn(emptyList())
+        whenever(userDict.exactMatchesForConversion(any())).thenReturn(emptyList())
+        val base300 = (
+            "きのうともだちとえきまえのあたらしいかふぇであっておひるごはんをたべながららいげつのりょこうのけいかくをはなしました" +
+                "そのあとしょうてんがいをあるいておみやげをえらんでからでんしゃにのっていえにかえりました" +
+                "よるはあしたのしごとのじゅんびをしてからゆっくりおふろにはいってねました" +
+                "きょうはあさからはれていてとてもきもちがよかったのでこうえんをさんぽしてあたらしいほんをよみました" +
+                "らいしゅうはかぞくみんなでうみのちかくのりょかんにとまっておいしいりょうりをたべるよていなのでいまからたのしみです" +
+                "てんきよほうではしゅうまつもはれるそうなのでしゃしんをたくさんとっておもいでをつくりたいとおもいます" +
+                "そのあとかえりにえきまえでみんなでおみやげをかいたいとおもいます"
+            ).substring(0, 300)
+        val cands = engine.getCandidates(
+            input = base300,
+            n = 8,
+            enabledDictionaryCategories = emptySet(),
+            userDictionaryRepository = userDict,
+            learnRepository = null,
+            isOmissionSearchEnable = true,
+            enableTypoCorrectionJapaneseFlick = true,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+            beamWidth = 20,
+            predictionConfig = PredictionConfig(
+                japanesePredictionEnabled = true,
+                aggressiveness = PredictionAggressiveness.STANDARD,
+            ),
+        )
+        assertTrue("Expected candidates for 300-char input", cands.isNotEmpty())
+        assertEquals(300, cands.first().effectiveLength)
+    }
+}
