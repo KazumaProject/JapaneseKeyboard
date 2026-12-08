@@ -220,4 +220,37 @@ class DictionaryBinaryReaderConcurrencyTest {
         assertNotNull(reader.loadBundledMozcSegmenter())
         assertNotNull(reader.loadBundledMozcNodeAttributeTable())
     }
+
+    @Test
+    fun prepareBundledCoreCacheStillPrewarmsWhenOnlySystemCategoryIsOverridden() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+        val spiedResolver = spy(DictionarySourceResolver(context, store))
+
+        doAnswer { invocation ->
+            invocation.getArgument<DictionaryCategory>(0) == DictionaryCategory.SYSTEM
+        }.`when`(spiedResolver).shouldUseOverrideCategory(any())
+        doAnswer { Unit }.`when`(spiedResolver).prepareBundledAssetCache(any())
+
+        val reader = DictionaryBinaryReader(spiedResolver, store)
+        assertTrue(
+            "system.compact.kdict must still be prewarmed for single kanji/emoji/symbol when only SYSTEM is overridden",
+            reader.prepareBundledCoreCache(),
+        )
+        verify(spiedResolver).prepareBundledAssetCache(listOf("system/system.compact.kdict"))
+    }
+
+    @Test
+    fun prepareBundledCoreCacheSkipsWhenAllCoreCompactCategoriesAreOverridden() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+        val spiedResolver = spy(DictionarySourceResolver(context, store))
+
+        doAnswer { true }.`when`(spiedResolver).shouldUseOverrideCategory(any())
+        doAnswer { Unit }.`when`(spiedResolver).prepareBundledAssetCache(any())
+
+        val reader = DictionaryBinaryReader(spiedResolver, store)
+        org.junit.Assert.assertFalse(reader.prepareBundledCoreCache())
+        verify(spiedResolver, never()).prepareBundledAssetCache(any())
+    }
 }

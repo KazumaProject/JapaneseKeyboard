@@ -418,8 +418,14 @@ class DictionaryBinaryReader @Inject constructor(
         }
     }
 
+    internal fun hasActiveBundledCoreCategory(): Boolean =
+        CORE_COMPACT_CATEGORIES.any { category ->
+            !resolver.shouldUseOverrideCategory(category) &&
+                (!category.isDisableableBundledDictionary() || resolver.isOptionalBundledEnabled(category))
+        }
+
     internal suspend fun prepareBundledCoreCache(): Boolean {
-        if (resolver.shouldUseOverrideCategory(DictionaryCategory.SYSTEM)) return false
+        if (!hasActiveBundledCoreCategory()) return false
         resolver.prepareBundledAssetCache(listOf(COMPACT_SYSTEM_DICTIONARY_ASSET))
         return true
     }
@@ -430,10 +436,11 @@ class DictionaryBinaryReader @Inject constructor(
     ) {
         val bundledSystemActive =
             resolveCategoryLoadState(DictionaryCategory.SYSTEM) == DictionaryCategoryLoadState.Bundled
+        val bundledCorePackActive = hasActiveBundledCoreCategory()
         coroutineScope {
-            if (bundledSystemActive) {
+            if (bundledCorePackActive) {
                 launch(Dispatchers.IO) {
-                    compactBundledDictionary(DictionaryFileKey.SYSTEM_YOMI)
+                    compactBundledSystemDictionary()
                 }
             }
             launch(Dispatchers.IO) {
@@ -592,6 +599,15 @@ class DictionaryBinaryReader @Inject constructor(
         private const val ENGLISH_WORD_ASSET = "english/word.compact"
         private const val ENGLISH_TOKEN_ASSET = "english/token.compact"
         private const val ENGLISH_GRAMMAR_ASSET = "english/grammar/categories.erol"
+        private val CORE_COMPACT_CATEGORIES = listOf(
+            DictionaryCategory.SYSTEM,
+            DictionaryCategory.SINGLE_KANJI,
+            DictionaryCategory.EMOJI,
+            DictionaryCategory.EMOTICON,
+            DictionaryCategory.SYMBOL,
+            DictionaryCategory.READING_CORRECTION,
+            DictionaryCategory.KOTOWAZA,
+        )
         private val ENGLISH_CACHE_ASSETS = listOf(
             ENGLISH_LOOKUP_INDEX_ASSET, ENGLISH_READING_ASSET, ENGLISH_WORD_ASSET,
             ENGLISH_TOKEN_ASSET, ENGLISH_GRAMMAR_ASSET,
