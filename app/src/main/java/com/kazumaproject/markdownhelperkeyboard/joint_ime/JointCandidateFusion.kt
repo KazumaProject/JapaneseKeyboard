@@ -65,14 +65,15 @@ object JointCandidateFusion {
         val betaVitCleanWithContext: Float = 0.35f,
         /**
          * Extra Viterbi slope applied to clean exact-reading challengers that sit more than
-         * [highViterbiDeltaThresholdUnits] (default `2.0f` = +2000 Viterbi cost) behind the pool
+         * [highViterbiDeltaThresholdUnits] (default `1.80f` = +1800 Viterbi cost) behind the pool
          * minimum. Protects strongly lexicalized dictionary compounds (`連文節`, `私は中野です`,
-         * `アメリカ`, `スキンヘッドで`) from being overridden by noisy LM variance on awkward
-         * multi-node splices (`連分節`/`レン文節`, `私は仲のです`, `米`, `スキンヘッド出`) while
-         * leaving genuine close homophones (`dVit <= 2.0`) untouched.
+         * `アメリカ`, `スキンヘッドで`) from being overridden by noisy LM variance or cross-backend
+         * Q4_K rounding differences (CPU / Metal / Accelerate / KleidiAI) on awkward multi-node
+         * splices (`連分節`/`レン文節`, `私は仲のです`, `米`, `スキンヘッド出`) while leaving genuine
+         * close homophones (`dVit <= 1.80`, e.g. `風邪薬がよく効きます` at `1.77`) untouched.
          */
-        val highViterbiDeltaThresholdUnits: Float = 2.0f,
-        val highViterbiExtraBetaClean: Float = 0.50f,
+        val highViterbiDeltaThresholdUnits: Float = 1.80f,
+        val highViterbiExtraBetaClean: Float = 0.80f,
         val betaOmissionWithContext: Float = 0.0f,
         val betaFlickTypo: Float = 0.0f,
         val betaLayerBTypo: Float = 2.50f,

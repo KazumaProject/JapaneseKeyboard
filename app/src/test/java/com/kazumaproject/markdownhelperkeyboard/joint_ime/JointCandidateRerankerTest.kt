@@ -1341,4 +1341,76 @@ class JointCandidateRerankerTest {
             sasugaFused.first().input.surface,
         )
     }
+
+    @Test
+    fun watashiWaNakanoDesuResistsCrossBackendQ4KRoundingVariance() {
+        // Real Layer A+Lex Viterbi costs for `わたしはなかのです`:
+        // `私は中野です` (vit=13153) vs awkward splice `私は仲のです` (vit=15216, dVit=2.063).
+        // CPU xsmall Q4_K_M gives `私は仲のです` +2.104 nats raw LM advantage, and Metal/Accelerate/
+        // KleidiAI Q4_K rounding can nudge this by +/-0.05..0.15 nats. `私は中野です` must keep a
+        // comfortable safety margin even under +0.15 nat perturbation (+2.25 nats raw LM).
+        val nakano = RerankCandidateInput(
+            cand("私は中野です", 13153, "わたしはなかのです", 9),
+            "私は中野です",
+            "わたしはなかのです",
+            13153,
+            0f,
+            0,
+            false,
+            false,
+        )
+        val nakaNo = RerankCandidateInput(
+            cand("私は仲のです", 15216, "わたしはなかのです", 9),
+            "私は仲のです",
+            "わたしはなかのです",
+            15216,
+            0f,
+            0,
+            false,
+            false,
+        )
+        for (lmDelta in floatArrayOf(2.104f, 2.15f, 2.25f)) {
+            val fused = JointCandidateFusion.fuseAndRank(
+                candidates = listOf(nakano, nakaNo),
+                lmScores = floatArrayOf(-27.576f, -27.576f + lmDelta),
+                hasExternalContext = false,
+                rawInputLength = 9,
+            )!!
+            assertEquals(
+                "私は中野です must stay Rank #1 even under Q4_K rounding delta=+$lmDelta nats",
+                "私は中野です",
+                fused.first().input.surface,
+            )
+        }
+
+        // Genuine semantic homophone below highViterbiDeltaThresholdUnits (`風邪薬がよく効きます`,
+        // dVit=1.77 <= 1.80) must remain completely unaffected and still promote to Rank #1.
+        val kikuWrong = RerankCandidateInput(
+            cand("風邪薬が良く聞きます", 14000, "かぜぐすりがよくききます", 12),
+            "風邪薬が良く聞きます",
+            "かぜぐすりがよくききます",
+            14000,
+            0f,
+            0,
+            false,
+            false,
+        )
+        val kikuRight = RerankCandidateInput(
+            cand("風邪薬がよく効きます", 15770, "かぜぐすりがよくききます", 12),
+            "風邪薬がよく効きます",
+            "かぜぐすりがよくききます",
+            15770,
+            0f,
+            0,
+            false,
+            false,
+        )
+        val fusedKiku = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(kikuWrong, kikuRight),
+            lmScores = floatArrayOf(-33.47f, -30.85f),
+            hasExternalContext = false,
+            rawInputLength = 12,
+        )!!
+        assertEquals("風邪薬がよく効きます", fusedKiku.first().input.surface)
+    }
 }
