@@ -1,6 +1,8 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.ai.ImeRerankerEngine
+import com.kazumaproject.core.domain.extensions.toHankakuKatakana
+import com.kazumaproject.hiraToKata
 import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionAggressiveness
@@ -200,5 +202,70 @@ class UltraLongWindowAndLengthTest {
         )
         assertTrue("Expected candidates for 300-char input", cands.isNotEmpty())
         assertEquals(300, cands.first().effectiveLength)
+
+        // All 3 literal kana candidates (hiragana, full-width katakana, half-width katakana)
+        // must preserve effectiveLength == 300 instead of wrapping to 44u and triggering partial commit.
+        val hiraCand = cands.firstOrNull { it.string == base300 }
+        val fullKataCand = cands.firstOrNull { it.string == base300.hiraToKata() }
+        val halfKataCand = cands.firstOrNull { it.string == base300.toHankakuKatakana() }
+        assertNotNull("Expected literal hiragana candidate for 300-char input", hiraCand)
+        assertNotNull("Expected full-width katakana candidate for 300-char input", fullKataCand)
+        assertNotNull("Expected half-width katakana candidate for 300-char input", halfKataCand)
+        assertEquals(300, hiraCand!!.effectiveLength)
+        assertEquals(300, fullKataCand!!.effectiveLength)
+        assertEquals(300, halfKataCand!!.effectiveLength)
+        for (cand in cands) {
+            assertEquals(
+                "Every full-input candidate for 300-char reading must report effectiveLength == 300 (type=${cand.type})",
+                300,
+                cand.effectiveLength,
+            )
+        }
+    }
+
+    @Test
+    fun windowingAndContextClippingNeverSplitUtf16SurrogatePairs() {
+        fun assertValidUtf16(label: String, text: String) {
+            var i = 0
+            while (i < text.length) {
+                val ch = text[i]
+                assertFalse(
+                    "$label contains lone low surrogate at index $i",
+                    Character.isLowSurrogate(ch),
+                )
+                if (Character.isHighSurrogate(ch)) {
+                    assertTrue(
+                        "$label contains lone high surrogate at index $i",
+                        i + 1 < text.length && Character.isLowSurrogate(text[i + 1]),
+                    )
+                    i += 2
+                } else {
+                    i += 1
+                }
+            }
+        }
+
+        val yoshi = "\uD842\uDFB7" // 𠮷 (U+20BB7)
+        // Exact boundary case: commonLen = 194, guard = 8 -> naive cutIdx = 186 lands between D842 and DFB7
+        val sharedPrefix = "あ".repeat(185) + yoshi + "あ".repeat(7)
+        val surfaces = listOf(sharedPrefix + "です", sharedPrefix + "ます")
+        val windowed = CandidateReranker.windowUltraLongCandidates("", surfaces)
+        assertTrue("Expected windowing to activate", windowed.didWindow)
+        assertValidUtf16("windowedLeft", windowed.leftContext)
+        for ((idx, cand) in windowed.candidates.withIndex()) {
+            assertValidUtf16("windowedCandidate[$idx]", cand)
+            assertTrue("Expected intact 𠮷 in windowed candidate[$idx]", cand.contains(yoshi))
+        }
+
+        // Also test clipLeftContext / clipRightContext when surrogate pair straddles the clip boundary
+        val leftStraddle = "い".repeat(10) + yoshi + "う".repeat(CandidateReranker.MAX_LEFT_CONTEXT_CHARS - 1)
+        val clippedLeft = CandidateReranker.clipLeftContext(leftStraddle)
+        assertValidUtf16("clippedLeft", clippedLeft)
+        assertFalse(clippedLeft.contains("\uDFB7"))
+
+        val rightStraddle = "え".repeat(CandidateReranker.MAX_RIGHT_CONTEXT_CHARS - 1) + yoshi + "お".repeat(10)
+        val clippedRight = CandidateReranker.clipRightContext(rightStraddle)
+        assertValidUtf16("clippedRight", clippedRight)
+        assertFalse(clippedRight.contains("\uD842"))
     }
 }

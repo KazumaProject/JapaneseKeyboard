@@ -441,6 +441,7 @@ class KanaKanjiEngine {
             leftId = leftId,
             rightId = rightId,
             conversionSegments = segs,
+            fullLength = input.length,
         )
         return NumeralCounterOrthography.normalize(input, listOf(base)).firstOrNull() ?: base
     }
@@ -852,6 +853,7 @@ class KanaKanjiEngine {
                     leftId = leftId,
                     rightId = rightId,
                     standaloneUnigramMatched = !bunsetsuSeparation && sysHit,
+                    fullLength = input.length,
                 )
             )
         }
@@ -1822,7 +1824,7 @@ class KanaKanjiEngine {
         }
 
         val hirakanaAndKana = listOf(
-            Candidate(input, 3, input.length.toUByte(), 6000),
+            Candidate(input, 3, input.length.toUByte(), 6000, fullLength = input.length),
             kanaFormCandidate(input, halfWidth = false, fallbackType = 3, score = 6000),
             kanaFormCandidate(input, halfWidth = true, fallbackType = 3, score = 6000)
         )
@@ -2350,7 +2352,7 @@ class KanaKanjiEngine {
         }
 
         val hirakanaAndKana = listOf(
-            Candidate(input, 3, input.length.toUByte(), 6000),
+            Candidate(input, 3, input.length.toUByte(), 6000, fullLength = input.length),
             kanaFormCandidate(input, halfWidth = false, fallbackType = 3, score = 6000),
             kanaFormCandidate(input, halfWidth = true, fallbackType = 3, score = 6000)
         )
@@ -2894,7 +2896,7 @@ class KanaKanjiEngine {
         }
 
         val hirakanaAndKana = listOf(
-            Candidate(input, 3, input.length.toUByte(), 6000),
+            Candidate(input, 3, input.length.toUByte(), 6000, fullLength = input.length),
             kanaFormCandidate(input, halfWidth = false, fallbackType = 3, score = 6000),
             kanaFormCandidate(input, halfWidth = true, fallbackType = 3, score = 6000)
         )
@@ -3402,7 +3404,7 @@ class KanaKanjiEngine {
         }
 
         val hirakanaAndKana = listOf(
-            Candidate(input, 3, input.length.toUByte(), 6000),
+            Candidate(input, 3, input.length.toUByte(), 6000, fullLength = input.length),
             kanaFormCandidate(input, halfWidth = false, fallbackType = 3, score = 6000),
             kanaFormCandidate(input, halfWidth = true, fallbackType = 3, score = 6000)
         )
@@ -4020,7 +4022,7 @@ class KanaKanjiEngine {
         }
 
         val hirakanaAndKana = listOf(
-            Candidate(input, 3, input.length.toUByte(), 6000),
+            Candidate(input, 3, input.length.toUByte(), 6000, fullLength = input.length),
             kanaFormCandidate(input, halfWidth = false, fallbackType = 3, score = 6000),
             kanaFormCandidate(input, halfWidth = true, fallbackType = 3, score = 6000)
         )
@@ -4522,7 +4524,7 @@ class KanaKanjiEngine {
         }
 
         val hirakanaAndKana = listOf(
-            Candidate(input, 3, input.length.toUByte(), 6000),
+            Candidate(input, 3, input.length.toUByte(), 6000, fullLength = input.length),
             kanaFormCandidate(input, halfWidth = false, fallbackType = 3, score = 6000),
             kanaFormCandidate(input, halfWidth = true, fallbackType = 3, score = 6000)
         )
@@ -4912,7 +4914,7 @@ class KanaKanjiEngine {
         } else {
             CANDIDATE_TYPE_KATAKANA
         }
-        return Candidate(text, type, input.length.toUByte(), score)
+        return Candidate(text, type, input.length.toUByte(), score, fullLength = input.length)
     }
 
     fun getCandidatesEnglishKana(
@@ -4933,7 +4935,8 @@ class KanaKanjiEngine {
         }
         val listJapaneseCandidates = buildList {
             add(Candidate(
-                string = input, type = (1).toByte(), length = input.length.toUByte(), score = 3000
+                string = input, type = (1).toByte(), length = input.length.toUByte(), score = 3000,
+                fullLength = input.length,
             ))
             add(kanaFormCandidate(input, halfWidth = false, fallbackType = 1, score = 3000))
             add(kanaFormCandidate(input, halfWidth = true, fallbackType = 1, score = 3000))
@@ -4941,26 +4944,30 @@ class KanaKanjiEngine {
                 string = inputToEnglish,
                 type = (1).toByte(),
                 length = input.length.toUByte(),
-                score = 3000
+                score = 3000,
+                fullLength = input.length,
             ))
             add(Candidate(
                 string = inputToEnglish.replaceFirstChar { it.uppercaseChar() },
                 type = (1).toByte(),
                 length = input.length.toUByte(),
-                score = 3000
+                score = 3000,
+                fullLength = input.length,
             ))
             add(Candidate(
                 string = inputToEnglish.uppercase(),
                 type = (1).toByte(),
                 length = input.length.toUByte(),
-                score = 3000
+                score = 3000,
+                fullLength = input.length,
             ))
             if (preferredNumberCandidate != null && preferredNumberCandidate != input) {
                 add(Candidate(
                     string = preferredNumberCandidate,
                     type = (1).toByte(),
                     length = input.length.toUByte(),
-                    score = 3000
+                    score = 3000,
+                    fullLength = input.length,
                 ))
             }
         }

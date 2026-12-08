@@ -162,13 +162,29 @@ interface CandidateReranker {
         fun clipLeftContext(text: String, maxChars: Int = MAX_LEFT_CONTEXT_CHARS): String {
             val sanitized = RerankerContextSanitizer.sanitizeFragment(text)
             if (sanitized.length <= maxChars) return sanitized
-            return sanitized.substring(sanitized.length - maxChars)
+            var start = sanitized.length - maxChars
+            if (start > 0 &&
+                start < sanitized.length &&
+                Character.isLowSurrogate(sanitized[start]) &&
+                Character.isHighSurrogate(sanitized[start - 1])
+            ) {
+                start++
+            }
+            return sanitized.substring(start)
         }
 
         fun clipRightContext(text: String, maxChars: Int = MAX_RIGHT_CONTEXT_CHARS): String {
             val sanitized = RerankerContextSanitizer.sanitizeFragment(text)
             if (sanitized.length <= maxChars) return sanitized
-            return sanitized.substring(0, maxChars)
+            var end = maxChars
+            if (end > 0 &&
+                end < sanitized.length &&
+                Character.isHighSurrogate(sanitized[end - 1]) &&
+                Character.isLowSurrogate(sanitized[end])
+            ) {
+                end--
+            }
+            return sanitized.substring(0, end)
         }
 
         internal data class WindowedScoringInput(
@@ -212,7 +228,21 @@ interface CandidateReranker {
                     return WindowedScoringInput(clippedLeft, surfaces, didWindow = false)
                 }
             }
-            val cutIdx = commonLen - WINDOW_SHARED_GUARD_CHARS
+            if (commonLen > 0 &&
+                commonLen < first.length &&
+                Character.isHighSurrogate(first[commonLen - 1]) &&
+                Character.isLowSurrogate(first[commonLen])
+            ) {
+                commonLen--
+            }
+            var cutIdx = commonLen - WINDOW_SHARED_GUARD_CHARS
+            if (cutIdx > 0 &&
+                cutIdx < first.length &&
+                Character.isLowSurrogate(first[cutIdx]) &&
+                Character.isHighSurrogate(first[cutIdx - 1])
+            ) {
+                cutIdx--
+            }
             if (cutIdx <= MAX_LEFT_CONTEXT_CHARS || cutIdx >= minLen) {
                 return WindowedScoringInput(clippedLeft, surfaces, didWindow = false)
             }

@@ -1842,6 +1842,7 @@ class FindPath(
                     score = pCost,
                     leftId = firstReal?.l,
                     rightId = realNodes.lastOrNull()?.r ?: firstReal?.r,
+                    fullLength = length,
                 )
             )
             if (seedPaths != null && seedPaths.size < MAX_HOMOPHONE_SEED_PATHS && realNodes.size >= 2) {
@@ -3061,6 +3062,7 @@ class FindPath(
                         },
                         leftId = node.first.next?.l,
                         rightId = lastRealNodeFromNode(node.first)?.r ?: node.first.next?.r,
+                        fullLength = length,
                     )
                     resultFinal.add(candidate)
                 }
@@ -3579,6 +3581,7 @@ class FindPath(
                         score = pCost,
                         leftId = firstReal?.l,
                         rightId = tailNode?.r ?: firstReal?.r,
+                        fullLength = length,
                     )
                 )
                 if (!isTailPred) nonPredCount++
