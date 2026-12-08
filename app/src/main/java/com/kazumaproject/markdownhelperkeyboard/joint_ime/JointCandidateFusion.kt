@@ -88,6 +88,26 @@ object JointCandidateFusion {
          * the true corrected reading (`手紙を丁寧に書きます`) and are still rescued.
          */
         val cleanTypoMaxViterbiExcess: Int = DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS,
+        /**
+         * Minimum calibrated Viterbi cost improvement below the lowest-cost clean candidate in the
+         * pool (`minCleanVit - c.viterbiCost >= layerBStrongViterbiImprovement`) for a verified
+         * [EditChannel.LAYER_B_NEURAL] correction to qualify for Viterbi-backed rescue.
+         *
+         * Because [JointCandidatePoolBuilder] already adds `+1800 * editCount` to Layer B's
+         * Viterbi cost, exceeding `1500` requires at least `3300` raw Viterbi improvement for a
+         * 1-character edit (e.g. `こんちは`: clean `根治は`/`こんちは` ~9204 vs `こんにちは`
+         * calibrated 6413 = `-2791`), while genuinely clean words (`平米`, `布で`, `字を書く`,
+         * `ありがとう`) never yield a lower calibrated Viterbi cost for a typo edit.
+         */
+        val layerBStrongViterbiImprovement: Int = 1500,
+        /**
+         * Minimum raw Nazuna LM advantage above `bestCleanLm` still required when a verified
+         * [EditChannel.LAYER_B_NEURAL] candidate qualifies via [layerBStrongViterbiImprovement].
+         * Ensures Nazuna strictly prefers the corrected surface over every clean candidate in the
+         * pool (including colloquial/literal-kana entries like `こんちは`) while blocking
+         * LM-unnatural Layer B hallucinations.
+         */
+        val layerBStrongViterbiMinLmAdvantageNats: Float = 0.50f,
         val minPromotionMarginNats: Float = 0.50f,
         /**
          * Hysteresis margin (nats) for clean same-reading swaps when external context is present.
@@ -274,12 +294,14 @@ object JointCandidateFusion {
         // Compute best and second-best distinct-surface CLEAN LM scores across ALL hypotheses
         // (both primary and alternateHypotheses) so a CLEAN route kept as an alternate still
         // participates in `cleanTypoNatGate` suppression against other typo surfaces.
+        var minCleanVit = Int.MAX_VALUE
         var bestCleanLm = incumbentLm
         var bestCleanSurface: String? = if (incumbentIsClean) incumbent?.surface else null
         var secondBestCleanLm = Float.NEGATIVE_INFINITY
         if (incumbentIsClean) {
             for (i in 0 until totalHypotheses) {
                 if (hypChannels[i] == EditChannel.CLEAN) {
+                    minCleanVit = minOf(minCleanVit, hypInputs[i].viterbiCost)
                     val surf = hypInputs[i].surface
                     val lm = hypLmScores[i]
                     if (lm > bestCleanLm) {
@@ -301,6 +323,7 @@ object JointCandidateFusion {
         // hypothesis's own surface prevents a high-cost clean parse of the same surface (`空いた`)
         // from blocking its own Layer B rescue (`すいた` -> `空いた`), while still blocking
         // different-surface typos (`人格` vs `字を書く`, `暖かい` vs `温かい`, `飽きた` vs `空いた`).
+        // Verified Layer B can also win with a strong dictionary improvement and a smaller LM lead.
         val activeIndices = ArrayList<Int>(totalHypotheses)
         val suppressedIndices = ArrayList<Int>()
         for (i in 0 until totalHypotheses) {
@@ -320,12 +343,19 @@ object JointCandidateFusion {
                 competingCleanLm > Float.NEGATIVE_INFINITY &&
                 hypLmScores[i] >= competingCleanLm + config.cleanTypoNatGate &&
                 c.viterbiCost <= incumbent.viterbiCost + config.cleanTypoMaxViterbiExcess
+            val canRescueStrongLayerB = incumbent != null &&
+                ch == EditChannel.LAYER_B_NEURAL &&
+                minCleanVit != Int.MAX_VALUE &&
+                c.viterbiCost <= minCleanVit - config.layerBStrongViterbiImprovement &&
+                competingCleanLm > Float.NEGATIVE_INFINITY &&
+                hypLmScores[i] >= competingCleanLm + config.layerBStrongViterbiMinLmAdvantageNats
             val suppress = isAltOfCleanIncumbent || (
                 incumbentIsClean &&
                     !isPinnedExact(c) &&
                     ch != EditChannel.CLEAN &&
                     !(hasExternalContext && ch == EditChannel.PURE_OMISSION) &&
-                    !canRescueBrokenClean
+                    !canRescueBrokenClean &&
+                    !canRescueStrongLayerB
                 )
             if (suppress) {
                 suppressedIndices.add(i)
