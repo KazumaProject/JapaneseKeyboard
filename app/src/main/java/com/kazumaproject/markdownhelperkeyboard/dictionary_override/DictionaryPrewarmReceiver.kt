@@ -1,6 +1,11 @@
 package com.kazumaproject.markdownhelperkeyboard.dictionary_override
 
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import androidx.preference.PreferenceManager
@@ -11,11 +16,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Extracts compressed bundled dictionary caches (and optional Nazuna GGUF file copy) into
@@ -33,35 +42,33 @@ internal class DictionaryPrewarmCoordinator(
         val corePrepared: Boolean,
         val englishPrepared: Boolean,
         val nazunaPrepared: Boolean,
-        val timedOut: Boolean,
     )
 
-    suspend fun prewarmAll(timeoutMs: Long = DEFAULT_TIMEOUT_MS): Outcome {
-        var corePrepared = false
-        var englishPrepared = false
-        var nazunaPrepared = false
+    suspend fun prewarmAll(): Outcome = withContext(ioDispatcher) {
+        currentCoroutineContext().ensureActive()
+        val corePrepared = runStep("core dictionary cache") { prepareCoreCache() } == true
 
-        val completed = withTimeoutOrNull(timeoutMs) {
-            withContext(ioDispatcher) {
-                corePrepared = runStep("core dictionary cache") { prepareCoreCache() } == true
-                if (shouldPrewarmEnglish()) {
-                    englishPrepared = runStep("English dictionary cache") { prepareEnglishCache() } == true
-                }
-                if (shouldPrewarmNazuna()) {
-                    nazunaPrepared = runStep("Nazuna model asset") {
-                        prepareNazunaModel()
-                        true
-                    } == true
-                }
-            }
-            true
+        currentCoroutineContext().ensureActive()
+        val englishPrepared = if (shouldPrewarmEnglish()) {
+            runStep("English dictionary cache") { prepareEnglishCache() } == true
+        } else {
+            false
         }
 
-        return Outcome(
+        currentCoroutineContext().ensureActive()
+        val nazunaPrepared = if (shouldPrewarmNazuna()) {
+            runStep("Nazuna model asset") {
+                prepareNazunaModel()
+                true
+            } == true
+        } else {
+            false
+        }
+
+        Outcome(
             corePrepared = corePrepared,
             englishPrepared = englishPrepared,
             nazunaPrepared = nazunaPrepared,
-            timedOut = completed == null,
         )
     }
 
@@ -73,65 +80,116 @@ internal class DictionaryPrewarmCoordinator(
         Timber.w(error, "Post-update prewarm failed for %s", label)
         null
     }
-
-    companion object {
-        // Stay safely below Android's 10-second BroadcastReceiver ANR window.
-        internal const val DEFAULT_TIMEOUT_MS = 8_500L
-    }
 }
 
 /**
- * Runs immediately after an app update (`ACTION_MY_PACKAGE_REPLACED`) so compressed release
- * dictionaries are already extracted and verified before the user opens the keyboard.
+ * Receives `ACTION_MY_PACKAGE_REPLACED` and immediately hands off dictionary extraction to
+ * [DictionaryPrewarmJobService] via [JobScheduler] so the broadcast returns synchronously without
+ * risking a BroadcastReceiver ANR on slow storage.
  */
 class DictionaryPrewarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        val appContext = context.applicationContext
-        val pendingResult = goAsync()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        scope.launch {
+        val scheduled = DictionaryPrewarmJobService.schedule(context.applicationContext)
+        Timber.i("Post-update dictionary prewarm job scheduled=%s", scheduled)
+    }
+}
+
+/**
+ * Runs post-update dictionary cache extraction outside the BroadcastReceiver timeout window.
+ */
+class DictionaryPrewarmJobService : JobService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var prewarmJob: Job? = null
+    private val stoppedBySystem = AtomicBoolean(false)
+
+    internal var coordinatorFactory: (Context) -> DictionaryPrewarmCoordinator = ::defaultCoordinator
+    internal var finishJobCallback: (JobParameters, Boolean) -> Unit = { params, wantsReschedule ->
+        jobFinished(params, wantsReschedule)
+    }
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        stoppedBySystem.set(false)
+        prewarmJob?.cancel()
+        val appContext = applicationContext
+        prewarmJob = serviceScope.launch {
             try {
-                val entryPoint = EntryPointAccessors.fromApplication(
-                    appContext,
-                    KanaKanjiEngineEntryPoint::class.java,
-                )
-                val reader = entryPoint.dictionaryBinaryReader()
-                val prefs = PreferenceManager.getDefaultSharedPreferences(appContext)
-                val coordinator = DictionaryPrewarmCoordinator(
-                    prepareCoreCache = { reader.prepareBundledCoreCache() },
-                    shouldPrewarmEnglish = {
-                        prefs.getBoolean(PREF_ENGLISH_PREDICTION_ENABLE, true)
-                    },
-                    prepareEnglishCache = { reader.prepareBundledEnglishCache() },
-                    shouldPrewarmNazuna = {
-                        CandidateRerankerProvider.isSupported &&
-                            prefs.getBoolean(PREF_JOINT_IME_RERANKER_ENABLE, true)
-                    },
-                    prepareNazunaModel = {
-                        CandidateRerankerProvider.ensureModelReady(appContext)
-                    },
-                )
-                val outcome = coordinator.prewarmAll()
+                val outcome = coordinatorFactory(appContext).prewarmAll()
                 Timber.i(
-                    "Post-update dictionary prewarm finished: core=%s english=%s nazuna=%s timedOut=%s",
+                    "Post-update dictionary prewarm finished: core=%s english=%s nazuna=%s",
                     outcome.corePrepared,
                     outcome.englishPrepared,
                     outcome.nazunaPrepared,
-                    outcome.timedOut,
                 )
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Throwable) {
                 Timber.w(error, "Post-update dictionary prewarm aborted")
             } finally {
-                pendingResult.finish()
+                if (!stoppedBySystem.get()) {
+                    finishJobCallback(params, false)
+                }
             }
         }
+        return true
     }
 
-    private companion object {
-        const val PREF_ENGLISH_PREDICTION_ENABLE = "english_prediction_enable_preference"
-        const val PREF_JOINT_IME_RERANKER_ENABLE = "enable_joint_ime_reranker_preference"
+    override fun onStopJob(params: JobParameters): Boolean {
+        stoppedBySystem.set(true)
+        prewarmJob?.cancel()
+        prewarmJob = null
+        // Any already-extracted files remain atomically cached; remaining assets extract on demand.
+        return false
+    }
+
+    override fun onDestroy() {
+        prewarmJob?.cancel()
+        prewarmJob = null
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    internal companion object {
+        internal const val JOB_ID = 0x5355_4D50 // "SUMP"
+        private const val PREF_ENGLISH_PREDICTION_ENABLE = "english_prediction_enable_preference"
+        private const val PREF_JOINT_IME_RERANKER_ENABLE = "enable_joint_ime_reranker_preference"
+
+        fun schedule(context: Context): Boolean {
+            val scheduler = context.getSystemService(JobScheduler::class.java)
+            if (scheduler == null) {
+                Timber.w("JobScheduler unavailable; skipping post-update dictionary prewarm")
+                return false
+            }
+            val jobInfo = JobInfo.Builder(
+                JOB_ID,
+                ComponentName(context, DictionaryPrewarmJobService::class.java),
+            )
+                .setOverrideDeadline(0L)
+                .build()
+            return scheduler.schedule(jobInfo) == JobScheduler.RESULT_SUCCESS
+        }
+
+        private fun defaultCoordinator(appContext: Context): DictionaryPrewarmCoordinator {
+            val entryPoint = EntryPointAccessors.fromApplication(
+                appContext,
+                KanaKanjiEngineEntryPoint::class.java,
+            )
+            val reader = entryPoint.dictionaryBinaryReader()
+            val prefs = PreferenceManager.getDefaultSharedPreferences(appContext)
+            return DictionaryPrewarmCoordinator(
+                prepareCoreCache = { reader.prepareBundledCoreCache() },
+                shouldPrewarmEnglish = {
+                    prefs.getBoolean(PREF_ENGLISH_PREDICTION_ENABLE, true)
+                },
+                prepareEnglishCache = { reader.prepareBundledEnglishCache() },
+                shouldPrewarmNazuna = {
+                    CandidateRerankerProvider.isSupported &&
+                        prefs.getBoolean(PREF_JOINT_IME_RERANKER_ENABLE, true)
+                },
+                prepareNazunaModel = {
+                    CandidateRerankerProvider.ensureModelReady(appContext)
+                },
+            )
+        }
     }
 }

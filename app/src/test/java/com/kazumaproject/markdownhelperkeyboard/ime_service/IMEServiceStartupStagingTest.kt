@@ -3,7 +3,6 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service
 import android.content.Context
 import android.os.Looper
 import android.view.ContextThemeWrapper
-import org.robolectric.Shadows.shadowOf
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -19,6 +18,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -26,8 +27,11 @@ import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers as Reflect
 import org.robolectric.util.ReflectionHelpers.ClassParameter
@@ -109,6 +113,29 @@ class IMEServiceStartupStagingTest {
     }
 
     @Test
+    fun cancelIdleMemoryReleaseSkipsAuxiliaryWarmupWhileCoreEngineIsNotReady() = runBlocking {
+        val mockReranker = mock<CandidateReranker>()
+        whenever(mockReranker.isReady).thenReturn(false)
+
+        Reflect.setField(service, "candidateReranker\$delegate", lazyOf(mockReranker))
+        Reflect.setField(service, "enableTypoCorrectionJapaneseFlickKeyboardPreference", true)
+
+        // kanaKanjiEngineReady is intentionally incomplete (cold start state).
+        Reflect.callInstanceMethod<Unit>(service, "cancelIdleMemoryReleaseAndPrewarm")
+        val ioScope = Reflect.getField<CoroutineScope>(service, "ioScope")
+        val deadline = System.nanoTime() + 2_000_000_000L
+        while (ioScope.coroutineContext[Job]?.children?.any { !it.isCompleted } == true &&
+            System.nanoTime() < deadline
+        ) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+
+        verify(mockReranker, never()).syncEnabled(any())
+        assertNull(Reflect.getField<Any?>(service, "flickTypoCorrectorInstance"))
+    }
+
+    @Test
     fun cancelIdleMemoryReleasePrewarmsNativeEngineBeforeNazuna() = runBlocking {
         val events = Collections.synchronizedList(mutableListOf<String>())
         val mockEngine = mock<KanaKanjiEngine>()
@@ -123,6 +150,8 @@ class IMEServiceStartupStagingTest {
         }
 
         Reflect.setField(service, "kanaKanjiEngine", mockEngine)
+        Reflect.getField<CompletableDeferred<KanaKanjiEngine>>(service, "kanaKanjiEngineReady")
+            .complete(mockEngine)
         Reflect.setField(service, "candidateReranker\$delegate", lazyOf(mockReranker))
         Reflect.setField(service, "enableTypoCorrectionJapaneseFlickKeyboardPreference", false)
 
@@ -146,5 +175,20 @@ class IMEServiceStartupStagingTest {
             val nazunaIdx = events.indexOf("nazunaSync")
             assertTrue("prewarmNative must run before nazunaSync on wakeup", nazunaIdx > prewarmIdx)
         }
+    }
+
+    @Test
+    fun englishGrammarWarmupRefreshPolicyMatchesHalfWidthAndFullWidthLatinInputs() {
+        assertTrue(shouldRefreshCandidatesAfterEnglishGrammarWarmup(true, "he"))
+        assertTrue(shouldRefreshCandidatesAfterEnglishGrammarWarmup(true, "He"))
+        assertTrue(shouldRefreshCandidatesAfterEnglishGrammarWarmup(true, "ｇｏｏｄｍｏｒｎｉｎｇ"))
+        assertTrue(shouldRefreshCandidatesAfterEnglishGrammarWarmup(true, "ＧＯＯＤ"))
+        assertTrue(shouldRefreshCandidatesAfterEnglishGrammarWarmup(true, "café"))
+
+        assertFalse(shouldRefreshCandidatesAfterEnglishGrammarWarmup(true, "あいう"))
+        assertFalse(shouldRefreshCandidatesAfterEnglishGrammarWarmup(true, "a"))
+        assertFalse(shouldRefreshCandidatesAfterEnglishGrammarWarmup(true, ""))
+        assertFalse(shouldRefreshCandidatesAfterEnglishGrammarWarmup(true, "1234"))
+        assertFalse(shouldRefreshCandidatesAfterEnglishGrammarWarmup(false, "ｇｏｏｄｍｏｒｎｉｎｇ"))
     }
 }

@@ -1,89 +1,154 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.engine
 
-import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
-import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactEnglishDictionary
-import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.EnglishLoudsLabels
-import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.LOUDS
-import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.louds_with_term_id.LOUDSWithTermId
-import com.kazumaproject.markdownhelperkeyboard.converter.english.phrase.GrammarRoles
-import com.kazumaproject.markdownhelperkeyboard.converter.english.tokenArray.TokenArray
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.core.domain.extensions.toHankakuAlphabet
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryBinaryReader
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideStore
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideValidator
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionarySourceResolver
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
 import org.mockito.kotlin.doAnswer
-import org.mockito.kotlin.mock
-import org.mockito.kotlin.whenever
-import java.util.BitSet
+import org.mockito.kotlin.spy
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class EnglishEngineNonBlockingGrammarTest {
 
     @Test
-    fun interactiveTwoCharQueryDoesNotBlockOnColdGrammarAndNotifiesListenerWhenReady() = runBlocking {
+    fun interactiveQueriesDoNotLoadGrammarSynchronouslyWithBundledDictionary() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+        val resolver = DictionarySourceResolver(context, store)
+        val reader = spy(DictionaryBinaryReader(resolver, store))
+
+        val callerThread = Thread.currentThread().name
+        val grammarLoaderThread = AtomicReference<String?>(null)
         val grammarStarted = CountDownLatch(1)
         val allowGrammarFinish = CountDownLatch(1)
         val listenerFired = CountDownLatch(1)
         val grammarLoads = AtomicInteger()
 
-        val reader = mock<DictionaryBinaryReader>()
-        whenever(reader.loadBundledEnglishForEngine()).doAnswer { emptyCompactDictionary() }
-        whenever(reader.loadBundledEnglishGrammar()).doAnswer {
+        doAnswer { invocation ->
             grammarLoads.incrementAndGet()
+            grammarLoaderThread.set(Thread.currentThread().name)
             grammarStarted.countDown()
-            check(allowGrammarFinish.await(5, TimeUnit.SECONDS))
-            GrammarRoles { _, _ -> emptySet() }
-        }
+            check(allowGrammarFinish.await(10, TimeUnit.SECONDS))
+            invocation.callRealMethod()
+        }.`when`(reader).loadBundledEnglishGrammar()
 
         val engine = EnglishEngine().apply {
             configureLazyDictionaryLoading(reader)
             setInteractiveGrammarWarmupListener { listenerFired.countDown() }
         }
 
-        // Pre-warm dictionary only (grammar still cold).
+        // Warm dictionary trie/index only; grammar remains cold.
         engine.warmUpDictionariesAsync(includeGrammar = false)
         engine.awaitDictionaryWarmup()
         assertTrue(engine.isDictionaryWarm(includeGrammar = false))
         assertFalse(engine.isDictionaryWarm(includeGrammar = true))
 
-        // 2+ char interactive query must return immediately without waiting for grammar.
-        val candidates = engine.getConversionCandidates(
-            input = "he",
-            legacyInput = "he",
+        // Real bundled trie has prefix hits for all of these; none may synchronously load grammar.
+        for (query in listOf("he", "He", "HE", "head")) {
+            val conversionCandidates = engine.getConversionCandidates(
+                input = query,
+                legacyInput = query,
+                enableTypoCorrection = false,
+                enablePrediction = true,
+                prefixMode = true,
+                fallback = emptyList(),
+            )
+            assertTrue("Expected immediate candidates for '$query'", conversionCandidates.any { it.string == query })
+            assertTrue(
+                "Expected real trie predictions for '$query', got=${conversionCandidates.map { it.string }}",
+                conversionCandidates.size > 3,
+            )
+
+            val directCandidates = engine.getCandidates(
+                input = query,
+                enableTypoCorrection = false,
+                enablePrediction = true,
+            )
+            assertTrue("Expected direct trie candidates for '$query'", directCandidates.any { it.string == query })
+        }
+
+        assertTrue("Background grammar warmup should start", grammarStarted.await(5, TimeUnit.SECONDS))
+        assertNotEquals(
+            "Grammar dictionary must not load synchronously on the query thread",
+            callerThread,
+            grammarLoaderThread.get(),
+        )
+
+        allowGrammarFinish.countDown()
+        assertTrue("Listener must fire once grammar warmup finishes", listenerFired.await(10, TimeUnit.SECONDS))
+        engine.awaitDictionaryWarmup()
+        assertTrue(engine.isDictionaryWarm(includeGrammar = true))
+        assertTrue("Grammar should only be loaded once", grammarLoads.get() == 1)
+    }
+
+    @Test
+    fun fullWidthEnglishInputYieldsPhraseCandidateOnceGrammarWarmupCompletes() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+        val resolver = DictionarySourceResolver(context, store)
+        val reader = spy(DictionaryBinaryReader(resolver, store))
+
+        val allowGrammarFinish = CountDownLatch(1)
+        val listenerFired = CountDownLatch(1)
+        doAnswer { invocation ->
+            check(allowGrammarFinish.await(10, TimeUnit.SECONDS))
+            invocation.callRealMethod()
+        }.`when`(reader).loadBundledEnglishGrammar()
+
+        val engine = EnglishEngine().apply {
+            configureLazyDictionaryLoading(reader)
+            setInteractiveGrammarWarmupListener { listenerFired.countDown() }
+        }
+        engine.warmUpDictionariesAsync(includeGrammar = false)
+        engine.awaitDictionaryWarmup()
+
+        // Matches IMEService.queryEnglishEngineWhileCoreStarting for full-width ASCII ("ｇｏｏｄｍｏｒｎｉｎｇ"):
+        // isAllEnglishLetters() is false so legacyInput is null and input is normalized via toHankakuAlphabet().
+        val normalizedInput = "ｇｏｏｄｍｏｒｎｉｎｇ".toHankakuAlphabet()
+        val coldCandidates = engine.getConversionCandidates(
+            input = normalizedInput,
+            legacyInput = null,
             enableTypoCorrection = false,
             enablePrediction = true,
             prefixMode = true,
             fallback = emptyList(),
         )
-        assertTrue("Expected immediate fallback/trie candidates", candidates.any { it.string == "he" })
-        assertTrue("Background grammar warmup should start", grammarStarted.await(5, TimeUnit.SECONDS))
+        assertFalse(
+            "Cold query should return immediately without waiting for phrase converter",
+            coldCandidates.any { it.string == "good morning" },
+        )
 
-        // Release grammar load and verify listener fires once warm.
         allowGrammarFinish.countDown()
-        assertTrue("Listener must be invoked once grammar warmup finishes", listenerFired.await(5, TimeUnit.SECONDS))
+        assertTrue(listenerFired.await(10, TimeUnit.SECONDS))
         engine.awaitDictionaryWarmup()
-        assertTrue(engine.isDictionaryWarm(includeGrammar = true))
-        assertTrue(grammarLoads.get() == 1)
-    }
 
-    private fun emptyCompactDictionary(): CompactEnglishDictionary {
-        val lbs = BitSet().apply {
-            set(0)
-            set(1)
-        }
-        val leaves = BitSet()
-        val tokenBits = BitSet()
-        return CompactEnglishDictionary(
-            readingTrie = LOUDSWithTermId(lbs, EnglishLoudsLabels.Chars(charArrayOf(' ')), leaves, IntArray(0)),
-            wordTrie = LOUDS(lbs, EnglishLoudsLabels.Chars(charArrayOf(' ')), leaves),
-            tokenArray = TokenArray.fromArrays(ShortArray(0), IntArray(0), tokenBits),
-            readingLbsIndex = SuccinctBitVector(lbs),
-            readingLeafIndex = SuccinctBitVector(leaves),
-            wordLbsIndex = SuccinctBitVector(lbs),
-            tokenIndex = SuccinctBitVector(tokenBits),
+        val warmCandidates = engine.getConversionCandidates(
+            input = normalizedInput,
+            legacyInput = null,
+            enableTypoCorrection = false,
+            enablePrediction = true,
+            prefixMode = true,
+            fallback = emptyList(),
+        )
+        assertTrue(
+            "Re-query after grammar warmup must include 'good morning', got=${warmCandidates.map { it.string }}",
+            warmCandidates.any { it.string == "good morning" },
         )
     }
 }

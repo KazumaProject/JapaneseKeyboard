@@ -60,7 +60,8 @@ class DictionaryBinaryReader @Inject constructor(
     private val connectionMatrixLock = Any()
     private val compactSystemLock = Any()
     private val compactEnglishLock = Any()
-    private val mozcAssetsLock = Any()
+    private val mozcSegmenterLock = Any()
+    private val mozcNodeAttributeTableLock = Any()
 
     @Volatile
     private var posTableCache: PosTableCache? = null
@@ -397,14 +398,12 @@ class DictionaryBinaryReader @Inject constructor(
     }
 
     private fun compactBundledSystemDictionary(): CompactSystemDictionary? {
-        compactSystemDictionaryCache?.let { return it }
-        if (compactSystemDictionaryLoadAttempted) return null
+        if (compactSystemDictionaryLoadAttempted) return compactSystemDictionaryCache
         return synchronized(compactSystemLock) {
-            compactSystemDictionaryCache?.let { return@synchronized it }
-            if (compactSystemDictionaryLoadAttempted) return@synchronized null
-            compactSystemDictionaryLoadAttempted = true
-            runCatching {
-                resolver.readBundledAssetBuffer(COMPACT_SYSTEM_DICTIONARY_ASSET,
+            if (compactSystemDictionaryLoadAttempted) return@synchronized compactSystemDictionaryCache
+            val loaded = runCatching {
+                resolver.readBundledAssetBuffer(
+                    COMPACT_SYSTEM_DICTIONARY_ASSET,
                     CompactSystemDictionaryReader::read,
                 )
             }.onFailure { error ->
@@ -412,7 +411,10 @@ class DictionaryBinaryReader @Inject constructor(
                     error,
                     "Compact system dictionary is unavailable. Falling back to serialized assets.",
                 )
-            }.getOrNull()?.also { compactSystemDictionaryCache = it }
+            }.getOrNull()
+            compactSystemDictionaryCache = loaded
+            compactSystemDictionaryLoadAttempted = true
+            loaded
         }
     }
 
@@ -446,36 +448,36 @@ class DictionaryBinaryReader @Inject constructor(
     }
 
     internal fun loadBundledMozcSegmenter(): MozcSegmenter? {
-        mozcSegmenterCache?.let { return it }
-        if (mozcSegmenterLoadAttempted) return null
-        return synchronized(mozcAssetsLock) {
-            mozcSegmenterCache?.let { return@synchronized it }
-            if (mozcSegmenterLoadAttempted) return@synchronized null
-            mozcSegmenterLoadAttempted = true
-            runCatching {
+        if (mozcSegmenterLoadAttempted) return mozcSegmenterCache
+        return synchronized(mozcSegmenterLock) {
+            if (mozcSegmenterLoadAttempted) return@synchronized mozcSegmenterCache
+            val loaded = runCatching {
                 resolver.openBundledAsset(MOZC_SEGMENTER_ASSET).use { input ->
                     MozcSegmenter(MozcSegmenterDataReader().read(input))
                 }
             }.onFailure {
                 Timber.w(it, "Mozc segmenter asset is unavailable. Falling back to legacy conversion path.")
-            }.getOrNull()?.also { mozcSegmenterCache = it }
+            }.getOrNull()
+            mozcSegmenterCache = loaded
+            mozcSegmenterLoadAttempted = true
+            loaded
         }
     }
 
     internal fun loadBundledMozcNodeAttributeTable(): MozcNodeAttributeTable? {
-        mozcNodeAttributeTableCache?.let { return it }
-        if (mozcNodeAttributeTableLoadAttempted) return null
-        return synchronized(mozcAssetsLock) {
-            mozcNodeAttributeTableCache?.let { return@synchronized it }
-            if (mozcNodeAttributeTableLoadAttempted) return@synchronized null
-            mozcNodeAttributeTableLoadAttempted = true
-            runCatching {
+        if (mozcNodeAttributeTableLoadAttempted) return mozcNodeAttributeTableCache
+        return synchronized(mozcNodeAttributeTableLock) {
+            if (mozcNodeAttributeTableLoadAttempted) return@synchronized mozcNodeAttributeTableCache
+            val loaded = runCatching {
                 resolver.openBundledAsset(MOZC_NODE_ATTRIBUTE_ASSET).use { input ->
                     MozcNodeAttributeTableReader().read(input)
                 }
             }.onFailure {
                 Timber.w(it, "Mozc node attribute asset is unavailable. Falling back to legacy conversion path.")
-            }.getOrNull()?.also { mozcNodeAttributeTableCache = it }
+            }.getOrNull()
+            mozcNodeAttributeTableCache = loaded
+            mozcNodeAttributeTableLoadAttempted = true
+            loaded
         }
     }
 
@@ -497,11 +499,9 @@ class DictionaryBinaryReader @Inject constructor(
 
     private fun compactBundledEnglishDictionaryIfActive(): CompactEnglishDictionary? {
         if (resolver.shouldUseOverrideCategory(DictionaryCategory.ENGLISH)) return null
-        compactEnglishDictionaryCache?.let { return it }
-        if (compactEnglishDictionaryLoadAttempted) return null
+        if (compactEnglishDictionaryLoadAttempted) return compactEnglishDictionaryCache
         return synchronized(compactEnglishLock) {
-            compactEnglishDictionaryCache?.let { return@synchronized it }
-            if (compactEnglishDictionaryLoadAttempted) return@synchronized null
+            if (compactEnglishDictionaryLoadAttempted) return@synchronized compactEnglishDictionaryCache
             val loaded = runCatching {
                 loadBundledEnglishParallel()
             }.onFailure { error ->
@@ -520,16 +520,14 @@ class DictionaryBinaryReader @Inject constructor(
         val readingDeferred = async(Dispatchers.IO) { readBundledEnglishReading() }
         val wordDeferred = async(Dispatchers.IO) { readBundledEnglishWord() }
         val tokenDeferred = async(Dispatchers.IO) { readBundledEnglishToken() }
-        val indexCacheDeferred = async(Dispatchers.IO) {
-            resolver.prepareBundledAssetCache(listOf(ENGLISH_LOOKUP_INDEX_ASSET))
+        val indexBufferDeferred = async(Dispatchers.IO) {
+            resolver.readBundledAssetBuffer(ENGLISH_LOOKUP_INDEX_ASSET) { it }
         }
         val reading = readingDeferred.await()
         val word = wordDeferred.await()
         val token = tokenDeferred.await()
-        indexCacheDeferred.await()
-        resolver.readBundledAssetBuffer(ENGLISH_LOOKUP_INDEX_ASSET) { index ->
-            BundledEnglishDictionaryReader.readIndex(index, reading, word, token)
-        }
+        val indexBuffer = indexBufferDeferred.await()
+        BundledEnglishDictionaryReader.readIndex(indexBuffer, reading, word, token)
     }
 
     private fun compactKindForCategory(category: DictionaryCategory): CompactDictionaryKind? =

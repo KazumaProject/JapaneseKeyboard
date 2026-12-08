@@ -3769,10 +3769,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (::englishEngine.isInitialized) {
             englishEngine.setInteractiveGrammarWarmupListener {
                 mainHandler.post {
-                    val current = inputString.value
-                    if (isInputViewActive &&
-                        current.length >= 2 &&
-                        current.any { it in 'a'..'z' || it in 'A'..'Z' }
+                    if (shouldRefreshCandidatesAfterEnglishGrammarWarmup(
+                            isInputViewActive = isInputViewActive,
+                            currentInput = inputString.value,
+                        )
                     ) {
                         requestCandidateRefresh(CandidateShowFlag.Updating)
                     }
@@ -7476,10 +7476,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun cancelIdleMemoryReleaseAndPrewarm() {
         idleMemoryReleaseJob?.cancel()
         idleMemoryReleaseJob = null
+        // During cold start, Stage 2 warmup runs in startKanaKanjiEngineLoad() strictly after
+        // kanaKanjiEngineReady completes so auxiliary models never contend with core startup.
+        if (!kanaKanjiEngineReady.isCompleted ||
+            kanaKanjiEngineLoadJob?.isActive == true ||
+            !::kanaKanjiEngine.isInitialized
+        ) {
+            return
+        }
         ioScope.launch {
-            if (::kanaKanjiEngine.isInitialized) {
-                runCatching { kanaKanjiEngine.prewarmNativeEngine() }
-            }
+            runCatching { kanaKanjiEngine.prewarmNativeEngine() }
             if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
                 flickTypoCorrectorInstance == null
             ) {
@@ -34877,5 +34883,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     override fun onInputDeviceRemoved(p0: Int) {
         Timber.d("Input device removed: ID $p0")
         refreshPhysicalKeyboardConnectionState()
+    }
+}
+
+internal fun shouldRefreshCandidatesAfterEnglishGrammarWarmup(
+    isInputViewActive: Boolean,
+    currentInput: String,
+): Boolean {
+    if (!isInputViewActive || currentInput.length < 2) return false
+    val normalized = currentInput.toHankakuAlphabet()
+    return normalized.any { char ->
+        char.isLetter() && Character.UnicodeScript.of(char.code) == Character.UnicodeScript.LATIN
     }
 }

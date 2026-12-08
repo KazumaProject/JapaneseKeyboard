@@ -623,6 +623,7 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         return getCandidates(
             input, enableTypoCorrection, enablePrediction, ensureDictionariesLoaded(),
             rankWordCompletions = true,
+            blockForGrammar = !nonBlockingInteractiveGrammar,
         )
     }
 
@@ -676,7 +677,13 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         val legacy = if (legacyInput != null) {
             // The Conversion tab uses the English setting for exact phrases while
             // leaving single-word completion to the prediction modes.
-            getCandidates(legacyInput, enableTypoCorrection, enablePrediction && prefixMode, data)
+            getCandidates(
+                legacyInput,
+                enableTypoCorrection,
+                enablePrediction && prefixMode,
+                data,
+                blockForGrammar = blockForGrammar,
+            )
         } else {
             fallback
         }
@@ -724,17 +731,24 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         enablePrediction: Boolean,
         data: EnglishDictionaryData,
         rankWordCompletions: Boolean = false,
+        blockForGrammar: Boolean = true,
     ): List<Candidate> {
         val dictionary = data.dictionary
         val defaultType = CANDIDATE_TYPE_ENGLISH
         val lowerInput = input.lowercase()
         val limit = if (input.length <= 2) 6 else 12
         val singleWordOnly = input.none(Char::isWhitespace)
+        val allowGrammar = blockForGrammar || data.isGrammarWarmedUp
 
         val plainWord = lowerInput.all { it in 'a'..'z' }
         val rankedWords = if (enablePrediction && rankWordCompletions && plainWord && lowerInput.length >= 2) {
-            data.words?.let { words ->
-                words.exact(lowerInput, forPrediction = true) + words.complete(lowerInput, null, limit)
+            if (allowGrammar) {
+                data.words?.let { words ->
+                    words.exact(lowerInput, forPrediction = true) + words.complete(lowerInput, null, limit)
+                }
+            } else {
+                warmUpDictionariesAsync(includeGrammar = true)
+                null
             }
         } else null
         val predictiveSearchReading = when {
@@ -833,7 +847,12 @@ class EnglishEngine : QwertyGlideCandidateProvider {
             if (matchesSingleWordPrediction(lowerInput, entry.surface)) addPrediction(entry.surface, entry.cost)
         }
         val completionPolicy = if (plainWord && lowerInput.length >= 2 && predictiveSearchReading.isNotEmpty()) {
-            data.grammar?.let { EnglishCompletionPolicy(lowerInput, it) }
+            if (allowGrammar) {
+                data.grammar?.let { EnglishCompletionPolicy(lowerInput, it) }
+            } else {
+                warmUpDictionariesAsync(includeGrammar = true)
+                null
+            }
         } else null
         for (readingStr in predictiveSearchReading) {
             val nodeIndex = dictionary.readingTrie.getNodeIndex(

@@ -69,6 +69,11 @@
             </intent-filter>
         </receiver>
 
+        <service
+            android:name=".dictionary_override.DictionaryPrewarmJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <activity-alias
             android:name=".setting_activity.LaunchableMainActivity"
             android:targetActivity=".setting_activity.MainActivity"
