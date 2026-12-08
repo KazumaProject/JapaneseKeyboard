@@ -7,6 +7,11 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryBinaryReader
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideStore
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideValidator
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionarySourceResolver
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
@@ -190,5 +195,119 @@ class IMEServiceStartupStagingTest {
         assertFalse(shouldRefreshCandidatesAfterEnglishGrammarWarmup(true, ""))
         assertFalse(shouldRefreshCandidatesAfterEnglishGrammarWarmup(true, "1234"))
         assertFalse(shouldRefreshCandidatesAfterEnglishGrammarWarmup(false, "ｇｏｏｄｍｏｒｎｉｎｇ"))
+    }
+
+    @Test
+    fun recreatedServiceWithStaleSingletonEngineReappliesAllDictionaryOverrides() = runBlocking {
+        val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+        val resolver = DictionarySourceResolver(context, store)
+        val reader = DictionaryBinaryReader(resolver, store)
+        val staleRevision = store.currentRevision - 1L
+
+        val mockEngine = mock<KanaKanjiEngine>()
+        whenever(mockEngine.isInitialOptionalDictionaryStateLoaded()).thenReturn(true)
+        whenever(mockEngine.currentAppliedOverrideRevision()).thenReturn(staleRevision)
+        whenever(mockEngine.isEnglishReadingDictionaryLoaded()).thenReturn(true)
+
+        service.dictionaryOverrideStore = store
+        service.dictionarySourceResolver = resolver
+        service.dictionaryBinaryReader = reader
+        service.kanaKanjiEngineProvider = Lazy { mockEngine }
+        Reflect.setField(service, "enableTypoCorrectionJapaneseFlickKeyboardPreference", false)
+        Reflect.setField(service, "isInputViewActive", true)
+
+        Reflect.callInstanceMethod<Unit>(service, "startKanaKanjiEngineLoad")
+        val loadJob = Reflect.getField<Job?>(service, "kanaKanjiEngineLoadJob")!!
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (!loadJob.isCompleted && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue("kanaKanjiEngineLoadJob timed out", loadJob.isCompleted)
+
+        verify(mockEngine).applyDictionaryOverrideState(any())
+        verify(mockEngine, never()).initializeOptionalDictionaryStateFromCurrentSources()
+        val lastApplied = Reflect.getField<Long>(service, "lastAppliedDictionaryOverrideRevision")
+        assertTrue(
+            "lastAppliedDictionaryOverrideRevision must stay unsynced when full override reload ran",
+            lastApplied == Long.MIN_VALUE,
+        )
+    }
+
+    @Test
+    fun coldStartFreshEngineInitializesOptionalDictionariesAndSyncsRevision() = runBlocking {
+        val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+        val resolver = DictionarySourceResolver(context, store)
+        val reader = DictionaryBinaryReader(resolver, store)
+
+        val mockEngine = mock<KanaKanjiEngine>()
+        whenever(mockEngine.isInitialOptionalDictionaryStateLoaded()).thenReturn(false)
+
+        service.dictionaryOverrideStore = store
+        service.dictionarySourceResolver = resolver
+        service.dictionaryBinaryReader = reader
+        service.kanaKanjiEngineProvider = Lazy { mockEngine }
+        Reflect.setField(service, "enableTypoCorrectionJapaneseFlickKeyboardPreference", false)
+        Reflect.setField(service, "isInputViewActive", true)
+
+        Reflect.callInstanceMethod<Unit>(service, "startKanaKanjiEngineLoad")
+        val loadJob = Reflect.getField<Job?>(service, "kanaKanjiEngineLoadJob")!!
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (!loadJob.isCompleted && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue("kanaKanjiEngineLoadJob timed out", loadJob.isCompleted)
+
+        verify(mockEngine).initializeOptionalDictionaryStateFromCurrentSources()
+        verify(mockEngine, never()).applyDictionaryOverrideState(any())
+        val lastApplied = Reflect.getField<Long>(service, "lastAppliedDictionaryOverrideRevision")
+        org.junit.Assert.assertEquals(store.currentRevision, lastApplied)
+    }
+
+    @Test
+    fun coldStartDefersUncachedClassifiedPackExtractionUntilAfterReadyCompletes() = runBlocking {
+        val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+        store.setOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_STATION, true)
+        val resolver = org.mockito.kotlin.spy(DictionarySourceResolver(context, store))
+        org.mockito.kotlin.doReturn(false).`when`(resolver)
+            .isBundledAssetReadyForFastMmap("categories/classified.compact.kdict")
+        val reader = DictionaryBinaryReader(resolver, store)
+
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val mockEngine = mock<KanaKanjiEngine>()
+        whenever(mockEngine.isInitialOptionalDictionaryStateLoaded()).thenReturn(false)
+        whenever(mockEngine.initializeEnglishReadingStateFromCurrentSources()).doAnswer {
+            val ready = Reflect.getField<CompletableDeferred<KanaKanjiEngine>>(service, "kanaKanjiEngineReady")
+            assertFalse("english_reading should load during Stage 1 before ready", ready.isCompleted)
+            events += "englishReadingStage1"
+        }
+        whenever(mockEngine.initializeOptionalDictionaryStateFromCurrentSources()).doAnswer {
+            val ready = Reflect.getField<CompletableDeferred<KanaKanjiEngine>>(service, "kanaKanjiEngineReady")
+            assertTrue("Uncached KDC1 load must run only after kanaKanjiEngineReady completes", ready.isCompleted)
+            events += "classifiedStage2"
+        }
+
+        service.dictionaryOverrideStore = store
+        service.dictionarySourceResolver = resolver
+        service.dictionaryBinaryReader = reader
+        service.kanaKanjiEngineProvider = Lazy { mockEngine }
+        Reflect.setField(service, "enableTypoCorrectionJapaneseFlickKeyboardPreference", false)
+        Reflect.setField(service, "isInputViewActive", true)
+
+        Reflect.callInstanceMethod<Unit>(service, "startKanaKanjiEngineLoad")
+        val loadJob = Reflect.getField<Job?>(service, "kanaKanjiEngineLoadJob")!!
+        val ioScope = Reflect.getField<CoroutineScope>(service, "ioScope")
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while ((!loadJob.isCompleted || ioScope.coroutineContext[Job]?.children?.any { !it.isCompleted } == true) &&
+            System.nanoTime() < deadline
+        ) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue("Stage 1 & Stage 2 jobs timed out", loadJob.isCompleted)
+        assertTrue("englishReadingStage1 must run", "englishReadingStage1" in events)
+        assertTrue("classifiedStage2 must run after ready", "classifiedStage2" in events)
+        assertTrue(events.indexOf("englishReadingStage1") < events.indexOf("classifiedStage2"))
     }
 }

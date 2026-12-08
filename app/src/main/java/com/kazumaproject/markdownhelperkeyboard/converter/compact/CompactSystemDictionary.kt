@@ -4,6 +4,7 @@ import android.content.res.AssetFileDescriptor
 import com.kazumaproject.Louds.LOUDS
 import com.kazumaproject.Louds.with_term_id.LOUDSWithTermId
 import com.kazumaproject.dictionary.TokenArray
+import com.kazumaproject.markdownhelperkeyboard.converter.bitset.MappedBitSet
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -20,6 +21,7 @@ enum class CompactDictionaryKind(val id: Int) {
     SYMBOL(4),
     READING_CORRECTION(5),
     KOTOWAZA(6),
+    ENGLISH_READING(7),
     ;
 
     companion object {
@@ -42,14 +44,25 @@ data class CompactDictionaryTriple(
 class CompactSystemDictionary internal constructor(
     val sharedLeftIds: ShortArray,
     val sharedRightIds: ShortArray,
-    private val loader: (CompactDictionaryKind) -> CompactDictionaryTriple,
+    private val loader: (CompactDictionaryKind, ShortArray, ShortArray) -> CompactDictionaryTriple,
 ) {
     private val loaded = ConcurrentHashMap<CompactDictionaryKind, CompactDictionaryTriple>(
         CompactDictionaryKind.entries.size,
     )
 
     fun get(kind: CompactDictionaryKind): CompactDictionaryTriple =
-        loaded.computeIfAbsent(kind) { loader(it) }
+        loaded.computeIfAbsent(kind) { loader(it, sharedLeftIds, sharedRightIds) }
+
+    internal fun get(
+        kind: CompactDictionaryKind,
+        leftIds: ShortArray,
+        rightIds: ShortArray,
+    ): CompactDictionaryTriple =
+        if (leftIds === sharedLeftIds && rightIds === sharedRightIds) {
+            get(kind)
+        } else {
+            loader(kind, leftIds, rightIds)
+        }
 
     val dictionaries: Map<CompactDictionaryKind, CompactDictionaryTriple>
         get() = CompactDictionaryKind.entries.associateWith { get(it) }
@@ -138,23 +151,35 @@ object CompactSystemDictionaryReader {
         val sharedLeftIds = readShortSlice(base, posLeftOffset, posTableCount)
         val sharedRightIds = readShortSlice(base, posRightOffset, posTableCount)
 
-        // Retain a read-only base buffer so the 6 small dictionaries are decoded lazily on demand.
+        // Retain a read-only base buffer so every section is decoded zero-copy on demand.
         val retained = source.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         return CompactSystemDictionary(
             sharedLeftIds = sharedLeftIds,
             sharedRightIds = sharedRightIds,
-        ) { kind ->
+        ) { kind, leftIds, rightIds ->
             val entry = directory[kind] ?: error("Compact dictionary is missing: $kind")
             val slice = retained.duplicate().order(ByteOrder.LITTLE_ENDIAN)
             slice.position(entry.offset)
             slice.limit(entry.offset + entry.length)
-            Cursor(slice.slice().order(ByteOrder.LITTLE_ENDIAN)).readDictionaryTriple(
+            readSection(
+                section = slice.slice().order(ByteOrder.LITTLE_ENDIAN),
                 flags = entry.flags,
-                sharedLeftIds = sharedLeftIds,
-                sharedRightIds = sharedRightIds,
+                sharedLeftIds = leftIds,
+                sharedRightIds = rightIds,
             )
         }
     }
+
+    internal fun readSection(
+        section: ByteBuffer,
+        flags: Int,
+        sharedLeftIds: ShortArray,
+        sharedRightIds: ShortArray,
+    ): CompactDictionaryTriple = Cursor(section).readDictionaryTriple(
+        flags = flags,
+        sharedLeftIds = sharedLeftIds,
+        sharedRightIds = sharedRightIds,
+    )
 
     private fun readShortSlice(source: ByteBuffer, offset: Int, count: Int): ShortArray {
         val dup = source.duplicate().order(ByteOrder.LITTLE_ENDIAN)
@@ -221,12 +246,16 @@ object CompactSystemDictionaryReader {
             }
 
             val (tokenBitSet, tokenIndex) = readSuccinctSection()
-            val posTableIndices = readShortArraySection()
-            val wordCosts = readShortArraySection()
+            val (posTableIndicesBuf, posCount) = readShortSliceSection()
+            val (wordCostsBuf, costCount) = readShortSliceSection()
+            require(posCount == costCount) {
+                "Token POS/cost size mismatch: $posCount != $costCount"
+            }
             val nodeIds = readPackedIntSection()
-            val tokenArray = TokenArray.fromPacked(
-                posTableIndices = posTableIndices,
-                wordCosts = wordCosts,
+            val tokenArray = TokenArray.fromMapped(
+                posTableIndicesBuf = posTableIndicesBuf,
+                wordCostsBuf = wordCostsBuf,
+                tokenCount = posCount,
                 nodeIds = nodeIds,
                 bitvector = tokenBitSet,
                 leftIds = sharedLeftIds,
@@ -253,11 +282,23 @@ object CompactSystemDictionaryReader {
             val totalOnes = readInt()
             val bigBlockCount = readInt()
             readInt() // pad4
-            val words = readLongArrayExact(wordCount)
-            val bigBlockRanks = readIntArrayExact(bigBlockCount)
+            require(wordCount >= 0 && wordCount <= buffer.remaining() / Long.SIZE_BYTES) {
+                "Invalid succinct word count: $wordCount"
+            }
+            val wordsBuf = take(wordCount * Long.SIZE_BYTES)
+            require(bigBlockCount >= 0 && bigBlockCount <= buffer.remaining() / Int.SIZE_BYTES) {
+                "Invalid succinct big-block count: $bigBlockCount"
+            }
+            val bigBlockRanksBuf = take(bigBlockCount * Int.SIZE_BYTES)
             align8()
-            val bitSet = BitSet.valueOf(words)
-            val sbv = SuccinctBitVector.fromPrecomputed(bitSet, bigBlockRanks, totalOnes)
+            val bitSet = MappedBitSet(wordsBuf, wordCount)
+            val sbv = SuccinctBitVector.fromMapped(
+                wordsBuf = wordsBuf,
+                wordCount = wordCount,
+                bigBlockRanksBuf = bigBlockRanksBuf,
+                bigBlockCount = bigBlockCount,
+                totalOnes = totalOnes,
+            )
             return bitSet to sbv
         }
 
@@ -270,10 +311,13 @@ object CompactSystemDictionaryReader {
             readInt() // pad4
             val alphabet = readCharArrayExact(alphabetLen)
             align8()
-            val words = readLongArrayExact(wordCount)
+            require(wordCount >= 0 && wordCount <= buffer.remaining() / Long.SIZE_BYTES) {
+                "Invalid packed char word count: $wordCount"
+            }
+            val wordsBuf = take(wordCount * Long.SIZE_BYTES)
             return PackedCharArray.fromEncoded(
                 alphabet,
-                PackedIntArray.fromEncoded(size, minimum, bitWidth, words),
+                PackedIntArray.fromMapped(size, minimum, bitWidth, wordsBuf, wordCount),
             )
         }
 
@@ -282,34 +326,22 @@ object CompactSystemDictionaryReader {
             val minimum = readInt()
             val bitWidth = readInt()
             val wordCount = readInt()
-            val words = readLongArrayExact(wordCount)
-            return PackedIntArray.fromEncoded(size, minimum, bitWidth, words)
+            require(wordCount >= 0 && wordCount <= buffer.remaining() / Long.SIZE_BYTES) {
+                "Invalid packed int word count: $wordCount"
+            }
+            val wordsBuf = take(wordCount * Long.SIZE_BYTES)
+            return PackedIntArray.fromMapped(size, minimum, bitWidth, wordsBuf, wordCount)
         }
 
-        private fun readShortArraySection(): ShortArray {
+        private fun readShortSliceSection(): Pair<ByteBuffer, Int> {
             val count = readInt()
             readInt() // pad4
-            val values = readShortArrayExact(count)
+            require(count >= 0 && count <= buffer.remaining() / Short.SIZE_BYTES) {
+                "Invalid short array size: $count"
+            }
+            val slice = take(count * Short.SIZE_BYTES)
             align8()
-            return values
-        }
-
-        private fun readShortArrayExact(size: Int): ShortArray {
-            require(size >= 0 && size <= buffer.remaining() / Short.SIZE_BYTES) {
-                "Invalid short array size: $size"
-            }
-            return ShortArray(size).also { values ->
-                take(size * Short.SIZE_BYTES).asShortBuffer().get(values)
-            }
-        }
-
-        private fun readIntArrayExact(size: Int): IntArray {
-            require(size >= 0 && size <= buffer.remaining() / Int.SIZE_BYTES) {
-                "Invalid int array size: $size"
-            }
-            return IntArray(size).also { values ->
-                take(size * Int.SIZE_BYTES).asIntBuffer().get(values)
-            }
+            return slice to count
         }
 
         private fun readCharArrayExact(size: Int): CharArray {
@@ -318,15 +350,6 @@ object CompactSystemDictionaryReader {
             }
             return CharArray(size).also { values ->
                 take(size * Char.SIZE_BYTES).asCharBuffer().get(values)
-            }
-        }
-
-        private fun readLongArrayExact(size: Int): LongArray {
-            require(size >= 0 && size <= buffer.remaining() / Long.SIZE_BYTES) {
-                "Invalid long array size: $size"
-            }
-            return LongArray(size).also { values ->
-                take(size * Long.SIZE_BYTES).asLongBuffer().get(values)
             }
         }
 

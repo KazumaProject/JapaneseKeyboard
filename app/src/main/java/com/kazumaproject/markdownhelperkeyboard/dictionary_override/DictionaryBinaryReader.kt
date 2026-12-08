@@ -10,6 +10,8 @@ import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactDiction
 import com.kazumaproject.markdownhelperkeyboard.converter.english.phrase.GrammarRoles
 import com.kazumaproject.markdownhelperkeyboard.converter.english.phrase.RuntimeGrammarRoles
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.BundledEnglishDictionaryReader
+import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactClassifiedDictionary
+import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactClassifiedDictionaryReader
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactEnglishDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemDictionaryReader
@@ -40,6 +42,7 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.ObjectInputStream
+import java.nio.ByteBuffer
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -59,6 +62,7 @@ class DictionaryBinaryReader @Inject constructor(
     private val posTableLock = Any()
     private val connectionMatrixLock = Any()
     private val compactSystemLock = Any()
+    private val compactClassifiedLock = Any()
     private val compactEnglishLock = Any()
     private val mozcSegmenterLock = Any()
     private val mozcNodeAttributeTableLock = Any()
@@ -74,6 +78,15 @@ class DictionaryBinaryReader @Inject constructor(
 
     @Volatile
     private var compactSystemDictionaryLoadAttempted = false
+
+    @Volatile
+    private var compactClassifiedBufferCache: ByteBuffer? = null
+
+    @Volatile
+    private var compactClassifiedBufferLoadAttempted = false
+
+    @Volatile
+    private var compactClassifiedCache: CompactClassifiedCache? = null
 
     @Volatile
     private var compactEnglishDictionaryCache: CompactEnglishDictionary? = null
@@ -278,10 +291,14 @@ class DictionaryBinaryReader @Inject constructor(
         )
 
     private fun readBundledEnglishReading(): EnglishReadingTrie =
-        resolver.readBundledAssetBuffer(ENGLISH_READING_ASSET, BundledEnglishDictionaryReader::readReading)
+        resolver.readBundledAssetBuffer(ENGLISH_READING_ASSET) { buffer ->
+            BundledEnglishDictionaryReader.readReading(buffer, validateLabelIndices = false)
+        }
 
     private fun readBundledEnglishWord(): EnglishWordTrie =
-        resolver.readBundledAssetBuffer(ENGLISH_WORD_ASSET, BundledEnglishDictionaryReader::readWord)
+        resolver.readBundledAssetBuffer(ENGLISH_WORD_ASSET) { buffer ->
+            BundledEnglishDictionaryReader.readWord(buffer, validateLabelIndices = false)
+        }
 
     private fun readBundledEnglishToken(): EnglishTokenArray =
         resolver.readBundledAssetBuffer(ENGLISH_TOKEN_ASSET, BundledEnglishDictionaryReader::readToken)
@@ -418,11 +435,81 @@ class DictionaryBinaryReader @Inject constructor(
         }
     }
 
+    private fun compactBundledClassifiedDictionary(): CompactClassifiedDictionary? {
+        val posTable = loadPosTable()
+        val cached = compactClassifiedCache
+        if (cached != null &&
+            cached.leftIds === posTable.leftIds &&
+            cached.rightIds === posTable.rightIds
+        ) {
+            return cached.dictionary
+        }
+        return synchronized(compactClassifiedLock) {
+            val current = compactClassifiedCache
+            if (current != null &&
+                current.leftIds === posTable.leftIds &&
+                current.rightIds === posTable.rightIds
+            ) {
+                return@synchronized current.dictionary
+            }
+            val buffer = if (compactClassifiedBufferLoadAttempted) {
+                compactClassifiedBufferCache
+            } else {
+                val loadedBuffer = runCatching {
+                    resolver.readBundledAssetBuffer(COMPACT_CLASSIFIED_DICTIONARY_ASSET) { it }
+                }.onFailure { error ->
+                    Timber.w(
+                        error,
+                        "Compact classified dictionary is unavailable. Falling back to serialized assets.",
+                    )
+                }.getOrNull()
+                compactClassifiedBufferCache = loadedBuffer
+                compactClassifiedBufferLoadAttempted = true
+                loadedBuffer
+            } ?: return@synchronized null
+
+            val dictionary = runCatching {
+                CompactClassifiedDictionaryReader.read(
+                    source = buffer,
+                    sharedLeftIds = posTable.leftIds,
+                    sharedRightIds = posTable.rightIds,
+                )
+            }.onFailure { error ->
+                Timber.w(
+                    error,
+                    "Compact classified dictionary failed to bind POS table. Falling back to serialized assets.",
+                )
+            }.getOrNull() ?: return@synchronized null
+
+            compactClassifiedCache = CompactClassifiedCache(
+                leftIds = posTable.leftIds,
+                rightIds = posTable.rightIds,
+                dictionary = dictionary,
+            )
+            dictionary
+        }
+    }
+
     internal fun hasActiveBundledCoreCategory(): Boolean =
         CORE_COMPACT_CATEGORIES.any { category ->
             !resolver.shouldUseOverrideCategory(category) &&
                 (!category.isDisableableBundledDictionary() || resolver.isOptionalBundledEnabled(category))
         }
+
+    internal fun hasEnabledOptionalBundledCategories(): Boolean =
+        ClassifiedDictionaries.categories.any { category ->
+            resolveCategoryLoadState(category) == DictionaryCategoryLoadState.Bundled
+        }
+
+    internal fun isBundledClassifiedCacheReadyForFastMmap(): Boolean =
+        !hasEnabledOptionalBundledCategories() ||
+            resolver.isBundledAssetReadyForFastMmap(COMPACT_CLASSIFIED_DICTIONARY_ASSET)
+
+    internal suspend fun prepareBundledClassifiedCache(): Boolean {
+        if (!hasEnabledOptionalBundledCategories()) return false
+        resolver.prepareBundledAssetCache(listOf(COMPACT_CLASSIFIED_DICTIONARY_ASSET))
+        return true
+    }
 
     internal suspend fun prepareBundledCoreCache(): Boolean {
         if (!hasActiveBundledCoreCategory()) return false
@@ -546,27 +633,59 @@ class DictionaryBinaryReader @Inject constructor(
             DictionaryCategory.SYMBOL -> CompactDictionaryKind.SYMBOL
             DictionaryCategory.READING_CORRECTION -> CompactDictionaryKind.READING_CORRECTION
             DictionaryCategory.KOTOWAZA -> CompactDictionaryKind.KOTOWAZA
+            DictionaryCategory.ENGLISH_READING -> CompactDictionaryKind.ENGLISH_READING
             else -> null
         }
 
+    private fun classifiedIdForCategory(category: DictionaryCategory): String? =
+        ClassifiedDictionaries.find(category)?.id
+
     private fun bundledCompactDictionary(key: DictionaryFileKey): CompactDictionaryTriple? {
-        val kind = compactKindForCategory(DictionaryFileSpecs.get(key).category) ?: return null
-        val triple = compactBundledSystemDictionary()?.get(kind) ?: return null
-        if (kind == CompactDictionaryKind.SYSTEM) {
-            registerNativeSystemMmapOpener(triple)
+        val category = DictionaryFileSpecs.get(key).category
+        val kind = compactKindForCategory(category)
+        if (kind != null) {
+            val dict = compactBundledSystemDictionary() ?: return null
+            val triple = if (resolver.shouldUseOverride(DictionaryFileKey.POS_TABLE)) {
+                val posTable = loadPosTable()
+                dict.get(kind, posTable.leftIds, posTable.rightIds)
+            } else {
+                dict.get(kind)
+            }
+            if (kind == CompactDictionaryKind.SYSTEM &&
+                triple.tokenArray.leftIds === dict.sharedLeftIds &&
+                triple.tokenArray.rightIds === dict.sharedRightIds
+            ) {
+                registerNativeSystemMmapOpener(triple)
+            }
+            return triple
         }
-        return triple
+        val classifiedId = classifiedIdForCategory(category) ?: return null
+        return compactBundledClassifiedDictionary()?.get(classifiedId)
     }
 
     private fun compactBundledDictionary(key: DictionaryFileKey): CompactDictionaryTriple? {
         val category = DictionaryFileSpecs.get(key).category
-        val kind = compactKindForCategory(category) ?: return null
-        if (resolver.shouldUseOverrideCategory(category)) return null
-        val triple = compactBundledSystemDictionary()?.get(kind) ?: return null
-        if (kind == CompactDictionaryKind.SYSTEM) {
-            registerNativeSystemMmapOpener(triple)
+        val kind = compactKindForCategory(category)
+        if (kind != null) {
+            if (resolver.shouldUseOverrideCategory(category)) return null
+            val dict = compactBundledSystemDictionary() ?: return null
+            val triple = if (resolver.shouldUseOverride(DictionaryFileKey.POS_TABLE)) {
+                val posTable = loadPosTable()
+                dict.get(kind, posTable.leftIds, posTable.rightIds)
+            } else {
+                dict.get(kind)
+            }
+            if (kind == CompactDictionaryKind.SYSTEM &&
+                triple.tokenArray.leftIds === dict.sharedLeftIds &&
+                triple.tokenArray.rightIds === dict.sharedRightIds
+            ) {
+                registerNativeSystemMmapOpener(triple)
+            }
+            return triple
         }
-        return triple
+        val classifiedId = classifiedIdForCategory(category) ?: return null
+        if (resolver.shouldUseOverrideCategory(category)) return null
+        return compactBundledClassifiedDictionary()?.get(classifiedId)
     }
 
     private fun registerNativeSystemMmapOpener(triple: CompactDictionaryTriple) {
@@ -581,6 +700,12 @@ class DictionaryBinaryReader @Inject constructor(
         }
     }
 
+    private data class CompactClassifiedCache(
+        val leftIds: ShortArray,
+        val rightIds: ShortArray,
+        val dictionary: CompactClassifiedDictionary,
+    )
+
     private data class ConnectionMatrixCache(
         val revision: Long,
         val key: DictionaryFileKey,
@@ -592,6 +717,7 @@ class DictionaryBinaryReader @Inject constructor(
         private const val COMPACT_CONNECTION_MATRIX_INDEX_ASSET =
             "connection/connection.compact.index"
         private const val COMPACT_SYSTEM_DICTIONARY_ASSET = "system/system.compact.kdict"
+        private const val COMPACT_CLASSIFIED_DICTIONARY_ASSET = "categories/classified.compact.kdict"
         private const val MOZC_SEGMENTER_ASSET = "mozc/segmenter.dat"
         private const val MOZC_NODE_ATTRIBUTE_ASSET = "mozc/node_attribute_by_lid.dat"
         private const val ENGLISH_LOOKUP_INDEX_ASSET = "english/english.lookup.index"
@@ -607,6 +733,7 @@ class DictionaryBinaryReader @Inject constructor(
             DictionaryCategory.SYMBOL,
             DictionaryCategory.READING_CORRECTION,
             DictionaryCategory.KOTOWAZA,
+            DictionaryCategory.ENGLISH_READING,
         )
         private val ENGLISH_CACHE_ASSETS = listOf(
             ENGLISH_LOOKUP_INDEX_ASSET, ENGLISH_READING_ASSET, ENGLISH_WORD_ASSET,

@@ -367,6 +367,8 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
                 'symbol/tango_symbol.dat', 'symbol/yomi_symbol.dat', 'symbol/token_symbol.dat',
                 'reading_correction/tango_reading_correction.dat', 'reading_correction/yomi_reading_correction.dat', 'reading_correction/token_reading_correction.dat',
                 'kotowaza/tango_kotowaza.dat', 'kotowaza/yomi_kotowaza.dat', 'kotowaza/token_kotowaza.dat',
+                'categories/**/*.dat.zip',
+                'english_reading/*.dat.zip',
             )
         }
         if (liteEdition.get() && useZstandard.get()) {
@@ -375,8 +377,9 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
                 new File(packagedAssets.get().asFile, glidePath))
         }
         def records = [:]
-        ['system/system.compact.kdict', 'english/reading.compact', 'english/word.compact',
-            'english/token.compact', 'english/english.lookup.index', 'english/grammar/categories.erol'].each { path ->
+        ['system/system.compact.kdict', 'categories/classified.compact.kdict', 'english/reading.compact',
+            'english/word.compact', 'english/token.compact', 'english/english.lookup.index',
+            'english/grammar/categories.erol'].each { path ->
             def source = new File(packagedAssets.get().asFile, path)
             boolean zstandard = useZstandard.get()
             def digest = java.security.MessageDigest.getInstance('SHA-256')
@@ -692,8 +695,11 @@ def bundledCoreDictionaryTriples = [
     [id: 4, zipped: false, tango: file("src/main/assets/symbol/tango_symbol.dat"), yomi: file("src/main/assets/symbol/yomi_symbol.dat"), token: file("src/main/assets/symbol/token_symbol.dat")],
     [id: 5, zipped: false, tango: file("src/main/assets/reading_correction/tango_reading_correction.dat"), yomi: file("src/main/assets/reading_correction/yomi_reading_correction.dat"), token: file("src/main/assets/reading_correction/token_reading_correction.dat")],
     [id: 6, zipped: false, tango: file("src/main/assets/kotowaza/tango_kotowaza.dat"), yomi: file("src/main/assets/kotowaza/yomi_kotowaza.dat"), token: file("src/main/assets/kotowaza/token_kotowaza.dat")],
+    [id: 7, zipped: true, tango: file("src/main/assets/english_reading/tango.dat.zip"), yomi: file("src/main/assets/english_reading/yomi.dat.zip"), token: file("src/main/assets/english_reading/token.dat.zip")],
 ]
 def compactSystemDictionaryAsset = generatedDictionaryAssets.map { it.file("system/system.compact.kdict") }
+def compactClassifiedDictionaryAsset = generatedDictionaryAssets.map { it.file("categories/classified.compact.kdict") }
+def bundledCategoriesDir = file("src/main/assets/categories")
 def bundledEnglishReading = file("src/main/assets/english/reading.dat.zip")
 def bundledEnglishWord = file("src/main/assets/english/word.dat")
 def bundledEnglishToken = file("src/main/assets/english/token.dat.zip")
@@ -704,6 +710,7 @@ tasks.register("generateCompactSystemDictionary") {
         bundledCoreDictionaryTriples.collectMany { [it.tango, it.yomi, it.token] } +
             [bundledPosTable, bundledEnglishReading, bundledEnglishWord, bundledEnglishToken]
     )
+    inputs.dir(bundledCategoriesDir)
     outputs.dir(generatedDictionaryAssets)
 
     doLast {
@@ -1054,6 +1061,101 @@ tasks.register("generateCompactSystemDictionary") {
         }
         if (destination.length() <= 0L) {
             throw new GradleException("Compact system dictionary was not generated")
+        }
+
+        // Pack all bundled optional classified category dictionaries into a single
+        // zero-copy KDC1 container reusing the exact same KDS2 v4 section format.
+        // (`english_reading` is enabled by default and ~70 KB, so it lives in `system.compact.kdict`
+        // to ensure default-settings users never decompress `classified.compact.kdict`.)
+        def classifiedSources = []
+        def categoriesRootPath = bundledCategoriesDir.toPath()
+        bundledCategoriesDir.eachFileRecurse(groovy.io.FileType.DIRECTORIES) { File dir ->
+            def tangoFile = new File(dir, "tango.dat.zip")
+            def yomiFile = new File(dir, "yomi.dat.zip")
+            def tokenFile = new File(dir, "token.dat.zip")
+            if (tangoFile.isFile() && yomiFile.isFile() && tokenFile.isFile()) {
+                def id = categoriesRootPath.relativize(dir.toPath()).toString().replace(File.separatorChar, '/' as char)
+                classifiedSources.add([id: id, tango: tangoFile, yomi: yomiFile, token: tokenFile])
+            }
+        }
+        classifiedSources.sort { it.id }
+
+        def encodedClassified = classifiedSources.collect { source ->
+            def tango = readObjects(source.tango as File, true, 3)
+            def yomi = readObjects(source.yomi as File, true, 4)
+            def token = readObjects(source.token as File, true, 4)
+            int[] rawTermIds = (int[]) yomi[3]
+            boolean identityTerms = isIdentityTermIds(rawTermIds)
+            boolean sortedSiblings = areYomiSiblingsSorted((BitSet) yomi[0], (char[]) yomi[2])
+            int flags = (identityTerms ? 1 : 0) | (sortedSiblings ? 2 : 0)
+            def w = makeLeBuffer()
+            w.writeSuccinctSection((BitSet) tango[0])
+            w.writePackedCharSection(packChars((char[]) tango[2]))
+            w.writeSuccinctSection((BitSet) yomi[0])
+            w.writeSuccinctSection((BitSet) yomi[1])
+            w.writePackedCharSection(packChars((char[]) yomi[2]))
+            if (identityTerms) {
+                w.writeIntLE(rawTermIds.length)
+                w.writeIntLE(0)
+            } else {
+                w.writePackedIntSection(packInts(rawTermIds))
+            }
+            w.writeSuccinctSection((BitSet) token[3])
+            w.writeShortArraySection((short[]) token[0])
+            w.writeShortArraySection((short[]) token[1])
+            w.writePackedIntSection(packInts((int[]) token[2]))
+            w.align8()
+            [
+                id: source.id as String,
+                idBytes: (source.id as String).getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                flags: flags,
+                bytes: w.baos.toByteArray(),
+            ]
+        }
+
+        def classifiedStrBuf = makeLeBuffer()
+        def strOffsets = encodedClassified.collect { item ->
+            int off = classifiedStrBuf.baos.size()
+            byte[] b = (byte[]) item.idBytes
+            classifiedStrBuf.baos.write(b)
+            [offset: off, length: b.length]
+        }
+        classifiedStrBuf.align8()
+        byte[] strTableBytes = classifiedStrBuf.baos.toByteArray()
+
+        int kdcHeaderAndDir = 16 + encodedClassified.size() * 20
+        int kdcAlignedDir = (kdcHeaderAndDir + 7) & ~7
+        int kdcStringTableOffset = kdcAlignedDir
+        int kdcCursorOffset = kdcStringTableOffset + strTableBytes.length
+
+        def kdcHeaderBuf = makeLeBuffer()
+        kdcHeaderBuf.baos.write([(byte) 0x4B, (byte) 0x44, (byte) 0x43, (byte) 0x31] as byte[]) // KDC1
+        kdcHeaderBuf.writeIntLE(1)
+        kdcHeaderBuf.writeIntLE(encodedClassified.size())
+        kdcHeaderBuf.writeIntLE(kdcStringTableOffset)
+        encodedClassified.eachWithIndex { item, idx ->
+            int secOff = kdcCursorOffset
+            int secLen = ((byte[]) item.bytes).length
+            kdcCursorOffset += secLen
+            kdcHeaderBuf.writeIntLE(strOffsets[idx].offset as int)
+            kdcHeaderBuf.writeIntLE(strOffsets[idx].length as int)
+            kdcHeaderBuf.writeIntLE(item.flags as int)
+            kdcHeaderBuf.writeIntLE(secOff)
+            kdcHeaderBuf.writeIntLE(secLen)
+        }
+        kdcHeaderBuf.align8()
+
+        def classifiedDest = compactClassifiedDictionaryAsset.get().asFile
+        classifiedDest.parentFile.mkdirs()
+        new BufferedOutputStream(new FileOutputStream(classifiedDest)).withCloseable { output ->
+            output.write(kdcHeaderBuf.baos.toByteArray())
+            output.write(strTableBytes)
+            encodedClassified.each { item ->
+                output.write((byte[]) item.bytes)
+            }
+        }
+        if (classifiedDest.length() <= 0L) {
+            throw new GradleException("Compact classified dictionary was not generated")
         }
 
         def englishReading = readObjects(bundledEnglishReading, true, 4)

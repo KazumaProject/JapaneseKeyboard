@@ -39,6 +39,12 @@ class DictionarySourceResolver @Inject constructor(
         }
     }
 
+    internal fun isBundledAssetReadyForFastMmap(path: String): Boolean {
+        val cache = mappedDictionaryCache ?: return true
+        if (!cache.contains(path)) return true
+        return cache.isCached(path)
+    }
+
     internal suspend fun prepareBundledAssetCache(paths: List<String>) {
         val cache = mappedDictionaryCache ?: return
         val targets = paths.filter(cache::contains)

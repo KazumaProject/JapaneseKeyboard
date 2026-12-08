@@ -3624,9 +3624,82 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         systemNgramEnabled = systemNgramEnabled,
                     )
                 }
+                val revisionBeforeCore = if (::dictionaryOverrideStore.isInitialized) {
+                    dictionaryOverrideStore.currentRevision
+                } else {
+                    Long.MIN_VALUE
+                }
                 val engine = kanaKanjiEngineProvider.get()
+                var syncedRevision = Long.MIN_VALUE
+                var syncedEnglishReadingEnabled: Boolean? = null
+                var shouldMarkRevisionSynced = false
+                if (::dictionaryBinaryReader.isInitialized &&
+                    ::dictionaryOverrideStore.isInitialized &&
+                    ::dictionarySourceResolver.isInitialized
+                ) {
+                    val currentRevision = dictionaryOverrideStore.currentRevision
+                    val englishReadingEnabled =
+                        dictionarySourceResolver.resolveCategoryLoadState(
+                            DictionaryCategory.ENGLISH_READING
+                        ) != DictionaryCategoryLoadState.Disabled
+                    val engineAlreadyInitialized = engine.isInitialOptionalDictionaryStateLoaded()
+                    val engineRevision = engine.currentAppliedOverrideRevision()
+                    if (!engineAlreadyInitialized && currentRevision == revisionBeforeCore) {
+                        if (dictionaryBinaryReader.isBundledClassifiedCacheReadyForFastMmap()) {
+                            val ok = runCatching {
+                                engine.initializeOptionalDictionaryStateFromCurrentSources()
+                            }.onFailure {
+                                Timber.w(it, "Failed to load optional dictionaries during core startup")
+                            }.isSuccess
+                            if (ok) {
+                                syncedRevision = currentRevision
+                                syncedEnglishReadingEnabled = englishReadingEnabled
+                                shouldMarkRevisionSynced = true
+                            }
+                        } else {
+                            // Release build opened before post-update prewarm extracted the 16 MiB
+                            // classified pack: load only `english_reading` (already mapped inside
+                            // `system.compact.kdict`) now so first candidates are never blocked,
+                            // and let Stage 2 / `applyDictionaryOverrideRevisionIfNeeded()` finish
+                            // extracting and attaching classified categories off the critical path.
+                            runCatching {
+                                engine.initializeEnglishReadingStateFromCurrentSources()
+                            }.onFailure {
+                                Timber.w(it, "Failed to load english_reading during core startup")
+                            }
+                        }
+                    } else if (
+                        engineAlreadyInitialized &&
+                        engineRevision == currentRevision &&
+                        engine.isEnglishReadingDictionaryLoaded() == englishReadingEnabled
+                    ) {
+                        syncedRevision = currentRevision
+                        syncedEnglishReadingEnabled = englishReadingEnabled
+                        shouldMarkRevisionSynced = true
+                    } else {
+                        // Existing singleton engine has a stale revision (e.g. IME service recreated
+                        // after dictionary settings changed) or revision advanced mid-load: reapply
+                        // the full Japanese dictionary state before completing startup, and leave
+                        // `lastAppliedDictionaryOverrideRevision` unsynced so English overrides also
+                        // refresh if needed.
+                        runCatching {
+                            engine.applyDictionaryOverrideState(applicationContext)
+                        }.onFailure {
+                            Timber.w(it, "Failed to reapply dictionary overrides during core startup")
+                        }
+                    }
+                }
                 withContext(Dispatchers.Main.immediate) {
                     kanaKanjiEngine = engine
+                    if (shouldMarkRevisionSynced &&
+                        dictionaryOverrideStore.currentRevision == syncedRevision &&
+                        (dictionarySourceResolver.resolveCategoryLoadState(
+                            DictionaryCategory.ENGLISH_READING
+                        ) != DictionaryCategoryLoadState.Disabled) == syncedEnglishReadingEnabled
+                    ) {
+                        lastAppliedDictionaryOverrideRevision = syncedRevision
+                        lastAppliedEnglishReadingEnabled = syncedEnglishReadingEnabled
+                    }
                 }
                 kanaKanjiEngineReady.complete(engine)
                 Timber.d(
@@ -3651,6 +3724,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private suspend fun runPostCoreStartupWarmup(engine: KanaKanjiEngine) {
         runCatching { engine.prewarmNativeEngine() }
         runCatching { LexicalEdgeScorerProvider.get(applicationContext).nativeHandle }
+        if (::dictionaryBinaryReader.isInitialized &&
+            ::dictionaryOverrideStore.isInitialized &&
+            ::dictionarySourceResolver.isInitialized &&
+            !engine.isInitialOptionalDictionaryStateLoaded() &&
+            dictionaryBinaryReader.hasEnabledOptionalBundledCategories()
+        ) {
+            withContext(Dispatchers.Main.immediate) {
+                applyDictionaryOverrideRevisionIfNeeded()
+            }
+        }
         prepareEnglishDictionaryCacheInBackground()
         if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true) {
             runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK) }
@@ -5514,7 +5597,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (initialOptionalStateOnly) {
                     kanaKanjiEngine.initializeOptionalDictionaryStateFromCurrentSources()
                 } else {
-                    kanaKanjiEngine.applyDictionaryOverrideState(applicationContext)
+                    if (kanaKanjiEngine.currentAppliedOverrideRevision() != revisionToApply ||
+                        kanaKanjiEngine.isEnglishReadingDictionaryLoaded() != englishReadingEnabledToApply
+                    ) {
+                        kanaKanjiEngine.applyDictionaryOverrideState(applicationContext)
+                    }
                     englishEngine.reloadDictionariesFromCurrentSources(
                         reader = dictionaryBinaryReader,
                         qwertyGlideInputEnabled = qwertyGlideInputPreference,
@@ -19987,9 +20074,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (inputString.value != displayInput) return
 
-        val beamCandidates = if (deepQuery.chunkLattice != null) {
+        val beamResult = if (deepQuery.chunkLattice != null) {
             runCatching {
-                candidateReranker.decodeChunkLattice(
+                candidateReranker.decodeChunkLatticeWithScores(
                     leftContext = lc,
                     rightContext = rc,
                     rawInput = displayInput,
@@ -19997,10 +20084,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     chunkLattice = deepQuery.chunkLattice,
                     timeoutMs = 300L,
                 )
-            }.getOrDefault(emptyList())
+            }.getOrElse {
+                BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
+            }
         } else {
-            emptyList()
+            BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
         }
+        val beamCandidates = beamResult.candidates
         if (inputString.value != displayInput) return
 
         val baseCandidates = if (deepQuery.candidates.isNotEmpty()) {
@@ -20019,12 +20109,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         val reranked = if (deepPool.size > 1) {
             runCatching {
-                candidateReranker.rerank(
+                candidateReranker.rerankWithPrecomputedScores(
                     leftContext = lc,
                     rightContext = rc,
                     rawInput = displayInput,
                     style = rerankerStyle,
                     candidates = deepPool,
+                    precomputedLmScores = beamResult.finalStepLmScores,
                     timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
                 )
             }.getOrNull()

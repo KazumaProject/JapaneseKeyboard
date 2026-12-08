@@ -14,6 +14,7 @@ import com.kazumaproject.toBitSet
 import java.io.IOException
 import java.io.ObjectInput
 import java.io.ObjectOutput
+import java.nio.ByteBuffer
 import com.kazumaproject.markdownhelperkeyboard.converter.louds.loudsChildPosition
 import java.util.BitSet
 
@@ -30,7 +31,22 @@ class LOUDSWithTermId {
         }
     val labelsTemp: MutableList<Char> = arrayListOf()
     var termIds: MutableList<Int> = arrayListOf()
-    var termIdsSaved: IntArray = intArrayOf()
+    private var termIdsArray: IntArray = intArrayOf()
+    private var mappedTermIds: ByteBuffer? = null
+    private var mappedTermIdCount: Int = 0
+    var termIdsSaved: IntArray
+        get() = mappedTermIds?.let { buf -> IntArray(mappedTermIdCount) { buf.getInt(it shl 2) } }
+            ?: termIdsArray
+        set(value) {
+            mappedTermIds = null
+            mappedTermIdCount = 0
+            termIdsArray = value
+        }
+    private val termIdCount: Int
+        get() = if (mappedTermIds != null) mappedTermIdCount else termIdsArray.size
+
+    private fun termIdAt(index: Int): Int =
+        mappedTermIds?.getInt(index shl 2) ?: termIdsArray[index]
     var isLeaf: BitSet = BitSet()
     val isLeafTemp: MutableList<Boolean> = arrayListOf()
 
@@ -67,7 +83,21 @@ class LOUDSWithTermId {
         this.LBS = LBS
         labelStorage = labels
         this.isLeaf = isLeaf
-        this.termIdsSaved = termIdsList
+        this.termIdsArray = termIdsList
+    }
+
+    internal constructor(
+        LBS: BitSet,
+        labels: EnglishLoudsLabels,
+        isLeaf: BitSet,
+        mappedTermIds: ByteBuffer,
+        mappedTermIdCount: Int,
+    ) {
+        this.LBS = LBS
+        labelStorage = labels
+        this.isLeaf = isLeaf
+        this.mappedTermIds = mappedTermIds
+        this.mappedTermIdCount = mappedTermIdCount
     }
 
     fun convertListToBitSet() {
@@ -215,8 +245,8 @@ class LOUDSWithTermId {
     ): Int {
         if (!isTerminalNodeIndex(nodeIndex)) return -1
         val firstNodeId: Int = isLeaf.rank1Common(nodeIndex, rank1Array) - 1
-        if (firstNodeId !in termIdsSaved.indices) return -1
-        return termIdsSaved[firstNodeId]
+        if (firstNodeId !in 0 until termIdCount) return -1
+        return termIdAt(firstNodeId)
     }
 
     fun getTermId(
@@ -225,8 +255,8 @@ class LOUDSWithTermId {
     ): Int {
         if (!isTerminalNodeIndex(nodeIndex)) return -1
         val firstNodeId: Int = succinctBitVector.rank1(nodeIndex) - 1
-        if (firstNodeId !in termIdsSaved.indices) return -1
-        return termIdsSaved[firstNodeId]
+        if (firstNodeId !in 0 until termIdCount) return -1
+        return termIdAt(firstNodeId)
     }
 
     fun getTermIdShortArray(
@@ -235,8 +265,8 @@ class LOUDSWithTermId {
     ): Short {
         if (!isTerminalNodeIndex(nodeIndex)) return -1
         val firstNodeId: Int = isLeaf.rank1CommonShort(nodeIndex, rank1Array) - 1
-        if (firstNodeId !in termIdsSaved.indices) return -1
-        val firstTermId: Int = termIdsSaved[firstNodeId]
+        if (firstNodeId !in 0 until termIdCount) return -1
+        val firstTermId: Int = termIdAt(firstNodeId)
         return firstTermId.toShort()
     }
 
@@ -246,8 +276,8 @@ class LOUDSWithTermId {
     ): Short {
         if (!isTerminalNodeIndex(nodeIndex)) return -1
         val firstNodeId: Int = succinctBitVector.rank1(nodeIndex) - 1
-        if (firstNodeId !in termIdsSaved.indices) return -1
-        val firstTermId: Int = termIdsSaved[firstNodeId]
+        if (firstNodeId !in 0 until termIdCount) return -1
+        val firstTermId: Int = termIdAt(firstNodeId)
         return firstTermId.toShort()
     }
 

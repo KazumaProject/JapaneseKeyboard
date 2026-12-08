@@ -1039,8 +1039,12 @@ object AppPreference {
     private val JOINT_IME_RERANKER_STYLE =
         Pair("joint_ime_reranker_style_preference", "standard")
 
+    internal fun defaultNazunaThreads(
+        availableProcessors: Int = Runtime.getRuntime().availableProcessors(),
+    ): Int = com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker.defaultNazunaThreads(availableProcessors)
+
     private val JOINT_IME_RERANKER_THREADS =
-        Pair("joint_ime_reranker_threads_preference", "2")
+        Pair("joint_ime_reranker_threads_preference", defaultNazunaThreads().toString())
 
     private val JOINT_IME_RERANKER_MAX_CANDIDATES =
         Pair("joint_ime_reranker_max_candidates_preference", "5")
@@ -5265,14 +5269,15 @@ object AppPreference {
 
     var joint_ime_reranker_threads_preference: Int
         get() {
+            val defaultThreads = defaultNazunaThreads()
             val parsed = runCatching {
                 preferences.getString(
                     JOINT_IME_RERANKER_THREADS.first,
-                    JOINT_IME_RERANKER_THREADS.second
+                    defaultThreads.toString()
                 )?.toIntOrNull()
             }.getOrNull() ?: runCatching {
-                preferences.getInt(JOINT_IME_RERANKER_THREADS.first, 2)
-            }.getOrNull() ?: 2
+                preferences.getInt(JOINT_IME_RERANKER_THREADS.first, defaultThreads)
+            }.getOrNull() ?: defaultThreads
             return parsed.coerceIn(1, 4)
         }
         set(value) = preferences.edit {

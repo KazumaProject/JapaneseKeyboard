@@ -994,7 +994,11 @@ class KanaKanjiEngine {
 
     private fun loadClassifiedDictionaries(reader: DictionaryBinaryReader): Map<DictionaryCategory, TripleDictionaryData> =
         ClassifiedDictionaries.all.mapNotNull { spec ->
-            loadOptionalTripleDictionary(reader, spec.category)?.let { spec.category to it }
+            runCatching {
+                loadOptionalTripleDictionary(reader, spec.category)
+            }.onFailure { error ->
+                Timber.w(error, "Skipping unreadable classified dictionary: %s", spec.id)
+            }.getOrNull()?.let { spec.category to it }
         }.toMap()
 
     private fun activeClassifiedDictionaries(categories: Set<DictionaryCategory>) =
@@ -1197,6 +1201,7 @@ class KanaKanjiEngine {
         val newClassified = loadClassifiedDictionaries(reader)
         val newEnglishReading = loadEnglishReadingDictionary(reader)
         synchronized(this) {
+            if (reader.currentRevision != revisionToApply) return
             assignEnglishReadingDictionary(newEnglishReading)
             classifiedDictionaries = newClassified
             appliedOverrideRevision = revisionToApply
@@ -1204,8 +1209,30 @@ class KanaKanjiEngine {
         }
     }
 
+    /**
+     * Loads only `english_reading` (which lives inside the already-mapped `system.compact.kdict`)
+     * without touching `classified.compact.kdict`. Used on cold start when the compressed
+     * classified pack is not yet extracted on disk so first Japanese candidates are never blocked
+     * on 16 MiB archive decompression.
+     */
+    fun initializeEnglishReadingStateFromCurrentSources() {
+        val reader = checkNotNull(dictionaryBinaryReader) {
+            "DictionaryBinaryReader must be configured before optional dictionaries"
+        }
+        val newEnglishReading = loadEnglishReadingDictionary(reader)
+        synchronized(this) {
+            assignEnglishReadingDictionary(newEnglishReading)
+        }
+    }
+
     fun isInitialOptionalDictionaryStateLoaded(): Boolean =
         initialOptionalDictionaryStateLoaded
+
+    fun currentAppliedOverrideRevision(): Long? =
+        appliedOverrideRevision
+
+    fun isEnglishReadingDictionaryLoaded(): Boolean =
+        englishReadingDictionary != null
 
     private fun loadOptionalTripleDictionary(
         reader: DictionaryBinaryReader,
@@ -1225,7 +1252,11 @@ class KanaKanjiEngine {
         ) {
             null
         } else {
-            loadTripleDictionary(reader, DictionaryCategory.ENGLISH_READING)
+            runCatching {
+                loadTripleDictionary(reader, DictionaryCategory.ENGLISH_READING)
+            }.onFailure { error ->
+                Timber.w(error, "Skipping unreadable english_reading dictionary")
+            }.getOrNull()
         }
 
     private fun loadTripleDictionary(

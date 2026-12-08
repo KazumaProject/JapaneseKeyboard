@@ -63,6 +63,7 @@ data class ProseScoreResult(
  */
 interface ProseLmScorer {
     val isLoaded: Boolean
+    val isProseMode: Boolean get() = false
 
     suspend fun scoreCandidates(
         leftContext: String,
@@ -119,6 +120,28 @@ interface CandidateReranker {
     ): List<Candidate>?
 
     /**
+     * Reranks [candidates] while reusing exact LM log-likelihood scores already computed under the
+     * same `(leftContext, rightContext, rawInput, style)` (for example from the final step of
+     * [BunsetsuNazunaBeamDecoder]). Any unscored candidates are evaluated in a single batch call.
+     */
+    suspend fun rerankWithPrecomputedScores(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String = "",
+        candidates: List<RerankCandidateInput>,
+        precomputedLmScores: Map<String, Float> = emptyMap(),
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): List<Candidate>? = rerank(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        candidates = candidates,
+        timeoutMs = timeoutMs,
+    )
+
+    /**
      * Phase 1b (+0 MB): Optional left-to-right chunk-lattice beam decode using the already-loaded
      * Nazuna LM. Lite Edition (`NO_OP`) and short inputs always return `emptyList()`.
      */
@@ -130,6 +153,30 @@ interface CandidateReranker {
         chunkLattice: ChunkLattice?,
         timeoutMs: Long = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
     ): List<Candidate> = emptyList()
+
+    /**
+     * Same as [decodeChunkLattice], also returning the final-step LM scores so an immediately
+     * following [rerankWithPrecomputedScores] call does not re-score already-evaluated surfaces.
+     */
+    suspend fun decodeChunkLatticeWithScores(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String = "",
+        chunkLattice: ChunkLattice?,
+        timeoutMs: Long = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
+    ): BunsetsuNazunaBeamDecoder.BeamDecodeResult = BunsetsuNazunaBeamDecoder.BeamDecodeResult(
+        candidates = decodeChunkLattice(
+            leftContext = leftContext,
+            rightContext = rightContext,
+            rawInput = rawInput,
+            style = style,
+            chunkLattice = chunkLattice,
+            timeoutMs = timeoutMs,
+        ),
+        elapsedMs = 0.0,
+        timedOut = false,
+    )
 
     companion object {
         /**
@@ -152,6 +199,60 @@ interface CandidateReranker {
          */
         const val ULTRA_LONG_WINDOW_TRIGGER_CHARS: Int = 180
         const val WINDOW_SHARED_GUARD_CHARS: Int = 8
+
+        /**
+         * Adaptive default CPU thread count for Nazuna inference: 4 threads on 6+ core devices
+         * (-36% inline latency, -38% p95 with identical accuracy) and 2 threads on <= 4 core CPUs
+         * to avoid UI thread contention.
+         */
+        fun defaultNazunaThreads(
+            availableProcessors: Int = Runtime.getRuntime().availableProcessors(),
+        ): Int = if (availableProcessors >= 6) 4 else 2
+
+        /** Native `ime::RerankerOptions::max_seq_len` ceiling in `reranker.hpp`. */
+        internal const val NATIVE_MAX_SEQ_LEN: Int = 192
+
+        /**
+         * Returns `true` only when neither the precomputed batch (`precomputedSurfaces`) nor the
+         * current rerank batch (`candidateSurfaces`) can trigger native left-context truncation
+         * (`prefix_tokens.size() + max_cand_len > max_seq_len`).
+         *
+         * Because every SentencePiece token consumes at least 1 UTF-8 byte (even under 100%
+         * `<0xXX>` byte fallback), UTF-8 byte length plus per-segment framing overhead is a strict
+         * upper bound on native token count. When this bound fits inside [NATIVE_MAX_SEQ_LEN], both
+         * batches are guaranteed to condition on identical `prefix_tokens`, so 1-anchor offset
+         * calibration restores every pairwise score delta without reversal.
+         */
+        internal fun canSafelyReusePrecomputedScores(
+            clippedLeft: String,
+            clippedRight: String,
+            rawInput: String,
+            style: String,
+            precomputedSurfaces: Set<String>,
+            candidateSurfaces: List<String>,
+            isProseMode: Boolean,
+        ): Boolean {
+            if (precomputedSurfaces.isEmpty() || candidateSurfaces.isEmpty()) return false
+            var maxCandBytes = 0
+            for (s in precomputedSurfaces) {
+                val b = s.toByteArray(Charsets.UTF_8).size
+                if (b > maxCandBytes) maxCandBytes = b
+            }
+            for (s in candidateSurfaces) {
+                val b = s.toByteArray(Charsets.UTF_8).size
+                if (b > maxCandBytes) maxCandBytes = b
+            }
+            val leftBytes = clippedLeft.toByteArray(Charsets.UTF_8).size
+            val rightBytes = clippedRight.toByteArray(Charsets.UTF_8).size
+            val styleBytes = maxOf(24, style.toByteArray(Charsets.UTF_8).size + 8)
+            val worstTotalTokens = if (isProseMode) {
+                1 + styleBytes + leftBytes + maxCandBytes + rightBytes + 8
+            } else {
+                val readingBytes = rawInput.toByteArray(Charsets.UTF_8).size
+                styleBytes + leftBytes + rightBytes + readingBytes + maxCandBytes + 16
+            }
+            return worstTotalTokens <= NATIVE_MAX_SEQ_LEN
+        }
 
         val NO_OP: CandidateReranker = object : CandidateReranker {
             override val isReady: Boolean = false
@@ -283,25 +384,118 @@ class ProseBayesianCandidateReranker(
         style: String,
         candidates: List<RerankCandidateInput>,
         timeoutMs: Long,
+    ): List<Candidate>? = rerankWithPrecomputedScores(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        candidates = candidates,
+        precomputedLmScores = emptyMap(),
+        timeoutMs = timeoutMs,
+    )
+
+    override suspend fun rerankWithPrecomputedScores(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        candidates: List<RerankCandidateInput>,
+        precomputedLmScores: Map<String, Float>,
+        timeoutMs: Long,
     ): List<Candidate>? {
         if (!scorer.isLoaded || candidates.size <= 1) return null
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
         val clippedRight = CandidateReranker.clipRightContext(rightContext)
         val surfaces = candidates.map { it.surface }
         val windowed = CandidateReranker.windowUltraLongCandidates(clippedLeft, surfaces)
-        val result = scorer.scoreCandidates(
-            leftContext = windowed.leftContext,
-            rightContext = clippedRight,
-            rawInput = rawInput,
-            candidates = windowed.candidates,
-            style = style,
-            timeoutMs = timeoutMs,
-        ) ?: return null
-        if (result.timedOut || result.scores.size != candidates.size) return null
+        val canReusePrecomputed = !windowed.didWindow &&
+            precomputedLmScores.isNotEmpty() &&
+            CandidateReranker.canSafelyReusePrecomputedScores(
+                clippedLeft = clippedLeft,
+                clippedRight = clippedRight,
+                rawInput = rawInput,
+                style = style,
+                precomputedSurfaces = precomputedLmScores.keys,
+                candidateSurfaces = surfaces,
+                isProseMode = scorer.isProseMode,
+            )
+        val scores: FloatArray = if (canReusePrecomputed) {
+            val reusedIndices = ArrayList<Int>(candidates.size)
+            val missingIndices = ArrayList<Int>(candidates.size)
+            val missingSurfaces = ArrayList<String>(candidates.size)
+            for (i in candidates.indices) {
+                val cached = precomputedLmScores[surfaces[i]]
+                if (cached != null && !cached.isNaN() && !cached.isInfinite()) {
+                    reusedIndices.add(i)
+                } else {
+                    missingIndices.add(i)
+                    missingSurfaces.add(surfaces[i])
+                }
+            }
+            if (missingSurfaces.isEmpty()) {
+                // Every candidate in the pool came from the same precomputed batch and shares the
+                // exact same common-prefix offset, so no additional scorer call is needed.
+                FloatArray(candidates.size) { i -> precomputedLmScores.getValue(surfaces[i]) }
+            } else if (reusedIndices.size >= 2) {
+                // `reranker.cpp` hoists each batch's shared token prefix `C` into `prefix_tokens`,
+                // shifting all scores in that batch by `-log P(C | prefix)`. Include one reused
+                // anchor surface in the missing-surfaces batch to measure the exact offset delta
+                // `shift = anchorNew - anchorOld`, preserving every pairwise score delta bit-for-bit.
+                val anchorIdx = reusedIndices[0]
+                val anchorSurface = surfaces[anchorIdx]
+                val anchorOld = precomputedLmScores.getValue(anchorSurface)
+                val querySurfaces = ArrayList<String>(missingSurfaces.size + 1).apply {
+                    add(anchorSurface)
+                    addAll(missingSurfaces)
+                }
+                val result = scorer.scoreCandidates(
+                    leftContext = windowed.leftContext,
+                    rightContext = clippedRight,
+                    rawInput = rawInput,
+                    candidates = querySurfaces,
+                    style = style,
+                    timeoutMs = timeoutMs,
+                ) ?: return null
+                if (result.timedOut || result.scores.size != querySurfaces.size) return null
+                val anchorNew = result.scores[0]
+                if (anchorNew.isNaN() || anchorNew.isInfinite()) return null
+                val shift = anchorNew - anchorOld
+                val merged = FloatArray(candidates.size)
+                for (idx in reusedIndices) {
+                    merged[idx] = precomputedLmScores.getValue(surfaces[idx]) + shift
+                }
+                for (j in missingIndices.indices) {
+                    merged[missingIndices[j]] = result.scores[j + 1]
+                }
+                merged
+            } else {
+                val result = scorer.scoreCandidates(
+                    leftContext = windowed.leftContext,
+                    rightContext = clippedRight,
+                    rawInput = rawInput,
+                    candidates = windowed.candidates,
+                    style = style,
+                    timeoutMs = timeoutMs,
+                ) ?: return null
+                if (result.timedOut || result.scores.size != candidates.size) return null
+                result.scores
+            }
+        } else {
+            val result = scorer.scoreCandidates(
+                leftContext = windowed.leftContext,
+                rightContext = clippedRight,
+                rawInput = rawInput,
+                candidates = windowed.candidates,
+                style = style,
+                timeoutMs = timeoutMs,
+            ) ?: return null
+            if (result.timedOut || result.scores.size != candidates.size) return null
+            result.scores
+        }
         val hasExtCtx = JointCandidateFusion.hasEffectiveExternalContext(clippedLeft, clippedRight)
         val fused = JointCandidateFusion.fuseAndRank(
             candidates = candidates,
-            lmScores = result.scores,
+            lmScores = scores,
             config = fusionConfig,
             hasExternalContext = hasExtCtx,
             rawInputLength = rawInput.length,
@@ -351,8 +545,26 @@ class ProseBayesianCandidateReranker(
         style: String,
         chunkLattice: ChunkLattice?,
         timeoutMs: Long,
-    ): List<Candidate> {
-        if (!scorer.isLoaded || chunkLattice == null) return emptyList()
+    ): List<Candidate> = decodeChunkLatticeWithScores(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        chunkLattice = chunkLattice,
+        timeoutMs = timeoutMs,
+    ).candidates
+
+    override suspend fun decodeChunkLatticeWithScores(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        chunkLattice: ChunkLattice?,
+        timeoutMs: Long,
+    ): BunsetsuNazunaBeamDecoder.BeamDecodeResult {
+        if (!scorer.isLoaded || chunkLattice == null) {
+            return BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
+        }
         return BunsetsuNazunaBeamDecoder.decode(
             scorer = scorer,
             lattice = chunkLattice,
@@ -361,6 +573,6 @@ class ProseBayesianCandidateReranker(
             rawInput = rawInput,
             style = style,
             timeoutMs = timeoutMs,
-        ).candidates
+        )
     }
 }

@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.compact
 
 import android.content.res.AssetFileDescriptor
+import com.kazumaproject.markdownhelperkeyboard.converter.bitset.MappedBitSet
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SparseEnglishBitVector
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
 import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.EnglishLoudsLabels
@@ -74,30 +75,45 @@ internal object BundledEnglishDictionaryReader {
         return result
     }
 
-    private fun BitSet.withoutSpareCapacity(): BitSet =
-        if (size() == (length() + Long.SIZE_BITS - 1) / Long.SIZE_BITS * Long.SIZE_BITS) this
-        else BitSet.valueOf(toLongArray())
+    private fun BitSet.withoutSpareCapacity(): BitSet = when {
+        this is MappedBitSet -> this
+        size() == (length() + Long.SIZE_BITS - 1) / Long.SIZE_BITS * Long.SIZE_BITS -> this
+        else -> BitSet.valueOf(toLongArray())
+    }
 
     fun readReading(descriptor: AssetFileDescriptor): LOUDSWithTermId = readReading(map(descriptor))
 
-    internal fun readReading(source: ByteBuffer): LOUDSWithTermId = read(source, 0x4B455232) {
-        val lbs = readBitSet()
-        val leaves = readBitSet()
-        LOUDSWithTermId(lbs, readLabels(), leaves, readIntArray())
+    internal fun readReading(
+        source: ByteBuffer,
+        validateLabelIndices: Boolean = true,
+    ): LOUDSWithTermId = read(source, 0x4B455232) {
+        val lbs = readMappedBitSet()
+        val leaves = readMappedBitSet()
+        val labels = readMappedLabels(validateLabelIndices)
+        val (termIdsBuf, termCount) = readIntSlice()
+        LOUDSWithTermId(lbs, labels, leaves, termIdsBuf, termCount)
     }
 
     fun readWord(descriptor: AssetFileDescriptor): LOUDS = readWord(map(descriptor))
 
-    internal fun readWord(source: ByteBuffer): LOUDS = read(source, 0x4B455732) {
-        val lbs = readBitSet()
-        val leaves = readBitSet()
-        LOUDS(lbs, readLabels(), leaves)
+    internal fun readWord(
+        source: ByteBuffer,
+        validateLabelIndices: Boolean = true,
+    ): LOUDS = read(source, 0x4B455732) {
+        val lbs = readMappedBitSet()
+        val leaves = readMappedBitSet()
+        LOUDS(lbs, readMappedLabels(validateLabelIndices), leaves)
     }
 
     fun readToken(descriptor: AssetFileDescriptor): TokenArray = readToken(map(descriptor))
 
     internal fun readToken(source: ByteBuffer): TokenArray = read(source, 0x4B455431) {
-        TokenArray.fromArrays(readShortArray(), readIntArray(), readBitSet())
+        val (wordCostsBuf, costCount) = readShortSlice()
+        val (nodeIdsBuf, nidCount) = readIntSlice()
+        require(costCount == nidCount) {
+            "English token cost/node size mismatch: $costCount != $nidCount"
+        }
+        TokenArray.fromMapped(wordCostsBuf, nodeIdsBuf, costCount, readMappedBitSet())
     }
 
     private inline fun <T> read(
@@ -133,6 +149,20 @@ internal object BundledEnglishDictionaryReader {
 
         fun readSuccinctBitVector(bitSet: BitSet, format: Int): SuccinctBitVector {
             val totalOnes = readInt()
+            if (bitSet is MappedBitSet) {
+                val (bigBlockRanksBuf, blockCount) = readIntSlice()
+                if (format == DENSE_INDEX) {
+                    val smallSize = readSizedCount(Byte.SIZE_BYTES)
+                    take(smallSize)
+                }
+                return SuccinctBitVector.fromMapped(
+                    wordsBuf = bitSet.wordsBuf,
+                    wordCount = bitSet.wordCount,
+                    bigBlockRanksBuf = bigBlockRanksBuf,
+                    bigBlockCount = blockCount,
+                    totalOnes = totalOnes,
+                )
+            }
             if (format == SPARSE_INDEX) return SparseEnglishBitVector(bitSet, readIntArray(), totalOnes)
             return SuccinctBitVector.fromPrecomputed(
                 bitSet = bitSet,
@@ -142,10 +172,9 @@ internal object BundledEnglishDictionaryReader {
             )
         }
 
-        fun readBitSet(): BitSet {
+        fun readMappedBitSet(): MappedBitSet {
             val size = readSizedCount(Long.SIZE_BYTES)
-            val words = LongArray(size).also { take(size * Long.SIZE_BYTES).asLongBuffer().get(it) }
-            return BitSet.valueOf(words)
+            return MappedBitSet(take(size * Long.SIZE_BYTES), size)
         }
 
         fun readCharArray(): CharArray {
@@ -153,24 +182,32 @@ internal object BundledEnglishDictionaryReader {
             return CharArray(size).also { take(size * Char.SIZE_BYTES).asCharBuffer().get(it) }
         }
 
-        fun readLabels(): EnglishLoudsLabels {
+        fun readMappedLabels(validateIndices: Boolean): EnglishLoudsLabels {
             val alphabet = readCharArray()
             require(alphabet.size <= 256) { "Invalid English label alphabet" }
-            if (alphabet.isEmpty()) return EnglishLoudsLabels.Chars(readCharArray())
-            // Keep the bundled alphabet indices rather than expanding each into a UTF-16 char.
-            val indices = readByteArray()
-            if (alphabet.size < 256) {
-                for (value in indices) {
-                    val index = value.toInt() and 0xff
+            if (alphabet.isEmpty()) {
+                val count = readSizedCount(Char.SIZE_BYTES)
+                return EnglishLoudsLabels.MappedChars(take(count * Char.SIZE_BYTES), count)
+            }
+            val count = readSizedCount(Byte.SIZE_BYTES)
+            val indices = take(count)
+            if (validateIndices && alphabet.size < 256) {
+                for (i in 0 until count) {
+                    val index = indices.get(i).toInt() and 0xff
                     require(index < alphabet.size) { "Invalid English label index: $index" }
                 }
             }
-            return EnglishLoudsLabels.Indexed(indices, alphabet)
+            return EnglishLoudsLabels.MappedIndexed(indices, count, alphabet)
         }
 
-        fun readShortArray(): ShortArray {
+        fun readShortSlice(): Pair<ByteBuffer, Int> {
             val size = readSizedCount(Short.SIZE_BYTES)
-            return ShortArray(size).also { take(size * Short.SIZE_BYTES).asShortBuffer().get(it) }
+            return take(size * Short.SIZE_BYTES) to size
+        }
+
+        fun readIntSlice(): Pair<ByteBuffer, Int> {
+            val size = readSizedCount(Int.SIZE_BYTES)
+            return take(size * Int.SIZE_BYTES) to size
         }
 
         fun readIntArray(): IntArray {

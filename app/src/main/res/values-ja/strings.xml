@@ -1193,7 +1193,7 @@
     <string name="joint_ime_reranker_style_none">指定なし（自然な文脈優先）</string>
     <string name="joint_ime_reranker_threads_preference_title">推論スレッド数</string>
     <string name="joint_ime_reranker_threads_1">1 スレッド（省電力）</string>
-    <string name="joint_ime_reranker_threads_2">2 スレッド（推奨・高速）</string>
+    <string name="joint_ime_reranker_threads_2">2 スレッド</string>
     <string name="joint_ime_reranker_threads_3">3 スレッド</string>
     <string name="joint_ime_reranker_threads_4">4 スレッド</string>
     <string name="joint_ime_reranker_max_candidates_preference_title">再ランキング候補数（K）</string>

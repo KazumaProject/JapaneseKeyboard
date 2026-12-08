@@ -313,7 +313,6 @@
             app:useSimpleSummaryProvider="true" />
 
         <ListPreference
-            android:defaultValue="2"
             android:dependency="enable_joint_ime_reranker_preference"
             android:dialogTitle="@string/joint_ime_reranker_threads_preference_title"
             android:entries="@array/joint_ime_reranker_threads_entries"
