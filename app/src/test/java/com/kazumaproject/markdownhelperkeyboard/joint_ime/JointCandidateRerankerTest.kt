@@ -1096,4 +1096,63 @@ class JointCandidateRerankerTest {
         )!!
         assertEquals("こんにちは", fused.first().input.surface)
     }
+
+    @Test
+    fun duplicateLayerBVerifiedMergePreservesCleanIncumbentProvenance() {
+        // Input `からい`: Layer A Rank #1 is clean exact-reading `辛い` (`からい`, mask=0).
+        // When Layer B also produces `辛い` from rewritten reading `つらい` with a lower calibrated
+        // Viterbi cost, merging must preserve `辛い`'s CLEAN exact-reading provenance so
+        // JointCandidateFusion keeps `incumbentIsClean == true` and does not let a flick-typo
+        // challenger (`軽い`) hijack Rank #1.
+        val layerA = listOf(
+            cand("辛い", 7000, "からい", 3, mask = ConversionCorrection.NONE),
+            cand("からい", 7600, "からい", 3, mask = ConversionCorrection.NONE),
+            cand("軽い", 7100, "かるい", 3, mask = ConversionCorrection.JAPANESE_FLICK),
+        )
+        val layerBCand = cand("辛い", 4800, "つらい", 3, mask = ConversionCorrection.NONE)
+        val rc = ReadingCandidate(
+            reading = "つらい",
+            confidence = 0.90f,
+            maxKeepProbAtEdits = 0.10f,
+            editCount = 1,
+            isPrimary = true,
+            viaTwoAxis = false,
+            viaBranch = false,
+        )
+        val verified = listOf(
+            ViterbiCorrectionVerifier.VerifiedCandidate(
+                candidate = layerBCand,
+                readingCandidate = rc,
+                viterbiScore = 4800, // calibrated = 4800 + 1800 = 6600 < 7000
+                costImprovement = 400,
+                combinedRankScore = 4800,
+            ),
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "からい",
+            layerACandidates = layerA,
+            layerBVerified = verified,
+            maxPoolSize = 3,
+        )
+        assertEquals(3, pool.size)
+        val tsurai = pool.first()
+        assertEquals("辛い", tsurai.surface)
+        assertEquals(6600, tsurai.viterbiCost)
+        assertEquals(
+            "Clean exact-reading incumbent must remain CLEAN after duplicate Layer B merge",
+            JointCandidateFusion.EditChannel.CLEAN,
+            JointCandidateFusion.classifyChannel(tsurai),
+        )
+        assertEquals("からい", tsurai.reading)
+
+        // With `軽い` having a modest LM edge (+2.0 nats, far below cleanTypoNatGate=6.50),
+        // `辛い` must remain Rank #1 instead of losing to flick-typo `軽い`.
+        val fused = JointCandidateFusion.fuseAndRank(
+            candidates = pool,
+            lmScores = floatArrayOf(-10.0f, -11.5f, -8.0f),
+            hasExternalContext = false,
+            rawInputLength = 3,
+        )!!
+        assertEquals("辛い", fused.first().input.surface)
+    }
 }
