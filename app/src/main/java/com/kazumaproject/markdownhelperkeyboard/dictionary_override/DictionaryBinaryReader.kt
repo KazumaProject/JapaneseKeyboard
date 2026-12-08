@@ -42,6 +42,7 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.ObjectInputStream
+import java.nio.ByteBuffer
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -79,10 +80,13 @@ class DictionaryBinaryReader @Inject constructor(
     private var compactSystemDictionaryLoadAttempted = false
 
     @Volatile
-    private var compactClassifiedDictionaryCache: CompactClassifiedDictionary? = null
+    private var compactClassifiedBufferCache: ByteBuffer? = null
 
     @Volatile
-    private var compactClassifiedDictionaryLoadAttempted = false
+    private var compactClassifiedBufferLoadAttempted = false
+
+    @Volatile
+    private var compactClassifiedCache: CompactClassifiedCache? = null
 
     @Volatile
     private var compactEnglishDictionaryCache: CompactEnglishDictionary? = null
@@ -432,28 +436,57 @@ class DictionaryBinaryReader @Inject constructor(
     }
 
     private fun compactBundledClassifiedDictionary(): CompactClassifiedDictionary? {
-        if (compactClassifiedDictionaryLoadAttempted) return compactClassifiedDictionaryCache
+        val posTable = loadPosTable()
+        val cached = compactClassifiedCache
+        if (cached != null &&
+            cached.leftIds === posTable.leftIds &&
+            cached.rightIds === posTable.rightIds
+        ) {
+            return cached.dictionary
+        }
         return synchronized(compactClassifiedLock) {
-            if (compactClassifiedDictionaryLoadAttempted) return@synchronized compactClassifiedDictionaryCache
-            val loaded = runCatching {
-                val (leftIds, rightIds) = loadBundledPosTable()
-                    ?: loadPosTable().let { it.leftIds to it.rightIds }
-                resolver.readBundledAssetBuffer(COMPACT_CLASSIFIED_DICTIONARY_ASSET) { buffer ->
-                    CompactClassifiedDictionaryReader.read(
-                        source = buffer,
-                        sharedLeftIds = leftIds,
-                        sharedRightIds = rightIds,
+            val current = compactClassifiedCache
+            if (current != null &&
+                current.leftIds === posTable.leftIds &&
+                current.rightIds === posTable.rightIds
+            ) {
+                return@synchronized current.dictionary
+            }
+            val buffer = if (compactClassifiedBufferLoadAttempted) {
+                compactClassifiedBufferCache
+            } else {
+                val loadedBuffer = runCatching {
+                    resolver.readBundledAssetBuffer(COMPACT_CLASSIFIED_DICTIONARY_ASSET) { it }
+                }.onFailure { error ->
+                    Timber.w(
+                        error,
+                        "Compact classified dictionary is unavailable. Falling back to serialized assets.",
                     )
-                }
+                }.getOrNull()
+                compactClassifiedBufferCache = loadedBuffer
+                compactClassifiedBufferLoadAttempted = true
+                loadedBuffer
+            } ?: return@synchronized null
+
+            val dictionary = runCatching {
+                CompactClassifiedDictionaryReader.read(
+                    source = buffer,
+                    sharedLeftIds = posTable.leftIds,
+                    sharedRightIds = posTable.rightIds,
+                )
             }.onFailure { error ->
                 Timber.w(
                     error,
-                    "Compact classified dictionary is unavailable. Falling back to serialized assets.",
+                    "Compact classified dictionary failed to bind POS table. Falling back to serialized assets.",
                 )
-            }.getOrNull()
-            compactClassifiedDictionaryCache = loaded
-            compactClassifiedDictionaryLoadAttempted = true
-            loaded
+            }.getOrNull() ?: return@synchronized null
+
+            compactClassifiedCache = CompactClassifiedCache(
+                leftIds = posTable.leftIds,
+                rightIds = posTable.rightIds,
+                dictionary = dictionary,
+            )
+            dictionary
         }
     }
 
@@ -658,6 +691,12 @@ class DictionaryBinaryReader @Inject constructor(
             } ?: 0L
         }
     }
+
+    private data class CompactClassifiedCache(
+        val leftIds: ShortArray,
+        val rightIds: ShortArray,
+        val dictionary: CompactClassifiedDictionary,
+    )
 
     private data class ConnectionMatrixCache(
         val revision: Long,

@@ -3624,35 +3624,68 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         systemNgramEnabled = systemNgramEnabled,
                     )
                 }
+                val revisionBeforeCore = if (::dictionaryOverrideStore.isInitialized) {
+                    dictionaryOverrideStore.currentRevision
+                } else {
+                    Long.MIN_VALUE
+                }
                 val engine = kanaKanjiEngineProvider.get()
-                var optionalInitialized = false
-                var optionalRevision = Long.MIN_VALUE
-                var optionalEnglishReadingEnabled: Boolean? = null
+                var syncedRevision = Long.MIN_VALUE
+                var syncedEnglishReadingEnabled: Boolean? = null
+                var shouldMarkRevisionSynced = false
                 if (::dictionaryBinaryReader.isInitialized &&
                     ::dictionaryOverrideStore.isInitialized &&
                     ::dictionarySourceResolver.isInitialized
                 ) {
-                    optionalRevision = dictionaryOverrideStore.currentRevision
-                    optionalEnglishReadingEnabled =
+                    val currentRevision = dictionaryOverrideStore.currentRevision
+                    val englishReadingEnabled =
                         dictionarySourceResolver.resolveCategoryLoadState(
                             DictionaryCategory.ENGLISH_READING
                         ) != DictionaryCategoryLoadState.Disabled
-                    optionalInitialized = runCatching {
-                        engine.initializeOptionalDictionaryStateFromCurrentSources()
-                    }.onFailure {
-                        Timber.w(it, "Failed to load optional dictionaries during core startup")
-                    }.isSuccess
+                    val engineAlreadyInitialized = engine.isInitialOptionalDictionaryStateLoaded()
+                    val engineRevision = engine.currentAppliedOverrideRevision()
+                    if (!engineAlreadyInitialized && currentRevision == revisionBeforeCore) {
+                        val ok = runCatching {
+                            engine.initializeOptionalDictionaryStateFromCurrentSources()
+                        }.onFailure {
+                            Timber.w(it, "Failed to load optional dictionaries during core startup")
+                        }.isSuccess
+                        if (ok) {
+                            syncedRevision = currentRevision
+                            syncedEnglishReadingEnabled = englishReadingEnabled
+                            shouldMarkRevisionSynced = true
+                        }
+                    } else if (
+                        engineAlreadyInitialized &&
+                        engineRevision == currentRevision &&
+                        engine.isEnglishReadingDictionaryLoaded() == englishReadingEnabled
+                    ) {
+                        syncedRevision = currentRevision
+                        syncedEnglishReadingEnabled = englishReadingEnabled
+                        shouldMarkRevisionSynced = true
+                    } else {
+                        // Existing singleton engine has a stale revision (e.g. IME service recreated
+                        // after dictionary settings changed) or revision advanced mid-load: reapply
+                        // the full Japanese dictionary state before completing startup, and leave
+                        // `lastAppliedDictionaryOverrideRevision` unsynced so English overrides also
+                        // refresh if needed.
+                        runCatching {
+                            engine.applyDictionaryOverrideState(applicationContext)
+                        }.onFailure {
+                            Timber.w(it, "Failed to reapply dictionary overrides during core startup")
+                        }
+                    }
                 }
                 withContext(Dispatchers.Main.immediate) {
                     kanaKanjiEngine = engine
-                    if (optionalInitialized &&
-                        dictionaryOverrideStore.currentRevision == optionalRevision &&
+                    if (shouldMarkRevisionSynced &&
+                        dictionaryOverrideStore.currentRevision == syncedRevision &&
                         (dictionarySourceResolver.resolveCategoryLoadState(
                             DictionaryCategory.ENGLISH_READING
-                        ) != DictionaryCategoryLoadState.Disabled) == optionalEnglishReadingEnabled
+                        ) != DictionaryCategoryLoadState.Disabled) == syncedEnglishReadingEnabled
                     ) {
-                        lastAppliedDictionaryOverrideRevision = optionalRevision
-                        lastAppliedEnglishReadingEnabled = optionalEnglishReadingEnabled
+                        lastAppliedDictionaryOverrideRevision = syncedRevision
+                        lastAppliedEnglishReadingEnabled = syncedEnglishReadingEnabled
                     }
                 }
                 kanaKanjiEngineReady.complete(engine)

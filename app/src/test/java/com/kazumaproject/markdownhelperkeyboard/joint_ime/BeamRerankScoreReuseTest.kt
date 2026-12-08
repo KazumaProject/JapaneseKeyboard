@@ -248,6 +248,47 @@ class BeamRerankScoreReuseTest {
     }
 
     @Test
+    fun scoreReuseFallsBackToSingleBatchWhenLongContextOrCandidateCouldTriggerNativeTruncation() = runBlocking {
+        val rawInput = "きょうははれました"
+        val longLeft = "これは非常に長い左文脈でありトークン上限に近づくためネイティブ側で切り詰めが発生する可能性がある文章です。"
+        val longCandidate = "今日は晴れましたそしてそのまま長い追加の文章が続いていく候補テキストです"
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = rawInput,
+            layerACandidates = listOf(
+                makeCandidate("今日は晴れました", 3000, rawInput),
+                makeCandidate("今日は腫れました", 3100, rawInput),
+                makeCandidate(longCandidate, 3200, rawInput),
+            ),
+            layerBVerified = emptyList(),
+        )
+        val precomputed = mapOf(
+            "今日は晴れました" to -4.0f,
+            "今日は腫れました" to -2.0f,
+        )
+        val fullBatchScores = mapOf(
+            "今日は晴れました" to -2.0f,
+            "今日は腫れました" to -5.0f,
+            longCandidate to -8.0f,
+        )
+        val scorer = RecordingProseLmScorer(fullBatchScores)
+        val reranker = ProseBayesianCandidateReranker(scorer)
+
+        val reranked = reranker.rerankWithPrecomputedScores(
+            leftContext = longLeft,
+            rightContext = "",
+            rawInput = rawInput,
+            style = "standard",
+            candidates = pool,
+            precomputedLmScores = precomputed,
+        )
+
+        assertNotNull(reranked)
+        assertEquals("Expected single full-batch scorer call when truncation is possible", 1, scorer.calls.size)
+        assertEquals(pool.map { it.surface }, scorer.calls.single())
+        assertEquals("今日は晴れました", reranked?.first()?.string)
+    }
+
+    @Test
     fun defaultNazunaThreadsAdaptsToCpuCoreCount() {
         assertEquals(2, CandidateReranker.defaultNazunaThreads(availableProcessors = 2))
         assertEquals(2, CandidateReranker.defaultNazunaThreads(availableProcessors = 4))

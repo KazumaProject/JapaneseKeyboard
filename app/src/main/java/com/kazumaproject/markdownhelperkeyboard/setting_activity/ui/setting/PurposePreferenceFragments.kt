@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import androidx.core.os.bundleOf
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.appcompat.app.AppCompatActivity
 import androidx.preference.PreferenceGroup
@@ -21,6 +22,7 @@ import androidx.preference.PreferenceManager
 import androidx.preference.SeekBarPreference
 import androidx.preference.SwitchPreferenceCompat
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -45,6 +47,25 @@ private fun disableAutoZenzWhenNazunaEnabled(context: Context) {
         .putBoolean("enable_ai_conversion_zenz_preference", false)
         .putBoolean("enable_zenz_rerank_preference", false)
         .apply()
+}
+
+internal fun syncNazunaThreadsPreference(
+    preference: ListPreference?,
+    preferences: SharedPreferences,
+    availableProcessors: Int = Runtime.getRuntime().availableProcessors(),
+) {
+    preference ?: return
+    val defaultValue = CandidateReranker.defaultNazunaThreads(availableProcessors).toString()
+    preference.setDefaultValue(defaultValue)
+    val stored = runCatching { preferences.getString(preference.key, null) }.getOrNull()
+    val effective = stored ?: defaultValue
+    if (preference.value != effective) {
+        // Mirror the CPU-adaptive default in UI without persisting an unchosen value on screen open.
+        val wasPersistent = preference.isPersistent
+        preference.isPersistent = false
+        preference.value = effective
+        preference.isPersistent = wasPersistent
+    }
 }
 
 private fun resolveNazunaRerankerSummary(context: Context): String {
@@ -219,9 +240,10 @@ class NazunaPreferenceFragment : CommonPreferenceFragment() {
             conditionVisible = supported
             isEnabled = rerankOn
         }
-        findPreference<Preference>("joint_ime_reranker_threads_preference")?.apply {
+        findPreference<ListPreference>("joint_ime_reranker_threads_preference")?.apply {
             conditionVisible = supported
             isEnabled = rerankOn
+            syncNazunaThreadsPreference(this, preferences)
         }
         findPreference<Preference>("joint_ime_reranker_max_candidates_preference")?.apply {
             conditionVisible = supported
@@ -492,9 +514,10 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
             conditionVisible = CandidateRerankerProvider.isSupported
             isEnabled = preferences.getBoolean("enable_joint_ime_reranker_preference", true)
         }
-        findPreference<Preference>("joint_ime_reranker_threads_preference")?.apply {
+        findPreference<ListPreference>("joint_ime_reranker_threads_preference")?.apply {
             conditionVisible = CandidateRerankerProvider.isSupported
             isEnabled = preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+            syncNazunaThreadsPreference(this, preferences)
         }
         findPreference<Preference>("joint_ime_reranker_max_candidates_preference")?.apply {
             conditionVisible = CandidateRerankerProvider.isSupported

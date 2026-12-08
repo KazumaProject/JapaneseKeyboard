@@ -1207,6 +1207,12 @@ class KanaKanjiEngine {
     fun isInitialOptionalDictionaryStateLoaded(): Boolean =
         initialOptionalDictionaryStateLoaded
 
+    fun currentAppliedOverrideRevision(): Long? =
+        appliedOverrideRevision
+
+    fun isEnglishReadingDictionaryLoaded(): Boolean =
+        englishReadingDictionary != null
+
     private fun loadOptionalTripleDictionary(
         reader: DictionaryBinaryReader,
         category: DictionaryCategory,

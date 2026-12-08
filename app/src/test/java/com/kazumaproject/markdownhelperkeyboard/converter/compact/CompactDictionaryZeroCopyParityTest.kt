@@ -275,4 +275,84 @@ class CompactDictionaryZeroCopyParityTest {
         val upperWords = lookupEnglish("english")
         assertTrue("Expected 'English' in English words: $upperWords", "English" in upperWords)
     }
+
+    @Test
+    fun kdc1ClassifiedAndEnglishReadingDictionariesApplyExternalPosTableAndRefreshOnChange() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("kdc1-pos-override-test", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val defaults = context.getSharedPreferences("kdc1-pos-override-defaults", Context.MODE_PRIVATE)
+        defaults.edit().clear().commit()
+        val dir = java.io.File(context.cacheDir, "kdc1-pos-override-test").apply { deleteRecursively() }
+        val store = DictionaryOverrideStore(dir, prefs, defaults)
+        val resolver = DictionarySourceResolver(context, store)
+        val reader = DictionaryBinaryReader(resolver, store)
+
+        val (bundledLeft, bundledRight) = reader.loadBundledPosTable()!!
+        val actorBefore = reader.loadTokenArray(DictionaryFileKey.CLASSIFIED_PERSON_ACTOR_TOKEN)
+        val erBefore = reader.loadTokenArray(DictionaryFileKey.ENGLISH_READING_TOKEN)
+        assertArrayEquals(bundledLeft, actorBefore.leftIds)
+        assertArrayEquals(bundledRight, erBefore.rightIds)
+
+        // Install a compatible external POS table with distinct left/right IDs (1 and 2).
+        val customLeft = ShortArray(bundledLeft.size) { 1.toShort() }
+        val customRight = ShortArray(bundledRight.size) { 2.toShort() }
+        val posBytes = java.io.ByteArrayOutputStream().use { out ->
+            java.io.ObjectOutputStream(out).use { oos ->
+                oos.writeObject(customLeft)
+                oos.writeObject(customRight)
+            }
+            out.toByteArray()
+        }
+        val saved = store.saveOverrideFromInputStream(DictionaryFileKey.POS_TABLE, posBytes.inputStream())
+        assertTrue("External POS table must validate cleanly", saved.isValid)
+        store.setExternalEnabledForKey(DictionaryFileKey.POS_TABLE, true)
+
+        val actorCustom = reader.loadTokenArray(DictionaryFileKey.CLASSIFIED_PERSON_ACTOR_TOKEN)
+        val erCustom = reader.loadTokenArray(DictionaryFileKey.ENGLISH_READING_TOKEN)
+        assertEquals(1.toShort(), actorCustom.leftIds[actorCustom.getPosTableIndices()[0].toInt()])
+        assertEquals(2.toShort(), actorCustom.rightIds[actorCustom.getPosTableIndices()[0].toInt()])
+        assertEquals(1.toShort(), erCustom.leftIds[erCustom.getPosTableIndices()[0].toInt()])
+        assertEquals(2.toShort(), erCustom.rightIds[erCustom.getPosTableIndices()[0].toInt()])
+
+        // Disabling the external POS table must immediately restore the bundled POS table IDs.
+        store.setExternalEnabledForKey(DictionaryFileKey.POS_TABLE, false)
+        val actorRestored = reader.loadTokenArray(DictionaryFileKey.CLASSIFIED_PERSON_ACTOR_TOKEN)
+        val erRestored = reader.loadTokenArray(DictionaryFileKey.ENGLISH_READING_TOKEN)
+        assertArrayEquals(bundledLeft, actorRestored.leftIds)
+        assertArrayEquals(bundledRight, erRestored.rightIds)
+    }
+
+    @Test
+    fun nazunaThreadsPreferenceXmlDoesNotPersist4OnFourCoreDevice() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        prefs.edit().clear().commit()
+
+        for (xmlRes in listOf(
+            com.kazumaproject.markdownhelperkeyboard.R.xml.pref_nazuna,
+            com.kazumaproject.markdownhelperkeyboard.R.xml.pref_conversion_engine,
+        )) {
+            androidx.preference.PreferenceManager.setDefaultValues(context, xmlRes, true)
+            assertTrue(
+                "Inflating $xmlRes must not persist a hardcoded thread count",
+                !prefs.contains("joint_ime_reranker_threads_preference"),
+            )
+            val listPref = androidx.preference.ListPreference(context).apply {
+                key = "joint_ime_reranker_threads_preference"
+                entries = arrayOf("1", "2", "3", "4")
+                entryValues = arrayOf("1", "2", "3", "4")
+            }
+            com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.syncNazunaThreadsPreference(
+                preference = listPref,
+                preferences = prefs,
+                availableProcessors = 4,
+            )
+            assertEquals("2", listPref.value)
+            assertTrue(
+                "syncNazunaThreadsPreference must not persist default value on open",
+                !prefs.contains("joint_ime_reranker_threads_preference"),
+            )
+        }
+    }
 }

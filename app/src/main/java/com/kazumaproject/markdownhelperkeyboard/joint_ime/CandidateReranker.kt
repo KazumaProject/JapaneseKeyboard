@@ -63,6 +63,7 @@ data class ProseScoreResult(
  */
 interface ProseLmScorer {
     val isLoaded: Boolean
+    val isProseMode: Boolean get() = false
 
     suspend fun scoreCandidates(
         leftContext: String,
@@ -207,6 +208,51 @@ interface CandidateReranker {
         fun defaultNazunaThreads(
             availableProcessors: Int = Runtime.getRuntime().availableProcessors(),
         ): Int = if (availableProcessors >= 6) 4 else 2
+
+        /** Native `ime::RerankerOptions::max_seq_len` ceiling in `reranker.hpp`. */
+        internal const val NATIVE_MAX_SEQ_LEN: Int = 192
+
+        /**
+         * Returns `true` only when neither the precomputed batch (`precomputedSurfaces`) nor the
+         * current rerank batch (`candidateSurfaces`) can trigger native left-context truncation
+         * (`prefix_tokens.size() + max_cand_len > max_seq_len`).
+         *
+         * Because every SentencePiece token consumes at least 1 UTF-8 byte (even under 100%
+         * `<0xXX>` byte fallback), UTF-8 byte length plus per-segment framing overhead is a strict
+         * upper bound on native token count. When this bound fits inside [NATIVE_MAX_SEQ_LEN], both
+         * batches are guaranteed to condition on identical `prefix_tokens`, so 1-anchor offset
+         * calibration restores every pairwise score delta without reversal.
+         */
+        internal fun canSafelyReusePrecomputedScores(
+            clippedLeft: String,
+            clippedRight: String,
+            rawInput: String,
+            style: String,
+            precomputedSurfaces: Set<String>,
+            candidateSurfaces: List<String>,
+            isProseMode: Boolean,
+        ): Boolean {
+            if (precomputedSurfaces.isEmpty() || candidateSurfaces.isEmpty()) return false
+            var maxCandBytes = 0
+            for (s in precomputedSurfaces) {
+                val b = s.toByteArray(Charsets.UTF_8).size
+                if (b > maxCandBytes) maxCandBytes = b
+            }
+            for (s in candidateSurfaces) {
+                val b = s.toByteArray(Charsets.UTF_8).size
+                if (b > maxCandBytes) maxCandBytes = b
+            }
+            val leftBytes = clippedLeft.toByteArray(Charsets.UTF_8).size
+            val rightBytes = clippedRight.toByteArray(Charsets.UTF_8).size
+            val styleBytes = maxOf(24, style.toByteArray(Charsets.UTF_8).size + 8)
+            val worstTotalTokens = if (isProseMode) {
+                1 + styleBytes + leftBytes + maxCandBytes + rightBytes + 8
+            } else {
+                val readingBytes = rawInput.toByteArray(Charsets.UTF_8).size
+                styleBytes + leftBytes + rightBytes + readingBytes + maxCandBytes + 16
+            }
+            return worstTotalTokens <= NATIVE_MAX_SEQ_LEN
+        }
 
         val NO_OP: CandidateReranker = object : CandidateReranker {
             override val isReady: Boolean = false
@@ -362,7 +408,18 @@ class ProseBayesianCandidateReranker(
         val clippedRight = CandidateReranker.clipRightContext(rightContext)
         val surfaces = candidates.map { it.surface }
         val windowed = CandidateReranker.windowUltraLongCandidates(clippedLeft, surfaces)
-        val scores: FloatArray = if (!windowed.didWindow && precomputedLmScores.isNotEmpty()) {
+        val canReusePrecomputed = !windowed.didWindow &&
+            precomputedLmScores.isNotEmpty() &&
+            CandidateReranker.canSafelyReusePrecomputedScores(
+                clippedLeft = clippedLeft,
+                clippedRight = clippedRight,
+                rawInput = rawInput,
+                style = style,
+                precomputedSurfaces = precomputedLmScores.keys,
+                candidateSurfaces = surfaces,
+                isProseMode = scorer.isProseMode,
+            )
+        val scores: FloatArray = if (canReusePrecomputed) {
             val reusedIndices = ArrayList<Int>(candidates.size)
             val missingIndices = ArrayList<Int>(candidates.size)
             val missingSurfaces = ArrayList<String>(candidates.size)

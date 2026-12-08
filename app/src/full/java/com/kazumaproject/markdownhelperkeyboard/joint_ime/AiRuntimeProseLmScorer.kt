@@ -39,6 +39,9 @@ class AiRuntimeProseLmScorer(
     override val isLoaded: Boolean
         get() = handle.get() != 0L
 
+    override val isProseMode: Boolean
+        get() = isLoaded && effectiveMode() == ImeRerankerEngine.MODE_PROSE
+
     fun effectiveMode(): Int = ImeRerankerEngine.effectiveMode(handle.get())
 
     fun setThreads(threads: Int) {
