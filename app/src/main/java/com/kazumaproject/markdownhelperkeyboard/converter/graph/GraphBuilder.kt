@@ -445,6 +445,15 @@ class GraphBuilder {
             currentStates: MutableMap<Int, Int>,
         ): List<LOUDSWithTermId.CommonPrefixSearchResult> {
             val previousNodeIndex = previousStates?.get(start)
+            if (
+                sessionState != null &&
+                reusable != null &&
+                previousNodeIndex != null &&
+                previousNodeIndex < 0
+            ) {
+                currentStates[start] = -1
+                return emptyList()
+            }
             val progress = if (
                 sessionState != null &&
                 reusable != null &&
@@ -499,7 +508,10 @@ class GraphBuilder {
                     allowSingleCharGrammar = allowTailSingleGrammar,
                 )
             }
-            var current: LOUDSWithTermId.TypoSearchProgress = checkNotNull(previous)
+            if (previous.terminalStates.isEmpty()) {
+                return LOUDSWithTermId.TypoSearchProgress.EMPTY
+            }
+            var current: LOUDSWithTermId.TypoSearchProgress = previous
             val newResults = ArrayList<TypoCorrectionResult>()
             for (index in reusable.input.length until str.length) {
                 current = trie.advanceTypoCorrectionSearch(
@@ -515,7 +527,11 @@ class GraphBuilder {
                 newResults.addAll(current.results)
                 if (current.terminalStates.isEmpty()) break
             }
-            return current.copy(results = newResults)
+            return if (newResults.isEmpty() && current.terminalStates.isEmpty()) {
+                LOUDSWithTermId.TypoSearchProgress.EMPTY
+            } else {
+                current.copy(results = newResults)
+            }
         }
 
         fun omissionSearch(
@@ -549,6 +565,9 @@ class GraphBuilder {
                     )
                 }
             }
+            if (previous.isEmpty()) {
+                return LOUDSWithTermId.OmissionSearchProgress.EMPTY
+            }
             var states: List<LOUDSWithTermId.OmissionSearchState> = previous
             val newResults = ArrayList<OmissionSearchResult>()
             for (index in reusable.input.length until str.length) {
@@ -561,7 +580,11 @@ class GraphBuilder {
                 newResults.addAll(current.results)
                 if (states.isEmpty()) break
             }
-            return LOUDSWithTermId.OmissionSearchProgress(newResults, states)
+            return if (newResults.isEmpty() && states.isEmpty()) {
+                LOUDSWithTermId.OmissionSearchProgress.EMPTY
+            } else {
+                LOUDSWithTermId.OmissionSearchProgress(newResults, states)
+            }
         }
         val graph: MutableMap<Int, MutableList<Node>> = if (reusable != null) {
             val sessionGraph = reusable.graph as? IncrementalGraph
@@ -920,14 +943,17 @@ class GraphBuilder {
                 }
 
                 // 1.x システムユーザー辞書 (Typo Correction Prefix)
-                if (enableTypoCorrectionJapaneseFlick && (subStr().length >= 2 || (str.length >= 5 && subStr().length == 1))) {
+                val remLen = str.length - i
+                if (enableTypoCorrectionJapaneseFlick && (remLen >= 2 || (str.length >= 5 && remLen == 1))) {
                     val typoProgress = typoSearch(
                         trie = localSystemUserYomiTrie,
                         bitVector = localSystemUserLBSYomi,
                         start = i,
                         previous = reusable?.systemUserTypoProgress?.get(i),
                     )
-                    systemUserTypoProgress[i] = typoProgress
+                    if (sessionState != null) {
+                        systemUserTypoProgress[i] = typoProgress.compactForCache()
+                    }
                     val typoPrefixResults = typoProgress.results
                     if (typoPrefixResults.isNotEmpty()) foundInAnyDictionary = true
 
@@ -1191,16 +1217,19 @@ class GraphBuilder {
             }
 
             // 3.x システム辞書 (Typo Correction Prefix)
+            val sysRemLen = str.length - i
             if (useNativeSystemDict) {
                 emitNativeSystemNodes(i, targetKind = 1, correctionMask = ConversionCorrection.JAPANESE_FLICK, traceSource = "SYSTEM_TYPO")
-            } else if (enableTypoCorrectionJapaneseFlick && (subStr().length >= 2 || (str.length >= 5 && subStr().length == 1))) {
+            } else if (enableTypoCorrectionJapaneseFlick && (sysRemLen >= 2 || (str.length >= 5 && sysRemLen == 1))) {
                 val typoProgress = typoSearch(
                     trie = yomiTrie,
                     bitVector = succinctBitVectorLBSYomi,
                     start = i,
                     previous = reusable?.systemTypoProgress?.get(i),
                 )
-                systemTypoProgress[i] = typoProgress
+                if (sessionState != null) {
+                    systemTypoProgress[i] = typoProgress.compactForCache()
+                }
                 val typoPrefixResults = typoProgress.results
 
                 // 見つかったら辞書ヒット扱いにして未知語フォールバック抑制
@@ -1275,58 +1304,65 @@ class GraphBuilder {
             // 4. システム辞書 (Omission Search)
             if (useNativeSystemDict) {
                 emitNativeSystemNodes(i, targetKind = 2, correctionMask = ConversionCorrection.OMISSION, traceSource = "SYSTEM_OMISSION")
-            } else if (isOmissionSearchEnable && !subStr().hasNConsecutiveChars(4)) {
-                val omissionProgress = omissionSearch(
-                    trie = yomiTrie,
-                    bitVector = succinctBitVectorLBSYomi,
-                    start = i,
-                    previous = reusable?.systemOmissionStates?.get(i),
-                )
-                systemOmissionStates[i] = omissionProgress.terminalStates
-                val omissionSearchResults: List<OmissionSearchResult> = omissionProgress.results
-                if (omissionSearchResults.isNotEmpty()) foundInAnyDictionary = true
-                for (omissionResult in omissionSearchResults) {
-                    val yomiStr = omissionResult.yomi
-                    val didOmit = omissionResult.omissionOccurred
-                    if (!didOmit) continue
-                    val nodeIndex = yomiTrie.getNodeIndex(yomiStr, succinctBitVectorLBSYomi)
-                    if (nodeIndex > 0) {
-                        val termId = yomiTrie.getTermId(nodeIndex, succinctBitVectorIsLeafYomi)
-                        val listToken = tokenArray.getListDictionaryByYomiTermId(
-                            termId,
-                            succinctBitVectorTokenArray
-                        )
-                        val endIndex = i + yomiStr.length
-                        if (endIndex <= reusablePrefixLength) continue
-                        listToken.sortedBy { it.wordCost }.take(12).forEach { token ->
-                            val leftId = tokenArray.leftIds[token.posTableIndex.toInt()]
-                            val rightId = tokenArray.rightIds[token.posTableIndex.toInt()]
-                            val tango = when (token.nodeId) {
-                                -2 -> yomiStr
-                                -1 -> yomiStr.hiraToKata()
-                                else -> tangoTrie.getLetter(
-                                    token.nodeId,
-                                    succinctBitVector = succinctBitVectorTangoLBS
-                                )
-                            }
-                            if (isTruncatedPos1924NoFragment(leftId, rightId, tango, yomiStr)) {
-                                return@forEach
-                            }
-                            val scoreOffset = if (didOmit) omissionSearchOffSetScore else 0
-                            val node = Node(
-                                correctionMask = ConversionCorrection.OMISSION,
-                                l = leftId,
-                                r = rightId,
-                                score = token.wordCost.toInt() + scoreOffset,
-                                f = token.wordCost.toInt() + scoreOffset,
-                                g = token.wordCost.toInt() + scoreOffset,
-                                tango = tango,
-                                yomiUsed = yomiStr,
-                                len = yomiStr.length.toShort(),
-                                sPos = i,
-                                mozcAttributes = mozcAttributesFor(leftId),
+            } else if (isOmissionSearchEnable) {
+                val prevOmission = reusable?.systemOmissionStates?.get(i)
+                if (sessionState != null && reusable != null && prevOmission != null && prevOmission.isEmpty()) {
+                    systemOmissionStates[i] = emptyList()
+                } else if (!subStr().hasNConsecutiveChars(4)) {
+                    val omissionProgress = omissionSearch(
+                        trie = yomiTrie,
+                        bitVector = succinctBitVectorLBSYomi,
+                        start = i,
+                        previous = prevOmission,
+                    )
+                    if (sessionState != null) {
+                        systemOmissionStates[i] = omissionProgress.terminalStates
+                    }
+                    val omissionSearchResults: List<OmissionSearchResult> = omissionProgress.results
+                    if (omissionSearchResults.isNotEmpty()) foundInAnyDictionary = true
+                    for (omissionResult in omissionSearchResults) {
+                        val yomiStr = omissionResult.yomi
+                        val didOmit = omissionResult.omissionOccurred
+                        if (!didOmit) continue
+                        val nodeIndex = yomiTrie.getNodeIndex(yomiStr, succinctBitVectorLBSYomi)
+                        if (nodeIndex > 0) {
+                            val termId = yomiTrie.getTermId(nodeIndex, succinctBitVectorIsLeafYomi)
+                            val listToken = tokenArray.getListDictionaryByYomiTermId(
+                                termId,
+                                succinctBitVectorTokenArray
                             )
-                            addOrUpdateNode(graph, endIndex, node, graphNodeDedupMode, graphNodeTrace, str, "SYSTEM_OMISSION")
+                            val endIndex = i + yomiStr.length
+                            if (endIndex <= reusablePrefixLength) continue
+                            listToken.sortedBy { it.wordCost }.take(12).forEach { token ->
+                                val leftId = tokenArray.leftIds[token.posTableIndex.toInt()]
+                                val rightId = tokenArray.rightIds[token.posTableIndex.toInt()]
+                                val tango = when (token.nodeId) {
+                                    -2 -> yomiStr
+                                    -1 -> yomiStr.hiraToKata()
+                                    else -> tangoTrie.getLetter(
+                                        token.nodeId,
+                                        succinctBitVector = succinctBitVectorTangoLBS
+                                    )
+                                }
+                                if (isTruncatedPos1924NoFragment(leftId, rightId, tango, yomiStr)) {
+                                    return@forEach
+                                }
+                                val scoreOffset = if (didOmit) omissionSearchOffSetScore else 0
+                                val node = Node(
+                                    correctionMask = ConversionCorrection.OMISSION,
+                                    l = leftId,
+                                    r = rightId,
+                                    score = token.wordCost.toInt() + scoreOffset,
+                                    f = token.wordCost.toInt() + scoreOffset,
+                                    g = token.wordCost.toInt() + scoreOffset,
+                                    tango = tango,
+                                    yomiUsed = yomiStr,
+                                    len = yomiStr.length.toShort(),
+                                    sPos = i,
+                                    mozcAttributes = mozcAttributesFor(leftId),
+                                )
+                                addOrUpdateNode(graph, endIndex, node, graphNodeDedupMode, graphNodeTrace, str, "SYSTEM_OMISSION")
+                            }
                         }
                     }
                 }
