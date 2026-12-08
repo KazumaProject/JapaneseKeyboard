@@ -11,6 +11,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_TEMPLATE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CleanOmissionQuotaPolicy
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ExactInputCandidatePromotionPolicy
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
@@ -159,12 +160,12 @@ object JointCandidatePoolBuilder {
                 !isSyntheticKanaEcho(cand) &&
                 cand.string.isNotBlank()
         }
-        val allLayerABase = eligibleLayerA
+        val rawLayerABase = eligibleLayerA
             .filter { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }
         val layerATopCandidate = eligibleLayerA.firstOrNull()
         val layerATopIsTail = layerATopCandidate != null &&
             (layerATopCandidate.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
-        val incumbentBase = allLayerABase.firstOrNull()
+        val incumbentBase = rawLayerABase.firstOrNull()
         val incumbentBaseIsClean = !layerATopIsTail &&
             incumbentBase != null &&
             incumbentBase.correctionMask == 0
@@ -181,6 +182,50 @@ object JointCandidatePoolBuilder {
         val layerB = layerBVerified
             .filter { it.candidate.string.isNotBlank() }
             .take(maxPerBucket)
+        // Reserve slots only for verified Layer B neural corrections whose surfaces are NOT
+        // already admitted inside the unreserved base quota, so duplicate Layer B candidates
+        // never shrink the base quota unnecessarily and drop diverse omissions (`大豆で`).
+        // When genuinely new Layer B / competing candidates require slots, re-prioritize the base
+        // list to the actual base-candidate slot budget so >= 3 clean candidates are preserved.
+        val maxLayerBReserve = if (maxPoolSize >= 3) {
+            if (maxPoolSize <= 5) 1 else minOf(2, maxPerBucket)
+        } else {
+            0
+        }
+        val unreservedBaseCap = if (allLayerATail.isNotEmpty()) {
+            minOf(maxPerBucket, maxPoolSize)
+        } else {
+            maxPoolSize
+        }
+        val unreservedLayerABase = if (incumbentBaseIsClean) {
+            CleanOmissionQuotaPolicy.prioritize(rawLayerABase, targetSlots = unreservedBaseCap)
+        } else {
+            rawLayerABase
+        }
+        val unreservedBasePrefix = HashSet<String>(unreservedBaseCap * 2).apply {
+            for (i in 0 until minOf(unreservedBaseCap, unreservedLayerABase.size)) {
+                add(unreservedLayerABase[i].string)
+            }
+        }
+        val newLayerBSurfaceCount = layerB
+            .asSequence()
+            .map { it.candidate.string }
+            .distinct()
+            .count { it !in unreservedBasePrefix }
+        val reservedLayerB = minOf(newLayerBSurfaceCount, maxLayerBReserve)
+        val pass1CapBeforeLayerB = (maxPoolSize - reservedLayerB).coerceAtLeast(1)
+        val hasCompetingPass1Buckets = allLayerATail.isNotEmpty() ||
+            beamCandidates.any { it.string.isNotBlank() && it.string !in unreservedBasePrefix }
+        val baseQuotaTargetSlots = if (hasCompetingPass1Buckets) {
+            minOf(maxPerBucket, pass1CapBeforeLayerB)
+        } else {
+            pass1CapBeforeLayerB
+        }
+        val allLayerABase = if (!incumbentBaseIsClean || baseQuotaTargetSlots == unreservedBaseCap) {
+            unreservedLayerABase
+        } else {
+            CleanOmissionQuotaPolicy.prioritize(rawLayerABase, targetSlots = baseQuotaTargetSlots)
+        }
 
         val bySurface = LinkedHashMap<String, RerankCandidateInput>(maxPoolSize * 2)
         val skeletonCounts = HashMap<String, Int>(maxPoolSize * 2)
@@ -213,18 +258,70 @@ object JointCandidatePoolBuilder {
                     !(existing.isUserOrLearnedExact && !existing.isLearnedExactOnly) &&
                     !(item.isUserOrLearnedExact && !item.isLearnedExactOnly)
                 val mergedStandalone = existing.isStandaloneUnigram || item.isStandaloneUnigram
-                val preferNew = item.viterbiCost < existing.viterbiCost && !existing.isUserOrLearnedExact
+                val existingChannel = JointCandidateFusion.classifyChannel(existing)
+                val itemChannel = JointCandidateFusion.classifyChannel(item)
+                val existingIsClean = existingChannel == JointCandidateFusion.EditChannel.CLEAN
+                val itemIsClean = itemChannel == JointCandidateFusion.EditChannel.CLEAN
+                // Keep a CLEAN exact-reading candidate as primary over non-CLEAN duplicates, and
+                // retain distinct EditChannel routes in `alternateHypotheses` (best per channel)
+                // because CLEAN / PURE_OMISSION / FLICK_OR_TAIL / LAYER_B_NEURAL have different
+                // suppression rules and edit-channel penalties inside JointCandidateFusion.
+                val preferNew = !existing.isUserOrLearnedExact && when {
+                    existingIsClean && !itemIsClean -> false
+                    itemIsClean && !existingIsClean -> true
+                    else -> item.viterbiCost < existing.viterbiCost
+                }
+                fun retainAlternate(
+                    existingAlts: List<RerankCandidateInput>,
+                    candidateAlt: RerankCandidateInput,
+                    primary: RerankCandidateInput,
+                    primaryChannel: JointCandidateFusion.EditChannel,
+                ): List<RerankCandidateInput> {
+                    val altChannel = JointCandidateFusion.classifyChannel(candidateAlt)
+                    val stripped = candidateAlt.copy(alternateHypotheses = emptyList())
+                    if (altChannel == primaryChannel) {
+                        // Same channel: only keep if it has a strictly lower typoChannelCost
+                        // despite higher Viterbi cost (otherwise strictly dominated by primary).
+                        if (stripped.typoChannelCost >= primary.typoChannelCost) return existingAlts
+                    }
+                    val sameChIdx = existingAlts.indexOfFirst {
+                        JointCandidateFusion.classifyChannel(it) == altChannel
+                    }
+                    if (sameChIdx < 0) {
+                        return ArrayList<RerankCandidateInput>(existingAlts.size + 1).apply {
+                            addAll(existingAlts)
+                            add(stripped)
+                        }
+                    }
+                    val prev = existingAlts[sameChIdx]
+                    return if (stripped.viterbiCost < prev.viterbiCost ||
+                        (stripped.viterbiCost == prev.viterbiCost && stripped.typoChannelCost < prev.typoChannelCost)
+                    ) {
+                        ArrayList(existingAlts).apply { set(sameChIdx, stripped) }
+                    } else {
+                        existingAlts
+                    }
+                }
+                val existingAlts = existing.alternateHypotheses
                 bySurface[item.surface] = if (preferNew) {
+                    val mergedAlts = retainAlternate(existingAlts, existing, item, itemChannel)
                     item.copy(
                         isUserOrLearnedExact = mergedProtected,
                         isStandaloneUnigram = mergedStandalone,
                         isLearnedExactOnly = mergedLearnedOnly,
+                        alternateHypotheses = mergedAlts,
                     )
                 } else {
+                    val mergedAlts = if (!existing.isUserOrLearnedExact) {
+                        retainAlternate(existingAlts, item, existing, existingChannel)
+                    } else {
+                        existingAlts
+                    }
                     existing.copy(
                         isUserOrLearnedExact = mergedProtected,
                         isStandaloneUnigram = mergedStandalone,
                         isLearnedExactOnly = mergedLearnedOnly,
+                        alternateHypotheses = mergedAlts,
                     )
                 }
                 return false
@@ -235,14 +332,6 @@ object JointCandidatePoolBuilder {
         // Preserve Layer A's own Rank #1 at pool[0] even when it is a TAIL_PREDICTION candidate
         // so JointCandidateFusion never demotes Layer A's true incumbent behind a lower-ranked
         // clean parse (`きょうはあさからあめがふっていま` -> `今日は朝から雨が降っています`).
-        // Also reserve slots for verified Layer B neural corrections so small pools (default K=5)
-        // never starve Layer B out of the rerank pool.
-        val reservedLayerB = if (layerB.isNotEmpty() && maxPoolSize >= 3) {
-            minOf(layerB.size, if (maxPoolSize <= 5) 1 else minOf(2, maxPerBucket))
-        } else {
-            0
-        }
-        val pass1CapBeforeLayerB = (maxPoolSize - reservedLayerB).coerceAtLeast(1)
         var tailAdded = 0
         if (layerATopIsTail) {
             if (offer(fromLayerACandidate(rawInput, layerATopCandidate!!, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION), enforceDiversity = true)) {
@@ -263,15 +352,16 @@ object JointCandidatePoolBuilder {
             }
         }
         for (vc in layerB) {
-            if (bySurface.size >= maxPoolSize) break
+            if (bySurface.size >= maxPoolSize && vc.candidate.string !in bySurface) continue
             offer(fromLayerBVerified(rawInput, vc), enforceDiversity = true)
         }
         // Admit Phase 1b Nazuna chunk-beam candidates (preserving exact correctionMask bucket so
         // JointCandidateFusion enforces identical clean-input & typo-channel safeguards).
         var beamAdded = 0
         for (cand in beamCandidates) {
-            if (beamAdded >= maxPerBucket || bySurface.size >= maxPoolSize) break
             if (cand.string.isBlank()) continue
+            val isDuplicate = cand.string in bySurface
+            if (!isDuplicate && (beamAdded >= maxPerBucket || bySurface.size >= maxPoolSize)) continue
             val isTail = (cand.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
             val bucket = if (isTail) {
                 CandidatePoolBucket.LAYER_A_TAIL_PREDICTION

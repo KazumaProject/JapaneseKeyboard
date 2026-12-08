@@ -53,7 +53,11 @@ class LOUDSWithTermId {
     data class OmissionSearchProgress(
         val results: List<OmissionSearchResult>,
         val terminalStates: List<OmissionSearchState>,
-    )
+    ) {
+        companion object {
+            val EMPTY = OmissionSearchProgress(emptyList(), emptyList())
+        }
+    }
 
     data class TypoSearchState(
         val nodeIndex: Int,
@@ -71,7 +75,24 @@ class LOUDSWithTermId {
         val results: List<TypoCorrectionResult>,
         val terminalStates: List<TypoSearchState>,
         val acceptedPenalties: Map<String, Int>,
-    )
+    ) {
+        /**
+         * Returns a minimal cache-safe copy for incremental session retention:
+         * - Exhausted frontiers (`terminalStates.isEmpty()`) can never match additional characters,
+         *   so their `acceptedPenalties` map and `results` list are released immediately.
+         * - Active frontiers never read `results` on subsequent `advanceTypoCorrectionSearch` calls,
+         *   so `results` is dropped once consumed by `GraphBuilder`.
+         */
+        fun compactForCache(): TypoSearchProgress = when {
+            terminalStates.isEmpty() -> EMPTY
+            results.isEmpty() -> this
+            else -> copy(results = emptyList())
+        }
+
+        companion object {
+            val EMPTY = TypoSearchProgress(emptyList(), emptyList(), emptyMap())
+        }
+    }
 
     val LBSTemp: MutableList<Boolean> = arrayListOf()
     var LBS: BitSet = BitSet()
@@ -1275,7 +1296,7 @@ class LOUDSWithTermId {
         allowSingleCharGrammar: Boolean = false,
     ): TypoSearchProgress {
         if (previous.terminalStates.isEmpty()) {
-            return TypoSearchProgress(emptyList(), emptyList(), previous.acceptedPenalties)
+            return TypoSearchProgress.EMPTY
         }
 
         val maxSlipBase = maxOf(maxPenalty, DEFAULT_MAX_SLIP_PENALTY)

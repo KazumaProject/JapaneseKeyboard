@@ -66,6 +66,228 @@ class NazunaBundledModelInstrumentedTest {
                 ),
             )
 
+            // Verify real-GGUF end-to-end fusion protects clean phrases (`じをかく`, `へいべい`, `ぬので`)
+            // while rescuing verified Layer B omissions (`こんちは` -> `[校正] こんにちは`) with reversibility.
+            run {
+                val konchihaPool = listOf(
+                    RerankCandidateInput(
+                        candidate = com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                            "根治は",
+                            com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION,
+                            4u,
+                            9204,
+                            yomi = "こんちは",
+                        ),
+                        surface = "根治は",
+                        reading = "こんちは",
+                        viterbiCost = 9204,
+                        typoChannelCost = 0f,
+                        predictedExtraChars = 0,
+                        isUserOrLearnedExact = false,
+                        isStandaloneUnigram = false,
+                    ),
+                    RerankCandidateInput(
+                        candidate = com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                            "こんちは",
+                            com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION,
+                            4u,
+                            9214,
+                            yomi = "こんちは",
+                        ),
+                        surface = "こんちは",
+                        reading = "こんちは",
+                        viterbiCost = 9214,
+                        typoChannelCost = 0f,
+                        predictedExtraChars = 0,
+                        isUserOrLearnedExact = false,
+                        isStandaloneUnigram = false,
+                    ),
+                    RerankCandidateInput(
+                        candidate = com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                            "コンチは",
+                            com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION,
+                            4u,
+                            10133,
+                            yomi = "こんちは",
+                        ),
+                        surface = "コンチは",
+                        reading = "こんちは",
+                        viterbiCost = 10133,
+                        typoChannelCost = 0f,
+                        predictedExtraChars = 0,
+                        isUserOrLearnedExact = false,
+                        isStandaloneUnigram = false,
+                    ),
+                    RerankCandidateInput(
+                        candidate = com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                            "コーチは",
+                            com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION,
+                            4u,
+                            11279,
+                            yomi = "こーちは",
+                            correctionMask = com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection.JAPANESE_FLICK,
+                        ),
+                        surface = "コーチは",
+                        reading = "こーちは",
+                        viterbiCost = 11279,
+                        typoChannelCost = 0.75f,
+                        predictedExtraChars = 0,
+                        isUserOrLearnedExact = false,
+                        isStandaloneUnigram = false,
+                    ),
+                    RerankCandidateInput(
+                        candidate = com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                            "こんにちは",
+                            com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION,
+                            4u,
+                            Int.MIN_VALUE,
+                            yomi = "こんにちは",
+                        ),
+                        surface = "こんにちは",
+                        reading = "こんにちは",
+                        viterbiCost = 6413,
+                        typoChannelCost = 0.742f,
+                        predictedExtraChars = 0,
+                        isUserOrLearnedExact = false,
+                        isStandaloneUnigram = false,
+                        sourceBucket = CandidatePoolBucket.LAYER_B_NEURAL,
+                    ),
+                )
+                val konchihaLm = scorer.scoreCandidates(
+                    leftContext = "",
+                    rightContext = "",
+                    rawInput = "こんちは",
+                    candidates = konchihaPool.map { it.surface },
+                    style = "standard",
+                    timeoutMs = 5_000L,
+                )
+                assertNotNull("Null LM scores for こんちは", konchihaLm)
+                val konchihaFused = JointCandidateFusion.fuseAndRank(
+                    candidates = konchihaPool,
+                    lmScores = konchihaLm!!.scores,
+                    hasExternalContext = false,
+                    rawInputLength = 4,
+                )
+                assertNotNull(konchihaFused)
+                Log.i(
+                    "NAZUNA_CI",
+                    "fusion=konchiha order=${konchihaFused!!.map { "${it.input.surface}(lm=${"%.2f".format(Locale.US, it.lmScore)},fin=${"%.2f".format(Locale.US, it.finalScore)})" }}",
+                )
+                assertEquals("Expected こんにちは at Rank #1 for こんちは", "こんにちは", konchihaFused[0].input.surface)
+                assertTrue(
+                    "Expected こんちは to remain in Top-3 for reversibility: ${konchihaFused.map { it.input.surface }}",
+                    konchihaFused.take(3).any { it.input.surface == "こんちは" },
+                )
+
+                val jiWoKakuPool = listOf(
+                    RerankCandidateInput(
+                        candidate = com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                            "時を書く",
+                            com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION,
+                            4u,
+                            11000,
+                            yomi = "じをかく",
+                        ),
+                        surface = "時を書く",
+                        reading = "じをかく",
+                        viterbiCost = 11000,
+                        typoChannelCost = 0f,
+                        predictedExtraChars = 0,
+                        isUserOrLearnedExact = false,
+                        isStandaloneUnigram = false,
+                    ),
+                    RerankCandidateInput(
+                        candidate = com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                            "字を書く",
+                            com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION,
+                            4u,
+                            11200,
+                            yomi = "じをかく",
+                        ),
+                        surface = "字を書く",
+                        reading = "じをかく",
+                        viterbiCost = 11200,
+                        typoChannelCost = 0f,
+                        predictedExtraChars = 0,
+                        isUserOrLearnedExact = false,
+                        isStandaloneUnigram = false,
+                    ),
+                    RerankCandidateInput(
+                        candidate = com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                            "人格",
+                            com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION,
+                            4u,
+                            11408,
+                            yomi = "じんかく",
+                            correctionMask = com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection.JAPANESE_FLICK,
+                        ),
+                        surface = "人格",
+                        reading = "じんかく",
+                        viterbiCost = 11408,
+                        typoChannelCost = 1.4f,
+                        predictedExtraChars = 0,
+                        isUserOrLearnedExact = false,
+                        isStandaloneUnigram = false,
+                    ),
+                )
+                val jiWoKakuLm = scorer.scoreCandidates("", "", "じをかく", jiWoKakuPool.map { it.surface }, "standard", 5_000L)
+                assertNotNull(jiWoKakuLm)
+                val jiWoKakuFused = JointCandidateFusion.fuseAndRank(jiWoKakuPool, jiWoKakuLm!!.scores, hasExternalContext = false, rawInputLength = 4)
+                assertNotNull(jiWoKakuFused)
+                Log.i(
+                    "NAZUNA_CI",
+                    "fusion=ji_wo_kaku order=${jiWoKakuFused!!.map { "${it.input.surface}(lm=${"%.2f".format(Locale.US, it.lmScore)},fin=${"%.2f".format(Locale.US, it.finalScore)})" }}",
+                )
+                assertEquals("Expected 字を書く at Rank #1 for じをかく", "字を書く", jiWoKakuFused[0].input.surface)
+
+                val cleanTypoGuardPairs = listOf(
+                    Triple("へいべい", "平米" to 6200, Triple("平成", "へいせい", 8200)),
+                    Triple("ぬので", "布で" to 7222, Triple("なので", "なので", 8554)),
+                )
+                for ((reading, cleanSpec, typoSpec) in cleanTypoGuardPairs) {
+                    val guardPool = listOf(
+                        RerankCandidateInput(
+                            candidate = com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                                cleanSpec.first,
+                                com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION,
+                                reading.length.toUByte(),
+                                cleanSpec.second,
+                                yomi = reading,
+                            ),
+                            surface = cleanSpec.first,
+                            reading = reading,
+                            viterbiCost = cleanSpec.second,
+                            typoChannelCost = 0f,
+                            predictedExtraChars = 0,
+                            isUserOrLearnedExact = false,
+                            isStandaloneUnigram = false,
+                        ),
+                        RerankCandidateInput(
+                            candidate = com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                                typoSpec.first,
+                                com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION,
+                                reading.length.toUByte(),
+                                typoSpec.third,
+                                yomi = typoSpec.second,
+                                correctionMask = com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection.JAPANESE_FLICK,
+                            ),
+                            surface = typoSpec.first,
+                            reading = typoSpec.second,
+                            viterbiCost = typoSpec.third,
+                            typoChannelCost = 0.75f,
+                            predictedExtraChars = 0,
+                            isUserOrLearnedExact = false,
+                            isStandaloneUnigram = false,
+                        ),
+                    )
+                    val guardLm = scorer.scoreCandidates("", "", reading, guardPool.map { it.surface }, "standard", 5_000L)
+                    assertNotNull(guardLm)
+                    val guardFused = JointCandidateFusion.fuseAndRank(guardPool, guardLm!!.scores, hasExternalContext = false, rawInputLength = reading.length)
+                    assertNotNull(guardFused)
+                    assertEquals("Clean guard failed for $reading", cleanSpec.first, guardFused!!.first().input.surface)
+                }
+            }
+
             data class ScorePair(
                 val label: String,
                 val left: String,
