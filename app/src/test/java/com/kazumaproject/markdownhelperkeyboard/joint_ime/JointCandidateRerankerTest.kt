@@ -1254,5 +1254,91 @@ class JointCandidateRerankerTest {
             aitaFusedWith.size,
             aitaFusedWith.map { it.input.surface }.distinct().size,
         )
+
+        // Flick correction + PURE_OMISSION duplicate (`金額は` + `ぜんぶのこうけい` -> `全部の合計`):
+        // Even if a FLICK route for `全部の合計` has slightly lower Viterbi cost than the
+        // PURE_OMISSION route, buildPool must retain the PURE_OMISSION route in alternateHypotheses
+        // because PURE_OMISSION is eligible under external context while FLICK is suppressed.
+        val koukeiLayerA = listOf(
+            cand("全部の光景", 8000, "ぜんぶのこうけい", 8, mask = ConversionCorrection.NONE),
+            cand("全部の合計", 8400, "ぜんぶのごうけい", 8, mask = ConversionCorrection.JAPANESE_FLICK),
+            cand("全部の合計", 8600, "ぜんぶのごうけい", 8, mask = ConversionCorrection.OMISSION),
+            cand("全部の後継", 8900, "ぜんぶのこうけい", 8, mask = ConversionCorrection.NONE),
+        )
+        val koukeiPool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "ぜんぶのこうけい",
+            layerACandidates = koukeiLayerA,
+            maxPoolSize = 5,
+        )
+        val goukeiEntry = koukeiPool.first { it.surface == "全部の合計" }
+        org.junit.Assert.assertTrue(
+            "PURE_OMISSION route must be retained alongside lower-cost FLICK route",
+            goukeiEntry.alternateHypotheses.any {
+                JointCandidateFusion.classifyChannel(it) == JointCandidateFusion.EditChannel.PURE_OMISSION
+            },
+        )
+        val koukeiFused = JointCandidateFusion.fuseAndRank(
+            candidates = koukeiPool,
+            lmScores = floatArrayOf(-16.0f, -11.5f, -18.0f), // +4.5 nats (> omission floor 3.5, < flick gate 6.5)
+            hasExternalContext = true,
+            rawInputLength = 8,
+        )!!
+        assertEquals("全部の合計", koukeiFused.first().input.surface)
+
+        // CLEAN route stored in alternateHypotheses must still participate in bestCleanLm so
+        // another flick-typo candidate (`さすがに飽きたらしい`, +4.09 < +6.50 over CLEAN
+        // `さすがに空いたらしい`) cannot bypass cleanTypoNatGate.
+        val sasugaIncumbent = RerankCandidateInput(
+            candidate = cand("さすがに開いたらしい", 9000, "さすがにあいたらしい", 10, mask = ConversionCorrection.NONE),
+            surface = "さすがに開いたらしい",
+            reading = "さすがにあいたらしい",
+            viterbiCost = 9000,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val sasugaSuitaCleanAlt = RerankCandidateInput(
+            candidate = cand("さすがに空いたらしい", 9300, "さすがにあいたらしい", 10, mask = ConversionCorrection.NONE),
+            surface = "さすがに空いたらしい",
+            reading = "さすがにあいたらしい",
+            viterbiCost = 9300,
+            typoChannelCost = 0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val sasugaSuitaFlickPrimary = RerankCandidateInput(
+            candidate = cand("さすがに空いたらしい", 9100, "さすがにすいたらしい", 10, mask = ConversionCorrection.JAPANESE_FLICK),
+            surface = "さすがに空いたらしい",
+            reading = "さすがにすいたらしい",
+            viterbiCost = 9100,
+            typoChannelCost = 1.0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+            alternateHypotheses = listOf(sasugaSuitaCleanAlt),
+        )
+        val sasugaAkitaFlick = RerankCandidateInput(
+            candidate = cand("さすがに飽きたらしい", 9200, "さすがにあきたらしい", 10, mask = ConversionCorrection.JAPANESE_FLICK),
+            surface = "さすがに飽きたらしい",
+            reading = "さすがにあきたらしい",
+            viterbiCost = 9200,
+            typoChannelCost = 1.0f,
+            predictedExtraChars = 0,
+            isUserOrLearnedExact = false,
+            isStandaloneUnigram = false,
+        )
+        val sasugaFused = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(sasugaIncumbent, sasugaSuitaFlickPrimary, sasugaAkitaFlick),
+            lmScores = floatArrayOf(-20.0f, -13.0f, -8.91f), // Akita is +4.09 over Suita (< 6.50), +11.09 over Hiraita
+            hasExternalContext = false,
+            rawInputLength = 10,
+        )!!
+        assertEquals(
+            "CLEAN alternate for さすがに空いたらしい must raise bestCleanLm and suppress さすがに飽きたらしい",
+            "さすがに空いたらしい",
+            sasugaFused.first().input.surface,
+        )
     }
 }

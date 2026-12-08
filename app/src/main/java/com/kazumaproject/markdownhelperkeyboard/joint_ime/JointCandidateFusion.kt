@@ -231,25 +231,6 @@ object JointCandidateFusion {
         val incumbent = if (incumbentIdx >= 0) candidates[incumbentIdx] else null
         val incumbentIsClean = incumbentIdx >= 0 && primaryChannels[incumbentIdx] == EditChannel.CLEAN
         val incumbentLm = if (incumbentIdx >= 0) lmScores[incumbentIdx] else Float.NEGATIVE_INFINITY
-        var bestCleanLm = incumbentLm
-        var bestCleanSurface: String? = if (incumbentIsClean) incumbent?.surface else null
-        var secondBestCleanLm = Float.NEGATIVE_INFINITY
-        if (incumbentIsClean) {
-            for (i in candidates.indices) {
-                if (primaryChannels[i] == EditChannel.CLEAN) {
-                    val lm = lmScores[i]
-                    if (lm > bestCleanLm) {
-                        if (bestCleanSurface != null && bestCleanSurface != candidates[i].surface) {
-                            secondBestCleanLm = maxOf(secondBestCleanLm, bestCleanLm)
-                        }
-                        bestCleanLm = lm
-                        bestCleanSurface = candidates[i].surface
-                    } else if (candidates[i].surface != bestCleanSurface && lm > secondBestCleanLm) {
-                        secondBestCleanLm = lm
-                    }
-                }
-            }
-        }
 
         // Expand any duplicate-surface alternate hypotheses (sharing their primary candidate's LM
         // score) so each `(reading, viterbiCost, channel)` route is evaluated independently under
@@ -289,12 +270,36 @@ object JointCandidateFusion {
             }
         }
 
+        // Compute best and second-best distinct-surface CLEAN LM scores across ALL hypotheses
+        // (both primary and alternateHypotheses) so a CLEAN route kept as an alternate still
+        // participates in `cleanTypoNatGate` suppression against other typo surfaces.
+        var bestCleanLm = incumbentLm
+        var bestCleanSurface: String? = if (incumbentIsClean) incumbent?.surface else null
+        var secondBestCleanLm = Float.NEGATIVE_INFINITY
+        if (incumbentIsClean) {
+            for (i in 0 until totalHypotheses) {
+                if (hypChannels[i] == EditChannel.CLEAN) {
+                    val surf = hypInputs[i].surface
+                    val lm = hypLmScores[i]
+                    if (lm > bestCleanLm) {
+                        if (bestCleanSurface != null && bestCleanSurface != surf) {
+                            secondBestCleanLm = maxOf(secondBestCleanLm, bestCleanLm)
+                        }
+                        bestCleanLm = lm
+                        bestCleanSurface = surf
+                    } else if (surf != bestCleanSurface && lm > secondBestCleanLm) {
+                        secondBestCleanLm = lm
+                    }
+                }
+            }
+        }
+
         // Clean-input guard: when Layer A's incumbent Rank #1 is a clean exact reading, suppress
         // flick-typo / Layer B challengers unless they overcome `cleanTypoNatGate` (+6.5 nats)
         // above the best competing clean candidate in the pool (`competingCleanLm`). Excluding the
         // hypothesis's own surface prevents a high-cost clean parse of the same surface (`空いた`)
         // from blocking its own Layer B rescue (`すいた` -> `空いた`), while still blocking
-        // different-surface typos (`人格` vs `字を書く`, `暖かい` vs `温かい`).
+        // different-surface typos (`人格` vs `字を書く`, `暖かい` vs `温かい`, `飽きた` vs `空いた`).
         val activeIndices = ArrayList<Int>(totalHypotheses)
         val suppressedIndices = ArrayList<Int>()
         for (i in 0 until totalHypotheses) {
@@ -304,7 +309,7 @@ object JointCandidateFusion {
                 incumbentIsClean &&
                 incumbent != null &&
                 c.surface == incumbent.surface
-            val competingCleanLm = if (!hypIsPrimary[i] && c.surface == bestCleanSurface) {
+            val competingCleanLm = if (c.surface == bestCleanSurface) {
                 secondBestCleanLm
             } else {
                 bestCleanLm

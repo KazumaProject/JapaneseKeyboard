@@ -258,22 +258,53 @@ object JointCandidatePoolBuilder {
                     !(existing.isUserOrLearnedExact && !existing.isLearnedExactOnly) &&
                     !(item.isUserOrLearnedExact && !item.isLearnedExactOnly)
                 val mergedStandalone = existing.isStandaloneUnigram || item.isStandaloneUnigram
-                val existingIsClean = JointCandidateFusion.classifyChannel(existing) == JointCandidateFusion.EditChannel.CLEAN
-                val itemIsClean = JointCandidateFusion.classifyChannel(item) == JointCandidateFusion.EditChannel.CLEAN
-                // Keep a CLEAN exact-reading candidate as the primary entry so its provenance and
-                // exact-reading Viterbi cost are never overwritten by a rewritten-reading duplicate,
-                // while retaining the alternate hypothesis so JointCandidateFusion can score each
-                // `(reading, viterbiCost, channel)` pair independently using the shared LM score.
-                val preferNew = item.viterbiCost < existing.viterbiCost &&
-                    !existing.isUserOrLearnedExact &&
-                    !(existingIsClean && !itemIsClean)
+                val existingChannel = JointCandidateFusion.classifyChannel(existing)
+                val itemChannel = JointCandidateFusion.classifyChannel(item)
+                val existingIsClean = existingChannel == JointCandidateFusion.EditChannel.CLEAN
+                val itemIsClean = itemChannel == JointCandidateFusion.EditChannel.CLEAN
+                // Keep a CLEAN exact-reading candidate as primary over non-CLEAN duplicates, and
+                // retain distinct EditChannel routes in `alternateHypotheses` (best per channel)
+                // because CLEAN / PURE_OMISSION / FLICK_OR_TAIL / LAYER_B_NEURAL have different
+                // suppression rules and edit-channel penalties inside JointCandidateFusion.
+                val preferNew = !existing.isUserOrLearnedExact && when {
+                    existingIsClean && !itemIsClean -> false
+                    itemIsClean && !existingIsClean -> true
+                    else -> item.viterbiCost < existing.viterbiCost
+                }
+                fun retainAlternate(
+                    existingAlts: List<RerankCandidateInput>,
+                    candidateAlt: RerankCandidateInput,
+                    primary: RerankCandidateInput,
+                    primaryChannel: JointCandidateFusion.EditChannel,
+                ): List<RerankCandidateInput> {
+                    val altChannel = JointCandidateFusion.classifyChannel(candidateAlt)
+                    val stripped = candidateAlt.copy(alternateHypotheses = emptyList())
+                    if (altChannel == primaryChannel) {
+                        // Same channel: only keep if it has a strictly lower typoChannelCost
+                        // despite higher Viterbi cost (otherwise strictly dominated by primary).
+                        if (stripped.typoChannelCost >= primary.typoChannelCost) return existingAlts
+                    }
+                    val sameChIdx = existingAlts.indexOfFirst {
+                        JointCandidateFusion.classifyChannel(it) == altChannel
+                    }
+                    if (sameChIdx < 0) {
+                        return ArrayList<RerankCandidateInput>(existingAlts.size + 1).apply {
+                            addAll(existingAlts)
+                            add(stripped)
+                        }
+                    }
+                    val prev = existingAlts[sameChIdx]
+                    return if (stripped.viterbiCost < prev.viterbiCost ||
+                        (stripped.viterbiCost == prev.viterbiCost && stripped.typoChannelCost < prev.typoChannelCost)
+                    ) {
+                        ArrayList(existingAlts).apply { set(sameChIdx, stripped) }
+                    } else {
+                        existingAlts
+                    }
+                }
                 val existingAlts = existing.alternateHypotheses
                 bySurface[item.surface] = if (preferNew) {
-                    val displaced = existing.copy(alternateHypotheses = emptyList())
-                    val mergedAlts = ArrayList<RerankCandidateInput>(existingAlts.size + 1).apply {
-                        addAll(existingAlts)
-                        add(displaced)
-                    }
+                    val mergedAlts = retainAlternate(existingAlts, existing, item, itemChannel)
                     item.copy(
                         isUserOrLearnedExact = mergedProtected,
                         isStandaloneUnigram = mergedStandalone,
@@ -281,14 +312,8 @@ object JointCandidatePoolBuilder {
                         alternateHypotheses = mergedAlts,
                     )
                 } else {
-                    val mergedAlts = if (
-                        !existing.isUserOrLearnedExact &&
-                        (item.viterbiCost < existing.viterbiCost || (itemIsClean && !existingIsClean))
-                    ) {
-                        ArrayList<RerankCandidateInput>(existingAlts.size + 1).apply {
-                            addAll(existingAlts)
-                            add(item.copy(alternateHypotheses = emptyList()))
-                        }
+                    val mergedAlts = if (!existing.isUserOrLearnedExact) {
+                        retainAlternate(existingAlts, item, existing, existingChannel)
                     } else {
                         existingAlts
                     }

@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -168,5 +169,76 @@ class CandidateRerankerCacheKeyTest {
             candidates = listOf(openCandidate, withAlternate),
         )
         assertNotEquals(keySame, keyWithAlt)
+
+        // Cache hit must restore the EXACT winning hypothesis Candidate (yomi / type / mask),
+        // not overwrite it with the primary candidate sharing the same surface (Suite D D2-033).
+        val correctedPrimaryCand = Candidate(
+            string = "住所を変更しました",
+            type = 27,
+            length = 12u,
+            score = 9000,
+            yomi = "しゅうしよをへんこうしました",
+            correctionMask = ConversionCorrection.JAPANESE_FLICK,
+        )
+        val cleanAlternateCand = Candidate(
+            string = "住所を変更しました",
+            type = 1,
+            length = 12u,
+            score = 9200,
+            yomi = "じゅうしょをへんこうしました",
+            correctionMask = ConversionCorrection.NONE,
+        )
+        val otherCand = Candidate(
+            string = "住所を返還しました",
+            type = 1,
+            length = 12u,
+            score = 9500,
+            yomi = "じゅうしょをへんかんしました",
+            correctionMask = ConversionCorrection.NONE,
+        )
+        val poolWithAltWinner = listOf(
+            RerankCandidateInput(
+                candidate = correctedPrimaryCand,
+                surface = correctedPrimaryCand.string,
+                reading = correctedPrimaryCand.yomi!!,
+                viterbiCost = correctedPrimaryCand.score,
+                typoChannelCost = 1.0f,
+                predictedExtraChars = 0,
+                isUserOrLearnedExact = false,
+                isStandaloneUnigram = false,
+                sourceBucket = CandidatePoolBucket.LAYER_B_NEURAL,
+                alternateHypotheses = listOf(
+                    RerankCandidateInput(
+                        candidate = cleanAlternateCand,
+                        surface = cleanAlternateCand.string,
+                        reading = cleanAlternateCand.yomi!!,
+                        viterbiCost = cleanAlternateCand.score,
+                        typoChannelCost = 0f,
+                        predictedExtraChars = 0,
+                        isUserOrLearnedExact = false,
+                        isStandaloneUnigram = false,
+                        sourceBucket = CandidatePoolBucket.LAYER_A_BASE,
+                    ),
+                ),
+            ),
+            RerankCandidateInput(
+                candidate = otherCand,
+                surface = otherCand.string,
+                reading = otherCand.yomi!!,
+                viterbiCost = otherCand.score,
+                typoChannelCost = 0f,
+                predictedExtraChars = 0,
+                isUserOrLearnedExact = false,
+                isStandaloneUnigram = false,
+                sourceBucket = CandidatePoolBucket.LAYER_A_BASE,
+            ),
+        )
+        val reranked = listOf(cleanAlternateCand, otherCand)
+        val encoded = CandidateRerankerProvider.encodeRerankCacheSelection(reranked, poolWithAltWinner)
+        val restored = CandidateRerankerProvider.resolveRerankCacheSelection(encoded, poolWithAltWinner)
+        assertEquals(reranked, restored)
+        assertEquals("じゅうしょをへんこうしました", restored?.first()?.yomi)
+        assertEquals(1.toByte(), restored?.first()?.type)
+        assertEquals(ConversionCorrection.NONE, restored?.first()?.correctionMask)
     }
 }
