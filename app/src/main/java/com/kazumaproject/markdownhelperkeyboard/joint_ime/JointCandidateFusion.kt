@@ -1,5 +1,11 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EXACT_DICTIONARY
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_LITERAL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KATAKANA
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_READING_CORRECTION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
@@ -65,14 +71,15 @@ object JointCandidateFusion {
         val betaVitCleanWithContext: Float = 0.35f,
         /**
          * Extra Viterbi slope applied to clean exact-reading challengers that sit more than
-         * [highViterbiDeltaThresholdUnits] (default `2.0f` = +2000 Viterbi cost) behind the pool
+         * [highViterbiDeltaThresholdUnits] (default `1.80f` = +1800 Viterbi cost) behind the pool
          * minimum. Protects strongly lexicalized dictionary compounds (`連文節`, `私は中野です`,
-         * `アメリカ`, `スキンヘッドで`) from being overridden by noisy LM variance on awkward
-         * multi-node splices (`連分節`/`レン文節`, `私は仲のです`, `米`, `スキンヘッド出`) while
-         * leaving genuine close homophones (`dVit <= 2.0`) untouched.
+         * `アメリカ`, `スキンヘッドで`) from being overridden by noisy LM variance or cross-backend
+         * Q4_K rounding differences (CPU / Metal / Accelerate / KleidiAI) on awkward multi-node
+         * splices (`連分節`/`レン文節`, `私は仲のです`, `米`, `スキンヘッド出`) while leaving genuine
+         * close homophones (`dVit <= 1.80`, e.g. `風邪薬がよく効きます` at `1.77`) untouched.
          */
-        val highViterbiDeltaThresholdUnits: Float = 2.0f,
-        val highViterbiExtraBetaClean: Float = 0.50f,
+        val highViterbiDeltaThresholdUnits: Float = 1.80f,
+        val highViterbiExtraBetaClean: Float = 0.80f,
         val betaOmissionWithContext: Float = 0.0f,
         val betaFlickTypo: Float = 0.0f,
         val betaLayerBTypo: Float = 2.50f,
@@ -87,6 +94,26 @@ object JointCandidateFusion {
          * the true corrected reading (`手紙を丁寧に書きます`) and are still rescued.
          */
         val cleanTypoMaxViterbiExcess: Int = DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS,
+        /**
+         * Minimum calibrated Viterbi cost improvement below the lowest-cost clean candidate in the
+         * pool (`minCleanVit - c.viterbiCost >= layerBStrongViterbiImprovement`) for a verified
+         * [EditChannel.LAYER_B_NEURAL] correction to qualify for Viterbi-backed rescue.
+         *
+         * Because [JointCandidatePoolBuilder] already adds `+1800 * editCount` to Layer B's
+         * Viterbi cost, exceeding `1500` requires at least `3300` raw Viterbi improvement for a
+         * 1-character edit (e.g. `こんちは`: clean `根治は`/`こんちは` ~9204 vs `こんにちは`
+         * calibrated 6413 = `-2791`), while genuinely clean words (`平米`, `布で`, `字を書く`,
+         * `ありがとう`) never yield a lower calibrated Viterbi cost for a typo edit.
+         */
+        val layerBStrongViterbiImprovement: Int = 1500,
+        /**
+         * Minimum raw Nazuna LM advantage above `bestCleanLm` still required when a verified
+         * [EditChannel.LAYER_B_NEURAL] candidate qualifies via [layerBStrongViterbiImprovement].
+         * Ensures Nazuna strictly prefers the corrected surface over every clean candidate in the
+         * pool (including colloquial/literal-kana entries like `こんちは`) while blocking
+         * LM-unnatural Layer B hallucinations.
+         */
+        val layerBStrongViterbiMinLmAdvantageNats: Float = 0.50f,
         val minPromotionMarginNats: Float = 0.50f,
         /**
          * Hysteresis margin (nats) for clean same-reading swaps when external context is present.
@@ -125,6 +152,30 @@ object JointCandidateFusion {
          */
         val shortLiteralHiraganaPromotionMarginNats: Float = 0.95f,
         val shortLiteralHiraganaMinLmAdvantageNats: Float = 1.15f,
+        /**
+         * Uniform stability margin and raw LM floor under `standard` style when Layer A's clean
+         * Rank #1 incumbent is already an all-hiragana exact-reading word (`length >= 4`, e.g.
+         * `おすすめ`, `おすすめの`, `おすすめで`, `ありがとう`, `ください`, `できる`) with no right
+         * context. Prevents context-dependent wobble where Nazuna flips a hiragana-default word to
+         * kanji at line-start or after some left contexts (`L=""`, `これは`, `本当に`) while
+         * leaving it hiragana after others (`東京の`, `ランチの`, `ここ`).
+         */
+        val standardHiraganaIncumbentPromotionMarginNats: Float = 3.50f,
+        val standardHiraganaIncumbentMinLmAdvantageNats: Float = 4.20f,
+        /**
+         * Moderate word-list-free character-script prior (nats) applied ONLY when the user
+         * explicitly selects `formal` (more kanji) or `kana` (more hiragana), Layer A's clean
+         * Rank #1 incumbent does not already match that script, and a clean same-reading variant
+         * within [explicitStyleMaxViterbiDeltaUnits] exists. Keeps explicit style consistent
+         * across noisy/short left contexts (`L=""`, `ここ`, `庭に`) without overriding strong
+         * semantic wins by non-kanji words (`贅沢で` + `りっち` -> `リッチ`) or promoting distant
+         * homophones/ateji (`ほんの` + `さっき` -> `数奇`, `素敵那`).
+         */
+        val formalKanjiStylePriorNats: Float = 0.95f,
+        val kanaHiraganaStylePriorNats: Float = 0.95f,
+        val explicitStylePromotionMarginNats: Float = 0.05f,
+        val explicitStyleMaxViterbiDeltaUnits: Float = 2.0f,
+        val formalExplicitStyleMinLmDeltaNats: Float = -0.60f,
         /**
          * Hysteresis margin and raw LM advantage required when a `PURE_OMISSION` (dakuten/sokuon
          * omission) candidate challenges a clean exact-reading Layer A Rank #1 incumbent under
@@ -181,6 +232,93 @@ object JointCandidateFusion {
     internal fun isAllHiragana(text: String): Boolean =
         text.isNotEmpty() && text.all { ch -> ch in '\u3041'..'\u3096' || ch == 'ー' }
 
+    internal fun isAllKatakana(text: String): Boolean =
+        text.isNotEmpty() && text.all { ch -> ch in '\u30A1'..'\u30F6' || ch == 'ー' }
+
+    internal fun containsKanji(text: String): Boolean =
+        text.any { ch -> ch in '\u4E00'..'\u9FFF' || ch == '々' }
+
+    private enum class NotationStyle {
+        STANDARD,
+        FORMAL,
+        KANA,
+        NONE,
+    }
+
+    private fun parseNotationStyle(style: String): NotationStyle = when (style.trim().lowercase()) {
+        "formal", "kanji", "hard", "硬め", "表記:硬め", "[表記:硬め]" -> NotationStyle.FORMAL
+        "kana", "soft", "hiragana", "かな", "表記:かな", "[表記:かな]" -> NotationStyle.KANA
+        "none", "default", "neutral", "なし" -> NotationStyle.NONE
+        else -> NotationStyle.STANDARD
+    }
+
+    private const val SYNTHETIC_KANA_ECHO_SCORE: Int = 6000
+
+    private val EXPLICIT_STYLE_POOL_TYPES: Set<Byte> = setOf(
+        CANDIDATE_TYPE_CONVERSION,
+        CANDIDATE_TYPE_EXACT_DICTIONARY,
+        CANDIDATE_TYPE_KANA_LITERAL,
+        CANDIDATE_TYPE_KATAKANA,
+        CANDIDATE_TYPE_READING_CORRECTION,
+    )
+
+    private fun isSyntheticKanaEcho(cand: Candidate): Boolean =
+        (cand.type == CANDIDATE_TYPE_KANA_LITERAL || cand.type == CANDIDATE_TYPE_KATAKANA) &&
+            cand.score == SYNTHETIC_KANA_ECHO_SCORE &&
+            cand.leftId == null &&
+            cand.rightId == null
+
+    /**
+     * Returns `true` when [style] requests an explicit script direction (`formal` or `kana`),
+     * the clean Rank #1 candidate does not already match that script, and a plausible clean
+     * same-reading candidate within the first [limit] eligible candidates matches it.
+     *
+     * Used by the IME zero-context short-word fast path so explicit styles still run at
+     * line-start for short words outside `NumeralCounterOrthography` (e.g. `ばら` -> `薔薇`),
+     * while preserving 0ms skipping under `standard` / `none`.
+     */
+    fun hasExplicitStyleScriptPairInTopCandidates(
+        candidates: List<Candidate>,
+        style: String,
+        reading: String = "",
+        limit: Int = 5,
+        config: Config = Config(),
+    ): Boolean {
+        val notationStyle = parseNotationStyle(style)
+        if (notationStyle != NotationStyle.FORMAL && notationStyle != NotationStyle.KANA) return false
+        if (candidates.size < 2 || limit < 2) return false
+        val top = candidates[0]
+        if (top.correctionMask != 0 || top.string.isBlank() || top.type !in EXPLICIT_STYLE_POOL_TYPES || isSyntheticKanaEcho(top)) {
+            return false
+        }
+        val incumbentNeedsSwap = when (notationStyle) {
+            NotationStyle.FORMAL -> !containsKanji(top.string)
+            NotationStyle.KANA -> !isAllHiragana(top.string)
+            else -> false
+        }
+        if (!incumbentNeedsSwap) return false
+        val maxVitDelta = (config.explicitStyleMaxViterbiDeltaUnits * 1000f).toInt()
+        var eligibleSeen = 1
+        for (i in 1 until candidates.size) {
+            val c = candidates[i]
+            if (c.type !in EXPLICIT_STYLE_POOL_TYPES || isSyntheticKanaEcho(c) || c.string.isBlank()) continue
+            if (c.correctionMask != 0) continue
+            if (reading.isNotEmpty() && c.length.toInt() != reading.length) continue
+            if (reading.isNotEmpty() && !c.yomi.isNullOrEmpty() && c.yomi != reading) continue
+            eligibleSeen++
+            if (c.score - top.score <= maxVitDelta) {
+                val matchesTarget = when (notationStyle) {
+                    NotationStyle.FORMAL -> containsKanji(c.string)
+                    NotationStyle.KANA -> isAllHiragana(c.string)
+                    else -> false
+                }
+                if (matchesTarget) return true
+            }
+            if (eligibleSeen >= limit) break
+        }
+        return false
+    }
+
     data class FusedCandidate(
         val input: RerankCandidateInput,
         val lmScore: Float,
@@ -215,6 +353,7 @@ object JointCandidateFusion {
         rawInputLength: Int = candidates.firstOrNull()?.reading?.length ?: 0,
         hasRightContext: Boolean = false,
         learningStrength: LearningStrength = LearningStrength.HIGH,
+        style: String = "standard",
     ): List<FusedCandidate>? {
         if (candidates.isEmpty() || lmScores.size != candidates.size) return null
         for (s in lmScores) {
@@ -226,40 +365,116 @@ object JointCandidateFusion {
             c.isUserOrLearnedExact &&
                 !(c.isLearnedExactOnly && hasAnyContext && learningStrength != LearningStrength.HIGH)
 
-        val channels = Array(candidates.size) { classifyChannel(candidates[it]) }
+        val primaryChannels = Array(candidates.size) { classifyChannel(candidates[it]) }
         val incumbentIdx = candidates.indexOfFirst { !isPinnedExact(it) }
         val incumbent = if (incumbentIdx >= 0) candidates[incumbentIdx] else null
-        val incumbentIsClean = incumbentIdx >= 0 && channels[incumbentIdx] == EditChannel.CLEAN
+        val incumbentIsClean = incumbentIdx >= 0 && primaryChannels[incumbentIdx] == EditChannel.CLEAN
         val incumbentLm = if (incumbentIdx >= 0) lmScores[incumbentIdx] else Float.NEGATIVE_INFINITY
-        var bestCleanLm = incumbentLm
-        if (incumbentIsClean) {
+
+        // Expand any duplicate-surface alternate hypotheses (sharing their primary candidate's LM
+        // score) so each `(reading, viterbiCost, channel)` route is evaluated independently under
+        // its own suppression & edit-channel penalty rules before deduplicating by surface.
+        var hasAnyAlternates = false
+        var totalHypotheses = candidates.size
+        for (c in candidates) {
+            if (c.alternateHypotheses.isNotEmpty()) {
+                hasAnyAlternates = true
+                totalHypotheses += c.alternateHypotheses.size
+            }
+        }
+        val hypInputs = ArrayList<RerankCandidateInput>(totalHypotheses)
+        val hypLmScores = FloatArray(totalHypotheses)
+        val hypChannels = Array(totalHypotheses) { EditChannel.CLEAN }
+        val hypIsPrimary = BooleanArray(totalHypotheses)
+        var hCursor = 0
+        for (i in candidates.indices) {
+            hypInputs.add(candidates[i])
+            hypLmScores[hCursor] = lmScores[i]
+            hypChannels[hCursor] = primaryChannels[i]
+            hypIsPrimary[hCursor] = true
+            hCursor++
+        }
+        if (hasAnyAlternates) {
             for (i in candidates.indices) {
-                if (channels[i] == EditChannel.CLEAN && lmScores[i] > bestCleanLm) {
-                    bestCleanLm = lmScores[i]
+                val alts = candidates[i].alternateHypotheses
+                if (alts.isEmpty()) continue
+                val sharedLm = lmScores[i]
+                for (alt in alts) {
+                    hypInputs.add(alt)
+                    hypLmScores[hCursor] = sharedLm
+                    hypChannels[hCursor] = classifyChannel(alt)
+                    hypIsPrimary[hCursor] = false
+                    hCursor++
+                }
+            }
+        }
+
+        // Compute best and second-best distinct-surface CLEAN LM scores across ALL hypotheses
+        // (both primary and alternateHypotheses) so a CLEAN route kept as an alternate still
+        // participates in `cleanTypoNatGate` suppression against other typo surfaces.
+        var minCleanVit = Int.MAX_VALUE
+        var bestCleanLm = incumbentLm
+        var bestCleanSurface: String? = if (incumbentIsClean) incumbent?.surface else null
+        var secondBestCleanLm = Float.NEGATIVE_INFINITY
+        if (incumbentIsClean) {
+            for (i in 0 until totalHypotheses) {
+                if (hypChannels[i] == EditChannel.CLEAN) {
+                    minCleanVit = minOf(minCleanVit, hypInputs[i].viterbiCost)
+                    val surf = hypInputs[i].surface
+                    val lm = hypLmScores[i]
+                    if (lm > bestCleanLm) {
+                        if (bestCleanSurface != null && bestCleanSurface != surf) {
+                            secondBestCleanLm = maxOf(secondBestCleanLm, bestCleanLm)
+                        }
+                        bestCleanLm = lm
+                        bestCleanSurface = surf
+                    } else if (surf != bestCleanSurface && lm > secondBestCleanLm) {
+                        secondBestCleanLm = lm
+                    }
                 }
             }
         }
 
         // Clean-input guard: when Layer A's incumbent Rank #1 is a clean exact reading, suppress
         // flick-typo / Layer B challengers unless they overcome `cleanTypoNatGate` (+6.5 nats)
-        // above the best clean candidate in the pool (`bestCleanLm`). Using `bestCleanLm` prevents
-        // a typo candidate (`人格`) from bypassing the gate when Layer A's Rank #1 is a weaker
-        // clean homophone (`時を書く`) while a natural clean homophone (`字を書く`) is in the pool.
-        // Pure dakuten/sokuon omission homophones (`しんく->寝具`, `こうけい->合計`, `しかん->時間`)
-        // remain active whenever external left/right context is present.
-        val activeIndices = ArrayList<Int>(candidates.size)
+        // above the best competing clean candidate in the pool (`competingCleanLm`). Excluding the
+        // hypothesis's own surface prevents a high-cost clean parse of the same surface (`空いた`)
+        // from blocking its own Layer B rescue (`すいた` -> `空いた`), while still blocking
+        // different-surface typos (`人格` vs `字を書く`, `暖かい` vs `温かい`, `飽きた` vs `空いた`).
+        // Verified Layer B can also win with a strong dictionary improvement and a smaller LM lead.
+        val activeIndices = ArrayList<Int>(totalHypotheses)
         val suppressedIndices = ArrayList<Int>()
-        for (i in candidates.indices) {
-            val c = candidates[i]
-            val ch = channels[i]
+        for (i in 0 until totalHypotheses) {
+            val c = hypInputs[i]
+            val ch = hypChannels[i]
+            val isAltOfCleanIncumbent = !hypIsPrimary[i] &&
+                incumbentIsClean &&
+                incumbent != null &&
+                c.surface == incumbent.surface
+            val competingCleanLm = if (c.surface == bestCleanSurface) {
+                secondBestCleanLm
+            } else {
+                bestCleanLm
+            }
             val canRescueBrokenClean = incumbent != null &&
-                lmScores[i] >= bestCleanLm + config.cleanTypoNatGate &&
+                !isAltOfCleanIncumbent &&
+                competingCleanLm > Float.NEGATIVE_INFINITY &&
+                hypLmScores[i] >= competingCleanLm + config.cleanTypoNatGate &&
                 c.viterbiCost <= incumbent.viterbiCost + config.cleanTypoMaxViterbiExcess
-            val suppress = incumbentIsClean &&
-                !isPinnedExact(c) &&
-                ch != EditChannel.CLEAN &&
-                !(hasExternalContext && ch == EditChannel.PURE_OMISSION) &&
-                !canRescueBrokenClean
+            val canRescueStrongLayerB = incumbent != null &&
+                ch == EditChannel.LAYER_B_NEURAL &&
+                minCleanVit != Int.MAX_VALUE &&
+                c.viterbiCost <= minCleanVit - config.layerBStrongViterbiImprovement &&
+                competingCleanLm > Float.NEGATIVE_INFINITY &&
+                hypLmScores[i] >= competingCleanLm + config.layerBStrongViterbiMinLmAdvantageNats
+            val suppress = isAltOfCleanIncumbent || (
+                incumbentIsClean &&
+                    !isPinnedExact(c) &&
+                    ch != EditChannel.CLEAN &&
+                    !(hasExternalContext && ch == EditChannel.PURE_OMISSION) &&
+                    !canRescueBrokenClean &&
+                    !canRescueStrongLayerB
+                )
             if (suppress) {
                 suppressedIndices.add(i)
             } else {
@@ -270,9 +485,9 @@ object JointCandidateFusion {
         var minActiveVit = Int.MAX_VALUE
         var maxActiveLm = Float.NEGATIVE_INFINITY
         for (i in activeIndices) {
-            val v = candidates[i].viterbiCost
+            val v = hypInputs[i].viterbiCost
             if (v < minActiveVit) minActiveVit = v
-            val lm = lmScores[i]
+            val lm = hypLmScores[i]
             if (lm > maxActiveLm) maxActiveLm = lm
         }
         if (minActiveVit == Int.MAX_VALUE) minActiveVit = 0
@@ -280,14 +495,44 @@ object JointCandidateFusion {
 
         val effectiveBetaVit = when {
             hasExternalContext -> config.betaVitWithContext
-            incumbentIsClean && rawInputLength >= 5 -> config.betaVitCleanSentence
+            incumbentIsClean -> config.betaVitCleanSentence
             else -> config.betaVitNoisy
         }
 
+        val notationStyle = parseNotationStyle(style)
+        val incumbentReading = incumbent?.reading
+        val incumbentNeedsExplicitScriptSwap = incumbent != null &&
+            incumbentIsClean &&
+            when (notationStyle) {
+                NotationStyle.FORMAL -> !containsKanji(incumbent.surface)
+                NotationStyle.KANA -> !isAllHiragana(incumbent.surface)
+                else -> false
+            }
+        var hasEligibleExplicitScriptTarget = false
+        if (incumbentNeedsExplicitScriptSwap && incumbentReading != null) {
+            for (i in activeIndices) {
+                if (hypChannels[i] != EditChannel.CLEAN) continue
+                val c = hypInputs[i]
+                if (c.reading != incumbentReading) continue
+                val deltaVit = ((c.viterbiCost - minActiveVit).coerceAtLeast(0)) / 1000.0f
+                if (deltaVit > config.explicitStyleMaxViterbiDeltaUnits) continue
+                val matchesTarget = when (notationStyle) {
+                    NotationStyle.FORMAL -> containsKanji(c.surface)
+                    NotationStyle.KANA -> isAllHiragana(c.surface)
+                    else -> false
+                }
+                if (matchesTarget) {
+                    hasEligibleExplicitScriptTarget = true
+                    break
+                }
+            }
+        }
+        val applyExplicitScriptPrior = incumbentNeedsExplicitScriptSwap && hasEligibleExplicitScriptTarget
+
         val scored = ArrayList<FusedCandidate>(activeIndices.size)
         for (i in activeIndices) {
-            val c = candidates[i]
-            val ch = channels[i]
+            val c = hypInputs[i]
+            val ch = hypChannels[i]
             val deltaVitUnits = ((c.viterbiCost - minActiveVit).coerceAtLeast(0)) / 1000.0f
             val highVitExtraPenalty = if (
                 ch == EditChannel.CLEAN &&
@@ -318,7 +563,22 @@ object JointCandidateFusion {
             } else {
                 effectiveBetaVit
             }
-            val finalScore = config.wLm * lmScores[i] -
+            val scriptStylePrior = if (
+                applyExplicitScriptPrior &&
+                ch == EditChannel.CLEAN &&
+                c.reading == incumbentReading &&
+                deltaVitUnits <= config.explicitStyleMaxViterbiDeltaUnits
+            ) {
+                when (notationStyle) {
+                    NotationStyle.FORMAL -> if (containsKanji(c.surface)) config.formalKanjiStylePriorNats else 0f
+                    NotationStyle.KANA -> if (isAllHiragana(c.surface)) config.kanaHiraganaStylePriorNats else 0f
+                    else -> 0f
+                }
+            } else {
+                0f
+            }
+            val finalScore = config.wLm * hypLmScores[i] +
+                scriptStylePrior -
                 candidateBetaVit * deltaVitUnits -
                 highVitExtraPenalty -
                 editPenalty -
@@ -326,8 +586,8 @@ object JointCandidateFusion {
             scored.add(
                 FusedCandidate(
                     input = c,
-                    lmScore = lmScores[i],
-                    zProse = lmScores[i] - maxActiveLm,
+                    lmScore = hypLmScores[i],
+                    zProse = hypLmScores[i] - maxActiveLm,
                     zVit = deltaVitUnits,
                     finalScore = finalScore,
                     channel = ch,
@@ -339,7 +599,6 @@ object JointCandidateFusion {
         // Learned-only entries may unpin when context is present under MEDIUM/LOW so Nazuna
         // and learned Viterbi cost discounts collaborate instead of bypassing context.
         val protectedExact = scored.filter { isPinnedExact(it.input) }
-        val incumbentSurface = incumbent?.surface
         val unProtected = scored
             .filterNot { isPinnedExact(it.input) }
             .sortedByDescending { it.finalScore }
@@ -351,20 +610,52 @@ object JointCandidateFusion {
         // `PURE_OMISSION` candidate failing the omission guard), re-select the best eligible
         // remaining challenger (such as another clean exact-reading homophone) before falling back
         // to the Layer A incumbent.
-        if (incumbentSurface != null && unProtected.size > 1) {
-            val incIdx = unProtected.indexOfFirst { it.input.surface == incumbentSurface }
+        if (incumbent != null && unProtected.size > 1) {
+            val incIdx = unProtected.indexOfFirst { it.input === incumbent }
             if (incIdx > 0) {
                 val incumbentCandidate = unProtected[incIdx]
-                val winnerIdx = (0 until incIdx).firstOrNull { candidateIdx ->
-                    canPromoteChallengerOverIncumbent(
-                        challenger = unProtected[candidateIdx],
-                        incumbent = incumbentCandidate,
-                        incumbentIsClean = incumbentIsClean,
-                        hasExternalContext = hasExternalContext,
-                        hasRightContext = hasRightContext,
-                        rawInputLength = rawInputLength,
-                        config = config,
-                    )
+                var winnerIdx: Int? = null
+                var blockedStandardKanjiVariant = false
+                for (candidateIdx in 0 until incIdx) {
+                    val challenger = unProtected[candidateIdx]
+                    // If a higher-scoring clean kanji challenger was held back by the standard
+                    // hiragana-incumbent stability guard (e.g. `お勧めの` over `おすすめの`), skip
+                    // lower-scoring same-reading non-kanji stylistic variants (`オススメの`) while
+                    // still evaluating other kanji challengers (`公開の` after blocked `後悔の`)
+                    // against their own kanji guard as well as different-reading corrections
+                    // (`PURE_OMISSION` `合計の` for `こうけいの`).
+                    if (blockedStandardKanjiVariant &&
+                        challenger.channel == EditChannel.CLEAN &&
+                        challenger.input.reading == incumbentCandidate.input.reading &&
+                        !containsKanji(challenger.input.surface)
+                    ) {
+                        continue
+                    }
+                    if (canPromoteChallengerOverIncumbent(
+                            challenger = challenger,
+                            incumbent = incumbentCandidate,
+                            incumbentIsClean = incumbentIsClean,
+                            hasExternalContext = hasExternalContext,
+                            hasRightContext = hasRightContext,
+                            rawInputLength = rawInputLength,
+                            config = config,
+                            notationStyle = notationStyle,
+                        )
+                    ) {
+                        winnerIdx = candidateIdx
+                        break
+                    }
+                    if (isStandardLongHiraganaKanjiGuard(
+                            challenger = challenger,
+                            incumbent = incumbentCandidate,
+                            incumbentIsClean = incumbentIsClean,
+                            hasRightContext = hasRightContext,
+                            rawInputLength = rawInputLength,
+                            notationStyle = notationStyle,
+                        )
+                    ) {
+                        blockedStandardKanjiVariant = true
+                    }
                 }
                 if (winnerIdx == null) {
                     val inc = unProtected.removeAt(incIdx)
@@ -388,21 +679,61 @@ object JointCandidateFusion {
         val suppressed = suppressedIndices
             .map { i ->
                 FusedCandidate(
-                    input = candidates[i],
-                    lmScore = lmScores[i],
-                    zProse = lmScores[i] - maxActiveLm,
-                    zVit = ((candidates[i].viterbiCost - minActiveVit).coerceAtLeast(0)) / 1000.0f,
-                    finalScore = -1000f - candidates[i].viterbiCost / 10000f,
-                    channel = channels[i],
+                    input = hypInputs[i],
+                    lmScore = hypLmScores[i],
+                    zProse = hypLmScores[i] - maxActiveLm,
+                    zVit = ((hypInputs[i].viterbiCost - minActiveVit).coerceAtLeast(0)) / 1000.0f,
+                    finalScore = -1000f - hypInputs[i].viterbiCost / 10000f,
+                    channel = hypChannels[i],
                 )
             }
             .sortedBy { it.input.viterbiCost }
 
-        return ArrayList<FusedCandidate>(candidates.size).apply {
-            addAll(protectedExact)
-            addAll(unProtected)
-            addAll(suppressed)
+        val combined = ArrayList<FusedCandidate>(candidates.size)
+        if (!hasAnyAlternates) {
+            combined.addAll(protectedExact)
+            combined.addAll(unProtected)
+            combined.addAll(suppressed)
+        } else {
+            val seenSurfaces = HashSet<String>(candidates.size * 2)
+            fun addUnique(list: List<FusedCandidate>) {
+                for (item in list) {
+                    if (seenSurfaces.add(item.input.surface)) {
+                        combined.add(item)
+                    }
+                }
+            }
+            addUnique(protectedExact)
+            addUnique(unProtected)
+            addUnique(suppressed)
         }
+        return combined
+    }
+
+    private fun isStandardLongHiraganaKanjiGuard(
+        challenger: FusedCandidate,
+        incumbent: FusedCandidate,
+        incumbentIsClean: Boolean,
+        hasRightContext: Boolean,
+        rawInputLength: Int,
+        notationStyle: NotationStyle,
+    ): Boolean {
+        val sameReadingSwap = challenger.input.reading == incumbent.input.reading
+        if (!sameReadingSwap) return false
+        val isNumeralPair = NumeralCounterOrthography.isNumeralOrthographyPair(
+            surfaceA = challenger.input.surface,
+            surfaceB = incumbent.input.surface,
+            reading = challenger.input.reading,
+        )
+        return notationStyle == NotationStyle.STANDARD &&
+            incumbentIsClean &&
+            challenger.channel == EditChannel.CLEAN &&
+            !hasRightContext &&
+            !isNumeralPair &&
+            rawInputLength > SHORT_KANA_GUARD_MAX_LENGTH &&
+            incumbent.input.surface == incumbent.input.reading &&
+            isAllHiragana(incumbent.input.surface) &&
+            containsKanji(challenger.input.surface)
     }
 
     private fun canPromoteChallengerOverIncumbent(
@@ -413,13 +744,36 @@ object JointCandidateFusion {
         hasRightContext: Boolean,
         rawInputLength: Int,
         config: Config,
+        notationStyle: NotationStyle = NotationStyle.STANDARD,
     ): Boolean {
+        val rawLmDelta = challenger.lmScore - incumbent.lmScore
         val sameReadingSwap = challenger.input.reading == incumbent.input.reading
-        val isOrthographyPair = NumeralCounterOrthography.isOrthographyEquivalentPair(
+        val isNumeralPair = NumeralCounterOrthography.isNumeralOrthographyPair(
             surfaceA = challenger.input.surface,
             surfaceB = incumbent.input.surface,
             reading = challenger.input.reading,
         )
+        val withinExplicitStyleVitCap = challenger.zVit <= config.explicitStyleMaxViterbiDeltaUnits
+        val isExplicitStyleScriptPair = sameReadingSwap &&
+            challenger.channel == EditChannel.CLEAN &&
+            withinExplicitStyleVitCap &&
+            (
+                (notationStyle == NotationStyle.FORMAL &&
+                    containsKanji(challenger.input.surface) &&
+                    !containsKanji(incumbent.input.surface) &&
+                    rawLmDelta >= config.formalExplicitStyleMinLmDeltaNats) ||
+                    (notationStyle == NotationStyle.KANA &&
+                        isAllHiragana(challenger.input.surface) &&
+                        !isAllHiragana(incumbent.input.surface))
+                )
+        val isOrthographyPair = isNumeralPair ||
+            isExplicitStyleScriptPair ||
+            (notationStyle != NotationStyle.STANDARD &&
+                NumeralCounterOrthography.isOrthographyEquivalentPair(
+                    surfaceA = challenger.input.surface,
+                    surfaceB = incumbent.input.surface,
+                    reading = challenger.input.reading,
+                ))
         val applyCleanGate = (incumbentIsClean || sameReadingSwap) &&
             !hasExternalContext &&
             !isOrthographyPair
@@ -429,14 +783,22 @@ object JointCandidateFusion {
             rawInputLength in 1..SHORT_KANA_GUARD_MAX_LENGTH &&
             incumbent.input.surface == incumbent.input.reading &&
             isAllHiragana(incumbent.input.surface)
+        val isStandardLongHiraganaIncumbent = isStandardLongHiraganaKanjiGuard(
+            challenger = challenger,
+            incumbent = incumbent,
+            incumbentIsClean = incumbentIsClean,
+            hasRightContext = hasRightContext,
+            rawInputLength = rawInputLength,
+            notationStyle = notationStyle,
+        )
         val applyPureOmissionGuard = incumbentIsClean &&
             hasExternalContext &&
             !isOrthographyPair &&
             challenger.channel == EditChannel.PURE_OMISSION
-        var effectivePromotionMargin = if (isOrthographyPair) {
-            config.orthographyPromotionMarginNats
-        } else {
-            config.minPromotionMarginNats
+        var effectivePromotionMargin = when {
+            isExplicitStyleScriptPair -> config.explicitStylePromotionMarginNats
+            isOrthographyPair -> config.orthographyPromotionMarginNats
+            else -> config.minPromotionMarginNats
         }
         if (applyCleanGate) {
             effectivePromotionMargin = maxOf(
@@ -460,6 +822,12 @@ object JointCandidateFusion {
                 config.shortLiteralHiraganaPromotionMarginNats,
             )
         }
+        if (isStandardLongHiraganaIncumbent) {
+            effectivePromotionMargin = maxOf(
+                effectivePromotionMargin,
+                config.standardHiraganaIncumbentPromotionMarginNats,
+            )
+        }
         if (applyPureOmissionGuard) {
             val omissionMargin = if (hasRightContext) {
                 config.pureOmissionWithRightPromotionMarginNats
@@ -468,7 +836,6 @@ object JointCandidateFusion {
             }
             effectivePromotionMargin = maxOf(effectivePromotionMargin, omissionMargin)
         }
-        val rawLmDelta = challenger.lmScore - incumbent.lmScore
         val pureOmissionMinLm = if (hasRightContext) {
             config.pureOmissionWithRightMinLmAdvantageNats
         } else {
@@ -476,6 +843,7 @@ object JointCandidateFusion {
         }
         val failedLmFloor = (applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats) ||
             (isShortLiteralHiraganaIncumbent && rawLmDelta < config.shortLiteralHiraganaMinLmAdvantageNats) ||
+            (isStandardLongHiraganaIncumbent && rawLmDelta < config.standardHiraganaIncumbentMinLmAdvantageNats) ||
             (applyPureOmissionGuard && rawLmDelta < pureOmissionMinLm)
         if (failedLmFloor) return false
         return !(effectivePromotionMargin > 0f && challenger.finalScore < incumbent.finalScore + effectivePromotionMargin)
