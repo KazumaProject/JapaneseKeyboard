@@ -3616,24 +3616,50 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         kanaKanjiEngineLoadJob = ioScope.launch {
             val startedAt = System.nanoTime()
             try {
+                if (::dictionaryBinaryReader.isInitialized) {
+                    val systemNgramEnabled = PreferenceManager.getDefaultSharedPreferences(applicationContext)
+                        .getBoolean("system_ngram_dictionary_enable_preference", true)
+                    dictionaryBinaryReader.prewarmJapaneseCoreInputs(
+                        context = applicationContext,
+                        systemNgramEnabled = systemNgramEnabled,
+                    )
+                }
                 val engine = kanaKanjiEngineProvider.get()
                 withContext(Dispatchers.Main.immediate) {
                     kanaKanjiEngine = engine
                 }
                 kanaKanjiEngineReady.complete(engine)
-                runCatching { engine.prewarmNativeEngine() }
-                prepareEnglishDictionaryCacheInBackground()
                 Timber.d(
                     "KanaKanjiEngine core dictionary load complete: " +
                         "elapsed_ms=${(System.nanoTime() - startedAt) / 1_000_000.0} " +
                         "thread=${Thread.currentThread().name}"
                 )
+                runPostCoreStartupWarmup(engine)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (throwable: Throwable) {
                 Timber.e(throwable, "Failed to load core dictionaries asynchronously")
                 kanaKanjiEngineReady.completeExceptionally(throwable)
             }
+        }
+    }
+
+    /**
+     * Stage 2 startup warmup: runs strictly after [kanaKanjiEngineReady] completes so heavy
+     * auxiliary models (KanaTypo, Nazuna GGUF copy/load) never contend with first-candidate I/O.
+     */
+    private suspend fun runPostCoreStartupWarmup(engine: KanaKanjiEngine) {
+        runCatching { engine.prewarmNativeEngine() }
+        runCatching { LexicalEdgeScorerProvider.get(applicationContext).nativeHandle }
+        prepareEnglishDictionaryCacheInBackground()
+        if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true) {
+            runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK) }
+        }
+        if (CandidateRerankerProvider.isSupported && appPreference.enable_joint_ime_reranker_preference) {
+            runCatching { candidateReranker.syncEnabled(true) }
+        }
+        if (!isInputViewActive && !isInputViewShown) {
+            scheduleIdleMemoryRelease()
         }
     }
 
@@ -3740,19 +3766,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         runtimeInputPreferenceListenerRegistered = true
         syncRuntimeInputPreferences()
-        startKanaKanjiEngineLoad()
-        ioScope.launch {
-            runCatching { LexicalEdgeScorerProvider.get(applicationContext).nativeHandle }
-            if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true) {
-                runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK) }
-            }
-            if (CandidateRerankerProvider.isSupported && appPreference.enable_joint_ime_reranker_preference) {
-                runCatching { candidateReranker.syncEnabled(true) }
-            }
-            if (!isInputViewActive && !isInputViewShown) {
-                scheduleIdleMemoryRelease()
+        if (::englishEngine.isInitialized) {
+            englishEngine.setInteractiveGrammarWarmupListener {
+                mainHandler.post {
+                    val current = inputString.value
+                    if (isInputViewActive &&
+                        current.length >= 2 &&
+                        current.any { it in 'a'..'z' || it in 'A'..'Z' }
+                    ) {
+                        requestCandidateRefresh(CandidateShowFlag.Updating)
+                    }
+                }
             }
         }
+        startKanaKanjiEngineLoad()
 
         if (AppVariantConfig.hasGemma) {
             scope.launch {
@@ -7450,19 +7477,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         idleMemoryReleaseJob?.cancel()
         idleMemoryReleaseJob = null
         ioScope.launch {
-            if (CandidateRerankerProvider.isSupported &&
-                appPreference.enable_joint_ime_reranker_preference &&
-                !candidateReranker.isReady
-            ) {
-                runCatching { candidateReranker.syncEnabled(true) }
+            if (::kanaKanjiEngine.isInitialized) {
+                runCatching { kanaKanjiEngine.prewarmNativeEngine() }
             }
             if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
                 flickTypoCorrectorInstance == null
             ) {
                 runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK) }
             }
-            if (::kanaKanjiEngine.isInitialized) {
-                runCatching { kanaKanjiEngine.prewarmNativeEngine() }
+            if (CandidateRerankerProvider.isSupported &&
+                appPreference.enable_joint_ime_reranker_preference &&
+                !candidateReranker.isReady
+            ) {
+                runCatching { candidateReranker.syncEnabled(true) }
             }
         }
     }
@@ -7493,6 +7520,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardLayoutInflation.clear(this)
         idleMemoryReleaseJob?.cancel()
         idleMemoryReleaseJob = null
+        if (::englishEngine.isInitialized) {
+            englishEngine.setInteractiveGrammarWarmupListener(null)
+        }
         beginZenzRerankRequest()
         candidateReranker.unload()
         com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge

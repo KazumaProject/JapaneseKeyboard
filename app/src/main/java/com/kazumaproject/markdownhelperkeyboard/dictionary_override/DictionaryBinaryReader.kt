@@ -13,7 +13,18 @@ import com.kazumaproject.markdownhelperkeyboard.converter.compact.BundledEnglish
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactEnglishDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemDictionaryReader
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTable
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTableReader
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenterDataReader
 import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+import com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.LOUDS as EnglishWordTrie
 import com.kazumaproject.markdownhelperkeyboard.converter.english.louds.louds_with_term_id.LOUDSWithTermId as EnglishReadingTrie
 import com.kazumaproject.markdownhelperkeyboard.converter.english.tokenArray.TokenArray as EnglishTokenArray
@@ -45,6 +56,12 @@ class DictionaryBinaryReader @Inject constructor(
         it.browsingOnly = true
     }
 
+    private val posTableLock = Any()
+    private val connectionMatrixLock = Any()
+    private val compactSystemLock = Any()
+    private val compactEnglishLock = Any()
+    private val mozcAssetsLock = Any()
+
     @Volatile
     private var posTableCache: PosTableCache? = null
 
@@ -62,6 +79,18 @@ class DictionaryBinaryReader @Inject constructor(
 
     @Volatile
     private var compactEnglishDictionaryLoadAttempted = false
+
+    @Volatile
+    private var mozcSegmenterCache: MozcSegmenter? = null
+
+    @Volatile
+    private var mozcSegmenterLoadAttempted = false
+
+    @Volatile
+    private var mozcNodeAttributeTableCache: MozcNodeAttributeTable? = null
+
+    @Volatile
+    private var mozcNodeAttributeTableLoadAttempted = false
 
     fun openZipAwareObjectInputStream(input: InputStream, debugName: String): ObjectInputStream =
         openZipAwareObject(input, debugName)
@@ -210,7 +239,7 @@ class DictionaryBinaryReader @Inject constructor(
             ?.takeIf { it.revision == revision && it.key == key }
             ?.let { return it.costTable }
 
-        return synchronized(this) {
+        return synchronized(connectionMatrixLock) {
             connectionMatrixCache
                 ?.takeIf { it.revision == revision && it.key == key }
                 ?.costTable
@@ -316,7 +345,7 @@ class DictionaryBinaryReader @Inject constructor(
             ?.takeIf { it.revision == revision }
             ?.let { return it }
 
-        return synchronized(this) {
+        return synchronized(posTableLock) {
             posTableCache
                 ?.takeIf { it.revision == revision }
                 ?: loadWithBundledFallback(
@@ -370,7 +399,7 @@ class DictionaryBinaryReader @Inject constructor(
     private fun compactBundledSystemDictionary(): CompactSystemDictionary? {
         compactSystemDictionaryCache?.let { return it }
         if (compactSystemDictionaryLoadAttempted) return null
-        return synchronized(this) {
+        return synchronized(compactSystemLock) {
             compactSystemDictionaryCache?.let { return@synchronized it }
             if (compactSystemDictionaryLoadAttempted) return@synchronized null
             compactSystemDictionaryLoadAttempted = true
@@ -384,6 +413,69 @@ class DictionaryBinaryReader @Inject constructor(
                     "Compact system dictionary is unavailable. Falling back to serialized assets.",
                 )
             }.getOrNull()?.also { compactSystemDictionaryCache = it }
+        }
+    }
+
+    internal suspend fun prepareBundledCoreCache(): Boolean {
+        if (resolver.shouldUseOverrideCategory(DictionaryCategory.SYSTEM)) return false
+        resolver.prepareBundledAssetCache(listOf(COMPACT_SYSTEM_DICTIONARY_ASSET))
+        return true
+    }
+
+    internal suspend fun prewarmJapaneseCoreInputs(
+        context: Context,
+        systemNgramEnabled: Boolean,
+    ) {
+        val bundledSystemActive =
+            resolveCategoryLoadState(DictionaryCategory.SYSTEM) == DictionaryCategoryLoadState.Bundled
+        coroutineScope {
+            if (bundledSystemActive) {
+                launch(Dispatchers.IO) {
+                    compactBundledDictionary(DictionaryFileKey.SYSTEM_YOMI)
+                }
+            }
+            launch(Dispatchers.IO) {
+                loadConnectionMatrix(DictionaryFileKey.CONNECTION_ID)
+                SystemNgramRuntime.initialize(context, systemNgramEnabled)
+                if (bundledSystemActive) {
+                    loadBundledMozcSegmenter()
+                    loadBundledMozcNodeAttributeTable()
+                }
+            }
+        }
+    }
+
+    internal fun loadBundledMozcSegmenter(): MozcSegmenter? {
+        mozcSegmenterCache?.let { return it }
+        if (mozcSegmenterLoadAttempted) return null
+        return synchronized(mozcAssetsLock) {
+            mozcSegmenterCache?.let { return@synchronized it }
+            if (mozcSegmenterLoadAttempted) return@synchronized null
+            mozcSegmenterLoadAttempted = true
+            runCatching {
+                resolver.openBundledAsset(MOZC_SEGMENTER_ASSET).use { input ->
+                    MozcSegmenter(MozcSegmenterDataReader().read(input))
+                }
+            }.onFailure {
+                Timber.w(it, "Mozc segmenter asset is unavailable. Falling back to legacy conversion path.")
+            }.getOrNull()?.also { mozcSegmenterCache = it }
+        }
+    }
+
+    internal fun loadBundledMozcNodeAttributeTable(): MozcNodeAttributeTable? {
+        mozcNodeAttributeTableCache?.let { return it }
+        if (mozcNodeAttributeTableLoadAttempted) return null
+        return synchronized(mozcAssetsLock) {
+            mozcNodeAttributeTableCache?.let { return@synchronized it }
+            if (mozcNodeAttributeTableLoadAttempted) return@synchronized null
+            mozcNodeAttributeTableLoadAttempted = true
+            runCatching {
+                resolver.openBundledAsset(MOZC_NODE_ATTRIBUTE_ASSET).use { input ->
+                    MozcNodeAttributeTableReader().read(input)
+                }
+            }.onFailure {
+                Timber.w(it, "Mozc node attribute asset is unavailable. Falling back to legacy conversion path.")
+            }.getOrNull()?.also { mozcNodeAttributeTableCache = it }
         }
     }
 
@@ -407,16 +499,11 @@ class DictionaryBinaryReader @Inject constructor(
         if (resolver.shouldUseOverrideCategory(DictionaryCategory.ENGLISH)) return null
         compactEnglishDictionaryCache?.let { return it }
         if (compactEnglishDictionaryLoadAttempted) return null
-        return synchronized(this) {
+        return synchronized(compactEnglishLock) {
             compactEnglishDictionaryCache?.let { return@synchronized it }
             if (compactEnglishDictionaryLoadAttempted) return@synchronized null
             val loaded = runCatching {
-                resolver.readBundledAssetBuffer(ENGLISH_LOOKUP_INDEX_ASSET) { index ->
-                    val reading = readBundledEnglishReading()
-                    val word = readBundledEnglishWord()
-                    val token = readBundledEnglishToken()
-                    BundledEnglishDictionaryReader.readIndex(index, reading, word, token)
-                }
+                loadBundledEnglishParallel()
             }.onFailure { error ->
                 Timber.w(
                     error,
@@ -426,6 +513,22 @@ class DictionaryBinaryReader @Inject constructor(
             compactEnglishDictionaryCache = loaded
             compactEnglishDictionaryLoadAttempted = true
             loaded
+        }
+    }
+
+    private fun loadBundledEnglishParallel(): CompactEnglishDictionary = runBlocking {
+        val readingDeferred = async(Dispatchers.IO) { readBundledEnglishReading() }
+        val wordDeferred = async(Dispatchers.IO) { readBundledEnglishWord() }
+        val tokenDeferred = async(Dispatchers.IO) { readBundledEnglishToken() }
+        val indexCacheDeferred = async(Dispatchers.IO) {
+            resolver.prepareBundledAssetCache(listOf(ENGLISH_LOOKUP_INDEX_ASSET))
+        }
+        val reading = readingDeferred.await()
+        val word = wordDeferred.await()
+        val token = tokenDeferred.await()
+        indexCacheDeferred.await()
+        resolver.readBundledAssetBuffer(ENGLISH_LOOKUP_INDEX_ASSET) { index ->
+            BundledEnglishDictionaryReader.readIndex(index, reading, word, token)
         }
     }
 
@@ -484,6 +587,8 @@ class DictionaryBinaryReader @Inject constructor(
         private const val COMPACT_CONNECTION_MATRIX_INDEX_ASSET =
             "connection/connection.compact.index"
         private const val COMPACT_SYSTEM_DICTIONARY_ASSET = "system/system.compact.kdict"
+        private const val MOZC_SEGMENTER_ASSET = "mozc/segmenter.dat"
+        private const val MOZC_NODE_ATTRIBUTE_ASSET = "mozc/node_attribute_by_lid.dat"
         private const val ENGLISH_LOOKUP_INDEX_ASSET = "english/english.lookup.index"
         private const val ENGLISH_READING_ASSET = "english/reading.compact"
         private const val ENGLISH_WORD_ASSET = "english/word.compact"
