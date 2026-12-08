@@ -46,14 +46,28 @@ internal class MappedDictionaryAssetCache(
     @Volatile
     private var coreStaleFilesCleaned = false
 
-    private fun isStaleFilesCleaned(english: Boolean): Boolean =
-        if (english) englishStaleFilesCleaned else coreStaleFilesCleaned
+    @Volatile
+    private var classifiedStaleFilesCleaned = false
 
-    private fun markStaleFilesCleaned(english: Boolean) {
-        if (english) {
-            englishStaleFilesCleaned = true
-        } else {
-            coreStaleFilesCleaned = true
+    private enum class Partition { CORE, ENGLISH, CLASSIFIED }
+
+    private fun partitionFor(path: String): Partition = when {
+        path.startsWith("english/") -> Partition.ENGLISH
+        path.startsWith("categories/") -> Partition.CLASSIFIED
+        else -> Partition.CORE
+    }
+
+    private fun isStaleFilesCleaned(partition: Partition): Boolean = when (partition) {
+        Partition.ENGLISH -> englishStaleFilesCleaned
+        Partition.CLASSIFIED -> classifiedStaleFilesCleaned
+        Partition.CORE -> coreStaleFilesCleaned
+    }
+
+    private fun markStaleFilesCleaned(partition: Partition) {
+        when (partition) {
+            Partition.ENGLISH -> englishStaleFilesCleaned = true
+            Partition.CLASSIFIED -> classifiedStaleFilesCleaned = true
+            Partition.CORE -> coreStaleFilesCleaned = true
         }
     }
 
@@ -66,21 +80,33 @@ internal class MappedDictionaryAssetCache(
         checkCancelled()
         val asset = assets.getValue(path)
         val destination = File(directory, asset.sha256)
-        val english = path.startsWith("english/")
-        if (isStaleFilesCleaned(english) && destination.isFile && destination.length() == asset.size) {
+        val partition = partitionFor(path)
+        if (isStaleFilesCleaned(partition) && destination.isFile && destination.length() == asset.size) {
             return destination
         }
-        val publishLock = if (english) englishProcessLock else coreProcessLock
-        val lockName = if (english) ".lock" else ".core.lock"
-        val temporaryPrefix = if (english) "dictionary-" else "core-dictionary-"
+        val publishLock = when (partition) {
+            Partition.ENGLISH -> englishProcessLock
+            Partition.CLASSIFIED -> classifiedProcessLock
+            Partition.CORE -> coreProcessLock
+        }
+        val lockName = when (partition) {
+            Partition.ENGLISH -> ".lock"
+            Partition.CLASSIFIED -> ".classified.lock"
+            Partition.CORE -> ".core.lock"
+        }
+        val temporaryPrefix = when (partition) {
+            Partition.ENGLISH -> "dictionary-"
+            Partition.CLASSIFIED -> "classified-dictionary-"
+            Partition.CORE -> "core-dictionary-"
+        }
         val pathLock = pathLocks.computeIfAbsent("${directory.absoluteFile.normalize().path}:$path") { Any() }
         return synchronized(pathLock) {
             checkCancelled()
             if (destination.isFile && destination.length() == asset.size) {
-                if (!isStaleFilesCleaned(english)) {
+                if (!isStaleFilesCleaned(partition)) {
                     withPublishLock(publishLock, lockName) {
                         cleanStaleFiles(temporaryPrefix)
-                        markStaleFilesCleaned(english)
+                        markStaleFilesCleaned(partition)
                     }
                 }
                 return@synchronized destination
@@ -93,9 +119,9 @@ internal class MappedDictionaryAssetCache(
             val temporary: File = withPublishLock(publishLock, lockName) {
                 checkCancelled()
                 if (destination.isFile && destination.length() == asset.size) {
-                    if (!isStaleFilesCleaned(english)) {
+                    if (!isStaleFilesCleaned(partition)) {
                         cleanStaleFiles(temporaryPrefix)
-                        markStaleFilesCleaned(english)
+                        markStaleFilesCleaned(partition)
                     }
                     return@synchronized destination
                 }
@@ -125,7 +151,7 @@ internal class MappedDictionaryAssetCache(
                     checkCancelled()
                     cleanStaleFiles(temporaryPrefix)
                     if (destination.isFile && destination.length() == asset.size) {
-                        markStaleFilesCleaned(english)
+                        markStaleFilesCleaned(partition)
                         return@withPublishLock destination
                     }
                     tempLock?.release()
@@ -138,7 +164,7 @@ internal class MappedDictionaryAssetCache(
                     if (!temporary.renameTo(destination)) {
                         throw IOException("Cannot publish private dictionary: $path")
                     }
-                    markStaleFilesCleaned(english)
+                    markStaleFilesCleaned(partition)
                     destination
                 }
             } finally {
@@ -249,6 +275,7 @@ internal class MappedDictionaryAssetCache(
     companion object {
         private val englishProcessLock = Any()
         private val coreProcessLock = Any()
+        private val classifiedProcessLock = Any()
         private val pathLocks = ConcurrentHashMap<String, Any>()
         private val activeTemporaryFiles = ConcurrentHashMap.newKeySet<String>()
         private val SHA256 = Regex("[0-9a-f]{64}")

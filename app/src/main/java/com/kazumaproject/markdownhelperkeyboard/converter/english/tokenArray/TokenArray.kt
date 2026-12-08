@@ -12,21 +12,33 @@ import timber.log.Timber
 import java.io.IOException
 import java.io.ObjectInput
 import java.io.ObjectOutput
+import java.nio.ByteBuffer
 import java.util.BitSet
 
 class TokenArray {
     private var wordCostList: ShortArray = shortArrayOf()
     private var nodeIdList: IntArray = intArrayOf()
+    private var mappedWordCosts: ByteBuffer? = null
+    private var mappedNodeIds: ByteBuffer? = null
+    private var mappedCount: Int = 0
     private val wordCostListTemp: MutableList<Short> = arrayListOf()
     private val nodeIdListTemp: MutableList<Int> = arrayListOf()
     private var bitListTemp: MutableList<Boolean> = arrayListOf()
     var bitvector: BitSet = BitSet()
 
-    fun getNodeIds(): IntArray {
-        return nodeIdList
-    }
+    private fun wordCostAt(index: Int): Short =
+        mappedWordCosts?.getShort(index shl 1) ?: wordCostList[index]
 
-    fun getWordCosts(): ShortArray = wordCostList.copyOf()
+    private fun nodeIdAt(index: Int): Int =
+        mappedNodeIds?.getInt(index shl 2) ?: nodeIdList[index]
+
+    fun getNodeIds(): IntArray =
+        mappedNodeIds?.let { buf -> IntArray(mappedCount) { buf.getInt(it shl 2) } }
+            ?: nodeIdList
+
+    fun getWordCosts(): ShortArray =
+        mappedWordCosts?.let { buf -> ShortArray(mappedCount) { buf.getShort(it shl 1) } }
+            ?: wordCostList.copyOf()
 
     fun getListDictionaryByYomiTermId(
         nodeId: Int, rank0ArrayTokenArrayBitvector: IntArray, rank1ArrayTokenArrayBitvector: IntArray
@@ -44,7 +56,7 @@ class TokenArray {
             for (i in startRank until endRank) {
                 add(
                     TokenEntry(
-                        wordCost = wordCostList[i], nodeId = nodeIdList[i]
+                        wordCost = wordCostAt(i), nodeId = nodeIdAt(i)
                     )
                 )
             }
@@ -60,7 +72,7 @@ class TokenArray {
     ) {
         val start = index.rank1(index.select0(termId))
         val end = index.rank1(index.select0(termId + 1))
-        for (i in start until end) block(wordCostList[i], nodeIdList[i])
+        for (i in start until end) block(wordCostAt(i), nodeIdAt(i))
     }
 
     fun buildTokenArray(
@@ -93,7 +105,7 @@ class TokenArray {
             for (i in startRank1 until endRank1) {
                 add(
                     TokenEntry(
-                        wordCost = wordCostList[i], nodeId = nodeIdList[i]
+                        wordCost = wordCostAt(i), nodeId = nodeIdAt(i)
                     )
                 )
             }
@@ -120,8 +132,8 @@ class TokenArray {
         for (i in b until c) {
             tempList2.add(
                 TokenEntry(
-                    wordCost = wordCostList[i],
-                    nodeId = nodeIdList[i],
+                    wordCost = wordCostAt(i),
+                    nodeId = nodeIdAt(i),
                 )
             )
         }
@@ -139,8 +151,8 @@ class TokenArray {
         for (i in startRank1 until endRank1) {
             tempList2.add(
                 TokenEntry(
-                    wordCost = wordCostList[i],
-                    nodeId = nodeIdList[i],
+                    wordCost = wordCostAt(i),
+                    nodeId = nodeIdAt(i),
                 )
             )
         }
@@ -194,6 +206,20 @@ class TokenArray {
                 nodeIdList = nodeIds
                 this.bitvector = bitvector
             }
+        }
+
+        internal fun fromMapped(
+            wordCostsBuf: ByteBuffer,
+            nodeIdsBuf: ByteBuffer,
+            count: Int,
+            bitvector: BitSet,
+        ): TokenArray = TokenArray().apply {
+            wordCostList = shortArrayOf()
+            nodeIdList = intArrayOf()
+            mappedWordCosts = wordCostsBuf
+            mappedNodeIds = nodeIdsBuf
+            mappedCount = count
+            this.bitvector = bitvector
         }
     }
 

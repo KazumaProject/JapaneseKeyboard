@@ -1,21 +1,42 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.compact
 
+import java.nio.ByteBuffer
+
 /** Exact fixed-width storage for integer arrays whose value range is narrower than 32 bits. */
 class PackedIntArray private constructor(
     val size: Int,
     internal val minimum: Int,
     internal val bitWidth: Int,
-    internal val words: LongArray,
+    private val arrayWords: LongArray,
+    private val mappedWords: ByteBuffer? = null,
+    private val mappedWordCount: Int = 0,
 ) {
+    internal val words: LongArray
+        get() = if (mappedWords != null) {
+            LongArray(mappedWordCount) { i -> mappedWords.getLong(i shl 3) }
+        } else {
+            arrayWords
+        }
+
     operator fun get(index: Int): Int {
         require(index in 0 until size) { "PackedIntArray index out of bounds: $index/$size" }
         if (bitWidth == 0) return minimum
         val bitIndex = index.toLong() * bitWidth
         val wordIndex = (bitIndex ushr 6).toInt()
         val shift = (bitIndex and 63L).toInt()
-        var encoded = words[wordIndex] ushr shift
+        val buf = mappedWords
+        var encoded = if (buf != null) {
+            buf.getLong(wordIndex shl 3) ushr shift
+        } else {
+            arrayWords[wordIndex] ushr shift
+        }
         if (shift + bitWidth > Long.SIZE_BITS) {
-            encoded = encoded or (words[wordIndex + 1] shl (Long.SIZE_BITS - shift))
+            val nextWord = if (buf != null) {
+                buf.getLong((wordIndex + 1) shl 3)
+            } else {
+                arrayWords[wordIndex + 1]
+            }
+            encoded = encoded or (nextWord shl (Long.SIZE_BITS - shift))
         }
         return (encoded and mask(bitWidth)).toInt() + minimum
     }
@@ -23,6 +44,8 @@ class PackedIntArray private constructor(
     fun toIntArray(): IntArray = IntArray(size) { get(it) }
 
     companion object {
+        private val EMPTY_LONGS = LongArray(0)
+
         fun fromEncoded(
             size: Int,
             minimum: Int,
@@ -42,6 +65,28 @@ class PackedIntArray private constructor(
                 "PackedIntArray word count mismatch: ${words.size} != $expectedWordCount"
             }
             return PackedIntArray(size, minimum, bitWidth, words)
+        }
+
+        internal fun fromMapped(
+            size: Int,
+            minimum: Int,
+            bitWidth: Int,
+            wordsBuf: ByteBuffer,
+            wordCount: Int,
+        ): PackedIntArray {
+            require(size >= 0) { "PackedIntArray size must be non-negative: $size" }
+            require(bitWidth in 0..Int.SIZE_BITS) {
+                "PackedIntArray bit width must be in 0..32: $bitWidth"
+            }
+            val expectedWordCount = if (size == 0 || bitWidth == 0) {
+                0
+            } else {
+                ((size.toLong() * bitWidth + Long.SIZE_BITS - 1) / Long.SIZE_BITS).toInt()
+            }
+            require(wordCount == expectedWordCount) {
+                "PackedIntArray word count mismatch: $wordCount != $expectedWordCount"
+            }
+            return PackedIntArray(size, minimum, bitWidth, EMPTY_LONGS, wordsBuf, wordCount)
         }
 
         fun from(values: IntArray): PackedIntArray {

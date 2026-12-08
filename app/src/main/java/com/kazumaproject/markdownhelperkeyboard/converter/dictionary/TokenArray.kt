@@ -13,6 +13,7 @@ import java.io.ObjectOutput
 import java.io.ObjectInput
 import java.io.ObjectInputStream
 import java.io.ObjectOutputStream
+import java.nio.ByteBuffer
 import java.text.Normalizer
 import java.util.BitSet
 import com.kazumaproject.Louds.LOUDS
@@ -20,12 +21,27 @@ import com.kazumaproject.Louds.LOUDS
 class TokenArray {
     private var posTableIndexList: ShortArray = shortArrayOf()
     private var wordCostList: ShortArray = shortArrayOf()
+    private var mappedPosTableIndices: ByteBuffer? = null
+    private var mappedWordCosts: ByteBuffer? = null
+    private var mappedTokenCount: Int = 0
     private var nodeIdList: IntArray = intArrayOf()
     private var packedNodeIds: PackedIntArray? = null
-    internal val rawPosTableIndices: ShortArray get() = posTableIndexList
-    internal val rawWordCosts: ShortArray get() = wordCostList
+    internal val rawPosTableIndices: ShortArray
+        get() = mappedPosTableIndices?.let { buf -> ShortArray(mappedTokenCount) { buf.getShort(it shl 1) } }
+            ?: posTableIndexList
+    internal val rawWordCosts: ShortArray
+        get() = mappedWordCosts?.let { buf -> ShortArray(mappedTokenCount) { buf.getShort(it shl 1) } }
+            ?: wordCostList
     internal val rawPackedNodeIds: PackedIntArray? get() = packedNodeIds
     internal val rawNodeIds: IntArray get() = nodeIdList
+    private val tokenCount: Int
+        get() = if (mappedPosTableIndices != null) mappedTokenCount else posTableIndexList.size
+
+    private fun posTableIndexAt(index: Int): Short =
+        mappedPosTableIndices?.getShort(index shl 1) ?: posTableIndexList[index]
+
+    private fun wordCostAt(index: Int): Short =
+        mappedWordCosts?.getShort(index shl 1) ?: wordCostList[index]
     private val posTableIndexListTemp: MutableList<Short> = arrayListOf()
     private val wordCostListTemp: MutableList<Short> = arrayListOf()
     private val nodeIdListTemp: MutableList<Int> = arrayListOf()
@@ -40,17 +56,37 @@ class TokenArray {
         return packedNodeIds?.toIntArray() ?: nodeIdList
     }
 
-    fun getPosTableIndices(): ShortArray = posTableIndexList.copyOf()
+    fun getPosTableIndices(): ShortArray =
+        mappedPosTableIndices?.let { buf -> ShortArray(mappedTokenCount) { buf.getShort(it shl 1) } }
+            ?: posTableIndexList.copyOf()
 
-    fun getWordCosts(): ShortArray = wordCostList.copyOf()
+    fun getWordCosts(): ShortArray =
+        mappedWordCosts?.let { buf -> ShortArray(mappedTokenCount) { buf.getShort(it shl 1) } }
+            ?: wordCostList.copyOf()
 
     private fun nodeIdAt(index: Int): Int = packedNodeIds?.get(index) ?: nodeIdList[index]
 
-    fun maxPosTableIndex(): Int =
-        posTableIndexList.maxOrNull()?.toInt() ?: -1
+    fun maxPosTableIndex(): Int {
+        val count = tokenCount
+        if (count == 0) return -1
+        var maxVal = posTableIndexAt(0).toInt()
+        for (i in 1 until count) {
+            val v = posTableIndexAt(i).toInt()
+            if (v > maxVal) maxVal = v
+        }
+        return maxVal
+    }
 
-    fun minPosTableIndex(): Int =
-        posTableIndexList.minOrNull()?.toInt() ?: 0
+    fun minPosTableIndex(): Int {
+        val count = tokenCount
+        if (count == 0) return 0
+        var minVal = posTableIndexAt(0).toInt()
+        for (i in 1 until count) {
+            val v = posTableIndexAt(i).toInt()
+            if (v < minVal) minVal = v
+        }
+        return minVal
+    }
 
     fun getListDictionaryByYomiTermId(
         nodeId: Int,
@@ -63,15 +99,15 @@ class TokenArray {
         val startRank = bitvector.rank1Common(startSelect0, rank1ArrayTokenArrayBitvector)
         // A serialized BitSet can end exactly on a word boundary without a
         // padding zero. In that case the final token group ends at the array end.
-        val endRank = if (endSelect0 < 0) posTableIndexList.size else
+        val endRank = if (endSelect0 < 0) tokenCount else
             bitvector.rank1Common(endSelect0, rank1ArrayTokenArrayBitvector)
 
         val tempList2 = mutableListOf<TokenEntry>().apply {
             for (i in startRank until endRank) {
                 add(
                     TokenEntry(
-                        posTableIndex = posTableIndexList[i],
-                        wordCost = wordCostList[i],
+                        posTableIndex = posTableIndexAt(i),
+                        wordCost = wordCostAt(i),
                         nodeId = nodeIdAt(i)
                     )
                 )
@@ -90,10 +126,11 @@ class TokenArray {
         if (startSelect0 < 0) return
         val startRank1 = (startSelect0 + 1) - nodeId
         val endSelect0 = succinctBitVector.nextZero(startSelect0 + 1)
+        val count = tokenCount
         val endRank1 = if (endSelect0 < 0) {
-            posTableIndexList.size
+            count
         } else {
-            minOf(posTableIndexList.size, startRank1 + (endSelect0 - startSelect0 - 1))
+            minOf(count, startRank1 + (endSelect0 - startSelect0 - 1))
         }
         if (startRank1 < endRank1) {
             block(startRank1, endRank1)
@@ -110,8 +147,8 @@ class TokenArray {
             for (i in startRank1 until endRank1) {
                 tempList2.add(
                     TokenEntry(
-                        posTableIndex = posTableIndexList[i],
-                        wordCost = wordCostList[i],
+                        posTableIndex = posTableIndexAt(i),
+                        wordCost = wordCostAt(i),
                         nodeId = nodeIdAt(i)
                     )
                 )
@@ -128,7 +165,7 @@ class TokenArray {
     ) {
         withTokenRange(nodeId, succinctBitVector) { startRank1, endRank1 ->
             for (i in startRank1 until endRank1) {
-                block(posTableIndexList[i], wordCostList[i], nodeIdAt(i))
+                block(posTableIndexAt(i), wordCostAt(i), nodeIdAt(i))
             }
         }
     }
@@ -148,10 +185,11 @@ class TokenArray {
         withTokenRange(nodeId, succinctBitVector) { startRank1, endRank1 ->
             var selectedCount = 0
             for (tokenIndex in startRank1 until endRank1) {
+                val candidateCost = wordCostAt(tokenIndex)
                 var insertionIndex = selectedCount
                 while (
                     insertionIndex > 0 &&
-                    wordCostList[tokenIndex] < wordCostList[scratchIndices[insertionIndex - 1]]
+                    candidateCost < wordCostAt(scratchIndices[insertionIndex - 1])
                 ) {
                     insertionIndex--
                 }
@@ -168,8 +206,8 @@ class TokenArray {
             for (index in 0 until selectedCount) {
                 val tokenIndex = scratchIndices[index]
                 block(
-                    posTableIndexList[tokenIndex],
-                    wordCostList[tokenIndex],
+                    posTableIndexAt(tokenIndex),
+                    wordCostAt(tokenIndex),
                     nodeIdAt(tokenIndex),
                 )
             }
@@ -185,14 +223,14 @@ class TokenArray {
         if (startSelect0 < 0) return emptyList()
         val endSelect0 = bitvector.select0CommonShort((nodeId + 1).toShort(), rank0ArrayTokenArrayBitvector).toInt()
         val b = bitvector.rank1CommonShort(startSelect0, rank1ArrayTokenArrayBitvector).toInt()
-        val c = if (endSelect0 < 0) posTableIndexList.size else
+        val c = if (endSelect0 < 0) tokenCount else
             bitvector.rank1CommonShort(endSelect0, rank1ArrayTokenArrayBitvector).toInt()
         val tempList2 = mutableListOf<TokenEntry>()
         for (i in b until c) {
             tempList2.add(
                 TokenEntry(
-                    posTableIndex = posTableIndexList[i],
-                    wordCost = wordCostList[i],
+                    posTableIndex = posTableIndexAt(i),
+                    wordCost = wordCostAt(i),
                     nodeId = nodeIdAt(i),
                 )
             )
@@ -428,6 +466,32 @@ class TokenArray {
             return TokenArray().apply {
                 posTableIndexList = posTableIndices
                 wordCostList = wordCosts
+                nodeIdList = intArrayOf()
+                packedNodeIds = nodeIds
+                this.bitvector = bitvector
+                this.leftIds = leftIds
+                this.rightIds = rightIds
+            }
+        }
+
+        internal fun fromMapped(
+            posTableIndicesBuf: ByteBuffer,
+            wordCostsBuf: ByteBuffer,
+            tokenCount: Int,
+            nodeIds: PackedIntArray,
+            bitvector: BitSet,
+            leftIds: ShortArray,
+            rightIds: ShortArray,
+        ): TokenArray {
+            require(tokenCount == nodeIds.size) {
+                "Token/node size mismatch: $tokenCount != ${nodeIds.size}"
+            }
+            return TokenArray().apply {
+                posTableIndexList = shortArrayOf()
+                wordCostList = shortArrayOf()
+                mappedPosTableIndices = posTableIndicesBuf
+                mappedWordCosts = wordCostsBuf
+                mappedTokenCount = tokenCount
                 nodeIdList = intArrayOf()
                 packedNodeIds = nodeIds
                 this.bitvector = bitvector

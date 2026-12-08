@@ -29,6 +29,7 @@ object BunsetsuNazunaBeamDecoder {
         val candidates: List<Candidate>,
         val elapsedMs: Double,
         val timedOut: Boolean,
+        val finalStepLmScores: Map<String, Float> = emptyMap(),
     )
 
     private data class BeamState(
@@ -71,6 +72,7 @@ object BunsetsuNazunaBeamDecoder {
                 isTailPred = false,
             )
         )
+        var finalStepLmScores: Map<String, Float> = emptyMap()
 
         for (t in 0 until chunkCount) {
             val remainingMs = ((deadlineNs - System.nanoTime()) / 1_000_000L)
@@ -167,13 +169,18 @@ object BunsetsuNazunaBeamDecoder {
 
             val minVit = branches.minOf { it.vitCost }
             val scored = ArrayList<BeamState>(branches.size)
+            val reusedFinalScores = if (isFinal) HashMap<String, Float>(branches.size * 2) else null
             for (i in branches.indices) {
                 val b = branches[i]
                 val lm = scoreRes.scores[i]
                 if (lm.isNaN() || lm.isInfinite()) continue
+                reusedFinalScores?.put(b.surface, lm)
                 val vitUnits = ((b.vitCost - minVit).coerceAtLeast(0)) / 1000.0f
                 val combined = lm - betaVit * vitUnits
                 scored.add(b.copy(lmScore = lm, combinedScore = combined))
+            }
+            if (reusedFinalScores != null) {
+                finalStepLmScores = reusedFinalScores
             }
             if (scored.isEmpty()) {
                 val elapsed = (System.nanoTime() - tStartNs) / 1e6
@@ -213,6 +220,7 @@ object BunsetsuNazunaBeamDecoder {
             candidates = candidates,
             elapsedMs = elapsed,
             timedOut = false,
+            finalStepLmScores = finalStepLmScores,
         )
     }
 }

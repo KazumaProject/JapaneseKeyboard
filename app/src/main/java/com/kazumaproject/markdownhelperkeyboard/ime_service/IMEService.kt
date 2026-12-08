@@ -3625,8 +3625,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     )
                 }
                 val engine = kanaKanjiEngineProvider.get()
+                var optionalInitialized = false
+                var optionalRevision = Long.MIN_VALUE
+                var optionalEnglishReadingEnabled: Boolean? = null
+                if (::dictionaryBinaryReader.isInitialized &&
+                    ::dictionaryOverrideStore.isInitialized &&
+                    ::dictionarySourceResolver.isInitialized
+                ) {
+                    optionalRevision = dictionaryOverrideStore.currentRevision
+                    optionalEnglishReadingEnabled =
+                        dictionarySourceResolver.resolveCategoryLoadState(
+                            DictionaryCategory.ENGLISH_READING
+                        ) != DictionaryCategoryLoadState.Disabled
+                    optionalInitialized = runCatching {
+                        engine.initializeOptionalDictionaryStateFromCurrentSources()
+                    }.onFailure {
+                        Timber.w(it, "Failed to load optional dictionaries during core startup")
+                    }.isSuccess
+                }
                 withContext(Dispatchers.Main.immediate) {
                     kanaKanjiEngine = engine
+                    if (optionalInitialized &&
+                        dictionaryOverrideStore.currentRevision == optionalRevision &&
+                        (dictionarySourceResolver.resolveCategoryLoadState(
+                            DictionaryCategory.ENGLISH_READING
+                        ) != DictionaryCategoryLoadState.Disabled) == optionalEnglishReadingEnabled
+                    ) {
+                        lastAppliedDictionaryOverrideRevision = optionalRevision
+                        lastAppliedEnglishReadingEnabled = optionalEnglishReadingEnabled
+                    }
                 }
                 kanaKanjiEngineReady.complete(engine)
                 Timber.d(
@@ -19987,9 +20014,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (inputString.value != displayInput) return
 
-        val beamCandidates = if (deepQuery.chunkLattice != null) {
+        val beamResult = if (deepQuery.chunkLattice != null) {
             runCatching {
-                candidateReranker.decodeChunkLattice(
+                candidateReranker.decodeChunkLatticeWithScores(
                     leftContext = lc,
                     rightContext = rc,
                     rawInput = displayInput,
@@ -19997,10 +20024,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     chunkLattice = deepQuery.chunkLattice,
                     timeoutMs = 300L,
                 )
-            }.getOrDefault(emptyList())
+            }.getOrElse {
+                BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
+            }
         } else {
-            emptyList()
+            BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
         }
+        val beamCandidates = beamResult.candidates
         if (inputString.value != displayInput) return
 
         val baseCandidates = if (deepQuery.candidates.isNotEmpty()) {
@@ -20019,12 +20049,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         val reranked = if (deepPool.size > 1) {
             runCatching {
-                candidateReranker.rerank(
+                candidateReranker.rerankWithPrecomputedScores(
                     leftContext = lc,
                     rightContext = rc,
                     rawInput = displayInput,
                     style = rerankerStyle,
                     candidates = deepPool,
+                    precomputedLmScores = beamResult.finalStepLmScores,
                     timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
                 )
             }.getOrNull()

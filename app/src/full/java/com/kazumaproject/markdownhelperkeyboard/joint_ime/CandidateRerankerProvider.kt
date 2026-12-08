@@ -371,20 +371,23 @@ object CandidateRerankerProvider {
 private class LazyAiRuntimeCandidateReranker(
     private val appContext: Context,
     @Volatile
-    private var threads: Int = DEFAULT_NAZUNA_THREADS,
+    private var threads: Int = defaultNazunaThreads(),
     private val fusionConfig: JointCandidateFusion.Config = JointCandidateFusion.Config(),
 ) : CandidateReranker {
 
     private companion object {
         const val PREF_THREADS: String = "joint_ime_reranker_threads_preference"
-        const val DEFAULT_NAZUNA_THREADS: Int = 2
+        fun defaultNazunaThreads(
+            availableProcessors: Int = Runtime.getRuntime().availableProcessors(),
+        ): Int = CandidateReranker.defaultNazunaThreads(availableProcessors)
     }
 
     private fun readConfiguredThreads(): Int {
         val prefs = PreferenceManager.getDefaultSharedPreferences(appContext)
+        val defaultThreads = defaultNazunaThreads()
         val raw = runCatching { prefs.getString(PREF_THREADS, null)?.toIntOrNull() }.getOrNull()
-            ?: runCatching { prefs.getInt(PREF_THREADS, DEFAULT_NAZUNA_THREADS) }.getOrNull()
-            ?: threads
+            ?: runCatching { prefs.getInt(PREF_THREADS, defaultThreads) }.getOrNull()
+            ?: defaultThreads
         return raw.coerceIn(1, 4)
     }
 
@@ -526,18 +529,37 @@ private class LazyAiRuntimeCandidateReranker(
         style: String,
         candidates: List<RerankCandidateInput>,
         timeoutMs: Long,
+    ): List<Candidate>? = rerankWithPrecomputedScores(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        candidates = candidates,
+        precomputedLmScores = emptyMap(),
+        timeoutMs = timeoutMs,
+    )
+
+    override suspend fun rerankWithPrecomputedScores(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        candidates: List<RerankCandidateInput>,
+        precomputedLmScores: Map<String, Float>,
+        timeoutMs: Long,
     ): List<Candidate>? {
         if (!isReady || candidates.size <= 1) return null
         val effectiveStyle = style.ifEmpty { "standard" }
         getCachedRerank(leftContext, rightContext, rawInput, effectiveStyle, candidates)?.let { return it }
         val t0 = System.nanoTime()
         val beforeTop1 = candidates.firstOrNull()?.surface
-        val reranked = delegate.rerank(
+        val reranked = delegate.rerankWithPrecomputedScores(
             leftContext = leftContext,
             rightContext = rightContext,
             rawInput = rawInput,
             style = effectiveStyle,
             candidates = candidates,
+            precomputedLmScores = precomputedLmScores,
             timeoutMs = timeoutMs,
         )
         val elapsedMs = (System.nanoTime() - t0) / 1e6
@@ -578,10 +600,28 @@ private class LazyAiRuntimeCandidateReranker(
         style: String,
         chunkLattice: ChunkLattice?,
         timeoutMs: Long,
-    ): List<Candidate> {
-        if (!isReady || chunkLattice == null) return emptyList()
+    ): List<Candidate> = decodeChunkLatticeWithScores(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        chunkLattice = chunkLattice,
+        timeoutMs = timeoutMs,
+    ).candidates
+
+    override suspend fun decodeChunkLatticeWithScores(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        chunkLattice: ChunkLattice?,
+        timeoutMs: Long,
+    ): BunsetsuNazunaBeamDecoder.BeamDecodeResult {
+        if (!isReady || chunkLattice == null) {
+            return BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
+        }
         val effectiveStyle = style.ifEmpty { "standard" }
-        return delegate.decodeChunkLattice(
+        return delegate.decodeChunkLatticeWithScores(
             leftContext = leftContext,
             rightContext = rightContext,
             rawInput = rawInput,

@@ -36,17 +36,27 @@ internal class DictionaryPrewarmCoordinator(
     private val prepareEnglishCache: suspend () -> Boolean,
     private val shouldPrewarmNazuna: () -> Boolean,
     private val prepareNazunaModel: suspend () -> Boolean,
+    private val shouldPrewarmClassified: () -> Boolean = { false },
+    private val prepareClassifiedCache: suspend () -> Boolean = { false },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     data class Outcome(
         val corePrepared: Boolean,
         val englishPrepared: Boolean,
         val nazunaPrepared: Boolean,
+        val classifiedPrepared: Boolean = false,
     )
 
     suspend fun prewarmAll(): Outcome = withContext(ioDispatcher) {
         currentCoroutineContext().ensureActive()
         val corePrepared = runStep("core dictionary cache") { prepareCoreCache() } == true
+
+        currentCoroutineContext().ensureActive()
+        val classifiedPrepared = if (shouldPrewarmClassified()) {
+            runStep("classified dictionary cache") { prepareClassifiedCache() } == true
+        } else {
+            false
+        }
 
         currentCoroutineContext().ensureActive()
         val englishPrepared = if (shouldPrewarmEnglish()) {
@@ -66,6 +76,7 @@ internal class DictionaryPrewarmCoordinator(
             corePrepared = corePrepared,
             englishPrepared = englishPrepared,
             nazunaPrepared = nazunaPrepared,
+            classifiedPrepared = classifiedPrepared,
         )
     }
 
@@ -122,8 +133,9 @@ class DictionaryPrewarmJobService : JobService() {
             try {
                 val outcome = coordinatorFactory(appContext).prewarmAll()
                 Timber.i(
-                    "Post-update dictionary prewarm finished: core=%s english=%s nazuna=%s",
+                    "Post-update dictionary prewarm finished: core=%s classified=%s english=%s nazuna=%s",
                     outcome.corePrepared,
+                    outcome.classifiedPrepared,
                     outcome.englishPrepared,
                     outcome.nazunaPrepared,
                 )
@@ -235,6 +247,8 @@ class DictionaryPrewarmJobService : JobService() {
                         checkCancelled = ctx::ensureActive,
                     ) != null
                 },
+                shouldPrewarmClassified = { reader.hasEnabledOptionalBundledCategories() },
+                prepareClassifiedCache = { reader.prepareBundledClassifiedCache() },
             )
         }
     }
