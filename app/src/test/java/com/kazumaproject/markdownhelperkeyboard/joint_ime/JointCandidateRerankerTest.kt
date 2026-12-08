@@ -1044,6 +1044,59 @@ class JointCandidateRerankerTest {
             style = "standard",
         )!!
         assertEquals("イルカの", fusedIruka.first().input.surface)
+
+        // Holding back a same-reading kanji challenger (`光景の`) under the standard hiragana
+        // stability guard must NOT stop evaluating a different-reading correction challenger
+        // (`合計の`, PURE_OMISSION) that clears its own omission promotion threshold.
+        val koukeiHira = RerankCandidateInput(
+            cand("こうけいの", 6000, "こうけいの", 5, mask = ConversionCorrection.NONE),
+            "こうけいの",
+            "こうけいの",
+            6000,
+            0f,
+            0,
+            false,
+            false,
+        )
+        val koukeiKanji = RerankCandidateInput(
+            cand("光景の", 6500, "こうけいの", 5, mask = ConversionCorrection.NONE),
+            "光景の",
+            "こうけいの",
+            6500,
+            0f,
+            0,
+            false,
+            false,
+        )
+        val goukeiOmission = RerankCandidateInput(
+            cand("合計の", 7200, "ごうけいの", 5, mask = ConversionCorrection.OMISSION),
+            "合計の",
+            "ごうけいの",
+            7200,
+            1.0f,
+            0,
+            false,
+            false,
+        )
+        val fusedOmissionAlone = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(koukeiHira, goukeiOmission),
+            lmScores = floatArrayOf(-14.0f, -10.0f),
+            hasExternalContext = true,
+            rawInputLength = 5,
+            style = "standard",
+        )!!
+        assertEquals("合計の", fusedOmissionAlone.first().input.surface)
+
+        // Adding `光景の` with higher fused score than `合計の` (lm=-9.9, below +4.20 kanji guard
+        // floor) must still allow `合計の` to win instead of falling back to `こうけいの`.
+        val fusedWithBlockedKanji = JointCandidateFusion.fuseAndRank(
+            candidates = listOf(koukeiHira, koukeiKanji, goukeiOmission),
+            lmScores = floatArrayOf(-14.0f, -9.9f, -10.0f),
+            hasExternalContext = true,
+            rawInputLength = 5,
+            style = "standard",
+        )!!
+        assertEquals("合計の", fusedWithBlockedKanji.first().input.surface)
     }
 
     @Test

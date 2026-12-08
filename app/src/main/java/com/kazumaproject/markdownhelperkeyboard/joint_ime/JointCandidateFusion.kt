@@ -519,8 +519,20 @@ object JointCandidateFusion {
             if (incIdx > 0) {
                 val incumbentCandidate = unProtected[incIdx]
                 var winnerIdx: Int? = null
+                var blockedStandardKanjiVariant = false
                 for (candidateIdx in 0 until incIdx) {
                     val challenger = unProtected[candidateIdx]
+                    // If a higher-scoring clean kanji challenger was held back by the standard
+                    // hiragana-incumbent stability guard (e.g. `お勧めの` over `おすすめの`), skip
+                    // lower-scoring same-reading clean spelling variants (`オススメの`) while still
+                    // evaluating different-reading correction challengers (e.g. `PURE_OMISSION`
+                    // `合計の` for `こうけいの`).
+                    if (blockedStandardKanjiVariant &&
+                        challenger.channel == EditChannel.CLEAN &&
+                        challenger.input.reading == incumbentCandidate.input.reading
+                    ) {
+                        continue
+                    }
                     if (canPromoteChallengerOverIncumbent(
                             challenger = challenger,
                             incumbent = incumbentCandidate,
@@ -535,9 +547,6 @@ object JointCandidateFusion {
                         winnerIdx = candidateIdx
                         break
                     }
-                    // If the higher-scoring clean kanji challenger was held back by the standard
-                    // hiragana-incumbent stability guard (e.g. `お勧めの` over `おすすめの`), do not
-                    // fall through to a lower-scoring stylistic spelling variant (`オススメの`).
                     if (isStandardLongHiraganaKanjiGuard(
                             challenger = challenger,
                             incumbent = incumbentCandidate,
@@ -547,7 +556,7 @@ object JointCandidateFusion {
                             notationStyle = notationStyle,
                         )
                     ) {
-                        break
+                        blockedStandardKanjiVariant = true
                     }
                 }
                 if (winnerIdx == null) {
