@@ -396,7 +396,7 @@ class KanaKanjiConversionSession(
                 !candidate.isManualLearnedScore &&
                 candidate.type != CANDIDATE_TYPE_PARTIAL &&
                 candidate.string in manualOutputs &&
-                candidate.length.toInt() == input.length &&
+                candidate.effectiveLength == input.length &&
                 (candidate.yomi.isNullOrEmpty() || candidate.yomi == input)
             ) {
                 candidate.copy(isManualLearnedScore = true)

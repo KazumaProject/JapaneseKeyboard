@@ -72,7 +72,7 @@ class NgramRuleViewModel @Inject constructor(
                         omissionSearchOffsetScore = appPreference.omission_search_offset_score_preference,
                     )
                         .asSequence()
-                        .filter { it.type.toInt() == 1 && it.length.toInt() == yomi.length }
+                        .filter { it.type.toInt() == 1 && it.effectiveLength == yomi.length }
                         .map { it.toSuggestion() }
                         .distinctBy { it.word }
                         .sortedBy { it.score }

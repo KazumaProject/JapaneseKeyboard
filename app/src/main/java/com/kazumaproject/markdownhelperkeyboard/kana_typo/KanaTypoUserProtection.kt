@@ -69,7 +69,7 @@ object KanaTypoUserProtection {
         val expectedLen = rawInput.length
         for (cand in originalCandidates) {
             if (!isProtectedCandidate(cand)) continue
-            val matchesFullLength = cand.length.toInt() == expectedLen ||
+            val matchesFullLength = cand.effectiveLength == expectedLen ||
                 cand.yomi == rawInput
             if (matchesFullLength) {
                 return true

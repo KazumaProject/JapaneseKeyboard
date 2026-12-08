@@ -112,7 +112,7 @@ object PersonalCandidateMerger {
         val prefixLearned = ArrayList<Candidate>()
         for (candidate in learnedCandidates) {
             val isExact = (candidate.yomi == input) ||
-                (candidate.yomi == null && candidate.length.toInt() == input.length)
+                (candidate.yomi == null && candidate.effectiveLength == input.length)
             if (isExact) {
                 exactLearned.add(candidate)
             } else if (isPredictionMode) {
@@ -123,7 +123,7 @@ object PersonalCandidateMerger {
         val exactUserDict = ArrayList<Candidate>()
         val prefixUserDict = ArrayList<Candidate>()
         for (candidate in userDictionaryCandidates) {
-            if (candidate.length.toInt() == input.length) {
+            if (candidate.effectiveLength == input.length) {
                 exactUserDict.add(candidate)
             } else if (isPredictionMode) {
                 prefixUserDict.add(candidate)

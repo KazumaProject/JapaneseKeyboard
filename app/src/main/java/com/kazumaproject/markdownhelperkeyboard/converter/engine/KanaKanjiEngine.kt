@@ -130,7 +130,7 @@ internal fun createJapaneseNumberValueBasedCandidates(
 ): List<Candidate> {
     if (!showSymbolCandidates) return emptyList()
     val numberValue = input.toNumber()?.second?.toLongOrNull() ?: return emptyList()
-    return createValueBasedSymbolCandidates(numberValue, input.length.toUByte())
+    return createValueBasedSymbolCandidates(numberValue, input.length.toUByte(), fullLength = input.length)
 }
 
 class KanaKanjiEngine {
@@ -1808,7 +1808,7 @@ class KanaKanjiEngine {
             )
 
             val valueBasedCandidates = if (predictionConfig.showSymbolCandidates && numberValue != null) {
-                createValueBasedSymbolCandidates(numberValue, input.length.toUByte())
+                createValueBasedSymbolCandidates(numberValue, input.length.toUByte(), fullLength = input.length)
             } else {
                 emptyList()
             }
@@ -2336,7 +2336,7 @@ class KanaKanjiEngine {
             )
 
             val valueBasedCandidates = if (predictionConfig.showSymbolCandidates && numberValue != null) {
-                createValueBasedSymbolCandidates(numberValue, input.length.toUByte())
+                createValueBasedSymbolCandidates(numberValue, input.length.toUByte(), fullLength = input.length)
             } else {
                 emptyList()
             }
@@ -2891,7 +2891,7 @@ class KanaKanjiEngine {
             )
 
             val valueBasedCandidates = if (predictionConfig.showSymbolCandidates && numberValue != null) {
-                createValueBasedSymbolCandidates(numberValue, input.length.toUByte())
+                createValueBasedSymbolCandidates(numberValue, input.length.toUByte(), fullLength = input.length)
             } else {
                 emptyList()
             }
@@ -3419,7 +3419,7 @@ class KanaKanjiEngine {
             )
 
             val valueBasedCandidates = if (predictionConfig.showSymbolCandidates && numberValue != null) {
-                createValueBasedSymbolCandidates(numberValue, input.length.toUByte())
+                createValueBasedSymbolCandidates(numberValue, input.length.toUByte(), fullLength = input.length)
             } else {
                 emptyList()
             }
@@ -4051,7 +4051,7 @@ class KanaKanjiEngine {
             )
 
             val valueBasedCandidates = if (predictionConfig.showSymbolCandidates && numberValue != null) {
-                createValueBasedSymbolCandidates(numberValue, input.length.toUByte())
+                createValueBasedSymbolCandidates(numberValue, input.length.toUByte(), fullLength = input.length)
             } else {
                 emptyList()
             }
@@ -4552,7 +4552,7 @@ class KanaKanjiEngine {
             )
 
             val valueBasedCandidates = if (predictionConfig.showSymbolCandidates && numberValue != null) {
-                createValueBasedSymbolCandidates(numberValue, input.length.toUByte())
+                createValueBasedSymbolCandidates(numberValue, input.length.toUByte(), fullLength = input.length)
             } else {
                 emptyList()
             }

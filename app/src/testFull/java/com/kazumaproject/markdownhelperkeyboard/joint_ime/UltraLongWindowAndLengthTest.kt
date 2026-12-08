@@ -9,6 +9,7 @@ import com.kazumaproject.core.domain.physical_keyboard.FloatingCandidateComposit
 import com.kazumaproject.core.domain.physical_keyboard.FloatingCandidateTailResolver
 import com.kazumaproject.core.domain.physical_keyboard.PhysicalCandidateCompositionSession
 import com.kazumaproject.hiraToKata
+import com.kazumaproject.markdownhelperkeyboard.candidate_order.ui.filterCandidateOrderEditableCandidates
 import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionAggressiveness
@@ -236,6 +237,12 @@ class UltraLongWindowAndLengthTest {
                 cand.effectiveLength,
             )
         }
+        val editable = filterCandidateOrderEditableCandidates(base300, cands)
+        assertEquals(
+            "Candidate order edit filter must retain all distinct 300-char candidates instead of dropping them due to UByte wraparound",
+            cands.filter { it.string.isNotBlank() }.distinctBy { it.string }.size,
+            editable.size,
+        )
     }
 
     @Test
@@ -406,6 +413,46 @@ class UltraLongWindowAndLengthTest {
             val digitCommit = digitSession.commit(digitComp!!, commitAll = false)
             assertEquals("１".repeat(300), digitCommit.committedText)
             assertEquals("", digitCommit.remainingReading)
+
+            // 300-digit zero-padded number ("0"*299 + "1") -> value-based symbol candidate `①`
+            // must also preserve effectiveLength == 300 and commit with zero remaining digits.
+            val zeroPaddedOne = "0".repeat(299) + "1"
+            val zeroPaddedCands = engine.getCandidates(
+                input = zeroPaddedOne,
+                n = 8,
+                enabledDictionaryCategories = emptySet(),
+                userDictionaryRepository = userDict,
+                learnRepository = null,
+                isOmissionSearchEnable = true,
+                enableTypoCorrectionJapaneseFlick = true,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffsetScore = 1900,
+                beamWidth = 20,
+                predictionConfig = predCfg.copy(showSymbolCandidates = true),
+            )
+            val circledOne = zeroPaddedCands.firstOrNull { it.string == "①" }
+            assertNotNull("Expected value-based symbol candidate ① for 0*299+1", circledOne)
+            assertEquals(300, circledOne!!.effectiveLength)
+            for (cand in zeroPaddedCands) {
+                assertEquals(
+                    "Every candidate for 0*299+1 must preserve effectiveLength == 300 (str=${cand.string.take(8)}, type=${cand.type})",
+                    300,
+                    cand.effectiveLength,
+                )
+            }
+            val floatingCircledOne = ReflectionHelpers.callInstanceMethod<CandidateItem>(
+                service,
+                "toFloatingCandidateItem",
+                ClassParameter.from(Candidate::class.java, circledOne),
+                ClassParameter.from(String::class.java, circledOne.string),
+            )
+            assertEquals(300, floatingCircledOne.effectiveLength)
+            val symbolSession = PhysicalCandidateCompositionSession(zeroPaddedOne, "", 3L)
+            val symbolComp = symbolSession.resolve(floatingCircledOne.word, floatingCircledOne.effectiveLength)
+            assertNotNull(symbolComp)
+            val symbolCommit = symbolSession.commit(symbolComp!!, commitAll = false)
+            assertEquals("①", symbolCommit.committedText)
+            assertEquals("", symbolCommit.remainingReading)
         } finally {
             listOf("scope", "ioScope").forEach {
                 ReflectionHelpers.getField<CoroutineScope>(service, it).cancel()
