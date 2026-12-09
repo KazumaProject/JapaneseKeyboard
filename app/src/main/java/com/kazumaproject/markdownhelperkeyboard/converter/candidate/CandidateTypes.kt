@@ -57,6 +57,7 @@ const val CANDIDATE_TYPE_FULL_WIDTH_SYMBOL: Byte = 57
 const val CANDIDATE_TYPE_HALF_WIDTH_SYMBOL: Byte = 58
 const val CANDIDATE_TYPE_FULL_WIDTH_NUMBER_SYMBOL: Byte = 59
 const val CANDIDATE_TYPE_HALF_WIDTH_NUMBER_SYMBOL: Byte = 60
+const val CANDIDATE_TYPE_KANA_TYPO_CORRECTION: Byte = 61
 
 /** Classify symbol width at generation time, keeping all other symbol forms on their source ID. */
 internal fun Candidate.withSymbolWidthType(): Candidate {

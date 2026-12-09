@@ -9,8 +9,10 @@ import com.google.android.material.R as MaterialR
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.core.domain.extensions.getThemeColorOrFallback
+import com.kazumaproject.core.domain.extensions.setDrawableAlpha
 import com.kazumaproject.core.domain.extensions.setDrawableSolidColor
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
+import com.kazumaproject.markdownhelperkeyboard.ime_service.ImeGlassRenderPolicy
 import com.kazumaproject.markdownhelperkeyboard.ime_service.applyClassicKeyboardCornerRounding
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 
@@ -26,6 +28,18 @@ internal class KeyboardContainerPresentation(private val context: Context, priva
     private val customThemeBgColor = AppPreference.custom_theme_bg_color
     private fun getColor(id: Int) = androidx.core.content.ContextCompat.getColor(context, id)
     fun apply(mainView: MainLayoutBinding) {
+        applyBackgrounds(mainView)
+        val alpha = ImeGlassRenderPolicy.backgroundAlpha(
+            glassEnabled = keyboardSkinId == KeyboardSkinId.DEFAULT && AppPreference.liquid_glass_preference,
+            preferredAlpha = AppPreference.liquid_glass_blur_radius,
+        ) ?: return
+
+        mainView.root.setDrawableAlpha(alpha)
+        mainView.suggestionViewParent.setDrawableAlpha(0)
+        mainView.candidateTabLayout.setDrawableAlpha(0)
+    }
+
+    private fun applyBackgrounds(mainView: MainLayoutBinding) {
         KeyboardSkinRegistry.find(keyboardSkinId)?.let { skin ->
             val keyboardBackground = skin.keyboardDrawable(resources)
             if (keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC) {

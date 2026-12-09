@@ -485,6 +485,29 @@ class ZenzFloatingCandidateInstrumentedTest {
     private fun field(owner: Any, name: String): Any? =
         owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)
 
+    /** Wait until a keyboard key's screen bounds stop moving (e.g. IME slide-in animation settled). */
+    private fun stableBounds(resourceName: String): Rect {
+        val deadline = SystemClock.uptimeMillis() + 15_000L
+        var previous: Rect? = null
+        while (SystemClock.uptimeMillis() < deadline) {
+            val current = bounds(id(resourceName))
+            if (!current.isEmpty && current == previous) {
+                return current
+            }
+            previous = current
+            SystemClock.sleep(120)
+        }
+        return bounds(id(resourceName))
+    }
+
+    private fun currentInputText(service: Any): String {
+        var text = ""
+        ins.runOnMainSync {
+            text = (field(service, "_inputString") as kotlinx.coroutines.flow.StateFlow<*>).value?.toString().orEmpty()
+        }
+        return text
+    }
+
     private fun currentImeService(): com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService {
         lateinit var service: com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService
         ins.runOnMainSync {
@@ -589,9 +612,21 @@ class ZenzFloatingCandidateInstrumentedTest {
             for (debounce in listOf(0, 300)) {
                 prefs.edit().putInt("zenz_debounce_time_preference", debounce).commit()
                 repeat(23) { iteration ->
-                    withEditor { it.restartEditorInput(true) }
-                    touch(bounds(id("key_1")))
-                    val service = currentImeService()
+                    var settledService: com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService? = null
+                    for (attempt in 0 until 3) {
+                        withEditor { it.restartEditorInput(true) }
+                        touch(stableBounds("key_1"))
+                        val candidateService = currentImeService()
+                        val inputDeadline = SystemClock.uptimeMillis() + 2_000L
+                        while (SystemClock.uptimeMillis() < inputDeadline && currentInputText(candidateService) != "あ") {
+                            SystemClock.sleep(50)
+                        }
+                        if (currentInputText(candidateService) == "あ") {
+                            settledService = candidateService
+                            break
+                        }
+                    }
+                    val service = requireNotNull(settledService) { "Expected 'あ' in IME after tapping key_1" }
                     val done = java.util.concurrent.CountDownLatch(1)
                     val started = java.util.concurrent.atomic.AtomicLong(0)
                     val drawn = java.util.concurrent.atomic.AtomicLong(0)
@@ -625,7 +660,7 @@ class ZenzFloatingCandidateInstrumentedTest {
                         choreographer[0]!!.postFrameCallback(frame)
                     }
                     try {
-                        val key = bounds(id("key_2"))
+                        val key = stableBounds("key_2")
                         val down = SystemClock.uptimeMillis()
                         fun send(action: Int) {
                             val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, key.exactCenterX(), key.exactCenterY(), 0)

@@ -19,37 +19,43 @@ internal fun buildRomajiCandidates(
             string = fullWidth,
             type = 30,
             length = readingLength.toUByte(),
-            score = 29000
+            score = 29000,
+            fullLength = readingLength,
         ),
         Candidate(
             string = halfWidth,
             type = 31,
             length = readingLength.toUByte(),
-            score = 29001
+            score = 29001,
+            fullLength = readingLength,
         ),
         Candidate(
             string = fullWidthCapitalized,
             type = 30,
             length = readingLength.toUByte(),
-            score = 29002
+            score = 29002,
+            fullLength = readingLength,
         ),
         Candidate(
             string = halfWidthCapitalized,
             type = 31,
             length = readingLength.toUByte(),
-            score = 29003
+            score = 29003,
+            fullLength = readingLength,
         ),
         Candidate(
             string = fullWidthUppercase,
             type = 30,
             length = readingLength.toUByte(),
-            score = 29004
+            score = 29004,
+            fullLength = readingLength,
         ),
         Candidate(
             string = halfWidthUppercase,
             type = 31,
             length = readingLength.toUByte(),
-            score = 29005
+            score = 29005,
+            fullLength = readingLength,
         )
     )
 }

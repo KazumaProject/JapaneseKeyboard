@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory android:title="@string/settings_optimization_master_category_title">
+
+        <SwitchPreferenceCompat
+            android:key="enable_smart_japanese_correction_preference"
+            android:title="@string/enable_smart_japanese_correction_preference_title"
+            app:defaultValue="true"
+            app:iconSpaceReserved="false"
+            app:summary="@string/enable_smart_japanese_correction_preference_summary" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/settings_optimization_correction_category_title">
+
+        <SwitchPreferenceCompat
+            android:key="enable_typo_correction_japanese_flick_keyboard_preference"
+            android:title="@string/enable_typo_correction_japanese_flick_keyboard_preference_title"
+            app:defaultValue="true"
+            app:iconSpaceReserved="false"
+            app:summary="@string/enable_typo_correction_japanese_flick_keyboard_preference_sumary" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="omission_search_preference"
+            android:summaryOff="@string/omission_search_summary_off"
+            android:summaryOn="@string/omission_search_summary_on"
+            android:title="@string/omission_search_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:key="enable_joint_ime_reranker_preference"
+            android:title="@string/enable_joint_ime_reranker_preference_title"
+            app:defaultValue="true"
+            app:iconSpaceReserved="false"
+            app:summary="@string/enable_joint_ime_reranker_preference_summary" />
+
+        <ListPreference
+            android:defaultValue="standard"
+            android:dependency="enable_joint_ime_reranker_preference"
+            android:dialogTitle="@string/joint_ime_reranker_style_preference_title"
+            android:entries="@array/joint_ime_reranker_style_entries"
+            android:entryValues="@array/joint_ime_reranker_style_values"
+            android:key="joint_ime_reranker_style_preference"
+            android:title="@string/joint_ime_reranker_style_preference_title"
+            app:iconSpaceReserved="false"
+            app:useSimpleSummaryProvider="true" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="live_conversion_preference"
+            android:summaryOff="@string/live_conversion_summary_off"
+            android:summaryOn="@string/live_conversion_summary_on"
+            android:title="@string/live_conversion_title"
+            app:iconSpaceReserved="false" />
+
+        <SeekBarPreference
+            android:defaultValue="1"
+            android:dependency="live_conversion_preference"
+            android:key="live_conversion_start_length_preference"
+            android:max="10"
+            android:summary="@string/live_conversion_start_length_summary"
+            android:title="@string/live_conversion_start_length_title"
+            app:iconSpaceReserved="false"
+            app:min="1"
+            app:showSeekBarValue="true" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/settings_optimization_editing_category_title">
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="delete_key_flick_left_preference"
+            android:summary="@string/delete_key_left_summary"
+            android:title="@string/delete_key_left_flick_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="delete_key_flick_up_preference"
+            android:summary="@string/delete_key_up_summary"
+            android:title="@string/delete_key_up_flick_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="delete_key_flick_down_preference"
+            android:summary="@string/delete_key_down_summary"
+            android:title="@string/delete_key_down_flick_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="undo_enable_preference"
+            android:summary="@string/undo_enable_summary"
+            android:title="@string/undo_enable_title"
+            app:iconSpaceReserved="false" />
+
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/setting_category_input_method_title">
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="flick_input_only_preference"
+            android:summaryOff="@string/flick_input_only_summary_off"
+            android:summaryOn="@string/flick_input_only_summary_on"
+            android:title="@string/flick_input_only_title"
+            app:iconSpaceReserved="false" />
+
+    </PreferenceCategory>
+
+</PreferenceScreen>

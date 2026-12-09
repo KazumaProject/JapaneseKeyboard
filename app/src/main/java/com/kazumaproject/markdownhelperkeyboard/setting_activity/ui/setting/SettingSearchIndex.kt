@@ -89,6 +89,10 @@ object SettingSearchIndex {
     )
 
     private val extraKeywordsByKey = mapOf(
+        "learn_dictionary_strength_preference" to listOf(
+            "learning", "learn", "strength", "dictionary", "high", "medium", "low", "off",
+            "学習", "学習辞書", "学習の強さ", "高", "中", "低", "なし",
+        ),
         "floating_keyboard_hide_button_position" to listOf(
             "floating", "hide", "arrow", "position", "フローティング", "下向き矢印", "やじるし", "隠す", "位置",
         ),
@@ -156,6 +160,8 @@ object SettingSearchIndex {
         R.id.voiceInputPreferenceFragment,
         R.id.candidateConversionPreferenceFragment,
         R.id.conversionEnginePreferenceFragment,
+        R.id.optimizationPreferenceFragment,
+        R.id.nazunaPreferenceFragment,
         R.id.utilityCandidatePreferenceFragment,
         R.id.aiConversionPreferenceFragment,
         R.id.operationFeedbackPreferenceFragment,
@@ -242,6 +248,10 @@ object SettingSearchIndex {
             }
         val xmlItems = legacySources(context).flatMap { source ->
             readLegacyPreferenceXml(context, source)
+        }.filterNot {
+            // Keep live conversion search results and saved shortcuts in the conversion engine tab.
+            it.legacyTarget?.tabKey == SettingTabRegistry.TAB_OPTIMIZATION &&
+                it.key in setOf("live_conversion_preference", "live_conversion_start_length_preference")
         }
         val feverItem = if (SettingDestinations.isFeverSelected(context)) SettingDestinations.destination(
             key = "fever_settings",
@@ -442,6 +452,9 @@ object SettingSearchIndex {
         add(PreferenceXmlSource(R.xml.pref_utility_candidate, R.id.utilityCandidatePreferenceFragment, SettingCategory.CONVERSION_ENGINE))
         add(PreferenceXmlSource(R.xml.pref_dictionary, R.id.dictionaryPreferenceFragment, SettingCategory.DICTIONARY))
         add(PreferenceXmlSource(R.xml.pref_ai_conversion, R.id.aiConversionPreferenceFragment, SettingCategory.AI_CONVERSION))
+        if (com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider.isSupported) {
+            add(PreferenceXmlSource(R.xml.pref_nazuna, R.id.nazunaPreferenceFragment, SettingCategory.NAZUNA))
+        }
         if (AppVariantConfig.hasZenz) {
             add(PreferenceXmlSource(R.xml.pref_zenz, R.id.zenzPreferenceFragment, SettingCategory.AI_CONVERSION))
         }
@@ -484,6 +497,7 @@ object SettingSearchIndex {
             SettingTabRegistry.TAB_TEXT_MACRO -> SettingCategory.TEXT_MACRO
             SettingTabRegistry.TAB_MORSE -> SettingCategory.MORSE
             SettingTabRegistry.TAB_VOICE_INPUT -> SettingCategory.VOICE_INPUT
+            SettingTabRegistry.TAB_NAZUNA -> SettingCategory.NAZUNA
             SettingTabRegistry.TAB_ZENZ,
             SettingTabRegistry.TAB_GEMMA -> SettingCategory.AI_CONVERSION
             SettingTabRegistry.TAB_COMMON -> SettingCategory.ADVANCED
@@ -627,6 +641,7 @@ object SettingSearchIndex {
             }
             if (key.startsWith("live_conversion_candidate_yomi_")) add("settings_theme_enable_live_conversion_link")
             if (key == "composing_guide_show_live_reading" || key == "composing_guide_text_size_setting") add("settings_theme_enable_composing_guide_link")
+            if (key in setOf("learn_first_candidate_dictionary_preference", "learn_dictionary_allow_mixed_symbols_numbers_preference")) add("learn_dictionary_strength_preference")
             if (key in setOf("enable_prediction_search_learn_dictionary_preference", "learn_prediction_preference", "learn_dictionary_prediction_candidate_limit_preference")) add("settings_engine_enable_learning_dictionary_link")
             if (key in setOf("user_dictionary_prefix_match_number", "user_dictionary_prediction_candidate_limit_preference")) add("settings_engine_enable_user_dictionary_link")
             if (key.startsWith("keyboard_touch_effect_") && key != "keyboard_touch_effect_type_preference") {

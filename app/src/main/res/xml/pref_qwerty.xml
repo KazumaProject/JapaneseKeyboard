@@ -2,6 +2,26 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <PreferenceCategory android:title="@string/qwerty_glide_trail_category_title">
+        <SeekBarPreference
+            android:key="qwerty_glide_trail_fade_ms_preference"
+            android:title="@string/qwerty_glide_trail_fade_ms_preference_title"
+            android:defaultValue="280"
+            app:min="100"
+            android:max="800"
+            app:seekBarIncrement="20"
+            app:showSeekBarValue="false" />
+
+        <SeekBarPreference
+            android:key="qwerty_glide_trail_width_tenths_dp_preference"
+            android:title="@string/qwerty_glide_trail_width_dp_preference_title"
+            android:defaultValue="75"
+            app:min="30"
+            android:max="140"
+            app:seekBarIncrement="5"
+            app:showSeekBarValue="false" />
+    </PreferenceCategory>
+
     <PreferenceCategory android:title="@string/qwerty_common_category_title">
 
         <Preference android:key="qwerty_gap_preference" android:title="@string/qwerty_gap_title" android:summary="@string/qwerty_gap_summary" />

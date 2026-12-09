@@ -1,77 +1,60 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ImeGlassRenderPolicyTest {
 
     @Test
+    fun glassUsesTheSelectedBackgroundAlpha() {
+        for (alpha in listOf(0, 128, 220, 255)) {
+            assertEquals(alpha, ImeGlassRenderPolicy.backgroundAlpha(true, alpha))
+        }
+    }
+
+    @Test
+    fun backgroundAlphaIsClampedAndGlassOffLeavesTheThemeDrawableAlone() {
+        assertEquals(0, ImeGlassRenderPolicy.backgroundAlpha(true, -1))
+        assertEquals(255, ImeGlassRenderPolicy.backgroundAlpha(true, 256))
+        assertNull(ImeGlassRenderPolicy.backgroundAlpha(false, 0))
+    }
+
+    @Test
     fun supportedBlurWindowUsesSystemBlur() {
-        val decision = resolve(sdkInt = 36, blurEnabled = true)
-
-        assertEquals(ImeGlassRenderMode.SYSTEM_BLUR, decision.mode)
-        assertEquals(ImeGlassRenderPolicy.SYSTEM_BLUR_RADIUS, decision.windowBlurRadius)
+        for (sdk in listOf(31, 36)) {
+            assertEquals(ImeGlassRenderPolicy.SYSTEM_BLUR_RADIUS, blurRadius(sdkInt = sdk))
+        }
     }
 
     @Test
-    fun android17UsesOpaqueBackdrop() {
-        val decision = resolve(sdkInt = 37, blurEnabled = true)
-
-        assertEquals(ImeGlassRenderMode.OPAQUE_BACKDROP, decision.mode)
-        assertEquals(0, decision.windowBlurRadius)
+    fun unavailableBlurIsDisabled() {
+        assertEquals(0, blurRadius(sdkInt = 30))
+        assertEquals(0, blurRadius(sdkInt = 37))
+        assertEquals(0, blurRadius(crossWindowBlurEnabled = false))
     }
 
     @Test
-    fun unavailableBlurUsesOpaqueBackdrop() {
-        val decision = resolve(sdkInt = 36, blurEnabled = false)
-
-        assertEquals(ImeGlassRenderMode.OPAQUE_BACKDROP, decision.mode)
-        assertEquals(0, decision.windowBlurRadius)
+    fun glassOffAndNonDockedModesDisableWindowBlur() {
+        assertEquals(0, blurRadius(glassEnabled = false))
+        assertEquals(0, blurRadius(floatingMode = true))
+        assertEquals(0, blurRadius(physicalKeyboardEnabled = true))
+        assertEquals(0, blurRadius(hardwareKeyboardConnected = true))
     }
 
-    @Test
-    fun unsupportedOrNonNormalModesNeverUseTransparentSystemBlur() {
-        assertEquals(
-            ImeGlassRenderMode.OPAQUE_BACKDROP,
-            resolve(sdkInt = 30, blurEnabled = true).mode,
-        )
-        assertEquals(
-            ImeGlassRenderMode.NO_BLUR,
-            resolve(sdkInt = 36, blurEnabled = true, floatingMode = true).mode,
-        )
-        assertEquals(
-            ImeGlassRenderMode.NO_BLUR,
-            resolve(sdkInt = 36, blurEnabled = true, physicalKeyboardEnabled = true).mode,
-        )
-        assertEquals(
-            ImeGlassRenderMode.NO_BLUR,
-            resolve(sdkInt = 36, blurEnabled = true, hardwareKeyboardConnected = true).mode,
-        )
-    }
-
-    @Test
-    fun disabledGlassUsesNoBlur() {
-        val decision = resolve(sdkInt = 36, blurEnabled = true, glassEnabled = false)
-
-        assertEquals(ImeGlassRenderMode.NO_BLUR, decision.mode)
-        assertEquals(0, decision.windowBlurRadius)
-    }
-
-    private fun resolve(
-        sdkInt: Int,
-        blurEnabled: Boolean,
+    private fun blurRadius(
+        sdkInt: Int = 36,
         glassEnabled: Boolean = true,
         floatingMode: Boolean = false,
         physicalKeyboardEnabled: Boolean = false,
         hardwareKeyboardConnected: Boolean = false,
-    ): ImeGlassRenderDecision {
-        return ImeGlassRenderPolicy.resolve(
-            sdkInt = sdkInt,
-            glassEnabled = glassEnabled,
-            floatingMode = floatingMode,
-            physicalKeyboardEnabled = physicalKeyboardEnabled,
-            hardwareKeyboardConnected = hardwareKeyboardConnected,
-            crossWindowBlurEnabled = blurEnabled,
-        )
-    }
+        crossWindowBlurEnabled: Boolean = true,
+    ) = ImeGlassRenderPolicy.windowBlurRadius(
+        sdkInt = sdkInt,
+        glassEnabled = glassEnabled,
+        floatingMode = floatingMode,
+        physicalKeyboardEnabled = physicalKeyboardEnabled,
+        hardwareKeyboardConnected = hardwareKeyboardConnected,
+        crossWindowBlurEnabled = crossWindowBlurEnabled,
+    )
 }

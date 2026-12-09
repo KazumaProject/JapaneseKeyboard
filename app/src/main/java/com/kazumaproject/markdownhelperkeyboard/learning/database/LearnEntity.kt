@@ -22,6 +22,11 @@ data class LearnEntity(
     val usageCount: Int = 1,
     val lastUsedAt: Long = 0L,
     val isPhrase: Boolean = false,
+    val baseScore: Int = 4500,
+    val explicitCount: Int = 0,
+    val penaltyCount: Int = 0,
+    val isManualScore: Boolean = false,
+    val lastUsedEventSeq: Long = 0L,
     @PrimaryKey(autoGenerate = true)
     val id: Int? = null
 )

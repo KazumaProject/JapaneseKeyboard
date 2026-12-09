@@ -8,6 +8,12 @@ set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(GGML_BACKEND_DL OFF CACHE BOOL "" FORCE)
 set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+# Keep KleidiAI OFF for Q4_K accuracy: KleidiAI repacks Q4_K into symmetric qsi4c32p,
+# which degrades Japanese Q4_K_M reranker margins by ~0.57 nats on subtle homophones.
+set(GGML_CPU_KLEIDIAI OFF CACHE BOOL "" FORCE)
+if (ANDROID_ABI STREQUAL "arm64-v8a")
+    set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
+endif()
 set(LLAMA_BUILD_COMMON ON CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_MTMD ON CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -49,7 +55,13 @@ find_program(Vulkan_GLSLC_EXECUTABLE NAMES glslc
     HINTS "${CMAKE_ANDROID_NDK}/shader-tools/${shader_host}" REQUIRED)
 add_subdirectory(llama.cpp)
 target_link_libraries(ggml-vulkan PRIVATE SPIRV-Headers::SPIRV-Headers)
-add_library(keyboard_ai SHARED ai_bridge.cpp android_vulkan.cpp)
+add_library(keyboard_ai SHARED
+    ai_bridge.cpp
+    android_vulkan.cpp
+    reranker/reranker.cpp
+    reranker/ime_reranker_jni.cpp
+)
+target_include_directories(keyboard_ai PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/reranker")
 target_link_libraries(keyboard_ai PRIVATE llama-common mtmd Vulkan::Headers log)
 # This Vulkan 1.1 entry point is absent from Android's API 24 loader. Resolve it
 # at runtime so older devices can still load the library and use the CPU backend.

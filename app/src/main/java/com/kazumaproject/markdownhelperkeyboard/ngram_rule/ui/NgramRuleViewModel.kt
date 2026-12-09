@@ -63,7 +63,8 @@ class NgramRuleViewModel @Inject constructor(
                         n = 120,
                         enabledDictionaryCategories = kanaKanjiEngine.loadedClassifiedCategories(),
                         userDictionaryRepository = userDictionaryRepository,
-                        learnRepository = if (appPreference.learn_dictionary_preference == true) learnRepository else null,
+                        learnRepository = if (appPreference.learningStrength.isEnabled) learnRepository else null,
+                        learningStrength = appPreference.learningStrength,
                         isOmissionSearchEnable = appPreference.omission_search_preference == true,
                         enableTypoCorrectionJapaneseFlick = appPreference.enable_typo_correction_japanese_flick_keyboard_preference,
                         enableTypoCorrectionQwertyEnglish = appPreference.enable_typo_correction_qwerty_english_keyboard_preference,
@@ -71,7 +72,7 @@ class NgramRuleViewModel @Inject constructor(
                         omissionSearchOffsetScore = appPreference.omission_search_offset_score_preference,
                     )
                         .asSequence()
-                        .filter { it.type.toInt() == 1 && it.length.toInt() == yomi.length }
+                        .filter { it.type.toInt() == 1 && it.effectiveLength == yomi.length }
                         .map { it.toSuggestion() }
                         .distinctBy { it.word }
                         .sortedBy { it.score }

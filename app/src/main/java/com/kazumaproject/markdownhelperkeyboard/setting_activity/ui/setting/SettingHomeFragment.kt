@@ -29,6 +29,7 @@ import androidx.appcompat.R as AppCompatR
 import com.kazumaproject.core.R as CoreR
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentSettingHomeBinding
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
@@ -390,17 +391,25 @@ class SettingHomeFragment : Fragment() {
             "setting_route_dictionary" -> getString(
                 R.string.setting_home_dictionary_status_summary,
                 statusLabel(appPreference.user_dictionary_preference == true),
-                statusLabel(appPreference.learn_dictionary_preference == true),
+                learningStrengthLabel(appPreference.learningStrength),
             )
 
             "setting_route_zenz_preferences" -> getString(
                 R.string.setting_home_status_summary,
-                statusLabel(appPreference.enable_zenz_preference),
+                statusLabel(
+                    appPreference.enable_zenz_preference &&
+                        !(com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider.isSupported &&
+                            appPreference.enable_joint_ime_reranker_preference)
+                ),
             )
 
             "setting_route_ai_conversion" -> getString(
                 R.string.setting_home_ai_status_summary,
-                statusLabel(appPreference.enable_zenz_preference),
+                statusLabel(
+                    appPreference.enable_zenz_preference &&
+                        !(com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider.isSupported &&
+                            appPreference.enable_joint_ime_reranker_preference)
+                ),
                 statusLabel(appPreference.enable_gemma_translation_preference),
             )
 
@@ -455,6 +464,14 @@ class SettingHomeFragment : Fragment() {
             getString(R.string.setting_status_enabled)
         } else {
             getString(R.string.setting_status_disabled)
+        }
+
+    private fun learningStrengthLabel(strength: LearningStrength): String =
+        when (strength) {
+            LearningStrength.HIGH -> getString(R.string.learn_dictionary_strength_high)
+            LearningStrength.MEDIUM -> getString(R.string.learn_dictionary_strength_medium)
+            LearningStrength.LOW -> getString(R.string.learn_dictionary_strength_low)
+            LearningStrength.OFF -> getString(R.string.learn_dictionary_strength_off)
         }
 
     private fun isKeyboardBoardEnabled(): Boolean? {

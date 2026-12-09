@@ -19,7 +19,7 @@ class QwertyGlideIndexBinaryReader(
                 throw QwertyGlideIndexFormatException("Invalid qwerty glide index magic: $magic")
             }
             val version = dataInput.readInt()
-            if (version != VERSION) {
+            if (version != VERSION && version != COMPACT_VERSION) {
                 throw QwertyGlideIndexFormatException("Unsupported qwerty glide index version: $version")
             }
             val entryCount = dataInput.readInt()
@@ -33,7 +33,7 @@ class QwertyGlideIndexBinaryReader(
             val entries = ArrayList<QwertyGlideIndexedEntry>(entryCount)
             var previous: QwertyGlideIndexedEntry? = null
             repeat(entryCount) { index ->
-                val entry = readEntry(dataInput, index)
+                val entry = readEntry(dataInput, index, version)
                 val previousEntry = previous
                 if (previousEntry != null && ENTRY_COMPARATOR.compare(previousEntry, entry) > 0) {
                     throw QwertyGlideIndexFormatException("Qwerty glide index is not sorted at entry $index")
@@ -52,15 +52,9 @@ class QwertyGlideIndexBinaryReader(
         }
     }
 
-    private fun readEntry(input: DataInputStream, index: Int): QwertyGlideIndexedEntry {
+    private fun readEntry(input: DataInputStream, index: Int, version: Int): QwertyGlideIndexedEntry {
         val word = input.readUTF()
         val wordCost = input.readInt()
-        val firstChar = input.readChar()
-        val lastChar = input.readChar()
-        val length = input.readInt()
-        val characterMask = input.readInt()
-        val transitionMask = input.readLong()
-
         if (word.length !in WORD_LENGTH_RANGE) {
             throw QwertyGlideIndexFormatException("Invalid word length at entry $index: ${word.length}")
         }
@@ -70,6 +64,16 @@ class QwertyGlideIndexBinaryReader(
         if (wordCost < 0) {
             throw QwertyGlideIndexFormatException("Invalid wordCost at entry $index: $wordCost")
         }
+        if (version == COMPACT_VERSION) {
+            return QwertyGlideIndexedEntry(word, wordCost, word.first(), word.last(), word.length,
+                word.characterMask(), word.transitionMask())
+        }
+        val firstChar = input.readChar()
+        val lastChar = input.readChar()
+        val length = input.readInt()
+        val characterMask = input.readInt()
+        val transitionMask = input.readLong()
+
         if (firstChar != word.first()) {
             throw QwertyGlideIndexFormatException("Invalid firstChar at entry $index: $firstChar")
         }
@@ -102,6 +106,7 @@ class QwertyGlideIndexBinaryReader(
     companion object {
         const val MAGIC = "QGIX"
         const val VERSION = 1
+        private const val COMPACT_VERSION = 2
         const val DEFAULT_MAX_ENTRY_COUNT = 500_000
         val WORD_LENGTH_RANGE = 2..24
 

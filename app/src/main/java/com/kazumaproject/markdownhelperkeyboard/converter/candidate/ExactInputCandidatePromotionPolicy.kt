@@ -1,10 +1,11 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.candidate
 
 /**
- * Promotes selected literal-input candidates without overriding learned choices.
+ * Promotes selected literal-input candidates without overriding learned or user-prioritized
+ * choices (user dictionary, user template, text macro).
  *
  * The stable priority order is:
- * 1. learned candidates,
+ * 1. learned / user-prioritized candidates,
  * 2. the first candidate whose output is exactly the current input,
  * 3. every other candidate.
  *
@@ -21,7 +22,7 @@ internal class ExactInputCandidatePromoter(
         if (candidates.size <= 1 || input !in promotedInputs) return candidates
 
         var exactIndex = -1
-        var previousCategory = LEARNED_CATEGORY
+        var previousCategory = USER_PRIORITIZED_CATEGORY
         var needsReordering = false
 
         for (index in candidates.indices) {
@@ -30,7 +31,7 @@ internal class ExactInputCandidatePromoter(
                 exactIndex = index
             }
             val category = when {
-                candidate.type == CANDIDATE_TYPE_LEARNED_DICTIONARY -> LEARNED_CATEGORY
+                isUserPrioritized(candidate) -> USER_PRIORITIZED_CATEGORY
                 index == exactIndex -> EXACT_INPUT_CATEGORY
                 else -> OTHER_CATEGORY
             }
@@ -46,17 +47,17 @@ internal class ExactInputCandidatePromoter(
         val result = ArrayList<Candidate>(candidates.size)
         for (index in candidates.indices) {
             val candidate = candidates[index]
-            if (candidate.type == CANDIDATE_TYPE_LEARNED_DICTIONARY) {
+            if (isUserPrioritized(candidate)) {
                 result.add(candidate)
             }
         }
-        if (exactCandidate.type != CANDIDATE_TYPE_LEARNED_DICTIONARY) {
+        if (!isUserPrioritized(exactCandidate)) {
             result.add(exactCandidate)
         }
         for (index in candidates.indices) {
             val candidate = candidates[index]
             if (
-                candidate.type != CANDIDATE_TYPE_LEARNED_DICTIONARY &&
+                !isUserPrioritized(candidate) &&
                 index != exactIndex
             ) {
                 result.add(candidate)
@@ -65,10 +66,26 @@ internal class ExactInputCandidatePromoter(
         return result
     }
 
-    private companion object {
-        const val LEARNED_CATEGORY = 0
+    internal companion object {
+        const val USER_PRIORITIZED_CATEGORY = 0
         const val EXACT_INPUT_CATEGORY = 1
         const val OTHER_CATEGORY = 2
+
+        fun isUserPrioritized(candidate: Candidate): Boolean {
+            if (candidate.type == CANDIDATE_TYPE_PARTIAL) return false
+            if (candidate.type == CANDIDATE_TYPE_LEARNED_DICTIONARY ||
+                candidate.type == CANDIDATE_TYPE_USER_DICTIONARY ||
+                candidate.type == CANDIDATE_TYPE_USER_TEMPLATE ||
+                candidate.type == CANDIDATE_TYPE_TEXT_MACRO
+            ) {
+                return true
+            }
+            return candidate.dictionaryOrigins.any { origin ->
+                origin == CandidateDictionaryOrigin.LEARNED_DICTIONARY ||
+                    origin == CandidateDictionaryOrigin.USER_DICTIONARY ||
+                    origin == CandidateDictionaryOrigin.USER_TEMPLATE
+            }
+        }
     }
 }
 
@@ -78,6 +95,7 @@ internal object ExactInputCandidatePromotionPolicy {
             "ての",
             "か？",
             "なにこれ？",
+            "はい",
             "え",
             "き",
             "く",
@@ -119,4 +137,7 @@ internal object ExactInputCandidatePromotionPolicy {
         input: String,
         candidates: List<Candidate>,
     ): List<Candidate> = promoter.promote(input, candidates)
+
+    fun isUserPrioritized(candidate: Candidate): Boolean =
+        ExactInputCandidatePromoter.isUserPrioritized(candidate)
 }

@@ -2,6 +2,11 @@ package com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement
 
 import com.kazumaproject.custom_keyboard.data.GridPlacement
 import com.kazumaproject.custom_keyboard.data.KeyboardLayout
+import com.kazumaproject.custom_keyboard.data.KeyboardLayoutItem
+import com.kazumaproject.custom_keyboard.data.SpacerItem
+import com.kazumaproject.custom_keyboard.data.isDeletedKeySlot
+import com.kazumaproject.custom_keyboard.data.isPlacementOverlapping
+import com.kazumaproject.custom_keyboard.data.usesFlexiblePlacement
 import com.kazumaproject.custom_keyboard.data.withCanonicalFlexibleBounds
 import kotlin.math.floor
 
@@ -13,7 +18,8 @@ class InsertionTargetMapper {
         yPx: Float,
         widthPx: Float,
         heightPx: Float,
-        policy: InsertionPolicy = InsertionPolicy.PreferHorizontal
+        policy: InsertionPolicy = InsertionPolicy.PreferHorizontal,
+        span: GridSpan = GridSpan(2, 2)
     ): InsertionTarget {
         val canonicalLayout = layout.withCanonicalFlexibleBounds()
         if (widthPx <= 0f || heightPx <= 0f) {
@@ -56,23 +62,20 @@ class InsertionTargetMapper {
             val p = item.placement
             val localY = (yUnits - p.rowUnits) / p.rowSpanUnits
             val localX = (xUnits - p.columnUnits) / p.columnSpanUnits
-            return if (policy == InsertionPolicy.PreferVertical) {
-                if (localY < 0.5f) {
-                    InsertionTarget.BeforeItem(item.id)
-                } else {
-                    InsertionTarget.AfterItem(item.id)
-                }
-            } else {
-                when {
-                    localY < 0.2f -> InsertionTarget.AboveRowGroup(p.rowUnits)
-                    localY >= 0.8f -> InsertionTarget.BelowRowGroup(p.rowUnits)
-                    localX < 0.5f -> InsertionTarget.BeforeItem(item.id)
-                    else -> InsertionTarget.AfterItem(item.id)
-                }
-            }
+            return mapItem(item, localX, localY, policy, span)
         }
 
         rows.firstOrNull { yUnits >= it.topRowUnits && yUnits < it.bottomRowUnits }?.let { row ->
+            // Reusing part of a wide restore slot leaves real, tappable space in the row.
+            if (canonicalLayout.usesFlexiblePlacement() && xUnits >= 0f && xUnits < canonicalLayout.columnUnitCount) {
+                val rowArea = GridPlacement(
+                    row.topRowUnits, 0, row.bottomRowUnits - row.topRowUnits, canonicalLayout.columnUnitCount
+                )
+                val placement = rowArea.fitAt(xUnits, yUnits, span)
+                if (canonicalLayout.items.none { isPlacementOverlapping(it.placement, placement) }) {
+                    return InsertionTarget.EmptyArea(placement)
+                }
+            }
             val maxRight = row.items.maxOf { it.placement.columnUnits + it.placement.columnSpanUnits }
             if (xUnits >= maxRight) {
                 return InsertionTarget.RowEnd(row.topRowUnits)
@@ -108,12 +111,52 @@ class InsertionTargetMapper {
         )
     }
 
+    fun mapItem(
+        item: KeyboardLayoutItem,
+        localX: Float,
+        localY: Float,
+        policy: InsertionPolicy,
+        span: GridSpan
+    ): InsertionTarget {
+        if (item is SpacerItem && item.isDeletedKeySlot()) {
+            val p = item.placement
+            return InsertionTarget.EmptyArea(
+                p.fitAt(p.columnUnits + localX * p.columnSpanUnits, p.rowUnits + localY * p.rowSpanUnits, span)
+            )
+        }
+        return if (policy == InsertionPolicy.PreferVertical) {
+            if (localY < 0.5f) {
+                InsertionTarget.BeforeItem(item.id)
+            } else {
+                InsertionTarget.AfterItem(item.id)
+            }
+        } else {
+            when {
+                localY < 0.2f -> InsertionTarget.AboveRowGroup(item.placement.rowUnits)
+                localY >= 0.8f -> InsertionTarget.BelowRowGroup(item.placement.rowUnits)
+                localX < 0.5f -> InsertionTarget.BeforeItem(item.id)
+                else -> InsertionTarget.AfterItem(item.id)
+            }
+        }
+    }
+
+    private fun GridPlacement.fitAt(xUnits: Float, yUnits: Float, span: GridSpan): GridPlacement {
+        val lastColumn = columnUnits + (columnSpanUnits - span.columnSpanUnits).coerceAtLeast(0)
+        val lastRow = rowUnits + (rowSpanUnits - span.rowSpanUnits).coerceAtLeast(0)
+        return GridPlacement(
+            rowUnits = floor(yUnits).toInt().coerceIn(rowUnits, lastRow),
+            columnUnits = floor(xUnits).toInt().coerceIn(columnUnits, lastColumn),
+            rowSpanUnits = span.rowSpanUnits,
+            columnSpanUnits = span.columnSpanUnits
+        )
+    }
+
     private fun snapHalfCellColumn(xUnits: Float): Int =
         floor(xUnits).toInt().coerceAtLeast(0)
 
     private data class RowGroup(
         val topRowUnits: Int,
         val bottomRowUnits: Int,
-        val items: List<com.kazumaproject.custom_keyboard.data.KeyboardLayoutItem>
+        val items: List<KeyboardLayoutItem>
     )
 }

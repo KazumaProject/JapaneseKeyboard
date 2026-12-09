@@ -59,10 +59,18 @@ internal fun candidateCaseVariants(input: String, candidate: String): List<Pair<
     ).distinctBy { (surface, _) -> surface }
 
 class EnglishEngine : QwertyGlideCandidateProvider {
+    private val dictionaryLoadLock = Any()
+    private val dictionaryWarmupStateLock = Any()
     @Volatile
     private var dictionaryData: EnglishDictionaryData? = null
     @Volatile
     private var dictionaryLoader: (() -> EnglishDictionaryData)? = null
+    @Volatile
+    private var dictionaryWarmupJob: Job? = null
+    @Volatile
+    private var dictionaryWarmupIncludesGrammar: Boolean = false
+    @Volatile
+    private var interactiveGrammarWarmupListener: (() -> Unit)? = null
     @Volatile
     private var qwertyGlideDecoder: QwertyGlideDecoder? = null
     @Volatile
@@ -75,6 +83,7 @@ class EnglishEngine : QwertyGlideCandidateProvider {
     private var qwertyGlideInputEnabled: Boolean = false
     private val qwertyGlideCandidateCaseExpander = QwertyGlideCandidateCaseExpander()
     private val qwertyGlideWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val dictionaryWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun buildEngine(
         englishReadingLOUDS: LOUDSWithTermId,
@@ -85,14 +94,17 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         englishSuccinctBitVectorReadingIsLeaf: SuccinctBitVector,
         englishSuccinctBitVectorTokenArray: SuccinctBitVector,
     ) {
-        dictionaryData = EnglishDictionaryData(
-            CompactEnglishDictionary(
-                englishReadingLOUDS, englishWordLOUDS, englishTokenArray,
-                englishSuccinctBitVectorLBSReading, englishSuccinctBitVectorReadingIsLeaf,
-                englishSuccinctBitVectorLBSWord, englishSuccinctBitVectorTokenArray,
-            ),
-        )
-        dictionaryLoader = null
+        cancelDictionaryWarmup()
+        synchronized(dictionaryLoadLock) {
+            dictionaryData = EnglishDictionaryData(
+                CompactEnglishDictionary(
+                    englishReadingLOUDS, englishWordLOUDS, englishTokenArray,
+                    englishSuccinctBitVectorLBSReading, englishSuccinctBitVectorReadingIsLeaf,
+                    englishSuccinctBitVectorLBSWord, englishSuccinctBitVectorTokenArray,
+                ),
+            )
+            dictionaryLoader = null
+        }
         qwertyGlideDictionaryReady = false
         qwertyGlideDecoder = null
         qwertyGlideInputEnabled = false
@@ -103,8 +115,11 @@ class EnglishEngine : QwertyGlideCandidateProvider {
     }
 
     fun configureLazyDictionaryLoading(reader: DictionaryBinaryReader) {
-        dictionaryLoader = { loadDictionaryData(reader) }
-        dictionaryData = null
+        cancelDictionaryWarmup()
+        synchronized(dictionaryLoadLock) {
+            dictionaryLoader = { loadDictionaryData(reader) }
+            dictionaryData = null
+        }
         qwertyGlideDictionaryReady = false
         qwertyGlideDecoder = null
         qwertyGlideInputEnabled = false
@@ -112,6 +127,96 @@ class EnglishEngine : QwertyGlideCandidateProvider {
             entries = fallbackGlideDictionaryEntries(),
             dictionaryReady = false,
         )
+    }
+
+    fun isDictionaryWarm(includeGrammar: Boolean = false): Boolean {
+        val data = dictionaryData ?: return false
+        return !includeGrammar || data.isGrammarWarmedUp
+    }
+
+    /**
+     * Registers a callback invoked once the optional English grammar/phrase table finishes warming
+     * up in the background. Interactive IME queries pass `blockForGrammar = false` so 2+ letter
+     * keystrokes return fast trie candidates immediately while non-IME callers (such as settings
+     * screens) keep synchronous grammar loading by default.
+     */
+    fun setInteractiveGrammarWarmupListener(listener: (() -> Unit)?) {
+        interactiveGrammarWarmupListener = listener
+    }
+
+    /**
+     * Loads the English dictionary (and optionally grammar/phrase tables) off the calling thread
+     * so the first English keystrokes do not stall on cold deserialization.
+     */
+    fun warmUpDictionariesAsync(includeGrammar: Boolean = true) {
+        if (isDictionaryWarm(includeGrammar)) return
+        if (dictionaryData == null && dictionaryLoader == null) return
+        val jobToStart = synchronized(dictionaryWarmupStateLock) {
+            if (isDictionaryWarm(includeGrammar)) return
+            if (dictionaryData == null && dictionaryLoader == null) return
+            val existing = dictionaryWarmupJob
+            if (existing?.isActive == true) {
+                if (includeGrammar && !dictionaryWarmupIncludesGrammar) {
+                    dictionaryWarmupIncludesGrammar = true
+                }
+                return
+            }
+            dictionaryWarmupIncludesGrammar = includeGrammar
+            val job = dictionaryWarmupScope.launch(start = CoroutineStart.LAZY) {
+                val startedAt = System.nanoTime()
+                runCatching {
+                    val data = ensureDictionariesLoaded()
+                    var grammarWarmedInThisJob = false
+                    while (isActive) {
+                        val needGrammar = synchronized(dictionaryWarmupStateLock) {
+                            if (dictionaryWarmupIncludesGrammar && !data.isGrammarWarmedUp) {
+                                true
+                            } else {
+                                if (dictionaryWarmupJob === coroutineContext[Job]) {
+                                    dictionaryWarmupJob = null
+                                }
+                                false
+                            }
+                        }
+                        if (!needGrammar) break
+                        data.warmUpGrammar()
+                        grammarWarmedInThisJob = true
+                    }
+                    if (grammarWarmedInThisJob && isActive) {
+                        interactiveGrammarWarmupListener?.invoke()
+                    }
+                    if (BuildConfig.DEBUG) {
+                        Timber.d(
+                            "English dictionary warmup complete: includeGrammar=%s elapsed_ms=%d",
+                            dictionaryWarmupIncludesGrammar,
+                            (System.nanoTime() - startedAt) / 1_000_000L,
+                        )
+                    }
+                }.onFailure { error ->
+                    synchronized(dictionaryWarmupStateLock) {
+                        if (dictionaryWarmupJob === coroutineContext[Job]) {
+                            dictionaryWarmupJob = null
+                        }
+                    }
+                    Timber.w(error, "English dictionary warmup failed")
+                }
+            }
+            dictionaryWarmupJob = job
+            job
+        }
+        jobToStart.start()
+    }
+
+    internal suspend fun awaitDictionaryWarmup() {
+        dictionaryWarmupJob?.join()
+    }
+
+    fun cancelDictionaryWarmup() {
+        synchronized(dictionaryWarmupStateLock) {
+            dictionaryWarmupJob?.cancel()
+            dictionaryWarmupJob = null
+            dictionaryWarmupIncludesGrammar = false
+        }
     }
 
     override suspend fun getGlideCandidates(
@@ -181,10 +286,13 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         qwertyGlidePrebuiltDictionaryLoader: QwertyGlidePrebuiltDictionaryLoader?,
         canUseBundledPrebuiltIndex: Boolean,
     ) {
-        synchronized(this) {
-            cancelQwertyGlideWarmup()
+        cancelDictionaryWarmup()
+        synchronized(dictionaryLoadLock) {
             dictionaryLoader = { loadDictionaryData(reader) }
             dictionaryData = null
+        }
+        synchronized(this) {
+            cancelQwertyGlideWarmup()
             this.qwertyGlideInputEnabled = qwertyGlideInputEnabled
             qwertyGlideDictionaryReady = false
             qwertyGlideDecoder = null
@@ -507,11 +615,24 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         input: String,
         enableTypoCorrection: Boolean,
         enablePrediction: Boolean,
+    ): List<Candidate> = getCandidates(
+        input = input,
+        enableTypoCorrection = enableTypoCorrection,
+        enablePrediction = enablePrediction,
+        blockForGrammar = true,
+    )
+
+    internal fun getCandidates(
+        input: String,
+        enableTypoCorrection: Boolean,
+        enablePrediction: Boolean,
+        blockForGrammar: Boolean,
     ): List<Candidate> {
         if (input.isEmpty()) return emptyList()
         return getCandidates(
             input, enableTypoCorrection, enablePrediction, ensureDictionariesLoaded(),
             rankWordCompletions = true,
+            blockForGrammar = blockForGrammar,
         )
     }
 
@@ -535,6 +656,24 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         enablePrediction: Boolean,
         prefixMode: Boolean,
         fallback: List<Candidate>,
+    ): List<Candidate> = getConversionCandidates(
+        input = input,
+        legacyInput = legacyInput,
+        enableTypoCorrection = enableTypoCorrection,
+        enablePrediction = enablePrediction,
+        prefixMode = prefixMode,
+        fallback = fallback,
+        blockForGrammar = true,
+    )
+
+    internal fun getConversionCandidates(
+        input: String,
+        legacyInput: String?,
+        enableTypoCorrection: Boolean,
+        enablePrediction: Boolean,
+        prefixMode: Boolean,
+        fallback: List<Candidate>,
+        blockForGrammar: Boolean,
     ): List<Candidate> {
         val usePhrases = enablePrediction && input.length in 2..255 &&
             input.any(Char::isLetter) && input.all { char ->
@@ -547,12 +686,23 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         val legacy = if (legacyInput != null) {
             // The Conversion tab uses the English setting for exact phrases while
             // leaving single-word completion to the prediction modes.
-            getCandidates(legacyInput, enableTypoCorrection, enablePrediction && prefixMode, data)
+            getCandidates(
+                legacyInput,
+                enableTypoCorrection,
+                enablePrediction && prefixMode,
+                data,
+                blockForGrammar = blockForGrammar,
+            )
         } else {
             fallback
         }
         if (!usePhrases) return legacy
-        val phraseConverter = data.phraseConverter ?: return legacy
+        val phraseConverter = if (!blockForGrammar && !data.isGrammarWarmedUp) {
+            warmUpDictionariesAsync(includeGrammar = true)
+            return legacy
+        } else {
+            data.phraseConverter ?: return legacy
+        }
         val phraseLimit = 12
         val phraseTexts = phraseConverter.convert(input, prefixMode, limit = phraseLimit, extraWordSlots = phraseLimit)
             .asSequence()
@@ -571,10 +721,10 @@ class EnglishEngine : QwertyGlideCandidateProvider {
 
         val seen = hashSetOf(input)
         return buildList {
-            add(Candidate(input, CANDIDATE_TYPE_ENGLISH, input.length.toUByte(), 500))
+            add(Candidate(input, CANDIDATE_TYPE_ENGLISH, input.length.toUByte(), 500, fullLength = input.length))
             phraseTexts.forEachIndexed { index, text ->
                 if (seen.add(text)) {
-                    add(Candidate(text, CANDIDATE_TYPE_ENGLISH, input.length.toUByte(), 501 + index))
+                    add(Candidate(text, CANDIDATE_TYPE_ENGLISH, input.length.toUByte(), 501 + index, fullLength = input.length))
                 }
             }
             val legacyScoreFloor = 501 + maxOf(phraseLimit, phraseTexts.size)
@@ -590,17 +740,24 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         enablePrediction: Boolean,
         data: EnglishDictionaryData,
         rankWordCompletions: Boolean = false,
+        blockForGrammar: Boolean = true,
     ): List<Candidate> {
         val dictionary = data.dictionary
         val defaultType = CANDIDATE_TYPE_ENGLISH
         val lowerInput = input.lowercase()
         val limit = if (input.length <= 2) 6 else 12
         val singleWordOnly = input.none(Char::isWhitespace)
+        val allowGrammar = blockForGrammar || data.isGrammarWarmedUp
 
         val plainWord = lowerInput.all { it in 'a'..'z' }
         val rankedWords = if (enablePrediction && rankWordCompletions && plainWord && lowerInput.length >= 2) {
-            data.words?.let { words ->
-                words.exact(lowerInput, forPrediction = true) + words.complete(lowerInput, null, limit)
+            if (allowGrammar) {
+                data.words?.let { words ->
+                    words.exact(lowerInput, forPrediction = true) + words.complete(lowerInput, null, limit)
+                }
+            } else {
+                warmUpDictionariesAsync(includeGrammar = true)
+                null
             }
         } else null
         val predictiveSearchReading = when {
@@ -637,19 +794,22 @@ class EnglishEngine : QwertyGlideCandidateProvider {
             string = input,
             score = 500,
             type = defaultType,
-            length = input.length.toUByte()
+            length = input.length.toUByte(),
+            fullLength = input.length,
         )
         predictions += Candidate(
             string = input.replaceFirstChar { it.uppercaseChar() },
             score = if (input.length <= 3) 9000 else if (input.length <= 4) 12000 else 57000,
             type = defaultType,
-            length = input.length.toUByte()
+            length = input.length.toUByte(),
+            fullLength = input.length,
         )
         predictions += Candidate(
             string = input.uppercase(),
             score = if (input.length <= 3) 9001 else if (input.length <= 4) 22001 else 57001,
             type = defaultType,
-            length = input.length.toUByte()
+            length = input.length.toUByte(),
+            fullLength = input.length,
         )
 
         // ★ fallback は predictive も (typo有効時のtypoも) 空のときだけ
@@ -659,19 +819,22 @@ class EnglishEngine : QwertyGlideCandidateProvider {
                     string = input,
                     type = defaultType,
                     length = input.length.toUByte(),
-                    score = 10000
+                    score = 10000,
+                    fullLength = input.length,
                 ),
                 Candidate(
                     string = input.replaceFirstChar { it.uppercaseChar() },
                     type = defaultType,
                     length = input.length.toUByte(),
-                    score = if (input.first().isUpperCase()) 8500 else 10001
+                    score = if (input.first().isUpperCase()) 8500 else 10001,
+                    fullLength = input.length,
                 ),
                 Candidate(
                     string = input.uppercase(),
                     type = defaultType,
                     length = input.length.toUByte(),
-                    score = 10002
+                    score = 10002,
+                    fullLength = input.length,
                 )
             ).sortedBy { it.score }
         }
@@ -685,6 +848,7 @@ class EnglishEngine : QwertyGlideCandidateProvider {
                     type = defaultType,
                     length = surface.length.toUByte(),
                     score = cost + casePenalty,
+                    fullLength = surface.length,
                 )
             }
         }
@@ -692,7 +856,12 @@ class EnglishEngine : QwertyGlideCandidateProvider {
             if (matchesSingleWordPrediction(lowerInput, entry.surface)) addPrediction(entry.surface, entry.cost)
         }
         val completionPolicy = if (plainWord && lowerInput.length >= 2 && predictiveSearchReading.isNotEmpty()) {
-            data.grammar?.let { EnglishCompletionPolicy(lowerInput, it) }
+            if (allowGrammar) {
+                data.grammar?.let { EnglishCompletionPolicy(lowerInput, it) }
+            } else {
+                warmUpDictionariesAsync(includeGrammar = true)
+                null
+            }
         } else null
         for (readingStr in predictiveSearchReading) {
             val nodeIndex = dictionary.readingTrie.getNodeIndex(
@@ -780,7 +949,8 @@ class EnglishEngine : QwertyGlideCandidateProvider {
                             surface,
                             typoType,
                             surface.length.toUByte(),
-                            entry.wordCost.toInt() + casePenalty + penalty
+                            entry.wordCost.toInt() + casePenalty + penalty,
+                            fullLength = surface.length,
                         )
                     }
                 }
@@ -835,7 +1005,7 @@ class EnglishEngine : QwertyGlideCandidateProvider {
 
     private fun ensureDictionariesLoaded(): EnglishDictionaryData {
         dictionaryData?.let { return it }
-        return synchronized(this) {
+        return synchronized(dictionaryLoadLock) {
             dictionaryData ?: checkNotNull(dictionaryLoader) {
                 "English dictionary loader is not configured"
             }.invoke().also {
@@ -867,6 +1037,10 @@ class EnglishEngine : QwertyGlideCandidateProvider {
         val dictionary: CompactEnglishDictionary,
         loadGrammar: (() -> GrammarRoles?)? = null,
     ) {
+        @Volatile
+        var isGrammarWarmedUp: Boolean = loadGrammar == null
+            private set
+
         val grammar by lazy { loadGrammar?.invoke() }
         val words by lazy { grammar?.let { EnglishPhraseDictionary(dictionary, it) } }
         val phraseConverter by lazy {
@@ -875,6 +1049,12 @@ class EnglishEngine : QwertyGlideCandidateProvider {
                 // search narrower than the standalone reference converter.
                 PhraseConverter(it, beamWidth = 24, completionLimit = 32)
             }
+        }
+
+        fun warmUpGrammar() {
+            if (isGrammarWarmedUp) return
+            phraseConverter
+            isGrammarWarmedUp = true
         }
     }
 

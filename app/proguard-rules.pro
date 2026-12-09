@@ -27,6 +27,7 @@
 -keep class com.kazumaproject.custom_keyboard.data.** { *; }
 -keep enum com.kazumaproject.custom_keyboard.data.KeyboardLayoutUsageMode { *; }
 -keep class com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity { *; }
+-keep class com.kazumaproject.markdownhelperkeyboard.learning.backup.** { *; }
 -keep class com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryItem { *; }
 -keep class com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapEntity { *; }
 -keep class com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord { *; }
@@ -63,3 +64,12 @@
 
 # LiteRT-LM references kotlin-reflect helper APIs from code paths we do not use.
 -dontwarn kotlin.reflect.full.KClasses
+
+# zstd-jni looks up these decompression cursor fields by name.
+-keepclassmembers class com.github.luben.zstd.ZstdInputStreamNoFinalizer {
+    long srcPos;
+    long dstPos;
+}
+
+# Pure-C++ ARM NEON JNI engine used by the offline KanaTypoCorrector.
+-keep class com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoNativeEngine { *; }

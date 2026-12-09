@@ -1044,6 +1044,8 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
             "setting_route_input_method" to R.id.inputMethodPreferenceFragment,
             "setting_route_candidate_conversion" to R.id.candidateConversionPreferenceFragment,
             "setting_route_candidate_display" to R.id.candidateDisplayPreferenceFragment,
+            "setting_route_optimization" to R.id.optimizationPreferenceFragment,
+            "setting_route_nazuna_preferences" to R.id.nazunaPreferenceFragment,
             "setting_route_conversion_engine" to R.id.conversionEnginePreferenceFragment,
             "setting_route_utility_candidates" to R.id.utilityCandidatePreferenceFragment,
             "setting_route_dictionary" to R.id.dictionaryPreferenceFragment,
@@ -1076,6 +1078,8 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
         }
         bindCanonicalSettingLinks()
 
+        findPreference<Preference>("setting_route_nazuna_preferences")?.conditionVisible =
+            com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider.isSupported
         findPreference<Preference>("setting_route_zenz_preferences")?.conditionVisible =
             AppVariantConfig.hasZenz
         findPreference<Preference>("setting_route_gemma_preferences")?.conditionVisible =
@@ -1083,6 +1087,13 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
     }
 
     override fun onPreferencesResumed() {
+        // Another settings page can edit these values while this hierarchy is retained.
+        findPreference<SwitchPreferenceCompat>("flick_input_only_preference")?.isChecked =
+            appPreference.flick_input_only_preference == true
+        findPreference<SwitchPreferenceCompat>("live_conversion_preference")?.isChecked =
+            appPreference.live_conversion_preference == true
+        findPreference<SeekBarPreference>("live_conversion_start_length_preference")?.value =
+            appPreference.live_conversion_start_length_preference ?: 1
         val guideSettings = com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.ComposingGuideSettings(
             androidx.preference.PreferenceManager.getDefaultSharedPreferences(requireContext()))
         findPreference<ListPreference>("composing_guide_display_mode")?.isEnabled = guideSettings.textEnabled && guideSettings.enabled

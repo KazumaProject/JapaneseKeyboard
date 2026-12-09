@@ -21,6 +21,16 @@ class QwertyGlideIndexBinaryReaderTest {
     }
 
     @Test
+    fun compactIndexProducesIdenticalGlideEntries() {
+        val reader = QwertyGlideIndexBinaryReader()
+        val entries = arrayOf(TestEntry("an", 10), TestEntry("as", 20))
+        assertEquals(
+            reader.read(binaryIndex(*entries).inputStream()),
+            reader.read(binaryIndex(*entries, version = 2).inputStream()),
+        )
+    }
+
+    @Test
     fun failsWhenMagicIsWrong() {
         assertFailsWith<QwertyGlideIndexFormatException> {
             QwertyGlideIndexBinaryReader().read(
@@ -33,7 +43,7 @@ class QwertyGlideIndexBinaryReaderTest {
     fun failsWhenVersionIsUnsupported() {
         assertFailsWith<QwertyGlideIndexFormatException> {
             QwertyGlideIndexBinaryReader().read(
-                binaryIndex(TestEntry("an"), version = 2).inputStream()
+                binaryIndex(TestEntry("an"), version = 3).inputStream()
             )
         }
     }
@@ -150,6 +160,7 @@ class QwertyGlideIndexBinaryReaderTest {
             entries.forEach { entry ->
                 data.writeUTF(entry.word)
                 data.writeInt(entry.wordCost)
+                if (version == 2) return@forEach
                 data.writeChar((entry.firstChar ?: entry.word.first()).code)
                 data.writeChar((entry.lastChar ?: entry.word.last()).code)
                 data.writeInt(entry.length ?: entry.word.length)

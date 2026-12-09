@@ -1,0 +1,184 @@
+name: Nazuna CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'ai-runtime/**'
+      - 'app/build.gradle'
+      - 'app/src/main/java/com/kazumaproject/markdownhelperkeyboard/joint_ime/**'
+      - 'app/src/full/java/com/kazumaproject/markdownhelperkeyboard/joint_ime/**'
+      - 'app/src/lite/java/com/kazumaproject/markdownhelperkeyboard/joint_ime/**'
+      - 'app/src/full/assets/lattice/**'
+      - 'app/src/full/assets/kana_typo_flick_v4/**'
+      - 'app/src/main/java/com/kazumaproject/markdownhelperkeyboard/converter/path_algorithm/**'
+      - 'app/src/main/java/com/kazumaproject/markdownhelperkeyboard/converter/candidate/ConversionCorrection.kt'
+      - 'app/src/main/java/com/kazumaproject/markdownhelperkeyboard/converter/graph/GraphBuilder.kt'
+      - 'app/src/test/java/com/kazumaproject/markdownhelperkeyboard/joint_ime/**'
+      - 'app/src/testFull/java/com/kazumaproject/markdownhelperkeyboard/joint_ime/**'
+      - 'app/src/androidTestFull/java/com/kazumaproject/markdownhelperkeyboard/joint_ime/**'
+      - '.github/workflows/nazuna-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nazuna-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      AI_RUNTIME_DEBUG_ABIS: x86_64
+      ZENZ_DEBUG_NATIVE_ABIS: x86_64
+      NAZUNA_MODEL_CACHE_DIR: ${{ github.workspace }}/.nazuna-model-cache
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          submodules: recursive
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: true
+
+      - name: Install Android API 37 and NDK
+        run: sdkmanager "platforms;android-37.0" "ndk;29.0.14206865" "cmake;3.22.1"
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-nazuna-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-nazuna-gradle-
+            ${{ runner.os }}-gradle-
+
+      - name: Cache Nazuna model
+        uses: actions/cache@v4
+        with:
+          path: .nazuna-model-cache
+          key: ${{ runner.os }}-nazuna-model-v1-7d0402f19eb824539d49b915a85145c5940190323a38aeaacc0dbb13d440e74b-nazuna-xsmall-q4_k_m.gguf
+
+      - name: Run Full Edition Nazuna & Joint IME unit tests
+        run: |
+          ./gradlew :app:testFullStandardDebugUnitTest \
+            --tests 'com.kazumaproject.markdownhelperkeyboard.joint_ime.*' \
+            --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g --console=plain
+
+      - name: Run Lite Edition unit tests & verify pure-JVM build
+        run: |
+          ./gradlew :app:testLiteStandardDebugUnitTest \
+            --tests 'com.kazumaproject.markdownhelperkeyboard.joint_ime.*' \
+            :app:assembleLiteStandardDebug \
+            --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g --console=plain
+
+      - name: Build Full Edition Debug APK & AndroidTest APK (x86_64)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          ./gradlew :app:assembleFullStandardDebug :app:assembleFullStandardDebugAndroidTest \
+            --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g --console=plain
+
+      - name: Verify bundled Nazuna GGUF and libkeyboard_ai.so in Full APK
+        run: |
+          python3 - <<'PY'
+          import zipfile, glob
+          apks = glob.glob('app/build/outputs/apk/fullStandard/debug/*.apk')
+          assert len(apks) == 1, f'Expected 1 Full APK, found {apks}'
+          with zipfile.ZipFile(apks[0]) as z:
+              names = set(z.namelist())
+              assert 'assets/nazuna/nazuna-xsmall-q4_k_m.gguf' in names, 'Missing bundled Nazuna GGUF!'
+              assert 'lib/x86_64/libkeyboard_ai.so' in names, 'Missing libkeyboard_ai.so!'
+              gguf_size = z.getinfo('assets/nazuna/nazuna-xsmall-q4_k_m.gguf').file_size
+              assert gguf_size > 10_000_000, f'Unexpected GGUF size: {gguf_size}'
+              print(f'FULL_APK_OK: {apks[0]} | nazuna={gguf_size/(1024*1024):.1f} MiB | libkeyboard_ai.so present')
+          PY
+
+      - name: Verify Lite APK has zero native AI libs or models
+        run: |
+          python3 - <<'PY'
+          import zipfile, glob
+          apks = glob.glob('app/build/outputs/apk/liteStandard/debug/*.apk')
+          assert len(apks) == 1, f'Expected 1 Lite APK, found {apks}'
+          ai_lib_tokens = ('libkeyboard_ai', 'libonnxruntime', 'libzenz', 'libllama', 'libggml', 'liblitert')
+          ai_asset_prefixes = ('assets/nazuna/', 'assets/lattice/', 'assets/kana_typo')
+          ai_exts = ('.gguf', '.ort', '.onnx', '.tflite')
+          with zipfile.ZipFile(apks[0]) as z:
+              bad = [
+                  n for n in z.namelist()
+                  if any(tok in n for tok in ai_lib_tokens)
+                  or n.startswith(ai_asset_prefixes)
+                  or n.endswith(ai_exts)
+              ]
+              assert not bad, f'Lite APK contains forbidden AI assets/libs: {bad}'
+              print(f'LITE_APK_OK: {apks[0]} | 0 native AI libs / AI models')
+          PY
+
+      - name: Upload x86_64 APKs for Nazuna emulator verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: nazuna-ci-apks-${{ github.run_id }}
+          path: |
+            app/build/outputs/apk/fullStandard/debug/*.apk
+            app/build/outputs/apk/androidTest/fullStandard/debug/*.apk
+          retention-days: 1
+
+  nazuna-emulator-test:
+    needs: unit-and-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download x86_64 APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: nazuna-ci-apks-${{ github.run_id }}
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run bundled Nazuna end-to-end JNI & accuracy test on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 2
+          ram-size: 3072M
+          heap-size: 512M
+          disk-size: 4096M
+          disable-animations: true
+          disable-spellchecker: true
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -no-snapshot
+            -noaudio -no-boot-anim -camera-back none
+          script: >-
+            bash -euo pipefail -c '
+            APP_APK=$(find apks -name "*.apk" ! -name "*androidTest*" | head -n 1);
+            TEST_APK=$(find apks -name "*androidTest*.apk" | head -n 1);
+            echo "Installing $APP_APK and $TEST_APK";
+            test -n "$APP_APK" && test -n "$TEST_APK";
+            adb install -r -t "$APP_APK";
+            adb install -r -t "$TEST_APK";
+            adb logcat -c;
+            adb shell am instrument -w -e class com.kazumaproject.markdownhelperkeyboard.joint_ime.NazunaBundledModelInstrumentedTest com.kazumaproject.markdownhelperkeyboard.test/androidx.test.runner.AndroidJUnitRunner | tee nazuna-instrument.log;
+            adb logcat -d -s NAZUNA_CI:I;
+            grep -Eq "^OK \([1-9][0-9]* tests?\)[[:space:]]*$" nazuna-instrument.log
+            '

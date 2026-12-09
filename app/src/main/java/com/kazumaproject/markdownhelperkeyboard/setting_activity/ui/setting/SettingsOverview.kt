@@ -16,7 +16,7 @@ internal object SettingsOverview {
                 "setting_route_input_method", "setting_route_keyboard_display", "setting_route_morse", "setting_route_split_keyboard",
             )),
             SettingsOverviewSection(R.string.settings_overview_input, entries(
-                "setting_route_candidate_conversion", "setting_route_conversion_engine", "setting_route_dictionary", "setting_route_voice_input",
+                "setting_route_optimization", "setting_route_candidate_conversion", "setting_route_conversion_engine", "setting_route_dictionary", "setting_route_voice_input",
                 *if (AppVariantConfig.hasZenz || AppVariantConfig.hasGemma) arrayOf("setting_route_ai_conversion") else emptyArray(),
             )),
             SettingsOverviewSection(R.string.settings_overview_other, entries(

@@ -100,6 +100,14 @@ internal class OpenSourceLicenses(private val context: Context) {
         )
         if (edition == "full") {
             val models = listOf(
+                LicenseItem("nazuna-model", "Nazuna（なずな）XSmall", text(R.string.license_nazuna_summary)) {
+                    document("Nazuna（なずな）XSmall", text(R.string.license_nazuna_overview),
+                        link("https://huggingface.co/KazumaNaka/nazuna"),
+                        "v1.0 · Q4_K_M",
+                        text(R.string.license_nazuna_changes), "Apache License 2.0",
+                        original("software-licenses/nazuna-model-card.txt") +
+                            original("licenses/sources/apache-2.txt"))
+                },
                 LicenseItem("zenz-model", "Zenz v3.2 xsmall", text(R.string.license_zenz_summary)) {
                     document("Zenz v3.2 xsmall", text(R.string.license_zenz_overview),
                         link("https://huggingface.co/Miwa-Keita/zenz-v3.2-xsmall-gguf/blob/4f5423f0fad41a73b1242eb96fe5c12ae4fdca83/README.md"),

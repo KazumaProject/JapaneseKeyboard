@@ -4,10 +4,14 @@ object QwertyGlideInputModeResolver {
     fun resolve(
         qwertyGlideInputPreference: Boolean,
         isQwertySurfaceActive: Boolean,
-        currentQwertyRomajiModeForSession: Boolean
+        currentQwertyRomajiModeForSession: Boolean,
+        qwertyRomajiGlideInputPreference: Boolean = false,
     ): Boolean {
-        return qwertyGlideInputPreference &&
-                isQwertySurfaceActive &&
-                !currentQwertyRomajiModeForSession
+        if (!isQwertySurfaceActive) return false
+        return if (currentQwertyRomajiModeForSession) {
+            qwertyRomajiGlideInputPreference
+        } else {
+            qwertyGlideInputPreference
+        }
     }
 }

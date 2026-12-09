@@ -1,0 +1,14 @@
+{
+  "model_type": "kana_typo_flick_v4",
+  "vocab_size": 108,
+  "num_tags": 173,
+  "d_model": 256,
+  "n_heads": 8,
+  "num_layers": 6,
+  "d_ff": 1024,
+  "max_len": 66,
+  "pad_id": 0,
+  "bos_id": 2,
+  "keep_id": 0,
+  "num_params": 4828077
+}

@@ -1092,22 +1092,21 @@
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/category_learning_dictionary_title">
-        <SwitchPreferenceCompat
-            android:defaultValue="true"
-            android:key="learn_dictionary_preference"
-            android:summaryOff="@string/learn_dictionary_summary_off"
-            android:summaryOn="@string/learn_dictionary_summary_on"
-            android:title="@string/learn_dictionary_title" />
+        <ListPreference
+            android:defaultValue="medium"
+            android:dialogTitle="@string/learn_dictionary_strength_title"
+            android:entries="@array/learn_dictionary_strength_entries"
+            android:entryValues="@array/learn_dictionary_strength_values"
+            android:key="learn_dictionary_strength_preference"
+            android:title="@string/learn_dictionary_strength_title" />
 
         <SwitchPreferenceCompat
-            android:dependency="learn_dictionary_preference"
             android:key="learn_first_candidate_dictionary_preference"
             android:title="@string/learn_dictionary_preference_title"
-            app:defaultValue="false"
+            app:defaultValue="true"
             app:summary="@string/learn_dictionary_preference_summary" />
 
         <SwitchPreferenceCompat
-            android:dependency="learn_dictionary_preference"
             android:key="learn_dictionary_allow_mixed_symbols_numbers_preference"
             android:title="@string/learn_dictionary_allow_mixed_symbols_numbers_title"
             app:defaultValue="true"

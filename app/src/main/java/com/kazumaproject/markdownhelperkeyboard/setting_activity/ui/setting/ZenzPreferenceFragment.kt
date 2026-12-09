@@ -1,12 +1,16 @@
 package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.Preference
+import androidx.preference.PreferenceManager
+import androidx.preference.SwitchPreferenceCompat
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import dagger.hilt.android.AndroidEntryPoint
 import timber.log.Timber
@@ -21,6 +25,14 @@ class ZenzPreferenceFragment : AsyncPreferenceFragment() {
             onModelUriSelected(uri)
         }
 
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "enable_ai_conversion_zenz_preference" ||
+            key == "enable_joint_ime_reranker_preference"
+        ) {
+            syncZenzNazunaPrioritySummary()
+        }
+    }
+
     override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
 
         val modelPref = findPreference<Preference>("zenz_model_select_preference")
@@ -29,34 +41,96 @@ class ZenzPreferenceFragment : AsyncPreferenceFragment() {
             true
         }
 
+        findPreference<SwitchPreferenceCompat>("enable_ai_conversion_zenz_preference")?.setOnPreferenceChangeListener { _, newValue ->
+            val enableZenz = newValue as Boolean
+            if (enableZenz && CandidateRerankerProvider.isSupported) {
+                // Mutual exclusion: explicitly turning Zenz ON disables Nazuna so Zenz takes effect immediately.
+                PreferenceManager.getDefaultSharedPreferences(requireContext())
+                    .edit()
+                    .putBoolean("enable_joint_ime_reranker_preference", false)
+                    .apply()
+            }
+            true
+        }
+
         updateModelPrefSummary()
+        syncZenzNazunaPrioritySummary()
         applyLegacySearchResultFilterIfNeeded()
     }
 
+    override fun onStart() {
+        super.onStart()
+        PreferenceManager.getDefaultSharedPreferences(requireContext())
+            .registerOnSharedPreferenceChangeListener(prefListener)
+    }
+
+    override fun onStop() {
+        PreferenceManager.getDefaultSharedPreferences(requireContext())
+            .unregisterOnSharedPreferenceChangeListener(prefListener)
+        super.onStop()
+    }
+
+    override fun onPreferencesResumed() {
+        super.onPreferencesResumed()
+        syncZenzNazunaPrioritySummary()
+    }
+
+    private fun syncZenzNazunaPrioritySummary() {
+        val ctx = context ?: return
+        val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
+        val nazunaOn = CandidateRerankerProvider.isSupported &&
+            prefs.getBoolean("enable_joint_ime_reranker_preference", true)
+        val zenzOn = prefs.getBoolean("enable_ai_conversion_zenz_preference", false)
+        findPreference<SwitchPreferenceCompat>("enable_ai_conversion_zenz_preference")?.apply {
+            summary = if (nazunaOn && zenzOn) {
+                getString(R.string.zenz_overridden_by_nazuna_summary)
+            } else {
+                getString(R.string.enable_ai_preference_summary)
+            }
+        }
+    }
+
+    private fun hasBundledZenzAsset(): Boolean = runCatching {
+        requireContext().assets.list("")?.contains("ggml-model-Q5_K_M.gguf") == true
+    }.getOrDefault(false)
+
     private fun showModelSelectDialog() {
-        val items = arrayOf("デフォルト（Assets）", "モデルを選択する")
+        val bundled = hasBundledZenzAsset()
+        val items = if (bundled) {
+            arrayOf(
+                getString(R.string.zenz_model_option_bundled),
+                getString(R.string.zenz_model_option_select_external),
+            )
+        } else {
+            arrayOf(
+                getString(R.string.zenz_model_option_select_external),
+                getString(R.string.zenz_model_option_clear_selection),
+            )
+        }
 
         AlertDialog.Builder(requireContext())
-            .setTitle("Zenzモデルの選択")
+            .setTitle(getString(R.string.zenz_model_dialog_title))
             .setItems(items) { _, which ->
-                when (which) {
-                    0 -> {
-                        // デフォルトに戻す
-                        AppPreference.zenz_model_uri_preference = ""
-                        updateModelPrefSummary()
-
-                        // 即時反映したいならここで initModel を呼んでおく（任意）
-                        // ※ providesZenzEngine でも必ずフォールバックするので安全
-                        tryReInitDefaultModel()
+                if (bundled) {
+                    when (which) {
+                        0 -> {
+                            AppPreference.zenz_model_uri_preference = ""
+                            updateModelPrefSummary()
+                            tryReInitDefaultModel()
+                        }
+                        1 -> openModelLauncher.launch(arrayOf("*/*"))
                     }
-
-                    1 -> {
-                        // gguf想定（必要なら拡張子で絞る。SAFはMIMEで指定が基本）
-                        openModelLauncher.launch(arrayOf("*/*"))
+                } else {
+                    when (which) {
+                        0 -> openModelLauncher.launch(arrayOf("*/*"))
+                        1 -> {
+                            AppPreference.zenz_model_uri_preference = ""
+                            updateModelPrefSummary()
+                        }
                     }
                 }
             }
-            .setNegativeButton("キャンセル", null)
+            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
@@ -69,10 +143,6 @@ class ZenzPreferenceFragment : AsyncPreferenceFragment() {
             // 保存（“パス”ではなく Uri 文字列）
             AppPreference.zenz_model_uri_preference = uri.toString()
             updateModelPrefSummary()
-
-            // 即時反映したいならここで initModel を呼ぶ（内部コピーは AppModule 側で行う想定）
-            // ただしここで即時反映までやる場合、コピー処理をここに持つのが確実です。
-            // 今回は「次回起動/DI生成時反映」でも要件を満たすので、ここでは保存までに留めます。
         } catch (e: SecurityException) {
             Timber.e(e, "Failed to take persistable uri permission.")
         } catch (e: Exception) {
@@ -80,14 +150,29 @@ class ZenzPreferenceFragment : AsyncPreferenceFragment() {
         }
     }
 
+    private fun resolveDisplayName(uriStr: String): String {
+        return runCatching {
+            val uri = Uri.parse(uriStr)
+            requireContext().contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            } ?: uri.lastPathSegment ?: uriStr
+        }.getOrDefault(uriStr)
+    }
+
     private fun updateModelPrefSummary() {
         val modelPref = findPreference<Preference>("zenz_model_select_preference") ?: return
         val uriStr = AppPreference.zenz_model_uri_preference
 
-        modelPref.summary = if (uriStr.isBlank()) {
-            "デフォルト（Assets）"
-        } else {
-            "選択中: $uriStr"
+        modelPref.summary = when {
+            uriStr.isNotBlank() -> getString(R.string.zenz_model_selected_summary, resolveDisplayName(uriStr))
+            hasBundledZenzAsset() -> getString(R.string.zenz_model_option_bundled)
+            else -> getString(R.string.zenz_model_not_selected_summary)
         }
     }
 

@@ -273,9 +273,17 @@ def provenance(root, distribution, previous, raw):
     updates = distribution.get('dictionaryUpdates')
     if updates:
         assert sha(fetch(raw + 'src/main/classification/distribution-manifest.json')) == updates['classificationManifestSha256']
-        review = fetch(raw + updates['reviewPath'], updates['reviewSha256'])
-        result['releaseReview'] = dict(updates, records=[json.loads(line) for line in review.decode().splitlines()])
-        followup_path = updates['reviewPath'].removesuffix('.jsonl') + '_demographics.jsonl'
+        if 'reviewPath' in updates:
+            review_path, review_sha = updates['reviewPath'], updates['reviewSha256']
+        else:
+            review_files = updates['reviewFiles']
+            if len(review_files) != 1:
+                raise ValueError('Expected a single review file or an explicit reviewPath')
+            review_path, review_sha = next(iter(review_files.items()))
+        review = fetch(raw + review_path, review_sha)
+        result['releaseReview'] = {**updates, 'reviewPath': review_path, 'reviewSha256': review_sha,
+                                   'records': [json.loads(line) for line in review.decode().splitlines()]}
+        followup_path = review_path.removesuffix('.jsonl') + '_demographics.jsonl'
         if followup_path in manifest['inputs']:
             followup = fetch(raw + followup_path, manifest['inputs'][followup_path])
             result['releaseReview'].update(followupPath=followup_path,
@@ -289,16 +297,14 @@ def provenance(root, distribution, previous, raw):
     fingerprints = {}
     surface_overrides = {}
     sentinel_surfaces = collections.defaultdict(set)
-    hira = set('あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをんぁぃぅぇぉゃゅょゎっゔーがぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽ')
-    kata = set('アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンァィゥェォャュョヮッヴーガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポ')
 
     base_records = [line for line in gzip.decompress(records_data).decode().splitlines() if not line.startswith('person\t')]
     all_records = base_records + gzip.decompress(specialist_records).decode().splitlines() + person_records
     for line in all_records:
         category, reading, left, right, cost, surface = line.split('\t')
-        normalized_surface = unicodedata.normalize('NFKC', surface)
-        sentinel = -2 if surface == reading or normalized_surface and set(normalized_surface) <= hira else -1 if normalized_surface and set(normalized_surface) <= kata else None
-        decoded = reading if sentinel == -2 else ''.join(chr(ord(c) + 96) if '\u3041' <= c <= '\u3093' or c == 'ゔ' else c for c in reading) if sentinel == -1 else surface
+        decoded_kata = ''.join(chr(ord(c) + 0x60) if '\u3041' <= c <= '\u3093' else c for c in reading)
+        sentinel = -2 if surface == reading else -1 if surface == decoded_kata else None
+        decoded = reading if sentinel == -2 else decoded_kata if sentinel == -1 else surface
         if sentinel is not None:
             sentinel_surfaces[(category, f'{sentinel}\t{reading}')].add(surface)
         if decoded != surface:

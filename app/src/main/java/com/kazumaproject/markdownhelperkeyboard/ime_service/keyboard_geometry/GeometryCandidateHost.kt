@@ -46,8 +46,6 @@ internal class SideCandidateFlowLayoutManager(context: Context, var rightToLeft:
     init { alignItems = AlignItems.FLEX_START }
     // Affect column order only; candidate text views keep their own layout direction.
     override fun getLayoutDirection(): Int = if (rightToLeft) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-    override fun generateLayoutParams(params: ViewGroup.LayoutParams): RecyclerView.LayoutParams =
-        FlexboxLayoutManager.LayoutParams(params)
 
     // The bundled Flexbox manager reports LTR scroll offsets for RTL columns. Estimate
     // a consistent range from visible items so accessibility and nested scrolling can

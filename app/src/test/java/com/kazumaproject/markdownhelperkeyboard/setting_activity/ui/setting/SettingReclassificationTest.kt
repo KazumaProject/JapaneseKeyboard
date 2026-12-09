@@ -5,6 +5,7 @@ import androidx.appcompat.view.ContextThemeWrapper
 import androidx.preference.Preference
 import androidx.preference.PreferenceManager
 import androidx.preference.PreferenceScreen
+import androidx.preference.SeekBarPreference
 import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -94,6 +95,8 @@ class SettingReclassificationTest {
             "theme_custom_candidate_item_bg_color" to R.id.candidateDisplayPreferenceFragment,
             "candidate_view_height_landscape_setting_fragment_preference" to R.id.candidateDisplayPreferenceFragment,
             "live_conversion_preference" to R.id.conversionEnginePreferenceFragment,
+            "live_conversion_start_length_preference" to R.id.conversionEnginePreferenceFragment,
+            "flick_input_only_preference" to R.id.legacyCommonSectionFragment,
             "custom_romaji_preference" to R.id.legacyCommonSectionFragment,
         )
         for (scope in SettingSearchScope.entries) {
@@ -109,5 +112,38 @@ class SettingReclassificationTest {
             assertEquals(destination, SettingDestinations.destinationId(saved.destination))
             assertTrue(saved.destination is SettingDestinationType.NavDestination)
         }
+    }
+
+    @Test fun optimizationEditsTheExistingTypingAndLiveConversionPreferences() {
+        val engine = inflate(R.xml.pref_conversion_engine)
+        val input = inflate(R.xml.pref_input_flick)
+        val liveKey = "live_conversion_preference"
+        val lengthKey = "live_conversion_start_length_preference"
+        val flickKey = "flick_input_only_preference"
+        engine.findPreference<SeekBarPreference>(lengthKey)!!.value = 4
+        input.findPreference<SwitchPreferenceCompat>(flickKey)!!.isChecked = true
+
+        val optimization = inflate(R.xml.pref_optimization)
+        val live = optimization.findPreference<SwitchPreferenceCompat>(liveKey)!!
+        val length = optimization.findPreference<SeekBarPreference>(lengthKey)!!
+        val flick = optimization.findPreference<SwitchPreferenceCompat>(flickKey)!!
+        assertFalse(live.isChecked)
+        assertFalse(length.isEnabled)
+        assertEquals(4, length.value)
+        assertEquals(1, length.min)
+        assertEquals(10, length.max)
+        assertTrue(flick.isChecked)
+
+        live.isChecked = true
+        assertTrue(length.isEnabled)
+        length.value = 10
+        flick.isChecked = false
+        assertEquals(true, AppPreference.live_conversion_preference)
+        assertEquals(10, AppPreference.live_conversion_start_length_preference)
+        assertEquals(false, AppPreference.flick_input_only_preference)
+
+        live.isChecked = false
+        assertFalse(length.isEnabled)
+        assertEquals(10, AppPreference.live_conversion_start_length_preference)
     }
 }

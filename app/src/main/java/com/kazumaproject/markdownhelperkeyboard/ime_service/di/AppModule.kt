@@ -15,10 +15,8 @@ import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVect
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.EnglishEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.graph.GraphBuilder
-import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTableReader
-import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter
-import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenterDataReader
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.LexicalEdgeScorerProvider
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.FindPath
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.database.KeyboardLayoutDao
 import com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapDao
@@ -62,6 +60,7 @@ import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase.Companion.M
 import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase.Companion.MIGRATION_45_46
 import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase.Companion.MIGRATION_47_48
 import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase.Companion.MIGRATION_50_51
+import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase.Companion.MIGRATION_51_52
 import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase.Companion.MIGRATION_49_50
 import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase.Companion.MIGRATION_48_49
 import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase.Companion.MIGRATION_46_47
@@ -82,6 +81,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix
 import com.kazumaproject.markdownhelperkeyboard.gemma.database.GemmaPromptTemplateDao
 import com.kazumaproject.markdownhelperkeyboard.ime_service.clipboard.ClipboardUtil
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.PressedKeyStatus
+import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnBigramDao
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnDao
 import com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWordDao
 import com.kazumaproject.markdownhelperkeyboard.ngram_rule.NgramRuleScorerManager
@@ -172,12 +172,21 @@ object AppModule {
             MIGRATION_48_49,
             MIGRATION_49_50,
             MIGRATION_50_51,
+            MIGRATION_51_52,
+            AppDatabase.MIGRATION_52_53,
+            AppDatabase.MIGRATION_53_54,
+            AppDatabase.MIGRATION_54_55,
+            AppDatabase.MIGRATION_55_56,
         )
         .build()
 
     @Singleton
     @Provides
     fun providesLearnDao(db: AppDatabase): LearnDao = db.learnDao()
+
+    @Singleton
+    @Provides
+    fun providesLearnBigramDao(db: AppDatabase): LearnBigramDao = db.learnBigramDao()
 
     @Singleton
     @Provides
@@ -695,28 +704,17 @@ object AppModule {
         val findPath = FindPath(
             ngramRuleScorerProvider = ngramRuleScorerManager::currentScorer,
             systemNgramDictionaryProvider = SystemNgramRuntime::current,
+            lexicalEdgeScorerProvider = { LexicalEdgeScorerProvider.get(context) },
         )
         val bundledMozcDictionaryActive =
             dictionaryBinaryReader.resolveCategoryLoadState(DictionaryCategory.SYSTEM) == DictionaryCategoryLoadState.Bundled
         val mozcSegmenter = if (bundledMozcDictionaryActive) {
-            runCatching {
-                context.assets.open("mozc/segmenter.dat").use { input ->
-                    MozcSegmenter(MozcSegmenterDataReader().read(input))
-                }
-            }.onFailure {
-                Timber.w(it, "Mozc segmenter asset is unavailable. Falling back to legacy conversion path.")
-            }.getOrNull()
+            dictionaryBinaryReader.loadBundledMozcSegmenter()
         } else {
             null
         }
         val mozcNodeAttributeTable = if (bundledMozcDictionaryActive) {
-            runCatching {
-                context.assets.open("mozc/node_attribute_by_lid.dat").use { input ->
-                    MozcNodeAttributeTableReader().read(input)
-                }
-            }.onFailure {
-                Timber.w(it, "Mozc node attribute asset is unavailable. Falling back to legacy conversion path.")
-            }.getOrNull()
+            dictionaryBinaryReader.loadBundledMozcNodeAttributeTable()
         } else {
             null
         }

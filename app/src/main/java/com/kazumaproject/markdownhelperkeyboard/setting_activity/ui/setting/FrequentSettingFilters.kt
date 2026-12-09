@@ -23,6 +23,7 @@ internal object FrequentSettingFilters {
             SettingCategory.CANDIDATE_CONVERSION,
             SettingCategory.CONVERSION_ENGINE,
             SettingCategory.DICTIONARY,
+            SettingCategory.NAZUNA,
             SettingCategory.AI_CONVERSION,
             SettingCategory.CLIPBOARD_SHORTCUT,
             SettingCategory.OPERATION_FEEDBACK,
@@ -114,6 +115,8 @@ internal object FrequentSettingFilters {
             R.id.ngramRuleFragment,
             R.id.ngWordFragment,
                 -> SettingCategory.DICTIONARY
+
+            R.id.nazunaPreferenceFragment -> SettingCategory.NAZUNA
 
             R.id.aiConversionPreferenceFragment,
             R.id.zenzPreferenceFragment,

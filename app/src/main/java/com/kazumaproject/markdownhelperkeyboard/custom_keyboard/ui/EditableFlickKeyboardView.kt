@@ -42,6 +42,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.col
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.displayPlacement
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.EditorGridBounds
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.editorGridBounds
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.GridSpan
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.InsertionPolicy
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.InsertionTarget
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.InsertionTargetMapper
@@ -76,6 +77,7 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
     private var listener: OnKeyEditListener? = null
     private val insertionTargetMapper = InsertionTargetMapper()
     private var currentLayout: KeyboardLayout? = null
+    private var currentPlacementSpan = GridSpan(2, 2)
     private var placementMode: Boolean = false
     private var currentInsertionPolicy: InsertionPolicy = InsertionPolicy.PreferHorizontal
     private var editTargetMode: EditTargetMode = EditTargetMode.CUSTOM_KEYBOARD
@@ -98,16 +100,19 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
         previewInsertedItemId: String? = null,
         previewMovedItemIds: Set<String> = emptySet(),
         editTargetMode: EditTargetMode = EditTargetMode.CUSTOM_KEYBOARD,
-        showRowColumnDeleteButtons: Boolean = true
+        showRowColumnDeleteButtons: Boolean = true,
+        placementSpan: GridSpan = placementCursor?.span ?: GridSpan(2, 2),
+        previewLayout: KeyboardLayout? = null
     ) {
         this.removeAllViews()
         this.editTargetMode = editTargetMode
         val displayLayout = when (editTargetMode) {
-            EditTargetMode.CUSTOM_KEYBOARD -> layout.canonicalLayoutForEditor(placementCursor)
+            EditTargetMode.CUSTOM_KEYBOARD -> (previewLayout ?: layout).canonicalLayoutForEditor(placementCursor)
             EditTargetMode.SUMIRE_SPECIAL_KEYS -> layout
         }
         this.currentLayout = displayLayout
         this.placementMode = placementMode && editTargetMode == EditTargetMode.CUSTOM_KEYBOARD
+        this.currentPlacementSpan = placementSpan
         this.currentInsertionPolicy = placementCursor?.policy ?: insertionPolicy
 
         val editorBounds = displayLayout.editorGridBounds()
@@ -124,8 +129,8 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
 
         this.isFocusable = false
 
-        val dragListener = createDragListener()
-        setPlacementTouchListener()
+        val dragListener = createDragListener(layout)
+        setPlacementTouchListener(layout)
         if (
             editTargetMode == EditTargetMode.CUSTOM_KEYBOARD &&
             !editorBounds.showRowColumnDeleteChrome
@@ -207,7 +212,7 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
         previewInsertedItemId: String?,
         previewMovedItemIds: Set<String>
     ) {
-        val keyData = item.keyData
+        val keyData = KeyIconResolver.withMixedFlickTapIcon(item.keyData, currentLayout)
         val keyView: View = createKeyView(keyData, item.placement)
         val offsetUnits = if (editTargetMode == EditTargetMode.CUSTOM_KEYBOARD) 2 else 0
         keyView.layoutParams = createLayoutParams(
@@ -242,13 +247,7 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
             // because half-cell keys / spacers may have a different (or null) keyId.
             keyView.tag = item.id
             keyView.setOnDragListener(dragListener)
-            keyView.setOnClickListener {
-                if (placementMode) {
-                    mapTargetFromCenter(item)?.let { target -> listener?.onPlacementTapTarget(target) }
-                } else {
-                    listener?.onKeySelected(item.id)
-                }
-            }
+            keyView.setEditorItemClickListener(item) { listener?.onKeySelected(item.id) }
             keyView.setOnLongClickListener { view ->
                 if (placementMode) return@setOnLongClickListener true
                 val clipText = "keyId:${item.id}"
@@ -282,13 +281,7 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
             }
             contentDescription = "Spacer"
             if (editTargetMode == EditTargetMode.CUSTOM_KEYBOARD) {
-                setOnClickListener {
-                    if (placementMode) {
-                        mapTargetFromCenter(item)?.let { target -> listener?.onPlacementTapTarget(target) }
-                    } else {
-                        listener?.onSpacerSelected(item.id)
-                    }
-                }
+                setEditorItemClickListener(item) { listener?.onSpacerSelected(item.id) }
             } else {
                 isClickable = false
             }
@@ -320,13 +313,7 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
                 setStroke(dpToPx(1), Color.argb(150, 33, 150, 243))
             }
             contentDescription = context.getString(R.string.editor_add_key_to_empty_slot)
-            setOnClickListener {
-                if (placementMode) {
-                    mapTargetFromCenter(item)?.let { target -> listener?.onPlacementTapTarget(target) }
-                } else {
-                    listener?.onDeletedKeySlotSelected(item.id)
-                }
-            }
+            setEditorItemClickListener(item) { listener?.onDeletedKeySlotSelected(item.id) }
         }
         addButton.layoutParams = createLayoutParams(
             item.placement,
@@ -388,7 +375,7 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
     }
     // ▲▲▲ 削除ボタンを生成するヘルパー関数を追加 ▲▲▲
 
-    private fun createDragListener(): OnDragListener {
+    private fun createDragListener(committed: KeyboardLayout): OnDragListener {
         return OnDragListener { view, event ->
             when (event.action) {
                 DragEvent.ACTION_DRAG_STARTED -> true
@@ -404,7 +391,7 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
 
                 DragEvent.ACTION_DROP -> {
                     if (placementMode) {
-                        mapTarget(event.x, event.y)?.let { listener?.onPlacementDropTarget(it) }
+                        mapTarget(committed, view.left + event.x, view.top + event.y)?.let { listener?.onPlacementDropTarget(it) }
                         return@OnDragListener true
                     }
                     val targetKeyId = view.tag as? String ?: return@OnDragListener false
@@ -435,17 +422,17 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun setPlacementTouchListener() {
+    private fun setPlacementTouchListener(committed: KeyboardLayout) {
         setOnTouchListener { _, event ->
             if (!placementMode) return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN,
                 MotionEvent.ACTION_MOVE -> {
-                    mapTarget(event.x, event.y)?.let { listener?.onPlacementPointerTarget(it) }
+                    mapTarget(committed, event.x, event.y)?.let { listener?.onPlacementPointerTarget(it) }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    mapTarget(event.x, event.y)?.let { listener?.onPlacementTapTarget(it) }
+                    mapTarget(committed, event.x, event.y)?.let { listener?.onPlacementTapTarget(it) }
                     true
                 }
                 else -> false
@@ -456,11 +443,11 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
             when (event.action) {
                 DragEvent.ACTION_DRAG_STARTED -> true
                 DragEvent.ACTION_DRAG_LOCATION -> {
-                    mapTarget(event.x, event.y)?.let { listener?.onPlacementPointerTarget(it) }
+                    mapTarget(committed, event.x, event.y)?.let { listener?.onPlacementPointerTarget(it) }
                     true
                 }
                 DragEvent.ACTION_DROP -> {
-                    mapTarget(event.x, event.y)?.let { listener?.onPlacementDropTarget(it) }
+                    mapTarget(committed, event.x, event.y)?.let { listener?.onPlacementDropTarget(it) }
                     true
                 }
                 else -> true
@@ -468,38 +455,47 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun mapTarget(x: Float, y: Float): InsertionTarget? {
-        val layout = currentLayout ?: return null
-        val editorBounds = layout.editorGridBounds()
-        val totalColumnUnits = editorBounds.gridColumnCount
-        val totalRowUnits = editorBounds.gridRowCount
-        if (totalColumnUnits <= 0 || totalRowUnits <= 0) return null
-        val unitWidth = width.toFloat() / totalColumnUnits
-        val unitHeight = height.toFloat() / totalRowUnits
-        val editableX = x - unitWidth * editorBounds.columnOffsetUnits
-        val editableY = y - unitHeight * editorBounds.rowOffsetUnits
+    private fun mapTarget(committed: KeyboardLayout, x: Float, y: Float): InsertionTarget? {
+        val bounds = currentLayout?.editorGridBounds() ?: return null
+        val columnOffset = if (bounds.showRowColumnDeleteChrome) bounds.columnOffsetUnits else 0
+        val rowOffset = if (bounds.showRowColumnDeleteChrome) bounds.rowOffsetUnits else 0
+        val unitWidth = width.toFloat() / (bounds.keyboardColumnUnitCount + columnOffset)
+        val unitHeight = height.toFloat() / (bounds.keyboardRowUnitCount + rowOffset)
+        // Use the visible grid's scale, but keep a preview from becoming its own drop target.
         return insertionTargetMapper.mapPointer(
-            layout = layout,
-            xPx = editableX,
-            yPx = editableY,
-            widthPx = unitWidth * editorBounds.keyboardColumnUnitCount,
-            heightPx = unitHeight * editorBounds.keyboardRowUnitCount,
-            policy = currentInsertionPolicy
+            layout = committed,
+            xPx = x - unitWidth * columnOffset,
+            yPx = y - unitHeight * rowOffset,
+            widthPx = unitWidth * committed.columnUnitCount,
+            heightPx = unitHeight * committed.rowUnitCount,
+            policy = currentInsertionPolicy,
+            span = currentPlacementSpan
         )
     }
 
-    private fun mapTargetFromCenter(item: KeyboardLayoutItem): InsertionTarget? {
-        val layout = currentLayout ?: return null
-        val x = item.placement.columnUnits + item.placement.columnSpanUnits / 2f
-        val y = item.placement.rowUnits + item.placement.rowSpanUnits / 2f
-        return insertionTargetMapper.mapPointer(
-            layout = layout,
-            xPx = x,
-            yPx = y,
-            widthPx = layout.columnUnitCount.toFloat(),
-            heightPx = layout.rowUnitCount.toFloat(),
-            policy = currentInsertionPolicy
-        )
+    private fun View.setEditorItemClickListener(item: KeyboardLayoutItem, onEditClick: () -> Unit) {
+        if (!placementMode) {
+            setOnClickListener { onEditClick() }
+            return
+        }
+        var touchTarget: InsertionTarget? = null
+        setOnTouchListener { _, event ->
+            touchTarget = if (event.actionMasked == MotionEvent.ACTION_UP && width > 0 && height > 0) {
+                insertionTargetMapper.mapItem(
+                    item, event.x / width, event.y / height, currentInsertionPolicy, currentPlacementSpan
+                )
+            } else {
+                null
+            }
+            false
+        }
+        setOnClickListener {
+            val target = touchTarget ?: insertionTargetMapper.mapItem(
+                item, 0.5f, 0.5f, currentInsertionPolicy, currentPlacementSpan
+            )
+            touchTarget = null
+            listener?.onPlacementTapTarget(target)
+        }
     }
 
     private fun addInsertionCursor(layout: KeyboardLayout, placementCursor: PlacementCursor?) {
@@ -591,7 +587,7 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 elevation = 2f
                 KeyIconResolver.setImage(this, keyData)
-                contentDescription = keyData.label
+                contentDescription = KeyIconResolver.resolvedLabelForRendering(keyData, context)
 
                 val originalBg = ContextCompat.getDrawable(
                     context,
@@ -608,7 +604,7 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
             }
         } else {
             AutoSizeButton(context).apply {
-                val label = KeyIconResolver.resolvedLabelForRendering(keyData)
+                val label = KeyIconResolver.resolvedLabelForRendering(keyData, context)
                 isFocusable = false; isClickable = true
                 isAllCaps = false
                 minimumHeight = 0

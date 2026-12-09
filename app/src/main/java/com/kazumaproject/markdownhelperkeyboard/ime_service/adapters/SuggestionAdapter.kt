@@ -844,21 +844,23 @@ class SuggestionAdapter internal constructor(
 
     private val displayListUpdateCallback = object : ListUpdateCallback {
         override fun onInserted(position: Int, count: Int) {
-            if (!released) notifyItemRangeInserted(position, count)
+            if (!released && syncCandidateItems == null) notifyItemRangeInserted(position, count)
         }
 
         override fun onRemoved(position: Int, count: Int) {
-            if (!released) notifyItemRangeRemoved(position, count)
+            if (!released && syncCandidateItems == null) notifyItemRangeRemoved(position, count)
         }
 
         override fun onMoved(fromPosition: Int, toPosition: Int) {
-            if (!released) notifyItemMoved(fromPosition, toPosition)
+            if (!released && syncCandidateItems == null) notifyItemMoved(fromPosition, toPosition)
         }
 
         override fun onChanged(position: Int, count: Int, payload: Any?) {
-            if (!released) notifyItemRangeChanged(position, count, payload)
+            if (!released && syncCandidateItems == null) notifyItemRangeChanged(position, count, payload)
         }
     }
+
+    private var syncCandidateItems: List<SuggestionDisplayItem.CandidateItem>? = null
 
     private val differ = AsyncListDiffer(
         displayListUpdateCallback,
@@ -874,7 +876,7 @@ class SuggestionAdapter internal constructor(
     )
 
     private val displayItems: List<SuggestionDisplayItem>
-        get() = differ.currentList
+        get() = syncCandidateItems ?: differ.currentList
 
     var suggestions: List<Candidate>
         get() = candidateSuggestions
@@ -972,12 +974,39 @@ class SuggestionAdapter internal constructor(
 
             val newStartAnchorSignature = startAnchorSignatureFor(newItems)
             val generation = ++displayGeneration
-            if (commitInitialCandidates && displayItems.isEmpty() &&
-                newItems.isNotEmpty() && newItems.all { it is SuggestionDisplayItem.CandidateItem }
-            ) {
-                // AsyncListDiffer can insert directly from null. Clearing the committed empty
-                // list also invalidates any previous update still waiting on the diff executor.
-                differ.submitList(null)
+            if (newItems.isNotEmpty() && newItems.all { it is SuggestionDisplayItem.CandidateItem }) {
+                @Suppress("UNCHECKED_CAST")
+                val nextCandidates = newItems as List<SuggestionDisplayItem.CandidateItem>
+                val previousSync = syncCandidateItems
+                if (previousSync != null) {
+                    syncCandidateItems = nextCandidates
+                    dispatchPositionalCandidateUpdates(previousSync, nextCandidates)
+                } else {
+                    // Cancel any pending background diff and synchronously clear non-candidate items
+                    // before installing candidates in the same main-thread frame (no extra VSYNC hop).
+                    differ.submitList(null)
+                    syncCandidateItems = nextCandidates
+                    notifyItemRangeInserted(0, nextCandidates.size)
+                }
+                if (released || generation != displayGeneration) return@measureDebugSection
+                val previousStartAnchorSignature = committedStartAnchorSignature
+                committedStartAnchorSignature = newStartAnchorSignature
+                onCommitted?.invoke()
+                if (released || generation != displayGeneration) return@measureDebugSection
+                if (
+                    newStartAnchorSignature != null &&
+                    previousStartAnchorSignature != newStartAnchorSignature
+                ) {
+                    onStartAnchoredContentCommitted?.invoke()
+                }
+                return@measureDebugSection
+            }
+            val previousSync = syncCandidateItems
+            if (previousSync != null) {
+                syncCandidateItems = null
+                if (previousSync.isNotEmpty()) {
+                    notifyItemRangeRemoved(0, previousSync.size)
+                }
             }
             differ.submitList(newItems) {
                 if (released || generation != displayGeneration) return@submitList
@@ -992,6 +1021,30 @@ class SuggestionAdapter internal constructor(
                     onStartAnchoredContentCommitted?.invoke()
                 }
             }
+        }
+    }
+
+    private fun dispatchPositionalCandidateUpdates(
+        oldItems: List<SuggestionDisplayItem.CandidateItem>,
+        newItems: List<SuggestionDisplayItem.CandidateItem>,
+    ) {
+        val commonSize = minOf(oldItems.size, newItems.size)
+        var runStart = -1
+        for (i in 0 until commonSize) {
+            if (oldItems[i] != newItems[i]) {
+                if (runStart < 0) runStart = i
+            } else if (runStart >= 0) {
+                notifyItemRangeChanged(runStart, i - runStart)
+                runStart = -1
+            }
+        }
+        if (runStart >= 0) {
+            notifyItemRangeChanged(runStart, commonSize - runStart)
+        }
+        if (newItems.size > oldItems.size) {
+            notifyItemRangeInserted(oldItems.size, newItems.size - oldItems.size)
+        } else if (newItems.size < oldItems.size) {
+            notifyItemRangeRemoved(newItems.size, oldItems.size - newItems.size)
         }
     }
 
@@ -2460,9 +2513,11 @@ class SuggestionAdapter internal constructor(
         holder.typeText.maxWidth = holder.itemView.resources.displayMetrics.widthPixels / 2
         holder.itemView.isPressed = position == highlightedPosition
         holder.itemView.setOnClickListener {
+            if (lastSubmittedDisplayItems.none { it == item }) return@setOnClickListener
             onItemClickListener?.invoke(suggestion, position)
         }
         holder.itemView.setOnLongClickListener {
+            if (lastSubmittedDisplayItems.none { it == item }) return@setOnLongClickListener true
             onItemLongClickListener?.invoke(suggestion, position)
             true
         }
@@ -2553,9 +2608,11 @@ class SuggestionAdapter internal constructor(
 
         holder.itemView.isPressed = position == highlightedPosition
         holder.itemView.setOnClickListener {
+            if (lastSubmittedDisplayItems.none { it == item }) return@setOnClickListener
             onItemClickListener?.invoke(suggestion, position)
         }
         holder.itemView.setOnLongClickListener {
+            if (lastSubmittedDisplayItems.none { it == item }) return@setOnLongClickListener true
             onItemLongClickListener?.invoke(suggestion, position)
             true
         }

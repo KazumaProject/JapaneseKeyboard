@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.converter
 
+import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -9,6 +10,7 @@ object ConnectionMatrix {
     interface CostTable {
         val matrixSize: Int
         val entryCount: Int
+        val nativeHandle: Long get() = 0L
         fun cost(rid: Int, lid: Int): Int
     }
 
@@ -45,6 +47,25 @@ object ConnectionMatrix {
         override val matrixSize: Int,
     ) : CostTable {
         override val entryCount: Int = connectionIds.size
+        @Volatile
+        private var nativeHandleInitialized: Boolean = false
+
+        @Volatile
+        private var cachedNativeHandle: Long = 0L
+
+        override val nativeHandle: Long
+            get() {
+                if (!ConverterNativeBridge.isAvailable) return 0L
+                if (nativeHandleInitialized) return cachedNativeHandle
+                synchronized(this) {
+                    if (nativeHandleInitialized) return cachedNativeHandle
+                    cachedNativeHandle = runCatching {
+                        ConverterNativeBridge.nativeCreateDenseConnectionMatrix(connectionIds, matrixSize)
+                    }.getOrDefault(0L)
+                    nativeHandleInitialized = true
+                    return cachedNativeHandle
+                }
+            }
 
         override fun cost(rid: Int, lid: Int): Int {
             val index = indexOf(rid, lid, matrixSize, entryCount)
@@ -60,24 +81,69 @@ object ConnectionMatrix {
      * cost information is discarded.
      */
     private class CompactCostTable(
-        private val data: ByteArray,
+        data: ByteArray,
         precomputed: CompactIndex? = null,
     ) : CostTable {
         override val matrixSize: Int
         override val entryCount: Int
 
         private val resolution: Int
-        private val defaultCosts: ShortArray
-        private val chunkBitsOffsets: IntArray
-        private val compactBitsOffsets: IntArray
-        private val valuesOffsets: IntArray
-        private val chunkRankStarts: IntArray
-        private val compactRankStarts: IntArray
-        private val rankPrefixes: IntArray
+        private var data: ByteArray = data
+        private var defaultCosts: ShortArray
+        private var chunkBitsOffsets: IntArray
+        private var compactBitsOffsets: IntArray
+        private var valuesOffsets: IntArray
+        private var chunkRankStarts: IntArray
+        private var compactRankStarts: IntArray
+        private var rankPrefixes: IntArray
         private val chunkBitsSize: Int
 
-        private val cacheKeys = IntArray(CACHE_SIZE) { -1 }
-        private val cacheValues = IntArray(CACHE_SIZE)
+        private var cacheKeys = IntArray(CACHE_SIZE) { -1 }
+        private var cacheValues = IntArray(CACHE_SIZE)
+        @Volatile
+        private var nativeHandleInitialized: Boolean = false
+
+        @Volatile
+        private var cachedNativeHandle: Long = 0L
+
+        override val nativeHandle: Long
+            get() {
+                if (!ConverterNativeBridge.isAvailable) return 0L
+                if (nativeHandleInitialized) return cachedNativeHandle
+                synchronized(this) {
+                    if (nativeHandleInitialized) return cachedNativeHandle
+                    val handle = runCatching {
+                        ConverterNativeBridge.nativeCreateCompactConnectionMatrix(
+                            data = data,
+                            matrixSize = matrixSize,
+                            chunkBitsSize = chunkBitsSize,
+                            defaultCosts = defaultCosts,
+                            chunkBitsOffsets = chunkBitsOffsets,
+                            compactBitsOffsets = compactBitsOffsets,
+                            valuesOffsets = valuesOffsets,
+                            chunkRankStarts = chunkRankStarts,
+                            compactRankStarts = compactRankStarts,
+                            rankPrefixes = rankPrefixes,
+                        )
+                    }.getOrDefault(0L)
+                    cachedNativeHandle = handle
+                    nativeHandleInitialized = true
+                    if (handle != 0L && !ConverterNativeBridge.keepJavaCopiesForTest) {
+                        // Release duplicate Java copies now that C++ owns the compact matrix.
+                        this.data = ByteArray(0)
+                        this.defaultCosts = ShortArray(0)
+                        this.chunkBitsOffsets = IntArray(0)
+                        this.compactBitsOffsets = IntArray(0)
+                        this.valuesOffsets = IntArray(0)
+                        this.chunkRankStarts = IntArray(0)
+                        this.compactRankStarts = IntArray(0)
+                        this.rankPrefixes = IntArray(0)
+                        this.cacheKeys = IntArray(0)
+                        this.cacheValues = IntArray(0)
+                    }
+                    return cachedNativeHandle
+                }
+            }
 
         init {
             require(data.size >= HEADER_SIZE) { "Compact connection matrix header is truncated" }
@@ -189,6 +255,10 @@ object ConnectionMatrix {
 
         override fun cost(rid: Int, lid: Int): Int {
             indexOf(rid, lid, matrixSize, entryCount)
+            val h = if (nativeHandleInitialized) cachedNativeHandle else 0L
+            if (h != 0L && (!ConverterNativeBridge.forceKotlinFallbackForTest || data.isEmpty())) {
+                return ConverterNativeBridge.nativeConnectionCost(h, rid, lid)
+            }
             val key = (rid shl 16) or lid
             val bucket = (3 * rid + lid) and CACHE_MASK
             val firstKey = cacheKeys[bucket]

@@ -20,9 +20,9 @@
 
     <application
         android:name=".setting_activity.Application"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:fullBackupContent="@xml/backup_rules"
+        android:fullBackupContent="false"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -60,6 +60,19 @@
         <receiver
             android:name=".mushroom.MushroomActivity$ChosenReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".dictionary_override.DictionaryPrewarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".dictionary_override.DictionaryPrewarmJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <activity-alias
             android:name=".setting_activity.LaunchableMainActivity"

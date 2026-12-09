@@ -37,8 +37,12 @@ sealed interface KeyboardEditorMode {
 }
 
 sealed interface InsertionTarget {
-    data class BeforeItem(val itemId: String) : InsertionTarget
-    data class AfterItem(val itemId: String) : InsertionTarget
+    sealed interface ItemEdge : InsertionTarget {
+        val itemId: String
+    }
+
+    data class BeforeItem(override val itemId: String) : ItemEdge
+    data class AfterItem(override val itemId: String) : ItemEdge
     data class AboveRowGroup(val topRowUnits: Int) : InsertionTarget
     data class BelowRowGroup(val topRowUnits: Int) : InsertionTarget
     data class RowEnd(val topRowUnits: Int) : InsertionTarget

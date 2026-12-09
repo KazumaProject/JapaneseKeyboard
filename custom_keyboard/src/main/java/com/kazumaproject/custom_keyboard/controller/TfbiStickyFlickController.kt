@@ -151,6 +151,8 @@ class TfbiStickyFlickController(
 
     fun cancel() {
         resetState()
+        popupWindow = null
+        popupView = null
         attachedView?.setOnTouchListener(null)
         attachedView = null
     }
@@ -252,16 +254,9 @@ class TfbiStickyFlickController(
     }
 
     private fun handleTouchUp(event: MotionEvent) {
-        // (この関数内のロジックは元の TfbiInputController と同じで、変更不要です)
-        // ログのタグだけ "TfbStickyInput" に変更しています。
-
-        attachedView?.let { updateGuideFingerPosition(it, event) }
-
-        Log.d(
-            "TfbStickyInput", // ★ ログタグ
-            "handleTouchUp: START. Current state = $flickState"
-        )
-
+        if (popupPresentationMode == TfbiPopupPresentationMode.GUIDE_ABOVE_KEY) {
+            attachedView?.let { updateGuideFingerPosition(it, event) }
+        }
         var finalSecondDirection: TfbiFlickDirection
         if (flickState == FlickState.FIRST_FLICK_DETERMINED) {
             val dx = event.x - intermediateTouchX
@@ -270,19 +265,8 @@ class TfbiStickyFlickController(
             finalSecondDirection =
                 resolveSecondDirection(dx, dy, enabledSecondDirections)
 
-            Log.d(
-                "TfbStickyInput", // ★ ログタグ
-                "handleTouchUp: State=FIRST_FLICK_DETERMINED. dx=$dx, dy=$dy, calculatedDir=$finalSecondDirection"
-            )
-
-            // このロジックが「TAP領域で指を離しても、直前にハイライトしていた方向を採用する」
-            // という動作を担っているため、変更不要
             if (finalSecondDirection == TfbiFlickDirection.TAP && currentSecondFlickDirection != TfbiFlickDirection.TAP) {
                 finalSecondDirection = currentSecondFlickDirection
-                Log.d(
-                    "TfbStickyInput", // ★ ログタグ
-                    "handleTouchUp: Using currentSecondFlickDirection. finalDir=$finalSecondDirection"
-                )
             }
         } else {
             val dx = event.x - initialTouchX
@@ -291,20 +275,7 @@ class TfbiStickyFlickController(
             firstFlickDirection =
                 calculateDirection(dx, dy, currentFlickThreshold(), enabledFirstDirections)
             finalSecondDirection = TfbiFlickDirection.TAP
-
-            Log.d(
-                "TfbStickyInput", // ★ ログタグ
-                "handleTouchUp: State=NEUTRAL. dx=$dx, dy=$dy. firstDir=$firstFlickDirection, finalDir=$finalSecondDirection"
-            )
         }
-
-        if (listener == null) {
-            Log.w("TfbStickyInput", "handleTouchUp: Listener is NULL!") // ★ ログタグ
-        }
-        Log.d(
-            "TfbStickyInput", // ★ ログタグ
-            "handleTouchUp: Calling onFlick(first=$firstFlickDirection, second=$finalSecondDirection)"
-        )
 
         listener?.onFlick(firstFlickDirection, finalSecondDirection)
         resetState()
@@ -369,31 +340,36 @@ class TfbiStickyFlickController(
             emptyMap()
         }
 
-        popupView = TfbiFlickPopupView(context).apply {
-            setInputTextTransform(inputTextTransform)
-            if (popupBackgroundColor != null && popupHighlightedColor != null && popupTextColor != null) {
-                setColors(popupBackgroundColor!!, popupHighlightedColor!!, popupTextColor!!)
-            }
-            applyPopupViewStyle(popupStyle)
-            setCharacters(tapCharacter, petalChars)
-            highlightDirection(TfbiFlickDirection.TAP)
+        val view = popupView ?: TfbiFlickPopupView(context).also { popupView = it }
+        view.setInputTextTransform(inputTextTransform)
+        if (popupBackgroundColor != null && popupHighlightedColor != null && popupTextColor != null) {
+            view.setColors(popupBackgroundColor!!, popupHighlightedColor!!, popupTextColor!!)
         }
+        view.applyPopupViewStyle(popupStyle)
+        view.setCharacters(tapCharacter, petalChars)
+        view.highlightDirection(TfbiFlickDirection.TAP)
         val scale = popupStyle.sizeScalePercent.coerceIn(50, 200) / 100f
         val popupWidth = (anchorView.width * 3 * scale).toInt().coerceAtLeast(1)
         val popupHeight = (anchorView.height * 3 * scale).toInt().coerceAtLeast(1)
-        popupWindow = PopupWindow(popupView, popupWidth, popupHeight, false).apply {
+        val window = popupWindow ?: PopupWindow(view, popupWidth, popupHeight, false).apply {
             isTouchable = false
             isFocusable = false
             setBackgroundDrawable(android.graphics.Color.TRANSPARENT.toDrawable())
             isClippingEnabled = false
-        }
+        }.also { popupWindow = it }
+        if (window.width != popupWidth) window.width = popupWidth
+        if (window.height != popupHeight) window.height = popupHeight
         val windowAnchor = popupWindowAnchorProvider?.invoke() ?: anchorView
         if (!isAnchorReady(anchorView, windowAnchor)) return
         val location = getLocationRelativeToWindowAnchor(anchorView, windowAnchor)
         val offsetX = location[0] + anchorView.width / 2 - popupWidth / 2
         val offsetY = location[1] + anchorView.height / 2 - popupHeight / 2
         runCatching {
-            popupWindow?.showAtLocation(windowAnchor, Gravity.NO_GRAVITY, offsetX, offsetY)
+            if (window.isShowing) {
+                window.update(offsetX, offsetY, popupWidth, popupHeight)
+            } else {
+                window.showAtLocation(windowAnchor, Gravity.NO_GRAVITY, offsetX, offsetY)
+            }
         }
     }
 
@@ -449,8 +425,6 @@ class TfbiStickyFlickController(
         attachedView?.removeCallbacks(longPressRunnable)
         popupWindow?.dismiss()
         guidePopupHost.dismiss()
-        popupWindow = null
-        popupView = null
         flickState = FlickState.NEUTRAL
         firstFlickDirection = TfbiFlickDirection.TAP
         currentSecondFlickDirection = TfbiFlickDirection.TAP

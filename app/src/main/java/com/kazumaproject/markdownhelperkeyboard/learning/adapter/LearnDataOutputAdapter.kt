@@ -84,7 +84,7 @@ class LearnDataOutputAdapter :
                 true
             }
         }
-        holder.tvMetadata.text = holder.itemView.context.getString(
+        val baseMetadata = holder.itemView.context.getString(
             R.string.learn_dictionary_entry_metadata,
             currentItem.score,
             currentItem.usageCount,
@@ -96,5 +96,13 @@ class LearnDataOutputAdapter :
                 }
             ),
         )
+        holder.tvMetadata.text = if (currentItem.isManualScore) {
+            holder.itemView.context.getString(
+                R.string.learn_dictionary_entry_metadata_pinned,
+                baseMetadata,
+            )
+        } else {
+            baseMetadata
+        }
     }
 }

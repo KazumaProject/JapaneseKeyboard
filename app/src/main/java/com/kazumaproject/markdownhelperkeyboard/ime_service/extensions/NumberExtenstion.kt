@@ -143,6 +143,29 @@ private fun parseJapaneseNumberValue(input: String): Long? {
     return if (section >= 0L) Math.addExact(total, section) else total
 }
 
+fun String.toNumberAndExponent(): Pair<Pair<String, String>, Pair<String, String>?>? {
+    val total = try {
+        parseJapaneseNumberValue(this)
+    } catch (_: ArithmeticException) {
+        null
+    } ?: return null
+    val halfWidth = total.toString()
+    val fullWidth = buildString(halfWidth.length) {
+        for (i in 0 until halfWidth.length) {
+            append(halfWidth[i].toFullWidthChar())
+        }
+    }
+    val numPair = Pair(fullWidth, halfWidth)
+    val expoPair = if (total < 100_000_000L) {
+        null
+    } else {
+        val exponent = halfWidth.length - 1
+        val exponentString = displayExponent(10, exponent)
+        Pair(exponentString, exponentString)
+    }
+    return Pair(numPair, expoPair)
+}
+
 fun String.toNumber(): Pair<String, String>? {
     val total = try {
         parseJapaneseNumberValue(this)
