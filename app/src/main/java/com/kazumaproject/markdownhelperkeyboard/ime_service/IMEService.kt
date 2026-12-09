@@ -23593,6 +23593,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun handleTenKeyQwertyInput(string: String) {
         captureRerankerAnchorIfIdle()
         val spannable = createSpannableWithTail(string)
+        // Dispatch conversion on kanaKanjiConversionDispatcher before the synchronous
+        // setComposingText Binder IPC so conversion overlaps with editor IPC in parallel.
+        requestCandidateRefresh(CandidateShowFlag.Updating, string)
         if (!shouldDeferComposingForLiveConversion(string)) {
             setComposingTextPreEdit(
                 inputString = string,
@@ -23606,7 +23609,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 textColor = if (customComposingTextPreference == true) inputCompositionTextColor else null
             )
         }
-        requestCandidateRefresh(CandidateShowFlag.Updating, string)
         if (isLiveConversionEnable != true) {
             // ライブ変換が無効な場合は、入力されたテキストをそのまま表示します。
             setComposingTextAfterEdit(
@@ -23638,6 +23640,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         val spannable = createSpannableWithTail(string)
+        // Dispatch conversion on kanaKanjiConversionDispatcher before the synchronous
+        // setComposingText Binder IPC so conversion overlaps with editor IPC in parallel.
+        requestCandidateRefresh(CandidateShowFlag.Updating, string)
         if (!shouldDeferComposingForLiveConversion(string)) {
             setComposingTextPreEdit(
                 inputString = string,
@@ -23651,7 +23656,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 textColor = if (customComposingTextPreference == true) inputCompositionTextColor else null
             )
         }
-        requestCandidateRefresh(CandidateShowFlag.Updating, string)
         if (isLiveConversionEnable != true) {
             scheduleDefaultInputFinalize(string)
         }
