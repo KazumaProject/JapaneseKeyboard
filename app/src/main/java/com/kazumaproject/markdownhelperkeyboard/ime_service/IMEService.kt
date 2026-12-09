@@ -3724,6 +3724,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private suspend fun runPostCoreStartupWarmup(engine: KanaKanjiEngine) {
         runCatching { engine.prewarmNativeEngine() }
         runCatching { LexicalEdgeScorerProvider.get(applicationContext).nativeHandle }
+        runCatching { userDictionaryRepository.warmConversionSnapshot() }
+        runCatching { userTemplateRepository.warmSnapshot() }
+        runCatching { textMacroRepository.warmEnabledByReadingSnapshot() }
+        runCatching { learnRepository.warmAllBucketsSnapshot() }
         if (::dictionaryBinaryReader.isInitialized &&
             ::dictionaryOverrideStore.isInitialized &&
             ::dictionarySourceResolver.isInitialized &&
@@ -20465,7 +20469,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     @OptIn(FlowPreview::class)
     private fun startScope(mainView: MainLayoutBinding) = scope.launch {
-        launch {
+        launch(Dispatchers.Main.immediate) {
             var prevFlag: CandidateShowFlag? = null
             candidateRefreshRequests.collectLatest { request ->
                 deleteLongPressConversionGate.onCandidateRefreshStarted()
@@ -23589,6 +23593,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun handleTenKeyQwertyInput(string: String) {
         captureRerankerAnchorIfIdle()
         val spannable = createSpannableWithTail(string)
+        // Dispatch conversion on kanaKanjiConversionDispatcher before the synchronous
+        // setComposingText Binder IPC so conversion overlaps with editor IPC in parallel.
+        requestCandidateRefresh(CandidateShowFlag.Updating, string)
         if (!shouldDeferComposingForLiveConversion(string)) {
             setComposingTextPreEdit(
                 inputString = string,
@@ -23602,7 +23609,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 textColor = if (customComposingTextPreference == true) inputCompositionTextColor else null
             )
         }
-        requestCandidateRefresh(CandidateShowFlag.Updating, string)
         if (isLiveConversionEnable != true) {
             // ライブ変換が無効な場合は、入力されたテキストをそのまま表示します。
             setComposingTextAfterEdit(
@@ -23634,6 +23640,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         val spannable = createSpannableWithTail(string)
+        // Dispatch conversion on kanaKanjiConversionDispatcher before the synchronous
+        // setComposingText Binder IPC so conversion overlaps with editor IPC in parallel.
+        requestCandidateRefresh(CandidateShowFlag.Updating, string)
         if (!shouldDeferComposingForLiveConversion(string)) {
             setComposingTextPreEdit(
                 inputString = string,
@@ -23647,7 +23656,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 textColor = if (customComposingTextPreference == true) inputCompositionTextColor else null
             )
         }
-        requestCandidateRefresh(CandidateShowFlag.Updating, string)
         if (isLiveConversionEnable != true) {
             scheduleDefaultInputFinalize(string)
         }
@@ -23747,11 +23755,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flag: CandidateShowFlag,
         input: String = inputString.value,
     ) {
-        val req = candidateRefreshCoordinator.request(input = input, flag = flag)
-        FlickLatencyTelemetry.lastRequestInput = input
-        FlickLatencyTelemetry.lastRequestPublishedNs = req.publishedAtNanos
-        // Phase 3: lock-free cooperative cancellation into C++ Backward A* (~10 ns)
-        kanaKanjiConversionSession?.setCancelRevision(req.revision)
+        candidateRefreshCoordinator.request(input = input, flag = flag) { req ->
+            FlickLatencyTelemetry.lastRequestInput = input
+            FlickLatencyTelemetry.lastRequestPublishedNs = req.publishedAtNanos
+            // Phase 3: lock-free cooperative cancellation into C++ Backward A* (~10 ns)
+            kanaKanjiConversionSession?.setCancelRevision(req.revision)
+        }
     }
 
     private fun restoreRawComposingTextAfterCandidateFailure(
@@ -30886,14 +30895,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView: MainLayoutBinding,
         token: CandidateRequestToken,
     ): List<Candidate> = coroutineScope {
-        // Run Room / template lookups concurrently with KanaKanjiEngine conversion (matching
-        // getSuggestionList) instead of paying serial IO latency before conversion starts.
-        val userDictionaryDeferred = async(Dispatchers.IO) {
-            if (isUserDictionaryEnable == true) {
-                val prefixMatchNumber = (userDictionaryPrefixMatchNumber ?: 2) - 1
-                if (insertString.length <= prefixMatchNumber) {
-                    emptyList()
-                } else {
+        // Avoid spawning Dispatchers.IO coroutines on every keystroke when in-memory personal
+        // dictionary/template/macro snapshots are already warm and have no matching rows.
+        val userDictionaryDeferred = if (isUserDictionaryEnable == true) {
+            val prefixMatchNumber = (userDictionaryPrefixMatchNumber ?: 2) - 1
+            if (insertString.length <= prefixMatchNumber ||
+                userDictionaryRepository.isPrefixGuaranteedEmptyIfCached(insertString)
+            ) {
+                null
+            } else {
+                async(Dispatchers.IO) {
                     userDictionaryRepository.searchByReadingPrefixSuspend(
                         prefix = insertString, limit = userDictionaryPredictionCandidateLimit
                     ).map {
@@ -30905,53 +30916,62 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         )
                     }.sortedBy { it.score }
                 }
-            } else {
-                emptyList()
             }
+        } else {
+            null
         }
 
-        val userTemplateDeferred = async { getUserTemplateCandidates(insertString) }
+        val cachedUserTemplates = getUserTemplateCandidatesIfCached(insertString)
+        val userTemplateDeferred = if (cachedUserTemplates != null) {
+            null
+        } else {
+            async { getUserTemplateCandidates(insertString) }
+        }
 
         val suggestionLearnRepository = learnedRepositoryForSuggestion()
         val activeLearningStrength = learningStrength
-        val learnDictionaryDeferred = async(Dispatchers.IO) {
-            if (enablePredictionSearchLearnDictionaryPreference == true &&
-                suggestionLearnRepository != null
-            ) {
-                val prefixMatchNumber = (learnPredictionPreference ?: 4) - 1
-                val effectiveLimit = PersonalCandidateMerger.effectivePredictionLimit(
-                    configuredLimit = learnDictionaryPredictionCandidateLimit,
-                    strength = activeLearningStrength,
-                )
-                if (insertString.length <= prefixMatchNumber || effectiveLimit <= 0) {
-                    emptyList()
-                } else {
-                    val nowMs = System.currentTimeMillis()
-                    PersonalCandidateMerger.filterLearnedPredictions(
-                        input = insertString,
-                        entries = suggestionLearnRepository.predictiveSearchByInput(
-                            prefix = insertString,
-                            limit = learnDictionaryPredictionCandidateLimit,
-                            nowMs = nowMs,
-                            strength = activeLearningStrength,
-                        ),
+        val learnPrefixMatchNumber = (learnPredictionPreference ?: 4) - 1
+        val learnEffectiveLimit = PersonalCandidateMerger.effectivePredictionLimit(
+            configuredLimit = learnDictionaryPredictionCandidateLimit,
+            strength = activeLearningStrength,
+        )
+        val learnDictionaryDeferred = if (
+            enablePredictionSearchLearnDictionaryPreference == true &&
+            suggestionLearnRepository != null &&
+            insertString.length > learnPrefixMatchNumber &&
+            learnEffectiveLimit > 0 &&
+            !suggestionLearnRepository.isPredictionGuaranteedEmptyIfCached(
+                prefix = insertString,
+                limit = learnDictionaryPredictionCandidateLimit,
+                strength = activeLearningStrength,
+            )
+        ) {
+            async(Dispatchers.IO) {
+                val nowMs = System.currentTimeMillis()
+                PersonalCandidateMerger.filterLearnedPredictions(
+                    input = insertString,
+                    entries = suggestionLearnRepository.predictiveSearchByInput(
+                        prefix = insertString,
+                        limit = learnDictionaryPredictionCandidateLimit,
+                        nowMs = nowMs,
                         strength = activeLearningStrength,
-                    ).map {
-                        Candidate(
-                            string = it.out,
-                            type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
-                            length = (it.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
-                            score = LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength, suggestionLearnRepository.currentEventSeq),
-                            yomi = it.input,
-                            leftId = it.leftId,
-                            rightId = it.rightId,
-                            isManualLearnedScore = it.isManualScore,
-                        )
-                    }
+                    ),
+                    strength = activeLearningStrength,
+                ).map {
+                    Candidate(
+                        string = it.out,
+                        type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
+                        length = (it.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
+                        score = LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength, suggestionLearnRepository.currentEventSeq),
+                        yomi = it.input,
+                        leftId = it.leftId,
+                        rightId = it.rightId,
+                        isManualLearnedScore = it.isManualScore,
+                    )
                 }
-            } else {
-                emptyList()
             }
+        } else {
+            null
         }
 
         val ngWords: List<NgWord> =
@@ -30968,15 +30988,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         recordZenzReading(insertString, token, zenzContext, coreResult)
         val engineResult = coreResult.bunsetsuResult
         val engineCandidates = coreResult.candidates
-        val resultFromUserDictionary = userDictionaryDeferred.await()
-        val resultFromUserTemplate = userTemplateDeferred.await()
-        val resultFromLearnDictionary = learnDictionaryDeferred.await()
+        val resultFromUserDictionary = userDictionaryDeferred?.await().orEmpty()
+        val resultFromUserTemplate = cachedUserTemplates ?: userTemplateDeferred!!.await()
+        val resultFromLearnDictionary = learnDictionaryDeferred?.await().orEmpty()
 
         val romajiConversionResultList: List<Candidate> =
             if (conversionCandidatesRomajiEnablePreference == true) {
-                withContext(Dispatchers.Default) {
-                    getRomajiCandidates(insertString = insertString)
-                }
+                getRomajiCandidates(insertString = insertString)
             } else {
                 emptyList()
             }
@@ -31017,15 +31035,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView: MainLayoutBinding,
         token: CandidateRequestToken? = null,
     ): List<Candidate> = measureDebugStage("IMEService.getSuggestionList") { coroutineScope {
-        // These lookups do not depend on one another. Starting them together moves Room and
-        // template latency under the converter's CPU time instead of paying it serially first.
-        val userDictionaryDeferred = async(Dispatchers.IO) {
-            if (isUserDictionaryEnable == true) {
-                measureDebugStage("IMEService.getSuggestionList.userDictionary") {
-                    val prefixMatchNumber = (userDictionaryPrefixMatchNumber ?: 2) - 1
-                    if (insertString.length <= prefixMatchNumber) {
-                        emptyList()
-                    } else {
+        // Avoid spawning Dispatchers.IO coroutines on every keystroke when in-memory personal
+        // dictionary/template/macro snapshots are already warm and have no matching rows.
+        val userDictionaryDeferred = if (isUserDictionaryEnable == true) {
+            val prefixMatchNumber = (userDictionaryPrefixMatchNumber ?: 2) - 1
+            if (insertString.length <= prefixMatchNumber ||
+                userDictionaryRepository.isPrefixGuaranteedEmptyIfCached(insertString)
+            ) {
+                null
+            } else {
+                async(Dispatchers.IO) {
+                    measureDebugStage("IMEService.getSuggestionList.userDictionary") {
                         userDictionaryRepository.searchByReadingPrefixSuspend(
                             prefix = insertString,
                             limit = userDictionaryPredictionCandidateLimit,
@@ -31039,59 +31059,68 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }.sortedBy { it.score }
                     }
                 }
-            } else {
-                emptyList()
             }
+        } else {
+            null
         }
 
-        val userTemplateDeferred = async {
-            measureDebugStage("IMEService.getSuggestionList.userTemplate") {
-                getUserTemplateCandidates(insertString)
+        val cachedUserTemplates = getUserTemplateCandidatesIfCached(insertString)
+        val userTemplateDeferred = if (cachedUserTemplates != null) {
+            null
+        } else {
+            async {
+                measureDebugStage("IMEService.getSuggestionList.userTemplate") {
+                    getUserTemplateCandidates(insertString)
+                }
             }
         }
 
         val suggestionLearnRepository = learnedRepositoryForSuggestion()
         val activeLearningStrength = learningStrength
-        val learnDictionaryDeferred = async(Dispatchers.IO) {
-            if (enablePredictionSearchLearnDictionaryPreference == true &&
-                suggestionLearnRepository != null
-            ) {
+        val learnPrefixMatchNumber = (learnPredictionPreference ?: 4) - 1
+        val learnEffectiveLimit = PersonalCandidateMerger.effectivePredictionLimit(
+            configuredLimit = learnDictionaryPredictionCandidateLimit,
+            strength = activeLearningStrength,
+        )
+        val learnDictionaryDeferred = if (
+            enablePredictionSearchLearnDictionaryPreference == true &&
+            suggestionLearnRepository != null &&
+            insertString.length > learnPrefixMatchNumber &&
+            learnEffectiveLimit > 0 &&
+            !suggestionLearnRepository.isPredictionGuaranteedEmptyIfCached(
+                prefix = insertString,
+                limit = learnDictionaryPredictionCandidateLimit,
+                strength = activeLearningStrength,
+            )
+        ) {
+            async(Dispatchers.IO) {
                 measureDebugStage("IMEService.getSuggestionList.learnDictionary") {
-                    val prefixMatchNumber = (learnPredictionPreference ?: 4) - 1
-                    val effectiveLimit = PersonalCandidateMerger.effectivePredictionLimit(
-                        configuredLimit = learnDictionaryPredictionCandidateLimit,
-                        strength = activeLearningStrength,
-                    )
-                    if (insertString.length <= prefixMatchNumber || effectiveLimit <= 0) {
-                        emptyList()
-                    } else {
-                        val nowMs = System.currentTimeMillis()
-                        PersonalCandidateMerger.filterLearnedPredictions(
-                            input = insertString,
-                            entries = suggestionLearnRepository.predictiveSearchByInput(
-                                prefix = insertString,
-                                limit = learnDictionaryPredictionCandidateLimit,
-                                nowMs = nowMs,
-                                strength = activeLearningStrength,
-                            ),
+                    val nowMs = System.currentTimeMillis()
+                    PersonalCandidateMerger.filterLearnedPredictions(
+                        input = insertString,
+                        entries = suggestionLearnRepository.predictiveSearchByInput(
+                            prefix = insertString,
+                            limit = learnDictionaryPredictionCandidateLimit,
+                            nowMs = nowMs,
                             strength = activeLearningStrength,
-                        ).map {
-                            Candidate(
-                                string = it.out,
-                                type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
-                                length = (it.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
-                                score = LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength, suggestionLearnRepository.currentEventSeq),
-                                yomi = it.input,
-                                leftId = it.leftId,
-                                rightId = it.rightId,
-                                isManualLearnedScore = it.isManualScore,
-                            )
-                        }
+                        ),
+                        strength = activeLearningStrength,
+                    ).map {
+                        Candidate(
+                            string = it.out,
+                            type = CANDIDATE_TYPE_LEARNED_DICTIONARY,
+                            length = (it.input.length).coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
+                            score = LearningScorePolicy.effectiveCost(it, nowMs, activeLearningStrength, suggestionLearnRepository.currentEventSeq),
+                            yomi = it.input,
+                            leftId = it.leftId,
+                            rightId = it.rightId,
+                            isManualLearnedScore = it.isManualScore,
+                        )
                     }
                 }
-            } else {
-                emptyList()
             }
+        } else {
+            null
         }
 
         val ngWords: List<NgWord> = measureDebugStage("IMEService.getSuggestionList.ngWordSnapshot") {
@@ -31100,7 +31129,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         val mode = token?.mode ?: CandidateQueryMode.PREDICTION
         val zenzContext = zenzCorrectionContextForQuery(mode)
-        val coreResultDeferred = async(kanaKanjiConversionDispatcher) {
+        val coreResult = withContext(kanaKanjiConversionDispatcher) {
             measureDebugStage("IMEService.getSuggestionList.kanaKanjiEngine") {
                 queryKanaKanjiCore(
                     input = insertString,
@@ -31109,10 +31138,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
             }
         }
-        val coreResult = coreResultDeferred.await()
-        val resultFromUserDictionary = userDictionaryDeferred.await()
-        val resultFromUserTemplate = userTemplateDeferred.await()
-        val resultFromLearnDictionary = learnDictionaryDeferred.await()
+        val resultFromUserDictionary = userDictionaryDeferred?.await().orEmpty()
+        val resultFromUserTemplate = cachedUserTemplates ?: userTemplateDeferred!!.await()
+        val resultFromLearnDictionary = learnDictionaryDeferred?.await().orEmpty()
         recordZenzReading(insertString, token, zenzContext, coreResult)
         val engineResult = coreResult.bunsetsuResult
         val engineCandidates = coreResult.candidates
@@ -31122,9 +31150,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val romajiConversionResultList: List<Candidate> =
             if (conversionCandidatesRomajiEnablePreference == true) {
                 measureDebugStage("IMEService.getSuggestionList.romajiCandidates") {
-                    withContext(Dispatchers.Default) {
-                        getRomajiCandidates(insertString = insertString)
-                    }
+                    getRomajiCandidates(insertString = insertString)
                 }
             } else {
                 emptyList()
@@ -31315,9 +31341,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         beginZenzRerankRequest()
         synchronized(zenzRerankCache) { zenzRerankCache.clear() }
         candidateRequestTracker.invalidate()
-        candidateRefreshCoordinator.invalidate()
         if (isInputViewActive && inputString.value.isNotEmpty()) {
             requestCandidateRefresh(CandidateShowFlag.Updating)
+        } else {
+            candidateRefreshCoordinator.invalidate()
         }
     }
 
@@ -31623,6 +31650,56 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return filterNot { it.string.containsHentaigana() }
     }
 
+    private fun mapMacrosToCandidates(
+        insertString: String,
+        macros: List<com.kazumaproject.markdownhelperkeyboard.text_macro.database.TextMacro>,
+        contextualMacrosAllowed: Boolean,
+    ): List<Candidate> = macros.mapNotNull { macro ->
+        val compiled = runCatching { TextMacroCompiler.compile(macro.body) }
+            .getOrNull() ?: return@mapNotNull null
+        if (TextMacroContextRequirement.SELECTION in compiled.requirements) {
+            return@mapNotNull null
+        }
+        if (!contextualMacrosAllowed && compiled.requirements.isNotEmpty()) {
+            return@mapNotNull null
+        }
+        Candidate(
+            string = macro.name,
+            type = CANDIDATE_TYPE_TEXT_MACRO,
+            length = insertString.length.coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
+            score = Int.MIN_VALUE + 52,
+            yomi = macro.reading,
+            sourceId = macro.id,
+        )
+    }
+
+    private fun getUserTemplateCandidatesIfCached(insertString: String): List<Candidate>? {
+        val legacyTemplates = if (isUserTemplateEnable == true) {
+            val cached = userTemplateRepository.searchByReadingIfCached(reading = insertString, limit = 8)
+                ?: return null
+            if (cached.isEmpty()) emptyList() else cached.toUserTemplateCandidates()
+        } else {
+            emptyList()
+        }
+        val macros = if (isTextMacroCandidateEnable) {
+            val cached = textMacroRepository.getEnabledByReadingIfCached(insertString, limit = 8)
+                ?: return null
+            if (cached.isEmpty()) {
+                emptyList()
+            } else {
+                val contextualMacrosAllowed = !isPrivateMode && currentInputType !in passwordTypes
+                mapMacrosToCandidates(insertString, cached, contextualMacrosAllowed)
+            }
+        } else {
+            emptyList()
+        }
+        return when {
+            legacyTemplates.isEmpty() -> macros
+            macros.isEmpty() -> legacyTemplates
+            else -> legacyTemplates + macros
+        }
+    }
+
     private suspend fun getLegacyUserTemplateCandidates(input: String): List<Candidate> {
         if (isUserTemplateEnable != true) return emptyList()
         return withContext(Dispatchers.IO) {
@@ -31633,28 +31710,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private suspend fun getUserTemplateCandidates(insertString: String): List<Candidate> {
         return withContext(Dispatchers.IO) {
-            val legacyTemplates = getLegacyUserTemplateCandidates(insertString)
+            val legacyTemplates = if (isUserTemplateEnable == true) {
+                userTemplateRepository.searchByReading(reading = insertString, limit = 8)
+                    .toUserTemplateCandidates()
+            } else {
+                emptyList()
+            }
             val contextualMacrosAllowed = !isPrivateMode && currentInputType !in passwordTypes
             val macros = if (isTextMacroCandidateEnable) {
-                textMacroRepository.getEnabledByReading(insertString, limit = 8)
-                    .mapNotNull { macro ->
-                        val compiled = runCatching { TextMacroCompiler.compile(macro.body) }
-                            .getOrNull() ?: return@mapNotNull null
-                        if (TextMacroContextRequirement.SELECTION in compiled.requirements) {
-                            return@mapNotNull null
-                        }
-                        if (!contextualMacrosAllowed && compiled.requirements.isNotEmpty()) {
-                            return@mapNotNull null
-                        }
-                        Candidate(
-                            string = macro.name,
-                            type = CANDIDATE_TYPE_TEXT_MACRO,
-                            length = insertString.length.coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
-                            score = Int.MIN_VALUE + 52,
-                            yomi = macro.reading,
-                            sourceId = macro.id,
-                        )
-                    }
+                mapMacrosToCandidates(
+                    insertString = insertString,
+                    macros = textMacroRepository.getEnabledByReading(insertString, limit = 8),
+                    contextualMacrosAllowed = contextualMacrosAllowed,
+                )
             } else {
                 emptyList()
             }

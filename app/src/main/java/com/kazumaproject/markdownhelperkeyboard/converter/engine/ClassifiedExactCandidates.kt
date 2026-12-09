@@ -22,8 +22,9 @@ internal object ClassifiedExactCandidates {
         scoreCandidate: (Candidate) -> ScoredWholeInputCandidate,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         primaryCandidateCount: Int = candidates.size,
+        classifiedIndex: ClassifiedDictionarySearchIndex? = null,
     ): List<Candidate> = mergeCandidates(input, candidates, dictionaries, enabledCategories,
-        scoreCandidate, candidateSegmentCollector, primaryCandidateCount, emptySet()).candidates
+        scoreCandidate, candidateSegmentCollector, primaryCandidateCount, emptySet(), classifiedIndex).candidates
 
     fun merge(
         input: String,
@@ -33,9 +34,10 @@ internal object ClassifiedExactCandidates {
         scoreCandidate: (Candidate) -> ScoredWholeInputCandidate,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         primaryCandidateCount: Int = result.candidates.size,
+        classifiedIndex: ClassifiedDictionarySearchIndex? = null,
     ): BunsetsuCandidateResult {
         val merged = mergeCandidates(input, result.candidates, dictionaries, enabledCategories,
-            scoreCandidate, candidateSegmentCollector, primaryCandidateCount, result.systemNgramMatchedCandidates)
+            scoreCandidate, candidateSegmentCollector, primaryCandidateCount, result.systemNgramMatchedCandidates, classifiedIndex)
         if (merged.candidates === result.candidates) return result
         val patterns = if (merged.wholeInputSurfaces.isEmpty()) result.splitPatternByCandidateString else {
             result.splitPatternByCandidateString.toMutableMap().apply {
@@ -55,19 +57,50 @@ internal object ClassifiedExactCandidates {
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
         primaryCandidateCount: Int,
         systemNgramMatched: Set<String>,
+        classifiedIndex: ClassifiedDictionarySearchIndex? = null,
     ): MergeResult {
         if (input.isEmpty() || enabledCategories.isEmpty() || dictionaries.isEmpty()) return MergeResult(candidates)
-        val reading = input.toCharArray()
-        val matches = LinkedHashMap<String, Candidate>()
-        val matched = systemNgramMatched.toMutableSet()
-        val selectedNodeMatches = HashSet<String>()
-        for ((category, data) in dictionaries) {
+        val index = classifiedIndex ?: ClassifiedDictionarySearchIndex.build(dictionaries)
+        val bucket = index.bucketFor(input[0]) ?: return MergeResult(candidates)
+        val entries = index.entries
+        val isSingleChar = input.length == 1
+        val w1: Int
+        val m1: Long
+        val w2: Int
+        val m2: Long
+        if (!isSingleChar) {
+            val h1 = ClassifiedDictionarySearchIndex.bloomHash1(input[0], input[1])
+            val h2 = ClassifiedDictionarySearchIndex.bloomHash2(input[0], input[1])
+            w1 = h1 ushr 6
+            m1 = 1L shl (h1 and 63)
+            w2 = h2 ushr 6
+            m2 = 1L shl (h2 and 63)
+        } else {
+            w1 = 0; m1 = 0L; w2 = 0; m2 = 0L
+        }
+        var matches: LinkedHashMap<String, Candidate>? = null
+        var selectedNodeMatches: HashSet<String>? = null
+        var k = 0
+        while (k < bucket.size) {
+            val entry = entries[bucket[k]]
+            val d1Node = bucket[k + 1]
+            val d1Leaf = bucket[k + 2] != 0
+            k += ClassifiedDictionarySearchIndex.BUCKET_STRIDE
+            val category = entry.category
             if (category !in enabledCategories) continue
-            val node = data.yomiTrie.getNodeIndex(reading, data.succinctBitVectorLBSYomi)
+            val node = if (isSingleChar) {
+                if (d1Leaf) d1Node else -1
+            } else {
+                if (!entry.mayHavePrefix2(w1, m1, w2, m2)) continue
+                entry.data.yomiTrie.getNodeIndexFromDepth1(d1Node, input, entry.data.succinctBitVectorLBSYomi)
+            }
             if (node <= 0) continue
+            val data = entry.data
             val term = data.yomiTrie.getTermId(node, data.succinctBitVectorIsLeafYomi)
             if (term < 0) continue
-            val labels = setOf(category)
+            val labels = entry.categoryLabels
+            val matchMap = matches ?: LinkedHashMap<String, Candidate>().also { matches = it }
+            val selectedSet = selectedNodeMatches ?: HashSet<String>().also { selectedNodeMatches = it }
             for (token in data.tokenArray.getListDictionaryByYomiTermId(term, data.succinctBitVectorTokenArray)) {
                 val pos = token.posTableIndex.toInt()
                 val surface = data.surfaceFor(token.nodeId, input)
@@ -77,36 +110,38 @@ internal object ClassifiedExactCandidates {
                     leftId = data.tokenArray.leftIds[pos], rightId = data.tokenArray.rightIds[pos],
                     dictionaryCategories = labels,
                 ))
-                val previous = matches[surface]
+                val previous = matchMap[surface]
                 val categories = previous?.dictionaryCategories?.plus(category) ?: labels
                 val useScored = previous == null || scored.candidate.score < previous.score
                 if (useScored) {
-                    if (scored.systemNgramMatched) selectedNodeMatches.add(surface) else selectedNodeMatches.remove(surface)
+                    if (scored.systemNgramMatched) selectedSet.add(surface) else selectedSet.remove(surface)
                 }
                 val winner = if (useScored) scored.candidate else requireNotNull(previous)
                 val standalone = previous?.standaloneUnigramMatched == true || scored.candidate.standaloneUnigramMatched
-                if (standalone) selectedNodeMatches.add(surface)
-                matches[surface] = if (winner.dictionaryCategories == categories && winner.standaloneUnigramMatched == standalone) winner
+                if (standalone) selectedSet.add(surface)
+                matchMap[surface] = if (winner.dictionaryCategories == categories && winner.standaloneUnigramMatched == standalone) winner
                     else winner.copy(dictionaryCategories = categories, standaloneUnigramMatched = standalone)
             }
         }
-        if (matches.isEmpty()) return MergeResult(candidates)
-        matched.addAll(selectedNodeMatches)
+        val finalMatches = matches ?: return MergeResult(candidates)
+        if (finalMatches.isEmpty()) return MergeResult(candidates)
+        val matched = systemNgramMatched.toMutableSet()
+        selectedNodeMatches?.let { matched.addAll(it) }
         val comparator = compareByDescending<Candidate> { it.standaloneUnigramMatched || it.string in matched }
             .thenBy { it.score }.thenBy { it.string }
         val bestExisting = HashMap<String, Int>()
         for (index in 0 until primaryCandidateCount) {
             val candidate = candidates[index]
-            if (candidate.string !in matches || candidate.sourceId != null || candidate.presentation != null ||
+            if (candidate.string !in finalMatches || candidate.sourceId != null || candidate.presentation != null ||
                 candidate.commitText != candidate.string || candidate.effectiveLength != input.length ||
                 (candidate.yomi != null && candidate.yomi != input)) continue
             val previous = bestExisting[candidate.string]
             if (previous == null || comparator.compare(candidate, candidates[previous]) < 0) bestExisting[candidate.string] = index
         }
-        val primary = ArrayList<Candidate>(primaryCandidateCount + matches.size)
+        val primary = ArrayList<Candidate>(primaryCandidateCount + finalMatches.size)
         primary.addAll(candidates.subList(0, primaryCandidateCount))
         val wholeInput = LinkedHashSet<String>()
-        for ((surface, exact) in matches) {
+        for ((surface, exact) in finalMatches) {
             val index = bestExisting[surface]
             val existing = index?.let { candidates[it] }
             val labels = exact.dictionaryCategories + existing?.dictionaryCategories.orEmpty()

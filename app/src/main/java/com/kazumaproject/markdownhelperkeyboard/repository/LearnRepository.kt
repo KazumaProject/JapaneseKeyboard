@@ -28,6 +28,17 @@ class LearnRepository @Inject constructor(
         val lengthsDescending: IntArray,
     )
 
+    private class ConversionSnapshotState(
+        val buckets: Map<Char, ConversionBucket>,
+        val allBucketsLoaded: Boolean,
+        val invalidatedChars: Set<Char>,
+    ) {
+        fun bucketOrEmptyIfKnown(firstCharacter: Char): ConversionBucket? {
+            buckets[firstCharacter]?.let { return it }
+            return if (allBucketsLoaded && firstCharacter !in invalidatedChars) EMPTY_BUCKET else null
+        }
+    }
+
     private val writesSinceLastPrune = AtomicInteger(0)
 
     suspend fun editEntry(
@@ -54,7 +65,11 @@ class LearnRepository @Inject constructor(
     }
 
     @Volatile
-    private var conversionSnapshot: Map<Char, ConversionBucket> = emptyMap()
+    private var conversionSnapshotState = ConversionSnapshotState(
+        buckets = emptyMap(),
+        allBucketsLoaded = false,
+        invalidatedChars = emptySet(),
+    )
 
     private val conversionRevisionCounter = AtomicLong(0L)
     val conversionRevision: Long
@@ -341,6 +356,59 @@ class LearnRepository @Inject constructor(
         return removed
     }
 
+    suspend fun warmAllBucketsSnapshot() {
+        ensureEventSeqInitialized()
+        val current = conversionSnapshotState
+        if (current.allBucketsLoaded && current.invalidatedChars.isEmpty()) return
+        conversionSnapshotMutex.withLock {
+            val lockedCurrent = conversionSnapshotState
+            if (lockedCurrent.allBucketsLoaded && lockedCurrent.invalidatedChars.isEmpty()) return
+            while (true) {
+                var expectedGlobalRevision = 0L
+                lateinit var expectedBucketRevisions: Map<Char, Long>
+                synchronized(snapshotStateLock) {
+                    expectedGlobalRevision = globalInvalidationRevision
+                    expectedBucketRevisions = HashMap(bucketRevisions)
+                }
+                val grouped = HashMap<Char, MutableList<LearnEntity>>()
+                for (row in learnDao.getAllSuspend()) {
+                    val ch = row.input.firstOrNull() ?: continue
+                    grouped.getOrPut(ch) { ArrayList(4) }.add(row)
+                }
+                val built = HashMap<Char, ConversionBucket>(grouped.size)
+                for ((ch, rows) in grouped) {
+                    built[ch] = buildConversionBucket(rows)
+                }
+                val committed = synchronized(snapshotStateLock) {
+                    if (globalInvalidationRevision == expectedGlobalRevision &&
+                        bucketRevisions == expectedBucketRevisions
+                    ) {
+                        conversionSnapshotState = ConversionSnapshotState(
+                            buckets = built,
+                            allBucketsLoaded = true,
+                            invalidatedChars = emptySet(),
+                        )
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (committed) return
+            }
+        }
+    }
+
+    fun isPredictionGuaranteedEmptyIfCached(
+        prefix: String,
+        limit: Int,
+        strength: LearningStrength = LearningStrength.HIGH,
+    ): Boolean {
+        if (prefix.isEmpty() || limit <= 0 || !strength.isEnabled) return true
+        if (!eventSeqInitialized) return false
+        val bucket = conversionSnapshotState.bucketOrEmptyIfKnown(prefix[0]) ?: return false
+        return bucket.lengthsDescending.isEmpty() || bucket.lengthsDescending[0] < prefix.length
+    }
+
     /**
      * Predictive search ranked dynamically with [LearningScorePolicy.predictionRankCost] so
      * time-decayed recency and frequency stay accurate without mutating DB rows on read.
@@ -620,9 +688,9 @@ class LearnRepository @Inject constructor(
         if (!eventSeqInitialized) {
             ensureEventSeqInitialized()
         }
-        conversionSnapshot[firstCharacter]?.let { return it }
+        conversionSnapshotState.bucketOrEmptyIfKnown(firstCharacter)?.let { return it }
         conversionSnapshotMutex.withLock {
-            conversionSnapshot[firstCharacter]?.let { return it }
+            conversionSnapshotState.bucketOrEmptyIfKnown(firstCharacter)?.let { return it }
             while (true) {
                 var expectedGlobalRevision = 0L
                 var expectedBucketRevision = 0L
@@ -641,7 +709,16 @@ class LearnRepository @Inject constructor(
                         globalInvalidationRevision == expectedGlobalRevision &&
                         (bucketRevisions[firstCharacter] ?: 0L) == expectedBucketRevision
                     ) {
-                        conversionSnapshot = conversionSnapshot + (firstCharacter to bucket)
+                        val prev = conversionSnapshotState
+                        conversionSnapshotState = ConversionSnapshotState(
+                            buckets = prev.buckets + (firstCharacter to bucket),
+                            allBucketsLoaded = prev.allBucketsLoaded,
+                            invalidatedChars = if (firstCharacter in prev.invalidatedChars) {
+                                prev.invalidatedChars - firstCharacter
+                            } else {
+                                prev.invalidatedChars
+                            },
+                        )
                         true
                     } else {
                         false
@@ -654,7 +731,7 @@ class LearnRepository @Inject constructor(
 
     private fun buildConversionBucket(words: List<LearnEntity>): ConversionBucket {
         if (words.isEmpty()) {
-            return ConversionBucket(byLength = emptyMap(), lengthsDescending = IntArray(0))
+            return EMPTY_BUCKET
         }
         val byLength = HashMap<Int, HashMap<String, MutableList<LearnEntity>>>()
         for (word in words) {
@@ -676,12 +753,27 @@ class LearnRepository @Inject constructor(
             for (ch in affectedChars) {
                 bucketRevisions[ch] = (bucketRevisions[ch] ?: 0L) + 1L
             }
-            if (conversionSnapshot.isNotEmpty()) {
-                val updated = HashMap(conversionSnapshot)
-                for (ch in affectedChars) {
-                    updated.remove(ch)
+            val prev = conversionSnapshotState
+            if (prev.buckets.isNotEmpty() || prev.allBucketsLoaded) {
+                val updatedBuckets = if (prev.buckets.isNotEmpty()) {
+                    HashMap(prev.buckets).apply {
+                        for (ch in affectedChars) {
+                            remove(ch)
+                        }
+                    }
+                } else {
+                    prev.buckets
                 }
-                conversionSnapshot = updated
+                val updatedInvalidated = if (prev.allBucketsLoaded) {
+                    prev.invalidatedChars + affectedChars
+                } else {
+                    prev.invalidatedChars
+                }
+                conversionSnapshotState = ConversionSnapshotState(
+                    buckets = updatedBuckets,
+                    allBucketsLoaded = prev.allBucketsLoaded,
+                    invalidatedChars = updatedInvalidated,
+                )
             }
         }
     }
@@ -690,11 +782,16 @@ class LearnRepository @Inject constructor(
         synchronized(snapshotStateLock) {
             conversionRevisionCounter.incrementAndGet()
             globalInvalidationRevision++
-            conversionSnapshot = emptyMap()
+            conversionSnapshotState = ConversionSnapshotState(
+                buckets = emptyMap(),
+                allBucketsLoaded = false,
+                invalidatedChars = emptySet(),
+            )
         }
     }
 
     companion object {
+        private val EMPTY_BUCKET = ConversionBucket(byLength = emptyMap(), lengthsDescending = IntArray(0))
         const val MAX_UNIGRAM_ENTRIES = 8_000
         const val PRUNE_TARGET_ENTRIES = 7_000
         const val PRUNE_CHECK_INTERVAL_WRITES = 50
