@@ -152,6 +152,7 @@ data class ImePreferencesSnapshot(
     val candidateColumnsLandscape: String,
     val candidateTabVisibility: Boolean,
     val stabilizeCandidateStripHeightPreference: Boolean,
+    val candidateFullscreenButtonVisibility: Boolean = true,
     val symbolKeyboardFirstItem: SymbolMode,
     val defaultEmojiSkinTone: String,
     val isCustomKeyboardTwoWordsOutputEnable: Boolean,
@@ -527,6 +528,8 @@ data class ImePreferencesSnapshot(
                 candidateTabVisibility = appPreference.candidate_tab_preference,
                 stabilizeCandidateStripHeightPreference =
                     appPreference.stabilize_candidate_strip_height_preference,
+                candidateFullscreenButtonVisibility =
+                    appPreference.candidate_fullscreen_button_visibility_preference,
                 symbolKeyboardFirstItem = appPreference.symbol_mode_preference,
                 defaultEmojiSkinTone = appPreference.default_emoji_skin_tone_preference,
                 isCustomKeyboardTwoWordsOutputEnable =

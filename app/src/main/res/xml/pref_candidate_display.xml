@@ -66,6 +66,13 @@
             android:title="@string/stabilize_candidate_strip_height_title"
             android:summary="@string/stabilize_candidate_strip_height_summary" />
 
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="candidate_fullscreen_button_visibility_preference"
+            android:title="@string/candidate_fullscreen_button_visibility_title"
+            android:summaryOn="@string/candidate_fullscreen_button_visibility_summary_on"
+            android:summaryOff="@string/candidate_fullscreen_button_visibility_summary_off" />
+
     </PreferenceCategory>
     <PreferenceCategory android:title="@string/candidate_display_text">
         <Preference

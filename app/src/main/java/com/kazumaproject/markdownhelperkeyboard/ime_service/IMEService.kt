@@ -2581,6 +2581,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var dockedCandidateContainerActive = false
     private var dockedCandidateHeightStabilized = false
     private var stabilizeCandidateStripHeightPreference = false
+    private var candidateFullscreenButtonVisibility = true
 
     private var isSpaceKeyLongPressed = false
     private var suppressSpaceConvertTapUntilUptimeMillis = 0L
@@ -4066,7 +4067,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             candidateSurfaceHost?.detach()
             candidateSurfaceHost = null
             suggestionAdapter?.setFloatingPanelWidth(0)
-            binding.suggestionVisibility.isVisible = (currentCandidateStripContent as? CandidateStripContent.Candidates)?.candidates?.isNotEmpty() == true
+            binding.suggestionVisibility.isVisible = CandidateFullscreenButtonPolicy.shouldShow(
+                buttonEnabled = candidateFullscreenButtonVisibility,
+                floatingCandidateSurfaceActive = false,
+                hasExpandableCandidates =
+                    (currentCandidateStripContent as? CandidateStripContent.Candidates)?.candidates?.isNotEmpty() == true,
+            )
             binding.candidatesRowView.layoutManager = dockedFullCandidateLayoutManager ?: binding.candidatesRowView.layoutManager
             binding.candidatesRowView.recycledViewPool.clear()
             dockedFullCandidateLayoutManager = null
@@ -4879,6 +4885,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainLayoutBinding?.let { updateKeyboardLayout(it) }
         }
 
+        applyCandidateFullscreenButtonVisibility(
+            appPreference.candidate_fullscreen_button_visibility_preference
+        )
+
         customDirectInputReplaceComposingPreference =
             appPreference.custom_direct_input_replace_composing_preference
 
@@ -5277,6 +5287,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidateColumnsLandscape = preferences.candidateColumnsLandscape
         candidateTabVisibility = preferences.candidateTabVisibility
         stabilizeCandidateStripHeightPreference = preferences.stabilizeCandidateStripHeightPreference
+        applyCandidateFullscreenButtonVisibility(preferences.candidateFullscreenButtonVisibility)
         symbolKeyboardFirstItem = preferences.symbolKeyboardFirstItem
         defaultEmojiSkinTonePreference = preferences.defaultEmojiSkinTone
         isCustomKeyboardTwoWordsOutputEnable = preferences.isCustomKeyboardTwoWordsOutputEnable
@@ -7877,6 +7888,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidateViewHeight = null
         candidateTabVisibility = null
         stabilizeCandidateStripHeightPreference = false
+        candidateFullscreenButtonVisibility = true
         dockedCandidateHeightStabilized = false
         isTablet = null
         isNgWordEnable = null
@@ -23342,11 +23354,65 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun applyCandidateFullscreenButtonVisibility(enabled: Boolean) {
+        val changed = candidateFullscreenButtonVisibility != enabled
+        candidateFullscreenButtonVisibility = enabled
+        if (!enabled) {
+            mainLayoutBinding?.suggestionVisibility?.let { button ->
+                button.animate().cancel()
+                button.visibility = View.GONE
+            }
+            floatingKeyboardBinding?.suggestionVisibility?.let { button ->
+                button.animate().cancel()
+                button.visibility = View.GONE
+            }
+            if (!_suggestionViewStatus.value) {
+                _suggestionViewStatus.value = true
+            }
+            return
+        }
+        if (!changed || !isInputViewActive || suppressSuggestions) return
+        val hasExpandableCandidates =
+            (currentCandidateStripContent as? CandidateStripContent.Candidates)?.candidates?.isNotEmpty() == true
+        val softwareKeyboardVisible = physicalKeyboardEnable.replayCache.firstOrNull() != true
+        if (!softwareKeyboardVisible) return
+        val shouldShow = CandidateFullscreenButtonPolicy.shouldShow(
+            buttonEnabled = true,
+            floatingCandidateSurfaceActive = floatingCandidateSurfaceActive,
+            hasExpandableCandidates = hasExpandableCandidates,
+        )
+        if (!shouldShow) return
+        if (isKeyboardFloatingMode == true) {
+            floatingKeyboardBinding?.suggestionVisibility?.let { button ->
+                animateSuggestionImageViewVisibility(button, true)
+            }
+        } else {
+            mainLayoutBinding?.let { binding ->
+                if (binding.keyboardView.isVisible ||
+                    binding.morseView.isVisible ||
+                    binding.gojuonView.isVisible ||
+                    binding.qwertyView.isVisible ||
+                    binding.customLayoutDefault.isVisible
+                ) {
+                    animateSuggestionImageViewVisibility(binding.suggestionVisibility, true)
+                }
+            }
+        }
+    }
+
     private fun animateSuggestionImageViewVisibility(
         mainView: View, isVisible: Boolean
     ) {
         mainView.post {
-            if (floatingCandidateSurfaceActive && mainView === mainLayoutBinding?.suggestionVisibility) {
+            val isFullscreenButton = mainView === mainLayoutBinding?.suggestionVisibility ||
+                mainView === floatingKeyboardBinding?.suggestionVisibility
+            if (isFullscreenButton && !CandidateFullscreenButtonPolicy.shouldShow(
+                    buttonEnabled = candidateFullscreenButtonVisibility,
+                    floatingCandidateSurfaceActive = floatingCandidateSurfaceActive &&
+                        mainView === mainLayoutBinding?.suggestionVisibility,
+                    hasExpandableCandidates = true,
+                )
+            ) {
                 mainView.animate().cancel()
                 mainView.visibility = View.GONE
                 return@post
@@ -25664,9 +25730,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         mainView.suggestionVisibility.setOnClickListener {
+            if (!candidateFullscreenButtonVisibility) return@setOnClickListener
             _suggestionViewStatus.update { !it }
         }
         floatingKeyboardBinding?.suggestionVisibility?.setOnClickListener {
+            if (!candidateFullscreenButtonVisibility) return@setOnClickListener
             _suggestionViewStatus.update { !it }
         }
     }
