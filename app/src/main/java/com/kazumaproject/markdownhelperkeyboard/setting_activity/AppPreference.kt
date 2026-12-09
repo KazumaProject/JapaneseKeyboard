@@ -265,10 +265,12 @@ object AppPreference {
         Pair("show_dictionary_candidate_labels_preference", false)
     private val SUPPRESS_HENTAIGANA_CANDIDATES_PREFERENCE =
         Pair("suppress_hentaigana_candidates_preference", false)
+    const val ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY =
+        "zero_query_display_as_normal_candidate_preference"
     private val ZERO_QUERY_SUGGESTION_PREFERENCE =
         Pair("zero_query_suggestion_preference", false)
     private val ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_PREFERENCE =
-        Pair("zero_query_display_as_normal_candidate_preference", true)
+        Pair(ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY, true)
     private val NG_WORD_ENABLE_PREFERENCE = Pair("ng_word_enable_preference", true)
     private val N_BEST_PREFERENCE = Pair("n_best_preference", 4)
     private val CONVERSION_BEAM_WIDTH_PREFERENCE = Pair("conversion_beam_width_preference", 20)

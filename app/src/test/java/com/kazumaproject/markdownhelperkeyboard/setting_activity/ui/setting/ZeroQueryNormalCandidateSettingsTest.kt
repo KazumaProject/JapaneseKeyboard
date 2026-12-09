@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ZeroQueryNormalCandidateSettingsTest {
     private lateinit var context: Context
-    private val key = "zero_query_display_as_normal_candidate_preference"
+    private val key = AppPreference.ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY
 
     @Before
     fun setup() {

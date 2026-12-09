@@ -1867,6 +1867,7 @@ class SuggestionAdapter internal constructor(
         if (holder is ShortcutViewHolder || holder is ShortcutEntryViewHolder || holder is ZeroQueryToggleViewHolder) {
             if (holder is ZeroQueryToggleViewHolder) {
                 holder.divider.isVisible = false
+                holder.icon.imageTintList = android.content.res.ColorStateList.valueOf(colors.icon)
             }
             if (colors.cupertinoClassic) {
                 root.background = android.graphics.drawable.RippleDrawable(
@@ -2634,10 +2635,11 @@ class SuggestionAdapter internal constructor(
         val density = context.resources.displayMetrics.density
         applyCandidateItemBackground(holder.itemView)
         holder.itemView.layoutParams?.let { params ->
-            val targetHeight = if (item.zeroQueryVisible) {
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            } else {
-                (56f * density).toInt()
+            val targetHeight = when {
+                !item.zeroQueryVisible -> (56f * density).toInt()
+                params is androidx.recyclerview.widget.GridLayoutManager.LayoutParams ->
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                else -> ViewGroup.LayoutParams.WRAP_CONTENT
             }
             if (params.height != targetHeight) {
                 params.height = targetHeight
@@ -2677,7 +2679,11 @@ class SuggestionAdapter internal constructor(
         }
         // Reload even when the resource is unchanged so vector XML tint is restored cleanly on reuse.
         holder.icon.setImageDrawable(ContextCompat.getDrawable(context, iconResId)?.mutate())
-        val iconTint = candidateTextColor ?: shortcutIconColor
+        val iconTint = if (floatingPanelWidth > 0) {
+            shortcutIconColor ?: candidateTextColor
+        } else {
+            candidateTextColor ?: shortcutIconColor
+        }
         if (iconTint != null) {
             holder.icon.imageTintList = android.content.res.ColorStateList.valueOf(iconTint)
         }

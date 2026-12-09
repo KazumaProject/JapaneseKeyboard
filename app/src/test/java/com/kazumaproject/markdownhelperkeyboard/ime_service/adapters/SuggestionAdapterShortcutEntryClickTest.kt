@@ -396,6 +396,51 @@ class SuggestionAdapterShortcutEntryClickTest {
         adapter.release()
     }
 
+    @Test
+    fun zeroQueryToggleCentersInGridAndUsesIconColorInFloatingPanel() {
+        val adapter = SuggestionAdapter()
+        adapter.submitContent(
+            CandidateStripContent.ZeroQuerySuggestions(
+                candidates = listOf(candidate("おめでとうございます")),
+                useNormalCandidateStyle = true,
+            )
+        )
+        drainMainUntilItemCount(adapter, expectedItemCount = 2)
+
+        val gridHolder = createSuggestionHolder(adapter, adapter.getItemViewType(0))
+        gridHolder.itemView.layoutParams = androidx.recyclerview.widget.GridLayoutManager.LayoutParams(
+            dp(48),
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        adapter.onBindViewHolder(gridHolder, 0)
+        assertEquals(android.view.ViewGroup.LayoutParams.MATCH_PARENT, gridHolder.itemView.layoutParams.height)
+
+        val colors = com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors(
+            background = 1,
+            candidate = 2,
+            text = 3,
+            pressed = 4,
+            selection = 5,
+            selectionText = 6,
+            icon = 7,
+        )
+        adapter.setFloatingPanelColors(colors)
+        adapter.setCandidateTextColor(colors.text)
+        adapter.setShortcutIconColor(colors.icon)
+        adapter.setFloatingPanelWidth(dp(248))
+        val floatingHolder = createSuggestionHolder(adapter, adapter.getItemViewType(0))
+        adapter.onBindViewHolder(floatingHolder, 0)
+        val icon = floatingHolder.itemView.findViewById<android.widget.ImageView>(
+            com.kazumaproject.markdownhelperkeyboard.R.id.suggestion_zero_query_toggle_icon
+        )
+        val divider = floatingHolder.itemView.findViewById<android.view.View>(
+            com.kazumaproject.markdownhelperkeyboard.R.id.suggestion_zero_query_toggle_divider
+        )
+        assertEquals(colors.icon, icon.imageTintList?.defaultColor)
+        assertEquals(android.view.View.GONE, divider.visibility)
+        adapter.release()
+    }
+
     @Test fun floatingCandidatesWrapWithoutChangingTheirActionsOrDockedStyle() {
         val adapter = SuggestionAdapter()
         val value = candidate("長い変換候補を省略せずに表示します")

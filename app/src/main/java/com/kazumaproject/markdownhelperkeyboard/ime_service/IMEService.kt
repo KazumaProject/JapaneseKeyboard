@@ -1106,6 +1106,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.LIVE_CONVERSION_CANDIDATE_YOMI_SIZE_KEY,
         AppPreference.INLINE_SUGGESTION_ENABLED_KEY,
         AppPreference.STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY,
+        AppPreference.ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY,
         AppPreference.FLICK_SENSITIVITY_KEY,
         AppPreference.FLICK_THRESHOLD_SHAPE_KEY,
         AppPreference.TFBI_DIAGONAL_RECOGNITION_MODE_KEY,
@@ -1569,15 +1570,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else if (!effectiveCandidatesShown && currentContent !is CandidateStripContent.Candidates) {
             if (isKeyboardFloatingMode == true) {
                 floatingKeyboardBinding?.let { binding ->
-                    if (binding.suggestionVisibility.isVisible) {
-                        animateSuggestionImageViewVisibility(binding.suggestionVisibility, false)
-                    }
+                    animateSuggestionImageViewVisibility(binding.suggestionVisibility, false)
                 }
             } else {
                 mainLayoutBinding?.let { binding ->
-                    if (binding.suggestionVisibility.isVisible) {
-                        animateSuggestionImageViewVisibility(binding.suggestionVisibility, false)
-                    }
+                    animateSuggestionImageViewVisibility(binding.suggestionVisibility, false)
                 }
             }
         }
@@ -4972,6 +4969,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainLayoutBinding?.let { updateKeyboardLayout(it) }
         }
 
+        val previousZeroQueryDisplayAsNormalCandidate = zeroQueryDisplayAsNormalCandidate
+        zeroQueryDisplayAsNormalCandidate =
+            appPreference.zero_query_display_as_normal_candidate_preference
+        if (
+            previousZeroQueryDisplayAsNormalCandidate != zeroQueryDisplayAsNormalCandidate &&
+            isInputViewActive &&
+            zeroQueryCandidates.isNotEmpty()
+        ) {
+            refreshCandidateStripContent()
+        }
+
         customDirectInputReplaceComposingPreference =
             appPreference.custom_direct_input_replace_composing_preference
 
@@ -7975,6 +7983,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidateViewHeight = null
         candidateTabVisibility = null
         stabilizeCandidateStripHeightPreference = false
+        zeroQueryDisplayAsNormalCandidate = true
         dockedCandidateHeightStabilized = false
         isTablet = null
         isNgWordEnable = null
@@ -23449,6 +23458,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 mainView.visibility = View.GONE
                 return@post
             }
+            mainView.animate().cancel()
             mainView.pivotX = mainView.width / 2f
             mainView.pivotY = mainView.height / 2f
 
@@ -23463,6 +23473,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         mainView.scaleY = 1f
                     }.start()
             } else {
+                if (mainView.visibility != View.VISIBLE) {
+                    mainView.visibility = View.GONE
+                    mainView.scaleX = 1f
+                    mainView.scaleY = 1f
+                    return@post
+                }
                 mainView.visibility = View.VISIBLE
                 mainView.scaleX = 1f
                 mainView.scaleY = 1f
