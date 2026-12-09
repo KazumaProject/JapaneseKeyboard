@@ -215,6 +215,40 @@ class SuggestionAdapterListUpdateTest {
         adapter.release()
     }
 
+    @Test
+    fun subsequentCandidateUpdatesCommitSynchronouslyWithoutBackgroundDiff() {
+        val executor = QueuedExecutor()
+        val adapter = SuggestionAdapter(executor)
+        val committedCount = AtomicInteger(0)
+        adapter.onListUpdated = { committedCount.incrementAndGet() }
+
+        val first = listOf(candidate("あ"), candidate("亜"), candidate("ぁ"))
+        adapter.submitContent(CandidateStripContent.Candidates(first))
+        assertEquals(3, adapter.itemCount)
+        assertEquals(0, executor.pendingTaskCount)
+        assertEquals(1, committedCount.get())
+
+        val second = listOf(candidate("あした"), candidate("明日"))
+        adapter.submitContent(CandidateStripContent.Candidates(second))
+        assertEquals(2, adapter.itemCount)
+        assertEquals(second, adapter.suggestions)
+        assertEquals(0, executor.pendingTaskCount)
+        assertEquals(2, committedCount.get())
+
+        adapter.submitContent(CandidateStripContent.Empty)
+        assertEquals(0, adapter.itemCount)
+        assertEquals(emptyList<Candidate>(), adapter.suggestions)
+
+        val third = listOf(candidate("日本語"))
+        adapter.submitContent(CandidateStripContent.Candidates(third))
+        assertEquals(1, adapter.itemCount)
+        assertEquals(0, executor.pendingTaskCount)
+
+        // release() must not silently mutate itemCount while a RecyclerView may still be tearing down
+        adapter.release()
+        assertEquals(1, adapter.itemCount)
+    }
+
     private fun drainMainUntil(latch: CountDownLatch) {
         drainMainUntil { latch.count == 0L }
     }
