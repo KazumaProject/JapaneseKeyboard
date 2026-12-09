@@ -438,6 +438,57 @@ class CandidateStripContentResolverTest {
             zeroQueryCandidates,
             (content as CandidateStripContent.ZeroQuerySuggestions).candidates
         )
+        assertFalse(content.useNormalCandidateStyle)
+        assertTrue(content.showToggle)
+    }
+
+    @Test
+    fun zeroQuerySuggestionsPropagateNormalCandidateStyleAndToggleFlag() {
+        val zeroQueryCandidates = listOf(candidate("おめでとうございます"))
+        val stripContent = CandidateStripContentResolver.resolve(
+            baseState(
+                zeroQueryVisible = true,
+                zeroQueryCandidates = zeroQueryCandidates,
+                includeZeroQuery = true,
+                inputStringEmpty = true,
+                tailEmpty = true,
+            ).copy(zeroQueryDisplayAsNormalCandidate = true)
+        ) as CandidateStripContent.ZeroQuerySuggestions
+
+        assertTrue(stripContent.useNormalCandidateStyle)
+        assertTrue(stripContent.showToggle)
+
+        val fullContent = CandidateStripContentResolver.resolve(
+            baseState(
+                zeroQueryVisible = true,
+                zeroQueryCandidates = zeroQueryCandidates,
+                includeZeroQuery = true,
+                inputStringEmpty = true,
+                tailEmpty = true,
+            ).copy(
+                zeroQueryDisplayAsNormalCandidate = true,
+                includeZeroQueryToggle = false,
+            )
+        ) as CandidateStripContent.ZeroQuerySuggestions
+
+        assertTrue(fullContent.useNormalCandidateStyle)
+        assertFalse(fullContent.showToggle)
+    }
+
+    @Test
+    fun hiddenZeroQueryPropagatesNormalToggleIconFlag() {
+        val emptyState = CandidateStripContentResolver.resolve(
+            baseState(
+                zeroQueryVisible = false,
+                zeroQueryCandidates = listOf(candidate("おめでとうございます")),
+                includeZeroQuery = true,
+                inputStringEmpty = true,
+                tailEmpty = true,
+            ).copy(zeroQueryDisplayAsNormalCandidate = true)
+        ).asEmptyState()
+
+        assertTrue(emptyState.showZeroQueryToggle)
+        assertTrue(emptyState.useNormalZeroQueryToggleIcon)
     }
 
     @Test

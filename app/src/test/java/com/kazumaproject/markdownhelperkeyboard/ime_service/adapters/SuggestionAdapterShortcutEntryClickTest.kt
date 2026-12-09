@@ -322,6 +322,80 @@ class SuggestionAdapterShortcutEntryClickTest {
         adapter.release()
     }
 
+    @Test
+    fun normalStyleZeroQueryUsesToggleViewTypeAndNormalSuggestionViewType() {
+        val adapter = SuggestionAdapter()
+        val zeroQueryCandidate = candidate("おめでとうございます")
+        adapter.submitContent(
+            CandidateStripContent.ZeroQuerySuggestions(
+                candidates = listOf(zeroQueryCandidate),
+                useNormalCandidateStyle = true,
+            )
+        )
+        drainMainUntilItemCount(adapter, expectedItemCount = 2)
+
+        var normalCandidateClicked = false
+        var normalCandidateLongClicked = false
+        var zeroQueryClicked: Candidate? = null
+        var toggleClicked = false
+        adapter.setOnItemClickListener { _, _ -> normalCandidateClicked = true }
+        adapter.setOnItemLongClickListener { _, _ -> normalCandidateLongClicked = true }
+        adapter.setOnZeroQueryCandidateClickListener { candidate -> zeroQueryClicked = candidate }
+        adapter.setOnZeroQueryCloseClickListener { toggleClicked = true }
+
+        assertEquals(SuggestionAdapter.VIEW_TYPE_ZERO_QUERY_TOGGLE, adapter.getItemViewType(0))
+        assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, adapter.getItemViewType(1))
+
+        val toggleHolder = createSuggestionHolder(adapter, SuggestionAdapter.VIEW_TYPE_ZERO_QUERY_TOGGLE)
+        adapter.onBindViewHolder(toggleHolder, 0)
+        toggleHolder.itemView.performClick()
+        assertTrue(toggleClicked)
+        assertFalse(normalCandidateClicked)
+
+        val candidateHolder = createSuggestionHolder(adapter, SuggestionAdapter.VIEW_TYPE_SUGGESTION)
+        adapter.onBindViewHolder(candidateHolder, 1)
+        candidateHolder.itemView.performClick()
+        assertEquals(zeroQueryCandidate, zeroQueryClicked)
+        assertFalse(normalCandidateClicked)
+        assertTrue(candidateHolder.itemView.performLongClick())
+        assertFalse(normalCandidateLongClicked)
+        adapter.release()
+    }
+
+    @Test
+    fun hiddenNormalZeroQueryToggleUsesNewToggleViewTypeAndInvokesCloseListener() {
+        val adapter = SuggestionAdapter()
+        adapter.submitContent(
+            CandidateStripContent.EmptyState(
+                showShortcutEntry = false,
+                quickActions = QuickActionsState(
+                    incognitoVisible = false,
+                    undoEnabled = false,
+                    redoEnabled = false,
+                    reconvertEnabled = false,
+                    undoText = "",
+                    redoText = "",
+                ),
+                clipboardPreview = null,
+                shortcutItems = emptyList(),
+                showIntegratedShortcuts = false,
+                showZeroQueryToggle = true,
+                useNormalZeroQueryToggleIcon = true,
+            )
+        )
+        drainMainUntilItemCount(adapter, expectedItemCount = 1)
+
+        var toggleClicked = false
+        adapter.setOnZeroQueryCloseClickListener { toggleClicked = true }
+
+        assertEquals(SuggestionAdapter.VIEW_TYPE_ZERO_QUERY_TOGGLE, adapter.getItemViewType(0))
+        val toggleHolder = createSuggestionHolder(adapter, SuggestionAdapter.VIEW_TYPE_ZERO_QUERY_TOGGLE)
+        adapter.onBindViewHolder(toggleHolder, 0)
+        toggleHolder.itemView.performClick()
+        assertTrue(toggleClicked)
+        adapter.release()
+    }
+
     @Test fun floatingCandidatesWrapWithoutChangingTheirActionsOrDockedStyle() {
         val adapter = SuggestionAdapter()
         val value = candidate("長い変換候補を省略せずに表示します")

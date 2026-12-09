@@ -267,6 +267,8 @@ object AppPreference {
         Pair("suppress_hentaigana_candidates_preference", false)
     private val ZERO_QUERY_SUGGESTION_PREFERENCE =
         Pair("zero_query_suggestion_preference", false)
+    private val ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_PREFERENCE =
+        Pair("zero_query_display_as_normal_candidate_preference", true)
     private val NG_WORD_ENABLE_PREFERENCE = Pair("ng_word_enable_preference", true)
     private val N_BEST_PREFERENCE = Pair("n_best_preference", 4)
     private val CONVERSION_BEAM_WIDTH_PREFERENCE = Pair("conversion_beam_width_preference", 20)
@@ -2677,6 +2679,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(ZERO_QUERY_SUGGESTION_PREFERENCE.first, value)
+        }
+
+    var zero_query_display_as_normal_candidate_preference: Boolean
+        get() = preferences.getBoolean(
+            ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_PREFERENCE.first,
+            ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_PREFERENCE.second,
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_PREFERENCE.first, value)
         }
 
     var time_same_pronounce_typing_preference: Int?
