@@ -22,8 +22,9 @@ internal object ClassifiedExactCandidates {
         scoreCandidate: (Candidate) -> ScoredWholeInputCandidate,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         primaryCandidateCount: Int = candidates.size,
+        classifiedIndex: ClassifiedDictionarySearchIndex? = null,
     ): List<Candidate> = mergeCandidates(input, candidates, dictionaries, enabledCategories,
-        scoreCandidate, candidateSegmentCollector, primaryCandidateCount, emptySet()).candidates
+        scoreCandidate, candidateSegmentCollector, primaryCandidateCount, emptySet(), classifiedIndex).candidates
 
     fun merge(
         input: String,
@@ -33,9 +34,10 @@ internal object ClassifiedExactCandidates {
         scoreCandidate: (Candidate) -> ScoredWholeInputCandidate,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         primaryCandidateCount: Int = result.candidates.size,
+        classifiedIndex: ClassifiedDictionarySearchIndex? = null,
     ): BunsetsuCandidateResult {
         val merged = mergeCandidates(input, result.candidates, dictionaries, enabledCategories,
-            scoreCandidate, candidateSegmentCollector, primaryCandidateCount, result.systemNgramMatchedCandidates)
+            scoreCandidate, candidateSegmentCollector, primaryCandidateCount, result.systemNgramMatchedCandidates, classifiedIndex)
         if (merged.candidates === result.candidates) return result
         val patterns = if (merged.wholeInputSurfaces.isEmpty()) result.splitPatternByCandidateString else {
             result.splitPatternByCandidateString.toMutableMap().apply {
@@ -55,9 +57,10 @@ internal object ClassifiedExactCandidates {
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
         primaryCandidateCount: Int,
         systemNgramMatched: Set<String>,
+        classifiedIndex: ClassifiedDictionarySearchIndex? = null,
     ): MergeResult {
         if (input.isEmpty() || enabledCategories.isEmpty() || dictionaries.isEmpty()) return MergeResult(candidates)
-        val index = ClassifiedDictionarySearchIndex.getOrBuild(dictionaries)
+        val index = classifiedIndex ?: ClassifiedDictionarySearchIndex.build(dictionaries)
         val bucket = index.bucketFor(input[0]) ?: return MergeResult(candidates)
         val entries = index.entries
         val isSingleChar = input.length == 1

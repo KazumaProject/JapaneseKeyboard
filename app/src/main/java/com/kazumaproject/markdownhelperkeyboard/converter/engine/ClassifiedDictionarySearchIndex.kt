@@ -9,10 +9,9 @@ import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCa
  * check when many or all 141 classified categories are enabled, while preserving exact bit-for-bit
  * search results (0% false negatives) and tiny memory overhead (~60–80 KB for all 141 categories).
  */
-internal class ClassifiedDictionarySearchIndex private constructor(
-    private val sourceMap: Map<DictionaryCategory, TripleDictionaryData>,
-    val entries: Array<Entry>,
-    val signature: Int,
+class ClassifiedDictionarySearchIndex private constructor(
+    internal val entries: Array<Entry>,
+    internal val signature: Int,
     private val hiraganaBuckets: Array<IntArray?>,
     private val katakanaBuckets: Array<IntArray?>,
     private val asciiBuckets: Array<IntArray?>,
@@ -40,7 +39,7 @@ internal class ClassifiedDictionarySearchIndex private constructor(
      * Returns an interleaved IntArray of `[entryIdx, depth1NodePos, depth1IsLeaf(0|1), ...]`
      * for all active dictionaries containing [firstChar] at depth 1, or null if none match.
      */
-    fun bucketFor(firstChar: Char): IntArray? {
+    internal fun bucketFor(firstChar: Char): IntArray? {
         val code = firstChar.code
         return when {
             code in HIRA_MIN..HIRA_MAX -> hiraganaBuckets[code - HIRA_MIN]
@@ -50,7 +49,7 @@ internal class ClassifiedDictionarySearchIndex private constructor(
         }
     }
 
-    companion object {
+    internal companion object {
         private const val HIRA_MIN = 0x3040
         private const val HIRA_MAX = 0x309F
         private const val HIRA_SIZE = HIRA_MAX - HIRA_MIN + 1
@@ -77,46 +76,6 @@ internal class ClassifiedDictionarySearchIndex private constructor(
         fun bloomHash2(c0: Char, c1: Char): Int {
             val key = (c0.code shl 16) or c1.code
             return ((key xor (key ushr 13)) * -2048144789) ushr BLOOM_SHIFT
-        }
-
-        private val cacheLock = Any()
-        private var cacheGeneration: Long = 0L
-        private var cached: ClassifiedDictionarySearchIndex? = null
-
-        fun clearCache() {
-            publish(null)
-        }
-
-        fun publish(index: ClassifiedDictionarySearchIndex?) {
-            synchronized(cacheLock) {
-                cacheGeneration += 1L
-                cached = index
-            }
-        }
-
-        internal fun cachedForTesting(): ClassifiedDictionarySearchIndex? =
-            synchronized(cacheLock) { cached }
-
-        fun getOrBuild(
-            dictionaries: Map<DictionaryCategory, TripleDictionaryData>,
-        ): ClassifiedDictionarySearchIndex = getOrBuildInternal(dictionaries, beforePublishHook = null)
-
-        internal fun getOrBuildInternal(
-            dictionaries: Map<DictionaryCategory, TripleDictionaryData>,
-            beforePublishHook: (() -> Unit)?,
-        ): ClassifiedDictionarySearchIndex {
-            val generationBeforeBuild = synchronized(cacheLock) {
-                cached?.takeIf { it.sourceMap === dictionaries }?.let { return it }
-                cacheGeneration
-            }
-            val built = build(dictionaries)
-            beforePublishHook?.invoke()
-            synchronized(cacheLock) {
-                if (cacheGeneration == generationBeforeBuild) {
-                    cached = built
-                }
-            }
-            return built
         }
 
         fun build(
@@ -168,7 +127,6 @@ internal class ClassifiedDictionarySearchIndex private constructor(
             }
 
             return ClassifiedDictionarySearchIndex(
-                sourceMap = dictionaries,
                 entries = entryList.toTypedArray(),
                 signature = sig,
                 hiraganaBuckets = hira,

@@ -347,6 +347,7 @@ class GraphBuilder {
         userDictionaryRepository: UserDictionaryRepository?,
         learnRepository: LearnRepository?,
         classifiedDictionaries: Map<DictionaryCategory, TripleDictionaryData> = emptyMap(),
+        classifiedIndex: ClassifiedDictionarySearchIndex? = null,
         isOmissionSearchEnable: Boolean,
         enableTypoCorrectionJapaneseFlick: Boolean = false,
         typoCorrectionOffsetScore: Int,
@@ -376,10 +377,10 @@ class GraphBuilder {
             mozcNodeAttributeTable?.attributesFor(leftId.toInt()) ?: MozcNodeAttributes.NONE
 
         val tailPredictionActive = predictionConfig?.japanesePredictionEnabled == true && str.length >= 3
-        val classifiedIndex = if (classifiedDictionaries.isNotEmpty()) {
-            ClassifiedDictionarySearchIndex.getOrBuild(classifiedDictionaries)
-        } else {
-            null
+        val classifiedIndex = when {
+            classifiedDictionaries.isEmpty() -> null
+            classifiedIndex != null -> classifiedIndex
+            else -> ClassifiedDictionarySearchIndex.build(classifiedDictionaries)
         }
         val signature = conversionSignature(
             yomiTrie = yomiTrie,

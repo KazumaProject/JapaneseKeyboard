@@ -988,13 +988,32 @@ class KanaKanjiEngine {
         if (appliedOverrideRevision != dictionaryReader(context).currentRevision) applyDictionaryOverrideState(context)
     }
 
+    private data class LoadedClassifiedState(
+        val dictionaries: Map<DictionaryCategory, TripleDictionaryData>,
+        val fullIndex: ClassifiedDictionarySearchIndex?,
+    )
+
+    internal data class ActiveClassifiedSnapshot(
+        val source: Map<DictionaryCategory, TripleDictionaryData>,
+        val requested: Set<DictionaryCategory>,
+        val active: Map<DictionaryCategory, TripleDictionaryData>,
+        val index: ClassifiedDictionarySearchIndex?,
+    )
+
+    private val emptyActiveClassified =
+        ActiveClassifiedSnapshot(emptyMap(), emptySet(), emptyMap(), null)
+
+    @Volatile
+    private var loadedClassifiedState: LoadedClassifiedState =
+        LoadedClassifiedState(emptyMap(), null)
+
     fun releaseClassifiedDictionaries() {
         synchronized(this) {
             classifiedStateGeneration += 1L
             appliedOverrideRevision = null
             classifiedDictionaries = emptyMap()
+            loadedClassifiedState = LoadedClassifiedState(emptyMap(), null)
             cachedActiveClassified = null
-            ClassifiedDictionarySearchIndex.clearCache()
         }
     }
 
@@ -1007,36 +1026,67 @@ class KanaKanjiEngine {
             }.getOrNull()?.let { spec.category to it }
         }.toMap()
 
-    private data class CachedActiveClassified(
-        val source: Map<DictionaryCategory, TripleDictionaryData>,
-        val requested: Set<DictionaryCategory>,
-        val active: Map<DictionaryCategory, TripleDictionaryData>,
-    )
-
     @Volatile
-    private var cachedActiveClassified: CachedActiveClassified? = null
+    private var cachedActiveClassified: ActiveClassifiedSnapshot? = null
 
-    private fun activeClassifiedDictionaries(
+    internal fun cachedActiveClassifiedForTesting(): ActiveClassifiedSnapshot? =
+        cachedActiveClassified
+
+    internal fun loadedClassifiedIndexForTesting(): ClassifiedDictionarySearchIndex? =
+        loadedClassifiedState.fullIndex
+
+    internal fun installClassifiedDictionariesForTesting(
+        newClassified: Map<DictionaryCategory, TripleDictionaryData>,
+    ) {
+        val newIndex = if (newClassified.isEmpty()) {
+            null
+        } else {
+            ClassifiedDictionarySearchIndex.build(newClassified)
+        }
+        synchronized(this) {
+            classifiedStateGeneration += 1L
+            classifiedDictionaries = newClassified
+            loadedClassifiedState = LoadedClassifiedState(newClassified, newIndex)
+            cachedActiveClassified = null
+        }
+    }
+
+    internal fun activeClassifiedSnapshot(
         categories: Set<DictionaryCategory>,
-    ): Map<DictionaryCategory, TripleDictionaryData> {
+        beforeCacheCommitForTesting: (() -> Unit)? = null,
+    ): ActiveClassifiedSnapshot {
+        val state = loadedClassifiedState
         val source = classifiedDictionaries
-        if (source.isEmpty() || categories.isEmpty()) return emptyMap()
+        if (source.isEmpty() || categories.isEmpty()) return emptyActiveClassified
         cachedActiveClassified?.let { cached ->
-            if (cached.source === source && cached.requested == categories) return cached.active
+            if (cached.source === source && cached.requested == categories) return cached
         }
         val snapshot = categories.toSet()
-        val active = if (source.size == snapshot.size && source.keys.all { it in snapshot }) {
+        val isFullMatch = source.size == snapshot.size && source.keys.all { it in snapshot }
+        val active = if (isFullMatch) {
             source
         } else {
             source.filterKeys { it in snapshot }
         }
+        val index = when {
+            active.isEmpty() -> null
+            isFullMatch && state.dictionaries === source && state.fullIndex != null -> state.fullIndex
+            else -> ClassifiedDictionarySearchIndex.build(active)
+        }
+        beforeCacheCommitForTesting?.invoke()
+        val result = ActiveClassifiedSnapshot(source, snapshot, active, index)
         synchronized(this) {
             if (classifiedDictionaries === source) {
-                cachedActiveClassified = CachedActiveClassified(source, snapshot, active)
+                cachedActiveClassified = result
             }
         }
-        return active
+        return result
     }
+
+    private fun activeClassifiedDictionaries(
+        categories: Set<DictionaryCategory>,
+    ): Map<DictionaryCategory, TripleDictionaryData> =
+        activeClassifiedSnapshot(categories).active
 
     @Volatile private var systemUserPredictionDictionary: TripleDictionaryData? = null
 
@@ -1107,6 +1157,7 @@ class KanaKanjiEngine {
         val boundaryTrace = mutableListOf<BoundaryTrace>()
         val candidateTrace = mutableListOf<CandidateTrace>()
 
+        val traceClassified = activeClassifiedSnapshot(classifiedDictionaries.keys)
         val graph = graphBuilder.constructGraph(
             input,
             systemYomiTrie,
@@ -1118,7 +1169,8 @@ class KanaKanjiEngine {
             succinctBitVectorTangoLBS = systemSuccinctBitVectorTangoLBS,
             userDictionaryRepository = null,
             learnRepository = null,
-            classifiedDictionaries = classifiedDictionaries,
+            classifiedDictionaries = traceClassified.active,
+            classifiedIndex = traceClassified.index,
             isOmissionSearchEnable = false,
             enableTypoCorrectionJapaneseFlick = false,
             typoCorrectionOffsetScore = 0,
@@ -1226,8 +1278,8 @@ class KanaKanjiEngine {
 
             classifiedStateGeneration += 1L
             classifiedDictionaries = newClassified
+            loadedClassifiedState = LoadedClassifiedState(newClassified, newClassifiedIndex)
             cachedActiveClassified = null
-            ClassifiedDictionarySearchIndex.publish(newClassifiedIndex)
             appliedOverrideRevision = revisionToApply
             mozcDictionaryActive = newMozcDictionaryActive
             initialOptionalDictionaryStateLoaded = true
@@ -1259,8 +1311,8 @@ class KanaKanjiEngine {
             classifiedStateGeneration += 1L
             assignEnglishReadingDictionary(newEnglishReading)
             classifiedDictionaries = newClassified
+            loadedClassifiedState = LoadedClassifiedState(newClassified, newClassifiedIndex)
             cachedActiveClassified = null
-            ClassifiedDictionarySearchIndex.publish(newClassifiedIndex)
             appliedOverrideRevision = revisionToApply
             initialOptionalDictionaryStateLoaded = true
         }
@@ -1734,6 +1786,7 @@ class KanaKanjiEngine {
         } else {
             null
         }
+        val classified = activeClassifiedSnapshot(enabledDictionaryCategories)
         val graph = graphBuilder.constructGraph(
             input,
             systemYomiTrie,
@@ -1746,7 +1799,8 @@ class KanaKanjiEngine {
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
             learningStrength = learningStrength,
-            classifiedDictionaries = activeClassifiedDictionaries(enabledDictionaryCategories),
+            classifiedDictionaries = classified.active,
+            classifiedIndex = classified.index,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             typoCorrectionOffsetScore = typoCorrectionOffsetScore,
@@ -2254,6 +2308,7 @@ class KanaKanjiEngine {
         } else {
             null
         }
+        val classified = activeClassifiedSnapshot(enabledDictionaryCategories)
         val graph = graphBuilder.constructGraph(
             input,
             systemYomiTrie,
@@ -2266,7 +2321,8 @@ class KanaKanjiEngine {
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
             learningStrength = learningStrength,
-            classifiedDictionaries = activeClassifiedDictionaries(enabledDictionaryCategories),
+            classifiedDictionaries = classified.active,
+            classifiedIndex = classified.index,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             typoCorrectionOffsetScore = typoCorrectionOffsetScore,
@@ -2810,6 +2866,7 @@ class KanaKanjiEngine {
         } else {
             null
         }
+        val classified = activeClassifiedSnapshot(enabledDictionaryCategories)
         val graph = graphBuilder.constructGraph(
             input,
             systemYomiTrie,
@@ -2822,7 +2879,8 @@ class KanaKanjiEngine {
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
             learningStrength = learningStrength,
-            classifiedDictionaries = activeClassifiedDictionaries(enabledDictionaryCategories),
+            classifiedDictionaries = classified.active,
+            classifiedIndex = classified.index,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             typoCorrectionOffsetScore = typoCorrectionOffsetScore,
@@ -3348,6 +3406,7 @@ class KanaKanjiEngine {
         } else {
             null
         }
+        val classified = activeClassifiedSnapshot(enabledDictionaryCategories)
         val graph = graphBuilder.constructGraph(
             input,
             systemYomiTrie,
@@ -3360,7 +3419,8 @@ class KanaKanjiEngine {
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
             learningStrength = learningStrength,
-            classifiedDictionaries = activeClassifiedDictionaries(enabledDictionaryCategories),
+            classifiedDictionaries = classified.active,
+            classifiedIndex = classified.index,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             typoCorrectionOffsetScore = typoCorrectionOffsetScore,
@@ -3874,29 +3934,32 @@ class KanaKanjiEngine {
         graphState: GraphBuilder.SessionState?,
         spatialPriors: List<SpatialCharPrior?>? = null,
         learningStrength: LearningStrength = LearningStrength.HIGH,
-    ) = graphBuilder.constructGraph(
-        input,
-        systemYomiTrie,
-        systemTangoTrie,
-        systemTokenArray,
-        succinctBitVectorLBSYomi = systemSuccinctBitVectorLBSYomi,
-        succinctBitVectorIsLeafYomi = systemSuccinctBitVectorIsLeafYomi,
-        succinctBitVectorTokenArray = systemSuccinctBitVectorTokenArray,
-        succinctBitVectorTangoLBS = systemSuccinctBitVectorTangoLBS,
-        userDictionaryRepository = userDictionaryRepository,
-        learnRepository = learnRepository,
-        learningStrength = learningStrength,
-        classifiedDictionaries = activeClassifiedDictionaries(enabledDictionaryCategories),
-        isOmissionSearchEnable = isOmissionSearchEnable,
-        enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
-        typoCorrectionOffsetScore = typoCorrectionOffsetScore,
-        omissionSearchOffSetScore = omissionSearchOffsetScore,
-        graphNodeDedupMode = graphNodeDedupModeForCurrentDictionary(),
-        mozcNodeAttributeTable = mozcNodeAttributeTableForCurrentDictionary(),
-        beamWidth = beamWidth,
-        sessionState = graphState,
-        spatialPriors = spatialPriors,
-    )
+    ) = activeClassifiedSnapshot(enabledDictionaryCategories).let { classified ->
+        graphBuilder.constructGraph(
+            input,
+            systemYomiTrie,
+            systemTangoTrie,
+            systemTokenArray,
+            succinctBitVectorLBSYomi = systemSuccinctBitVectorLBSYomi,
+            succinctBitVectorIsLeafYomi = systemSuccinctBitVectorIsLeafYomi,
+            succinctBitVectorTokenArray = systemSuccinctBitVectorTokenArray,
+            succinctBitVectorTangoLBS = systemSuccinctBitVectorTangoLBS,
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = learnRepository,
+            learningStrength = learningStrength,
+            classifiedDictionaries = classified.active,
+            classifiedIndex = classified.index,
+            isOmissionSearchEnable = isOmissionSearchEnable,
+            enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+            omissionSearchOffSetScore = omissionSearchOffsetScore,
+            graphNodeDedupMode = graphNodeDedupModeForCurrentDictionary(),
+            mozcNodeAttributeTable = mozcNodeAttributeTableForCurrentDictionary(),
+            beamWidth = beamWidth,
+            sessionState = graphState,
+            spatialPriors = spatialPriors,
+        )
+    }
 
     /**
      * Lightweight Viterbi-only N-best path search for Layer B reading verification.
@@ -4490,6 +4553,7 @@ class KanaKanjiEngine {
             allowTailPrediction = false,
         )
         val resultNBestFinalDeferred: BunsetsuCandidateResult = residentFastResult ?: run {
+        val classified = activeClassifiedSnapshot(enabledDictionaryCategories)
         val graph = graphBuilder.constructGraph(
             input,
             systemYomiTrie,
@@ -4502,7 +4566,8 @@ class KanaKanjiEngine {
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
             learningStrength = learningStrength,
-            classifiedDictionaries = activeClassifiedDictionaries(enabledDictionaryCategories),
+            classifiedDictionaries = classified.active,
+            classifiedIndex = classified.index,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
             typoCorrectionOffsetScore = typoCorrectionOffsetScore,
@@ -4984,11 +5049,14 @@ class KanaKanjiEngine {
         enabledCategories: Set<DictionaryCategory>,
         collector: MutableMap<String, List<CandidateConversionSegment>>?,
         primaryCandidateCount: Int = candidates.size,
-    ): List<Candidate> = ClassifiedExactCandidates.merge(
-        input, candidates, activeClassifiedDictionaries(enabledCategories), enabledCategories,
-        { findPath.scoreWholeInputCandidate(input, it, connectionMatrix, bunsetsu = false) },
-        collector, primaryCandidateCount,
-    )
+    ): List<Candidate> {
+        val classified = activeClassifiedSnapshot(enabledCategories)
+        return ClassifiedExactCandidates.merge(
+            input, candidates, classified.active, enabledCategories,
+            { findPath.scoreWholeInputCandidate(input, it, connectionMatrix, bunsetsu = false) },
+            collector, primaryCandidateCount, classified.index,
+        )
+    }
 
     private fun mergeClassifiedExactCandidates(
         input: String,
@@ -4996,11 +5064,14 @@ class KanaKanjiEngine {
         enabledCategories: Set<DictionaryCategory>,
         collector: MutableMap<String, List<CandidateConversionSegment>>?,
         primaryCandidateCount: Int = result.candidates.size,
-    ): BunsetsuCandidateResult = ClassifiedExactCandidates.merge(
-        input, result, activeClassifiedDictionaries(enabledCategories), enabledCategories,
-        { findPath.scoreWholeInputCandidate(input, it, connectionMatrix, bunsetsu = true) },
-        collector, primaryCandidateCount,
-    )
+    ): BunsetsuCandidateResult {
+        val classified = activeClassifiedSnapshot(enabledCategories)
+        return ClassifiedExactCandidates.merge(
+            input, result, classified.active, enabledCategories,
+            { findPath.scoreWholeInputCandidate(input, it, connectionMatrix, bunsetsu = true) },
+            collector, primaryCandidateCount, classified.index,
+        )
+    }
 
     private fun createAsciiCaseCandidates(input: String): List<Candidate> {
         // ASCII text containing letters needs literal variants even with symbols or spaces.

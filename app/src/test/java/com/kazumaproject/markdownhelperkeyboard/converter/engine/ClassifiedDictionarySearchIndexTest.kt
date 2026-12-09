@@ -1,11 +1,13 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.engine
 
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactClassifiedDictionaryReader
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemDictionaryReader
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.FindPath
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.ClassifiedDictionaries
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -62,9 +64,7 @@ class ClassifiedDictionarySearchIndexTest {
         val all141 = loadAll141BundledClassified()
         assertEquals(141, all141.size)
 
-        ClassifiedDictionarySearchIndex.clearCache()
-        val index = ClassifiedDictionarySearchIndex.getOrBuild(all141)
-        assertSame(index, ClassifiedDictionarySearchIndex.getOrBuild(all141))
+        val index = ClassifiedDictionarySearchIndex.build(all141)
 
         val probes = listOf(
             "あ",
@@ -161,49 +161,105 @@ class ClassifiedDictionarySearchIndexTest {
                 assertEquals("Prefix search parity mismatch for [$str] at start=$i", expectedPrefix, actualPrefix)
             }
         }
-
-        // 3. Verify clearCache releases cached index
-        ClassifiedDictionarySearchIndex.clearCache()
-        assertNotSame(index, ClassifiedDictionarySearchIndex.getOrBuild(all141))
     }
 
     @Test
-    fun clearCacheDuringInFlightBuildDoesNotResurrectReleasedIndex() {
+    fun oldSnapshotSearchingAfterReleaseDoesNotResurrectReleasedDictionaries() {
         val all141 = loadAll141BundledClassified()
-        ClassifiedDictionarySearchIndex.clearCache()
+        val subset = all141.entries.take(10).associate { it.key to it.value }
+        val engine = KanaKanjiEngine()
+        engine.installClassifiedDictionariesForTesting(subset)
 
-        val built = ClassifiedDictionarySearchIndex.getOrBuildInternal(all141) {
-            // Simulate releaseClassifiedDictionaries() / clearCache() running after build completes
-            // but before the stale build attempts to publish itself into the cache.
-            ClassifiedDictionarySearchIndex.clearCache()
-        }
+        val prebuiltIndex = engine.loadedClassifiedIndexForTesting()
+        assertNotNull(prebuiltIndex)
 
-        assertEquals(141, built.entries.size)
-        assertNull(
-            "Stale build must not re-register released dictionaries after clearCache()",
-            ClassifiedDictionarySearchIndex.cachedForTesting(),
+        // Conversion acquires paired (dictionaries, index) snapshot BEFORE release
+        val oldSnap = engine.activeClassifiedSnapshot(subset.keys)
+        assertSame(prebuiltIndex, oldSnap.index)
+
+        // Engine releases classified dictionaries before conversion finishes searching
+        engine.releaseClassifiedDictionaries()
+        assertTrue(engine.loadedClassifiedCategories().isEmpty())
+        assertNull(engine.loadedClassifiedIndexForTesting())
+        assertNull(engine.cachedActiveClassifiedForTesting())
+
+        // Old conversion enters exact-candidate search using its captured snapshot
+        val merged = ClassifiedExactCandidates.merge(
+            input = "あいうちなぎ",
+            candidates = emptyList(),
+            dictionaries = oldSnap.active,
+            enabledCategories = subset.keys,
+            scoreCandidate = { c -> FindPath.ScoredWholeInputCandidate(c, systemNgramMatched = false) },
+            classifiedIndex = oldSnap.index,
         )
+        assertNotNull(merged)
+
+        // Engine state remains completely empty (zero resurrection of released dictionaries)
+        assertTrue(engine.loadedClassifiedCategories().isEmpty())
+        assertNull(engine.loadedClassifiedIndexForTesting())
+        assertNull(engine.cachedActiveClassifiedForTesting())
     }
 
     @Test
-    fun publishDuringInFlightBuildKeepsNewerPublishedIndex() {
+    fun oldSnapshotSearchingAfterDictionarySwapDoesNotEvictNewIndex() {
         val all141 = loadAll141BundledClassified()
-        val firstTen = all141.entries.take(10).associate { it.key to it.value }
-        val nextTen = all141.entries.drop(10).take(10).associate { it.key to it.value }
-        val newerIndex = ClassifiedDictionarySearchIndex.build(nextTen)
-        ClassifiedDictionarySearchIndex.clearCache()
+        val oldDicts = all141.entries.take(10).associate { it.key to it.value }
+        val newDicts = all141.entries.drop(10).take(10).associate { it.key to it.value }
+        val engine = KanaKanjiEngine()
+        engine.installClassifiedDictionariesForTesting(oldDicts)
 
-        val staleBuilt = ClassifiedDictionarySearchIndex.getOrBuildInternal(firstTen) {
-            ClassifiedDictionarySearchIndex.publish(newerIndex)
-        }
+        // Conversion captures old snapshot (both slow-path subset build and fast-path full snapshot)
+        val oldSnap = engine.activeClassifiedSnapshot(oldDicts.keys)
 
-        assertEquals(10, staleBuilt.entries.size)
-        assertSame(
-            "Newer publish() must not be overwritten by an older in-flight getOrBuild()",
-            newerIndex,
-            ClassifiedDictionarySearchIndex.cachedForTesting(),
+        // Dictionary swap completes while old conversion is in flight
+        engine.installClassifiedDictionariesForTesting(newDicts)
+        val newPrebuiltIndex = engine.loadedClassifiedIndexForTesting()
+        assertNotNull(newPrebuiltIndex)
+        val newActiveSnap = engine.activeClassifiedSnapshot(newDicts.keys)
+        assertSame(newPrebuiltIndex, newActiveSnap.index)
+
+        // Old conversion enters search AFTER swap finished
+        ClassifiedExactCandidates.merge(
+            input = "あいうちなぎ",
+            candidates = emptyList(),
+            dictionaries = oldSnap.active,
+            enabledCategories = oldDicts.keys,
+            scoreCandidate = { c -> FindPath.ScoredWholeInputCandidate(c, systemNgramMatched = false) },
+            classifiedIndex = oldSnap.index,
         )
-        ClassifiedDictionarySearchIndex.clearCache()
+
+        // New index must still be installed and cached without eviction
+        assertSame(newPrebuiltIndex, engine.loadedClassifiedIndexForTesting())
+        assertSame(newPrebuiltIndex, engine.activeClassifiedSnapshot(newDicts.keys).index)
+        assertSame(newActiveSnap, engine.cachedActiveClassifiedForTesting())
+    }
+
+    @Test
+    fun slowPathSubsetBuildRacingWithReleaseOrSwapDoesNotOverwriteCachedSnapshot() {
+        val all141 = loadAll141BundledClassified()
+        val oldDicts = all141.entries.take(10).associate { it.key to it.value }
+        val newDicts = all141.entries.drop(10).take(10).associate { it.key to it.value }
+        val partialCategories = oldDicts.keys.take(3).toSet()
+
+        // Race 1: release happens after subset index is built but before cache commit
+        val engine1 = KanaKanjiEngine()
+        engine1.installClassifiedDictionariesForTesting(oldDicts)
+        val builtBeforeRelease = engine1.activeClassifiedSnapshot(partialCategories) {
+            engine1.releaseClassifiedDictionaries()
+        }
+        assertEquals(3, builtBeforeRelease.active.size)
+        assertNull(engine1.cachedActiveClassifiedForTesting())
+
+        // Race 2: dictionary swap happens after subset index is built but before cache commit
+        val engine2 = KanaKanjiEngine()
+        engine2.installClassifiedDictionariesForTesting(oldDicts)
+        var newSnapAfterSwap: KanaKanjiEngine.ActiveClassifiedSnapshot? = null
+        val builtBeforeSwap = engine2.activeClassifiedSnapshot(partialCategories) {
+            engine2.installClassifiedDictionariesForTesting(newDicts)
+            newSnapAfterSwap = engine2.activeClassifiedSnapshot(newDicts.keys)
+        }
+        assertEquals(3, builtBeforeSwap.active.size)
+        assertSame(newSnapAfterSwap, engine2.cachedActiveClassifiedForTesting())
     }
 
     @Test
@@ -225,8 +281,7 @@ class ClassifiedDictionarySearchIndexTest {
                 depth -= line.count { it == '}' }
                 assertTrue(
                     "KanaKanjiEngine must not build ClassifiedDictionarySearchIndex while holding synchronized(this) (line ${i + 1})",
-                    !line.contains("ClassifiedDictionarySearchIndex.getOrBuild(") &&
-                        !line.contains("ClassifiedDictionarySearchIndex.build("),
+                    !line.contains("ClassifiedDictionarySearchIndex.build("),
                 )
                 if (entered && depth == 0) break
             }
