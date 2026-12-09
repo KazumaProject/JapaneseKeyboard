@@ -7,9 +7,12 @@ import com.kazumaproject.markdownhelperkeyboard.text_macro.database.TextMacro
 import com.kazumaproject.markdownhelperkeyboard.text_macro.database.TextMacroDao
 import com.kazumaproject.markdownhelperkeyboard.text_macro.database.TextMacroImportCounts
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
-import java.util.Locale
 
 data class TextMacroBackupEntry(
     val name: String,
@@ -41,6 +44,12 @@ class DuplicateTextMacroNameException(
 class TextMacroRepository @Inject constructor(
     private val dao: TextMacroDao,
 ) {
+    @Volatile
+    private var enabledByReadingSnapshot: Map<String, List<TextMacro>>? = null
+    private val snapshotRevision = AtomicLong(0L)
+    private val snapshotStateLock = Any()
+    private val snapshotMutex = Mutex()
+
     fun observeAll(): Flow<List<TextMacro>> = dao.observeAll()
 
     fun search(query: String): Flow<List<TextMacro>> = dao.search(escapeLike(query.trim()))
@@ -49,8 +58,20 @@ class TextMacroRepository @Inject constructor(
 
     suspend fun getAllEnabled(): List<TextMacro> = dao.getAllEnabled()
 
-    suspend fun getEnabledByReading(reading: String, limit: Int = 8): List<TextMacro> =
-        dao.getEnabledByReading(reading, limit)
+    fun getEnabledByReadingIfCached(reading: String, limit: Int = 8): List<TextMacro>? {
+        if (limit <= 0) return emptyList()
+        val snapshot = enabledByReadingSnapshot ?: return null
+        return snapshot[reading]?.take(limit).orEmpty()
+    }
+
+    suspend fun warmEnabledByReadingSnapshot() {
+        getEnabledByReadingSnapshot()
+    }
+
+    suspend fun getEnabledByReading(reading: String, limit: Int = 8): List<TextMacro> {
+        if (limit <= 0) return emptyList()
+        return getEnabledByReadingSnapshot()[reading]?.take(limit).orEmpty()
+    }
 
     suspend fun getEnabledSelectionMacros(limit: Int = 8): List<TextMacro> =
         dao.getEnabledSelectionMacros(limit)
@@ -61,19 +82,30 @@ class TextMacroRepository @Inject constructor(
         if (sameName != null && sameName.id != normalized.id) {
             throw DuplicateTextMacroNameException(normalized.name)
         }
-        return if (normalized.id == 0L) {
+        val id = if (normalized.id == 0L) {
             dao.insert(normalized)
         } else {
             dao.update(normalized)
             normalized.id
         }
+        invalidateSnapshot()
+        return id
     }
 
-    suspend fun setEnabled(id: Long, enabled: Boolean) = dao.setEnabled(id, enabled)
+    suspend fun setEnabled(id: Long, enabled: Boolean) {
+        dao.setEnabled(id, enabled)
+        invalidateSnapshot()
+    }
 
-    suspend fun deleteById(id: Long) = dao.deleteById(id)
+    suspend fun deleteById(id: Long) {
+        dao.deleteById(id)
+        invalidateSnapshot()
+    }
 
-    suspend fun deleteAll() = dao.deleteAll()
+    suspend fun deleteAll() {
+        dao.deleteAll()
+        invalidateSnapshot()
+    }
 
     suspend fun exportJson(): String {
         val backup = TextMacroBackup(
@@ -151,7 +183,38 @@ class TextMacroRepository @Inject constructor(
                 body = it.body,
                 enabled = it.enabled,
             )
-        })
+        }).also { invalidateSnapshot() }
+
+    private suspend fun getEnabledByReadingSnapshot(): Map<String, List<TextMacro>> {
+        enabledByReadingSnapshot?.let { return it }
+        snapshotMutex.withLock {
+            enabledByReadingSnapshot?.let { return it }
+            while (true) {
+                val revisionBeforeRead = snapshotRevision.get()
+                val loaded = HashMap<String, MutableList<TextMacro>>()
+                for (macro in dao.getAllEnabled()) {
+                    val reading = macro.reading ?: continue
+                    loaded.getOrPut(reading) { ArrayList(2) }.add(macro)
+                }
+                val committed = synchronized(snapshotStateLock) {
+                    if (snapshotRevision.get() == revisionBeforeRead) {
+                        enabledByReadingSnapshot = loaded
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (committed) return loaded
+            }
+        }
+    }
+
+    private fun invalidateSnapshot() {
+        synchronized(snapshotStateLock) {
+            snapshotRevision.incrementAndGet()
+            enabledByReadingSnapshot = null
+        }
+    }
 
     private fun normalizeAndValidate(macro: TextMacro): TextMacro {
         val name = macro.name.trim()

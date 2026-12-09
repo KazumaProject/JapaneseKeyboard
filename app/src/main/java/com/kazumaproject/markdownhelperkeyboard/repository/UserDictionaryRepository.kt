@@ -43,14 +43,29 @@ class UserDictionaryRepository @Inject constructor(
         return userWordDao.searchByReadingPrefix(prefix)
     }
 
+    suspend fun warmConversionSnapshot() {
+        getConversionSnapshot()
+    }
+
+    fun isPrefixGuaranteedEmptyIfCached(prefix: String): Boolean {
+        if (prefix.isEmpty()) return true
+        val snapshot = conversionSnapshot ?: return false
+        return !mayMatchReadingPrefixInSnapshot(snapshot, prefix)
+    }
+
     suspend fun searchByReadingPrefixSuspend(prefix: String, limit: Int): List<UserWord> {
         if (prefix.isEmpty() || limit <= 0) return emptyList()
         if (!mayMatchReadingPrefix(prefix)) return emptyList()
         return userWordDao.searchByReadingPrefixSuspend(prefix, limit)
     }
 
-    private suspend fun mayMatchReadingPrefix(prefix: String): Boolean {
-        val snapshot = getConversionSnapshot()
+    private suspend fun mayMatchReadingPrefix(prefix: String): Boolean =
+        mayMatchReadingPrefixInSnapshot(getConversionSnapshot(), prefix)
+
+    private fun mayMatchReadingPrefixInSnapshot(
+        snapshot: Map<Char, List<UserWord>>,
+        prefix: String,
+    ): Boolean {
         if (snapshot.isEmpty()) return false
         // SQLite LIKE treats '%' and '_' as wildcards; defer directly to DAO when present.
         if (prefix.contains('%') || prefix.contains('_')) return true

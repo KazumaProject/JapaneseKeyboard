@@ -26,30 +26,42 @@ internal class CandidateRefreshCoordinator {
     )
     val requests: StateFlow<CandidateRefreshRequest> = _requests.asStateFlow()
 
-    @Synchronized
     fun restart(): CandidateRefreshRequest {
-        sessionId += 1L
-        revision = 0L
-        return publishLocked(input = "", flag = CandidateShowFlag.Idle)
+        val next = synchronized(this) {
+            sessionId += 1L
+            revision = 0L
+            nextRequestLocked(input = "", flag = CandidateShowFlag.Idle)
+        }
+        publishMonotonic(next)
+        return next
     }
 
-    @Synchronized
     fun invalidate(): CandidateRefreshRequest {
-        sessionId += 1L
-        revision = 0L
-        return publishLocked(input = "", flag = CandidateShowFlag.Idle)
+        val next = synchronized(this) {
+            sessionId += 1L
+            revision = 0L
+            nextRequestLocked(input = "", flag = CandidateShowFlag.Idle)
+        }
+        publishMonotonic(next)
+        return next
     }
 
-    @Synchronized
     fun request(
         input: String,
         flag: CandidateShowFlag,
-    ): CandidateRefreshRequest = publishLocked(input, flag)
+        onBeforePublish: ((CandidateRefreshRequest) -> Unit)? = null,
+    ): CandidateRefreshRequest {
+        val next = synchronized(this) {
+            nextRequestLocked(input = input, flag = flag)
+        }
+        onBeforePublish?.invoke(next)
+        publishMonotonic(next)
+        return next
+    }
 
-    @Synchronized
     fun isCurrent(request: CandidateRefreshRequest): Boolean = _requests.value == request
 
-    private fun publishLocked(
+    private fun nextRequestLocked(
         input: String,
         flag: CandidateShowFlag,
     ): CandidateRefreshRequest {
@@ -59,7 +71,20 @@ internal class CandidateRefreshCoordinator {
             revision = revision,
             input = input,
             flag = flag,
-        ).also { _requests.value = it }
+        )
+    }
+
+    private fun publishMonotonic(next: CandidateRefreshRequest) {
+        while (true) {
+            val current = _requests.value
+            if (
+                current.sessionId > next.sessionId ||
+                (current.sessionId == next.sessionId && current.revision >= next.revision)
+            ) {
+                return
+            }
+            if (_requests.compareAndSet(current, next)) return
+        }
     }
 }
 

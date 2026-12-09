@@ -982,16 +982,20 @@ class KanaKanjiEngine {
     fun loadedClassifiedCategories(): Set<DictionaryCategory> = classifiedDictionaries.keys
 
     @Volatile private var appliedOverrideRevision: Long? = null
+    private var classifiedStateGeneration: Long = 0L
 
     fun ensureCurrentDictionaryState(context: Context) {
         if (appliedOverrideRevision != dictionaryReader(context).currentRevision) applyDictionaryOverrideState(context)
     }
 
     fun releaseClassifiedDictionaries() {
-        appliedOverrideRevision = null
-        classifiedDictionaries = emptyMap()
-        cachedActiveClassified = null
-        ClassifiedDictionarySearchIndex.clearCache()
+        synchronized(this) {
+            classifiedStateGeneration += 1L
+            appliedOverrideRevision = null
+            classifiedDictionaries = emptyMap()
+            cachedActiveClassified = null
+            ClassifiedDictionarySearchIndex.clearCache()
+        }
     }
 
     private fun loadClassifiedDictionaries(reader: DictionaryBinaryReader): Map<DictionaryCategory, TripleDictionaryData> =
@@ -1026,7 +1030,11 @@ class KanaKanjiEngine {
         } else {
             source.filterKeys { it in snapshot }
         }
-        cachedActiveClassified = CachedActiveClassified(source, snapshot, active)
+        synchronized(this) {
+            if (classifiedDictionaries === source) {
+                cachedActiveClassified = CachedActiveClassified(source, snapshot, active)
+            }
+        }
         return active
     }
 
@@ -1147,6 +1155,7 @@ class KanaKanjiEngine {
 
     fun applyDictionaryOverrideState(context: Context) {
         val reader = dictionaryReader(context)
+        val startGeneration = synchronized(this) { classifiedStateGeneration }
         val revisionToApply = reader.currentRevision
         val appContext = context.applicationContext
         val store = DictionaryOverrideStore(appContext, DictionaryOverrideValidator())
@@ -1181,10 +1190,18 @@ class KanaKanjiEngine {
         }
 
         val newClassified = loadClassifiedDictionaries(reader)
+        val newClassifiedIndex = if (newClassified.isEmpty()) {
+            null
+        } else {
+            ClassifiedDictionarySearchIndex.build(newClassified)
+        }
         val newMozcDictionaryActive =
             reader.resolveCategoryLoadState(DictionaryCategory.SYSTEM) == DictionaryCategoryLoadState.Bundled
 
         synchronized(this) {
+            if (reader.currentRevision != revisionToApply || classifiedStateGeneration != startGeneration) {
+                return
+            }
             connectionMatrix = newConnectionMatrix
             assignSystemDictionary(newSystem)
             assignSingleKanjiDictionary(newSingleKanji)
@@ -1207,13 +1224,10 @@ class KanaKanjiEngine {
                 kotowazaDictionaryEnabled = false
             }
 
+            classifiedStateGeneration += 1L
             classifiedDictionaries = newClassified
             cachedActiveClassified = null
-            if (newClassified.isEmpty()) {
-                ClassifiedDictionarySearchIndex.clearCache()
-            } else {
-                ClassifiedDictionarySearchIndex.getOrBuild(newClassified)
-            }
+            ClassifiedDictionarySearchIndex.publish(newClassifiedIndex)
             appliedOverrideRevision = revisionToApply
             mozcDictionaryActive = newMozcDictionaryActive
             initialOptionalDictionaryStateLoaded = true
@@ -1229,19 +1243,24 @@ class KanaKanjiEngine {
         val reader = checkNotNull(dictionaryBinaryReader) {
             "DictionaryBinaryReader must be configured before optional dictionaries"
         }
+        val startGeneration = synchronized(this) { classifiedStateGeneration }
         val revisionToApply = reader.currentRevision
         val newClassified = loadClassifiedDictionaries(reader)
+        val newClassifiedIndex = if (newClassified.isEmpty()) {
+            null
+        } else {
+            ClassifiedDictionarySearchIndex.build(newClassified)
+        }
         val newEnglishReading = loadEnglishReadingDictionary(reader)
         synchronized(this) {
-            if (reader.currentRevision != revisionToApply) return
+            if (reader.currentRevision != revisionToApply || classifiedStateGeneration != startGeneration) {
+                return
+            }
+            classifiedStateGeneration += 1L
             assignEnglishReadingDictionary(newEnglishReading)
             classifiedDictionaries = newClassified
             cachedActiveClassified = null
-            if (newClassified.isEmpty()) {
-                ClassifiedDictionarySearchIndex.clearCache()
-            } else {
-                ClassifiedDictionarySearchIndex.getOrBuild(newClassified)
-            }
+            ClassifiedDictionarySearchIndex.publish(newClassifiedIndex)
             appliedOverrideRevision = revisionToApply
             initialOptionalDictionaryStateLoaded = true
         }

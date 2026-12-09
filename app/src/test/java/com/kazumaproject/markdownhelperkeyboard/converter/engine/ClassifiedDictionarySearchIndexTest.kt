@@ -6,7 +6,9 @@ import com.kazumaproject.markdownhelperkeyboard.dictionary_override.ClassifiedDi
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.io.FileInputStream
@@ -163,5 +165,71 @@ class ClassifiedDictionarySearchIndexTest {
         // 3. Verify clearCache releases cached index
         ClassifiedDictionarySearchIndex.clearCache()
         assertNotSame(index, ClassifiedDictionarySearchIndex.getOrBuild(all141))
+    }
+
+    @Test
+    fun clearCacheDuringInFlightBuildDoesNotResurrectReleasedIndex() {
+        val all141 = loadAll141BundledClassified()
+        ClassifiedDictionarySearchIndex.clearCache()
+
+        val built = ClassifiedDictionarySearchIndex.getOrBuildInternal(all141) {
+            // Simulate releaseClassifiedDictionaries() / clearCache() running after build completes
+            // but before the stale build attempts to publish itself into the cache.
+            ClassifiedDictionarySearchIndex.clearCache()
+        }
+
+        assertEquals(141, built.entries.size)
+        assertNull(
+            "Stale build must not re-register released dictionaries after clearCache()",
+            ClassifiedDictionarySearchIndex.cachedForTesting(),
+        )
+    }
+
+    @Test
+    fun publishDuringInFlightBuildKeepsNewerPublishedIndex() {
+        val all141 = loadAll141BundledClassified()
+        val firstTen = all141.entries.take(10).associate { it.key to it.value }
+        val nextTen = all141.entries.drop(10).take(10).associate { it.key to it.value }
+        val newerIndex = ClassifiedDictionarySearchIndex.build(nextTen)
+        ClassifiedDictionarySearchIndex.clearCache()
+
+        val staleBuilt = ClassifiedDictionarySearchIndex.getOrBuildInternal(firstTen) {
+            ClassifiedDictionarySearchIndex.publish(newerIndex)
+        }
+
+        assertEquals(10, staleBuilt.entries.size)
+        assertSame(
+            "Newer publish() must not be overwritten by an older in-flight getOrBuild()",
+            newerIndex,
+            ClassifiedDictionarySearchIndex.cachedForTesting(),
+        )
+        ClassifiedDictionarySearchIndex.clearCache()
+    }
+
+    @Test
+    fun kanaKanjiEngineBuildsClassifiedIndexOutsideSynchronizedLock() {
+        val engineFile = repoFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/converter/engine/KanaKanjiEngine.kt"
+        )
+        val lines = engineFile.readLines()
+        val syncStarts = lines.withIndex()
+            .filter { it.value.contains("synchronized(this)") }
+            .map { it.index }
+        for (start in syncStarts) {
+            var depth = 0
+            var entered = false
+            for (i in start until lines.size) {
+                val line = lines[i]
+                depth += line.count { it == '{' }
+                entered = entered || line.contains('{')
+                depth -= line.count { it == '}' }
+                assertTrue(
+                    "KanaKanjiEngine must not build ClassifiedDictionarySearchIndex while holding synchronized(this) (line ${i + 1})",
+                    !line.contains("ClassifiedDictionarySearchIndex.getOrBuild(") &&
+                        !line.contains("ClassifiedDictionarySearchIndex.build("),
+                )
+                if (entered && depth == 0) break
+            }
+        }
     }
 }

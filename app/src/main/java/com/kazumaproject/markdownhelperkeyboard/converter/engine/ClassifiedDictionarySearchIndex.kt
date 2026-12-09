@@ -79,21 +79,47 @@ internal class ClassifiedDictionarySearchIndex private constructor(
             return ((key xor (key ushr 13)) * -2048144789) ushr BLOOM_SHIFT
         }
 
-        @Volatile
+        private val cacheLock = Any()
+        private var cacheGeneration: Long = 0L
         private var cached: ClassifiedDictionarySearchIndex? = null
 
         fun clearCache() {
-            cached = null
+            publish(null)
         }
+
+        fun publish(index: ClassifiedDictionarySearchIndex?) {
+            synchronized(cacheLock) {
+                cacheGeneration += 1L
+                cached = index
+            }
+        }
+
+        internal fun cachedForTesting(): ClassifiedDictionarySearchIndex? =
+            synchronized(cacheLock) { cached }
 
         fun getOrBuild(
             dictionaries: Map<DictionaryCategory, TripleDictionaryData>,
+        ): ClassifiedDictionarySearchIndex = getOrBuildInternal(dictionaries, beforePublishHook = null)
+
+        internal fun getOrBuildInternal(
+            dictionaries: Map<DictionaryCategory, TripleDictionaryData>,
+            beforePublishHook: (() -> Unit)?,
         ): ClassifiedDictionarySearchIndex {
-            cached?.takeIf { it.sourceMap === dictionaries }?.let { return it }
-            return build(dictionaries).also { cached = it }
+            val generationBeforeBuild = synchronized(cacheLock) {
+                cached?.takeIf { it.sourceMap === dictionaries }?.let { return it }
+                cacheGeneration
+            }
+            val built = build(dictionaries)
+            beforePublishHook?.invoke()
+            synchronized(cacheLock) {
+                if (cacheGeneration == generationBeforeBuild) {
+                    cached = built
+                }
+            }
+            return built
         }
 
-        private fun build(
+        fun build(
             dictionaries: Map<DictionaryCategory, TripleDictionaryData>,
         ): ClassifiedDictionarySearchIndex {
             val entryList = ArrayList<Entry>(dictionaries.size)
