@@ -990,6 +990,8 @@ class KanaKanjiEngine {
     fun releaseClassifiedDictionaries() {
         appliedOverrideRevision = null
         classifiedDictionaries = emptyMap()
+        cachedActiveClassified = null
+        ClassifiedDictionarySearchIndex.clearCache()
     }
 
     private fun loadClassifiedDictionaries(reader: DictionaryBinaryReader): Map<DictionaryCategory, TripleDictionaryData> =
@@ -1001,8 +1003,32 @@ class KanaKanjiEngine {
             }.getOrNull()?.let { spec.category to it }
         }.toMap()
 
-    private fun activeClassifiedDictionaries(categories: Set<DictionaryCategory>) =
-        classifiedDictionaries.filterKeys { it in categories }
+    private data class CachedActiveClassified(
+        val source: Map<DictionaryCategory, TripleDictionaryData>,
+        val requested: Set<DictionaryCategory>,
+        val active: Map<DictionaryCategory, TripleDictionaryData>,
+    )
+
+    @Volatile
+    private var cachedActiveClassified: CachedActiveClassified? = null
+
+    private fun activeClassifiedDictionaries(
+        categories: Set<DictionaryCategory>,
+    ): Map<DictionaryCategory, TripleDictionaryData> {
+        val source = classifiedDictionaries
+        if (source.isEmpty() || categories.isEmpty()) return emptyMap()
+        cachedActiveClassified?.let { cached ->
+            if (cached.source === source && cached.requested == categories) return cached.active
+        }
+        val snapshot = categories.toSet()
+        val active = if (source.size == snapshot.size && source.keys.all { it in snapshot }) {
+            source
+        } else {
+            source.filterKeys { it in snapshot }
+        }
+        cachedActiveClassified = CachedActiveClassified(source, snapshot, active)
+        return active
+    }
 
     @Volatile private var systemUserPredictionDictionary: TripleDictionaryData? = null
 
@@ -1182,6 +1208,12 @@ class KanaKanjiEngine {
             }
 
             classifiedDictionaries = newClassified
+            cachedActiveClassified = null
+            if (newClassified.isEmpty()) {
+                ClassifiedDictionarySearchIndex.clearCache()
+            } else {
+                ClassifiedDictionarySearchIndex.getOrBuild(newClassified)
+            }
             appliedOverrideRevision = revisionToApply
             mozcDictionaryActive = newMozcDictionaryActive
             initialOptionalDictionaryStateLoaded = true
@@ -1204,6 +1236,12 @@ class KanaKanjiEngine {
             if (reader.currentRevision != revisionToApply) return
             assignEnglishReadingDictionary(newEnglishReading)
             classifiedDictionaries = newClassified
+            cachedActiveClassified = null
+            if (newClassified.isEmpty()) {
+                ClassifiedDictionarySearchIndex.clearCache()
+            } else {
+                ClassifiedDictionarySearchIndex.getOrBuild(newClassified)
+            }
             appliedOverrideRevision = revisionToApply
             initialOptionalDictionaryStateLoaded = true
         }
@@ -4928,7 +4966,7 @@ class KanaKanjiEngine {
         collector: MutableMap<String, List<CandidateConversionSegment>>?,
         primaryCandidateCount: Int = candidates.size,
     ): List<Candidate> = ClassifiedExactCandidates.merge(
-        input, candidates, classifiedDictionaries, enabledCategories,
+        input, candidates, activeClassifiedDictionaries(enabledCategories), enabledCategories,
         { findPath.scoreWholeInputCandidate(input, it, connectionMatrix, bunsetsu = false) },
         collector, primaryCandidateCount,
     )
@@ -4940,7 +4978,7 @@ class KanaKanjiEngine {
         collector: MutableMap<String, List<CandidateConversionSegment>>?,
         primaryCandidateCount: Int = result.candidates.size,
     ): BunsetsuCandidateResult = ClassifiedExactCandidates.merge(
-        input, result, classifiedDictionaries, enabledCategories,
+        input, result, activeClassifiedDictionaries(enabledCategories), enabledCategories,
         { findPath.scoreWholeInputCandidate(input, it, connectionMatrix, bunsetsu = true) },
         collector, primaryCandidateCount,
     )

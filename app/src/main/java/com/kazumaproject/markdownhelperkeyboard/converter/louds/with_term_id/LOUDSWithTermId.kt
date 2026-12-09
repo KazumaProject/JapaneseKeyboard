@@ -491,6 +491,63 @@ class LOUDSWithTermId {
         return CommonPrefixSearchProgress(resultWithNodeIndex, n)
     }
 
+    internal inline fun forEachDirectChild(
+        pos: Int,
+        succinctBitVector: SuccinctBitVector,
+        action: (char: Char, childPos: Int, isLeafChild: Boolean) -> Unit,
+    ) {
+        if (pos < 0) return
+        val r = succinctBitVector.rank1(pos)
+        val delim = succinctBitVector.select0(r)
+        val childStart = loudsChildPosition(LBS, pos, delim)
+        if (childStart < 0) return
+        var labelIndex = delim - r + 2
+        val maxLabel = labelCount
+        if (labelIndex < 0 || labelIndex >= maxLabel) return
+        val endDelim = succinctBitVector.nextZero(childStart + 1)
+        val childEnd = minOf(if (endDelim >= 0) endDelim else LBS.size(), childStart + (maxLabel - labelIndex))
+        var childPos = childStart
+        while (childPos < childEnd) {
+            action(labelAt(labelIndex), childPos, isLeaf[childPos])
+            childPos++
+            labelIndex++
+        }
+    }
+
+    internal inline fun commonPrefixSearchFromDepth1(
+        depth1NodePos: Int,
+        input: CharSequence,
+        start: Int,
+        succinctBitVector: SuccinctBitVector,
+        onMatch: (endIndex: Int, nodeIndex: Int) -> Unit,
+    ) {
+        var n = depth1NodePos
+        for (indexInString in (start + 1) until input.length) {
+            n = traverse(n, input[indexInString], succinctBitVector)
+            if (n < 0) break
+            if (isLeaf[n]) {
+                onMatch(indexInString + 1, n)
+            }
+        }
+    }
+
+    internal fun getNodeIndexFromDepth1(
+        depth1NodePos: Int,
+        reading: CharSequence,
+        succinctBitVector: SuccinctBitVector,
+    ): Int {
+        if (reading.isEmpty()) return -1
+        if (reading.length == 1) {
+            return if (isLeaf[depth1NodePos]) depth1NodePos else -1
+        }
+        var n = depth1NodePos
+        for (i in 1 until reading.length) {
+            n = traverse(n, reading[i], succinctBitVector)
+            if (n < 0) return -1
+        }
+        return if (isLeaf[n]) n else -1
+    }
+
     fun advanceCommonPrefixSearch(
         previousNodeIndex: Int,
         char: Char,

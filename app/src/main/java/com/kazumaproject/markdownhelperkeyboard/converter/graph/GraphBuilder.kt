@@ -14,6 +14,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix
 import com.kazumaproject.markdownhelperkeyboard.converter.Other.BOS
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.ClassifiedDictionarySearchIndex
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.TripleDictionaryData
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTable
@@ -42,7 +43,6 @@ class GraphBuilder {
         val systemPrefixStates: Map<Int, Int>,
         val englishReadingPrefixStates: Map<Int, Int>,
         val systemUserPrefixStates: Map<Int, Int>,
-        val classifiedPrefixStates: Map<DictionaryCategory, Map<Int, Int>>,
         val unprunedPositions: Map<Int, MutableList<Node>>?,
         val spatialPriors: List<SpatialCharPrior?>? = null,
     )
@@ -376,10 +376,15 @@ class GraphBuilder {
             mozcNodeAttributeTable?.attributesFor(leftId.toInt()) ?: MozcNodeAttributes.NONE
 
         val tailPredictionActive = predictionConfig?.japanesePredictionEnabled == true && str.length >= 3
+        val classifiedIndex = if (classifiedDictionaries.isNotEmpty()) {
+            ClassifiedDictionarySearchIndex.getOrBuild(classifiedDictionaries)
+        } else {
+            null
+        }
         val signature = conversionSignature(
             yomiTrie = yomiTrie,
             englishReadingYomiTrie = englishReadingYomiTrie,
-            classifiedDictionaries = classifiedDictionaries,
+            classifiedSignature = classifiedIndex?.signature ?: 0,
             userDictionaryRepository = userDictionaryRepository,
             learnRepository = learnRepository,
             isOmissionSearchEnable = isOmissionSearchEnable,
@@ -434,7 +439,6 @@ class GraphBuilder {
         val systemPrefixStates = LinkedHashMap<Int, Int>()
         val englishReadingPrefixStates = LinkedHashMap<Int, Int>()
         val systemUserPrefixStates = LinkedHashMap<Int, Int>()
-        val classifiedPrefixStates = classifiedDictionaries.keys.associateWith { LinkedHashMap<Int, Int>() }
         val typoTopTokenScratch = IntArray(8)
 
         fun prefixSearch(
@@ -1368,24 +1372,35 @@ class GraphBuilder {
                 }
             }
 
-            // 5. Wiki辞書
+            // 5. Wiki辞書 (indexed by first char + 2-char Bloom filter)
             val personalNodesForLabels = personalNodes
-            classifiedDictionaries.forEach { (category, data) ->
-                val results = prefixSearch(
-                    trie = data.yomiTrie,
-                    bitVector = data.succinctBitVectorLBSYomi,
-                    start = i,
-                    previousStates = reusable?.classifiedPrefixStates?.get(category),
-                    currentStates = classifiedPrefixStates.getValue(category),
-                )
-                if (results.isEmpty()) return@forEach
-                foundInAnyDictionary = true
-                val categoryLabels = setOf(category)
-                for (prefixResult in results) {
-                    val yomiStr = prefixResult.yomi
-                    val nodeIndex = prefixResult.nodeIndex
-                    val endIndex = i + yomiStr.length
-                    if (nodeIndex <= 0 || endIndex <= reusablePrefixLength) continue
+            val classifiedBucket = classifiedIndex?.bucketFor(str[i])
+            if (classifiedBucket != null) {
+                val entries = classifiedIndex.entries
+                val hasNextChar = i + 1 < str.length
+                val w1: Int
+                val m1: Long
+                val w2: Int
+                val m2: Long
+                if (hasNextChar) {
+                    val h1 = ClassifiedDictionarySearchIndex.bloomHash1(str[i], str[i + 1])
+                    val h2 = ClassifiedDictionarySearchIndex.bloomHash2(str[i], str[i + 1])
+                    w1 = h1 ushr 6
+                    m1 = 1L shl (h1 and 63)
+                    w2 = h2 ushr 6
+                    m2 = 1L shl (h2 and 63)
+                } else {
+                    w1 = 0; m1 = 0L; w2 = 0; m2 = 0L
+                }
+                fun emitClassifiedMatch(
+                    entry: ClassifiedDictionarySearchIndex.Entry,
+                    endIndex: Int,
+                    nodeIndex: Int,
+                ) {
+                    foundInAnyDictionary = true
+                    if (nodeIndex <= 0 || endIndex <= reusablePrefixLength) return
+                    val data = entry.data
+                    val yomiStr = str.substring(i, endIndex)
                     val termId = data.yomiTrie.getTermId(nodeIndex, data.succinctBitVectorIsLeafYomi)
                     data.tokenArray.forEachDictionaryByYomiTermId(termId, data.succinctBitVectorTokenArray) { pos, cost, tokenNodeId ->
                         val leftId = data.tokenArray.leftIds[pos.toInt()]
@@ -1394,13 +1409,33 @@ class GraphBuilder {
                             score = cost.toInt(), f = cost.toInt(), g = cost.toInt(),
                             tango = data.surfaceFor(tokenNodeId, yomiStr),
                             yomiUsed = yomiStr, len = yomiStr.length.toShort(), sPos = i,
-                            mozcAttributes = mozcAttributesFor(leftId), dictionaryCategories = categoryLabels,
+                            mozcAttributes = mozcAttributesFor(leftId), dictionaryCategories = entry.categoryLabels,
                         )
                         // Path search keeps only the cheapest path for each output. Preserve
                         // the enabled dictionary's label when an identical personal word wins,
                         // without replacing either node or changing its cost/source/POS.
                         personalNodesForLabels?.let { attachClassifiedLabelsToPersonalNodes(it, node) }
-                        addOrUpdateNode(graph, endIndex, node, graphNodeDedupMode, graphNodeTrace, str, category.name)
+                        addOrUpdateNode(graph, endIndex, node, graphNodeDedupMode, graphNodeTrace, str, entry.category.name)
+                    }
+                }
+                var k = 0
+                while (k < classifiedBucket.size) {
+                    val entry = entries[classifiedBucket[k]]
+                    val d1Node = classifiedBucket[k + 1]
+                    val d1Leaf = classifiedBucket[k + 2] != 0
+                    k += ClassifiedDictionarySearchIndex.BUCKET_STRIDE
+                    if (d1Leaf) {
+                        emitClassifiedMatch(entry, i + 1, d1Node)
+                    }
+                    if (hasNextChar && entry.mayHavePrefix2(w1, m1, w2, m2)) {
+                        entry.data.yomiTrie.commonPrefixSearchFromDepth1(
+                            depth1NodePos = d1Node,
+                            input = str,
+                            start = i,
+                            succinctBitVector = entry.data.succinctBitVectorLBSYomi,
+                        ) { endIndex, nodeIndex ->
+                            emitClassifiedMatch(entry, endIndex, nodeIndex)
+                        }
                     }
                 }
             }
@@ -1488,7 +1523,6 @@ class GraphBuilder {
             systemPrefixStates = systemPrefixStates,
             englishReadingPrefixStates = englishReadingPrefixStates,
             systemUserPrefixStates = systemUserPrefixStates,
-            classifiedPrefixStates = classifiedPrefixStates,
             unprunedPositions = if (sessionState != null) {
                 val incrementalGraph = graph as? IncrementalGraph
                 if (
@@ -1582,7 +1616,7 @@ class GraphBuilder {
     private fun conversionSignature(
         yomiTrie: LOUDSWithTermId,
         englishReadingYomiTrie: LOUDSWithTermId?,
-        classifiedDictionaries: Map<DictionaryCategory, TripleDictionaryData>,
+        classifiedSignature: Int,
         userDictionaryRepository: UserDictionaryRepository?,
         learnRepository: LearnRepository?,
         isOmissionSearchEnable: Boolean,
@@ -1597,12 +1631,7 @@ class GraphBuilder {
     ): Int {
         var result = System.identityHashCode(yomiTrie)
         result = 31 * result + System.identityHashCode(englishReadingYomiTrie)
-        classifiedDictionaries.forEach { (category, data) ->
-            result = 31 * result + category.hashCode()
-            result = 31 * result + System.identityHashCode(data.yomiTrie)
-            result = 31 * result + System.identityHashCode(data.tangoTrie)
-            result = 31 * result + System.identityHashCode(data.tokenArray)
-        }
+        result = 31 * result + classifiedSignature
         result = 31 * result + System.identityHashCode(systemUserYomiTrie)
         result = 31 * result + System.identityHashCode(userDictionaryRepository)
         result = 31 * result + (userDictionaryRepository?.conversionRevision?.hashCode() ?: 0)
