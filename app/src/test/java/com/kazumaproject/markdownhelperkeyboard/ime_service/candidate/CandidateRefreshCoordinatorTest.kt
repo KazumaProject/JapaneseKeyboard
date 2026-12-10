@@ -98,4 +98,25 @@ class CandidateRefreshCoordinatorTest {
         assertEquals(listOf("あ9999"), completedInputs)
         collector.cancel()
     }
+
+    @Test
+    fun cancelRevisionIsStrictlyMonotonicAcrossRequestsRestartAndInvalidate() {
+        val coordinator = CandidateRefreshCoordinator()
+        val seen = mutableListOf<Long>()
+
+        val r1 = coordinator.request("あ", CandidateShowFlag.Updating) { seen += it.cancelRevision }
+        val r2 = coordinator.request("あい", CandidateShowFlag.Updating) { seen += it.cancelRevision }
+        val r3 = coordinator.restart { seen += it.cancelRevision }
+        val r4 = coordinator.request("か", CandidateShowFlag.Updating) { seen += it.cancelRevision }
+        val r5 = coordinator.invalidate { seen += it.cancelRevision }
+
+        assertEquals(listOf(r1.cancelRevision, r2.cancelRevision, r3.cancelRevision, r4.cancelRevision, r5.cancelRevision), seen)
+        for (i in 1 until seen.size) {
+            assertTrue("cancelRevision must strictly increase: $seen", seen[i] > seen[i - 1])
+        }
+        // Per-session revision still resets on restart/invalidate while cancelRevision stays unique.
+        assertEquals(1L, r3.revision)
+        assertEquals(2L, r4.revision)
+        assertEquals(1L, r5.revision)
+    }
 }

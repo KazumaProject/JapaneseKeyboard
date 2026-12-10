@@ -398,6 +398,10 @@ private class LazyAiRuntimeCandidateReranker(
         scorer.setThreads(clamped)
     }
 
+    override fun setCancelRevision(revision: Long) {
+        scorer.setCancelRevision(revision)
+    }
+
     private val lifecycleMutex = Mutex()
     private val scorer = AiRuntimeProseLmScorer(defaultThreads = threads)
     private val delegate = ProseBayesianCandidateReranker(scorer, fusionConfig)
@@ -529,6 +533,7 @@ private class LazyAiRuntimeCandidateReranker(
         style: String,
         candidates: List<RerankCandidateInput>,
         timeoutMs: Long,
+        expectedRevision: Long,
     ): List<Candidate>? = rerankWithPrecomputedScores(
         leftContext = leftContext,
         rightContext = rightContext,
@@ -537,6 +542,7 @@ private class LazyAiRuntimeCandidateReranker(
         candidates = candidates,
         precomputedLmScores = emptyMap(),
         timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
     )
 
     override suspend fun rerankWithPrecomputedScores(
@@ -547,6 +553,7 @@ private class LazyAiRuntimeCandidateReranker(
         candidates: List<RerankCandidateInput>,
         precomputedLmScores: Map<String, Float>,
         timeoutMs: Long,
+        expectedRevision: Long,
     ): List<Candidate>? {
         if (!isReady || candidates.size <= 1) return null
         val effectiveStyle = style.ifEmpty { "standard" }
@@ -561,6 +568,7 @@ private class LazyAiRuntimeCandidateReranker(
             candidates = candidates,
             precomputedLmScores = precomputedLmScores,
             timeoutMs = timeoutMs,
+            expectedRevision = expectedRevision,
         )
         val elapsedMs = (System.nanoTime() - t0) / 1e6
         if (reranked != null) {

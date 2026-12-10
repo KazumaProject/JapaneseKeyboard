@@ -40,7 +40,13 @@ class LearnBigramRepositoryTest {
         val bonuses = repository.lookupContextBonuses("お疲れ様です", "よろしく", nowMs = now)
         assertTrue((bonuses["よろしくお願いします"] ?: 0) > 0)
 
+        // Cached fast-path returns the exact same map without hitting the DAO.
+        val cachedBonuses = repository.lookupContextBonusesIfCached("お疲れ様です", "よろしく", nowMs = now)
+        assertEquals(bonuses, cachedBonuses)
+        assertEquals(null, repository.lookupContextBonusesIfCached("未キャッシュの語", "よろしく", nowMs = now))
+
         repository.deleteAll()
+        assertEquals(null, repository.lookupContextBonusesIfCached("お疲れ様です", "よろしく", nowMs = now))
         assertTrue(repository.lookupZeroQueryNext("お疲れ様です", limit = 6, nowMs = now).isEmpty())
     }
 

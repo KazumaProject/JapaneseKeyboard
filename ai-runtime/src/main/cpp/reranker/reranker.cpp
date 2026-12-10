@@ -37,15 +37,29 @@ void ensure_llama_backend_initialized(bool quiet_logs) {
 struct DeadlineAbortState {
     bool enabled = false;
     Clock::time_point deadline{};
+    const std::atomic<int64_t> * cancel_revision = nullptr;
+    int64_t expected_revision = 0;
     bool aborted = false;
 };
 
-bool deadline_abort_callback(void * user_data) {
-    auto * state = static_cast<DeadlineAbortState *>(user_data);
-    if (state == nullptr || !state->enabled) {
+inline bool is_revision_cancelled(const DeadlineAbortState & state) {
+    if (state.cancel_revision == nullptr || state.expected_revision <= 0) {
         return false;
     }
-    if (Clock::now() >= state->deadline) {
+    const int64_t cur = state.cancel_revision->load(std::memory_order_relaxed);
+    return cur > 0 && cur != state.expected_revision;
+}
+
+bool deadline_abort_callback(void * user_data) {
+    auto * state = static_cast<DeadlineAbortState *>(user_data);
+    if (state == nullptr) {
+        return false;
+    }
+    if (is_revision_cancelled(*state)) {
+        state->aborted = true;
+        return true;
+    }
+    if (state->enabled && Clock::now() >= state->deadline) {
         state->aborted = true;
         return true;
     }
@@ -683,7 +697,9 @@ ScoreResult FimReranker::score_with_metrics(
     const std::vector<std::string> & candidates,
     float length_penalty,
     double timeout_ms,
-    const std::string & style) {
+    const std::string & style,
+    const std::atomic<int64_t> * cancel_revision,
+    int64_t expected_revision) {
     if (!is_loaded()) {
         throw std::runtime_error("FimReranker::score called before load().");
     }
@@ -695,11 +711,22 @@ ScoreResult FimReranker::score_with_metrics(
 
     const auto t_start = Clock::now();
     DeadlineAbortState abort_state;
+    abort_state.cancel_revision = cancel_revision;
+    abort_state.expected_revision = expected_revision;
+    const bool has_cancel_check = (cancel_revision != nullptr && expected_revision > 0);
+    if (has_cancel_check && is_revision_cancelled(abort_state)) {
+        result.timed_out = true;
+        result.scores = make_baseline_fallback_scores(candidates.size());
+        result.elapsed_ms = std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+        return result;
+    }
     if (timeout_ms > 0.0) {
         abort_state.enabled = true;
         abort_state.deadline =
             t_start + std::chrono::duration_cast<Clock::duration>(
                           std::chrono::duration<double, std::milli>(timeout_ms));
+    }
+    if (abort_state.enabled || has_cancel_check) {
         llama_set_abort_callback(ctx_, deadline_abort_callback, &abort_state);
     } else {
         llama_set_abort_callback(ctx_, nullptr, nullptr);
@@ -711,24 +738,51 @@ ScoreResult FimReranker::score_with_metrics(
         std::vector<int32_t> * cached_tokens;
         std::vector<CachedLogitRow> * cached_rows;
         bool preserve_kv_cache = false;
+        bool kv_dirty = false;
+        int32_t safe_seq0_prefix = 0;
+        size_t dirty_seq_count = 0;
         ~AbortGuard() {
             llama_set_abort_callback(ctx, nullptr, nullptr);
-            if (!preserve_kv_cache) {
-                if (mem != nullptr) {
-                    llama_memory_clear(mem, /*data=*/false);
+            if (!preserve_kv_cache && kv_dirty) {
+                bool rolled_back = false;
+                if (mem != nullptr && safe_seq0_prefix > 0) {
+                    rolled_back = true;
+                    for (size_t k = 1; k < dirty_seq_count; ++k) {
+                        if (!llama_memory_seq_rm(mem, static_cast<llama_seq_id>(k), -1, -1)) {
+                            rolled_back = false;
+                        }
+                    }
+                    if (rolled_back &&
+                        !llama_memory_seq_rm(mem, /*seq_id=*/0, /*p0=*/safe_seq0_prefix, /*p1=*/-1)) {
+                        rolled_back = false;
+                    }
+                    if (rolled_back) {
+                        const size_t keep = static_cast<size_t>(safe_seq0_prefix);
+                        if (cached_tokens != nullptr && cached_tokens->size() > keep) {
+                            cached_tokens->resize(keep);
+                        }
+                        if (cached_rows != nullptr && cached_rows->size() > keep) {
+                            cached_rows->resize(keep);
+                        }
+                    }
                 }
-                if (cached_tokens != nullptr) {
-                    cached_tokens->clear();
-                }
-                if (cached_rows != nullptr) {
-                    cached_rows->clear();
+                if (!rolled_back) {
+                    if (mem != nullptr) {
+                        llama_memory_clear(mem, /*data=*/false);
+                    }
+                    if (cached_tokens != nullptr) {
+                        cached_tokens->clear();
+                    }
+                    if (cached_rows != nullptr) {
+                        cached_rows->clear();
+                    }
                 }
             }
         }
     };
 
     llama_memory_t mem = llama_get_memory(ctx_);
-    AbortGuard guard{ctx_, mem, &cached_seq0_tokens_, &cached_seq0_rows_, false};
+    AbortGuard guard{ctx_, mem, &cached_seq0_tokens_, &cached_seq0_rows_, false, false, 0, 0};
 
     // 1. Prepare prefix & candidate token sequences matching PyTorchFimScorer (FIM or PROSE).
     const std::string clipped_left = clip_left_utf8(left, options_.max_left_chars);
@@ -903,6 +957,13 @@ ScoreResult FimReranker::score_with_metrics(
     const int32_t n_vocab = vocab_size();
     std::vector<double> sum_logp(k_total, 0.0);
 
+    if (has_cancel_check && is_revision_cancelled(abort_state)) {
+        result.timed_out = true;
+        result.scores = make_baseline_fallback_scores(k_total);
+        result.elapsed_ms = std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+        return result;
+    }
+
     // 2. Fast path: Single-pass prefix-tree batched llama_decode.
     //    Deduplicates shared candidate token prefixes (e.g. "学校に", "カメラで写真を") so every
     //    shared prefix token is decoded and softmaxed ONCE instead of K times, with 100% identical
@@ -1047,12 +1108,16 @@ ScoreResult FimReranker::score_with_metrics(
             double prefilled_root_lse = 0.0;
             if (new_prefix_tokens > 0 && decode_tokens > n_ubatch &&
                 uncached_cand_nodes <= options_.n_batch) {
+                guard.kv_dirty = true;
+                guard.safe_seq0_prefix = p_lcp;
+                guard.dirty_seq_count = 1;
                 if (p_lcp > 0 && static_cast<size_t>(p_lcp) < cached_seq0_tokens_.size()) {
                     if (!llama_memory_seq_rm(mem, /*seq_id=*/0, /*p0=*/p_lcp, /*p1=*/-1)) {
                         p_lcp = 0;
                     }
                 }
                 if (p_lcp == 0) {
+                    guard.safe_seq0_prefix = 0;
                     llama_memory_clear(mem, /*data=*/false);
                     cached_seq0_tokens_.clear();
                     cached_seq0_rows_.clear();
@@ -1126,6 +1191,7 @@ ScoreResult FimReranker::score_with_metrics(
                     }
                 }
                 cached_seq0_tokens_.assign(prefix_tokens.begin(), prefix_tokens.end());
+                guard.safe_seq0_prefix = p_len;
                 p_lcp = p_len;
                 copy_len.assign(k_total, p_len);
                 nodes[0].cached_pos = p_len - 1;
@@ -1162,6 +1228,15 @@ ScoreResult FimReranker::score_with_metrics(
             }
 
             if (decode_tokens <= options_.n_batch) {
+            if (has_cancel_check && is_revision_cancelled(abort_state)) {
+                result.timed_out = true;
+                result.scores = make_baseline_fallback_scores(k_total);
+                result.elapsed_ms = std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+                return result;
+            }
+            guard.kv_dirty = true;
+            guard.safe_seq0_prefix = p_lcp;
+            guard.dirty_seq_count = k_total;
             // Share per-sequence cached KV ranges from seq_id=0 BEFORE trimming seq_id=0.
             if (p_lcp > 0 && k_total > 1) {
                 for (size_t k = 1; k < k_total; ++k) {
@@ -1182,6 +1257,7 @@ ScoreResult FimReranker::score_with_metrics(
                 }
             }
             if (p_lcp == 0) {
+                guard.safe_seq0_prefix = 0;
                 llama_memory_clear(mem, /*data=*/false);
                 cached_seq0_tokens_.clear();
                 cached_seq0_rows_.clear();
@@ -1365,6 +1441,9 @@ ScoreResult FimReranker::score_with_metrics(
 
     // Fallback chunked path (only for K > n_seq_max or oversized candidate batches).
     // 2. Step 1: Prefill shared prefix ONCE on seq_id = 0, requesting logits ONLY on <MID>.
+    guard.kv_dirty = true;
+    guard.safe_seq0_prefix = 0;
+    guard.dirty_seq_count = 0;
     llama_memory_clear(mem, /*data=*/false);
     llama_batch_ext_clear(batch_);
     for (int32_t pos = 0; pos < p_len; ++pos) {

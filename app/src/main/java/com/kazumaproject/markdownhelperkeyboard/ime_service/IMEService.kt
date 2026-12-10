@@ -502,6 +502,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -2136,7 +2137,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var selectionActionSession: SelectionActionSession? = null
     @Volatile
     private var flickTypoCorrectorInstance: KanaTypoCorrector? = null
+    @Volatile
+    private var candidateRerankerInitialized: Boolean = false
     private val candidateReranker: CandidateReranker by lazy {
+        candidateRerankerInitialized = true
         CandidateRerankerProvider.create(applicationContext)
     }
     @Volatile
@@ -2144,7 +2148,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     @Volatile
     private var latestChunkLattice: ChunkLattice? = null
     private val kanaTypoCorrectorLock = Any()
+    @Volatile
     private var idleMemoryReleaseJob: Job? = null
+    @Volatile
+    private var idlePrewarmJob: Job? = null
+    @Volatile
+    private var flickTypoPrewarmJob: Job? = null
     private var kanaTypoJob: Job? = null
     private val kanaTypoRequestId = AtomicLong(0L)
     private val kanaTypoCacheLock = Any()
@@ -3824,8 +3833,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         prepareEnglishDictionaryCacheInBackground()
-        if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true) {
-            runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK) }
+        if (CandidateRerankerProvider.isSupported && enableTypoCorrectionJapaneseFlickKeyboardPreference == true) {
+            try {
+                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
         }
         if (CandidateRerankerProvider.isSupported && appPreference.enable_joint_ime_reranker_preference) {
             runCatching { candidateReranker.syncEnabled(true) }
@@ -3887,14 +3901,43 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         inputSessionId: Long,
     ) {
         kanaKanjiEngineActivationJob?.cancel()
-        kanaKanjiEngineActivationJob = scope.launch {
-            if (awaitKanaKanjiEngineOrNull() == null) return@launch
-            if (inputSessionId != flickPreviewEditorSessionId) return@launch
+        if (kanaKanjiEngineReady.isCompleted && ::kanaKanjiEngine.isInitialized) {
+            kanaKanjiEngineActivationJob = null
+            if (inputSessionId != flickPreviewEditorSessionId) return
             if (kanaKanjiConversionSession == null) {
-                startKanaKanjiConversionSession(preferences.conversionBackend)
+                startKanaKanjiConversionSession(
+                    backend = preferences.conversionBackend,
+                    preserveActiveInput = true,
+                )
             }
             initializeMozcDictionaries(preferences)
-            refreshCandidateStripContent()
+            if (inputString.value.isEmpty()) {
+                refreshCandidateStripContent()
+            }
+            return
+        }
+        kanaKanjiEngineActivationJob = ioScope.launch {
+            if (awaitKanaKanjiEngineOrNull() == null) return@launch
+            withContext(Dispatchers.Main.immediate) {
+                if (inputSessionId != flickPreviewEditorSessionId) return@withContext
+                if (kanaKanjiConversionSession == null) {
+                    startKanaKanjiConversionSession(
+                        backend = preferences.conversionBackend,
+                        preserveActiveInput = true,
+                    )
+                }
+                initializeMozcDictionaries(preferences)
+                val currentInput = inputString.value
+                if (currentInput.isEmpty()) {
+                    refreshCandidateStripContent()
+                } else if (
+                    isInputViewActive &&
+                    !suppressSuggestions &&
+                    candidateRefreshCoordinator.requests.value.flag == CandidateShowFlag.Idle
+                ) {
+                    requestCandidateRefresh(CandidateShowFlag.Updating, currentInput)
+                }
+            }
         }
     }
 
@@ -4481,7 +4524,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flickInputPreviewCoordinator.cancel(restore = true)
         finishComposingText()
         candidateRequestTracker.invalidate()
-        candidateRefreshCoordinator.invalidate()
+        candidateRefreshCoordinator.invalidate { propagateCancelRevision(it.cancelRevision) }
         defaultInputFinalizeJob?.cancel()
         defaultInputFinalizeJob = null
         clearDirectCommitCompositionState("dictionary input target")
@@ -4867,7 +4910,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             backend = preferences.conversionBackend,
             editorMutationRevision = editorMutationRevision.current(),
         )
-        candidateRefreshCoordinator.restart()
+        candidateRefreshCoordinator.restart { propagateCancelRevision(it.cancelRevision) }
         activateKanaKanjiEngineWhenReady(
             preferences = preferences,
             inputSessionId = flickPreviewEditorSessionId,
@@ -4912,7 +4955,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun startKanaKanjiConversionSession(backend: ConversionBackend) {
+    private fun startKanaKanjiConversionSession(
+        backend: ConversionBackend,
+        preserveActiveInput: Boolean = false,
+    ) {
         conversionBackend = backend
         val nextSession = KanaKanjiConversionSession(
             engine = kanaKanjiEngine,
@@ -4923,11 +4969,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         replaceKanaKanjiConversionSession(nextSession)
-        candidateRequestTracker.restart(
-            backend = backend,
-            editorMutationRevision = editorMutationRevision.current(),
+        val hasActiveInputOrRefresh = preserveActiveInput && (
+            inputString.value.isNotEmpty() ||
+                candidateRefreshCoordinator.requests.value.flag != CandidateShowFlag.Idle
         )
-        candidateRefreshCoordinator.restart()
+        if (!hasActiveInputOrRefresh) {
+            candidateRequestTracker.restart(
+                backend = backend,
+                editorMutationRevision = editorMutationRevision.current(),
+            )
+            candidateRefreshCoordinator.restart { propagateCancelRevision(it.cancelRevision) }
+        }
     }
 
     private fun syncCustomKeyboardSuggestionPreference() {
@@ -5647,7 +5699,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     Timber.w(it, "Failed to load system user dictionary asynchronously")
                 }
                 withContext(Dispatchers.Main.immediate) {
-                    if (isInputViewActive) {
+                    if (isInputViewActive && inputString.value.isNotEmpty()) {
                         requestCandidateRefresh(CandidateShowFlag.Updating)
                     }
                 }
@@ -5682,6 +5734,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun applyDictionaryOverrideRevisionIfNeeded() {
+        if (!::dictionaryOverrideStore.isInitialized || !::dictionarySourceResolver.isInitialized) return
         val currentRevision = dictionaryOverrideStore.currentRevision
         val englishReadingEnabled =
             dictionarySourceResolver.resolveCategoryLoadState(DictionaryCategory.ENGLISH_READING) !=
@@ -5770,7 +5823,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         englishDictionaryCachePrepared = false
                         warmUpEnglishEngineForCurrentMode(currentInputEditorInfo)
                     }
-                    if (isInputViewActive) {
+                    if (isInputViewActive && inputString.value.isNotEmpty()) {
                         requestCandidateRefresh(CandidateShowFlag.Updating)
                     }
                 }
@@ -7586,7 +7639,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         gemmaMediaPanelController?.onInputViewHidden()
         gemmaHandwritingController?.onInputViewHidden()
         candidateRequestTracker.invalidate()
-        candidateRefreshCoordinator.invalidate()
+        candidateRefreshCoordinator.invalidate { propagateCancelRevision(it.cancelRevision) }
         defaultInputFinalizeJob?.cancel()
         defaultInputFinalizeJob = null
         super.onFinishInputView(finishingInput)
@@ -7670,6 +7723,27 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun ensureFlickTypoCorrectorPrewarmedAsync() {
+        if (!CandidateRerankerProvider.isSupported ||
+            enableTypoCorrectionJapaneseFlickKeyboardPreference != true
+        ) {
+            return
+        }
+        if (flickTypoCorrectorInstance?.isInitialized == true ||
+            flickTypoPrewarmJob?.isActive == true
+        ) {
+            return
+        }
+        flickTypoPrewarmJob = ioScope.launch {
+            try {
+                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun cancelIdleMemoryReleaseAndPrewarm() {
         idleMemoryReleaseJob?.cancel()
         idleMemoryReleaseJob = null
@@ -7681,24 +7755,55 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) {
             return
         }
-        ioScope.launch {
-            runCatching { kanaKanjiEngine.prewarmNativeEngine() }
-            if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
-                flickTypoCorrectorInstance == null
-            ) {
-                runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK) }
+        // Deduplicate back-to-back calls from onStartInputView() and onWindowShown() so
+        // native dictionary / Layer B / Nazuna warmup never runs twice concurrently.
+        if (idlePrewarmJob?.isActive == true) {
+            return
+        }
+        idlePrewarmJob = ioScope.launch {
+            try {
+                kanaKanjiEngine.prewarmNativeEngine()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
             }
+            ensureActive()
+            if (CandidateRerankerProvider.isSupported &&
+                enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
+                flickTypoCorrectorInstance?.isInitialized != true
+            ) {
+                try {
+                    getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
+            }
+            ensureActive()
             if (CandidateRerankerProvider.isSupported &&
                 appPreference.enable_joint_ime_reranker_preference &&
                 !candidateReranker.isReady
             ) {
-                runCatching { candidateReranker.syncEnabled(true) }
+                try {
+                    candidateReranker.syncEnabled(true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
             }
         }
     }
 
     private suspend fun releaseIdleMemoryNow(reason: String) {
         Timber.i("IMEService: releasing idle resident memory (reason=%s)", reason)
+        idlePrewarmJob?.let { job ->
+            idlePrewarmJob = null
+            job.cancelAndJoin()
+        }
+        flickTypoPrewarmJob?.let { job ->
+            flickTypoPrewarmJob = null
+            job.cancelAndJoin()
+        }
         if (CandidateRerankerProvider.isSupported && candidateReranker.isReady) {
             runCatching { candidateReranker.syncEnabled(false) }
         }
@@ -7723,6 +7828,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardLayoutInflation.clear(this)
         idleMemoryReleaseJob?.cancel()
         idleMemoryReleaseJob = null
+        idlePrewarmJob?.cancel()
+        idlePrewarmJob = null
+        flickTypoPrewarmJob?.cancel()
+        flickTypoPrewarmJob = null
         if (::englishEngine.isInitialized) {
             englishEngine.setInteractiveGrammarWarmupListener(null)
         }
@@ -20575,7 +20684,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     @OptIn(FlowPreview::class)
-    private fun startScope(mainView: MainLayoutBinding) = scope.launch {
+    private fun startScope(mainView: MainLayoutBinding) = scope.launch(Dispatchers.Main.immediate) {
         launch(Dispatchers.Main.immediate) {
             var prevFlag: CandidateShowFlag? = null
             candidateRefreshRequests.collectLatest { request ->
@@ -20762,7 +20871,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             }
                         }
                         try {
-                            setSuggestionOnView(insertString, mainView)
+                            setSuggestionOnView(insertString, mainView, expectedRevision = request.cancelRevision)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -21199,7 +21308,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
         }
 
-        launch {
+        launch(Dispatchers.Main.immediate) {
             inputString.collect { string ->
                 (listOfNotNull(mainLayoutBinding?.morseView, floatingKeyboardBinding?.morseViewFloating) +
                     splitInputs.values.map { it.binding.morseViewFloating }).distinct().forEach { it.hasComposingText = string.isNotEmpty() }
@@ -21561,8 +21670,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidates: List<Candidate>,
         token: CandidateRequestToken? = null,
         prefetchedKanaTypoTopK: Deferred<KanaTypoTopKResult?>? = null,
+        expectedRevision: Long = 0L,
     ): List<Candidate>? {
         if (!shouldApplyCandidateResult(insertString, token)) {
+            prefetchedKanaTypoTopK?.cancel()
             return null
         }
         val localCandidates = candidates.withoutZenzLiveSlot(insertString)
@@ -21619,9 +21730,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             candidateReranker.unload()
         }
 
+        val layerBReady = flickTypoCorrectorInstance?.isInitialized == true
+        if (neuralCorrectionActiveForMode && !layerBReady) {
+            // Warm up Layer B off the critical path so the first keystrokes after startup
+            // or 30s idle release never block candidate display waiting for 4.8MB model load.
+            ensureFlickTypoCorrectorPrewarmedAsync()
+        }
         val shouldRunLayerBInline = kanaTypoMode != null &&
             !isHenkan.get() &&
             neuralCorrectionActiveForMode &&
+            layerBReady &&
             (!jointRerankerEnabled || insertString.length >= 3)
 
         val cachedResult = if (kanaTypoMode != null && neuralCorrectionActiveForMode) {
@@ -21643,6 +21761,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 originalDisplayedCandidates = displayedCandidates,
                 token = token,
                 prefetchedTopK = prefetchedKanaTypoTopK,
+                expectedRevision = expectedRevision,
             )
         } else {
             prefetchedKanaTypoTopK?.cancel()
@@ -21735,7 +21854,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
             if (basePool.size > 1) {
                 candidateReranker.getCachedRerank(lc, rc, insertString, rerankerStyle, basePool)
-                    ?: runCatching {
+                    ?: try {
                         candidateReranker.rerank(
                             leftContext = lc,
                             rightContext = rc,
@@ -21743,8 +21862,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             style = rerankerStyle,
                             candidates = basePool,
                             timeoutMs = CandidateReranker.INLINE_TIMEOUT_MS,
+                            expectedRevision = expectedRevision,
                         )
-                    }.getOrNull()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        null
+                    }
             } else {
                 null
             }
@@ -22028,19 +22152,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             writtenComposing?.length ?: 0,
             recentComposing.maxOfOrNull { it.length } ?: 0,
         ) + 8
-        val leftRaw = runCatching {
-            currentInputConnection?.getTextBeforeCursor(
-                CandidateReranker.MAX_LEFT_CONTEXT_CHARS + extraStripLen,
-                0,
-            )?.toString().orEmpty()
-        }.getOrDefault("")
-        val rightRaw = runCatching {
-            currentInputConnection?.getTextAfterCursor(
-                CandidateReranker.MAX_RIGHT_CONTEXT_CHARS + tailText.length + 8,
-                0,
-            )?.toString().orEmpty()
-        }.getOrDefault("")
-        return RerankerContextSanitizer.extractContext(
+        val ic = currentInputConnection
+        var ipcSucceeded = ic != null
+        val leftRaw = if (ic != null) {
+            runCatching {
+                ic.getTextBeforeCursor(
+                    CandidateReranker.MAX_LEFT_CONTEXT_CHARS + extraStripLen,
+                    0,
+                )?.toString().orEmpty()
+            }.getOrElse {
+                ipcSucceeded = false
+                ""
+            }
+        } else {
+            ""
+        }
+        val rightRaw = if (ic != null) {
+            runCatching {
+                ic.getTextAfterCursor(
+                    CandidateReranker.MAX_RIGHT_CONTEXT_CHARS + tailText.length + 8,
+                    0,
+                )?.toString().orEmpty()
+            }.getOrElse {
+                ipcSucceeded = false
+                ""
+            }
+        } else {
+            ""
+        }
+        val extracted = RerankerContextSanitizer.extractContext(
             leftRaw = leftRaw,
             rightRaw = rightRaw,
             insertString = insertString,
@@ -22049,6 +22189,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             recentComposingCandidates = recentComposing,
             tailText = tailText,
         )
+        if (ipcSucceeded) {
+            rerankerAnchorContext = extracted
+        }
+        return extracted
     }
 
     private suspend fun resolvePreConversionKanaTypoCorrectionInline(
@@ -22061,19 +22205,25 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         originalDisplayedCandidates: List<Candidate>,
         token: CandidateRequestToken?,
         prefetchedTopK: Deferred<KanaTypoTopKResult?>? = null,
+        expectedRevision: Long = 0L,
     ): CachedKanaTypoResult? {
         val omissionOffsetScore = appPreference.omission_search_offset_score_preference
         val flickOffsetScore =
             enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 3000
         val totalStartNs = System.nanoTime()
 
-        val protectedByUserOrLearned = withContext(Dispatchers.Default) {
+        val protectedByUserOrLearned =
             KanaTypoUserProtection.isProtectedByOriginalCandidates(insertString, originalDisplayedCandidates) ||
-                runCatching {
-                    userDictionaryRepository.exactMatchesForConversion(insertString).isNotEmpty() ||
-                        (learnedRepositoryForSuggestion()?.findExactMatchesForConversion(insertString)?.isNotEmpty() == true)
-                }.getOrDefault(false)
-        }
+                withContext(Dispatchers.Default) {
+                    try {
+                        userDictionaryRepository.exactMatchesForConversion(insertString).isNotEmpty() ||
+                            (learnedRepositoryForSuggestion()?.findExactMatchesForConversion(insertString)?.isNotEmpty() == true)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
         if (protectedByUserOrLearned) {
             prefetchedTopK?.cancel()
             val empty = CachedKanaTypoResult(emptyList(), emptyList())
@@ -22082,21 +22232,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         val topK = if (prefetchedTopK != null) {
-            runCatching { prefetchedTopK.await() }.getOrNull()
+            try {
+                prefetchedTopK.await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
         } else {
-            runCatching {
+            try {
                 getOrCreateKanaTypoCorrector(mode).correctTopK(
                     rawReading = insertString,
                     mode = mode,
                     spatialPriors = spatialPriors,
                     maxPass2Candidates = 1,
                     maxReturnedCandidates = 3,
+                    expectedRevision = expectedRevision,
                 )
-            }.onFailure { error ->
-                if (error !is CancellationException) {
-                    Timber.d(error, "KanaTypoCorrector skipped for mode=%s", mode)
-                }
-            }.getOrNull()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                Timber.d(error, "KanaTypoCorrector skipped for mode=%s", mode)
+                null
+            }
         } ?: return null
 
         if (!shouldApplyCandidateResult(insertString, token)) return null
@@ -23865,6 +24023,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         var lastRequestInput: String = ""
     }
 
+    private fun propagateCancelRevision(cancelRevision: Long) {
+        // Lock-free cooperative cancellation into C++ Backward A*, Layer B, and Nazuna (~10 ns each)
+        kanaKanjiConversionSession?.setCancelRevision(cancelRevision)
+        flickTypoCorrectorInstance?.setCancelRevision(cancelRevision)
+        if (candidateRerankerInitialized) {
+            candidateReranker.setCancelRevision(cancelRevision)
+        }
+    }
+
     private fun requestCandidateRefresh(
         flag: CandidateShowFlag,
         input: String = inputString.value,
@@ -23872,8 +24039,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidateRefreshCoordinator.request(input = input, flag = flag) { req ->
             FlickLatencyTelemetry.lastRequestInput = input
             FlickLatencyTelemetry.lastRequestPublishedNs = req.publishedAtNanos
-            // Phase 3: lock-free cooperative cancellation into C++ Backward A* (~10 ns)
-            kanaKanjiConversionSession?.setCancelRevision(req.revision)
+            propagateCancelRevision(req.cancelRevision)
         }
     }
 
@@ -30484,7 +30650,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private suspend fun setSuggestionOnView(
-        inputString: String, mainView: MainLayoutBinding
+        inputString: String,
+        mainView: MainLayoutBinding,
+        expectedRevision: Long = candidateRefreshCoordinator.requests.value.cancelRevision,
     ) {
         Timber.d("setSuggestionOnView: tabPosition first: $inputString $suggestionClickNum")
         if (inputString.isEmpty() || suppressSuggestions || suggestionClickNum > 0) return
@@ -30501,7 +30669,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             backend = conversionBackend,
             editorMutationRevision = editorMutationRevision.current(),
         )
-        setCandidatesForMode(inputString, mainView, mode, token)
+        setCandidatesForMode(inputString, mainView, mode, token, expectedRevision)
         Timber.d("setSuggestionOnView auto: $inputString $stringInTail $tabPosition $bunsetsuPositionList ${isHenkan.get()} $henkanPressedWithBunsetsuDetect $bunsetusMultipleDetect")
     }
 
@@ -30510,6 +30678,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView: MainLayoutBinding,
         mode: CandidateQueryMode,
         token: CandidateRequestToken,
+        expectedRevision: Long = 0L,
     ) {
         val context = zenzCorrectionContextForQuery(mode)
         val pending = context?.takeIf { ZenzInputPolicy.enabledMask(it.options) != 0 }?.let {
@@ -30519,9 +30688,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingZenzReading = pending
         try {
             when (mode) {
-                CandidateQueryMode.NO_TAB_DEFAULT -> setCandidatesOriginal(input, mainView, token)
-                CandidateQueryMode.PREDICTION -> setCandidates(input, mainView, token)
-                CandidateQueryMode.CONVERSION -> setCandidatesWithoutPrediction(input, mainView, token)
+                CandidateQueryMode.NO_TAB_DEFAULT -> setCandidatesOriginal(input, mainView, token, expectedRevision)
+                CandidateQueryMode.PREDICTION -> setCandidates(input, mainView, token, expectedRevision)
+                CandidateQueryMode.CONVERSION -> setCandidatesWithoutPrediction(input, mainView, token, expectedRevision)
                 CandidateQueryMode.EISUKANA -> setCandidatesEnglishKana(input, token)
             }
         } finally {
@@ -30565,6 +30734,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String,
         mode: CandidateQueryMode,
         token: CandidateRequestToken,
+        expectedRevision: Long = 0L,
     ): String? {
         if (mode == CandidateQueryMode.EISUKANA) return null
         if (!shouldStartLiveConversion(insertString) || hasConvertedKatakana) return null
@@ -30606,7 +30776,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1900,
                     beamWidth = conversionBeamWidth,
                     predictionConfig = predictionConfig.copy(blockForEnglishGrammar = false),
-                    expectedRevision = candidateRefreshCoordinator.requests.value.revision,
+                    expectedRevision = expectedRevision.takeIf { it > 0L }
+                        ?: candidateRefreshCoordinator.requests.value.cancelRevision,
                 )
             )
             FlickLatencyTelemetry.lastBest1CoreNs = System.nanoTime() - t0
@@ -30622,118 +30793,61 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return if (applied) getCandidateCommitString(preview) else null
     }
 
+    private fun CoroutineScope.prefetchLayerBTopKIfEligible(
+        insertString: String,
+        expectedRevision: Long,
+    ): Deferred<KanaTypoTopKResult?>? {
+        if (
+            currentInputModeForSession != InputMode.ModeJapanese ||
+            currentInputType in passwordTypes ||
+            stringInTail.get().isNotEmpty() ||
+            isHenkan.get() ||
+            !CandidateRerankerProvider.isSupported ||
+            enableTypoCorrectionJapaneseFlickKeyboardPreference != true ||
+            insertString.length !in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS ||
+            resolveKanaTypoMode() != KanaTypoMode.FLICK
+        ) {
+            return null
+        }
+        if (flickTypoCorrectorInstance?.isInitialized != true) {
+            ensureFlickTypoCorrectorPrewarmedAsync()
+            return null
+        }
+        val priors = spatialTouchBuffer.buildPriorsForReading(
+            normalizedReading = KanaInputNormalizer.normalize(insertString),
+            mode = KanaTypoMode.FLICK,
+        )
+        val omissionOn = appPreference.omission_search_preference == true
+        val sig = spatialTouchBuffer.spatialCacheSignature(priors) +
+            (if (omissionOn) "|O1" else "|O0") +
+            "|F1" +
+            "|U${userDictionaryRepository.conversionRevision}|L${learnRepository.conversionRevision}"
+        if (getCachedKanaTypoCorrections(KanaTypoMode.FLICK, insertString, sig) != null) {
+            return null
+        }
+        return async(kanaTypoDispatcher) {
+            try {
+                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).correctTopK(
+                    rawReading = insertString,
+                    mode = KanaTypoMode.FLICK,
+                    spatialPriors = priors,
+                    maxPass2Candidates = 1,
+                    maxReturnedCandidates = 3,
+                    expectedRevision = expectedRevision,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
     private suspend fun setCandidates(
         insertString: String,
         mainView: MainLayoutBinding,
         token: CandidateRequestToken,
-    ) {
-        val requestToken = beginZenzRerankRequest()
-        if (
-            zenzEnableStatePreference == true &&
-            hasHardwareKeyboardConnected != true &&
-            zenzRerankPreference != true
-        ) {
-            emitZenzLiveRequest(insertString, token)
-        }
-        val appliedPreviewCommit = tryApplyInstantLiveConversionPreview(
-            insertString = insertString,
-            mode = CandidateQueryMode.PREDICTION,
-            token = token,
-        )
-        val candidates = getSuggestionList(insertString, mainView, token)
-        val filtered = if (stringInTail.get().isNotEmpty()) {
-            candidates.filter { it.effectiveLength == insertString.length }
-        } else {
-            candidates
-        }
-        val rerankPlan = prepareZenzRerankPlan(insertString, filtered)
-        val cachedReranked = rerankPlan?.let { getCachedZenzRerank(it.cacheKey) }
-        val displayedCandidates = cachedReranked ?: filtered
-        if (!shouldApplyCandidateResult(insertString, token)) {
-            return
-        }
-        val shouldApplyLiveConversion =
-            shouldStartLiveConversion(insertString) && !hasConvertedKatakana
-        val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
-            appPreference.enable_joint_ime_reranker_preference &&
-            candidateReranker.isReady &&
-            insertString.length >= 2
-        val applyLiveConversionBeforeCandidateStrip =
-            shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L && !jointRerankerMayReorder
-        if (applyLiveConversionBeforeCandidateStrip) {
-            val topCandidate = candidateForAutomaticApplication(insertString, displayedCandidates.firstOrNull())
-            val alreadyAppliedSame = appliedPreviewCommit != null &&
-                topCandidate != null &&
-                getCandidateCommitString(topCandidate) == appliedPreviewCommit
-            if (!alreadyAppliedSame) {
-                delayBeforeApplyingLiveConversion()
-                if (!shouldApplyCandidateResult(insertString, token)) return
-                if (!applyFirstSuggestionOnMainIfCurrent(
-                        insertString = insertString,
-                        candidate = topCandidate,
-                        token = token,
-                    )
-                ) return
-            }
-        }
-        val effectiveDisplayedCandidates = updateDisplayedCandidates(
-            insertString = insertString,
-            candidates = displayedCandidates,
-            token = token,
-        ) ?: return
-
-        if (shouldApplyLiveConversion && !applyLiveConversionBeforeCandidateStrip) {
-            delayBeforeApplyingLiveConversion()
-            if (!shouldApplyCandidateResult(insertString, token)) {
-                return
-            }
-            if (!applyFirstSuggestionOnMainIfCurrent(
-                    insertString = insertString,
-                    candidate = candidateForAutomaticApplication(
-                        insertString,
-                        effectiveDisplayedCandidates.firstOrNull(),
-                    ),
-                    token = token,
-                )
-            ) {
-                return
-            }
-        } else if (isLiveConversionEnable != true && !hasConvertedKatakana && henkanPressedWithBunsetsuDetect) {
-            if (!shouldApplyCandidateResult(insertString, token)) {
-                return
-            }
-            if (!applyFirstSuggestionOnMainIfCurrent(
-                    insertString = insertString,
-                    candidate = composeUtilityCandidates(
-                        insertString,
-                        effectiveDisplayedCandidates,
-                    ).firstOrNull(),
-                    token = token,
-                )
-            ) {
-                return
-            }
-        }
-        Timber.d("setCandidates called: $bunsetusMultipleDetect $bunsetsuPositionList i:[$insertString] s:[$stringInTail]")
-        updateBunsetsuSpaceKeyIfNeededOnMain(mainView, effectiveDisplayedCandidates, insertString)
-
-        if (rerankPlan != null && cachedReranked == null) {
-            maybeLaunchZenzRerank(
-                requestToken = requestToken,
-                insertString = insertString,
-                baseCandidates = filtered,
-                plan = rerankPlan,
-                mainView = mainView,
-                candidateToken = token,
-            )
-        }
-
-    }
-
-    private suspend fun setCandidatesOriginal(
-        insertString: String,
-        mainView: MainLayoutBinding,
-        token: CandidateRequestToken,
+        expectedRevision: Long = 0L,
     ) = coroutineScope {
         val requestToken = beginZenzRerankRequest()
         if (
@@ -30743,55 +30857,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) {
             emitZenzLiveRequest(insertString, token)
         }
-        // Overlap Layer B neural typo inference (1-5ms on dedicated KanaTypoInference thread)
-        // with Layer A conversion so Layer B neural latency is hidden behind Layer A.
-        val prefetchedLayerBTopK: Deferred<KanaTypoTopKResult?>? = if (
-            currentInputModeForSession == InputMode.ModeJapanese &&
-            currentInputType !in passwordTypes &&
-            stringInTail.get().isEmpty() &&
-            !isHenkan.get() &&
-            CandidateRerankerProvider.isSupported &&
-            enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
-            insertString.length in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS &&
-            resolveKanaTypoMode() == KanaTypoMode.FLICK
-        ) {
-            val priors = spatialTouchBuffer.buildPriorsForReading(
-                normalizedReading = KanaInputNormalizer.normalize(insertString),
-                mode = KanaTypoMode.FLICK,
-            )
-            val omissionOn = appPreference.omission_search_preference == true
-            val sig = spatialTouchBuffer.spatialCacheSignature(priors) +
-                (if (omissionOn) "|O1" else "|O0") +
-                "|F1" +
-                "|U${userDictionaryRepository.conversionRevision}|L${learnRepository.conversionRevision}"
-            if (getCachedKanaTypoCorrections(KanaTypoMode.FLICK, insertString, sig) == null) {
-                async(kanaTypoDispatcher) {
-                    runCatching {
-                        getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).correctTopK(
-                            rawReading = insertString,
-                            mode = KanaTypoMode.FLICK,
-                            spatialPriors = priors,
-                            maxPass2Candidates = 1,
-                            maxReturnedCandidates = 3,
-                        )
-                    }.getOrNull()
-                }
-            } else {
-                null
-            }
-        } else {
-            null
-        }
+        val prefetchedLayerBTopK = prefetchLayerBTopKIfEligible(insertString, expectedRevision)
+        try {
         val appliedPreviewCommit = tryApplyInstantLiveConversionPreview(
             insertString = insertString,
-            mode = CandidateQueryMode.NO_TAB_DEFAULT,
+            mode = CandidateQueryMode.PREDICTION,
             token = token,
+            expectedRevision = expectedRevision,
         )
-        val candidates = if (currentInputModeForSession == InputMode.ModeEnglish) {
-            getSuggestionList(insertString, mainView, token)
-        } else {
-            getSuggestionListOriginal(insertString, mainView, token)
-        }
+        val candidates = getSuggestionList(insertString, mainView, token, expectedRevision)
         val filtered = if (stringInTail.get().isNotEmpty()) {
             candidates.filter { it.effectiveLength == insertString.length }
         } else {
@@ -30801,7 +30875,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val cachedReranked = rerankPlan?.let { getCachedZenzRerank(it.cacheKey) }
         val displayedCandidates = cachedReranked ?: filtered
         if (!shouldApplyCandidateResult(insertString, token)) {
-            prefetchedLayerBTopK?.cancel()
             return@coroutineScope
         }
         val shouldApplyLiveConversion =
@@ -30820,7 +30893,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (!alreadyAppliedSame) {
                 delayBeforeApplyingLiveConversion()
                 if (!shouldApplyCandidateResult(insertString, token)) {
-                    prefetchedLayerBTopK?.cancel()
                     return@coroutineScope
                 }
                 if (!applyFirstSuggestionOnMainIfCurrent(
@@ -30829,7 +30901,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         token = token,
                     )
                 ) {
-                    prefetchedLayerBTopK?.cancel()
                     return@coroutineScope
                 }
             }
@@ -30839,6 +30910,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             candidates = displayedCandidates,
             token = token,
             prefetchedKanaTypoTopK = prefetchedLayerBTopK,
+            expectedRevision = expectedRevision,
         ) ?: return@coroutineScope
 
         if (shouldApplyLiveConversion && !applyLiveConversionBeforeCandidateStrip) {
@@ -30886,12 +30958,143 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 candidateToken = token,
             )
         }
+        } finally {
+            prefetchedLayerBTopK?.cancel()
+        }
+
+    }
+
+    private suspend fun setCandidatesOriginal(
+        insertString: String,
+        mainView: MainLayoutBinding,
+        token: CandidateRequestToken,
+        expectedRevision: Long = 0L,
+    ) = coroutineScope {
+        val requestToken = beginZenzRerankRequest()
+        if (
+            zenzEnableStatePreference == true &&
+            hasHardwareKeyboardConnected != true &&
+            zenzRerankPreference != true
+        ) {
+            emitZenzLiveRequest(insertString, token)
+        }
+        // Overlap Layer B neural typo inference (1-5ms on dedicated KanaTypoInference thread)
+        // with Layer A conversion so Layer B neural latency is hidden behind Layer A.
+        val prefetchedLayerBTopK = prefetchLayerBTopKIfEligible(insertString, expectedRevision)
+        try {
+        val appliedPreviewCommit = tryApplyInstantLiveConversionPreview(
+            insertString = insertString,
+            mode = CandidateQueryMode.NO_TAB_DEFAULT,
+            token = token,
+            expectedRevision = expectedRevision,
+        )
+        val candidates = if (currentInputModeForSession == InputMode.ModeEnglish) {
+            getSuggestionList(insertString, mainView, token, expectedRevision)
+        } else {
+            getSuggestionListOriginal(insertString, mainView, token, expectedRevision)
+        }
+        val filtered = if (stringInTail.get().isNotEmpty()) {
+            candidates.filter { it.effectiveLength == insertString.length }
+        } else {
+            candidates
+        }
+        val rerankPlan = prepareZenzRerankPlan(insertString, filtered)
+        val cachedReranked = rerankPlan?.let { getCachedZenzRerank(it.cacheKey) }
+        val displayedCandidates = cachedReranked ?: filtered
+        if (!shouldApplyCandidateResult(insertString, token)) {
+            return@coroutineScope
+        }
+        val shouldApplyLiveConversion =
+            shouldStartLiveConversion(insertString) && !hasConvertedKatakana
+        val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
+            appPreference.enable_joint_ime_reranker_preference &&
+            candidateReranker.isReady &&
+            insertString.length >= 2
+        val applyLiveConversionBeforeCandidateStrip =
+            shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L && !jointRerankerMayReorder
+        if (applyLiveConversionBeforeCandidateStrip) {
+            val topCandidate = candidateForAutomaticApplication(insertString, displayedCandidates.firstOrNull())
+            val alreadyAppliedSame = appliedPreviewCommit != null &&
+                topCandidate != null &&
+                getCandidateCommitString(topCandidate) == appliedPreviewCommit
+            if (!alreadyAppliedSame) {
+                delayBeforeApplyingLiveConversion()
+                if (!shouldApplyCandidateResult(insertString, token)) {
+                    return@coroutineScope
+                }
+                if (!applyFirstSuggestionOnMainIfCurrent(
+                        insertString = insertString,
+                        candidate = topCandidate,
+                        token = token,
+                    )
+                ) {
+                    return@coroutineScope
+                }
+            }
+        }
+        val effectiveDisplayedCandidates = updateDisplayedCandidates(
+            insertString = insertString,
+            candidates = displayedCandidates,
+            token = token,
+            prefetchedKanaTypoTopK = prefetchedLayerBTopK,
+            expectedRevision = expectedRevision,
+        ) ?: return@coroutineScope
+
+        if (shouldApplyLiveConversion && !applyLiveConversionBeforeCandidateStrip) {
+            delayBeforeApplyingLiveConversion()
+            if (!shouldApplyCandidateResult(insertString, token)) {
+                return@coroutineScope
+            }
+            if (!applyFirstSuggestionOnMainIfCurrent(
+                    insertString = insertString,
+                    candidate = candidateForAutomaticApplication(
+                        insertString,
+                        effectiveDisplayedCandidates.firstOrNull(),
+                    ),
+                    token = token,
+                )
+            ) {
+                return@coroutineScope
+            }
+        } else if (isLiveConversionEnable != true && !hasConvertedKatakana && henkanPressedWithBunsetsuDetect) {
+            if (!shouldApplyCandidateResult(insertString, token)) {
+                return@coroutineScope
+            }
+            if (!applyFirstSuggestionOnMainIfCurrent(
+                    insertString = insertString,
+                    candidate = composeUtilityCandidates(
+                        insertString,
+                        effectiveDisplayedCandidates,
+                    ).firstOrNull(),
+                    token = token,
+                )
+            ) {
+                return@coroutineScope
+            }
+        }
+        Timber.d("setCandidates called: $bunsetusMultipleDetect $bunsetsuPositionList i:[$insertString] s:[$stringInTail]")
+        updateBunsetsuSpaceKeyIfNeededOnMain(mainView, effectiveDisplayedCandidates, insertString)
+
+        if (rerankPlan != null && cachedReranked == null) {
+            maybeLaunchZenzRerank(
+                requestToken = requestToken,
+                insertString = insertString,
+                baseCandidates = filtered,
+                plan = rerankPlan,
+                mainView = mainView,
+                candidateToken = token,
+            )
+        }
+        } finally {
+            prefetchedLayerBTopK?.cancel()
+        }
     }
 
     private suspend fun setCandidatesWithoutPrediction(
         insertString: String,
         mainView: MainLayoutBinding,
         token: CandidateRequestToken,
+        expectedRevision: Long = 0L,
     ) {
         beginZenzRerankRequest()
         clearZenzLiveSlot("candidate tab without Zenz live")
@@ -30899,8 +31102,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             insertString = insertString,
             mode = CandidateQueryMode.CONVERSION,
             token = token,
+            expectedRevision = expectedRevision,
         )
-        val candidates = getSuggestionListWithoutPrediction(insertString, token)
+        val candidates = getSuggestionListWithoutPrediction(insertString, token, expectedRevision)
         val filtered = if (stringInTail.get().isNotEmpty()) {
             candidates.filter { it.effectiveLength == insertString.length }
         } else {
@@ -30913,6 +31117,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             insertString = insertString,
             candidates = filtered,
             token = token,
+            expectedRevision = expectedRevision,
         ) ?: return
         if (shouldStartLiveConversion(insertString) && !hasConvertedKatakana) {
             val topCandidate = candidateForAutomaticApplication(insertString, effectiveDisplayedCandidates.firstOrNull())
@@ -31020,6 +31225,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String,
         mainView: MainLayoutBinding,
         token: CandidateRequestToken,
+        expectedRevision: Long = 0L,
     ): List<Candidate> = coroutineScope {
         // Avoid spawning Dispatchers.IO coroutines on every keystroke when in-memory personal
         // dictionary/template/macro snapshots are already warm and have no matching rows.
@@ -31109,6 +31315,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 input = insertString,
                 mode = CandidateQueryMode.NO_TAB_DEFAULT,
                 learnRepository = suggestionLearnRepository,
+                expectedRevision = expectedRevision,
             )
         }
         recordZenzReading(insertString, token, zenzContext, coreResult)
@@ -31160,6 +31367,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String,
         mainView: MainLayoutBinding,
         token: CandidateRequestToken? = null,
+        expectedRevision: Long = 0L,
     ): List<Candidate> = measureDebugStage("IMEService.getSuggestionList") { coroutineScope {
         // Avoid spawning Dispatchers.IO coroutines on every keystroke when in-memory personal
         // dictionary/template/macro snapshots are already warm and have no matching rows.
@@ -31261,6 +31469,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     input = insertString,
                     mode = mode,
                     learnRepository = suggestionLearnRepository,
+                    expectedRevision = expectedRevision,
                 )
             }
         }
@@ -31349,6 +31558,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private suspend fun getSuggestionListWithoutPrediction(
         insertString: String,
         token: CandidateRequestToken,
+        expectedRevision: Long = 0L,
     ): List<Candidate> {
         val resultFromUserDictionary = if (isUserDictionaryEnable == true) {
             withContext(Dispatchers.IO) {
@@ -31411,6 +31621,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 input = insertString,
                 mode = CandidateQueryMode.CONVERSION,
                 learnRepository = suggestionLearnRepository,
+                expectedRevision = expectedRevision,
             )
         }
         recordZenzReading(insertString, token, zenzContext, coreResult)
@@ -31470,7 +31681,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (isInputViewActive && inputString.value.isNotEmpty()) {
             requestCandidateRefresh(CandidateShowFlag.Updating)
         } else {
-            candidateRefreshCoordinator.invalidate()
+            candidateRefreshCoordinator.invalidate { propagateCancelRevision(it.cancelRevision) }
         }
     }
 
@@ -31554,6 +31765,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (isCurrentInputTypePasswordOrEmailForZeroQuery()) return emptyMap()
         val prevToken = resolveActiveBigramPrevToken() ?: return emptyMap()
         val activeLearningStrength = learningStrength
+        learnBigramRepository.lookupContextBonusesIfCached(
+            prevOut = prevToken,
+            nextInput = input,
+            strength = activeLearningStrength,
+        )?.let { return it }
         return withContext(Dispatchers.IO) {
             learnBigramRepository.lookupContextBonuses(
                 prevOut = prevToken,
@@ -31667,6 +31883,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         learnRepository: LearnRepository?,
         minNBestOverride: Int = 0,
         collectChunkLatticeOverride: Boolean = false,
+        expectedRevision: Long = 0L,
     ): KanaKanjiQueryResult {
         val coreEngineReady = kanaKanjiEngineReady.isCompleted &&
             systemUserDictionaryLoadJob?.isActive != true
@@ -31738,7 +31955,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 collectChunkLattice = collectChunkLatticeOverride,
                 dateCandidateConfig = dateCandidateConfig,
                 spatialPriors = flickSpatialPriors,
-                expectedRevision = candidateRefreshCoordinator.requests.value.revision,
+                expectedRevision = expectedRevision.takeIf { it > 0L }
+                    ?: candidateRefreshCoordinator.requests.value.cancelRevision,
             )
         )
         val sessionQueryDoneNs = System.nanoTime()
