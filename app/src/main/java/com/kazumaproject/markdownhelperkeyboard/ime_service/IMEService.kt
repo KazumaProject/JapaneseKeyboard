@@ -502,6 +502,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -2063,7 +2064,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     @Volatile
     private var latestChunkLattice: ChunkLattice? = null
     private val kanaTypoCorrectorLock = Any()
+    @Volatile
     private var idleMemoryReleaseJob: Job? = null
+    @Volatile
+    private var idlePrewarmJob: Job? = null
+    @Volatile
+    private var flickTypoPrewarmJob: Job? = null
     private var kanaTypoJob: Job? = null
     private val kanaTypoRequestId = AtomicLong(0L)
     private val kanaTypoCacheLock = Any()
@@ -3742,8 +3748,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         prepareEnglishDictionaryCacheInBackground()
-        if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true) {
-            runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK) }
+        if (CandidateRerankerProvider.isSupported && enableTypoCorrectionJapaneseFlickKeyboardPreference == true) {
+            try {
+                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
         }
         if (CandidateRerankerProvider.isSupported && appPreference.enable_joint_ime_reranker_preference) {
             runCatching { candidateReranker.syncEnabled(true) }
@@ -3805,14 +3816,43 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         inputSessionId: Long,
     ) {
         kanaKanjiEngineActivationJob?.cancel()
-        kanaKanjiEngineActivationJob = scope.launch {
-            if (awaitKanaKanjiEngineOrNull() == null) return@launch
-            if (inputSessionId != flickPreviewEditorSessionId) return@launch
+        if (kanaKanjiEngineReady.isCompleted && ::kanaKanjiEngine.isInitialized) {
+            kanaKanjiEngineActivationJob = null
+            if (inputSessionId != flickPreviewEditorSessionId) return
             if (kanaKanjiConversionSession == null) {
-                startKanaKanjiConversionSession(preferences.conversionBackend)
+                startKanaKanjiConversionSession(
+                    backend = preferences.conversionBackend,
+                    preserveActiveInput = true,
+                )
             }
             initializeMozcDictionaries(preferences)
-            refreshCandidateStripContent()
+            if (inputString.value.isEmpty()) {
+                refreshCandidateStripContent()
+            }
+            return
+        }
+        kanaKanjiEngineActivationJob = ioScope.launch {
+            if (awaitKanaKanjiEngineOrNull() == null) return@launch
+            withContext(Dispatchers.Main.immediate) {
+                if (inputSessionId != flickPreviewEditorSessionId) return@withContext
+                if (kanaKanjiConversionSession == null) {
+                    startKanaKanjiConversionSession(
+                        backend = preferences.conversionBackend,
+                        preserveActiveInput = true,
+                    )
+                }
+                initializeMozcDictionaries(preferences)
+                val currentInput = inputString.value
+                if (currentInput.isEmpty()) {
+                    refreshCandidateStripContent()
+                } else if (
+                    isInputViewActive &&
+                    !suppressSuggestions &&
+                    candidateRefreshCoordinator.requests.value.flag == CandidateShowFlag.Idle
+                ) {
+                    requestCandidateRefresh(CandidateShowFlag.Updating, currentInput)
+                }
+            }
         }
     }
 
@@ -4825,7 +4865,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun startKanaKanjiConversionSession(backend: ConversionBackend) {
+    private fun startKanaKanjiConversionSession(
+        backend: ConversionBackend,
+        preserveActiveInput: Boolean = false,
+    ) {
         conversionBackend = backend
         val nextSession = KanaKanjiConversionSession(
             engine = kanaKanjiEngine,
@@ -4836,11 +4879,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         replaceKanaKanjiConversionSession(nextSession)
-        candidateRequestTracker.restart(
-            backend = backend,
-            editorMutationRevision = editorMutationRevision.current(),
+        val hasActiveInputOrRefresh = preserveActiveInput && (
+            inputString.value.isNotEmpty() ||
+                candidateRefreshCoordinator.requests.value.flag != CandidateShowFlag.Idle
         )
-        candidateRefreshCoordinator.restart { propagateCancelRevision(it.cancelRevision) }
+        if (!hasActiveInputOrRefresh) {
+            candidateRequestTracker.restart(
+                backend = backend,
+                editorMutationRevision = editorMutationRevision.current(),
+            )
+            candidateRefreshCoordinator.restart { propagateCancelRevision(it.cancelRevision) }
+        }
     }
 
     private fun syncCustomKeyboardSuggestionPreference() {
@@ -5544,7 +5593,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     Timber.w(it, "Failed to load system user dictionary asynchronously")
                 }
                 withContext(Dispatchers.Main.immediate) {
-                    if (isInputViewActive) {
+                    if (isInputViewActive && inputString.value.isNotEmpty()) {
                         requestCandidateRefresh(CandidateShowFlag.Updating)
                     }
                 }
@@ -5579,6 +5628,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun applyDictionaryOverrideRevisionIfNeeded() {
+        if (!::dictionaryOverrideStore.isInitialized || !::dictionarySourceResolver.isInitialized) return
         val currentRevision = dictionaryOverrideStore.currentRevision
         val englishReadingEnabled =
             dictionarySourceResolver.resolveCategoryLoadState(DictionaryCategory.ENGLISH_READING) !=
@@ -5667,7 +5717,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         englishDictionaryCachePrepared = false
                         warmUpEnglishEngineForCurrentMode(currentInputEditorInfo)
                     }
-                    if (isInputViewActive) {
+                    if (isInputViewActive && inputString.value.isNotEmpty()) {
                         requestCandidateRefresh(CandidateShowFlag.Updating)
                     }
                 }
@@ -7567,6 +7617,27 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun ensureFlickTypoCorrectorPrewarmedAsync() {
+        if (!CandidateRerankerProvider.isSupported ||
+            enableTypoCorrectionJapaneseFlickKeyboardPreference != true
+        ) {
+            return
+        }
+        if (flickTypoCorrectorInstance?.isInitialized == true ||
+            flickTypoPrewarmJob?.isActive == true
+        ) {
+            return
+        }
+        flickTypoPrewarmJob = ioScope.launch {
+            try {
+                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun cancelIdleMemoryReleaseAndPrewarm() {
         idleMemoryReleaseJob?.cancel()
         idleMemoryReleaseJob = null
@@ -7578,24 +7649,55 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) {
             return
         }
-        ioScope.launch {
-            runCatching { kanaKanjiEngine.prewarmNativeEngine() }
-            if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
-                flickTypoCorrectorInstance == null
-            ) {
-                runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK) }
+        // Deduplicate back-to-back calls from onStartInputView() and onWindowShown() so
+        // native dictionary / Layer B / Nazuna warmup never runs twice concurrently.
+        if (idlePrewarmJob?.isActive == true) {
+            return
+        }
+        idlePrewarmJob = ioScope.launch {
+            try {
+                kanaKanjiEngine.prewarmNativeEngine()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
             }
+            ensureActive()
+            if (CandidateRerankerProvider.isSupported &&
+                enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
+                flickTypoCorrectorInstance?.isInitialized != true
+            ) {
+                try {
+                    getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
+            }
+            ensureActive()
             if (CandidateRerankerProvider.isSupported &&
                 appPreference.enable_joint_ime_reranker_preference &&
                 !candidateReranker.isReady
             ) {
-                runCatching { candidateReranker.syncEnabled(true) }
+                try {
+                    candidateReranker.syncEnabled(true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
             }
         }
     }
 
     private suspend fun releaseIdleMemoryNow(reason: String) {
         Timber.i("IMEService: releasing idle resident memory (reason=%s)", reason)
+        idlePrewarmJob?.let { job ->
+            idlePrewarmJob = null
+            job.cancelAndJoin()
+        }
+        flickTypoPrewarmJob?.let { job ->
+            flickTypoPrewarmJob = null
+            job.cancelAndJoin()
+        }
         if (CandidateRerankerProvider.isSupported && candidateReranker.isReady) {
             runCatching { candidateReranker.syncEnabled(false) }
         }
@@ -7620,6 +7722,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardLayoutInflation.clear(this)
         idleMemoryReleaseJob?.cancel()
         idleMemoryReleaseJob = null
+        idlePrewarmJob?.cancel()
+        idlePrewarmJob = null
+        flickTypoPrewarmJob?.cancel()
+        flickTypoPrewarmJob = null
         if (::englishEngine.isInitialized) {
             englishEngine.setInteractiveGrammarWarmupListener(null)
         }
@@ -20471,7 +20577,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     @OptIn(FlowPreview::class)
-    private fun startScope(mainView: MainLayoutBinding) = scope.launch {
+    private fun startScope(mainView: MainLayoutBinding) = scope.launch(Dispatchers.Main.immediate) {
         launch(Dispatchers.Main.immediate) {
             var prevFlag: CandidateShowFlag? = null
             candidateRefreshRequests.collectLatest { request ->
@@ -21517,9 +21623,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             candidateReranker.unload()
         }
 
+        val layerBReady = flickTypoCorrectorInstance?.isInitialized == true
+        if (neuralCorrectionActiveForMode && !layerBReady) {
+            // Warm up Layer B off the critical path so the first keystrokes after startup
+            // or 30s idle release never block candidate display waiting for 4.8MB model load.
+            ensureFlickTypoCorrectorPrewarmedAsync()
+        }
         val shouldRunLayerBInline = kanaTypoMode != null &&
             !isHenkan.get() &&
             neuralCorrectionActiveForMode &&
+            layerBReady &&
             (!jointRerankerEnabled || insertString.length >= 3)
 
         val cachedResult = if (kanaTypoMode != null && neuralCorrectionActiveForMode) {
@@ -21932,19 +22045,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             writtenComposing?.length ?: 0,
             recentComposing.maxOfOrNull { it.length } ?: 0,
         ) + 8
-        val leftRaw = runCatching {
-            currentInputConnection?.getTextBeforeCursor(
-                CandidateReranker.MAX_LEFT_CONTEXT_CHARS + extraStripLen,
-                0,
-            )?.toString().orEmpty()
-        }.getOrDefault("")
-        val rightRaw = runCatching {
-            currentInputConnection?.getTextAfterCursor(
-                CandidateReranker.MAX_RIGHT_CONTEXT_CHARS + tailText.length + 8,
-                0,
-            )?.toString().orEmpty()
-        }.getOrDefault("")
-        return RerankerContextSanitizer.extractContext(
+        val ic = currentInputConnection
+        var ipcSucceeded = ic != null
+        val leftRaw = if (ic != null) {
+            runCatching {
+                ic.getTextBeforeCursor(
+                    CandidateReranker.MAX_LEFT_CONTEXT_CHARS + extraStripLen,
+                    0,
+                )?.toString().orEmpty()
+            }.getOrElse {
+                ipcSucceeded = false
+                ""
+            }
+        } else {
+            ""
+        }
+        val rightRaw = if (ic != null) {
+            runCatching {
+                ic.getTextAfterCursor(
+                    CandidateReranker.MAX_RIGHT_CONTEXT_CHARS + tailText.length + 8,
+                    0,
+                )?.toString().orEmpty()
+            }.getOrElse {
+                ipcSucceeded = false
+                ""
+            }
+        } else {
+            ""
+        }
+        val extracted = RerankerContextSanitizer.extractContext(
             leftRaw = leftRaw,
             rightRaw = rightRaw,
             insertString = insertString,
@@ -21953,6 +22082,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             recentComposingCandidates = recentComposing,
             tailText = tailText,
         )
+        if (ipcSucceeded) {
+            rerankerAnchorContext = extracted
+        }
+        return extracted
     }
 
     private suspend fun resolvePreConversionKanaTypoCorrectionInline(
@@ -30548,6 +30681,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             insertString.length !in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS ||
             resolveKanaTypoMode() != KanaTypoMode.FLICK
         ) {
+            return null
+        }
+        if (flickTypoCorrectorInstance?.isInitialized != true) {
+            ensureFlickTypoCorrectorPrewarmedAsync()
             return null
         }
         val priors = spatialTouchBuffer.buildPriorsForReading(

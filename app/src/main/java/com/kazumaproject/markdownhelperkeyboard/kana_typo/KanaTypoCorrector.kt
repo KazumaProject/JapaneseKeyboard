@@ -87,6 +87,25 @@ class KanaTypoCorrector private constructor(
         get() = runtime != null
 
     /**
+     * Eagerly loads the vocabularies and native NEON model on [dispatcher] off the main thread
+     * so the first conversion request never blocks waiting for cold asset/model initialization.
+     */
+    suspend fun prewarm(): Boolean = withContext(dispatcher) {
+        if (closed || !isActive) return@withContext false
+        if (runtime != null) return@withContext true
+        lifecycleMutex.withLock {
+            runtimeLock.lock()
+            try {
+                if (closed || !isActive) return@withLock false
+                ensureLoadedLocked()
+                true
+            } finally {
+                runtimeLock.unlock()
+            }
+        }
+    }
+
+    /**
      * Lock-free cooperative cancellation signal (~10 ns). Calling this when a newer keystroke
      * arrives aborts any in-flight native Layer B inference between Transformer layers.
      */
