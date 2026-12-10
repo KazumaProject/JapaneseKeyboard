@@ -294,6 +294,7 @@ object ConverterNativeBridge {
     private val systemDictGeneration = java.util.concurrent.atomic.AtomicLong(1L)
     private val systemDictCache = WeakHashMap<LOUDSWithTermId, CachedDictHandle>()
     private val systemDictMmapOpeners = WeakHashMap<LOUDSWithTermId, () -> Long>()
+    private val retiredSystemDicts = java.util.Collections.newSetFromMap(WeakHashMap<LOUDSWithTermId, Boolean>())
 
     fun registerBundledSystemMmapOpener(yomiTrie: LOUDSWithTermId, opener: () -> Long) {
         systemDictLock.write {
@@ -310,6 +311,7 @@ object ConverterNativeBridge {
         tokenBv: SuccinctBitVector,
         tangoLbs: SuccinctBitVector,
     ): Long {
+        if (yomiTrie in retiredSystemDicts) return 0L
         val existing = systemDictCache[yomiTrie]
         if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
             return existing.handle
@@ -401,6 +403,7 @@ object ConverterNativeBridge {
     ): Long {
         if (!isAvailable) return 0L
         systemDictLock.read {
+            if (yomiTrie in retiredSystemDicts) return 0L
             val existing = systemDictCache[yomiTrie]
             if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
                 return existing.handle
@@ -436,6 +439,7 @@ object ConverterNativeBridge {
         // Fast path: handle already materialized
         var handle = 0L
         systemDictLock.read {
+            if (yomiTrie in retiredSystemDicts) return null
             val existing = systemDictCache[yomiTrie]
             if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
                 handle = existing.handle
@@ -491,6 +495,7 @@ object ConverterNativeBridge {
         systemDictLock.write {
             var generationBumped = false
             if (yomiTrie != null) {
+                retiredSystemDicts.add(yomiTrie)
                 val removed = systemDictCache.remove(yomiTrie)
                 systemDictMmapOpeners.remove(yomiTrie)
                 if (removed != null && removed.handle != 0L) {
@@ -880,7 +885,7 @@ object ConverterNativeBridge {
         enableOmission: Boolean = false,
         omissionOffsetScore: Int = 1900,
     ): NativeResidentSession? {
-        if (!isAvailable) return null
+        if (!isAvailable || connectionMatrix.isNativeHandleReleased) return null
         val dictHandle = getOrCreateSystemDictionaryHandle(
             yomiTrie = yomiTrie,
             tangoTrie = tangoTrie,

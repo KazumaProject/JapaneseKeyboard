@@ -8409,9 +8409,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentNightMode = newNightMode
             mainLayoutBinding?.let { newMainView ->
                 if (keyboardContainer != null) {
+                    // Cancelling scope children kills the coordinator worker; reset it so
+                    // Gemma floating translation recreates cleanly on next use.
+                    clearGemmaFloating()
+                    gemmaFloatingCoordinator?.destroy()
+                    gemmaFloatingCoordinator = null
                     scope.coroutineContext.cancelChildren()
                     startScope(newMainView)
                 }
+            }
+            if (isInputViewActive) {
+                startComposingGuide()
+                refreshFever()
             }
         }
 
@@ -9335,6 +9344,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (main == null && floating == null) return
         composingGuide?.stop()
         detachGeometryCandidates()
+        dockedGeometryCandidateHost = null
+        floatingGeometryCandidateHost = null
+        dockedGeometryCandidateRoot = null
+        floatingGeometryCandidateRoot = null
         if (candidateSurfaceHost != null) {
             main?.suggestionRecyclerView?.removeOnLayoutChangeListener(floatingCandidateSizeListener)
             candidateSurfaceHost?.detach()
@@ -9342,6 +9355,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             dockedFullCandidateLayoutManager = null
             suggestionAdapter?.setFloatingPanelWidth(0)
         }
+        runCatching { floatingDockWindow?.dismiss() }
+        floatingDockWindow = null
+        runCatching { floatingModeSwitchWindow?.dismiss() }
+        floatingModeSwitchWindow = null
         dictionaryFloats?.detach()
         clipboardFloat?.detach()
         releaseSuminagashiInkEffects()
@@ -30291,6 +30308,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         closeConnection()
         scope.cancel()
         ioScope.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
         kanaKanjiConversionDispatcher.close()
         kanaTypoDispatcher.close()
         keyFeedbackExecutor.shutdown()

@@ -1322,6 +1322,11 @@ class FindPath(
             (!lexicalScorer.isReady || lexHandle != 0L)
         ) {
             val nativeCandidates = ConverterNativeBridge.withNativeReadLock {
+                if (connectionMatrix.isNativeHandleReleased) {
+                    throw java.util.concurrent.CancellationException(
+                        "ConnectionMatrix released during dictionary reload"
+                    )
+                }
                 val connHandle = connectionMatrix.nativeHandle
                 if (connHandle == 0L) {
                     null
@@ -2632,6 +2637,11 @@ class FindPath(
             ConverterNativeBridge.isAvailable
         ) {
             val nativeBunsetsu = ConverterNativeBridge.withNativeReadLock {
+                if (connectionMatrix.isNativeHandleReleased) {
+                    throw java.util.concurrent.CancellationException(
+                        "ConnectionMatrix released during dictionary reload"
+                    )
+                }
                 val connHandleForBunsetsu = connectionMatrix.nativeHandle
                 if (connHandleForBunsetsu == 0L) {
                     null

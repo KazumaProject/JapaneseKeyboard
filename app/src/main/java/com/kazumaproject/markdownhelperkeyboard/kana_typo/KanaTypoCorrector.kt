@@ -86,6 +86,31 @@ class KanaTypoCorrector private constructor(
     val isInitialized: Boolean
         get() = runtime != null
 
+    private fun unlockAndCloseIfClosed() {
+        var pendingClose = if (closed) {
+            val r = runtime
+            runtime = null
+            r
+        } else {
+            null
+        }
+        runtimeLock.unlock()
+        // Dekker post-unlock re-check: closes the narrow window where close() set closed=true
+        // and observed tryLock()==false between our pre-unlock read of closed and unlock().
+        if (pendingClose == null && closed && runtime != null) {
+            runtimeLock.lock()
+            try {
+                if (closed) {
+                    pendingClose = runtime
+                    runtime = null
+                }
+            } finally {
+                runtimeLock.unlock()
+            }
+        }
+        pendingClose?.close()
+    }
+
     /**
      * Eagerly loads the vocabularies and native NEON model on [dispatcher] off the main thread
      * so the first conversion request never blocks waiting for cold asset/model initialization.
@@ -94,20 +119,13 @@ class KanaTypoCorrector private constructor(
         if (closed || !isActive) return@withContext false
         if (runtime != null) return@withContext true
         lifecycleMutex.withLock {
-            var leakedRuntime: LoadedRuntime? = null
             runtimeLock.lock()
             try {
                 if (closed || !isActive) return@withLock false
                 ensureLoadedLocked()
-                if (closed) {
-                    leakedRuntime = runtime
-                    runtime = null
-                    return@withLock false
-                }
-                true
+                !closed
             } finally {
-                runtimeLock.unlock()
-                leakedRuntime?.close()
+                unlockAndCloseIfClosed()
             }
         }
     }
@@ -385,15 +403,7 @@ class KanaTypoCorrector private constructor(
                     latencyMs = elapsedMs,
                 )
             } finally {
-                val pendingClose = if (closed) {
-                    val r = runtime
-                    runtime = null
-                    r
-                } else {
-                    null
-                }
-                runtimeLock.unlock()
-                pendingClose?.close()
+                unlockAndCloseIfClosed()
             }
         }
     }

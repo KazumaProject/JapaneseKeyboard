@@ -269,17 +269,27 @@ class KanaKanjiEngine {
         pathState = findPath.createSessionState(),
     )
 
-    fun createNativeResidentSession(
-        beamWidth: Int = 20,
-        enableOmission: Boolean = false,
-        omissionOffsetScore: Int = 1900,
-        useMozcSegmenter: Boolean = isMozcParityEnabled(),
-    ): com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeResidentSession? {
-        val scorer = if (::findPath.isInitialized) findPath.currentLexicalEdgeScorer() else activeLexicalScorer
-        val mozcEnabled = useMozcSegmenter && isMozcParityEnabled()
-        val mozcHandle = if (mozcEnabled) mozcSegmenter?.nativeHandle ?: 0L else 0L
-        val mozcMode = if (mozcEnabled && mozcHandle != 0L) 3 else 0 // ONLY_EDGE = 3
-        return com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.createResidentSession(
+    private data class NativeDictionarySnapshot(
+        val yomiTrie: LOUDSWithTermId,
+        val tangoTrie: LOUDS,
+        val tokenArray: TokenArray,
+        val yomiLbs: SuccinctBitVector,
+        val yomiLeaf: SuccinctBitVector,
+        val tokenBv: SuccinctBitVector,
+        val tangoLbs: SuccinctBitVector,
+        val connectionMatrix: ConnectionMatrix.CostTable,
+    )
+
+    private fun captureNativeDictionarySnapshotOrNull(): NativeDictionarySnapshot? = synchronized(this) {
+        if (
+            !::connectionMatrix.isInitialized ||
+            !::systemYomiTrie.isInitialized ||
+            !::systemTangoTrie.isInitialized ||
+            !::systemTokenArray.isInitialized
+        ) {
+            return null
+        }
+        NativeDictionarySnapshot(
             yomiTrie = systemYomiTrie,
             tangoTrie = systemTangoTrie,
             tokenArray = systemTokenArray,
@@ -288,6 +298,29 @@ class KanaKanjiEngine {
             tokenBv = systemSuccinctBitVectorTokenArray,
             tangoLbs = systemSuccinctBitVectorTangoLBS,
             connectionMatrix = connectionMatrix,
+        )
+    }
+
+    fun createNativeResidentSession(
+        beamWidth: Int = 20,
+        enableOmission: Boolean = false,
+        omissionOffsetScore: Int = 1900,
+        useMozcSegmenter: Boolean = isMozcParityEnabled(),
+    ): com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.NativeResidentSession? {
+        val snapshot = captureNativeDictionarySnapshotOrNull() ?: return null
+        val scorer = if (::findPath.isInitialized) findPath.currentLexicalEdgeScorer() else activeLexicalScorer
+        val mozcEnabled = useMozcSegmenter && isMozcParityEnabled()
+        val mozcHandle = if (mozcEnabled) mozcSegmenter?.nativeHandle ?: 0L else 0L
+        val mozcMode = if (mozcEnabled && mozcHandle != 0L) 3 else 0 // ONLY_EDGE = 3
+        return com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.createResidentSession(
+            yomiTrie = snapshot.yomiTrie,
+            tangoTrie = snapshot.tangoTrie,
+            tokenArray = snapshot.tokenArray,
+            yomiLbs = snapshot.yomiLbs,
+            yomiLeaf = snapshot.yomiLeaf,
+            tokenBv = snapshot.tokenBv,
+            tangoLbs = snapshot.tangoLbs,
+            connectionMatrix = snapshot.connectionMatrix,
             lexHandle = scorer.nativeHandle,
             vocabHandle = scorer.nativeVocabHandle,
             mozcSegmenterHandle = mozcHandle,
@@ -1732,20 +1765,23 @@ class KanaKanjiEngine {
      * Safe no-op on Lite edition where `libconverter_native.so` is absent.
      */
     fun prewarmNativeEngine() {
-        val snapshot = runCatching { connectionMatrixSnapshot() }.getOrNull()
-        snapshot?.costTable?.nativeHandle
-        if (::systemYomiTrie.isInitialized && ::systemTangoTrie.isInitialized && ::systemTokenArray.isInitialized) {
-            com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
-                .getOrCreateSystemDictionaryHandle(
-                    yomiTrie = systemYomiTrie,
-                    tangoTrie = systemTangoTrie,
-                    tokenArray = systemTokenArray,
-                    yomiLbs = systemSuccinctBitVectorLBSYomi,
-                    yomiLeaf = systemSuccinctBitVectorIsLeafYomi,
-                    tokenBv = systemSuccinctBitVectorTokenArray,
-                    tangoLbs = systemSuccinctBitVectorTangoLBS,
-                )
-        }
+        val snapshot = captureNativeDictionarySnapshotOrNull() ?: return
+        com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+            .withNativeReadLock {
+                if (!snapshot.connectionMatrix.isNativeHandleReleased) {
+                    snapshot.connectionMatrix.nativeHandle
+                }
+            }
+        com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+            .getOrCreateSystemDictionaryHandle(
+                yomiTrie = snapshot.yomiTrie,
+                tangoTrie = snapshot.tangoTrie,
+                tokenArray = snapshot.tokenArray,
+                yomiLbs = snapshot.yomiLbs,
+                yomiLeaf = snapshot.yomiLeaf,
+                tokenBv = snapshot.tokenBv,
+                tangoLbs = snapshot.tangoLbs,
+            )
     }
 
 
