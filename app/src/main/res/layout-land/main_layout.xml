@@ -14,14 +14,12 @@
         android:clickable="false"
         android:focusable="false">
 
-        <androidx.media3.ui.PlayerView
-            android:id="@+id/keyboard_background_video"
+        <ViewStub
+            android:id="@+id/keyboard_background_video_stub"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:visibility="gone"
-            app:surface_type="texture_view"
-            app:shutter_background_color="@android:color/transparent"
-            app:use_controller="false" />
+            android:inflatedId="@+id/keyboard_background_video"
+            android:layout="@layout/stub_keyboard_background_video" />
 
         <ImageView
             android:id="@+id/keyboard_background_image"
@@ -41,50 +39,40 @@
         android:focusable="false"
         android:importantForAccessibility="no">
 
-        <com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SuminagashiInkView
-            android:id="@+id/suminagashi_ink_view"
+        <ViewStub
+            android:id="@+id/suminagashi_ink_view_stub"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:clickable="false"
-            android:focusable="false"
-            android:importantForAccessibility="no"
-            android:visibility="gone" />
+            android:inflatedId="@+id/suminagashi_ink_view"
+            android:layout="@layout/stub_suminagashi_ink_view" />
 
-        <com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.LiquidRippleEffectView
-            android:id="@+id/liquid_ripple_effect_view"
+        <ViewStub
+            android:id="@+id/liquid_ripple_effect_view_stub"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:clickable="false"
-            android:focusable="false"
-            android:importantForAccessibility="no"
-            android:visibility="gone" />
+            android:inflatedId="@+id/liquid_ripple_effect_view"
+            android:layout="@layout/stub_liquid_ripple_effect_view" />
 
-        <com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SprayPaintEffectView
-            android:id="@+id/spray_paint_effect_view"
+        <ViewStub
+            android:id="@+id/spray_paint_effect_view_stub"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:clickable="false"
-            android:focusable="false"
-            android:importantForAccessibility="no"
-            android:visibility="gone" />
+            android:inflatedId="@+id/spray_paint_effect_view"
+            android:layout="@layout/stub_spray_paint_effect_view" />
 
-        <com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.LuminousBlobEffectView
-            android:id="@+id/luminous_blob_effect_view"
+        <ViewStub
+            android:id="@+id/luminous_blob_effect_view_stub"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:clickable="false"
-            android:focusable="false"
-            android:importantForAccessibility="no"
-            android:visibility="gone" />
+            android:inflatedId="@+id/luminous_blob_effect_view"
+            android:layout="@layout/stub_luminous_blob_effect_view" />
 
-        <com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.CinematicWaveEffectView
-            android:id="@+id/cinematic_wave_effect_view"
+        <ViewStub
+            android:id="@+id/cinematic_wave_effect_view_stub"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:clickable="false"
-            android:focusable="false"
-            android:importantForAccessibility="no"
-            android:visibility="gone" />
+            android:inflatedId="@+id/cinematic_wave_effect_view"
+            android:layout="@layout/stub_cinematic_wave_effect_view" />
     </FrameLayout>
 
     <androidx.constraintlayout.widget.ConstraintLayout
@@ -142,61 +130,53 @@
         android:layout_width="match_parent"
         android:layout_height="36dp" />
 
-    <com.kazumaproject.tenkey.TenKey
-        android:id="@+id/keyboard_view"
+    <ViewStub
+        android:id="@+id/keyboard_view_stub"
         android:layout_width="match_parent"
         android:layout_height="@dimen/keyboard_height_land"
         android:layout_gravity="bottom"
-        android:clickable="true"
-        android:focusable="true"
-        android:visibility="visible" />
+        android:inflatedId="@+id/keyboard_view"
+        android:layout="@layout/stub_keyboard_tenkey" />
 
-    <com.kazumaproject.morse_keyboard.MorseKeyboardView
-        android:id="@+id/morse_view"
+    <ViewStub
+        android:id="@+id/morse_view_stub"
         android:layout_width="match_parent"
         android:layout_height="@dimen/keyboard_height"
         android:layout_gravity="bottom"
-        android:visibility="gone" />
+        android:inflatedId="@+id/morse_view"
+        android:layout="@layout/stub_keyboard_morse" />
 
-    <com.kazumaproject.gojuon_keyboard.GojuonKeyboardView
-        android:id="@+id/gojuon_view"
+    <ViewStub
+        android:id="@+id/gojuon_view_stub"
         android:layout_width="match_parent"
         android:layout_height="@dimen/keyboard_height"
         android:layout_gravity="bottom"
-        android:clickable="true"
-        android:focusable="true"
-        android:importantForAccessibility="yes"
-        android:visibility="gone" />
+        android:inflatedId="@+id/gojuon_view"
+        android:layout="@layout/stub_keyboard_gojuon" />
 
-    <com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView
-        android:id="@+id/qwerty_view"
+    <ViewStub
+        android:id="@+id/qwerty_view_stub"
         android:layout_width="match_parent"
         android:layout_height="@dimen/keyboard_height"
         android:layout_gravity="bottom"
-        android:clickable="true"
-        android:focusable="true"
-        android:importantForAccessibility="yes"
-        android:visibility="gone" />
+        android:inflatedId="@+id/qwerty_view"
+        android:layout="@layout/stub_keyboard_qwerty" />
 
-    <com.kazumaproject.custom_keyboard.view.FlickKeyboardView
-        android:id="@+id/custom_layout_default"
+    <ViewStub
+        android:id="@+id/custom_layout_default_stub"
         android:layout_width="match_parent"
         android:layout_height="@dimen/keyboard_height"
         android:layout_gravity="bottom"
-        android:clickable="true"
-        android:focusable="true"
-        android:importantForAccessibility="yes"
-        android:visibility="gone" />
+        android:inflatedId="@+id/custom_layout_default"
+        android:layout="@layout/stub_keyboard_custom" />
 
-    <com.kazumaproject.markdownhelperkeyboard.gemma.handwriting.GemmaHandwritingKeyboardView
-        android:id="@+id/gemma_handwriting_keyboard"
+    <ViewStub
+        android:id="@+id/gemma_handwriting_keyboard_stub"
         android:layout_width="match_parent"
         android:layout_height="@dimen/keyboard_height_land"
         android:layout_gravity="bottom"
-        android:clickable="true"
-        android:focusable="true"
-        android:importantForAccessibility="yes"
-        android:visibility="gone" />
+        android:inflatedId="@+id/gemma_handwriting_keyboard"
+        android:layout="@layout/stub_keyboard_gemma_handwriting" />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/candidates_row_view"
@@ -205,11 +185,12 @@
         android:layout_gravity="bottom"
         android:visibility="gone" />
 
-    <com.kazumaproject.symbol_keyboard.CustomSymbolKeyboardView
-        android:id="@+id/keyboard_symbol_view"
+    <ViewStub
+        android:id="@+id/keyboard_symbol_view_stub"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:visibility="gone" />
+        android:inflatedId="@+id/keyboard_symbol_view"
+        android:layout="@layout/stub_keyboard_symbol" />
 
 </com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.InkTouchDispatchFrameLayout>

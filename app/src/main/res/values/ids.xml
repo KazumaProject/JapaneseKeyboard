@@ -21,4 +21,5 @@
     <item name="settings_drawer_list" type="id" />
     <item name="settings_navigation_edit" type="id" />
     <item name="settings_navigation_add" type="id" />
+    <item name="main_layout_lazy_holder" type="id" />
 </resources>

@@ -1,13 +1,19 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
 import android.content.Context
+import android.view.ContextThemeWrapper
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.graph.Node
+import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.CompositeSystemNgramDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.EmptySystemNgramDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramAssetLoader
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime
+import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +21,9 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -156,6 +165,156 @@ class LiveConversionAndKeyboardOpenPerfRegressionTest {
             qwertySource.contains("keyPreviewOverlays.values.toList().forEach { dismissOverlayPreview(it, defer = false) }") &&
                 qwertySource.contains("deferredOverlayDismissals.entries.toList().forEach"),
         )
+    }
+
+    @Test
+    fun mainLayoutBindingDefersAllKeyboardsSymbolVideoAndTouchEffectsViaViewStub() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val themed = ContextThemeWrapper(baseContext, R.style.Theme_MarkdownKeyboard)
+        val binding = MainLayoutBinding.inflate(LayoutInflater.from(themed))
+
+        // Immediately after MainLayoutBinding.inflate(), none of the 13 heavy views are inflated.
+        assertNull(binding.keyboardViewOrNull)
+        assertNull(binding.qwertyViewOrNull)
+        assertNull(binding.gojuonViewOrNull)
+        assertNull(binding.morseViewOrNull)
+        assertNull(binding.customLayoutDefaultOrNull)
+        assertNull(binding.gemmaHandwritingKeyboardOrNull)
+        assertNull(binding.keyboardSymbolViewOrNull)
+        assertNull(binding.keyboardBackgroundVideoOrNull)
+        assertNull(binding.suminagashiInkViewOrNull)
+        assertNull(binding.liquidRippleEffectViewOrNull)
+        assertNull(binding.sprayPaintEffectViewOrNull)
+        assertNull(binding.luminousBlobEffectViewOrNull)
+        assertNull(binding.cinematicWaveEffectViewOrNull)
+
+        // Inflating TenKey inflates only TenKey and leaves every other keyboard/overlay uninflated.
+        val tenKey = binding.inflateKeyboardView()
+        assertNotNull(tenKey)
+        assertSame(tenKey, binding.keyboardViewOrNull)
+        assertSame(tenKey, binding.inflateKeyboardView())
+        assertEquals(View.GONE, tenKey.visibility)
+        assertNull(binding.qwertyViewOrNull)
+        assertNull(binding.gojuonViewOrNull)
+        assertNull(binding.morseViewOrNull)
+        assertNull(binding.customLayoutDefaultOrNull)
+        assertNull(binding.gemmaHandwritingKeyboardOrNull)
+        assertNull(binding.keyboardSymbolViewOrNull)
+        assertNull(binding.keyboardBackgroundVideoOrNull)
+        assertNull(binding.suminagashiInkViewOrNull)
+
+        // Inflating QWERTY and Custom leaves Gojuon/Morse/Symbol/Handwriting still uninflated.
+        val qwerty = binding.inflateQwertyView()
+        val custom = binding.inflateCustomLayoutDefault()
+        assertSame(qwerty, binding.qwertyViewOrNull)
+        assertSame(custom, binding.customLayoutDefaultOrNull)
+        assertNull(binding.gojuonViewOrNull)
+        assertNull(binding.morseViewOrNull)
+        assertNull(binding.keyboardSymbolViewOrNull)
+        assertNull(binding.gemmaHandwritingKeyboardOrNull)
+
+        tenKey.cancelTenKeyScope()
+    }
+
+    @Test
+    fun imeServiceSetupKeyboardViewDefersFloatingBindingAndHeavyKeyboards() {
+        val imeSource = resolveProjectFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt"
+        ).readText()
+
+        assertTrue(
+            "setupKeyboardView must only inflate FloatingKeyboardLayoutBinding when floating mode is active",
+            imeSource.contains("if (isKeyboardFloatingMode == true) {\n            ensureFloatingKeyboardBinding(ctx)\n        }"),
+        )
+        assertTrue(
+            "rebindMainKeyboardInputListeners must only rebind already-inflated keyboards",
+            imeSource.contains("mainView.customLayoutDefaultOrNull?.let") &&
+                imeSource.contains("mainView.qwertyViewOrNull?.let") &&
+                imeSource.contains("mainView.gojuonViewOrNull?.let") &&
+                imeSource.contains("mainView.keyboardViewOrNull?.let"),
+        )
+        assertTrue(
+            "applyKeyboardBackgroundVideoIfNeeded must skip PlayerView inflation when video URI is blank",
+            imeSource.contains("if (uriString.isBlank()) {\n            releaseKeyboardBackgroundVideoPlayer()\n            mainView.keyboardBackgroundVideoOrNull?.isVisible = false\n            return false\n        }"),
+        )
+        assertTrue(
+            "ensureFloatingKeyboardBinding must wire floating suggestion RecyclerViews, expand click listener, and floatingSymbolKeyboard listeners",
+            imeSource.contains("configureFloatingSuggestionViews(binding)") &&
+                imeSource.contains("configureFloatingSymbolKeyboardView(binding, it)") &&
+                imeSource.contains("setDrawableToEnterKeyCorrespondingToImeOptionsFloating(binding)"),
+        )
+        assertTrue(
+            "setCurrentInputType must update _tenKeyQWERTYMode outside keyboardViewOrNull so non-TenKey sessions do not stick on Number",
+            imeSource.contains("otherwise leaving a Number field leaves _tenKeyQWERTYMode stuck on Number."),
+        )
+        assertTrue(
+            "updateQwertyOnActiveSurface must inflate docked QWERTY when uninflated before mutating view state",
+            imeSource.contains("mainLayoutBinding?.let(::ensureMainQwertyView)"),
+        )
+    }
+
+    @Test
+    fun setCurrentInputTypeResetsNumberModeEvenWhenTenKeyStubIsUninflated() {
+        val themed = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themed)
+        val service = org.robolectric.Robolectric.buildService(IMEService::class.java).get().apply {
+            appPreference = com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+        }
+        org.robolectric.util.ReflectionHelpers.setField(
+            service,
+            "runtimeInputSharedPreferences",
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(themed),
+        )
+        val main = MainLayoutBinding.inflate(LayoutInflater.from(themed))
+        org.robolectric.util.ReflectionHelpers.setField(service, "mainLayoutBinding", main)
+        org.robolectric.util.ReflectionHelpers.setField(
+            service,
+            "keyboardOrder",
+            listOf(com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType.QWERTY),
+        )
+        val modeFlow = org.robolectric.util.ReflectionHelpers.getField<kotlinx.coroutines.flow.MutableStateFlow<com.kazumaproject.core.domain.state.TenKeyQWERTYMode>>(
+            service,
+            "_tenKeyQWERTYMode",
+        )
+
+        // Focus a numeric field while TenKey stub is uninflated -> enters Number mode.
+        val numberInfo = android.view.inputmethod.EditorInfo().apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "setCurrentInputType",
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(
+                android.view.inputmethod.EditorInfo::class.java,
+                numberInfo,
+            ),
+        )
+        assertEquals(
+            com.kazumaproject.core.domain.state.TenKeyQWERTYMode.Number,
+            modeFlow.value,
+        )
+        assertNull("setCurrentInputType must not eagerly inflate TenKey stub", main.keyboardViewOrNull)
+
+        // Focus a normal text field while TenKey stub is still uninflated -> must leave Number mode.
+        val textInfo = android.view.inputmethod.EditorInfo().apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+        }
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "setCurrentInputType",
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(
+                android.view.inputmethod.EditorInfo::class.java,
+                textInfo,
+            ),
+        )
+        assertEquals(
+            com.kazumaproject.core.domain.state.TenKeyQWERTYMode.TenKeyQWERTY,
+            modeFlow.value,
+        )
+        assertNull("Returning to text input must still not inflate TenKey stub", main.keyboardViewOrNull)
     }
 
     private fun resolveProjectFile(relativePath: String): File {
