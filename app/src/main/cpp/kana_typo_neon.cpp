@@ -691,9 +691,21 @@ bool KanaTypoV4Engine::loadFromFile(const char* path) {
 bool KanaTypoV4Engine::infer(
     const int32_t* input_ids,
     uint32_t seq_len,
-    std::vector<float>& out_logits
+    std::vector<float>& out_logits,
+    const std::atomic<int64_t>* cancel_revision,
+    int64_t expected_revision
 ) const {
     if (!loaded_ || !input_ids || seq_len == 0 || seq_len > cfg_.max_len) {
+        return false;
+    }
+    const auto is_cancelled = [&]() -> bool {
+        if (cancel_revision == nullptr || expected_revision <= 0) {
+            return false;
+        }
+        const int64_t cur = cancel_revision->load(std::memory_order_relaxed);
+        return cur > 0 && cur != expected_revision;
+    };
+    if (is_cancelled()) {
         return false;
     }
 
@@ -739,6 +751,9 @@ bool KanaTypoV4Engine::infer(
 
     // Pre-LN Transformer Encoder stack
     for (uint32_t l = 0; l < cfg_.num_layers; ++l) {
+        if (is_cancelled()) {
+            return false;
+        }
         const EncoderLayerParams& lp = layers_[l];
 
         // 1. Pre-LN + shared quantization across Q/K/V projections
@@ -821,6 +836,9 @@ bool KanaTypoV4Engine::infer(
         addResidual(x, delta, td);
     }
 
+    if (is_cancelled()) {
+        return false;
+    }
     // Final LayerNorm + Classifier -> out_logits [seq_len * num_tags]
     layerNormForward(final_norm_, x, seq_len, d, h);
     out_logits.resize(static_cast<size_t>(seq_len) * cfg_.num_tags);

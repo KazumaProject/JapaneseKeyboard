@@ -81,6 +81,17 @@ object ImeRerankerEngine {
         nativeSetThreads(handle, threads.coerceAtLeast(1))
     }
 
+    /**
+     * Lock-free cooperative cancellation signal (~10 ns, never acquires the scoring mutex).
+     * Any in-flight [score] call with a different `expectedRevision` (> 0) aborts cleanly on the
+     * next ggml graph node while preserving committed prefix KV cache.
+     */
+    fun setCancelRevision(handle: Long, revision: Long) {
+        if (handle == 0L) return
+        ensureLibraryLoaded()
+        nativeSetCancelRevision(handle, revision)
+    }
+
     fun score(
         handle: Long,
         leftContext: String,
@@ -90,6 +101,7 @@ object ImeRerankerEngine {
         lengthPenalty: Float = 0.7f,
         timeoutMs: Double = 35.0,
         style: String = "",
+        expectedRevision: Long = 0L,
     ): NativeScoreOutput? {
         if (handle == 0L || candidates.isEmpty()) return null
         ensureLibraryLoaded()
@@ -102,6 +114,7 @@ object ImeRerankerEngine {
             lengthPenalty = lengthPenalty,
             timeoutMs = timeoutMs,
             style = style,
+            expectedRevision = expectedRevision,
         ) ?: return null
         if (packed.size != candidates.size + 2) return null
         val scores = FloatArray(candidates.size)
@@ -130,6 +143,8 @@ object ImeRerankerEngine {
 
     private external fun nativeSetThreads(handle: Long, threads: Int)
 
+    private external fun nativeSetCancelRevision(handle: Long, revision: Long)
+
     private external fun nativeScore(
         handle: Long,
         leftContext: String,
@@ -139,6 +154,7 @@ object ImeRerankerEngine {
         lengthPenalty: Float,
         timeoutMs: Double,
         style: String,
+        expectedRevision: Long,
     ): FloatArray?
 
     private external fun nativeUnload(handle: Long)
