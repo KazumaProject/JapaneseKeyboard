@@ -147,7 +147,16 @@ Java_com_kazumaproject_ai_ImeRerankerEngine_nativeSetCancelRevision(
 ) {
     auto holder = get_handle(handle_id);
     if (!holder) return;
-    holder->cancel_revision.store(static_cast<int64_t>(revision), std::memory_order_relaxed);
+    const int64_t next = static_cast<int64_t>(revision);
+    if (next <= 0) {
+        holder->cancel_revision.store(0, std::memory_order_relaxed);
+        return;
+    }
+    int64_t cur = holder->cancel_revision.load(std::memory_order_relaxed);
+    while (cur < next &&
+           !holder->cancel_revision.compare_exchange_weak(
+               cur, next, std::memory_order_relaxed, std::memory_order_relaxed)) {
+    }
 }
 
 /**

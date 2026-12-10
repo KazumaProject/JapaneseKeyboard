@@ -21460,6 +21460,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         expectedRevision: Long = 0L,
     ): List<Candidate>? {
         if (!shouldApplyCandidateResult(insertString, token)) {
+            prefetchedKanaTypoTopK?.cancel()
             return null
         }
         val localCandidates = candidates.withoutZenzLiveSlot(insertString)
@@ -30594,6 +30595,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             emitZenzLiveRequest(insertString, token)
         }
         val prefetchedLayerBTopK = prefetchLayerBTopKIfEligible(insertString, expectedRevision)
+        try {
         val appliedPreviewCommit = tryApplyInstantLiveConversionPreview(
             insertString = insertString,
             mode = CandidateQueryMode.PREDICTION,
@@ -30610,7 +30612,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val cachedReranked = rerankPlan?.let { getCachedZenzRerank(it.cacheKey) }
         val displayedCandidates = cachedReranked ?: filtered
         if (!shouldApplyCandidateResult(insertString, token)) {
-            prefetchedLayerBTopK?.cancel()
             return@coroutineScope
         }
         val shouldApplyLiveConversion =
@@ -30629,7 +30630,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (!alreadyAppliedSame) {
                 delayBeforeApplyingLiveConversion()
                 if (!shouldApplyCandidateResult(insertString, token)) {
-                    prefetchedLayerBTopK?.cancel()
                     return@coroutineScope
                 }
                 if (!applyFirstSuggestionOnMainIfCurrent(
@@ -30638,7 +30638,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         token = token,
                     )
                 ) {
-                    prefetchedLayerBTopK?.cancel()
                     return@coroutineScope
                 }
             }
@@ -30695,6 +30694,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 mainView = mainView,
                 candidateToken = token,
             )
+        }
+        } finally {
+            prefetchedLayerBTopK?.cancel()
         }
 
     }
@@ -30716,6 +30718,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // Overlap Layer B neural typo inference (1-5ms on dedicated KanaTypoInference thread)
         // with Layer A conversion so Layer B neural latency is hidden behind Layer A.
         val prefetchedLayerBTopK = prefetchLayerBTopKIfEligible(insertString, expectedRevision)
+        try {
         val appliedPreviewCommit = tryApplyInstantLiveConversionPreview(
             insertString = insertString,
             mode = CandidateQueryMode.NO_TAB_DEFAULT,
@@ -30736,7 +30739,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val cachedReranked = rerankPlan?.let { getCachedZenzRerank(it.cacheKey) }
         val displayedCandidates = cachedReranked ?: filtered
         if (!shouldApplyCandidateResult(insertString, token)) {
-            prefetchedLayerBTopK?.cancel()
             return@coroutineScope
         }
         val shouldApplyLiveConversion =
@@ -30755,7 +30757,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (!alreadyAppliedSame) {
                 delayBeforeApplyingLiveConversion()
                 if (!shouldApplyCandidateResult(insertString, token)) {
-                    prefetchedLayerBTopK?.cancel()
                     return@coroutineScope
                 }
                 if (!applyFirstSuggestionOnMainIfCurrent(
@@ -30764,7 +30765,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         token = token,
                     )
                 ) {
-                    prefetchedLayerBTopK?.cancel()
                     return@coroutineScope
                 }
             }
@@ -30821,6 +30821,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 mainView = mainView,
                 candidateToken = token,
             )
+        }
+        } finally {
+            prefetchedLayerBTopK?.cancel()
         }
     }
 

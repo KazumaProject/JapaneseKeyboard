@@ -36,8 +36,7 @@ class AiRuntimeProseLmScorer(
     @Volatile
     private var activeThreads: Int = defaultThreads.coerceAtLeast(1)
 
-    @Volatile
-    private var latestCancelRevision: Long = 0L
+    private val latestCancelRevision = AtomicLong(0L)
 
     override val isLoaded: Boolean
         get() = handle.get() != 0L
@@ -57,10 +56,15 @@ class AiRuntimeProseLmScorer(
     }
 
     override fun setCancelRevision(revision: Long) {
-        latestCancelRevision = revision
+        val effective = if (revision <= 0L) {
+            latestCancelRevision.set(0L)
+            0L
+        } else {
+            latestCancelRevision.accumulateAndGet(revision, ::maxOf)
+        }
         val h = handle.get()
         if (h != 0L) {
-            ImeRerankerEngine.setCancelRevision(h, revision)
+            ImeRerankerEngine.setCancelRevision(h, effective)
         }
     }
 
@@ -82,11 +86,16 @@ class AiRuntimeProseLmScorer(
             )
             if (next == 0L) return false
             activeThreads = clampedThreads
-            val pendingRev = latestCancelRevision
-            if (pendingRev > 0L) {
-                ImeRerankerEngine.setCancelRevision(next, pendingRev)
+            val preRev = latestCancelRevision.get()
+            if (preRev > 0L) {
+                ImeRerankerEngine.setCancelRevision(next, preRev)
             }
-            handle.set(next)
+            handle.getAndSet(next)
+            // Re-sync after publishing handle (Dekker-safe with concurrent setCancelRevision).
+            val postRev = latestCancelRevision.get()
+            if (postRev > 0L) {
+                ImeRerankerEngine.setCancelRevision(next, postRev)
+            }
             loadedModelPath = file.absolutePath
             return true
         }
