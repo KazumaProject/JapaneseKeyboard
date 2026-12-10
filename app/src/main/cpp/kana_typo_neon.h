@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -66,8 +67,16 @@ public:
     /**
      * Run single-sequence dynamic-length inference on `[input_ids[0..seq_len-1]]`.
      * Writes `[seq_len * num_tags]` logits in row-major order into `out_logits`.
+     * If `cancel_revision != nullptr && expected_revision > 0` and `*cancel_revision != expected_revision`,
+     * aborts early between Transformer layers and returns `false`.
      */
-    bool infer(const int32_t* input_ids, uint32_t seq_len, std::vector<float>& out_logits) const;
+    bool infer(
+        const int32_t* input_ids,
+        uint32_t seq_len,
+        std::vector<float>& out_logits,
+        const std::atomic<int64_t>* cancel_revision = nullptr,
+        int64_t expected_revision = 0
+    ) const;
 
 private:
     struct ScratchBuffers {

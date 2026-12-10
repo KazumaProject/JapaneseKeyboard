@@ -36,6 +36,9 @@ class AiRuntimeProseLmScorer(
     @Volatile
     private var activeThreads: Int = defaultThreads.coerceAtLeast(1)
 
+    @Volatile
+    private var latestCancelRevision: Long = 0L
+
     override val isLoaded: Boolean
         get() = handle.get() != 0L
 
@@ -50,6 +53,14 @@ class AiRuntimeProseLmScorer(
         val h = handle.get()
         if (h != 0L) {
             ImeRerankerEngine.setThreads(h, clamped)
+        }
+    }
+
+    override fun setCancelRevision(revision: Long) {
+        latestCancelRevision = revision
+        val h = handle.get()
+        if (h != 0L) {
+            ImeRerankerEngine.setCancelRevision(h, revision)
         }
     }
 
@@ -71,6 +82,10 @@ class AiRuntimeProseLmScorer(
             )
             if (next == 0L) return false
             activeThreads = clampedThreads
+            val pendingRev = latestCancelRevision
+            if (pendingRev > 0L) {
+                ImeRerankerEngine.setCancelRevision(next, pendingRev)
+            }
             handle.set(next)
             loadedModelPath = file.absolutePath
             return true
@@ -109,6 +124,24 @@ class AiRuntimeProseLmScorer(
         candidates: List<String>,
         style: String,
         timeoutMs: Long,
+    ): ProseScoreResult? = scoreCandidates(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        candidates = candidates,
+        style = style,
+        timeoutMs = timeoutMs,
+        expectedRevision = 0L,
+    )
+
+    override suspend fun scoreCandidates(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        candidates: List<String>,
+        style: String,
+        timeoutMs: Long,
+        expectedRevision: Long,
     ): ProseScoreResult? {
         val h = handle.get()
         if (h == 0L || candidates.isEmpty()) return null
@@ -122,6 +155,7 @@ class AiRuntimeProseLmScorer(
                 lengthPenalty = lengthPenalty,
                 timeoutMs = timeoutMs.toDouble(),
                 style = style,
+                expectedRevision = expectedRevision,
             ) ?: return@withContext null
             ProseScoreResult(
                 scores = out.scores,

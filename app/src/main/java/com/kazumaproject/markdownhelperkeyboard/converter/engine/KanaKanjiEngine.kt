@@ -2145,6 +2145,7 @@ class KanaKanjiEngine {
             emptyList()
         }
 
+        conversionContext.ensureActive()
         val predictiveSearchResult: List<Candidate> =
             buildPredictiveCandidatesIncludingSystemUser(input, predictionConfig)
 
@@ -2240,6 +2241,7 @@ class KanaKanjiEngine {
             showSymbolCandidates = predictionConfig.showSymbolCandidates,
         )
 
+        conversionContext.ensureActive()
         val classifiedCandidates = getClassifiedCandidates(input, enabledDictionaryCategories, predictionConfig)
 
         val resultList =
@@ -2695,6 +2697,7 @@ class KanaKanjiEngine {
             emptyList()
         }
 
+        conversionContext.ensureActive()
         val predictiveSearchResult: List<Candidate> =
             buildPredictiveCandidatesIncludingSystemUser(input, predictionConfig)
 
@@ -2790,6 +2793,7 @@ class KanaKanjiEngine {
             showSymbolCandidates = predictionConfig.showSymbolCandidates,
         )
 
+        conversionContext.ensureActive()
         val classifiedCandidates = getClassifiedCandidates(input, enabledDictionaryCategories, predictionConfig)
 
         val resultList =
@@ -3232,6 +3236,7 @@ class KanaKanjiEngine {
             emptyList()
         }
 
+        conversionContext.ensureActive()
         val predictiveSearchResult: List<Candidate> =
             buildPredictiveCandidatesIncludingSystemUser(input, predictionConfig)
 
@@ -3327,6 +3332,7 @@ class KanaKanjiEngine {
             showSymbolCandidates = predictionConfig.showSymbolCandidates,
         )
 
+        conversionContext.ensureActive()
         val classifiedCandidates = getClassifiedCandidates(input, enabledDictionaryCategories, predictionConfig)
 
         val resultList =
@@ -3764,6 +3770,7 @@ class KanaKanjiEngine {
             emptyList()
         }
 
+        conversionContext.ensureActive()
         val predictiveSearchResult: List<Candidate> =
             buildPredictiveCandidatesIncludingSystemUser(input, predictionConfig)
 
@@ -3859,6 +3866,7 @@ class KanaKanjiEngine {
             showSymbolCandidates = predictionConfig.showSymbolCandidates,
         )
 
+        conversionContext.ensureActive()
         val classifiedCandidates = getClassifiedCandidates(input, enabledDictionaryCategories, predictionConfig)
 
         val resultList =
@@ -4491,6 +4499,7 @@ class KanaKanjiEngine {
             showSymbolCandidates = predictionConfig.showSymbolCandidates,
         )
 
+        conversionContext.ensureActive()
         val classifiedCandidates = getClassifiedCandidates(input, enabledDictionaryCategories, predictionConfig)
 
         val resultList =
@@ -5015,6 +5024,7 @@ class KanaKanjiEngine {
             showSymbolCandidates = predictionConfig.showSymbolCandidates,
         )
 
+        conversionContext.ensureActive()
         val classifiedCandidates = getClassifiedCandidates(input, enabledDictionaryCategories, predictionConfig)
 
         val resultList =
@@ -5814,6 +5824,68 @@ class KanaKanjiEngine {
         }
     }
 
+    private fun predictedClassifiedCandidatesFromDepth1(
+        input: String,
+        depth1NodePos: Int,
+        data: TripleDictionaryData,
+        predictionConfig: PredictionConfig,
+        categoryLabels: Set<DictionaryCategory>,
+    ): List<Candidate> {
+        val selected = ArrayList<Candidate>(4)
+        data.yomiTrie.forEachPredictiveMatchFromDepth1(
+            depth1NodePos = depth1NodePos,
+            prefix = input,
+            maxReadingLength = input.length + predictionConfig.normalizedLookaheadCharacterCount,
+            lbsIndex = data.succinctBitVectorLBSYomi,
+            leafIndex = data.succinctBitVectorIsLeafYomi,
+        ) { reading, termId ->
+            if (predictionConfig.acceptsJapaneseReading(input.length, reading.length)) {
+                val penalty = predictionConfig.completionPenalty(
+                    inputLength = input.length,
+                    readingLength = reading.length,
+                    penaltyPerCharacter = 1_500,
+                    longInputFlatPenalty = null,
+                )
+                data.tokenArray.forEachDictionaryByYomiTermId(termId, data.succinctBitVectorTokenArray) { pos, cost, node ->
+                    val score = cost.toInt() + penalty
+                    // Strict comparison retains the original stable sort's first-seen order on ties.
+                    var insertion = selected.size
+                    while (insertion > 0 && score < selected[insertion - 1].score) insertion--
+                    if (insertion < 4) {
+                        selected.add(insertion, Candidate(
+                            string = data.surfaceFor(node, reading),
+                            type = 9,
+                            yomi = reading,
+                            length = reading.length.toUByte(),
+                            score = score,
+                            leftId = data.tokenArray.leftIds[pos.toInt()],
+                            rightId = data.tokenArray.rightIds[pos.toInt()],
+                            dictionaryCategories = categoryLabels,
+                        ))
+                        if (selected.size > 4) selected.removeAt(4)
+                    }
+                }
+            }
+        }
+        return selected
+    }
+
+    internal fun getClassifiedCandidatesBruteForceForTesting(
+        input: String,
+        categories: Set<DictionaryCategory>,
+        predictionConfig: PredictionConfig,
+    ): List<Candidate> {
+        if (input.isEmpty() || !predictionConfig.japanesePredictionEnabled || !predictionConfig.externalMozcEnabled ||
+            input.length < predictionConfig.normalizedMinimumInputLength) return emptyList()
+        if (input.length > PredictionConfig.MAX_PREDICTION_INPUT_LENGTH) return emptyList()
+        return activeClassifiedDictionaries(categories).flatMap { (category, data) ->
+            predictedClassifiedCandidates(input, data, predictionConfig)
+                .map { it.copy(dictionaryCategories = setOf(category)) }
+        }.groupBy { it.copy(dictionaryCategories = emptySet()) }.map { (_, candidates) ->
+            candidates.first().copy(dictionaryCategories = candidates.flatMap { it.dictionaryCategories }.toSet())
+        }
+    }
+
     private fun predictedClassifiedCandidates(
         input: String,
         data: TripleDictionaryData,
@@ -6075,19 +6147,55 @@ class KanaKanjiEngine {
         return yomiTrie.predictiveSearch(input, succinctBitVector, maxReadingLength)
     }
 
-    private fun getClassifiedCandidates(
+    @JvmName("getClassifiedCandidates")
+    internal fun getClassifiedCandidates(
         input: String,
         categories: Set<DictionaryCategory>,
         predictionConfig: PredictionConfig,
     ): List<Candidate> {
-        if (!predictionConfig.japanesePredictionEnabled || !predictionConfig.externalMozcEnabled ||
-            input.length < predictionConfig.normalizedMinimumInputLength) return emptyList()
-        if (input.length > PredictionConfig.MAX_PREDICTION_INPUT_LENGTH) return emptyList()
-        return activeClassifiedDictionaries(categories).flatMap { (category, data) ->
-            predictedClassifiedCandidates(input, data, predictionConfig)
-                .map { it.copy(dictionaryCategories = setOf(category)) }
-        }.groupBy { it.copy(dictionaryCategories = emptySet()) }.map { (_, candidates) ->
-            candidates.first().copy(dictionaryCategories = candidates.flatMap { it.dictionaryCategories }.toSet())
+        if (input.isEmpty() ||
+            !predictionConfig.japanesePredictionEnabled ||
+            !predictionConfig.externalMozcEnabled ||
+            input.length < predictionConfig.normalizedMinimumInputLength ||
+            input.length > PredictionConfig.MAX_PREDICTION_INPUT_LENGTH
+        ) return emptyList()
+        val snapshot = activeClassifiedSnapshot(categories)
+        val index = snapshot.index
+            ?: return getClassifiedCandidatesBruteForceForTesting(input, categories, predictionConfig)
+        val bucket = index.bucketFor(input[0]) ?: return emptyList()
+        val hasTwoChars = input.length >= 2
+        val h1 = if (hasTwoChars) ClassifiedDictionarySearchIndex.bloomHash1(input[0], input[1]) else 0
+        val h2 = if (hasTwoChars) ClassifiedDictionarySearchIndex.bloomHash2(input[0], input[1]) else 0
+        val w1 = h1 ushr 6
+        val m1 = 1L shl (h1 and 63)
+        val w2 = h2 ushr 6
+        val m2 = 1L shl (h2 and 63)
+        val raw = ArrayList<Candidate>()
+        var k = 0
+        while (k < bucket.size) {
+            val entry = index.entries[bucket[k]]
+            val depth1NodePos = bucket[k + 1]
+            k += ClassifiedDictionarySearchIndex.BUCKET_STRIDE
+            if (hasTwoChars && !entry.mayHavePrefix2(w1, m1, w2, m2)) continue
+            val predicted = predictedClassifiedCandidatesFromDepth1(
+                input = input,
+                depth1NodePos = depth1NodePos,
+                data = entry.data,
+                predictionConfig = predictionConfig,
+                categoryLabels = entry.categoryLabels,
+            )
+            if (predicted.isNotEmpty()) {
+                raw.addAll(predicted)
+            }
+        }
+        if (raw.isEmpty()) return emptyList()
+        if (raw.size == 1) return raw
+        return raw.groupBy { it.copy(dictionaryCategories = emptySet()) }.map { (_, candidates) ->
+            if (candidates.size == 1) {
+                candidates[0]
+            } else {
+                candidates[0].copy(dictionaryCategories = candidates.flatMap { it.dictionaryCategories }.toSet())
+            }
         }
     }
 
