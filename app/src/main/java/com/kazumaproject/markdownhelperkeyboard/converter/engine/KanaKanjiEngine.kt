@@ -287,7 +287,7 @@ class KanaKanjiEngine {
             yomiLeaf = systemSuccinctBitVectorIsLeafYomi,
             tokenBv = systemSuccinctBitVectorTokenArray,
             tangoLbs = systemSuccinctBitVectorTangoLBS,
-            connHandle = connectionMatrix.nativeHandle,
+            connectionMatrix = connectionMatrix,
             lexHandle = scorer.nativeHandle,
             vocabHandle = scorer.nativeVocabHandle,
             mozcSegmenterHandle = mozcHandle,
@@ -1250,9 +1250,17 @@ class KanaKanjiEngine {
         val newMozcDictionaryActive =
             reader.resolveCategoryLoadState(DictionaryCategory.SYSTEM) == DictionaryCategoryLoadState.Bundled
 
+        var oldConnectionMatrix: ConnectionMatrix.CostTable? = null
+        var oldSystemYomiTrie: LOUDSWithTermId? = null
         synchronized(this) {
             if (reader.currentRevision != revisionToApply || classifiedStateGeneration != startGeneration) {
                 return
+            }
+            if (::connectionMatrix.isInitialized) {
+                oldConnectionMatrix = connectionMatrix
+            }
+            if (::systemYomiTrie.isInitialized) {
+                oldSystemYomiTrie = systemYomiTrie
             }
             connectionMatrix = newConnectionMatrix
             assignSystemDictionary(newSystem)
@@ -1284,6 +1292,11 @@ class KanaKanjiEngine {
             mozcDictionaryActive = newMozcDictionaryActive
             initialOptionalDictionaryStateLoaded = true
         }
+        com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+            .releaseDictionaryResources(
+                yomiTrie = oldSystemYomiTrie?.takeIf { it !== newSystem.yomiTrie },
+                connectionMatrix = oldConnectionMatrix?.takeIf { it !== newConnectionMatrix },
+            )
     }
 
     /**

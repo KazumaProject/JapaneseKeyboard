@@ -11,6 +11,7 @@ object ConnectionMatrix {
         val matrixSize: Int
         val entryCount: Int
         val nativeHandle: Long get() = 0L
+        fun releaseNativeHandle() {}
         fun cost(rid: Int, lid: Int): Int
     }
 
@@ -51,13 +52,17 @@ object ConnectionMatrix {
         private var nativeHandleInitialized: Boolean = false
 
         @Volatile
+        private var nativeHandleReleased: Boolean = false
+
+        @Volatile
         private var cachedNativeHandle: Long = 0L
 
         override val nativeHandle: Long
             get() {
-                if (!ConverterNativeBridge.isAvailable) return 0L
+                if (!ConverterNativeBridge.isAvailable || nativeHandleReleased) return 0L
                 if (nativeHandleInitialized) return cachedNativeHandle
                 synchronized(this) {
+                    if (nativeHandleReleased) return 0L
                     if (nativeHandleInitialized) return cachedNativeHandle
                     cachedNativeHandle = runCatching {
                         ConverterNativeBridge.nativeCreateDenseConnectionMatrix(connectionIds, matrixSize)
@@ -66,6 +71,19 @@ object ConnectionMatrix {
                     return cachedNativeHandle
                 }
             }
+
+        override fun releaseNativeHandle() {
+            val handleToRelease = synchronized(this) {
+                nativeHandleReleased = true
+                nativeHandleInitialized = true
+                val h = cachedNativeHandle
+                cachedNativeHandle = 0L
+                h
+            }
+            if (handleToRelease != 0L && ConverterNativeBridge.isAvailable) {
+                runCatching { ConverterNativeBridge.nativeReleaseConnectionMatrix(handleToRelease) }
+            }
+        }
 
         override fun cost(rid: Int, lid: Int): Int {
             val index = indexOf(rid, lid, matrixSize, entryCount)
@@ -104,13 +122,17 @@ object ConnectionMatrix {
         private var nativeHandleInitialized: Boolean = false
 
         @Volatile
+        private var nativeHandleReleased: Boolean = false
+
+        @Volatile
         private var cachedNativeHandle: Long = 0L
 
         override val nativeHandle: Long
             get() {
-                if (!ConverterNativeBridge.isAvailable) return 0L
+                if (!ConverterNativeBridge.isAvailable || nativeHandleReleased) return 0L
                 if (nativeHandleInitialized) return cachedNativeHandle
                 synchronized(this) {
+                    if (nativeHandleReleased) return 0L
                     if (nativeHandleInitialized) return cachedNativeHandle
                     val handle = runCatching {
                         ConverterNativeBridge.nativeCreateCompactConnectionMatrix(
@@ -144,6 +166,19 @@ object ConnectionMatrix {
                     return cachedNativeHandle
                 }
             }
+
+        override fun releaseNativeHandle() {
+            val handleToRelease = synchronized(this) {
+                nativeHandleReleased = true
+                nativeHandleInitialized = true
+                val h = cachedNativeHandle
+                cachedNativeHandle = 0L
+                h
+            }
+            if (handleToRelease != 0L && ConverterNativeBridge.isAvailable) {
+                runCatching { ConverterNativeBridge.nativeReleaseConnectionMatrix(handleToRelease) }
+            }
+        }
 
         init {
             require(data.size >= HEADER_SIZE) { "Compact connection matrix header is truncated" }
@@ -255,10 +290,18 @@ object ConnectionMatrix {
 
         override fun cost(rid: Int, lid: Int): Int {
             indexOf(rid, lid, matrixSize, entryCount)
-            val h = if (nativeHandleInitialized) cachedNativeHandle else 0L
-            if (h != 0L && (!ConverterNativeBridge.forceKotlinFallbackForTest || data.isEmpty())) {
-                return ConverterNativeBridge.nativeConnectionCost(h, rid, lid)
+            val nativeCost = ConverterNativeBridge.withNativeReadLock {
+                val h = if (nativeHandleInitialized) cachedNativeHandle else 0L
+                if (h != 0L && (!ConverterNativeBridge.forceKotlinFallbackForTest || data.isEmpty())) {
+                    ConverterNativeBridge.nativeConnectionCost(h, rid, lid)
+                } else {
+                    null
+                }
             }
+            if (nativeCost != null) {
+                return nativeCost
+            }
+            if (data.isEmpty()) return 0
             val key = (rid shl 16) or lid
             val bucket = (3 * rid + lid) and CACHE_MASK
             val firstKey = cacheKeys[bucket]

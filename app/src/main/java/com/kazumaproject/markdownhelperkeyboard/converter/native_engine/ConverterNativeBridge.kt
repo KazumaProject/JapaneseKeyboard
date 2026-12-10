@@ -476,6 +476,40 @@ object ConverterNativeBridge {
         }
     }
 
+    fun <T> withNativeReadLock(block: () -> T): T = systemDictLock.read(block)
+
+    /**
+     * Releases a replaced system dictionary and/or connection matrix handle under the exclusive
+     * native write lock so active searches, Viterbi solves, and resident sessions cannot observe
+     * freed native pointers.
+     */
+    fun releaseDictionaryResources(
+        yomiTrie: LOUDSWithTermId?,
+        connectionMatrix: com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix.CostTable?,
+    ) {
+        if (yomiTrie == null && connectionMatrix == null) return
+        systemDictLock.write {
+            var generationBumped = false
+            if (yomiTrie != null) {
+                val removed = systemDictCache.remove(yomiTrie)
+                systemDictMmapOpeners.remove(yomiTrie)
+                if (removed != null && removed.handle != 0L) {
+                    systemDictGeneration.incrementAndGet()
+                    generationBumped = true
+                    if (isAvailable) {
+                        runCatching { nativeReleaseSystemDictionary(removed.handle) }
+                    }
+                }
+            }
+            if (connectionMatrix != null) {
+                if (!generationBumped) {
+                    systemDictGeneration.incrementAndGet()
+                }
+                connectionMatrix.releaseNativeHandle()
+            }
+        }
+    }
+
     /**
      * Releases all cached native system dictionary copies (~15 MiB) when the IME goes idle.
      * Re-materializes automatically (~5 ms) on next keyboard open or conversion.
@@ -837,7 +871,7 @@ object ConverterNativeBridge {
         yomiLeaf: SuccinctBitVector,
         tokenBv: SuccinctBitVector,
         tangoLbs: SuccinctBitVector,
-        connHandle: Long,
+        connectionMatrix: com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix.CostTable,
         lexHandle: Long,
         vocabHandle: Long,
         mozcSegmenterHandle: Long = 0L,
@@ -846,7 +880,7 @@ object ConverterNativeBridge {
         enableOmission: Boolean = false,
         omissionOffsetScore: Int = 1900,
     ): NativeResidentSession? {
-        if (!isAvailable || connHandle == 0L) return null
+        if (!isAvailable) return null
         val dictHandle = getOrCreateSystemDictionaryHandle(
             yomiTrie = yomiTrie,
             tangoTrie = tangoTrie,
@@ -857,11 +891,16 @@ object ConverterNativeBridge {
             tangoLbs = tangoLbs,
         )
         if (dictHandle == 0L) return null
-        val gen = systemDictGeneration.get()
+        var capturedGen = 0L
         val h = systemDictLock.read {
-            if (systemDictGeneration.get() != gen) return@read 0L
+            val activeDictHandle = systemDictCache[yomiTrie]
+                ?.takeIf { it.tokenArray === tokenArray && it.tangoTrie === tangoTrie }
+                ?.handle ?: return@read 0L
+            val connHandle = connectionMatrix.nativeHandle
+            if (connHandle == 0L) return@read 0L
+            capturedGen = systemDictGeneration.get()
             nativeCreateConversionSession(
-                dictHandle = dictHandle,
+                dictHandle = activeDictHandle,
                 connHandle = connHandle,
                 lexHandle = lexHandle,
                 vocabHandle = vocabHandle,
@@ -875,7 +914,7 @@ object ConverterNativeBridge {
         return if (h != 0L) {
             NativeResidentSession(
                 handle = h,
-                dictGeneration = gen,
+                dictGeneration = capturedGen,
                 beamWidth = beamWidth,
                 enableOmission = enableOmission,
                 omissionOffsetScore = omissionOffsetScore,

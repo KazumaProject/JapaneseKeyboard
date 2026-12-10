@@ -7881,8 +7881,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
             runtimeInputPreferenceListenerRegistered = false
         }
-        mainHandler.removeCallbacks(refreshGeometryPreference)
-        mainHandler.removeCallbacks(refreshLegacySizePreference)
+        mainHandler.removeCallbacksAndMessages(null)
         updateGemmaBackInvokedCallback(registered = false)
         updateKeyboardSelectionPopupBackInvokedCallback(registered = false)
         aiVoiceInputController?.destroy()
@@ -7937,17 +7936,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         replaceKanaKanjiConversionSession(null)
         suggestionAdapter?.release()
         suggestionAdapter = null
-        shortcutAdapter = null
+        suggestionAdapterFull?.release()
         suggestionAdapterFull = null
+        shortcutAdapter = null
         keyboardLayoutEditController = null
         dismissJob = null
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         clearSymbols()
+        runCatching { floatingCandidateWindow?.dismiss() }
         floatingCandidateWindow = null
+        runCatching { dismissFloatingDock() }
         floatingDockWindow = null
-        floatingPhysicalToolbarWindow?.dismiss()
+        runCatching { floatingPhysicalToolbarWindow?.dismiss() }
         floatingPhysicalToolbarWindow = null
+        runCatching { floatingKeyboardView?.dismiss() }
         floatingKeyboardView = null
+        runCatching { floatingModeSwitchWindow?.dismiss() }
         floatingModeSwitchWindow = null
         keyboardSelectionPopupWindow = null
         hasHardwareKeyboardConnected = null
@@ -8207,7 +8211,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         speechRecognizer?.destroy()
         speechRecognizer = null
         System.gc()
-        dismissFloatingDock()
     }
 
     private fun beginHenkan() {
@@ -8371,14 +8374,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } finally {
             dictionaryConfigurationChanging = false
         }
-        mainLayoutBinding?.keyboardTouchEffectContainer?.let { dictionaryFloats?.attach(it) }
-        mainLayoutBinding?.keyboardTouchEffectContainer?.let { clipboardFloat?.attach(it) }
-        mainLayoutBinding?.root?.post { refreshPhysicalToolbar() }
-        mainLayoutBinding?.root?.postDelayed({
-            floatingPhysicalToolbarWindow?.dismiss()
-            floatingPhysicalToolbarWindow = null
-            refreshPhysicalToolbar()
-        }, 350L)
         clearZeroQueryAllState(refresh = false)
         collapseShortcutEntryExpansion()
         when (newConfig.orientation) {
@@ -8412,6 +8407,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (newNightMode != currentNightMode) {
             setupKeyboardView()
             currentNightMode = newNightMode
+            mainLayoutBinding?.let { newMainView ->
+                if (keyboardContainer != null) {
+                    scope.coroutineContext.cancelChildren()
+                    startScope(newMainView)
+                }
+            }
+        }
+
+        mainLayoutBinding?.keyboardTouchEffectContainer?.let { dictionaryFloats?.attach(it) }
+        mainLayoutBinding?.keyboardTouchEffectContainer?.let { clipboardFloat?.attach(it) }
+        mainLayoutBinding?.root?.let { currentRoot ->
+            currentRoot.post {
+                if (mainLayoutBinding?.root === currentRoot) {
+                    refreshPhysicalToolbar()
+                }
+            }
+            currentRoot.postDelayed({
+                if (mainLayoutBinding?.root === currentRoot) {
+                    floatingPhysicalToolbarWindow?.dismiss()
+                    floatingPhysicalToolbarWindow = null
+                    refreshPhysicalToolbar()
+                }
+            }, 350L)
         }
 
         lastKeyboardLayoutRootView = null
@@ -9310,8 +9328,57 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         splitController?.setKeyboardFont(snapshot)
     }
 
+    private fun teardownKeyboardViews(
+        main: MainLayoutBinding?,
+        floating: FloatingKeyboardLayoutBinding?,
+    ) {
+        if (main == null && floating == null) return
+        composingGuide?.stop()
+        detachGeometryCandidates()
+        if (candidateSurfaceHost != null) {
+            main?.suggestionRecyclerView?.removeOnLayoutChangeListener(floatingCandidateSizeListener)
+            candidateSurfaceHost?.detach()
+            candidateSurfaceHost = null
+            dockedFullCandidateLayoutManager = null
+            suggestionAdapter?.setFloatingPanelWidth(0)
+        }
+        dictionaryFloats?.detach()
+        clipboardFloat?.detach()
+        releaseSuminagashiInkEffects()
+        releaseKeyboardBackgroundVideoPlayer()
+        releaseFloatingKeyboardBackgroundVideoPlayer()
+        main?.apply {
+            suggestionRecyclerView.adapter = null
+            suggestionRecyclerView.layoutManager = null
+            candidatesRowView.adapter = null
+            candidatesRowView.layoutManager = null
+            shortcutToolbarRecyclerview.adapter = null
+            shortcutToolbarRecyclerview.layoutManager = null
+            com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide
+                .CupertinoClassicCandidateChrome.restoreTabs(candidateTabLayout)
+            keyboardView.cancelTenKeyScope()
+            keyboardSymbolView.release()
+            ViewCompat.setOnApplyWindowInsetsListener(root, null)
+            root.fallbackTouchTargetProvider = null
+        }
+        floating?.apply {
+            suggestionRecyclerView.adapter = null
+            suggestionRecyclerView.layoutManager = null
+            candidatesRowView.adapter = null
+            candidatesRowView.layoutManager = null
+            keyboardViewFloating.cancelTenKeyScope()
+            floatingSymbolKeyboard.release()
+            (root as? InkTouchDispatchFrameLayout)?.inputDispatchObserver = null
+        }
+        lastSuggestionLayoutKey = null
+        mainSuggestionGridSpacingDecoration = null
+        lastKeyboardLayoutRootView = null
+        floatingKeyboardPanel = null
+    }
+
     private fun setupKeyboardView() {
         stopSplitKeyboard()
+        teardownKeyboardViews(mainLayoutBinding, floatingKeyboardBinding)
         Timber.d("setupKeyboardView: Called")
         val isDynamicColorsEnable = DynamicColors.isDynamicColorAvailable()
         val ctx = com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPresentationContext.create(this)
@@ -27616,7 +27683,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     activateSplitView(symbolView)
                     vibrate()
                     commitText(symbol.symbol, 1)
-                    CoroutineScope(Dispatchers.IO).launch {
+                    ioScope.launch {
                         clickedSymbolRepository.insert(
                             mode = symbol.mode, symbol = symbol.symbol
                         )
@@ -27628,7 +27695,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 override fun onLongClick(symbol: ClickedSymbol, position: Int) {
                     activateSplitView(symbolView)
                     vibrate()
-                    CoroutineScope(Dispatchers.IO).launch {
+                    ioScope.launch {
                         clickedSymbolRepository.delete(
                             mode = symbol.mode, symbol = symbol.symbol
                         )
@@ -27698,7 +27765,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     activateSplitView(symbolView)
                     vibrate()
                     commitText(symbol.symbol, 1)
-                    CoroutineScope(Dispatchers.IO).launch {
+                    ioScope.launch {
                         clickedSymbolRepository.insert(
                             mode = symbol.mode, symbol = symbol.symbol
                         )
@@ -27710,7 +27777,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 override fun onLongClick(symbol: ClickedSymbol, position: Int) {
                     activateSplitView(symbolView)
                     vibrate()
-                    CoroutineScope(Dispatchers.IO).launch {
+                    ioScope.launch {
                         clickedSymbolRepository.delete(
                             mode = symbol.mode, symbol = symbol.symbol
                         )
@@ -30216,13 +30283,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun actionInDestroy() {
-        mainLayoutBinding?.suggestionRecyclerView?.apply {
-            layoutManager = null
-            adapter = null
-        }
-        lastSuggestionLayoutKey = null
-        mainSuggestionGridSpacingDecoration = null
-        releaseFloatingKeyboardBackgroundVideoPlayer()
+        teardownKeyboardViews(mainLayoutBinding, floatingKeyboardBinding)
         mainLayoutBinding = null
         floatingKeyboardBinding = null
         isFloatingQwertyConfigured = false

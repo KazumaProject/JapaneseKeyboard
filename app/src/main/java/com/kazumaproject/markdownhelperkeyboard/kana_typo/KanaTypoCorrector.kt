@@ -94,13 +94,20 @@ class KanaTypoCorrector private constructor(
         if (closed || !isActive) return@withContext false
         if (runtime != null) return@withContext true
         lifecycleMutex.withLock {
+            var leakedRuntime: LoadedRuntime? = null
             runtimeLock.lock()
             try {
                 if (closed || !isActive) return@withLock false
                 ensureLoadedLocked()
+                if (closed) {
+                    leakedRuntime = runtime
+                    runtime = null
+                    return@withLock false
+                }
                 true
             } finally {
                 runtimeLock.unlock()
+                leakedRuntime?.close()
             }
         }
     }
