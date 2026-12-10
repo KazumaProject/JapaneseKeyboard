@@ -2016,14 +2016,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val composingCandidate = zenzState?.candidate?.takeIf {
                 canUseZenzFloatingPanel() && shouldApplyZenzLiveResultToComposingText(zenzState, it)
             } ?: candidate
-            if (
-                composingCandidate != null &&
-                composingCandidate.type != CANDIDATE_TYPE_TEXT_MACRO &&
-                composingCandidate.type != CANDIDATE_TYPE_FORMULA_UNICODE &&
-                composingCandidate.type != CANDIDATE_TYPE_FORMULA_TEX &&
-                composingCandidate.presentation == null
-            ) {
-                applyFirstSuggestion(composingCandidate)
+            if (canApplyLiveConversionCandidate(composingCandidate)) {
+                applyFirstSuggestion(composingCandidate!!)
             } else {
                 applyRawComposingFallback(insertString)
             }
@@ -4876,6 +4870,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         composingGuide?.stop()
         super.onStartInput(attribute, restarting)
         resetCustomToggleState()
+        deferredLiveComposingInput = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             inlineAutofillController?.startInputSession()
         }
@@ -7605,6 +7600,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         composingGuide?.stop()
         forwardDeleteCoordinator.cancel()
         resetCustomToggleState()
+        deferredLiveComposingInput = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             inlineAutofillController?.clear()
         }
@@ -7639,6 +7635,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         composingGuide?.stop()
         forwardDeleteCoordinator.cancel()
         resetCustomToggleState()
+        deferredLiveComposingInput = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             inlineAutofillController?.clear()
         }
@@ -9693,6 +9690,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
 
+        if (deferredLiveComposingInput != null &&
+            inputString.value == deferredLiveComposingInput &&
+            !composingTextArbiter.hasCanonicalText() &&
+            !composingTextArbiter.isPreviewVisible()
+        ) {
+            return
+        }
+
         if (cursorInputTracking && hasCursorPreedit()) {
             if (inputString.value.isNotEmpty() && !composingTextArbiter.hasCanonicalText() && !composingTextArbiter.isPreviewVisible()) return
             cursorSynchronization.verifyNotification(newSelStart, newSelEnd) { start, end ->
@@ -9842,6 +9847,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 stringInTail.set("")
                 if (_inputString.value.isNotEmpty()) {
                     clearFunctionKeyConversionSource()
+                    deferredLiveComposingInput = null
                     _inputString.update { "" }
                     composingTextArbiter.markCanonicalFinished()
                 }
@@ -9861,6 +9867,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             _inputString.value.isNotEmpty() -> {
                 Timber.d("onUpdateSelection _inputString.value.isNotEmpty() : $tail")
                 clearFunctionKeyConversionSource()
+                deferredLiveComposingInput = null
                 _inputString.update { "" }
                 composingTextArbiter.markCanonicalFinished()
             }
@@ -17696,6 +17703,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             private fun handleAction(action: KeyAction, isFlick: Boolean, caseResolved: Boolean) {
         fever.begin()
+        var restoreCustomToggleColorIfUnchanged = false
+        val inputBeforeCustomToggleAction = inputString.value
         try {
                 if (deferCursorInput { handleAction(action, isFlick, caseResolved) }) return
                 fun outputCase(text: String): String =
@@ -17709,7 +17718,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 if (action !in setOf(KeyAction.DoNothing, KeyAction.MoveCursorLeft, KeyAction.MoveCursorRight,
                         KeyAction.MoveCursorUp, KeyAction.MoveCursorDown)) endCursorSelectionForInput()
-                finishCustomToggleForAction()
+                val hadWaitingCustomToggle = qwertyMode.value == TenKeyQWERTYMode.Custom &&
+                    customToggleRemainingMillis() > 0 && !isCustomToggleDirectInput() &&
+                    inputString.value.isNotEmpty() && !isHenkan.get()
+                val deferToggleColorRestore = shouldDeferCustomToggleColorRestoreForAction(action)
+                restoreCustomToggleColorIfUnchanged = hadWaitingCustomToggle && deferToggleColorRestore
+                finishCustomToggleForAction(restoreColorIfWaiting = !deferToggleColorRestore)
                 if (action != KeyAction.DoNothing) handleKeyReleaseFeedback()
 
                 Timber.d("onAction: $action $isFlick")
@@ -18197,7 +18211,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     KeyAction.CommitAndInsertSpace -> {}
                 }
 
-        } finally { fever.end() }
+        } finally {
+            if (
+                restoreCustomToggleColorIfUnchanged &&
+                qwertyMode.value == TenKeyQWERTYMode.Custom &&
+                !isCustomToggleDirectInput() &&
+                inputString.value == inputBeforeCustomToggleAction &&
+                inputString.value.isNotEmpty() &&
+                composingTextArbiter.hasCanonicalText() &&
+                !isHenkan.get()
+            ) {
+                applyRawComposingFallback(inputString.value)
+            }
+            fever.end()
+        }
     }
         })
     }
@@ -18333,13 +18360,41 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         customToggleInputState.reset()
         customToggleWasDirect = false
         customToggleExpectedEditorSelection = null
+        customToggleRenderedInput = null
     }
 
     private var customToggleExpectedEditorSelection: CustomToggleEditorSelection? = null
     private var customToggleEditInProgress = false
+    private var customToggleRenderedInput: String? = null
+    private var deferredLiveComposingInput: String? = null
+    private var failedCandidateRefreshRevision: Long = -1L
 
-    private fun finishCustomToggleForAction() {
-        val shouldUpdateColor = qwertyMode.value == TenKeyQWERTYMode.Custom &&
+    private fun shouldDeferCustomToggleColorRestoreForAction(action: KeyAction): Boolean =
+        when (action) {
+            is KeyAction.Text -> action.text.isNotEmpty()
+            is KeyAction.InputText,
+            KeyAction.Delete,
+            KeyAction.DeleteUntilSymbol,
+            KeyAction.Enter,
+            KeyAction.NewLine,
+            KeyAction.Confirm,
+            KeyAction.ForceNewLine,
+            KeyAction.CommitAndInsertSpace,
+            KeyAction.SwitchToNextIme,
+            KeyAction.ToggleDakuten,
+            KeyAction.ToggleDakutenOnly,
+            KeyAction.ToggleHandakutenOnly,
+            KeyAction.ToggleCase,
+            KeyAction.ToggleKatakana -> true
+            else -> false
+        }
+
+    private fun finishCustomToggleForAction() =
+        finishCustomToggleForAction(restoreColorIfWaiting = true)
+
+    private fun finishCustomToggleForAction(restoreColorIfWaiting: Boolean) {
+        val shouldUpdateColor = restoreColorIfWaiting &&
+            qwertyMode.value == TenKeyQWERTYMode.Custom &&
             customToggleRemainingMillis() > 0 && !isCustomToggleDirectInput() &&
             inputString.value.isNotEmpty() && !isHenkan.get()
         resetCustomToggleState()
@@ -18377,12 +18432,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (string.isEmpty()) return
         // Render here as well: cycling equal output values does not emit a StateFlow update.
         renderCustomKeyboardComposingText(string)
+        customToggleRenderedInput = string
         val revision = editorMutationRevision.current()
         customToggleFinalizeJob = scope.launch {
             delay(customToggleRemainingMillis())
+            val liveConversionWillOwnComposing =
+                shouldStartLiveConversion(string) &&
+                    !hasConvertedKatakana &&
+                    !suppressSuggestions &&
+                    suggestionClickNum == 0 &&
+                    failedCandidateRefreshRevision != candidateRefreshCoordinator.requests.value.revision
             if (qwertyMode.value != TenKeyQWERTYMode.Custom ||
                 inputString.value != string || !editorMutationRevision.isCurrent(revision) ||
-                isCustomToggleDirectInput() || isHenkan.get()
+                isCustomToggleDirectInput() || isHenkan.get() ||
+                liveConversionWillOwnComposing
             ) return@launch
             applyRawComposingFallback(string)
         }
@@ -23828,6 +23891,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 handleDefaultInput(string)
             }
         } else {
+            deferredLiveComposingInput = null
             if (stringInTail.get().isNotEmpty()) {
                 if (!matchedEditorBoundary) {
                     setComposingText(stringInTail.get(), 1)
@@ -23935,6 +23999,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // setComposingText Binder IPC so conversion overlaps with editor IPC in parallel.
         requestCandidateRefresh(CandidateShowFlag.Updating, string)
         if (!shouldDeferComposingForLiveConversion(string)) {
+            deferredLiveComposingInput = null
             setComposingTextPreEdit(
                 inputString = string,
                 spannableString = spannable,
@@ -23946,6 +24011,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 },
                 textColor = if (customComposingTextPreference == true) inputCompositionTextColor else null
             )
+        } else {
+            deferredLiveComposingInput = string
         }
         if (isLiveConversionEnable != true) {
             // ライブ変換が無効な場合は、入力されたテキストをそのまま表示します。
@@ -23973,8 +24040,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun handleDefaultInput(string: String) {
         captureRerankerAnchorIfIdle()
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
-            renderCustomKeyboardComposingText(string)
             requestCandidateRefresh(CandidateShowFlag.Updating, string)
+            if (customToggleRenderedInput == string &&
+                customToggleRemainingMillis() > 0 &&
+                !isCustomToggleDirectInput() &&
+                composingTextArbiter.hasCanonicalText()
+            ) {
+                customToggleRenderedInput = null
+                deferredLiveComposingInput = null
+                return
+            }
+            customToggleRenderedInput = null
+            if (!shouldDeferComposingForLiveConversion(string)) {
+                deferredLiveComposingInput = null
+                renderCustomKeyboardComposingText(string)
+            } else {
+                deferredLiveComposingInput = string
+            }
             return
         }
         val spannable = createSpannableWithTail(string)
@@ -23982,6 +24064,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // setComposingText Binder IPC so conversion overlaps with editor IPC in parallel.
         requestCandidateRefresh(CandidateShowFlag.Updating, string)
         if (!shouldDeferComposingForLiveConversion(string)) {
+            deferredLiveComposingInput = null
             setComposingTextPreEdit(
                 inputString = string,
                 spannableString = spannable,
@@ -23993,6 +24076,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 },
                 textColor = if (customComposingTextPreference == true) inputCompositionTextColor else null
             )
+        } else {
+            deferredLiveComposingInput = string
         }
         if (isLiveConversionEnable != true) {
             scheduleDefaultInputFinalize(string)
@@ -24057,14 +24142,30 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun isCustomRomajiPendingLatinInput(input: String): Boolean =
+        qwertyMode.value == TenKeyQWERTYMode.Custom &&
+            isCustomLayoutRomajiMode &&
+            input.lastOrNull()?.isLatinAlphabet() == true
+
     private fun shouldStartLiveConversion(input: String): Boolean {
+        if (isCustomRomajiPendingLatinInput(input)) return false
         return isLiveConversionEnable == true && input.length >= liveConversionStartLength
     }
 
-    private fun shouldDeferComposingForLiveConversion(input: String): Boolean =
+    private fun shouldDeferComposingForLiveConversion(input: String): Boolean {
         // English typing must reach the editor while the candidate search runs.
-        currentInputModeForSession != InputMode.ModeEnglish &&
-            isFlickOnlyMode == true && shouldStartLiveConversion(input)
+        if (currentInputModeForSession == InputMode.ModeEnglish) return false
+        if (!shouldStartLiveConversion(input)) return false
+        if (hasConvertedKatakana || suppressSuggestions || suggestionClickNum > 0 || isHenkan.get()) return false
+        if (remainingEditorBoundaryLiveConversionDelayMillis() > 0L) return false
+
+        return if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
+            if (isCustomLayoutDirectMode) return false
+            customToggleRemainingMillis() == 0L
+        } else {
+            isFlickOnlyMode == true
+        }
+    }
 
     object FlickLatencyTelemetry {
         @Volatile
@@ -24102,6 +24203,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flag: CandidateShowFlag,
         input: String = inputString.value,
     ) {
+        failedCandidateRefreshRevision = -1L
         candidateRefreshCoordinator.request(input = input, flag = flag) { req ->
             FlickLatencyTelemetry.lastRequestInput = input
             FlickLatencyTelemetry.lastRequestPublishedNs = req.publishedAtNanos
@@ -24114,7 +24216,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         if (!candidateRefreshCoordinator.isCurrent(request)) return
         if (request.input.isEmpty() || inputString.value != request.input) return
-        if (!shouldStartLiveConversion(request.input) || isFlickOnlyMode != true) return
+        failedCandidateRefreshRevision = request.revision
+        if (!shouldDeferComposingForLiveConversion(request.input)) return
 
         applyRawComposingFallback(request.input)
     }
@@ -29964,6 +30067,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         Timber.d("onUpdate resetAllFlags called")
         clearPhysicalCandidateCompositionSession("reset all flags")
         clearZeroQueryAllState(refresh = false)
+        deferredLiveComposingInput = null
         customKeyboardRenderJob?.cancel()
         customKeyboardRenderJob = null
         clearFunctionKeyConversionSource()
@@ -30792,10 +30896,34 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private sealed interface AppliedLivePreview {
+        data class CandidateCommit(val text: String) : AppliedLivePreview
+        data object RawFallback : AppliedLivePreview
+    }
+
+    private fun canApplyLiveConversionCandidate(candidate: Candidate?): Boolean =
+        candidate != null &&
+            candidate.type != CANDIDATE_TYPE_TEXT_MACRO &&
+            candidate.type != CANDIDATE_TYPE_FORMULA_UNICODE &&
+            candidate.type != CANDIDATE_TYPE_FORMULA_TEX &&
+            candidate.presentation == null
+
+    private fun isLivePreviewAlreadyApplied(
+        appliedPreview: AppliedLivePreview?,
+        topCandidate: Candidate?,
+    ): Boolean = when (appliedPreview) {
+        is AppliedLivePreview.CandidateCommit ->
+            canApplyLiveConversionCandidate(topCandidate) &&
+                getCandidateCommitString(topCandidate!!) == appliedPreview.text
+        AppliedLivePreview.RawFallback ->
+            !canApplyLiveConversionCandidate(topCandidate)
+        null -> false
+    }
+
     /**
      * Phase 3 timer-free Live Conversion ON Step 1:
      * Runs C++ Resident Best1 (~27 us) and immediately applies the 1st live conversion candidate
-     * before Step 2 Exact K-Best runs with 0 ms wait. Returns applied commit string if applied,
+     * before Step 2 Exact K-Best runs with 0 ms wait. Returns applied preview result if applied,
      * or null when Live Conversion is OFF or ineligible (zero overhead when OFF).
      */
     private suspend fun tryApplyInstantLiveConversionPreview(
@@ -30803,7 +30931,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mode: CandidateQueryMode,
         token: CandidateRequestToken,
         expectedRevision: Long = 0L,
-    ): String? {
+    ): AppliedLivePreview? {
         if (mode == CandidateQueryMode.EISUKANA) return null
         if (!shouldStartLiveConversion(insertString) || hasConvertedKatakana) return null
         if (currentInputModeForSession != InputMode.ModeJapanese) return null
@@ -30853,12 +30981,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } ?: return null
         FlickLatencyTelemetry.lastLivePreviewDoneNs = System.nanoTime()
         if (!shouldApplyCandidateResult(insertString, token)) return null
+        val automaticCandidate = candidateForAutomaticApplication(insertString, preview)
         val applied = applyFirstSuggestionOnMainIfCurrent(
             insertString = insertString,
-            candidate = candidateForAutomaticApplication(insertString, preview),
+            candidate = automaticCandidate,
             token = token,
         )
-        return if (applied) getCandidateCommitString(preview) else null
+        if (!applied) return null
+        return if (canApplyLiveConversionCandidate(automaticCandidate)) {
+            AppliedLivePreview.CandidateCommit(getCandidateCommitString(automaticCandidate!!))
+        } else {
+            AppliedLivePreview.RawFallback
+        }
     }
 
     private fun CoroutineScope.prefetchLayerBTopKIfEligible(
@@ -30955,9 +31089,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L && !jointRerankerMayReorder
         if (applyLiveConversionBeforeCandidateStrip) {
             val topCandidate = candidateForAutomaticApplication(insertString, displayedCandidates.firstOrNull())
-            val alreadyAppliedSame = appliedPreviewCommit != null &&
-                topCandidate != null &&
-                getCandidateCommitString(topCandidate) == appliedPreviewCommit
+            val alreadyAppliedSame = isLivePreviewAlreadyApplied(appliedPreviewCommit, topCandidate)
             if (!alreadyAppliedSame) {
                 delayBeforeApplyingLiveConversion()
                 if (!shouldApplyCandidateResult(insertString, token)) {
@@ -31082,9 +31214,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             shouldApplyLiveConversion && liveConversionApplyDelayMillis() == 0L && !jointRerankerMayReorder
         if (applyLiveConversionBeforeCandidateStrip) {
             val topCandidate = candidateForAutomaticApplication(insertString, displayedCandidates.firstOrNull())
-            val alreadyAppliedSame = appliedPreviewCommit != null &&
-                topCandidate != null &&
-                getCandidateCommitString(topCandidate) == appliedPreviewCommit
+            val alreadyAppliedSame = isLivePreviewAlreadyApplied(appliedPreviewCommit, topCandidate)
             if (!alreadyAppliedSame) {
                 delayBeforeApplyingLiveConversion()
                 if (!shouldApplyCandidateResult(insertString, token)) {
@@ -31189,9 +31319,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) ?: return
         if (shouldStartLiveConversion(insertString) && !hasConvertedKatakana) {
             val topCandidate = candidateForAutomaticApplication(insertString, effectiveDisplayedCandidates.firstOrNull())
-            val alreadyAppliedSame = appliedPreviewCommit != null &&
-                topCandidate != null &&
-                getCandidateCommitString(topCandidate) == appliedPreviewCommit
+            val alreadyAppliedSame = isLivePreviewAlreadyApplied(appliedPreviewCommit, topCandidate)
             if (!alreadyAppliedSame) {
                 delayBeforeApplyingLiveConversion()
                 if (!shouldApplyCandidateResult(insertString, token)) {
@@ -32539,6 +32667,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * expose the temporary committed state to the display.
      */
     private fun clearStyledComposingTextAfterFinalDelete(previousInput: String) {
+        if (deferredLiveComposingInput == previousInput &&
+            !composingTextArbiter.hasCanonicalText() &&
+            !composingTextArbiter.isPreviewVisible()
+        ) {
+            deferredLiveComposingInput = null
+            return
+        }
         beginBatchEdit()
         try {
             finishComposingText()
@@ -33455,12 +33590,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun finishInputEnterKey() {
         val committedText = inputString.value
-        val hadTail = stringInTail.get().isNotEmpty()
+        val tail = stringInTail.get()
+        val hadTail = tail.isNotEmpty()
+        val pendingDeferred = deferredLiveComposingInput != null &&
+            deferredLiveComposingInput == committedText &&
+            committedText.isNotEmpty()
         val showEnglishContinuations = currentInputModeForSession == InputMode.ModeEnglish && !hadTail
         fever.noteConfirmation()
         clearZeroQueryAllState(refresh = false)
         _inputString.update { "" }
-        val finished = finishComposingText()
+        val finished = if (pendingDeferred) {
+            commitText(committedText + tail, 1)
+        } else {
+            finishComposingText()
+        }
         clearSuggestionStateAfterCommit()
         resetFlagsEnterKeyNotHenkan()
         clearEnglishCorrection()
@@ -33884,7 +34027,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             else -> {
                 _inputString.update { "" }
-                if (stringInTail.get().isEmpty()) setComposingText("", 0)
+                if (stringInTail.get().isEmpty()) {
+                    if (deferredLiveComposingInput == insertString &&
+                        !composingTextArbiter.hasCanonicalText() &&
+                        !composingTextArbiter.isPreviewVisible()
+                    ) {
+                        deferredLiveComposingInput = null
+                    } else {
+                        setComposingText("", 0)
+                    }
+                }
             }
         }
     }
@@ -35228,6 +35380,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun setComposingText(p0: CharSequence?, p1: Int): Boolean {
         val connection = currentInputConnection ?: return false
+        deferredLiveComposingInput = null
         cancelCandidateTranslationIfComposingChanges(p0)
         if (!p0.isNullOrEmpty()) runOnMainThread { clearEnglishCorrection() }
         val applied = composingTextArbiter.setCanonical(p0, p1)
@@ -35260,6 +35413,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun finishComposingText(): Boolean {
+        deferredLiveComposingInput = null
         cursorNativeComposingRange = null
         liveConversionDisplay = null
         invalidateRerankerAnchorContext()
@@ -35282,6 +35436,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun commitText(p0: CharSequence?, p1: Int): Boolean {
+        deferredLiveComposingInput = null
         cursorNativeComposingRange = null
         liveConversionDisplay = null
         followPreeditBoundary = false
