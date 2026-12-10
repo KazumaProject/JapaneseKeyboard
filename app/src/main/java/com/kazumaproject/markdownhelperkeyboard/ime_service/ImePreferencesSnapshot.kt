@@ -89,6 +89,7 @@ data class ImePreferencesSnapshot(
     val showDictionaryCandidateLabels: Boolean,
     val suppressHentaiganaCandidates: Boolean,
     val zeroQuerySuggestionPreference: Boolean,
+    val zeroQueryDisplayAsNormalCandidate: Boolean = true,
     val hankakuPreference: Boolean,
     val customDirectModeSpaceHankakuPreference: Boolean,
     val isLiveConversionEnable: Boolean,
@@ -398,6 +399,8 @@ data class ImePreferencesSnapshot(
                 suppressHentaiganaCandidates =
                     appPreference.suppress_hentaigana_candidates_preference,
                 zeroQuerySuggestionPreference = appPreference.zero_query_suggestion_preference,
+                zeroQueryDisplayAsNormalCandidate =
+                    appPreference.zero_query_display_as_normal_candidate_preference,
                 hankakuPreference = appPreference.space_hankaku_preference ?: false,
                 customDirectModeSpaceHankakuPreference =
                     appPreference.custom_direct_mode_space_hankaku_preference ?: true,

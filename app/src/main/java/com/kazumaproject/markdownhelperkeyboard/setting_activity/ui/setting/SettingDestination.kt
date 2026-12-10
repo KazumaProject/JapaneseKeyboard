@@ -557,6 +557,8 @@ object SettingDestinations {
         "candidate_tab_order_preference",
         "live_conversion_preference",
         "live_conversion_start_length_preference",
+        "zero_query_suggestion_preference",
+        "zero_query_display_as_normal_candidate_preference",
         "enable_typo_correction_japanese_flick_keyboard_preference",
         "enable_typo_correction_qwerty_english_keyboard_preference",
         "omission_search_preference",

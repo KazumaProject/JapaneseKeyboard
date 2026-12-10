@@ -9,18 +9,31 @@ import java.nio.file.StandardCopyOption
  * (`libkana_typo_neon.so` on Android; falls back cleanly to host `.dylib`/`.so` in JVM unit tests).
  */
 internal class KanaTypoNativeEngine private constructor(
+    @Volatile
     private var handle: Long,
 ) : AutoCloseable {
 
     val numTags: Int by lazy { nativeGetNumTags(handle) }
     val maxLen: Int by lazy { nativeGetMaxLen(handle) }
 
+    /** Lock-free cooperative cancellation signal (~10 ns, never blocks on inference lock). */
+    fun setCancelRevision(revision: Long) {
+        val h = handle
+        if (h != 0L) {
+            nativeSetCancelRevision(h, revision)
+        }
+    }
+
     @Synchronized
-    fun infer(inputIds: IntArray): Array<FloatArray> {
+    fun infer(inputIds: IntArray): Array<FloatArray> =
+        inferOrNull(inputIds, expectedRevision = 0L)
+            ?: error("Native kana_typo_neon inference failed for seq_len=${inputIds.size}")
+
+    @Synchronized
+    fun inferOrNull(inputIds: IntArray, expectedRevision: Long = 0L): Array<FloatArray>? {
         val h = handle
         check(h != 0L) { "KanaTypoNativeEngine has been closed" }
-        val flat = nativeInfer(h, inputIds)
-            ?: error("Native kana_typo_neon inference failed for seq_len=${inputIds.size}")
+        val flat = nativeInfer(h, inputIds, expectedRevision) ?: return null
         val seqLen = inputIds.size
         val tags = numTags
         require(tags > 0 && flat.size == seqLen * tags) {
@@ -45,7 +58,8 @@ internal class KanaTypoNativeEngine private constructor(
     private external fun nativeLoadFromFile(path: String): Long
     private external fun nativeGetNumTags(handle: Long): Int
     private external fun nativeGetMaxLen(handle: Long): Int
-    private external fun nativeInfer(handle: Long, inputIds: IntArray): FloatArray?
+    private external fun nativeSetCancelRevision(handle: Long, revision: Long)
+    private external fun nativeInfer(handle: Long, inputIds: IntArray, expectedRevision: Long): FloatArray?
     private external fun nativeRelease(handle: Long)
 
     companion object {

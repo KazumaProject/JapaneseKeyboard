@@ -287,4 +287,35 @@ class ClassifiedDictionarySearchIndexTest {
             }
         }
     }
+
+    @Test
+    fun classifiedPredictionMatchesBruteForceAcrossAll141Categories() {
+        val all141 = loadAll141BundledClassified()
+        assertEquals(141, all141.size)
+
+        val engine = KanaKanjiEngine()
+        engine.installClassifiedDictionariesForTesting(all141)
+        val categories = all141.keys
+        val config = PredictionConfig(japanesePredictionEnabled = true, externalMozcEnabled = true)
+
+        val probes = listOf(
+            "あ",
+            "あし",
+            "あした",
+            "にほん",
+            "にほんご",
+            "とうきょう",
+            "しんかんせん",
+            "あいお",
+            "かわさき",
+            "さくら",
+            "んんん",
+            "xy",
+        )
+        for (probe in probes) {
+            val expected = engine.getClassifiedCandidatesBruteForceForTesting(probe, categories, config)
+            val actual = engine.getClassifiedCandidates(probe, categories, config)
+            assertEquals("Classified prediction parity mismatch for [$probe]", expected, actual)
+        }
+    }
 }
