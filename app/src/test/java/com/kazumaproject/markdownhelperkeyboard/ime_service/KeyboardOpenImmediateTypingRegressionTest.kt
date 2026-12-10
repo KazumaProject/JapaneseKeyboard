@@ -245,4 +245,22 @@ class KeyboardOpenImmediateTypingRegressionTest {
 
         assertEquals("Only initial before+after IPC should execute for the composing session", 2, ipcCalls.get())
     }
+
+    @Test
+    fun readRerankerContextDoesNotCacheFailedBinderIpcResult() {
+        val ic = mock<InputConnection>()
+        whenever(ic.getTextBeforeCursor(any(), any())).thenThrow(RuntimeException("transient binder failure"))
+        whenever(ic.getTextAfterCursor(any(), any())).thenReturn("")
+        val spyService = spy(service)
+        doReturn(ic).`when`(spyService).getCurrentInputConnection()
+
+        Reflect.callInstanceMethod<Pair<String, String>>(
+            spyService,
+            "readRerankerContext",
+            ClassParameter.from(String::class.java, "にほん"),
+        )
+
+        val cachedAnchor = Reflect.getField<Pair<String, String>?>(spyService, "rerankerAnchorContext")
+        assertEquals("Failed IPC must not poison rerankerAnchorContext", null, cachedAnchor)
+    }
 }

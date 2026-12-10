@@ -502,6 +502,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -2060,8 +2061,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     @Volatile
     private var latestChunkLattice: ChunkLattice? = null
     private val kanaTypoCorrectorLock = Any()
+    @Volatile
     private var idleMemoryReleaseJob: Job? = null
+    @Volatile
     private var idlePrewarmJob: Job? = null
+    @Volatile
     private var flickTypoPrewarmJob: Job? = null
     private var kanaTypoJob: Job? = null
     private val kanaTypoRequestId = AtomicLong(0L)
@@ -3741,8 +3745,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         prepareEnglishDictionaryCacheInBackground()
-        if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true) {
-            runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm() }
+        if (CandidateRerankerProvider.isSupported && enableTypoCorrectionJapaneseFlickKeyboardPreference == true) {
+            try {
+                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
         }
         if (CandidateRerankerProvider.isSupported && appPreference.enable_joint_ime_reranker_preference) {
             runCatching { candidateReranker.syncEnabled(true) }
@@ -7617,7 +7626,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         flickTypoPrewarmJob = ioScope.launch {
-            runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm() }
+            try {
+                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -7638,27 +7652,49 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         idlePrewarmJob = ioScope.launch {
-            runCatching { kanaKanjiEngine.prewarmNativeEngine() }
-            if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
+            try {
+                kanaKanjiEngine.prewarmNativeEngine()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+            ensureActive()
+            if (CandidateRerankerProvider.isSupported &&
+                enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
                 flickTypoCorrectorInstance?.isInitialized != true
             ) {
-                runCatching { getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm() }
+                try {
+                    getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
             }
+            ensureActive()
             if (CandidateRerankerProvider.isSupported &&
                 appPreference.enable_joint_ime_reranker_preference &&
                 !candidateReranker.isReady
             ) {
-                runCatching { candidateReranker.syncEnabled(true) }
+                try {
+                    candidateReranker.syncEnabled(true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
             }
         }
     }
 
     private suspend fun releaseIdleMemoryNow(reason: String) {
         Timber.i("IMEService: releasing idle resident memory (reason=%s)", reason)
-        idlePrewarmJob?.cancel()
-        idlePrewarmJob = null
-        flickTypoPrewarmJob?.cancel()
-        flickTypoPrewarmJob = null
+        idlePrewarmJob?.let { job ->
+            idlePrewarmJob = null
+            job.cancelAndJoin()
+        }
+        flickTypoPrewarmJob?.let { job ->
+            flickTypoPrewarmJob = null
+            job.cancelAndJoin()
+        }
         if (CandidateRerankerProvider.isSupported && candidateReranker.isReady) {
             runCatching { candidateReranker.syncEnabled(false) }
         }
@@ -21998,18 +22034,34 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             writtenComposing?.length ?: 0,
             recentComposing.maxOfOrNull { it.length } ?: 0,
         ) + 8
-        val leftRaw = runCatching {
-            currentInputConnection?.getTextBeforeCursor(
-                CandidateReranker.MAX_LEFT_CONTEXT_CHARS + extraStripLen,
-                0,
-            )?.toString().orEmpty()
-        }.getOrDefault("")
-        val rightRaw = runCatching {
-            currentInputConnection?.getTextAfterCursor(
-                CandidateReranker.MAX_RIGHT_CONTEXT_CHARS + tailText.length + 8,
-                0,
-            )?.toString().orEmpty()
-        }.getOrDefault("")
+        val ic = currentInputConnection
+        var ipcSucceeded = ic != null
+        val leftRaw = if (ic != null) {
+            runCatching {
+                ic.getTextBeforeCursor(
+                    CandidateReranker.MAX_LEFT_CONTEXT_CHARS + extraStripLen,
+                    0,
+                )?.toString().orEmpty()
+            }.getOrElse {
+                ipcSucceeded = false
+                ""
+            }
+        } else {
+            ""
+        }
+        val rightRaw = if (ic != null) {
+            runCatching {
+                ic.getTextAfterCursor(
+                    CandidateReranker.MAX_RIGHT_CONTEXT_CHARS + tailText.length + 8,
+                    0,
+                )?.toString().orEmpty()
+            }.getOrElse {
+                ipcSucceeded = false
+                ""
+            }
+        } else {
+            ""
+        }
         val extracted = RerankerContextSanitizer.extractContext(
             leftRaw = leftRaw,
             rightRaw = rightRaw,
@@ -22019,7 +22071,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             recentComposingCandidates = recentComposing,
             tailText = tailText,
         )
-        if (currentInputConnection != null) {
+        if (ipcSucceeded) {
             rerankerAnchorContext = extracted
         }
         return extracted
