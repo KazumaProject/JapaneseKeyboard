@@ -1315,38 +1315,48 @@ class FindPath(
         val minRequiredNonPred = if (tailPredActive) minOf(n, if (n >= 8) 5 else 3) else 0
         val maxTailPredKept = maxOf(n, MAX_TAIL_PRED_A_STAR_RESULTS)
 
-        val connHandle = connectionMatrix.nativeHandle
         val lexHandle = if (lexicalScorer.isReady) lexicalScorer.nativeHandle else 0L
         if (
-            connHandle != 0L &&
             sessionState?.afterForwardDpForTest == null &&
             forwardDpTraceSink == null &&
             (!lexicalScorer.isReady || lexHandle != 0L)
         ) {
-            val nativeCandidates = trySolveNativeViterbiAStar(
-                connHandle = connHandle,
-                lexHandle = lexHandle,
-                graph = graph,
-                length = length,
-                forwardDpStartPosition = forwardDpStartPosition,
-                connectionMatrix = connectionMatrix,
-                lexicalScorer = lexicalScorer,
-                lexicalVersionHash = lexicalVersionHash,
-                incrementalMetadata = incrementalMetadata,
-                sessionState = sessionState,
-                effectiveBeamWidth = effectiveBeamWidth,
-                n = n,
-                searchCount = searchCount,
-                tailPredActive = tailPredActive,
-                standaloneMayMatch = standaloneMayMatch,
-                minRequiredNonPred = minRequiredNonPred,
-                maxTailPredKept = maxTailPredKept,
-                ngramRuleScorer = ngramRuleScorer,
-                dictionary = dictionary,
-                originalInput = originalInput,
-                candidateSegmentCollector = candidateSegmentCollector,
-                chunkLatticeCollector = chunkLatticeCollector,
-            )
+            val nativeCandidates = ConverterNativeBridge.withNativeReadLock {
+                if (connectionMatrix.isNativeHandleReleased) {
+                    throw java.util.concurrent.CancellationException(
+                        "ConnectionMatrix released during dictionary reload"
+                    )
+                }
+                val connHandle = connectionMatrix.nativeHandle
+                if (connHandle == 0L) {
+                    null
+                } else {
+                    trySolveNativeViterbiAStar(
+                        connHandle = connHandle,
+                        lexHandle = lexHandle,
+                        graph = graph,
+                        length = length,
+                        forwardDpStartPosition = forwardDpStartPosition,
+                        connectionMatrix = connectionMatrix,
+                        lexicalScorer = lexicalScorer,
+                        lexicalVersionHash = lexicalVersionHash,
+                        incrementalMetadata = incrementalMetadata,
+                        sessionState = sessionState,
+                        effectiveBeamWidth = effectiveBeamWidth,
+                        n = n,
+                        searchCount = searchCount,
+                        tailPredActive = tailPredActive,
+                        standaloneMayMatch = standaloneMayMatch,
+                        minRequiredNonPred = minRequiredNonPred,
+                        maxTailPredKept = maxTailPredKept,
+                        ngramRuleScorer = ngramRuleScorer,
+                        dictionary = dictionary,
+                        originalInput = originalInput,
+                        candidateSegmentCollector = candidateSegmentCollector,
+                        chunkLatticeCollector = chunkLatticeCollector,
+                    )
+                }
+            }
             if (nativeCandidates != null) {
                 return nativeCandidates
             }
@@ -2618,7 +2628,7 @@ class FindPath(
         }
 
         // Phase 1 C++ native fast path for backwardAStarWithBunsetsu (100% bit-exact parity)
-        val connHandleForBunsetsu = if (
+        if (
             forwardDpTrace == null &&
             boundaryTrace == null &&
             candidateTrace == null &&
@@ -2626,33 +2636,40 @@ class FindPath(
             !ConverterNativeBridge.disableNativeBunsetsuForTest &&
             ConverterNativeBridge.isAvailable
         ) {
-            connectionMatrix.nativeHandle
-        } else {
-            0L
-        }
-        if (connHandleForBunsetsu != 0L) {
-            val nativeBunsetsu = trySolveNativeViterbiAStarWithBunsetsu(
-                connHandle = connHandleForBunsetsu,
-                lexHandle = lexicalScorer.nativeHandle,
-                mozcSegmenter = mozcSegmenter,
-                boundaryMode = mozcBoundaryModeProvider(),
-                graph = graph,
-                length = length,
-                forwardDpStartPosition = forwardDpStartPosition,
-                connectionMatrix = connectionMatrix,
-                lexicalScorer = lexicalScorer,
-                lexicalVersionHash = lexicalVersionHash,
-                incrementalMetadata = incrementalMetadata,
-                sessionState = sessionState,
-                effectiveBeamWidth = effectiveBeamWidth,
-                n = n,
-                ngramRuleScorer = ngramRuleScorerProvider(),
-                systemNgramDictionary = systemNgramDictionaryProvider(),
-                originalInput = originalInput,
-                candidateSegmentCollector = candidateSegmentCollector,
-                chunkLatticeCollector = chunkLatticeCollector,
-                cancellationCheck = cancellationCheck,
-            )
+            val nativeBunsetsu = ConverterNativeBridge.withNativeReadLock {
+                if (connectionMatrix.isNativeHandleReleased) {
+                    throw java.util.concurrent.CancellationException(
+                        "ConnectionMatrix released during dictionary reload"
+                    )
+                }
+                val connHandleForBunsetsu = connectionMatrix.nativeHandle
+                if (connHandleForBunsetsu == 0L) {
+                    null
+                } else {
+                    trySolveNativeViterbiAStarWithBunsetsu(
+                        connHandle = connHandleForBunsetsu,
+                        lexHandle = lexicalScorer.nativeHandle,
+                        mozcSegmenter = mozcSegmenter,
+                        boundaryMode = mozcBoundaryModeProvider(),
+                        graph = graph,
+                        length = length,
+                        forwardDpStartPosition = forwardDpStartPosition,
+                        connectionMatrix = connectionMatrix,
+                        lexicalScorer = lexicalScorer,
+                        lexicalVersionHash = lexicalVersionHash,
+                        incrementalMetadata = incrementalMetadata,
+                        sessionState = sessionState,
+                        effectiveBeamWidth = effectiveBeamWidth,
+                        n = n,
+                        ngramRuleScorer = ngramRuleScorerProvider(),
+                        systemNgramDictionary = systemNgramDictionaryProvider(),
+                        originalInput = originalInput,
+                        candidateSegmentCollector = candidateSegmentCollector,
+                        chunkLatticeCollector = chunkLatticeCollector,
+                        cancellationCheck = cancellationCheck,
+                    )
+                }
+            }
             if (nativeBunsetsu != null) {
                 return nativeBunsetsu
             }
