@@ -18265,7 +18265,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             delay(customToggleRemainingMillis())
             if (qwertyMode.value != TenKeyQWERTYMode.Custom ||
                 inputString.value != string || !editorMutationRevision.isCurrent(revision) ||
-                isCustomToggleDirectInput() || isHenkan.get()
+                isCustomToggleDirectInput() || isHenkan.get() ||
+                (shouldStartLiveConversion(string) && !hasConvertedKatakana && !suppressSuggestions && suggestionClickNum == 0)
             ) return@launch
             applyRawComposingFallback(string)
         }
@@ -23793,8 +23794,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun handleDefaultInput(string: String) {
         captureRerankerAnchorIfIdle()
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
-            renderCustomKeyboardComposingText(string)
             requestCandidateRefresh(CandidateShowFlag.Updating, string)
+            if (!shouldDeferComposingForLiveConversion(string)) {
+                renderCustomKeyboardComposingText(string)
+            }
             return
         }
         val spannable = createSpannableWithTail(string)
@@ -23881,10 +23884,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return isLiveConversionEnable == true && input.length >= liveConversionStartLength
     }
 
-    private fun shouldDeferComposingForLiveConversion(input: String): Boolean =
+    private fun shouldDeferComposingForLiveConversion(input: String): Boolean {
         // English typing must reach the editor while the candidate search runs.
-        currentInputModeForSession != InputMode.ModeEnglish &&
-            isFlickOnlyMode == true && shouldStartLiveConversion(input)
+        if (currentInputModeForSession == InputMode.ModeEnglish) return false
+        if (!shouldStartLiveConversion(input)) return false
+        if (hasConvertedKatakana || suppressSuggestions || suggestionClickNum > 0 || isHenkan.get()) return false
+        if (remainingEditorBoundaryLiveConversionDelayMillis() > 0L) return false
+
+        return if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
+            if (isCustomLayoutDirectMode) return false
+            if (isCustomLayoutRomajiMode && input.lastOrNull()?.isLatinAlphabet() == true) return false
+            customToggleRemainingMillis() == 0L
+        } else {
+            isFlickOnlyMode == true
+        }
+    }
 
     object FlickLatencyTelemetry {
         @Volatile
@@ -23934,7 +23948,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         if (!candidateRefreshCoordinator.isCurrent(request)) return
         if (request.input.isEmpty() || inputString.value != request.input) return
-        if (!shouldStartLiveConversion(request.input) || isFlickOnlyMode != true) return
+        if (!shouldDeferComposingForLiveConversion(request.input)) return
 
         applyRawComposingFallback(request.input)
     }
