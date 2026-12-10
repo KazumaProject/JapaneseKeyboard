@@ -160,6 +160,7 @@ class CustomKeyboardLiveConversionComposingTest {
                 ),
             )
             it.appPreference = mock(AppPreference::class.java)
+            it.zenzRuntimeClient = mock()
             ReflectionHelpers.setField(it, "listAdapter", mock(FloatingCandidateListAdapter::class.java))
             ReflectionHelpers.setField(it, "suggestionAdapter", mock(SuggestionAdapter::class.java))
             ReflectionHelpers.setField(
@@ -456,5 +457,270 @@ class CustomKeyboardLiveConversionComposingTest {
         )
         processInput(serviceFlickOnly, mainView, "てすと")
         assertTrue(icFlickOnly.setComposingTexts.isEmpty())
+    }
+
+    @Test
+    fun inFlightSelectionUpdateWithCursorTrackingDisabledDoesNotWipeDeferredFirstChar() {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val editText = EditText(context)
+        editText.setText("前の")
+        editText.setSelection(2)
+        val (service, ic) = createHarness(
+            editText = editText,
+            mode = TenKeyQWERTYMode.Custom,
+            liveConversion = true,
+            flickOnly = true,
+            delayTimeMs = 1000,
+            liveStartLength = 1,
+        )
+        ReflectionHelpers.setField(service, "cursorInputTracking", false)
+
+        // 1st character is deferred (nothing written to editor yet).
+        processInput(service, mainView, "て")
+        assertEquals(0, ic.setComposingTexts.size)
+        assertEquals("て", inputFlow(service).value)
+
+        // In-flight selection update from previous commit arrives before live conversion writes.
+        service.onUpdateSelection(0, 0, 2, 2, -1, -1)
+        assertEquals("Deferred 1st char must not be wiped", "て", inputFlow(service).value)
+
+        // Live conversion arrives and writes the composing text.
+        applyLiveCandidate(service, "て", "て")
+        assertEquals("前のて", editText.text.toString())
+        assertEquals(1, ic.setComposingTexts.size)
+
+        // Once composing text is written, a genuine cursor move without composing clears input.
+        service.onUpdateSelection(3, 3, 0, 0, -1, -1)
+        assertEquals("", inputFlow(service).value)
+    }
+
+    @Test
+    fun enterDuringDeferredComposingCommitsFullPendingTextInsteadOfDroppingOrCommittingStale() {
+        val mainView = mock(MainLayoutBinding::class.java)
+
+        // Case 1: 1st char deferred (no composing span in editor yet).
+        val editFirst = EditText(context)
+        editFirst.setText("既存")
+        editFirst.setSelection(2)
+        val (serviceFirst, icFirst) = createHarness(editText = editFirst)
+        processInput(serviceFirst, mainView, "て")
+        assertEquals(0, icFirst.setComposingTexts.size)
+        ReflectionHelpers.callInstanceMethod<Unit>(serviceFirst, "finishInputEnterKey")
+        assertEquals("既存て", editFirst.text.toString())
+        assertEquals("", inputFlow(serviceFirst).value)
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(editFirst.text))
+
+        // Case 2: Subsequent char deferred while editor still holds previous live surface "です".
+        val editNext = EditText(context)
+        val (serviceNext, _) = createHarness(editText = editNext)
+        processInput(serviceNext, mainView, "てす")
+        applyLiveCandidate(serviceNext, "てす", "です")
+        assertEquals("です", editNext.text.toString())
+
+        processInput(serviceNext, mainView, "てすと")
+        // Enter pressed before live conversion for "てすと" arrives.
+        ReflectionHelpers.callInstanceMethod<Unit>(serviceNext, "finishInputEnterKey")
+        assertEquals("てすと", editNext.text.toString())
+        assertEquals("", inputFlow(serviceNext).value)
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(editNext.text))
+    }
+
+    @Test
+    fun deleteDuringDeferredFirstCharDoesNotDeleteCommittedText() {
+        val mainView = mock(MainLayoutBinding::class.java)
+
+        // Long-press final delete path
+        val editLongPress = EditText(context)
+        editLongPress.setText("既存")
+        editLongPress.setSelection(2)
+        val (serviceLongPress, _) = createHarness(editText = editLongPress)
+        processInput(serviceLongPress, mainView, "て")
+        inputFlow(serviceLongPress).value = ""
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            serviceLongPress,
+            "clearStyledComposingTextAfterFinalDelete",
+            ClassParameter.from(String::class.java, "て"),
+        )
+        assertEquals("Committed text must not be deleted", "既存", editLongPress.text.toString())
+
+        // Single-tap delete path
+        val editTap = EditText(context)
+        editTap.setText("既存")
+        editTap.setSelection(2)
+        val (serviceTap, icTap) = createHarness(editText = editTap)
+        processInput(serviceTap, mainView, "て")
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            serviceTap,
+            "deleteStringCommon",
+            ClassParameter.from(String::class.java, "て"),
+        )
+        assertEquals("既存", editTap.text.toString())
+        assertEquals("", inputFlow(serviceTap).value)
+        assertEquals(0, icTap.setComposingTexts.size)
+    }
+
+    @Test
+    fun customToggleSingleWriteInRealFlowAndCandidateFailureRestoresColorAtTimeout() {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val editText = EditText(context)
+        val (service, ic) = createHarness(
+            editText = editText,
+            mode = TenKeyQWERTYMode.Custom,
+            liveConversion = true,
+            flickOnly = true,
+            delayTimeMs = 200,
+            liveStartLength = 1,
+        )
+
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "handleCustomToggleText",
+            ClassParameter.from(String::class.java, "key_a"),
+            ClassParameter.from(List::class.java, listOf("あ", "い")),
+            ClassParameter.from(List::class.java, listOf("あ", "い")),
+            ClassParameter.from(MainLayoutBinding::class.java, mainView),
+        )
+        assertEquals(1, ic.setComposingTexts.size)
+
+        // Simulating the StateFlow collector running processInputString("あ") right after toggle:
+        // must NOT issue a redundant second setComposingText("あ").
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "processInputString",
+            ClassParameter.from(String::class.java, "あ"),
+            ClassParameter.from(MainLayoutBinding::class.java, mainView),
+        )
+        assertEquals(
+            "processInputString after toggle must not double-write identical pre-edit text",
+            1,
+            ic.setComposingTexts.size,
+        )
+
+        // Candidate refresh throws during toggle wait: keep pre-edit color while waiting,
+        // then restore after-edit color once the toggle timeout expires.
+        val request = refreshCoordinator(service).requests.value
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "restoreRawComposingTextAfterCandidateFailure",
+            ClassParameter.from(request.javaClass, request),
+        )
+        assertEquals(
+            0x44112233,
+            editText.text.getSpans(0, editText.text.length, BackgroundColorSpan::class.java).last().backgroundColor,
+        )
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(210))
+        assertEquals(
+            "Failed candidate refresh during toggle wait must restore after-edit color on timeout",
+            0x77556677,
+            editText.text.getSpans(0, editText.text.length, BackgroundColorSpan::class.java).last().backgroundColor,
+        )
+    }
+
+    @Test
+    fun customRomajiPendingLatinInputSkipsAutoLiveConversionToPreventDoubleWrite() {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val editText = EditText(context)
+        val (service, ic) = createHarness(
+            editText = editText,
+            mode = TenKeyQWERTYMode.Custom,
+            liveConversion = true,
+            flickOnly = true,
+            delayTimeMs = 1000,
+            liveStartLength = 1,
+        )
+        ReflectionHelpers.setField(service, "isCustomLayoutRomajiMode", true)
+
+        val shouldStartPending = ReflectionHelpers.callInstanceMethod<Boolean>(
+            service,
+            "shouldStartLiveConversion",
+            ClassParameter.from(String::class.java, "てs"),
+        )
+        assertFalse("Pending Latin consonant must skip auto live conversion", shouldStartPending)
+        assertFalse(shouldDefer(service, "てs"))
+
+        processInput(service, mainView, "てs")
+        assertEquals(listOf("てs"), ic.setComposingTexts)
+
+        // Once vowel completes kana "てす", live conversion resumes and raw composing is deferred.
+        val shouldStartKana = ReflectionHelpers.callInstanceMethod<Boolean>(
+            service,
+            "shouldStartLiveConversion",
+            ClassParameter.from(String::class.java, "てす"),
+        )
+        assertTrue(shouldStartKana)
+        assertTrue(shouldDefer(service, "てす"))
+    }
+
+    @Test
+    fun livePreviewDeduplicationRecognizesRawFallbackForUtilityCandidates() {
+        val editText = EditText(context)
+        val (service, _) = createHarness(editText = editText)
+
+        val appliedPreviewClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$AppliedLivePreview"
+        )
+        val rawFallback = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$AppliedLivePreview\$RawFallback"
+        ).getField("INSTANCE").get(null)
+        val candidateCommitCtor = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$AppliedLivePreview\$CandidateCommit"
+        ).getDeclaredConstructor(String::class.java).apply { isAccessible = true }
+        val commitTest = candidateCommitCtor.newInstance("テスト")
+
+        fun isAlreadyApplied(preview: Any?, topCandidate: Candidate?): Boolean =
+            ReflectionHelpers.callInstanceMethod(
+                service,
+                "isLivePreviewAlreadyApplied",
+                ClassParameter.from(appliedPreviewClass, preview),
+                ClassParameter.from(Candidate::class.java, topCandidate),
+            )
+
+        val normalCandidate = Candidate(string = "テスト", type = 1, length = 3u, score = 100)
+        val otherCandidate = Candidate(string = "別", type = 1, length = 3u, score = 100)
+
+        assertTrue("Utility RawFallback preview matches null topCandidate", isAlreadyApplied(rawFallback, null))
+        assertFalse("RawFallback preview must not suppress a real topCandidate", isAlreadyApplied(rawFallback, normalCandidate))
+        assertTrue("CandidateCommit matches identical topCandidate", isAlreadyApplied(commitTest, normalCandidate))
+        assertFalse("CandidateCommit does not match different topCandidate", isAlreadyApplied(commitTest, otherCandidate))
+        assertFalse("CandidateCommit does not match null topCandidate", isAlreadyApplied(commitTest, null))
+        assertFalse("Null preview is never already applied", isAlreadyApplied(null, normalCandidate))
+        assertFalse("Null preview is never already applied for null candidate", isAlreadyApplied(null, null))
+    }
+
+    @Test
+    fun finishCustomToggleForActionSupportsSkippingRedundantWriteBeforeMutatingAction() {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val editText = EditText(context)
+        val (service, ic) = createHarness(
+            editText = editText,
+            mode = TenKeyQWERTYMode.Custom,
+            liveConversion = true,
+            flickOnly = true,
+            delayTimeMs = 200,
+            liveStartLength = 1,
+        )
+
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "handleCustomToggleText",
+            ClassParameter.from(String::class.java, "key_a"),
+            ClassParameter.from(List::class.java, listOf("あ", "い")),
+            ClassParameter.from(List::class.java, listOf("あ", "い")),
+            ClassParameter.from(MainLayoutBinding::class.java, mainView),
+        )
+        assertEquals(1, ic.setComposingTexts.size)
+
+        // Mutating action path: finishCustomToggleForAction(false) cancels toggle without extra write.
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "finishCustomToggleForAction",
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        assertEquals("Skipping color restore must avoid redundant setComposingText", 1, ic.setComposingTexts.size)
+        assertEquals(
+            0L,
+            ReflectionHelpers.callInstanceMethod<Long>(service, "customToggleRemainingMillis"),
+        )
     }
 }
