@@ -322,6 +322,125 @@ class SuggestionAdapterShortcutEntryClickTest {
         adapter.release()
     }
 
+    @Test
+    fun normalStyleZeroQueryUsesToggleViewTypeAndNormalSuggestionViewType() {
+        val adapter = SuggestionAdapter()
+        val zeroQueryCandidate = candidate("おめでとうございます")
+        adapter.submitContent(
+            CandidateStripContent.ZeroQuerySuggestions(
+                candidates = listOf(zeroQueryCandidate),
+                useNormalCandidateStyle = true,
+            )
+        )
+        drainMainUntilItemCount(adapter, expectedItemCount = 2)
+
+        var normalCandidateClicked = false
+        var normalCandidateLongClicked = false
+        var zeroQueryClicked: Candidate? = null
+        var toggleClicked = false
+        adapter.setOnItemClickListener { _, _ -> normalCandidateClicked = true }
+        adapter.setOnItemLongClickListener { _, _ -> normalCandidateLongClicked = true }
+        adapter.setOnZeroQueryCandidateClickListener { candidate -> zeroQueryClicked = candidate }
+        adapter.setOnZeroQueryCloseClickListener { toggleClicked = true }
+
+        assertEquals(SuggestionAdapter.VIEW_TYPE_ZERO_QUERY_TOGGLE, adapter.getItemViewType(0))
+        assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, adapter.getItemViewType(1))
+
+        val toggleHolder = createSuggestionHolder(adapter, SuggestionAdapter.VIEW_TYPE_ZERO_QUERY_TOGGLE)
+        adapter.onBindViewHolder(toggleHolder, 0)
+        toggleHolder.itemView.performClick()
+        assertTrue(toggleClicked)
+        assertFalse(normalCandidateClicked)
+
+        val candidateHolder = createSuggestionHolder(adapter, SuggestionAdapter.VIEW_TYPE_SUGGESTION)
+        adapter.onBindViewHolder(candidateHolder, 1)
+        candidateHolder.itemView.performClick()
+        assertEquals(zeroQueryCandidate, zeroQueryClicked)
+        assertFalse(normalCandidateClicked)
+        assertTrue(candidateHolder.itemView.performLongClick())
+        assertFalse(normalCandidateLongClicked)
+        adapter.release()
+    }
+
+    @Test
+    fun hiddenNormalZeroQueryToggleUsesNewToggleViewTypeAndInvokesCloseListener() {
+        val adapter = SuggestionAdapter()
+        adapter.submitContent(
+            CandidateStripContent.EmptyState(
+                showShortcutEntry = false,
+                quickActions = QuickActionsState(
+                    incognitoVisible = false,
+                    undoEnabled = false,
+                    redoEnabled = false,
+                    reconvertEnabled = false,
+                    undoText = "",
+                    redoText = "",
+                ),
+                clipboardPreview = null,
+                shortcutItems = emptyList(),
+                showIntegratedShortcuts = false,
+                showZeroQueryToggle = true,
+                useNormalZeroQueryToggleIcon = true,
+            )
+        )
+        drainMainUntilItemCount(adapter, expectedItemCount = 1)
+
+        var toggleClicked = false
+        adapter.setOnZeroQueryCloseClickListener { toggleClicked = true }
+
+        assertEquals(SuggestionAdapter.VIEW_TYPE_ZERO_QUERY_TOGGLE, adapter.getItemViewType(0))
+        val toggleHolder = createSuggestionHolder(adapter, SuggestionAdapter.VIEW_TYPE_ZERO_QUERY_TOGGLE)
+        adapter.onBindViewHolder(toggleHolder, 0)
+        toggleHolder.itemView.performClick()
+        assertTrue(toggleClicked)
+        adapter.release()
+    }
+
+    @Test
+    fun zeroQueryToggleCentersInGridAndUsesIconColorInFloatingPanel() {
+        val adapter = SuggestionAdapter()
+        adapter.submitContent(
+            CandidateStripContent.ZeroQuerySuggestions(
+                candidates = listOf(candidate("おめでとうございます")),
+                useNormalCandidateStyle = true,
+            )
+        )
+        drainMainUntilItemCount(adapter, expectedItemCount = 2)
+
+        val gridHolder = createSuggestionHolder(adapter, adapter.getItemViewType(0))
+        gridHolder.itemView.layoutParams = androidx.recyclerview.widget.GridLayoutManager.LayoutParams(
+            dp(48),
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        adapter.onBindViewHolder(gridHolder, 0)
+        assertEquals(android.view.ViewGroup.LayoutParams.MATCH_PARENT, gridHolder.itemView.layoutParams.height)
+
+        val colors = com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors(
+            background = 1,
+            candidate = 2,
+            text = 3,
+            pressed = 4,
+            selection = 5,
+            selectionText = 6,
+            icon = 7,
+        )
+        adapter.setFloatingPanelColors(colors)
+        adapter.setCandidateTextColor(colors.text)
+        adapter.setShortcutIconColor(colors.icon)
+        adapter.setFloatingPanelWidth(dp(248))
+        val floatingHolder = createSuggestionHolder(adapter, adapter.getItemViewType(0))
+        adapter.onBindViewHolder(floatingHolder, 0)
+        val icon = floatingHolder.itemView.findViewById<android.widget.ImageView>(
+            com.kazumaproject.markdownhelperkeyboard.R.id.suggestion_zero_query_toggle_icon
+        )
+        val divider = floatingHolder.itemView.findViewById<android.view.View>(
+            com.kazumaproject.markdownhelperkeyboard.R.id.suggestion_zero_query_toggle_divider
+        )
+        assertEquals(colors.icon, icon.imageTintList?.defaultColor)
+        assertEquals(android.view.View.GONE, divider.visibility)
+        adapter.release()
+    }
+
     @Test fun floatingCandidatesWrapWithoutChangingTheirActionsOrDockedStyle() {
         val adapter = SuggestionAdapter()
         val value = candidate("長い変換候補を省略せずに表示します")

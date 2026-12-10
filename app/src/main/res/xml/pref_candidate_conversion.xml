@@ -34,6 +34,10 @@
             android:title="@string/settings_engine_live_title"
             android:summary="@string/settings_engine_live_summary" />
         <Preference
+            android:key="setting_route_canonical_settings_engine_prediction"
+            android:title="@string/settings_engine_prediction_title"
+            android:summary="@string/settings_engine_prediction_summary" />
+        <Preference
             android:key="setting_route_canonical_settings_engine_search"
             android:title="@string/settings_engine_search_title"
             android:summary="@string/settings_engine_search_summary" />

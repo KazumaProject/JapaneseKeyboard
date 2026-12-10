@@ -6,7 +6,7 @@ object CandidateStripLayoutPolicy {
 
     fun shouldUseLinearHorizontalLayout(content: CandidateStripContent): Boolean {
         return content is CandidateStripContent.SelectionActions ||
-            content is CandidateStripContent.ZeroQuerySuggestions ||
+            (content is CandidateStripContent.ZeroQuerySuggestions && !content.useNormalCandidateStyle) ||
             (content is CandidateStripContent.EmptyState && content.showZeroQueryToggle)
     }
 }

@@ -26,6 +26,8 @@ object CandidateStripContentResolver {
             return CandidateStripContent.ZeroQuerySuggestions(
                 candidates = state.zeroQueryCandidates,
                 inlineSuggestionToggle = state.inlineSuggestionToggle,
+                useNormalCandidateStyle = state.zeroQueryDisplayAsNormalCandidate,
+                showToggle = state.includeZeroQueryToggle,
             )
         }
         if (state.customLayoutPickerShown) {
@@ -60,6 +62,8 @@ object CandidateStripContentResolver {
                 shortcutItems = state.shortcutItems,
                 showIntegratedShortcuts = showIntegratedShortcuts,
                 showZeroQueryToggle = showZeroQueryToggle,
+                useNormalZeroQueryToggleIcon =
+                    showZeroQueryToggle && state.zeroQueryDisplayAsNormalCandidate,
                 inlineSuggestionToggle = state.inlineSuggestionToggle,
             )
         }
