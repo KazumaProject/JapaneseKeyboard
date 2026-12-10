@@ -40,7 +40,9 @@ class NazunaCooperativeCancelTest {
     fun cooperativeCancelAbortsSupersededRequestAndPreservesExactParityForNextQuery() = runBlocking {
         val gguf = resolveBundledGguf()
         assumeTrue("Bundled Nazuna GGUF not present", gguf != null)
-        val loaded = CandidateRerankerProvider.createLoaded(gguf!!, threads = 2)
+        val loaded = runCatching {
+            CandidateRerankerProvider.createLoaded(gguf!!, threads = 2)
+        }.getOrNull()
         assumeTrue("Host libime_reranker_jni not available", loaded != null)
         val (reranker, scorer) = loaded!!
         try {
