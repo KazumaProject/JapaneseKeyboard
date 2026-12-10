@@ -8,6 +8,7 @@ import com.kazumaproject.core.domain.state.toInputMode
 import com.kazumaproject.core.domain.state.toTwoStateNumberReturnTargetOrNull
 import com.kazumaproject.core.ui.input_mode_witch.resolveInputModeSwitchIconResId
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.ime_service.ensureMainLayoutStubInflated
 import com.kazumaproject.tenkey.TenKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -117,7 +118,7 @@ class TenKeyInputModeChangedListenerTest {
             ApplicationProvider.getApplicationContext<android.content.Context>(),
             R.style.Theme_MarkdownKeyboard)
         val root = LayoutInflater.from(context).inflate(R.layout.main_layout, null)
-        return root.findViewById(R.id.keyboard_view)
+        return root.ensureMainLayoutStubInflated(R.id.keyboard_view_stub, R.id.keyboard_view)
     }
 
     private fun clickInputModeSwitch(tenKey: TenKey) {

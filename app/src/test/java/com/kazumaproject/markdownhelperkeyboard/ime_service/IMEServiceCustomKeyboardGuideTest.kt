@@ -84,7 +84,7 @@ class IMEServiceCustomKeyboardGuideTest {
 
     @After
     fun tearDown() {
-        binding.keyboardView.cancelTenKeyScope()
+        binding.keyboardViewOrNull?.cancelTenKeyScope()
         listOf("scope", "ioScope").forEach { Reflect.getField<CoroutineScope>(service, it).cancel() }
         Reflect.getField<ExecutorCoroutineDispatcher>(service, "kanaKanjiConversionDispatcher").close()
         preferences.edit().clear().commit()
@@ -141,10 +141,10 @@ class IMEServiceCustomKeyboardGuideTest {
         service.switchNextKeyboard()
         service.switchNextKeyboard()
         assertMode(TenKeyQWERTYMode.Sumire)
-        val sumireKey = binding.customLayoutDefault.getChildAt(0)
+        val sumireKey = binding.inflateCustomLayoutDefault().getChildAt(0)
 
         awaitCustomLayout()
-        assertSame(sumireKey, binding.customLayoutDefault.getChildAt(0))
+        assertSame(sumireKey, binding.inflateCustomLayoutDefault().getChildAt(0))
     }
 
     private suspend fun showCustomKeyboardAlongside(other: KeyboardType) {
@@ -170,7 +170,7 @@ class IMEServiceCustomKeyboardGuideTest {
     }
 
     private fun upGuide(): String? {
-        val keyboard = binding.customLayoutDefault
+        val keyboard = binding.inflateCustomLayoutDefault()
         val q = (0 until keyboard.childCount).asSequence().map { keyboard.getChildAt(it) }
             .filterIsInstance<AutoSizeButton>().single { it.text.toString() == "q" }
         return Reflect.getField<AutoSizeButton.FlickGuideLabels?>(q, "flickGuideLabels")?.up

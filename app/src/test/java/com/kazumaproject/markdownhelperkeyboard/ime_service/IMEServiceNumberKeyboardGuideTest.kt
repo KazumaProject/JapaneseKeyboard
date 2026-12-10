@@ -167,7 +167,7 @@ class IMEServiceNumberKeyboardGuideTest {
         }
     }
 
-    private fun views() = listOf(main.customLayoutDefault, floating.customLayoutFloating)
+    private fun views() = listOf(main.inflateCustomLayoutDefault(), floating.customLayoutFloating)
 
     private suspend fun renderNumberLayout(view: FlickKeyboardView, splitState: Any? = null) {
         ReflectionHelpers.callInstanceMethod<Unit>(service, "setNumberLayoutTo",

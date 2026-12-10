@@ -171,13 +171,18 @@ class MemoryLeakCleanupRegressionTest {
         ReflectionHelpers.setField(mainBinding, "candidatesRowView", mainFullRv)
         ReflectionHelpers.setField(mainBinding, "shortcutToolbarRecyclerview", mainShortcutRv)
         ReflectionHelpers.setField(mainBinding, "candidateTabLayout", mainTabLayout)
-        ReflectionHelpers.setField(mainBinding, "keyboardView", mainTenKey)
-        ReflectionHelpers.setField(mainBinding, "keyboardSymbolView", mainSymbol)
-        ReflectionHelpers.setField(mainBinding, "suminagashiInkView", mainInk)
-        ReflectionHelpers.setField(mainBinding, "liquidRippleEffectView", mainRipple)
-        ReflectionHelpers.setField(mainBinding, "sprayPaintEffectView", mainSpray)
-        ReflectionHelpers.setField(mainBinding, "luminousBlobEffectView", mainBlob)
-        ReflectionHelpers.setField(mainBinding, "cinematicWaveEffectView", mainWave)
+        mainRoot.setTag(
+            com.kazumaproject.markdownhelperkeyboard.R.id.main_layout_lazy_holder,
+            MainLayoutLazyHolder().apply {
+                keyboardView = mainTenKey
+                keyboardSymbolView = mainSymbol
+                suminagashiInkView = mainInk
+                liquidRippleEffectView = mainRipple
+                sprayPaintEffectView = mainSpray
+                luminousBlobEffectView = mainBlob
+                cinematicWaveEffectView = mainWave
+            },
+        )
 
         val floatingBinding = mock(FloatingKeyboardLayoutBinding::class.java)
         doReturn(floatRoot).`when`(floatingBinding).root

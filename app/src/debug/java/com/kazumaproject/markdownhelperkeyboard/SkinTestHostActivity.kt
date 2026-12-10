@@ -7,6 +7,7 @@ import android.view.*
 import android.widget.FrameLayout
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
+import com.kazumaproject.markdownhelperkeyboard.ime_service.ensureMainLayoutStubInflated
 import com.kazumaproject.tenkey.TenKey
 import com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView
 
@@ -25,7 +26,7 @@ class SkinTestHostActivity : Activity() {
             ?: if (intent.getBooleanExtra("dark",false)) KeyboardSkinId.CUPERTINO_DARK else KeyboardSkinId.CUPERTINO_LIGHT
         keyboard = if(type=="kana") {
             val inflated=LayoutInflater.from(this).inflate(R.layout.main_layout,null)
-            inflated.findViewById<TenKey>(R.id.keyboard_view).also { (it.parent as ViewGroup).removeView(it) }
+            inflated.ensureMainLayoutStubInflated<TenKey>(R.id.keyboard_view_stub, R.id.keyboard_view).also { (it.parent as ViewGroup).removeView(it) }
         } else QWERTYKeyboardView(this)
         keyboard.visibility=View.VISIBLE
         val skin = requireNotNull(KeyboardSkinRegistry.find(id))

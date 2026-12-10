@@ -57,9 +57,9 @@ class SumireInputLifecycleTest {
         Reflect.setField(service, "mainLayoutBinding", it)
         Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value = TenKeyQWERTYMode.Sumire
         Reflect.callInstanceMethod<Unit>(service, "setupCustomKeyboardListeners", ClassParameter.from(MainLayoutBinding::class.java, it))
-        Reflect.callInstanceMethod<Unit>(service, "setSumireLayoutTo", ClassParameter.from(FlickKeyboardView::class.java, it.customLayoutDefault))
+        Reflect.callInstanceMethod<Unit>(service, "setSumireLayoutTo", ClassParameter.from(FlickKeyboardView::class.java, it.inflateCustomLayoutDefault()))
     }
-    private val listener get() = Reflect.getField<FlickKeyboardView.OnKeyboardActionListener>(binding.customLayoutDefault, "listener")
+    private val listener get() = Reflect.getField<FlickKeyboardView.OnKeyboardActionListener>(binding.inflateCustomLayoutDefault(), "listener")
 
     @Test fun deletionUpdatesDakutenActionEvenWhenSuggestionsAreSuppressed() {
         Reflect.setField(service, "suppressSuggestions", true)
@@ -159,14 +159,14 @@ class SumireInputLifecycleTest {
     }
 
     @Test fun renderingCurrentSurfaceKeepsControllersAndAnActiveKeyPressed() {
-        binding.customLayoutDefault.visibility = View.VISIBLE
-        val key = binding.customLayoutDefault.getChildAt(0)
+        binding.inflateCustomLayoutDefault().visibility = View.VISIBLE
+        val key = binding.inflateCustomLayoutDefault().getChildAt(0)
         key.isPressed = true
-        val controllers = Reflect.getField<List<Any>>(binding.customLayoutDefault, "crossFlickControllers").toList()
+        val controllers = Reflect.getField<List<Any>>(binding.inflateCustomLayoutDefault(), "crossFlickControllers").toList()
         Reflect.callInstanceMethod<Unit>(service, "renderCurrentKeyboardSurface")
         assertTrue(key.isPressed)
-        assertSame(key, binding.customLayoutDefault.getChildAt(0))
-        assertEquals(controllers, Reflect.getField<List<Any>>(binding.customLayoutDefault, "crossFlickControllers"))
+        assertSame(key, binding.inflateCustomLayoutDefault().getChildAt(0))
+        assertEquals(controllers, Reflect.getField<List<Any>>(binding.inflateCustomLayoutDefault(), "crossFlickControllers"))
     }
 
     private fun displayCustomActionKey(
@@ -182,7 +182,7 @@ class SumireInputLifecycleTest {
         )
         val maps = if (flicks.isEmpty()) emptyMap()
             else mapOf(id to listOf(flicks + (FlickDirection.TAP to FlickAction.Action(action))))
-        val keyboard = binding.customLayoutDefault
+        val keyboard = binding.inflateCustomLayoutDefault()
         keyboard.clearSumireSpecialKeyActionResolver()
         keyboard.visibility = View.VISIBLE
         keyboard.setKeyboard(KeyboardLayout(listOf(key), maps, columnCount = 1, rowCount = 1))
@@ -210,7 +210,7 @@ class SumireInputLifecycleTest {
         }
     }
 
-    private fun keys() = Reflect.getField<List<Any>>(binding.customLayoutDefault, "keyInfos").map {
+    private fun keys() = Reflect.getField<List<Any>>(binding.inflateCustomLayoutDefault(), "keyInfos").map {
         Reflect.getField<KeyData>(it, "keyData")
     }
 }
