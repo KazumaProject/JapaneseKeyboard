@@ -89,6 +89,14 @@ object SettingSearchIndex {
     )
 
     private val extraKeywordsByKey = mapOf(
+        "candidate_fullscreen_button_visibility_preference" to listOf(
+            "fullscreen", "full screen", "expand", "button", "arrow", "candidate",
+            "全画面", "展開", "ボタン", "矢印", "下矢印", "候補一覧", "変換候補", "切り替え",
+        ),
+        "zero_query_display_as_normal_candidate_preference" to listOf(
+            "zero query", "next word", "normal candidate", "toggle", "legacy",
+            "後続語", "続きの候補", "通常候補", "通常の変換候補", "従来", "トグル", "切り替え",
+        ),
         "learn_dictionary_strength_preference" to listOf(
             "learning", "learn", "strength", "dictionary", "high", "medium", "low", "off",
             "学習", "学習辞書", "学習の強さ", "高", "中", "低", "なし",

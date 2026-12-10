@@ -392,6 +392,11 @@
     <string name="zero_query_suggestion_title">確定後に続きの候補を表示</string>
     <string name="zero_query_suggestion_summary_on">入力が空のとき、文字を確定した直後に後続語候補を表示します</string>
     <string name="zero_query_suggestion_summary_off">文字を確定した直後の後続語候補を表示しません</string>
+    <string name="zero_query_display_as_normal_candidate_title">後続語を通常の変換候補として表示</string>
+    <string name="zero_query_display_as_normal_candidate_summary_on">後続語を通常の変換候補スタイルで表示し、左端のアイコンで未入力時表示と切り替えられます</string>
+    <string name="zero_query_display_as_normal_candidate_summary_off">従来の未入力時専用スタイルで後続語候補を表示します</string>
+    <string name="zero_query_toggle_show_empty_content_description">通常の未入力表示に切り替え</string>
+    <string name="zero_query_toggle_show_candidates_content_description">後続語候補を表示</string>
     <string name="custom_zero_query_dictionary_title">カスタム後続語辞書</string>
     <string name="custom_zero_query_dictionary_summary">確定した文字のあとに表示する後続語候補を作成します</string>
     <string name="custom_zero_query_group_title">後続語候補</string>
@@ -1987,6 +1992,9 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="independent_multi_touch_summary">異なるキーを指ごとに操作し、指を離した順に入力を確定します。同じキーへの二本目のタッチは無視します。</string>
     <string name="stabilize_candidate_strip_height_title">変換候補欄の高さを安定させる</string>
     <string name="stabilize_candidate_strip_height_summary">入力・確定時に入力欄の位置が変わりにくくなります。高さの差分は透明にし、背後へのタッチを通します。</string>
+    <string name="candidate_fullscreen_button_visibility_title">変換候補の全画面切り替えボタン</string>
+    <string name="candidate_fullscreen_button_visibility_summary_on">変換候補の表示時に、候補を全画面に切り替えるボタンを表示します</string>
+    <string name="candidate_fullscreen_button_visibility_summary_off">変換候補の全画面切り替えボタンを非表示にします</string>
     <string name="dictionary_word_registration_category_title">単語の登録</string>
     <string name="preserve_dictionary_word_whitespace_title">単語の前後の空白を保持する</string>
     <string name="preserve_dictionary_word_whitespace_summary">ユーザー辞書・定型文の登録や編集で、単語の前後の空白を保持します。フローティング登録にも適用されます。空白だけの単語は登録できません。</string>

@@ -141,6 +141,15 @@
             android:title="@string/zero_query_suggestion_title"
             app:iconSpaceReserved="false" />
 
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:dependency="zero_query_suggestion_preference"
+            android:key="zero_query_display_as_normal_candidate_preference"
+            android:summaryOff="@string/zero_query_display_as_normal_candidate_summary_off"
+            android:summaryOn="@string/zero_query_display_as_normal_candidate_summary_on"
+            android:title="@string/zero_query_display_as_normal_candidate_title"
+            app:iconSpaceReserved="false" />
+
     </com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CollapsiblePreferenceCategory>
 
     <com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CollapsiblePreferenceCategory

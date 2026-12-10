@@ -175,6 +175,8 @@ object AppPreference {
     const val SUMIRE_KEYMAP_GUIDE_ENGLISH_KEY = "sumire_keymap_guide_english"
     const val SUMIRE_KEYMAP_GUIDE_NUMBER_KEY = "sumire_keymap_guide_number"
     const val STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY = "stabilize_candidate_strip_height_preference"
+    const val CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY =
+        "candidate_fullscreen_button_visibility_preference"
     const val CUSTOM_DIRECT_INPUT_REPLACE_COMPOSING_KEY =
         "custom_direct_input_replace_composing_preference"
     const val CUSTOM_KEYMAP_GUIDE_KEY = "flick_keymap_guide"
@@ -265,8 +267,12 @@ object AppPreference {
         Pair("show_dictionary_candidate_labels_preference", false)
     private val SUPPRESS_HENTAIGANA_CANDIDATES_PREFERENCE =
         Pair("suppress_hentaigana_candidates_preference", false)
+    const val ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY =
+        "zero_query_display_as_normal_candidate_preference"
     private val ZERO_QUERY_SUGGESTION_PREFERENCE =
         Pair("zero_query_suggestion_preference", false)
+    private val ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_PREFERENCE =
+        Pair(ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY, true)
     private val NG_WORD_ENABLE_PREFERENCE = Pair("ng_word_enable_preference", true)
     private val N_BEST_PREFERENCE = Pair("n_best_preference", 4)
     private val CONVERSION_BEAM_WIDTH_PREFERENCE = Pair("conversion_beam_width_preference", 20)
@@ -2679,6 +2685,15 @@ object AppPreference {
             it.putBoolean(ZERO_QUERY_SUGGESTION_PREFERENCE.first, value)
         }
 
+    var zero_query_display_as_normal_candidate_preference: Boolean
+        get() = preferences.getBoolean(
+            ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_PREFERENCE.first,
+            ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_PREFERENCE.second,
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_PREFERENCE.first, value)
+        }
+
     var time_same_pronounce_typing_preference: Int?
         get() = preferences.getInt(
             TIME_SAME_PRONOUNCE_TYPING.first, TIME_SAME_PRONOUNCE_TYPING.second
@@ -3486,6 +3501,12 @@ object AppPreference {
         get() = preferences.getBoolean(STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY, false)
         set(value) = preferences.edit {
             it.putBoolean(STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY, value)
+        }
+
+    var candidate_fullscreen_button_visibility_preference: Boolean
+        get() = preferences.getBoolean(CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY, value)
         }
 
     var shortcut_toolbar_height_dp_preference: Int

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="48dp"
+    android:layout_height="wrap_content"
+    android:layout_gravity="center_vertical"
+    android:background="@drawable/recyclerview_item_bg"
+    android:clickable="true"
+    android:focusable="true">
+
+    <ImageView
+        android:id="@+id/suggestion_zero_query_toggle_icon"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_gravity="center"
+        android:background="@null"
+        android:contentDescription="@null"
+        android:padding="6dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/more_horiz_24px" />
+
+    <View
+        android:id="@+id/suggestion_zero_query_toggle_divider"
+        android:layout_width="1dp"
+        android:layout_height="20dp"
+        android:layout_gravity="end|center_vertical"
+        android:background="@color/sub_text_color" />
+
+</FrameLayout>

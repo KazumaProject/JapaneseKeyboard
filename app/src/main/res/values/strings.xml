@@ -398,6 +398,11 @@
     <string name="zero_query_suggestion_title">Next-word suggestions after commit</string>
     <string name="zero_query_suggestion_summary_on">Show suggestions immediately after committing text when there is no current input</string>
     <string name="zero_query_suggestion_summary_off">Do not show next-word suggestions after committing text</string>
+    <string name="zero_query_display_as_normal_candidate_title">Show next-word suggestions as normal candidates</string>
+    <string name="zero_query_display_as_normal_candidate_summary_on">Display next-word suggestions in the normal candidate style with a toggle icon for the empty bar</string>
+    <string name="zero_query_display_as_normal_candidate_summary_off">Display next-word suggestions in the legacy single-row empty-bar style</string>
+    <string name="zero_query_toggle_show_empty_content_description">Switch to normal empty bar</string>
+    <string name="zero_query_toggle_show_candidates_content_description">Show next-word suggestions</string>
     <string name="custom_zero_query_dictionary_title">Custom next-word dictionary</string>
     <string name="custom_zero_query_dictionary_summary">Create next-word suggestions shown after committed text</string>
     <string name="custom_zero_query_group_title">Next-word candidates</string>
@@ -1989,6 +1994,9 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="independent_multi_touch_summary">Operate different keys independently and commit each input when its finger is lifted. A second touch on the same key is ignored.</string>
     <string name="stabilize_candidate_strip_height_title">Stabilize candidate area height</string>
     <string name="stabilize_candidate_strip_height_summary">Keep the editor position stable when typing or confirming text. Any extra space stays transparent and allows touches through.</string>
+    <string name="candidate_fullscreen_button_visibility_title">Full-screen candidate toggle button</string>
+    <string name="candidate_fullscreen_button_visibility_summary_on">Show the button to expand conversion candidates to full screen</string>
+    <string name="candidate_fullscreen_button_visibility_summary_off">Hide the button to expand conversion candidates to full screen</string>
     <string name="dictionary_word_registration_category_title">Word registration</string>
     <string name="preserve_dictionary_word_whitespace_title">Preserve leading and trailing whitespace in words</string>
     <string name="preserve_dictionary_word_whitespace_summary">Keep leading and trailing whitespace when adding or editing user dictionary words and templates, including floating registration. Whitespace-only entries are not allowed.</string>

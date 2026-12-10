@@ -1107,6 +1107,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.LIVE_CONVERSION_CANDIDATE_YOMI_SIZE_KEY,
         AppPreference.INLINE_SUGGESTION_ENABLED_KEY,
         AppPreference.STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY,
+        AppPreference.CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY,
+        AppPreference.ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY,
         AppPreference.FLICK_SENSITIVITY_KEY,
         AppPreference.FLICK_THRESHOLD_SHAPE_KEY,
         AppPreference.TFBI_DIAGONAL_RECOGNITION_MODE_KEY,
@@ -1469,6 +1471,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             suggestionsSuppressed = suppressSuggestions
         )
 
+        val previousContent = currentCandidateStripContent
         val content = resolveCandidateStripContent(
             candidates = currentCandidateStripCandidates,
             candidatesShown = effectiveCandidatesShown,
@@ -1477,8 +1480,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val fullContent = resolveCandidateStripContent(
             candidates = currentCandidateStripFullCandidates,
             candidatesShown = effectiveCandidatesShown,
-            includeZeroQuery = false,
+            includeZeroQuery = zeroQueryDisplayAsNormalCandidate,
             includeInlineSuggestionToggle = false,
+            includeZeroQueryToggle = false,
         )
         keyboardTrialTarget?.let { target ->
             if (content is CandidateStripContent.Candidates)
@@ -1514,7 +1518,83 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             content = content
         )
         applyCandidateStripPresentation(presentation)
+        syncNormalZeroQueryCandidateChrome(
+            previousContent = previousContent,
+            currentContent = content,
+            effectiveCandidatesShown = effectiveCandidatesShown,
+        )
         fever.candidatesShown(content is CandidateStripContent.Candidates && content.candidates.isNotEmpty())
+    }
+
+    private fun isNormalZeroQueryCandidatesShown(
+        content: CandidateStripContent = currentCandidateStripContent,
+    ): Boolean =
+        content is CandidateStripContent.ZeroQuerySuggestions &&
+            content.useNormalCandidateStyle &&
+            content.candidates.isNotEmpty()
+
+    private fun syncNormalZeroQueryCandidateChrome(
+        previousContent: CandidateStripContent,
+        currentContent: CandidateStripContent,
+        effectiveCandidatesShown: Boolean,
+    ) {
+        val wasNormalZeroQuery = isNormalZeroQueryCandidatesShown(previousContent)
+        val isNormalZeroQuery = isNormalZeroQueryCandidatesShown(currentContent)
+        if (wasNormalZeroQuery == isNormalZeroQuery) return
+
+        if (!isNormalZeroQuery && !_suggestionViewStatus.value &&
+            currentContent !is CandidateStripContent.Candidates
+        ) {
+            _suggestionViewStatus.value = true
+        }
+
+        val softwareKeyboardVisible = physicalKeyboardEnable.replayCache.firstOrNull() != true
+        if (isNormalZeroQuery) {
+            if (!suppressSuggestions && softwareKeyboardVisible && !floatingCandidateSurfaceActive) {
+                if (isKeyboardFloatingMode == true) {
+                    floatingKeyboardBinding?.let { binding ->
+                        animateSuggestionImageViewVisibility(binding.suggestionVisibility, true)
+                    }
+                } else {
+                    mainLayoutBinding?.let { binding ->
+                        val normalKeyboardSurfaceVisible =
+                            binding.keyboardView.isVisible ||
+                                binding.morseView.isVisible ||
+                                binding.gojuonView.isVisible ||
+                                binding.qwertyView.isVisible ||
+                                binding.customLayoutDefault.isVisible
+                        if (normalKeyboardSurfaceVisible) {
+                            animateSuggestionImageViewVisibility(binding.suggestionVisibility, true)
+                        }
+                    }
+                }
+            }
+        } else if (!effectiveCandidatesShown && currentContent !is CandidateStripContent.Candidates) {
+            if (isKeyboardFloatingMode == true) {
+                floatingKeyboardBinding?.let { binding ->
+                    animateSuggestionImageViewVisibility(binding.suggestionVisibility, false)
+                }
+            } else {
+                mainLayoutBinding?.let { binding ->
+                    animateSuggestionImageViewVisibility(binding.suggestionVisibility, false)
+                }
+            }
+        }
+
+        if (isKeyboardFloatingMode != true && !floatingCandidateSurfaceActive &&
+            !keyboardSymbolViewState.value.isShown
+        ) {
+            mainLayoutBinding?.let { binding ->
+                if (binding.keyboardView.visibility != View.GONE ||
+                    binding.morseView.visibility != View.GONE ||
+                    binding.gojuonView.visibility != View.GONE ||
+                    binding.qwertyView.visibility != View.GONE ||
+                    binding.customLayoutDefault.visibility != View.GONE
+                ) {
+                    updateKeyboardLayout(binding)
+                }
+            }
+        }
     }
 
     private fun isFullCandidateViewVisible(): Boolean {
@@ -1530,11 +1610,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidatesShown: Boolean,
         includeZeroQuery: Boolean,
         includeInlineSuggestionToggle: Boolean = true,
+        includeZeroQueryToggle: Boolean = true,
     ): CandidateStripContent {
         val state = buildCandidateStripInputState(
             candidates = candidates,
             candidatesShown = candidatesShown,
             includeZeroQuery = includeZeroQuery,
+            includeZeroQueryToggle = includeZeroQueryToggle,
         )
         return CandidateStripContentResolver.resolve(
             if (includeInlineSuggestionToggle) {
@@ -1574,7 +1656,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun buildCandidateStripInputState(
         candidates: List<Candidate>,
         candidatesShown: Boolean,
-        includeZeroQuery: Boolean
+        includeZeroQuery: Boolean,
+        includeZeroQueryToggle: Boolean = true,
     ): CandidateStripInputState {
         val clipboardPreview = resolveClipboardPreviewSnapshot()
         val shouldSuppressClipboardPreviewForSelectedText =
@@ -1588,6 +1671,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             zeroQueryVisible = zeroQueryVisible,
             zeroQueryCandidates = zeroQueryCandidates,
             includeZeroQuery = includeZeroQuery,
+            zeroQueryDisplayAsNormalCandidate = zeroQueryDisplayAsNormalCandidate,
+            includeZeroQueryToggle = includeZeroQueryToggle,
             inputStringEmpty = inputString.value.isEmpty(),
             tailEmpty = stringInTail.get().isEmpty(),
             candidatesShown = candidatesShown,
@@ -2310,6 +2395,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var isTextMacroCandidateEnable: Boolean = true
     private var suppressHentaiganaCandidates: Boolean = false
     private var zeroQuerySuggestionPreference: Boolean = false
+    private var zeroQueryDisplayAsNormalCandidate: Boolean = true
     private var hankakuPreference: Boolean? = false
     private var customDirectModeSpaceHankakuPreference: Boolean = true
     private var isLiveConversionEnable: Boolean? = false
@@ -2584,6 +2670,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var dockedCandidateContainerActive = false
     private var dockedCandidateHeightStabilized = false
     private var stabilizeCandidateStripHeightPreference = false
+    private var candidateFullscreenButtonVisibility = true
 
     private var isSpaceKeyLongPressed = false
     private var suppressSpaceConvertTapUntilUptimeMillis = 0L
@@ -4103,7 +4190,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             candidateSurfaceHost?.detach()
             candidateSurfaceHost = null
             suggestionAdapter?.setFloatingPanelWidth(0)
-            binding.suggestionVisibility.isVisible = (currentCandidateStripContent as? CandidateStripContent.Candidates)?.candidates?.isNotEmpty() == true
+            binding.suggestionVisibility.isVisible = CandidateFullscreenButtonPolicy.shouldShow(
+                buttonEnabled = candidateFullscreenButtonVisibility,
+                floatingCandidateSurfaceActive = false,
+                hasExpandableCandidates = hasExpandableCandidateStripContent(),
+            )
             binding.candidatesRowView.layoutManager = dockedFullCandidateLayoutManager ?: binding.candidatesRowView.layoutManager
             binding.candidatesRowView.recycledViewPool.clear()
             dockedFullCandidateLayoutManager = null
@@ -4180,7 +4271,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (binding.suggestionRecyclerView.layoutParams.height != ViewGroup.LayoutParams.MATCH_PARENT) {
             binding.suggestionRecyclerView.layoutParams = binding.suggestionRecyclerView.layoutParams.apply { height = ViewGroup.LayoutParams.MATCH_PARENT }
         }
-        if (currentCandidateStripContent !is CandidateStripContent.Candidates && candidateSurfaceHost?.expanded == true) {
+        if (currentCandidateStripContent !is CandidateStripContent.Candidates &&
+            !isNormalZeroQueryCandidatesShown() &&
+            candidateSurfaceHost?.expanded == true
+        ) {
             _suggestionViewStatus.value = true
             candidateSurfaceHost?.setExpanded(false)
             binding.suggestionVisibility.setImageDrawable(cachedArrowDropDownDrawable)
@@ -4926,6 +5020,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainLayoutBinding?.let { updateKeyboardLayout(it) }
         }
 
+        applyCandidateFullscreenButtonVisibility(
+            appPreference.candidate_fullscreen_button_visibility_preference
+        )
+
+        val previousZeroQueryDisplayAsNormalCandidate = zeroQueryDisplayAsNormalCandidate
+        zeroQueryDisplayAsNormalCandidate =
+            appPreference.zero_query_display_as_normal_candidate_preference
+        if (
+            previousZeroQueryDisplayAsNormalCandidate != zeroQueryDisplayAsNormalCandidate &&
+            isInputViewActive &&
+            zeroQueryCandidates.isNotEmpty()
+        ) {
+            refreshCandidateStripContent()
+        }
+
         customDirectInputReplaceComposingPreference =
             appPreference.custom_direct_input_replace_composing_preference
 
@@ -5215,8 +5324,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         suppressHentaiganaCandidates = preferences.suppressHentaiganaCandidates
         zeroQuerySuggestionPreference = preferences.zeroQuerySuggestionPreference
+        val zeroQueryDisplayModeChanged =
+            zeroQueryDisplayAsNormalCandidate != preferences.zeroQueryDisplayAsNormalCandidate
+        zeroQueryDisplayAsNormalCandidate = preferences.zeroQueryDisplayAsNormalCandidate
         if (!zeroQuerySuggestionPreference) {
             clearZeroQueryAllState(refresh = true)
+        } else if (zeroQueryDisplayModeChanged && zeroQueryCandidates.isNotEmpty()) {
+            refreshCandidateStripContent()
         }
         hankakuPreference = preferences.hankakuPreference
         customDirectModeSpaceHankakuPreference =
@@ -5324,6 +5438,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidateColumnsLandscape = preferences.candidateColumnsLandscape
         candidateTabVisibility = preferences.candidateTabVisibility
         stabilizeCandidateStripHeightPreference = preferences.stabilizeCandidateStripHeightPreference
+        applyCandidateFullscreenButtonVisibility(preferences.candidateFullscreenButtonVisibility)
         symbolKeyboardFirstItem = preferences.symbolKeyboardFirstItem
         defaultEmojiSkinTonePreference = preferences.defaultEmojiSkinTone
         isCustomKeyboardTwoWordsOutputEnable = preferences.isCustomKeyboardTwoWordsOutputEnable
@@ -7983,6 +8098,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidateViewHeight = null
         candidateTabVisibility = null
         stabilizeCandidateStripHeightPreference = false
+        candidateFullscreenButtonVisibility = true
+        zeroQueryDisplayAsNormalCandidate = true
         dockedCandidateHeightStabilized = false
         isTablet = null
         isNgWordEnable = null
@@ -22765,7 +22882,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             symbolKeyboardShown = false,
         )
         val configuredCandidateStripHeightDp = resolveCandidateStripHeightDp(
-            candidatesShown = candidatesShown,
+            candidatesShown = candidatesShown || isNormalZeroQueryCandidatesShown(),
             candidateHeightDp = prefs.candidateHeight,
             emptyHeightDp = prefs.candidateEmptyHeight
         )
@@ -23563,15 +23680,72 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun hasExpandableCandidateStripContent(): Boolean =
+        (currentCandidateStripContent as? CandidateStripContent.Candidates)?.candidates?.isNotEmpty() == true ||
+            isNormalZeroQueryCandidatesShown()
+
+    private fun applyCandidateFullscreenButtonVisibility(enabled: Boolean) {
+        val changed = candidateFullscreenButtonVisibility != enabled
+        candidateFullscreenButtonVisibility = enabled
+        if (!enabled) {
+            mainLayoutBinding?.suggestionVisibility?.let { button ->
+                button.animate().cancel()
+                button.visibility = View.GONE
+            }
+            floatingKeyboardBinding?.suggestionVisibility?.let { button ->
+                button.animate().cancel()
+                button.visibility = View.GONE
+            }
+            if (!_suggestionViewStatus.value) {
+                _suggestionViewStatus.value = true
+            }
+            return
+        }
+        if (!changed || !isInputViewActive || suppressSuggestions) return
+        val softwareKeyboardVisible = physicalKeyboardEnable.replayCache.firstOrNull() != true
+        if (!softwareKeyboardVisible) return
+        val shouldShow = CandidateFullscreenButtonPolicy.shouldShow(
+            buttonEnabled = true,
+            floatingCandidateSurfaceActive = floatingCandidateSurfaceActive,
+            hasExpandableCandidates = hasExpandableCandidateStripContent(),
+        )
+        if (!shouldShow) return
+        if (isKeyboardFloatingMode == true) {
+            floatingKeyboardBinding?.suggestionVisibility?.let { button ->
+                animateSuggestionImageViewVisibility(button, true)
+            }
+        } else {
+            mainLayoutBinding?.let { binding ->
+                if (binding.keyboardView.isVisible ||
+                    binding.morseView.isVisible ||
+                    binding.gojuonView.isVisible ||
+                    binding.qwertyView.isVisible ||
+                    binding.customLayoutDefault.isVisible
+                ) {
+                    animateSuggestionImageViewVisibility(binding.suggestionVisibility, true)
+                }
+            }
+        }
+    }
+
     private fun animateSuggestionImageViewVisibility(
         mainView: View, isVisible: Boolean
     ) {
         mainView.post {
-            if (floatingCandidateSurfaceActive && mainView === mainLayoutBinding?.suggestionVisibility) {
+            val isFullscreenButton = mainView === mainLayoutBinding?.suggestionVisibility ||
+                mainView === floatingKeyboardBinding?.suggestionVisibility
+            if (isFullscreenButton && !CandidateFullscreenButtonPolicy.shouldShow(
+                    buttonEnabled = candidateFullscreenButtonVisibility,
+                    floatingCandidateSurfaceActive = floatingCandidateSurfaceActive &&
+                        mainView === mainLayoutBinding?.suggestionVisibility,
+                    hasExpandableCandidates = true,
+                )
+            ) {
                 mainView.animate().cancel()
                 mainView.visibility = View.GONE
                 return@post
             }
+            mainView.animate().cancel()
             mainView.pivotX = mainView.width / 2f
             mainView.pivotY = mainView.height / 2f
 
@@ -23586,6 +23760,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         mainView.scaleY = 1f
                     }.start()
             } else {
+                if (mainView.visibility != View.VISIBLE) {
+                    mainView.visibility = View.GONE
+                    mainView.scaleX = 1f
+                    mainView.scaleY = 1f
+                    return@post
+                }
                 mainView.visibility = View.VISIBLE
                 mainView.scaleX = 1f
                 mainView.scaleY = 1f
@@ -25901,6 +26081,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
             }
+            adapter.setOnZeroQueryCandidateClickListener { candidate ->
+                feverSoftwareOperation {
+                    vibrate()
+                    _suggestionViewStatus.value = true
+                    commitZeroQueryCandidate(candidate)
+                }
+            }
+            adapter.setOnZeroQueryCloseClickListener {
+                _suggestionViewStatus.value = true
+                toggleZeroQueryVisibility()
+            }
         }
         mainView.suggestionRecyclerView.apply {
             itemAnimator = null
@@ -25933,9 +26124,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         mainView.suggestionVisibility.setOnClickListener {
+            if (!candidateFullscreenButtonVisibility) return@setOnClickListener
             _suggestionViewStatus.update { !it }
         }
         floatingKeyboardBinding?.suggestionVisibility?.setOnClickListener {
+            if (!candidateFullscreenButtonVisibility) return@setOnClickListener
             _suggestionViewStatus.update { !it }
         }
     }
@@ -26048,7 +26241,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 SuggestionAdapter.VIEW_TYPE_CUSTOM_LAYOUT_PICKER,
                                 SuggestionAdapter.VIEW_TYPE_SHORTCUT,
                                 SuggestionAdapter.VIEW_TYPE_INLINE_TOGGLE,
-                                SuggestionAdapter.VIEW_TYPE_INLINE_SUGGESTION -> spanCount
+                                SuggestionAdapter.VIEW_TYPE_INLINE_SUGGESTION,
+                                SuggestionAdapter.VIEW_TYPE_ZERO_QUERY_TOGGLE -> spanCount
                                 else -> 1
                             }
                         }

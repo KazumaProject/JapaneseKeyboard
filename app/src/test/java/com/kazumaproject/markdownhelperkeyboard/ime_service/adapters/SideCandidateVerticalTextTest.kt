@@ -76,6 +76,28 @@ class SideCandidateVerticalTextTest {
         adapter.release()
     }
 
+    @Test fun normalStyleZeroQueryItemsRenderVerticalTextWithoutCrash() {
+        val candidate = Candidate("今日", 9, 2u, 0, "きょう")
+        val adapter = SuggestionAdapter()
+        adapter.submitContent(
+            CandidateStripContent.ZeroQuerySuggestions(
+                candidates = listOf(candidate),
+                useNormalCandidateStyle = true,
+            )
+        )
+        awaitItems(adapter, 2)
+        val parent = FrameLayout(ApplicationProvider.getApplicationContext<Context>())
+        val holder = adapter.createViewHolder(parent, adapter.getItemViewType(1))
+        adapter.setSideCandidateVerticalText(true)
+        adapter.onBindViewHolder(holder, 1)
+        val text = holder.itemView.findViewById<TextView>(R.id.suggestion_item_text_view)
+        assertEquals("今\n日", text.text.toString())
+        adapter.setSideCandidateVerticalText(false)
+        adapter.onBindViewHolder(holder, 1)
+        assertEquals("今日", text.text.toString().trim())
+        adapter.release()
+    }
+
     @Test fun formulaCandidatesRetainTheirPresentationInAFullColumn() {
         val formula = FormulaCandidatePresentation(FormulaNode.Symbol("x"), "x", "x", FormulaCandidateType.UNICODE)
         val candidate = Candidate("x", 1, 1u, 0, presentation = formula)

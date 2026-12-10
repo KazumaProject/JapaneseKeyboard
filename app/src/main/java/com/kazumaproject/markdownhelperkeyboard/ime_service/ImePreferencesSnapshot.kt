@@ -89,6 +89,7 @@ data class ImePreferencesSnapshot(
     val showDictionaryCandidateLabels: Boolean,
     val suppressHentaiganaCandidates: Boolean,
     val zeroQuerySuggestionPreference: Boolean,
+    val zeroQueryDisplayAsNormalCandidate: Boolean = true,
     val hankakuPreference: Boolean,
     val customDirectModeSpaceHankakuPreference: Boolean,
     val isLiveConversionEnable: Boolean,
@@ -152,6 +153,7 @@ data class ImePreferencesSnapshot(
     val candidateColumnsLandscape: String,
     val candidateTabVisibility: Boolean,
     val stabilizeCandidateStripHeightPreference: Boolean,
+    val candidateFullscreenButtonVisibility: Boolean = true,
     val symbolKeyboardFirstItem: SymbolMode,
     val defaultEmojiSkinTone: String,
     val isCustomKeyboardTwoWordsOutputEnable: Boolean,
@@ -397,6 +399,8 @@ data class ImePreferencesSnapshot(
                 suppressHentaiganaCandidates =
                     appPreference.suppress_hentaigana_candidates_preference,
                 zeroQuerySuggestionPreference = appPreference.zero_query_suggestion_preference,
+                zeroQueryDisplayAsNormalCandidate =
+                    appPreference.zero_query_display_as_normal_candidate_preference,
                 hankakuPreference = appPreference.space_hankaku_preference ?: false,
                 customDirectModeSpaceHankakuPreference =
                     appPreference.custom_direct_mode_space_hankaku_preference ?: true,
@@ -527,6 +531,8 @@ data class ImePreferencesSnapshot(
                 candidateTabVisibility = appPreference.candidate_tab_preference,
                 stabilizeCandidateStripHeightPreference =
                     appPreference.stabilize_candidate_strip_height_preference,
+                candidateFullscreenButtonVisibility =
+                    appPreference.candidate_fullscreen_button_visibility_preference,
                 symbolKeyboardFirstItem = appPreference.symbol_mode_preference,
                 defaultEmojiSkinTone = appPreference.default_emoji_skin_tone_preference,
                 isCustomKeyboardTwoWordsOutputEnable =
