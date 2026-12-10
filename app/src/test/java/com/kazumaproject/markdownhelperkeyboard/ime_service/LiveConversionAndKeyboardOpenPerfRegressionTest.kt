@@ -237,6 +237,84 @@ class LiveConversionAndKeyboardOpenPerfRegressionTest {
             "applyKeyboardBackgroundVideoIfNeeded must skip PlayerView inflation when video URI is blank",
             imeSource.contains("if (uriString.isBlank()) {\n            releaseKeyboardBackgroundVideoPlayer()\n            mainView.keyboardBackgroundVideoOrNull?.isVisible = false\n            return false\n        }"),
         )
+        assertTrue(
+            "ensureFloatingKeyboardBinding must wire floating suggestion RecyclerViews, expand click listener, and floatingSymbolKeyboard listeners",
+            imeSource.contains("configureFloatingSuggestionViews(binding)") &&
+                imeSource.contains("configureFloatingSymbolKeyboardView(binding, it)") &&
+                imeSource.contains("setDrawableToEnterKeyCorrespondingToImeOptionsFloating(binding)"),
+        )
+        assertTrue(
+            "setCurrentInputType must update _tenKeyQWERTYMode outside keyboardViewOrNull so non-TenKey sessions do not stick on Number",
+            imeSource.contains("otherwise leaving a Number field leaves _tenKeyQWERTYMode stuck on Number."),
+        )
+        assertTrue(
+            "updateQwertyOnActiveSurface must inflate docked QWERTY when uninflated before mutating view state",
+            imeSource.contains("mainLayoutBinding?.let(::ensureMainQwertyView)"),
+        )
+    }
+
+    @Test
+    fun setCurrentInputTypeResetsNumberModeEvenWhenTenKeyStubIsUninflated() {
+        val themed = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themed)
+        val service = org.robolectric.Robolectric.buildService(IMEService::class.java).get().apply {
+            appPreference = com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+        }
+        org.robolectric.util.ReflectionHelpers.setField(
+            service,
+            "runtimeInputSharedPreferences",
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(themed),
+        )
+        val main = MainLayoutBinding.inflate(LayoutInflater.from(themed))
+        org.robolectric.util.ReflectionHelpers.setField(service, "mainLayoutBinding", main)
+        org.robolectric.util.ReflectionHelpers.setField(
+            service,
+            "keyboardOrder",
+            listOf(com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType.QWERTY),
+        )
+        val modeFlow = org.robolectric.util.ReflectionHelpers.getField<kotlinx.coroutines.flow.MutableStateFlow<com.kazumaproject.core.domain.state.TenKeyQWERTYMode>>(
+            service,
+            "_tenKeyQWERTYMode",
+        )
+
+        // Focus a numeric field while TenKey stub is uninflated -> enters Number mode.
+        val numberInfo = android.view.inputmethod.EditorInfo().apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "setCurrentInputType",
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(
+                android.view.inputmethod.EditorInfo::class.java,
+                numberInfo,
+            ),
+        )
+        assertEquals(
+            com.kazumaproject.core.domain.state.TenKeyQWERTYMode.Number,
+            modeFlow.value,
+        )
+        assertNull("setCurrentInputType must not eagerly inflate TenKey stub", main.keyboardViewOrNull)
+
+        // Focus a normal text field while TenKey stub is still uninflated -> must leave Number mode.
+        val textInfo = android.view.inputmethod.EditorInfo().apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+        }
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "setCurrentInputType",
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(
+                android.view.inputmethod.EditorInfo::class.java,
+                textInfo,
+            ),
+        )
+        assertEquals(
+            com.kazumaproject.core.domain.state.TenKeyQWERTYMode.TenKeyQWERTY,
+            modeFlow.value,
+        )
+        assertNull("Returning to text input must still not inflate TenKey stub", main.keyboardViewOrNull)
     }
 
     private fun resolveProjectFile(relativePath: String): File {

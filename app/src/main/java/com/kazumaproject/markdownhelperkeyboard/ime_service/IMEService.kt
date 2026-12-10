@@ -7395,6 +7395,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         listAdapter.setCandidateTextSize(candidateTextSize)
         listAdapter.setCandidateTextColor(resolveFloatingCandidateTextColor())
         suggestionClickNum = 0
+        if (isKeyboardFloatingMode == true) {
+            ensureFloatingKeyboardBinding()
+        }
         setCurrentInputType(editorInfo)
         suggestionAdapter?.setClipboardDescriptionTextVisibility(
             !(clipboardPreviewTapToDelete ?: false)
@@ -7412,8 +7415,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     InputMode.ModeEnglish -> {
                         if (switchQWERTYPassword == true) {
                             if (currentInputType in passwordTypesWithOutNumber) {
-                                updateQwertyOnActiveSurface { resetQWERTYKeyboard() }
                                 _tenKeyQWERTYMode.update { TenKeyQWERTYMode.TenKeyQWERTY }
+                                updateQwertyOnActiveSurface { resetQWERTYKeyboard() }
                             } else {
                                 if (currentInputType !in numberTypes) {
                                     customKeyboardMode = KeyboardInputMode.ENGLISH
@@ -9855,10 +9858,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         applyFloatingThemeColors(binding)
+        configureFloatingSuggestionViews(binding)
+        mainLayoutBinding?.let { configureFloatingSymbolKeyboardView(binding, it) }
         applySymbolKeyboardAppearance(binding.floatingSymbolKeyboard, floating = true)
         binding.floatingSymbolKeyboard.setClipboardHistoryEnabled(
             isClipboardHistoryFeatureEnabled
         )
+        binding.floatingSymbolKeyboard.setDefaultEmojiSkinTone(defaultEmojiSkinTonePreference)
         val sensitivity = flickSensitivityPreferenceValue ?: 100
         val thresholdShape = flickThresholdShapePreferenceValue
         val longPressTimeout = (longPressTimeoutPreferenceValue ?: 300).toLong()
@@ -9897,8 +9903,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
             applyFreeFlickOptions(this)
             applyCurrentFlickGuidePreference(this)
-            applySumirePopupVisibility(this)
+            if (qwertyMode.value == TenKeyQWERTYMode.Sumire) {
+                applySumirePopupVisibility(this)
+            }
         }
+        setDrawableToEnterKeyCorrespondingToImeOptionsFloating(binding)
         updateFloatingKeyboardBackgroundBounds(binding, heightPx)
         updateFloatingFullCandidatesHeight(binding, heightPx)
         updateFloatingKeyboardTouchEffectBounds(binding)
@@ -9966,7 +9975,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentCustomQwertyPopupViewStyleSet(),
         )
         applyFreeFlickOptions(customLayout)
-        applySumirePopupVisibility(customLayout)
+        if (qwertyMode.value == TenKeyQWERTYMode.Sumire) {
+            applySumirePopupVisibility(customLayout)
+        }
     }
 
     private fun applyMainQwertySessionConfig(qwertyView: QWERTYKeyboardView) {
@@ -10007,7 +10018,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             view.setCurrentMode(currentInputModeForSession)
             if (selectMode.value) view.setTextToAllButtonsFromSelectMode(true)
             if (cursorMoveMode.value) view.setTextToMoveCursorMode(true)
-            setDrawableToEnterKeyCorrespondingToImeOptions(mainView)
+            view.setSideKeyEnterDrawable(editorEnterDrawable())
             lastKeyboardLayoutRootView = null
             if (isKeyboardFloatingMode != true) setKeyboardSizeSwitchKeyboard(mainView)
         }
@@ -10041,7 +10052,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 KeyboardFontApplicator.applyToKeyboardViews(view, localFontRepository.state.value.snapshot)
             }
             view.currentInputMode.set(currentInputModeForSession)
-            setDrawableToEnterKeyCorrespondingToImeOptions(mainView)
+            view.setSideKeyEnterDrawable(editorEnterDrawable())
             lastKeyboardLayoutRootView = null
             if (isKeyboardFloatingMode != true) setKeyboardSizeSwitchKeyboard(mainView)
         }
@@ -12640,9 +12651,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun updateQwertyOnActiveSurface(block: QWERTYKeyboardView.() -> Unit) {
-        getActiveKeyboardSurface()
-            ?.qwertyView
-            ?.block()
+        val target = getActiveKeyboardSurface()?.qwertyView
+            ?: if (isKeyboardFloatingMode != true && splitController == null) {
+                mainLayoutBinding?.let(::ensureMainQwertyView)
+            } else {
+                null
+            }
+        target?.block()
     }
 
     private fun renderCurrentKeyboardStateOnActiveSurface() {
@@ -16417,13 +16432,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 KeyboardType.QWERTY -> {
                     if (qwertyMode.value != TenKeyQWERTYMode.Number) {
                         clearQwertySwitchNumberKeyReturnSource()
+                        _tenKeyQWERTYMode.update { TenKeyQWERTYMode.TenKeyQWERTY }
+                        setCurrentInputModeForSession(InputMode.ModeEnglish)
+                        setCurrentQwertyRomajiModeForSession(false)
                         val qwerty = ensureMainQwertyView(this)
                         qwerty.isVisible = true
                         keyboardViewOrNull?.isVisible = false
                         customLayoutDefaultOrNull?.isVisible = false
-                        _tenKeyQWERTYMode.update { TenKeyQWERTYMode.TenKeyQWERTY }
-                        setCurrentInputModeForSession(InputMode.ModeEnglish)
-                        setCurrentQwertyRomajiModeForSession(false)
                         val qwertyEnterKeyText = editorEnterLabel(japanese = false)
                         qwerty.resetQWERTYKeyboard(qwertyEnterKeyText)
                     } else {
@@ -16440,15 +16455,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 KeyboardType.ROMAJI -> {
                     if (qwertyMode.value != TenKeyQWERTYMode.Number) {
                         clearQwertySwitchNumberKeyReturnSource()
-                        val qwerty = ensureMainQwertyView(this)
-                        qwerty.isVisible = true
-                        keyboardViewOrNull?.isVisible = false
-                        customLayoutDefaultOrNull?.isVisible = false
                         _tenKeyQWERTYMode.update { TenKeyQWERTYMode.TenKeyQWERTYRomaji }
                         val initialInputMode = initialRomajiInputMode()
                         val isJapanese = initialInputMode == InputMode.ModeJapanese
                         setCurrentInputModeForSession(initialInputMode)
                         setCurrentQwertyRomajiModeForSession(isJapanese)
+                        val qwerty = ensureMainQwertyView(this)
+                        qwerty.isVisible = true
+                        keyboardViewOrNull?.isVisible = false
+                        customLayoutDefaultOrNull?.isVisible = false
                         val qwertyEnterKeyText = editorEnterLabel(japanese = isJapanese)
                         if (isJapanese) {
                             qwerty.setRomajiKeyboard(qwertyEnterKeyText)
@@ -16509,11 +16524,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                     } else {
                         clearQwertySwitchNumberKeyReturnSource()
-                        val customView = ensureMainCustomLayout(this)
-                        customView.isVisible = true
-                        if (qwertyMode.value != TenKeyQWERTYMode.Number) {
+                        val isNumberMode = qwertyMode.value == TenKeyQWERTYMode.Number
+                        if (!isNumberMode) {
                             currentEnterKeyIndex = editorEnterKeyStateIndex()
                             _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Sumire }
+                        }
+                        val customView = ensureMainCustomLayout(this)
+                        customView.isVisible = true
+                        if (!isNumberMode) {
                             setSumireLayoutTo(customView)
                         } else {
                             setNumberLayoutTo(customView)
@@ -16543,13 +16561,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         fallbackFromCustomKeyboardIfNeeded()
                         return@apply
                     }
-                    val customView = ensureMainCustomLayout(this)
-                    if (qwertyMode.value != TenKeyQWERTYMode.Number) {
+                    val isNumberMode = qwertyMode.value == TenKeyQWERTYMode.Number
+                    if (!isNumberMode) {
                         clearQwertySwitchNumberKeyReturnSource()
                         _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Custom }
-                    } else {
+                    }
+                    val customView = ensureMainCustomLayout(this)
+                    if (isNumberMode) {
                         setNumberLayoutTo(customView)
-                        //_tenKeyQWERTYMode.update { TenKeyQWERTYMode.Number }
                     }
                     customView.isVisible = true
                     setCurrentInputModeForSession(InputMode.ModeJapanese)
@@ -21532,11 +21551,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 applySymbolKeyboardAppearance()
                 setKeyboardSizeSwitchKeyboard(mainView)
                 if (isKeyboardFloatingMode == true) {
-                    floatingKeyboardBinding?.let { floatingKeyboardLayoutBinding ->
-                        setSymbolsFloating(floatingKeyboardLayoutBinding,
-                            if (isSymbolKeyboardShow.mode == SymbolMode.CLIPBOARD) SymbolMode.CLIPBOARD
-                            else symbolKeyboardFirstItem ?: SymbolMode.EMOJI)
+                    ensureFloatingKeyboardBinding()?.let { floatingKeyboardLayoutBinding ->
                         if (isSymbolKeyboardShow.isShown) {
+                            setSymbolsFloating(floatingKeyboardLayoutBinding,
+                                if (isSymbolKeyboardShow.mode == SymbolMode.CLIPBOARD) SymbolMode.CLIPBOARD
+                                else symbolKeyboardFirstItem ?: SymbolMode.EMOJI)
                             hideKeyboardViews(getFloatingKeyboardSurface() ?: return@let)
                             floatingKeyboardLayoutBinding.floatingSymbolKeyboard.isVisible = true
                         } else {
@@ -21545,6 +21564,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                         updateFloatingKeyboardTouchEffectBounds(floatingKeyboardLayoutBinding)
                     }
+                    refreshCandidateStripContent()
+                    return@collectLatest
                 } else {
                     setKeyboardSizeForHeightSymbol(mainView, isSymbolKeyboardShow.isShown)
                 }
@@ -26115,6 +26136,26 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
             } else {
+                // Always update mode state even when TenKey has not been inflated yet
+                // (e.g., QWERTY, Romaji, Sumire, Custom, Morse, or Floating sessions),
+                // otherwise leaving a Number field leaves _tenKeyQWERTYMode stuck on Number.
+                when (currentInputType) {
+                    InputTypeForIME.Number,
+                    InputTypeForIME.NumberDecimal,
+                    InputTypeForIME.NumberPassword,
+                    InputTypeForIME.NumberSigned,
+                    InputTypeForIME.Phone,
+                    InputTypeForIME.Date,
+                    InputTypeForIME.Datetime,
+                    InputTypeForIME.Time,
+                        -> {
+                        _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Number }
+                    }
+
+                    else -> {
+                        setFirstKeyboardType()
+                    }
+                }
                 mainLayoutBinding?.keyboardViewOrNull?.apply {
                     when (currentInputType) {
                         InputTypeForIME.Text,
@@ -26136,7 +26177,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             this.setSideKeyEnterDrawable(
                                 cachedArrowRightDrawable
                             )
-                            setFirstKeyboardType()
                         }
 
                         InputTypeForIME.TextMultiLine,
@@ -26149,7 +26189,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             this.setSideKeyEnterDrawable(
                                 cachedReturnDrawable
                             )
-                            setFirstKeyboardType()
                         }
 
                         InputTypeForIME.TextEmailSubject, InputTypeForIME.TextNextLine -> {
@@ -26158,7 +26197,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             this.setSideKeyEnterDrawable(
                                 cachedTabDrawable
                             )
-                            setFirstKeyboardType()
                         }
 
                         InputTypeForIME.TextDone -> {
@@ -26167,7 +26205,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             this.setSideKeyEnterDrawable(
                                 cachedCheckDrawable
                             )
-                            setFirstKeyboardType()
                         }
 
                         InputTypeForIME.TextSend -> {
@@ -26176,7 +26213,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             this.setSideKeyEnterDrawable(
                                 cachedArrowRightDrawable
                             )
-                            setFirstKeyboardType()
                         }
 
                         InputTypeForIME.TextWebSearchView, InputTypeForIME.TextWebSearchViewFireFox, InputTypeForIME.TextSearchView -> {
@@ -26185,7 +26221,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             this.setSideKeyEnterDrawable(
                                 cachedSearchDrawable
                             )
-                            setFirstKeyboardType()
                         }
 
                         InputTypeForIME.TextEmailAddress,
@@ -26201,7 +26236,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             this.setSideKeyEnterDrawable(
                                 cachedArrowRightDrawable
                             )
-                            setFirstKeyboardType()
                         }
 
                         InputTypeForIME.None, InputTypeForIME.TextNotCursorUpdate -> {
@@ -26210,7 +26244,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             this.setSideKeyEnterDrawable(
                                 cachedArrowRightDrawable
                             )
-                            setFirstKeyboardType()
                         }
 
                         InputTypeForIME.Number,
@@ -26221,9 +26254,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         InputTypeForIME.Date,
                         InputTypeForIME.Datetime,
                         InputTypeForIME.Time,
-                            -> {
-                            _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Number }
-                        }
+                            -> Unit
 
                     }
                 }
@@ -26729,30 +26760,34 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         suggestionAdapter.apply {
             mainView.candidatesRowView.layoutManager = flexboxLayoutManagerRow
-            floatingKeyboardBinding?.let { floatingKeyboardLayoutBinding ->
-                floatingKeyboardLayoutBinding.suggestionRecyclerView.let { sRecyclerView ->
-                    sRecyclerView.layoutManager = FlexboxLayoutManager(applicationContext).apply {
-                        flexDirection = FlexDirection.COLUMN
-                    }
-                    sRecyclerView.itemAnimator = null
-                    sRecyclerView.isFocusable = false
-                }
-                floatingKeyboardLayoutBinding.candidatesRowView.let { fullCandidateView ->
-                    fullCandidateView.itemAnimator = null
-                    fullCandidateView.isFocusable = false
-                    fullCandidateView.layoutManager =
-                        FlexboxLayoutManager(applicationContext).apply {
-                            flexDirection = FlexDirection.ROW
-                            justifyContent = JustifyContent.FLEX_START
-                        }
-                }
-            }
+            floatingKeyboardBinding?.let(::configureFloatingSuggestionViews)
         }
         mainView.suggestionVisibility.setOnClickListener {
             if (!candidateFullscreenButtonVisibility) return@setOnClickListener
             _suggestionViewStatus.update { !it }
         }
-        floatingKeyboardBinding?.suggestionVisibility?.setOnClickListener {
+    }
+
+    private fun configureFloatingSuggestionViews(
+        floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding,
+    ) {
+        floatingKeyboardLayoutBinding.suggestionRecyclerView.let { sRecyclerView ->
+            sRecyclerView.layoutManager = FlexboxLayoutManager(applicationContext).apply {
+                flexDirection = FlexDirection.COLUMN
+            }
+            sRecyclerView.itemAnimator = null
+            sRecyclerView.isFocusable = false
+        }
+        floatingKeyboardLayoutBinding.candidatesRowView.let { fullCandidateView ->
+            fullCandidateView.itemAnimator = null
+            fullCandidateView.isFocusable = false
+            fullCandidateView.layoutManager =
+                FlexboxLayoutManager(applicationContext).apply {
+                    flexDirection = FlexDirection.ROW
+                    justifyContent = JustifyContent.FLEX_START
+                }
+        }
+        floatingKeyboardLayoutBinding.suggestionVisibility.setOnClickListener {
             if (!candidateFullscreenButtonVisibility) return@setOnClickListener
             _suggestionViewStatus.update { !it }
         }
@@ -28280,11 +28315,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
 
-        floatingKeyboardBinding?.floatingSymbolKeyboard?.apply {
+        floatingKeyboardBinding?.let { configureFloatingSymbolKeyboardView(it, mainView) }
+    }
+
+    private fun configureFloatingSymbolKeyboardView(
+        floatingView: FloatingKeyboardLayoutBinding,
+        mainView: MainLayoutBinding,
+    ) {
+        val floatingSymbol = floatingView.floatingSymbolKeyboard
+        floatingSymbol.apply {
             setLifecycleOwner(this@IMEService)
             setOnReturnToTenKeyButtonClickListener(object : ReturnToTenKeyButtonClickListener {
                 override fun onClick() {
-                    activateSplitView(symbolView)
+                    activateSplitView(floatingSymbol)
                     vibrate()
                     _keyboardSymbolViewState.value = SymbolKeyboardState(
                         isShown = !_keyboardSymbolViewState.value.isShown
@@ -28295,7 +28338,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             })
             setOnDeleteButtonSymbolViewClickListener(object : DeleteButtonSymbolViewClickListener {
                 override fun onClick() {
-                    activateSplitView(symbolView)
+                    activateSplitView(floatingSymbol)
                     if (!deleteKeyLongKeyPressed.get()) {
                         vibrate()
                         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
@@ -28310,7 +28353,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setOnDeleteButtonSymbolViewLongClickListener(object :
                 DeleteButtonSymbolViewLongClickListener {
                 override fun onLongClickListener() {
-                    activateSplitView(symbolView)
+                    activateSplitView(floatingSymbol)
                     onDeleteLongPressUp.set(true)
                     deleteLongPress()
                     _dakutenPressed.value = false
@@ -28321,7 +28364,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             /** ここで絵文字を追加 **/
             setOnSymbolRecyclerViewItemClickListener(object : SymbolRecyclerViewItemClickListener {
                 override fun onClick(symbol: ClickedSymbol) {
-                    activateSplitView(symbolView)
+                    activateSplitView(floatingSymbol)
                     vibrate()
                     commitText(symbol.symbol, 1)
                     ioScope.launch {
@@ -28334,7 +28377,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setOnSymbolRecyclerViewItemLongClickListener(object :
                 SymbolRecyclerViewItemLongClickListener {
                 override fun onLongClick(symbol: ClickedSymbol, position: Int) {
-                    activateSplitView(symbolView)
+                    activateSplitView(floatingSymbol)
                     vibrate()
                     ioScope.launch {
                         clickedSymbolRepository.delete(
