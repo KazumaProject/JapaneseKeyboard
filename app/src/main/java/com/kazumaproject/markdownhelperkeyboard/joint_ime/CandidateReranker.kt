@@ -73,6 +73,27 @@ interface ProseLmScorer {
         style: String = "",
         timeoutMs: Long = CandidateReranker.DEFAULT_TIMEOUT_MS,
     ): ProseScoreResult?
+
+    /** Revision-aware overload for lock-free cooperative cancellation in native scorers. */
+    suspend fun scoreCandidates(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        candidates: List<String>,
+        style: String = "",
+        timeoutMs: Long = CandidateReranker.DEFAULT_TIMEOUT_MS,
+        expectedRevision: Long,
+    ): ProseScoreResult? = scoreCandidates(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        candidates = candidates,
+        style = style,
+        timeoutMs = timeoutMs,
+    )
+
+    /** Lock-free cooperative cancellation signal for any in-flight [scoreCandidates] call. */
+    fun setCancelRevision(revision: Long) {}
 }
 
 /**
@@ -99,6 +120,13 @@ interface CandidateReranker {
     fun setThreads(threads: Int) {}
 
     /**
+     * Lock-free cooperative cancellation signal (~10 ns). Calling this when a newer keystroke
+     * arrives aborts any in-flight native Nazuna scoring pass cleanly on the next graph node so
+     * `collectLatest` is not head-of-line blocked waiting for stale keystrokes.
+     */
+    fun setCancelRevision(revision: Long) {}
+
+    /**
      * Fast synchronous cache lookup for an identical `(leftContext, rightContext, rawInput, pool)`
      * query so repeat inputs and backspaces apply reranking immediately at 0ms with zero flicker.
      */
@@ -117,6 +145,7 @@ interface CandidateReranker {
         style: String = "",
         candidates: List<RerankCandidateInput>,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        expectedRevision: Long = 0L,
     ): List<Candidate>?
 
     /**
@@ -132,6 +161,7 @@ interface CandidateReranker {
         candidates: List<RerankCandidateInput>,
         precomputedLmScores: Map<String, Float> = emptyMap(),
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        expectedRevision: Long = 0L,
     ): List<Candidate>? = rerank(
         leftContext = leftContext,
         rightContext = rightContext,
@@ -139,6 +169,7 @@ interface CandidateReranker {
         style = style,
         candidates = candidates,
         timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
     )
 
     /**
@@ -264,6 +295,7 @@ interface CandidateReranker {
                 style: String,
                 candidates: List<RerankCandidateInput>,
                 timeoutMs: Long,
+                expectedRevision: Long,
             ): List<Candidate>? = null
         }
 
@@ -377,6 +409,10 @@ class ProseBayesianCandidateReranker(
     override val isReady: Boolean
         get() = scorer.isLoaded
 
+    override fun setCancelRevision(revision: Long) {
+        scorer.setCancelRevision(revision)
+    }
+
     override suspend fun rerank(
         leftContext: String,
         rightContext: String,
@@ -384,6 +420,7 @@ class ProseBayesianCandidateReranker(
         style: String,
         candidates: List<RerankCandidateInput>,
         timeoutMs: Long,
+        expectedRevision: Long,
     ): List<Candidate>? = rerankWithPrecomputedScores(
         leftContext = leftContext,
         rightContext = rightContext,
@@ -392,6 +429,7 @@ class ProseBayesianCandidateReranker(
         candidates = candidates,
         precomputedLmScores = emptyMap(),
         timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
     )
 
     override suspend fun rerankWithPrecomputedScores(
@@ -402,6 +440,7 @@ class ProseBayesianCandidateReranker(
         candidates: List<RerankCandidateInput>,
         precomputedLmScores: Map<String, Float>,
         timeoutMs: Long,
+        expectedRevision: Long,
     ): List<Candidate>? {
         if (!scorer.isLoaded || candidates.size <= 1) return null
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
@@ -455,6 +494,7 @@ class ProseBayesianCandidateReranker(
                     candidates = querySurfaces,
                     style = style,
                     timeoutMs = timeoutMs,
+                    expectedRevision = expectedRevision,
                 ) ?: return null
                 if (result.timedOut || result.scores.size != querySurfaces.size) return null
                 val anchorNew = result.scores[0]
@@ -476,6 +516,7 @@ class ProseBayesianCandidateReranker(
                     candidates = windowed.candidates,
                     style = style,
                     timeoutMs = timeoutMs,
+                    expectedRevision = expectedRevision,
                 ) ?: return null
                 if (result.timedOut || result.scores.size != candidates.size) return null
                 result.scores
@@ -488,6 +529,7 @@ class ProseBayesianCandidateReranker(
                 candidates = windowed.candidates,
                 style = style,
                 timeoutMs = timeoutMs,
+                expectedRevision = expectedRevision,
             ) ?: return null
             if (result.timedOut || result.scores.size != candidates.size) return null
             result.scores

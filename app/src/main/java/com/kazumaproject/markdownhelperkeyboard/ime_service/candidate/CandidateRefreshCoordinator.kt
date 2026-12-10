@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 internal class CandidateRefreshCoordinator {
     private var sessionId: Long = 0L
     private var revision: Long = 0L
+    private var cancelSequence: Long = 0L
 
     private val _requests = MutableStateFlow(
         CandidateRefreshRequest(
@@ -22,26 +23,29 @@ internal class CandidateRefreshCoordinator {
             revision = revision,
             input = "",
             flag = CandidateShowFlag.Idle,
+            cancelRevision = 0L,
         )
     )
     val requests: StateFlow<CandidateRefreshRequest> = _requests.asStateFlow()
 
-    fun restart(): CandidateRefreshRequest {
+    fun restart(onBeforePublish: ((CandidateRefreshRequest) -> Unit)? = null): CandidateRefreshRequest {
         val next = synchronized(this) {
             sessionId += 1L
             revision = 0L
             nextRequestLocked(input = "", flag = CandidateShowFlag.Idle)
         }
+        onBeforePublish?.invoke(next)
         publishMonotonic(next)
         return next
     }
 
-    fun invalidate(): CandidateRefreshRequest {
+    fun invalidate(onBeforePublish: ((CandidateRefreshRequest) -> Unit)? = null): CandidateRefreshRequest {
         val next = synchronized(this) {
             sessionId += 1L
             revision = 0L
             nextRequestLocked(input = "", flag = CandidateShowFlag.Idle)
         }
+        onBeforePublish?.invoke(next)
         publishMonotonic(next)
         return next
     }
@@ -66,11 +70,13 @@ internal class CandidateRefreshCoordinator {
         flag: CandidateShowFlag,
     ): CandidateRefreshRequest {
         revision += 1L
+        cancelSequence += 1L
         return CandidateRefreshRequest(
             sessionId = sessionId,
             revision = revision,
             input = input,
             flag = flag,
+            cancelRevision = cancelSequence,
         )
     }
 
@@ -94,4 +100,5 @@ internal data class CandidateRefreshRequest(
     val input: String,
     val flag: CandidateShowFlag,
     val publishedAtNanos: Long = System.nanoTime(),
+    val cancelRevision: Long = revision,
 )

@@ -36,6 +36,8 @@ class AiRuntimeProseLmScorer(
     @Volatile
     private var activeThreads: Int = defaultThreads.coerceAtLeast(1)
 
+    private val latestCancelRevision = AtomicLong(0L)
+
     override val isLoaded: Boolean
         get() = handle.get() != 0L
 
@@ -50,6 +52,19 @@ class AiRuntimeProseLmScorer(
         val h = handle.get()
         if (h != 0L) {
             ImeRerankerEngine.setThreads(h, clamped)
+        }
+    }
+
+    override fun setCancelRevision(revision: Long) {
+        val effective = if (revision <= 0L) {
+            latestCancelRevision.set(0L)
+            0L
+        } else {
+            latestCancelRevision.accumulateAndGet(revision, ::maxOf)
+        }
+        val h = handle.get()
+        if (h != 0L) {
+            ImeRerankerEngine.setCancelRevision(h, effective)
         }
     }
 
@@ -71,7 +86,16 @@ class AiRuntimeProseLmScorer(
             )
             if (next == 0L) return false
             activeThreads = clampedThreads
-            handle.set(next)
+            val preRev = latestCancelRevision.get()
+            if (preRev > 0L) {
+                ImeRerankerEngine.setCancelRevision(next, preRev)
+            }
+            handle.getAndSet(next)
+            // Re-sync after publishing handle (Dekker-safe with concurrent setCancelRevision).
+            val postRev = latestCancelRevision.get()
+            if (postRev > 0L) {
+                ImeRerankerEngine.setCancelRevision(next, postRev)
+            }
             loadedModelPath = file.absolutePath
             return true
         }
@@ -109,6 +133,24 @@ class AiRuntimeProseLmScorer(
         candidates: List<String>,
         style: String,
         timeoutMs: Long,
+    ): ProseScoreResult? = scoreCandidates(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        candidates = candidates,
+        style = style,
+        timeoutMs = timeoutMs,
+        expectedRevision = 0L,
+    )
+
+    override suspend fun scoreCandidates(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        candidates: List<String>,
+        style: String,
+        timeoutMs: Long,
+        expectedRevision: Long,
     ): ProseScoreResult? {
         val h = handle.get()
         if (h == 0L || candidates.isEmpty()) return null
@@ -122,6 +164,7 @@ class AiRuntimeProseLmScorer(
                 lengthPenalty = lengthPenalty,
                 timeoutMs = timeoutMs.toDouble(),
                 style = style,
+                expectedRevision = expectedRevision,
             ) ?: return@withContext null
             ProseScoreResult(
                 scores = out.scores,

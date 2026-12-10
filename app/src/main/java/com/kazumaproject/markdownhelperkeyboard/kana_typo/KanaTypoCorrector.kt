@@ -81,6 +81,8 @@ class KanaTypoCorrector private constructor(
     @Volatile
     private var closed: Boolean = false
 
+    private val cancelRevision = java.util.concurrent.atomic.AtomicLong(0L)
+
     val isInitialized: Boolean
         get() = runtime != null
 
@@ -101,6 +103,26 @@ class KanaTypoCorrector private constructor(
                 runtimeLock.unlock()
             }
         }
+    }
+
+    /**
+     * Lock-free cooperative cancellation signal (~10 ns). Calling this when a newer keystroke
+     * arrives aborts any in-flight native Layer B inference between Transformer layers.
+     */
+    fun setCancelRevision(revision: Long) {
+        val effective = if (revision <= 0L) {
+            cancelRevision.set(0L)
+            0L
+        } else {
+            cancelRevision.accumulateAndGet(revision, ::maxOf)
+        }
+        runtime?.engine?.setCancelRevision(effective)
+    }
+
+    private fun isRevisionCancelled(expectedRevision: Long): Boolean {
+        if (expectedRevision <= 0L) return false
+        val cur = cancelRevision.get()
+        return cur > 0L && cur != expectedRevision
     }
 
     /**
@@ -137,8 +159,12 @@ class KanaTypoCorrector private constructor(
         spatialPriors: List<SpatialCharPrior?>? = null,
         maxPass2Candidates: Int = Int.MAX_VALUE,
         maxReturnedCandidates: Int = Int.MAX_VALUE,
+        expectedRevision: Long = 0L,
     ): KanaTypoTopKResult = withContext(dispatcher) {
         val startNs = System.nanoTime()
+        if (isRevisionCancelled(expectedRevision)) {
+            return@withContext emptyTopKResult(mode, rawReading, rawReading, startNs)
+        }
         val normalized = KanaInputNormalizer.normalize(rawReading)
         val initialChars = splitCodePoints(normalized)
         if (initialChars.size < MIN_INPUT_CHARS || initialChars.size > MAX_V4_INPUT_CHARS) {
@@ -148,13 +174,14 @@ class KanaTypoCorrector private constructor(
         lifecycleMutex.withLock {
             runtimeLock.lock()
             try {
-                if (closed || !isActive) {
+                if (closed || !isActive || isRevisionCancelled(expectedRevision)) {
                     return@withLock emptyTopKResult(mode, rawReading, normalized, startNs)
                 }
                 val loaded = ensureLoadedLocked()
                 val inputDigits = KanaInputNormalizer.digitSpansSignature(normalized)
 
-                val pass1Logits = inferLogits(loaded, initialChars)
+                val pass1Logits = inferLogitsOrNull(loaded, initialChars, expectedRevision)
+                    ?: return@withLock emptyTopKResult(mode, rawReading, normalized, startNs)
                 val pass1Out = KanaTypoDecoder.decodePass(
                     chars = initialChars,
                     inputText = normalized,
@@ -170,6 +197,9 @@ class KanaTypoCorrector private constructor(
                 var passesExecuted = 1
                 var guardrailReverted = pass1Out.guardrailReverted
 
+                if (isRevisionCancelled(expectedRevision)) {
+                    return@withLock emptyTopKResult(mode, rawReading, normalized, startNs)
+                }
                 if (pass1Out.candidates.isEmpty() || maxPasses < 2 || maxPass2Candidates <= 0 || closed || !isActive) {
                     val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
                     return@withLock KanaTypoTopKResult(
@@ -188,6 +218,9 @@ class KanaTypoCorrector private constructor(
                 val deferredFallbacks = ArrayList<ReadingCandidate>()
                 var pass2CandidatesRefined = 0
                 for (cand in pass1Out.candidates) {
+                    if (isRevisionCancelled(expectedRevision)) {
+                        return@withLock emptyTopKResult(mode, rawReading, normalized, startNs)
+                    }
                     if (closed || !isActive) break
                     if (cand.viaSoftRescue) {
                         deferredFallbacks.add(cand)
@@ -213,13 +246,17 @@ class KanaTypoCorrector private constructor(
                     }
 
                     for (passNum in 2..maxPasses) {
+                        if (isRevisionCancelled(expectedRevision)) {
+                            return@withLock emptyTopKResult(mode, rawReading, normalized, startNs)
+                        }
                         if (closed || !isActive) break
                         val curChars = splitCodePoints(current.reading)
                         if (curChars.size < MIN_INPUT_CHARS || curChars.size > MAX_V4_INPUT_CHARS) {
                             break
                         }
 
-                        val nextLogits = inferLogits(loaded, curChars)
+                        val nextLogits = inferLogitsOrNull(loaded, curChars, expectedRevision)
+                            ?: return@withLock emptyTopKResult(mode, rawReading, normalized, startNs)
                         if (passNum > passesExecuted) passesExecuted = passNum
                         // Preserve untouched spatial priors for same-length Pass 2 refinement so
                         // multi-slip physical touch sentences can resolve their 2nd slip too.
@@ -364,17 +401,18 @@ class KanaTypoCorrector private constructor(
         }
     }
 
-    private fun inferLogits(
+    private fun inferLogitsOrNull(
         loaded: LoadedRuntime,
         chars: List<String>,
-    ): Array<FloatArray> {
+        expectedRevision: Long = 0L,
+    ): Array<FloatArray>? {
         val seqLen = chars.size + 1
         val inputIds = IntArray(seqLen)
         inputIds[0] = loaded.bosId
         for (i in chars.indices) {
             inputIds[i + 1] = loaded.charVocab[chars[i]] ?: loaded.unkId
         }
-        return loaded.engine.infer(inputIds)
+        return loaded.engine.inferOrNull(inputIds, expectedRevision)
     }
 
     private fun parseVocabJson(input: InputStream): Map<String, Int> {
@@ -416,6 +454,10 @@ class KanaTypoCorrector private constructor(
         val bosId = charVocab["<BOS>"] ?: error("Missing <BOS> in char_vocab.json")
         val unkId = charVocab["<UNK>"] ?: error("Missing <UNK> in char_vocab.json")
         val engine = resourceLoader.createNativeEngine()
+        val preRevision = cancelRevision.get()
+        if (preRevision > 0L) {
+            engine.setCancelRevision(preRevision)
+        }
 
         val loaded = LoadedRuntime(
             engine = engine,
@@ -425,6 +467,11 @@ class KanaTypoCorrector private constructor(
             idToTag = idToTag,
         )
         runtime = loaded
+        // Re-sync after publishing runtime so a concurrent setCancelRevision cannot be missed.
+        val postRevision = cancelRevision.get()
+        if (postRevision > 0L) {
+            engine.setCancelRevision(postRevision)
+        }
         return loaded
     }
 

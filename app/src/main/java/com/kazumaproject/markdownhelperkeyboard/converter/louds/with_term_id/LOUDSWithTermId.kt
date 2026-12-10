@@ -675,6 +675,37 @@ class LOUDSWithTermId {
     }
 
     /**
+     * Same as [forEachPredictiveMatch], starting from a pre-resolved depth-1 node position
+     * matching `prefix[0]`. Produces the exact same DFS traversal order as [forEachPredictiveMatch].
+     */
+    internal fun forEachPredictiveMatchFromDepth1(
+        depth1NodePos: Int,
+        prefix: String,
+        maxReadingLength: Int,
+        lbsIndex: SuccinctBitVector,
+        leafIndex: SuccinctBitVector,
+        block: (reading: String, termId: Int) -> Unit,
+    ) {
+        if (prefix.isEmpty() || maxReadingLength < prefix.length) return
+        val reading = StringBuilder(maxReadingLength.coerceAtLeast(prefix.length))
+        val firstIndex = lbsIndex.rank1(depth1NodePos)
+        if (firstIndex >= labelCount) return
+        reading.append(labelAt(firstIndex))
+        var node = depth1NodePos
+        for (i in 1 until prefix.length) {
+            node = traverse(node, prefix[i], lbsIndex)
+            if (node < 0) return
+            val index = lbsIndex.rank1(node)
+            if (index >= labelCount) return
+            reading.append(labelAt(index))
+        }
+        collectPredictiveMatchesUntil(node, reading, maxReadingLength, lbsIndex, leafIndex) { r, termId ->
+            block(r, termId)
+            true
+        }
+    }
+
+    /**
      * Same as [forEachPredictiveMatch], but stops the trie DFS immediately when [block] returns
      * `false`, avoiding traversing thousands of dead subtree nodes after a leaf budget is reached.
      */
