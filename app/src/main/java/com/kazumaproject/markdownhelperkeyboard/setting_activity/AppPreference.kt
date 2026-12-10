@@ -175,6 +175,8 @@ object AppPreference {
     const val SUMIRE_KEYMAP_GUIDE_ENGLISH_KEY = "sumire_keymap_guide_english"
     const val SUMIRE_KEYMAP_GUIDE_NUMBER_KEY = "sumire_keymap_guide_number"
     const val STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY = "stabilize_candidate_strip_height_preference"
+    const val CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY =
+        "candidate_fullscreen_button_visibility_preference"
     const val CUSTOM_DIRECT_INPUT_REPLACE_COMPOSING_KEY =
         "custom_direct_input_replace_composing_preference"
     const val CUSTOM_KEYMAP_GUIDE_KEY = "flick_keymap_guide"
@@ -3499,6 +3501,12 @@ object AppPreference {
         get() = preferences.getBoolean(STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY, false)
         set(value) = preferences.edit {
             it.putBoolean(STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY, value)
+        }
+
+    var candidate_fullscreen_button_visibility_preference: Boolean
+        get() = preferences.getBoolean(CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY, value)
         }
 
     var shortcut_toolbar_height_dp_preference: Int
