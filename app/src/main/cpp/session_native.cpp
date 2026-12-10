@@ -2270,6 +2270,9 @@ void NativeConversionSession::solveRich(
     out.split_positions.clear();
     out.split_offsets.clear();
     out.split_offsets.push_back(0);
+    out.unique_split_positions.clear();
+    out.unique_split_offsets.clear();
+    out.unique_split_offsets.push_back(0);
     out.seg_spos.clear();
     out.seg_epos.clear();
     out.seg_lr.clear();
@@ -2558,7 +2561,14 @@ void NativeConversionSession::solveRich(
                 const bool tail_quota_ok = !tail_pred_active ||
                     non_pred_count >= min_required_non_pred ||
                     distinct_bos_paths >= max_tail_pred_pops;
-                if ((!tail_pred_active && sys_ngram_active && sys_hit_count >= sys_ngram_return_limit) ||
+                const bool can_early_exit_sys_ngram =
+                    !collect_splits &&
+                    !tail_pred_active &&
+                    sys_ngram_active &&
+                    !use_lex &&
+                    (!ngram_rules_ || ngram_rules_->empty()) &&
+                    sys_hit_count >= sys_ngram_return_limit;
+                if (can_early_exit_sys_ngram ||
                     (kept_total >= n_best && tail_quota_ok) ||
                     (tail_pred_active && distinct_bos_paths >= max_tail_pred_pops)) {
                     break;
@@ -2642,6 +2652,43 @@ void NativeConversionSession::solveRich(
     }
 
     if (sys_ngram_active && !out.cancelled && pending_count > 0) {
+        if (collect_splits) {
+            // Preserve exact pre-sort cost-order collection of up to 4 unique bunsetsu split patterns.
+            std::vector<int32_t> tmp_splits;
+            int32_t unique_count = 0;
+            for (int32_t i = 0; i < pending_count && unique_count < 4; ++i) {
+                tmp_splits.clear();
+                int32_t cur_pos = 0;
+                for (int32_t nid : sc.pending_paths[static_cast<size_t>(i)].nodes) {
+                    if (cur_pos > 0 && isIndependentWordNative(node_l_[nid])) {
+                        tmp_splits.push_back(cur_pos);
+                    }
+                    cur_pos += static_cast<int32_t>(node_len_[nid]);
+                }
+                bool dup = false;
+                for (int32_t u = 0; u < unique_count; ++u) {
+                    const int32_t u0 = out.unique_split_offsets[static_cast<size_t>(u)];
+                    const int32_t u1 = out.unique_split_offsets[static_cast<size_t>(u + 1)];
+                    if ((u1 - u0) == static_cast<int32_t>(tmp_splits.size()) &&
+                        (tmp_splits.empty() || std::memcmp(
+                            out.unique_split_positions.data() + u0,
+                            tmp_splits.data(),
+                            tmp_splits.size() * sizeof(int32_t)) == 0)) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    out.unique_split_positions.insert(
+                        out.unique_split_positions.end(),
+                        tmp_splits.begin(),
+                        tmp_splits.end()
+                    );
+                    out.unique_split_offsets.push_back(static_cast<int32_t>(out.unique_split_positions.size()));
+                    ++unique_count;
+                }
+            }
+        }
         sc.pending_order.resize(static_cast<size_t>(pending_count));
         for (int32_t i = 0; i < pending_count; ++i) sc.pending_order[static_cast<size_t>(i)] = i;
         if (sys_hit_count > 0) {

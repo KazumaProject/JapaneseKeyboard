@@ -227,10 +227,13 @@ int32_t PackedSystemNgramTable::coarsePos(int16_t left_id) const {
 }
 
 int32_t PackedSystemNgramTable::decodeRecord(int32_t record_id, uint8_t* target) const {
+    if (record_id < 0 || record_id >= rule_count_) return -1;
     const int32_t block = record_id / block_size_;
     const int32_t within = record_id % block_size_;
-    int32_t pos = records_offset_ + getIntLE(block_offsets_offset_ + block * 4);
+    const int32_t rel_block_off = getIntLE(block_offsets_offset_ + block * 4);
     const int32_t total_size = static_cast<int32_t>(bytes_.size());
+    if (rel_block_off < 0 || rel_block_off > total_size - records_offset_) return -1;
+    int32_t pos = records_offset_ + rel_block_off;
     int32_t len = 0;
     if (!readUVarint(bytes_.data(), total_size, pos, len)) return -1;
     if (len < 0 || len > max_key_bytes_ || pos + len > total_size) return -1;
@@ -378,10 +381,11 @@ bool PackedSystemNgramTable::contains(const uint8_t* query, int32_t query_len, u
     const uint64_t wanted = hash & kLow48Mask;
     int32_t low = getIntLE(bucket_offsets_offset_ + bucket * 4);
     const int32_t bucket_end = getIntLE(bucket_offsets_offset_ + (bucket + 1) * 4);
+    if (low < 0 || bucket_end < low || bucket_end > rule_count_) return false;
     int32_t high = bucket_end - 1;
     int32_t first = -1;
     while (low <= high) {
-        const int32_t mid = (low + high) >> 1;
+        const int32_t mid = low + ((high - low) >> 1);
         const uint64_t val = readUInt48(hash_entries_offset_ + mid * kHashEntrySize);
         if (val < wanted) {
             low = mid + 1;

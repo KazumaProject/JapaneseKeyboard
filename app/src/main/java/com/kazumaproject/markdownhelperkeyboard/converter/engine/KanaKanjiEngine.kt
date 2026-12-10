@@ -904,7 +904,21 @@ class KanaKanjiEngine {
             )
         }
 
-        if (rawSplitsPerCandidate != null) {
+        val uniqueSplitsFlat = rich.uniqueSplitsFlat
+        if (bunsetsuSeparation && uniqueSplitsFlat != null && uniqueSplitsFlat.isNotEmpty()) {
+            val uCount = uniqueSplitsFlat[0]
+            val offBase = 1
+            val posBase = 1 + uCount + 1
+            if (uCount > 0 && uniqueSplitsFlat.size >= posBase) {
+                for (ui in 0 until uCount) {
+                    val u0 = uniqueSplitsFlat[offBase + ui]
+                    val u1 = uniqueSplitsFlat[offBase + ui + 1]
+                    val posList = ArrayList<Int>(u1 - u0)
+                    for (si in u0 until u1) posList.add(uniqueSplitsFlat[posBase + si])
+                    splitPatterns.add(posList)
+                }
+            }
+        } else if (rawSplitsPerCandidate != null) {
             for (i in 0 until rawSplitsPerCandidate.size) {
                 val posList = rawSplitsPerCandidate[i]
                 if (splitPatterns.none { it == posList } && splitPatterns.size < 4) {

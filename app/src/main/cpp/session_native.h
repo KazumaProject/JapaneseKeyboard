@@ -129,6 +129,9 @@ struct SessionSolveRichResult {
     // Per-candidate bunsetsu split positions (flat)
     std::vector<int32_t> split_positions;
     std::vector<int32_t> split_offsets;   // size = count + 1
+    // Pre-sort unique bunsetsu split patterns (up to 4) when sys_ngram truncates candidates
+    std::vector<int32_t> unique_split_positions;
+    std::vector<int32_t> unique_split_offsets; // size = unique_count + 1 (or 1 if empty)
     // Per-candidate conversion segments (flat)
     std::vector<int32_t> seg_spos;
     std::vector<int32_t> seg_epos;

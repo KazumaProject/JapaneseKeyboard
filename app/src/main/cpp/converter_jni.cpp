@@ -1176,7 +1176,24 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         env->SetLongArrayRegion(j_stats, 0, 5, stats);
     }
 
-    jobjectArray ret = env->NewObjectArray(6, obj_cls, nullptr);
+    jintArray j_unique_splits = nullptr;
+    if (collect_splits == JNI_TRUE && res.unique_split_offsets.size() > 1) {
+        const jsize u_count = static_cast<jsize>(res.unique_split_offsets.size() - 1);
+        const jsize u_flat_len = 1 + static_cast<jsize>(res.unique_split_offsets.size()) + static_cast<jsize>(res.unique_split_positions.size());
+        j_unique_splits = env->NewIntArray(u_flat_len);
+        if (j_unique_splits) {
+            env->SetIntArrayRegion(j_unique_splits, 0, 1, &u_count);
+            env->SetIntArrayRegion(j_unique_splits, 1, static_cast<jsize>(res.unique_split_offsets.size()),
+                                   reinterpret_cast<const jint*>(res.unique_split_offsets.data()));
+            if (!res.unique_split_positions.empty()) {
+                env->SetIntArrayRegion(j_unique_splits, 1 + static_cast<jsize>(res.unique_split_offsets.size()),
+                                       static_cast<jsize>(res.unique_split_positions.size()),
+                                       reinterpret_cast<const jint*>(res.unique_split_positions.data()));
+            }
+        }
+    }
+
+    jobjectArray ret = env->NewObjectArray(7, obj_cls, nullptr);
     if (ret) {
         env->SetObjectArrayElement(ret, 0, j_surfaces);
         env->SetObjectArrayElement(ret, 1, j_yomis);
@@ -1184,6 +1201,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         env->SetObjectArrayElement(ret, 3, j_splits);
         env->SetObjectArrayElement(ret, 4, j_segs_pack);
         env->SetObjectArrayElement(ret, 5, j_stats);
+        env->SetObjectArrayElement(ret, 6, j_unique_splits);
     }
     env->DeleteLocalRef(j_surfaces);
     env->DeleteLocalRef(j_yomis);
@@ -1191,6 +1209,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     if (j_splits) env->DeleteLocalRef(j_splits);
     if (j_segs_pack) env->DeleteLocalRef(j_segs_pack);
     if (j_stats) env->DeleteLocalRef(j_stats);
+    if (j_unique_splits) env->DeleteLocalRef(j_unique_splits);
     if (!g_string_cls) env->DeleteLocalRef(str_cls);
     if (!g_object_cls) env->DeleteLocalRef(obj_cls);
     return ret;

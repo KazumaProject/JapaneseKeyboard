@@ -383,14 +383,14 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         yOffset: Int,
     ): Boolean {
         val host = rootView as? ViewGroup ?: return false
-        if (host.width <= 0 || host.height <= 0 || !isAttachedToWindow) return false
+        if (!geometry.isDefault || host.width <= 0 || host.height <= 0 || !isAttachedToWindow) return false
         anchor.getLocationInWindow(previewAnchorLoc)
         host.getLocationInWindow(previewRootLoc)
         val rawLeft = (previewAnchorLoc[0] - previewRootLoc[0]) + xOffset
         val relTop = (previewAnchorLoc[1] - previewRootLoc[1]) + anchor.height + yOffset
-        val maxLeft = (host.width - width).coerceAtLeast(0)
-        val relLeft = rawLeft.coerceIn(0, maxLeft)
-        if (relTop < 0 || relTop + height > host.height || width > host.width) {
+        // Do not clamp horizontally; overhanging edge-key previews (e.g. Cupertino stem on
+        // floating keyboards) must fall back to PopupWindow so the stem stays aligned with the key.
+        if (rawLeft < 0 || rawLeft + width > host.width || relTop < 0 || relTop + height > host.height) {
             return false
         }
         (content.parent as? ViewGroup)?.removeView(content)
@@ -398,7 +398,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
         )
-        content.layout(relLeft, relTop, relLeft + width, relTop + height)
+        content.layout(rawLeft, relTop, rawLeft + width, relTop + height)
         host.overlay.add(content)
         keyPreviewOverlays[pointerId] = ActiveOverlayPreview(host = host, view = content, holder = holder)
         return true
@@ -689,11 +689,21 @@ class QWERTYKeyboardView @JvmOverloads constructor(
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if (changedView == this && visibility != View.VISIBLE) {
-            notifyQwertyTouchCanceledForActivePointers(KeyTouchCancelReason.ViewHidden)
-            setCursorMode(false)
-            clearAllPressed()
-            cancelQwertyGlideCandidate(notify = true)
+        if (visibility != View.VISIBLE || !isShown) {
+            dismissKeyPreview(defer = false)
+            if (changedView == this) {
+                notifyQwertyTouchCanceledForActivePointers(KeyTouchCancelReason.ViewHidden)
+                setCursorMode(false)
+                clearAllPressed()
+                cancelQwertyGlideCandidate(notify = true)
+            }
+        }
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != View.VISIBLE) {
+            dismissKeyPreview(defer = false)
         }
     }
 

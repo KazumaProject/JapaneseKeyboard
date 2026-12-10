@@ -100,6 +100,33 @@ class LiveConversionAndKeyboardOpenPerfRegressionTest {
             "IMEService must avoid double setComposingText IPC in handleTenKeyQwertyInput when Live Conversion is OFF",
             imeSource.contains("if (isLiveConversionEnable != true) {\n            deferredLiveComposingInput = null"),
         )
+        assertTrue(
+            "AppliedMainListenersKey must include prefVersion and nightMode so skin/theme changes rebind",
+            imeSource.contains("private data class AppliedMainListenersKey(") &&
+                imeSource.contains("lastBoundMainListenersKey != listenersKey"),
+        )
+        assertTrue(
+            "AppliedInputViewSetupKey must track qwertyMode, switch-number key, and glide mode",
+            imeSource.contains("val qwertyMode: TenKeyQWERTYMode,") &&
+                imeSource.contains("val showQwertySwitchNumberKey: Boolean,") &&
+                imeSource.contains("val qwertyGlideEnabled: Boolean,"),
+        )
+        assertTrue(
+            "awaitPrelaunchedOrQueryKanaKanjiCore must cancel pre.deferred on CancellationException",
+            imeSource.contains("pre.deferred.cancel(e)"),
+        )
+        val bridgeSource = resolveProjectFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/converter/native_engine/ConverterNativeBridge.kt"
+        ).readText()
+        assertFalse(
+            "ConverterNativeBridge must not store SystemNgram native handles in a WeakHashMap",
+            bridgeSource.contains("systemNgramCache = WeakHashMap"),
+        )
+        assertTrue(
+            "ConverterNativeBridge must explicitly release old SystemNgram handle and bump generation on replacement",
+            bridgeSource.contains("cachedSystemNgramHandle") &&
+                bridgeSource.contains("nativeReleaseSystemNgramDictionary(oldHandle)"),
+        )
     }
 
     @Test
@@ -113,6 +140,16 @@ class LiveConversionAndKeyboardOpenPerfRegressionTest {
             qwertySource.contains("tryShowKeyPreviewInWindowOverlay(") &&
                 qwertySource.contains("host.overlay.add(content)") &&
                 qwertySource.contains("overlay.host.overlay.remove(overlay.view)"),
+        )
+        assertTrue(
+            "QWERTYKeyboardView must reject non-default geometry or overhanging bounds instead of clamping",
+            qwertySource.contains("!geometry.isDefault") &&
+                qwertySource.contains("rawLeft < 0 || rawLeft + width > host.width"),
+        )
+        assertTrue(
+            "QWERTYKeyboardView must dismiss overlay previews on ancestor hide and window hide",
+            qwertySource.contains("override fun onWindowVisibilityChanged(visibility: Int)") &&
+                qwertySource.contains("if (visibility != View.VISIBLE || !isShown)"),
         )
         assertTrue(
             "QWERTYKeyboardView must clear overlay previews on invalidateKeyPreviewPool and clearDeferredPopups",

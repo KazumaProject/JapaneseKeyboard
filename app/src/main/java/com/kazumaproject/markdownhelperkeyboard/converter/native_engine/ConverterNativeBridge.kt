@@ -304,7 +304,8 @@ object ConverterNativeBridge {
     private val systemDictCache = WeakHashMap<LOUDSWithTermId, CachedDictHandle>()
     private val systemDictMmapOpeners = WeakHashMap<LOUDSWithTermId, () -> Long>()
     private val retiredSystemDicts = java.util.Collections.newSetFromMap(WeakHashMap<LOUDSWithTermId, Boolean>())
-    private val systemNgramCache = WeakHashMap<com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary, Long>()
+    private var cachedSystemNgramDict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary? = null
+    private var cachedSystemNgramHandle: Long = 0L
 
     @Volatile
     internal var disableNativeSystemNgramForTest: Boolean = false
@@ -314,19 +315,33 @@ object ConverterNativeBridge {
     ): Long {
         if (!isAvailable || disableNativeSystemNgramForTest || dict.ruleCount == 0) return 0L
         systemDictLock.read {
-            systemNgramCache[dict]?.let { return it }
+            if (cachedSystemNgramDict === dict && cachedSystemNgramHandle != 0L) {
+                return cachedSystemNgramHandle
+            }
         }
         val tables = dict.rawPackedTables()
         if (tables.isEmpty()) return 0L
         return systemDictLock.write {
-            systemNgramCache[dict]?.let { return@write it }
+            if (cachedSystemNgramDict === dict && cachedSystemNgramHandle != 0L) {
+                return@write cachedSystemNgramHandle
+            }
+            val oldHandle = cachedSystemNgramHandle
+            cachedSystemNgramDict = null
+            cachedSystemNgramHandle = 0L
+            if (oldHandle != 0L) {
+                // Bump generation so existing resident sessions invalidate cached per-node states
+                // and cannot experience pointer-reuse ABA after oldHandle is freed.
+                systemDictGeneration.incrementAndGet()
+                runCatching { nativeReleaseSystemNgramDictionary(oldHandle) }
+            }
             val blobs = Array(tables.size) { tables[it].first }
             val flags = BooleanArray(tables.size) { tables[it].second }
             val h = runCatching {
                 nativeCreateSystemNgramDictionary(blobs, flags)
             }.getOrDefault(0L)
             if (h != 0L) {
-                systemNgramCache[dict] = h
+                cachedSystemNgramDict = dict
+                cachedSystemNgramHandle = h
             }
             h
         }
@@ -567,12 +582,12 @@ object ConverterNativeBridge {
                 }
             }
             systemDictCache.clear()
-            for (ngramHandle in systemNgramCache.values) {
-                if (ngramHandle != 0L) {
-                    runCatching { nativeReleaseSystemNgramDictionary(ngramHandle) }
-                }
+            val ngramHandle = cachedSystemNgramHandle
+            cachedSystemNgramDict = null
+            cachedSystemNgramHandle = 0L
+            if (ngramHandle != 0L) {
+                runCatching { nativeReleaseSystemNgramDictionary(ngramHandle) }
             }
-            systemNgramCache.clear()
         }
         return released
     }
@@ -600,6 +615,7 @@ object ConverterNativeBridge {
         val confluencePos: Int,
         val residentMemoryBytes: Long,
         val usedNativeSystemNgram: Boolean = false,
+        val uniqueSplitsFlat: IntArray? = null,
     )
 
     class NativeResidentSession internal constructor(
@@ -837,8 +853,10 @@ object ConverterNativeBridge {
                 if (h == 0L || !isAvailable) return@read null
                 systemDictLock.read {
                     if (systemDictGeneration.get() != dictGeneration) return@read null
-                    val ngramHandle = if (useNativeSysNgram && !disableNativeSystemNgramForTest) {
-                        systemNgramCache[systemNgramDict] ?: 0L
+                    val ngramHandle = if (useNativeSysNgram && !disableNativeSystemNgramForTest &&
+                        cachedSystemNgramDict === systemNgramDict
+                    ) {
+                        cachedSystemNgramHandle
                     } else {
                         0L
                     }
@@ -865,6 +883,7 @@ object ConverterNativeBridge {
             val segBounds = segsPack?.get(0) as IntArray?
             val segTangos = segsPack?.get(1) as Array<String>?
             val stats = raw[5] as LongArray
+            val uniqueSplitsFlat = if (raw.size > 6) raw[6] as IntArray? else null
             return NativeRichSolveResult(
                 surfaces = surfaces,
                 yomis = yomis,
@@ -878,6 +897,7 @@ object ConverterNativeBridge {
                 confluencePos = stats[3].toInt(),
                 residentMemoryBytes = stats[4],
                 usedNativeSystemNgram = usedNativeSysNgram,
+                uniqueSplitsFlat = uniqueSplitsFlat,
             )
         }
 

@@ -1110,7 +1110,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val dictRevision: Long,
         val nightMode: Int,
         val mainRootHash: Int,
+        val floatingRootHash: Int,
+        val floatingCandidateSurfaceActive: Boolean,
+        val inMemoryFloatingMode: Boolean?,
         val keyboardTrialTarget: Any?,
+    )
+
+    private data class AppliedMainListenersKey(
+        val rootHash: Int,
+        val prefVersion: Long,
+        val nightMode: Int,
     )
 
     private data class AppliedInputViewSetupKey(
@@ -1123,12 +1132,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val mainRootHash: Int,
         val inputModeName: String,
         val keyboardType: KeyboardType?,
+        val qwertyMode: TenKeyQWERTYMode,
+        val showQwertySwitchNumberKey: Boolean,
+        val qwertyGlideEnabled: Boolean,
     )
 
     private var cachedStartInputPreferences: ImePreferencesSnapshot? = null
     private var lastAppliedStartInputPrefsKey: AppliedStartInputPrefsKey? = null
     private var lastAppliedInputViewSetupKey: AppliedInputViewSetupKey? = null
-    private var lastBoundMainRootHash: Int = 0
+    private var lastBoundMainListenersKey: AppliedMainListenersKey? = null
 
     private class PrelaunchedCoreQuery(
         val cancelRevision: Long,
@@ -4839,7 +4851,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         stopSplitKeyboard()
         zenzFloatingWindow?.clear()
         composingGuide?.stop()
-        lastBoundMainRootHash = 0
+        lastBoundMainListenersKey = null
         lastAppliedInputViewSetupKey = null
         lastAppliedStartInputPrefsKey = null
         Timber.d("onCreateInputView")
@@ -4948,11 +4960,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             dictRevision = dictionaryOverrideStore.currentRevision,
             nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK,
             mainRootHash = mainLayoutBinding?.root?.let(System::identityHashCode) ?: 0,
+            floatingRootHash = floatingKeyboardBinding?.root?.let(System::identityHashCode) ?: 0,
+            floatingCandidateSurfaceActive = floatingCandidateSurfaceActive,
+            inMemoryFloatingMode = isKeyboardFloatingMode,
             keyboardTrialTarget = keyboardTrialTarget,
         )
         val cachedPrefs = cachedStartInputPreferences
+        val floatingDriftedFromPrefs =
+            splitController == null &&
+                splitLoadingJob?.isActive != true &&
+                cachedPrefs != null &&
+                isKeyboardFloatingMode != cachedPrefs.isKeyboardFloatingMode
         val prefsReapplied: Boolean
-        val preferences = if (lastAppliedStartInputPrefsKey == startInputPrefsKey && cachedPrefs != null) {
+        val preferences = if (lastAppliedStartInputPrefsKey == startInputPrefsKey &&
+            cachedPrefs != null &&
+            !floatingDriftedFromPrefs
+        ) {
             prefsReapplied = false
             cachedPrefs
         } else {
@@ -4967,7 +4990,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
             applyImePreferences(fresh)
             cachedStartInputPreferences = fresh
-            lastAppliedStartInputPrefsKey = startInputPrefsKey
+            lastAppliedStartInputPrefsKey = startInputPrefsKey.copy(
+                inMemoryFloatingMode = isKeyboardFloatingMode,
+            )
             fresh
         }
         conversionBackend = preferences.conversionBackend
@@ -7303,11 +7328,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         dismissKeyboardSelectionPopups()
         addUserDictionaryPopup?.dismiss()
         mainLayoutBinding?.let { mainView ->
-            val rootHash = System.identityHashCode(mainView.root)
-            if (lastBoundMainRootHash != rootHash || !mainView.root.isAttachedToWindow) {
+            val listenersKey = AppliedMainListenersKey(
+                rootHash = System.identityHashCode(mainView.root),
+                prefVersion = imePreferenceChangeVersion.get(),
+                nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK,
+            )
+            if (lastBoundMainListenersKey != listenersKey || !mainView.root.isAttachedToWindow) {
                 rebindMainKeyboardInputListeners(mainView)
                 scheduleMainKeyboardInputListenerRebind(mainView)
-                lastBoundMainRootHash = rootHash
+                lastBoundMainListenersKey = listenersKey
             }
         }
         _keyboardSymbolViewState.update { SymbolKeyboardState() }
@@ -7519,6 +7548,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 mainRootHash = System.identityHashCode(mainView.root),
                 inputModeName = currentInputModeForSession.javaClass.simpleName,
                 keyboardType = currentKeyboardType,
+                qwertyMode = qwertyMode.value,
+                showQwertySwitchNumberKey = shouldShowQwertySwitchNumberLayoutKey(),
+                qwertyGlideEnabled = calculateQwertyGlideInputMode(),
             )
             val needsFullInputViewSetup =
                 lastAppliedInputViewSetupKey != inputViewSetupKey ||
@@ -8480,7 +8512,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastAppliedUpdatingLayoutKey = null
         lastAppliedStartInputPrefsKey = null
         lastAppliedInputViewSetupKey = null
-        lastBoundMainRootHash = 0
+        lastBoundMainListenersKey = null
         floatingCursor?.stop()
         cancelCursorOperations()
         dismissKeyboardSelectionPopups()
@@ -9514,7 +9546,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun setupKeyboardView() {
-        lastBoundMainRootHash = 0
+        lastBoundMainListenersKey = null
         lastAppliedInputViewSetupKey = null
         lastAppliedStartInputPrefsKey = null
         stopSplitKeyboard()
@@ -10873,6 +10905,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
             }
             isKeyboardFloatingMode = false
+            lastAppliedStartInputPrefsKey = null
             updateShortcutActiveStates()
             val sb = StringBuilder() // ここで宣言
 
@@ -11632,6 +11665,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             // 古い値 (true) のまま残り、getActiveKeyboardSurface() が見えていない floating 側を
             // 返してしまう。
             this.isKeyboardFloatingMode = false
+            lastAppliedStartInputPrefsKey = null
             updateImeWindowBlurForCurrentMode()
             updateShortcutActiveStates()
             return
@@ -24398,6 +24432,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun propagateCancelRevision(cancelRevision: Long) {
+        cancelPrelaunchedCoreQuery()
         // Lock-free cooperative cancellation into C++ Backward A*, Layer B, and Nazuna (~10 ns each)
         kanaKanjiConversionSession?.setCancelRevision(cancelRevision)
         flickTypoCorrectorInstance?.setCancelRevision(cancelRevision)
@@ -24477,7 +24512,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 pre.mode == mode &&
                 pre.learnRepository === learnRepository
             ) {
-                return pre.deferred.await()
+                return try {
+                    pre.deferred.await()
+                } catch (e: CancellationException) {
+                    pre.deferred.cancel(e)
+                    throw e
+                }
             } else {
                 pre.deferred.cancel()
             }
@@ -35441,6 +35481,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 _physicalKeyboardEnable.emit(true)
             }
             isKeyboardFloatingMode = false
+            lastAppliedStartInputPrefsKey = null
             updateShortcutActiveStates()
         } else {
             Timber.d("No physical keyboard is connected.")

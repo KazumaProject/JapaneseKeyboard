@@ -523,6 +523,9 @@ class NativeConverterParityTest {
             "おせわになっております",
             "よろしくおねがいします",
             "かんじへんかんのせいどをかくにんします",
+            "せいどがたかい",
+            "いきでいなせ",
+            "えいせいはぶんり",
             "ほんじつはせいてんなり",
             "ありがとう",
             "わたし",
@@ -565,6 +568,13 @@ class NativeConverterParityTest {
                         expected.candidates.map { it.standaloneUnigramMatched },
                         actual.candidates.map { it.standaloneUnigramMatched },
                     )
+                    if (bunsetsu) {
+                        assertEquals(
+                            "splitPatterns parity mismatch (input=$sentence)",
+                            expected.bunsetsuResult?.splitPatterns,
+                            actual.bunsetsuResult?.splitPatterns,
+                        )
+                    }
                 }
             } finally {
                 kotlinSession.close()
