@@ -12,7 +12,12 @@ class LuminousBlobImeServiceLayoutContractTest {
             "java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt"
         ).readText()
 
-        assertTrue(text.contains("targetContainer = mainView.luminousBlobEffectView"))
+        assertTrue(
+            text.contains("targetContainer = mainView.luminousBlobEffectView") ||
+                (text.contains("inflateLuminousBlobEffectView()") &&
+                    text.contains("targetContainer = blobView") &&
+                    text.contains("blobView = blobView"))
+        )
         assertTrue(text.contains("targetContainer = floatingView.floatingLuminousBlobEffectView"))
     }
 
@@ -23,7 +28,11 @@ class LuminousBlobImeServiceLayoutContractTest {
         ).readText()
 
         assertTrue(text.contains("private fun updateLuminousBlobEffectBounds"))
-        assertTrue(text.contains("blobView = mainView.luminousBlobEffectView"))
+        assertTrue(
+            text.contains("blobView = mainView.luminousBlobEffectView") ||
+                (text.contains("mainView.luminousBlobEffectViewOrNull?.let") &&
+                    text.contains("updateLuminousBlobEffectBounds("))
+        )
         assertTrue(text.contains("blobView = floatingView.floatingLuminousBlobEffectView"))
         assertTrue(text.contains("params.height = heightPx"))
         assertTrue(text.contains("params.gravity = Gravity.BOTTOM"))
