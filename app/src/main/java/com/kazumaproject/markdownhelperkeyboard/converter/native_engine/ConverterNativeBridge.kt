@@ -259,6 +259,13 @@ object ConverterNativeBridge {
         maxTailLen: Int,
     ): Int
 
+    external fun nativeCreateSystemNgramDictionary(
+        blobs: Array<ByteArray>,
+        standaloneFlags: BooleanArray,
+    ): Long
+
+    external fun nativeReleaseSystemNgramDictionary(handle: Long)
+
     external fun nativeSessionSolveRich(
         handle: Long,
         expectedRevision: Long,
@@ -268,6 +275,8 @@ object ConverterNativeBridge {
         collectSplits: Boolean,
         collectSegments: Boolean,
         tailPredRequestedN: Int,
+        sysNgramHandle: Long,
+        sysNgramReturnLimit: Int,
     ): Array<Any>?
 
     external fun nativeSessionSolve(
@@ -295,6 +304,48 @@ object ConverterNativeBridge {
     private val systemDictCache = WeakHashMap<LOUDSWithTermId, CachedDictHandle>()
     private val systemDictMmapOpeners = WeakHashMap<LOUDSWithTermId, () -> Long>()
     private val retiredSystemDicts = java.util.Collections.newSetFromMap(WeakHashMap<LOUDSWithTermId, Boolean>())
+    private var cachedSystemNgramDict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary? = null
+    private var cachedSystemNgramHandle: Long = 0L
+
+    @Volatile
+    internal var disableNativeSystemNgramForTest: Boolean = false
+
+    fun getOrCreateSystemNgramHandle(
+        dict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary,
+    ): Long {
+        if (!isAvailable || disableNativeSystemNgramForTest || dict.ruleCount == 0) return 0L
+        systemDictLock.read {
+            if (cachedSystemNgramDict === dict && cachedSystemNgramHandle != 0L) {
+                return cachedSystemNgramHandle
+            }
+        }
+        val tables = dict.rawPackedTables()
+        if (tables.isEmpty()) return 0L
+        return systemDictLock.write {
+            if (cachedSystemNgramDict === dict && cachedSystemNgramHandle != 0L) {
+                return@write cachedSystemNgramHandle
+            }
+            val oldHandle = cachedSystemNgramHandle
+            cachedSystemNgramDict = null
+            cachedSystemNgramHandle = 0L
+            if (oldHandle != 0L) {
+                // Bump generation so existing resident sessions invalidate cached per-node states
+                // and cannot experience pointer-reuse ABA after oldHandle is freed.
+                systemDictGeneration.incrementAndGet()
+                runCatching { nativeReleaseSystemNgramDictionary(oldHandle) }
+            }
+            val blobs = Array(tables.size) { tables[it].first }
+            val flags = BooleanArray(tables.size) { tables[it].second }
+            val h = runCatching {
+                nativeCreateSystemNgramDictionary(blobs, flags)
+            }.getOrDefault(0L)
+            if (h != 0L) {
+                cachedSystemNgramDict = dict
+                cachedSystemNgramHandle = h
+            }
+            h
+        }
+    }
 
     fun registerBundledSystemMmapOpener(yomiTrie: LOUDSWithTermId, opener: () -> Long) {
         systemDictLock.write {
@@ -531,6 +582,12 @@ object ConverterNativeBridge {
                 }
             }
             systemDictCache.clear()
+            val ngramHandle = cachedSystemNgramHandle
+            cachedSystemNgramDict = null
+            cachedSystemNgramHandle = 0L
+            if (ngramHandle != 0L) {
+                runCatching { nativeReleaseSystemNgramDictionary(ngramHandle) }
+            }
         }
         return released
     }
@@ -548,7 +605,7 @@ object ConverterNativeBridge {
     data class NativeRichSolveResult(
         val surfaces: Array<String>,
         val yomis: Array<String>,
-        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, tailIncomplete
+        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit)
         val splitsFlat: IntArray?,
         val segBounds: IntArray?,
         val segTangos: Array<String>?,
@@ -557,6 +614,8 @@ object ConverterNativeBridge {
         val solveNs: Long,
         val confluencePos: Int,
         val residentMemoryBytes: Long,
+        val usedNativeSystemNgram: Boolean = false,
+        val uniqueSplitsFlat: IntArray? = null,
     )
 
     class NativeResidentSession internal constructor(
@@ -779,13 +838,29 @@ object ConverterNativeBridge {
             collectSplits: Boolean = false,
             collectSegments: Boolean = false,
             tailPredRequestedN: Int = 0,
+            systemNgramDict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary? = null,
+            sysNgramReturnLimit: Int = 0,
         ): NativeRichSolveResult? {
             if (handle == 0L || !isAvailable) return null
+            val useNativeSysNgram = systemNgramDict != null && sysNgramReturnLimit > 0
+            if (useNativeSysNgram) {
+                // Materialize once outside handleLock to respect lock order (handleLock -> systemDictLock).
+                getOrCreateSystemNgramHandle(systemNgramDict!!)
+            }
+            var usedNativeSysNgram = false
             val raw = handleLock.read {
                 val h = handle
                 if (h == 0L || !isAvailable) return@read null
                 systemDictLock.read {
                     if (systemDictGeneration.get() != dictGeneration) return@read null
+                    val ngramHandle = if (useNativeSysNgram && !disableNativeSystemNgramForTest &&
+                        cachedSystemNgramDict === systemNgramDict
+                    ) {
+                        cachedSystemNgramHandle
+                    } else {
+                        0L
+                    }
+                    usedNativeSysNgram = ngramHandle != 0L && sysNgramReturnLimit > 0
                     nativeSessionSolveRich(
                         handle = h,
                         expectedRevision = expectedRevision,
@@ -795,6 +870,8 @@ object ConverterNativeBridge {
                         collectSplits = collectSplits,
                         collectSegments = collectSegments,
                         tailPredRequestedN = tailPredRequestedN,
+                        sysNgramHandle = ngramHandle,
+                        sysNgramReturnLimit = if (usedNativeSysNgram) sysNgramReturnLimit else 0,
                     )
                 }
             } ?: return null
@@ -806,6 +883,7 @@ object ConverterNativeBridge {
             val segBounds = segsPack?.get(0) as IntArray?
             val segTangos = segsPack?.get(1) as Array<String>?
             val stats = raw[5] as LongArray
+            val uniqueSplitsFlat = if (raw.size > 6) raw[6] as IntArray? else null
             return NativeRichSolveResult(
                 surfaces = surfaces,
                 yomis = yomis,
@@ -818,6 +896,8 @@ object ConverterNativeBridge {
                 solveNs = stats[2],
                 confluencePos = stats[3].toInt(),
                 residentMemoryBytes = stats[4],
+                usedNativeSystemNgram = usedNativeSysNgram,
+                uniqueSplitsFlat = uniqueSplitsFlat,
             )
         }
 

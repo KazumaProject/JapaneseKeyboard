@@ -448,7 +448,7 @@ class KanaKanjiEngine {
         val leftId = (lr shr 16).toShort()
         val rightId = (lr and 0xFFFF).toShort()
         val corrMask = rich.meta[3]
-        val tailInc = rich.meta[4] != 0
+        val tailInc = (rich.meta[4] and 1) != 0
 
         val segs = ArrayList<CandidateConversionSegment>()
         val bounds = rich.segBounds
@@ -738,6 +738,8 @@ class KanaKanjiEngine {
 
         val sysNgram = com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime.current()
         val hasSysNgram = sysNgram.ruleCount != 0
+        val effectiveReturnLimit = if (tailPredActive) maxOf(n + 8, 16) else n
+        val nativeSysNgramReady = hasSysNgram && bridge.getOrCreateSystemNgramHandle(sysNgram) != 0L
         val baseSearchK = if (!hasSysNgram) n else maxOf(n * 4, 32).coerceAtMost(64)
         val searchK = if (tailPredActive) maxOf(baseSearchK, n + 8, 16) else baseSearchK
 
@@ -748,12 +750,19 @@ class KanaKanjiEngine {
             nBest = searchK,
             confluenceWindow = 0,
             collectSplits = bunsetsuSeparation,
-            collectSegments = wantSegments || hasSysNgram,
+            collectSegments = wantSegments || (hasSysNgram && !nativeSysNgramReady),
             tailPredRequestedN = if (tailPredActive) n else 0,
+            systemNgramDict = if (nativeSysNgramReady) sysNgram else null,
+            sysNgramReturnLimit = if (nativeSysNgramReady) effectiveReturnLimit else 0,
         ) ?: return null
 
         val count = rich.surfaces.size
         if (count == 0) return null
+        val usedNativeSysNgram = rich.usedNativeSystemNgram
+        val runKotlinSysNgram = hasSysNgram && !usedNativeSysNgram
+        if (runKotlinSysNgram && (rich.segBounds == null || rich.segTangos == null)) {
+            return null
+        }
         val candidates = ArrayList<Candidate>(count)
         val splitPatterns = ArrayList<List<Int>>(4)
         val splitPatternByCandidate = LinkedHashMap<String, List<Int>>(count * 2)
@@ -768,12 +777,12 @@ class KanaKanjiEngine {
         val segOffEpos = count + 1 + totalSegs
         val segOffLr = count + 1 + totalSegs * 2
         val hasSegLr = segBounds != null && segBounds.size >= count + 1 + totalSegs * 3
-        val uniqueNodeMap = if (hasSysNgram && hasSegLr) HashMap<Long, Pair<Int, com.kazumaproject.graph.Node>>(64) else null
+        val uniqueNodeMap = if (runKotlinSysNgram && hasSegLr) HashMap<Long, Pair<Int, com.kazumaproject.graph.Node>>(64) else null
         var nextUniqueNodeId = 0
-        val singleCheckState = if (hasSysNgram && hasSegLr) ByteArray(256) else null
-        val pairMayMatchCache = if (hasSysNgram && hasSegLr) HashMap<Long, Boolean>(64) else null
-        val scratchRealNodes = if (hasSysNgram && hasSegLr) ArrayList<com.kazumaproject.graph.Node>(48) else null
-        var scratchNodeIds = if (hasSysNgram && hasSegLr) IntArray(48) else null
+        val singleCheckState = if (runKotlinSysNgram && hasSegLr) ByteArray(256) else null
+        val pairMayMatchCache = if (runKotlinSysNgram && hasSegLr) HashMap<Long, Boolean>(64) else null
+        val scratchRealNodes = if (runKotlinSysNgram && hasSegLr) ArrayList<com.kazumaproject.graph.Node>(48) else null
+        var scratchNodeIds = if (runKotlinSysNgram && hasSegLr) IntArray(48) else null
 
         for (i in 0 until count) {
             val surface = rich.surfaces[i]
@@ -783,10 +792,14 @@ class KanaKanjiEngine {
             val leftId = (lr shr 16).toShort()
             val rightId = (lr and 0xFFFF).toShort()
             val corrMask = rich.meta[i * 5 + 3]
-            val tailInc = rich.meta[i * 5 + 4] != 0
+            val metaFlags = rich.meta[i * 5 + 4]
+            val tailInc = (metaFlags and 1) != 0
 
-            var sysHit = false
-            if ((wantSegments || hasSysNgram) && segBounds != null && segTangos != null) {
+            var sysHit = usedNativeSysNgram && (metaFlags and 2) != 0
+            if (sysHit) {
+                (systemNgramMatched as MutableSet<String>).add(surface)
+            }
+            if ((wantSegments || runKotlinSysNgram) && segBounds != null && segTangos != null) {
                 val s0 = segBounds[i]
                 val s1 = segBounds[i + 1]
                 val segCount = s1 - s0
@@ -891,8 +904,21 @@ class KanaKanjiEngine {
             )
         }
 
-        val effectiveReturnLimit = if (tailPredActive) maxOf(n + 8, 16) else n
-        if (rawSplitsPerCandidate != null) {
+        val uniqueSplitsFlat = rich.uniqueSplitsFlat
+        if (bunsetsuSeparation && uniqueSplitsFlat != null && uniqueSplitsFlat.isNotEmpty()) {
+            val uCount = uniqueSplitsFlat[0]
+            val offBase = 1
+            val posBase = 1 + uCount + 1
+            if (uCount > 0 && uniqueSplitsFlat.size >= posBase) {
+                for (ui in 0 until uCount) {
+                    val u0 = uniqueSplitsFlat[offBase + ui]
+                    val u1 = uniqueSplitsFlat[offBase + ui + 1]
+                    val posList = ArrayList<Int>(u1 - u0)
+                    for (si in u0 until u1) posList.add(uniqueSplitsFlat[posBase + si])
+                    splitPatterns.add(posList)
+                }
+            }
+        } else if (rawSplitsPerCandidate != null) {
             for (i in 0 until rawSplitsPerCandidate.size) {
                 val posList = rawSplitsPerCandidate[i]
                 if (splitPatterns.none { it == posList } && splitPatterns.size < 4) {
@@ -902,7 +928,7 @@ class KanaKanjiEngine {
         }
 
         val returnLimit = effectiveReturnLimit
-        val rankedBySystemNgram = if (hasSysNgram && systemNgramMatched.isNotEmpty()) {
+        val rankedBySystemNgram = if (runKotlinSysNgram && systemNgramMatched.isNotEmpty()) {
             candidates.sortedWith(
                 compareByDescending<Candidate> { it.string in systemNgramMatched }.thenBy { it.score }
             ).take(returnLimit)
