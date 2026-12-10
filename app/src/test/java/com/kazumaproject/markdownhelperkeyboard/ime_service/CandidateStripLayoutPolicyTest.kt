@@ -33,6 +33,18 @@ class CandidateStripLayoutPolicyTest {
     }
 
     @Test
+    fun normalStyleZeroQuerySuggestionsUseConfiguredCandidateRows() {
+        assertFalse(
+            CandidateStripLayoutPolicy.shouldUseLinearHorizontalLayout(
+                CandidateStripContent.ZeroQuerySuggestions(
+                    candidates = listOf(candidate("候補1"), candidate("候補2")),
+                    useNormalCandidateStyle = true,
+                )
+            )
+        )
+    }
+
+    @Test
     fun normalCandidatesStillUseConfiguredCandidateRows() {
         assertFalse(
             CandidateStripLayoutPolicy.shouldUseLinearHorizontalLayout(

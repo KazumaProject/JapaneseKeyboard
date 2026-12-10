@@ -132,10 +132,14 @@ class KeyboardTouchEffectContainerContractTest {
     }
 
     private fun idName(element: Element): String? {
-        val value = element.getAttribute("android:id").takeIf { it.isNotBlank() }
-            ?: element.getAttribute("id").takeIf { it.isNotBlank() }
-            ?: return null
-        return value.substringAfter("@+id/").substringAfter("@id/")
+        val raw = if (element.tagName == "ViewStub") {
+            element.getAttribute("android:inflatedId").takeIf { it.isNotBlank() }
+                ?: element.getAttribute("android:id").takeIf { it.isNotBlank() }
+        } else {
+            element.getAttribute("android:id").takeIf { it.isNotBlank() }
+                ?: element.getAttribute("id").takeIf { it.isNotBlank() }
+        } ?: return null
+        return raw.substringAfter("@+id/").substringAfter("@id/")
     }
 
     private fun functionBody(lines: List<String>, functionName: String): List<String> {

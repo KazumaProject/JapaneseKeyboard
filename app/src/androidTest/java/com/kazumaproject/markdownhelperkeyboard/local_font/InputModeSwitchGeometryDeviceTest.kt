@@ -9,6 +9,8 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.ui.input_mode_witch.InputModeSwitch
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
+import com.kazumaproject.markdownhelperkeyboard.ime_service.ensureMainLayoutStubInflated
+import com.kazumaproject.tenkey.TenKey
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,6 +71,10 @@ class InputModeSwitchGeometryDeviceTest {
         val context = androidx.appcompat.view.ContextThemeWrapper(InstrumentationRegistry.getInstrumentation().targetContext,
             com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard)
         val root = android.view.LayoutInflater.from(context).inflate(com.kazumaproject.markdownhelperkeyboard.R.layout.main_layout, null)
+        root.ensureMainLayoutStubInflated<TenKey>(
+            com.kazumaproject.markdownhelperkeyboard.R.id.keyboard_view_stub,
+            com.kazumaproject.markdownhelperkeyboard.R.id.keyboard_view,
+        )
         return root.findViewById<InputModeSwitch>(com.kazumaproject.tenkey.R.id.key_switch_key_mode).apply { background = null }
     }
     private fun render(view: InputModeSwitch): Bitmap =

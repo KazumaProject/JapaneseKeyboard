@@ -45,6 +45,7 @@ class GraphBuilder {
         val systemUserPrefixStates: Map<Int, Int>,
         val unprunedPositions: Map<Int, MutableList<Node>>?,
         val spatialPriors: List<SpatialCharPrior?>? = null,
+        val canAppendFrom: Boolean = true,
     )
 
     /**
@@ -101,6 +102,7 @@ class GraphBuilder {
                 unprunedPositions.forEach { (position, nodes) ->
                     graph[position] = nodes.toMutableList()
                 }
+                graph.forwardDpCommittedLength = 0
             }
         }
 
@@ -178,7 +180,14 @@ class GraphBuilder {
         override var reusedThroughEndIndex: Int,
         override val conversionSignature: Int,
         override var forwardDpReusableThroughEndIndex: Int = reusedThroughEndIndex,
-    ) : LinkedHashMap<Int, MutableList<Node>>(), IncrementalGraphMetadata
+        override val graphId: Long = nextGraphId.getAndIncrement(),
+    ) : LinkedHashMap<Int, MutableList<Node>>(), IncrementalGraphMetadata {
+        internal var forwardDpCommittedLength: Int = 0
+
+        override fun markForwardDpCommitted(length: Int) {
+            forwardDpCommittedLength = length
+        }
+    }
 
     @Volatile
     private var cachedGraph: CachedGraph? = null
@@ -400,6 +409,7 @@ class GraphBuilder {
         )
         fun matchesAppendPrefix(candidate: CachedGraph): Boolean =
             graphNodeTrace == null &&
+                candidate.canAppendFrom &&
                 // Typo lookup introduces single-char grammar matches once str.length >= 5 (and
                 // starts at len >= 2 for suffixes). Once the cached prefix already has length >= 5,
                 // every prefix position has valid TypoSearchProgress and advances identically char-by-char.
@@ -418,7 +428,130 @@ class GraphBuilder {
                     .windowed(2)
                     .none { pair -> pair[0].isAsciiAlphabet() && pair[1].isAsciiAlphabet() }
 
+        fun matchesTruncatePrefix(candidate: CachedGraph): Boolean =
+            graphNodeTrace == null &&
+                sessionState != null &&
+                !candidate.unprunedPositions.isNullOrEmpty() &&
+                candidate.signature == signature &&
+                str.isNotEmpty() &&
+                str.length < candidate.input.length &&
+                candidate.input.startsWith(str) &&
+                // Preserve exact typo-search regime transitions:
+                // - len >= 5 enables `remLen == 1` single-char grammar typos at every position
+                // - len == 4 disables `remLen == 1` at the tail (`i == 3`) while enabling `allowTailSingleGrammar`
+                // - len 2..3 disables `allowTailSingleGrammar`
+                // - len 1 skips typo search entirely
+                (
+                    !enableTypoCorrectionJapaneseFlick ||
+                        (str.length >= 5 && candidate.input.length >= 5) ||
+                        (str.length in 2..3 && candidate.input.length in 2..3)
+                ) &&
+                // `hasNConsecutiveChars(4)` skips omission search for suffixes with 4+ identical chars.
+                (!isOmissionSearchEnable || !candidate.input.hasNConsecutiveChars(4)) &&
+                spatialPriorsPrefixMatches(candidate.spatialPriors, spatialPriors, str.length) &&
+                // Do not split a maximal ASCII alphabet run across the truncation boundary.
+                !(str.last().isAsciiAlphabet() && candidate.input[str.length].isAsciiAlphabet())
+
         val activeCache = if (sessionState != null) sessionState.cachedGraph else cachedGraph
+        // Fast path for backspace/delete: truncate the existing session lattice in-place with zero
+        // dictionary/JNI lookups and reuse Forward DP through `str.length - 1`.
+        val truncateReusable = activeCache?.takeIf(::matchesTruncatePrefix)
+        if (truncateReusable != null && sessionState != null) {
+            val sessionGraph = truncateReusable.graph as? IncrementalGraph
+            if (sessionGraph != null) {
+                val rollbackInputLength = truncateReusable.input.length
+                val rollbackPositions = (sessionGraph.keys + truncateReusable.unprunedPositions!!.keys).toSet()
+                sessionState.registerInPlaceAppend(
+                    graph = sessionGraph,
+                    previousReusedThroughEndIndex = sessionGraph.reusedThroughEndIndex,
+                    previousForwardDpReusableThroughEndIndex =
+                        sessionGraph.forwardDpReusableThroughEndIndex,
+                    previousInputLength = rollbackInputLength,
+                    positionsToRestore = rollbackPositions,
+                    previousEosIndex = rollbackInputLength + 1,
+                    previousEos = sessionGraph[rollbackInputLength + 1],
+                )
+                sessionState.cachedGraph = null
+                sessionGraph.keys.removeAll { it > str.length }
+                // Positions `1 until str.length` retain their exact beam-pruned Forward DP state;
+                // only the new frontier `str.length` needs its complete unpruned node list restored
+                // so Mozc suffix penalty + Forward DP recompute it for the new length.
+                truncateReusable.unprunedPositions[str.length]?.let { frontierNodes ->
+                    sessionGraph[str.length] = frontierNodes.toMutableList()
+                }
+                sessionGraph.reusedThroughEndIndex = str.length - 1
+                sessionGraph.forwardDpReusableThroughEndIndex =
+                    if (sessionGraph.forwardDpCommittedLength >= str.length) {
+                        str.length - 1
+                    } else {
+                        0
+                    }
+                sessionGraph[str.length + 1] = mutableListOf(
+                    Node(
+                        l = 0,
+                        r = 0,
+                        score = 0,
+                        f = 0,
+                        g = 0,
+                        tango = "EOS",
+                        yomiUsed = "EOS",
+                        len = 0,
+                        sPos = str.length + 1,
+                        mozcNodeType = MozcNodeType.EOS,
+                    )
+                )
+                val truncatedUnpruned = LinkedHashMap<Int, MutableList<Node>>(str.length + 1).apply {
+                    truncateReusable.unprunedPositions.forEach { (endIndex, nodes) ->
+                        if (endIndex <= str.length) put(endIndex, nodes)
+                    }
+                }
+                val updatedCache = CachedGraph(
+                    input = str,
+                    signature = signature,
+                    graph = sessionGraph,
+                    systemOmissionStates = emptyMap(),
+                    systemUserOmissionStates = emptyMap(),
+                    systemTypoProgress = emptyMap(),
+                    systemUserTypoProgress = emptyMap(),
+                    systemPrefixStates = emptyMap(),
+                    englishReadingPrefixStates = emptyMap(),
+                    systemUserPrefixStates = emptyMap(),
+                    unprunedPositions = truncatedUnpruned,
+                    spatialPriors = spatialPriors?.toList(),
+                    canAppendFrom = false,
+                )
+                sessionState.cachedGraph = updatedCache
+                sessionState.previousCachedGraph = null
+                sessionState.commitCompletedGraph(updatedCache, null)
+                if (sessionState.performanceProbeEnabled) {
+                    sessionState.lastAppendReused = true
+                    sessionState.lastConstructGraphNs = System.nanoTime() - performanceStartNs
+                }
+                if (tailPredictionActive) {
+                    val activePredictionConfig = predictionConfig!!
+                    TailLatticePredictor.appendTailPredictionNodes(
+                        str = str,
+                        graph = sessionGraph,
+                        yomiTrie = yomiTrie,
+                        tangoTrie = tangoTrie,
+                        tokenArray = tokenArray,
+                        succinctBitVectorLBSYomi = succinctBitVectorLBSYomi,
+                        succinctBitVectorIsLeafYomi = succinctBitVectorIsLeafYomi,
+                        succinctBitVectorTokenArray = succinctBitVectorTokenArray,
+                        succinctBitVectorTangoLBS = succinctBitVectorTangoLBS,
+                        connectionMatrix = connectionMatrix,
+                        predictionConfig = activePredictionConfig,
+                        isOmissionSearchEnable = isOmissionSearchEnable,
+                        enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+                        typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+                        omissionSearchOffsetScore = omissionSearchOffSetScore,
+                        mozcNodeAttributeTable = mozcNodeAttributeTable,
+                        spatialPriors = spatialPriors,
+                    )
+                }
+                return sessionGraph
+            }
+        }
         val reusableFromActive = activeCache?.takeIf(::matchesAppendPrefix)
         val reusableFromPrevious = if (reusableFromActive == null && sessionState != null) {
             sessionState.previousCachedGraph?.takeIf { prev ->
@@ -1573,7 +1706,8 @@ class GraphBuilder {
         }
         // Append sentence-level tail prediction nodes AFTER snapshotting CachedGraph / unprunedPositions
         // so incremental prefix reuse never retains stale tail predictions at interior positions.
-        if (tailPredictionActive && predictionConfig != null) {
+        if (tailPredictionActive) {
+            val activePredictionConfig = predictionConfig!!
             TailLatticePredictor.appendTailPredictionNodes(
                 str = str,
                 graph = graph,
@@ -1585,7 +1719,7 @@ class GraphBuilder {
                 succinctBitVectorTokenArray = succinctBitVectorTokenArray,
                 succinctBitVectorTangoLBS = succinctBitVectorTangoLBS,
                 connectionMatrix = connectionMatrix,
-                predictionConfig = predictionConfig,
+                predictionConfig = activePredictionConfig,
                 isOmissionSearchEnable = isOmissionSearchEnable,
                 enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
                 typoCorrectionOffsetScore = typoCorrectionOffsetScore,
@@ -1723,6 +1857,7 @@ class GraphBuilder {
     }
 
     internal companion object {
+        val nextGraphId = java.util.concurrent.atomic.AtomicLong(1L)
         // app/src/main/assets/id.def: 名詞,サ変接続,*,*,*,*,*
         const val MOZC_UNKNOWN_POS_ID: Short = 1841
         // app/src/main/assets/id.def: 名詞,固有名詞,地域,一般,*,*,*

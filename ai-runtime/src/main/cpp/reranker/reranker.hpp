@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -71,8 +72,9 @@ public:
         float length_penalty = 0.7f,
         const std::string & style = "");
 
-    /// Score candidates with timing metadata and optional timeout_ms (> 0 enables deadline abort).
-    /// When timed out, returns timed_out=true and falls back to monotonic baseline order scores.
+    /// Score candidates with timing metadata, optional timeout_ms (> 0 enables deadline abort),
+    /// and optional lock-free cooperative cancellation via cancel_revision != expected_revision.
+    /// When timed out or cancelled, returns timed_out=true and falls back to monotonic baseline scores.
     ScoreResult score_with_metrics(
         const std::string & left,
         const std::string & right,
@@ -80,7 +82,9 @@ public:
         const std::vector<std::string> & candidates,
         float length_penalty = 0.7f,
         double timeout_ms = 0.0,
-        const std::string & style = "");
+        const std::string & style = "",
+        const std::atomic<int64_t> * cancel_revision = nullptr,
+        int64_t expected_revision = 0);
 
     /// Tokenize text using the loaded GGUF vocabulary (add_special=false, parse_special=true).
     std::vector<int32_t> tokenize(const std::string & text) const;

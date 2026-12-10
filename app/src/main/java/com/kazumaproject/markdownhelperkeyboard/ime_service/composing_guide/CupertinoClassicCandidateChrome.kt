@@ -39,7 +39,6 @@ internal object CupertinoClassicCandidateChrome {
     )
 
     private data class TabViewState(
-        val view: View,
         val background: android.graphics.drawable.Drawable?,
         val padding: android.graphics.Rect,
     )
@@ -117,7 +116,7 @@ internal object CupertinoClassicCandidateChrome {
     private fun captureTabViews(strip: ViewGroup?): List<TabViewState> =
         strip?.let { group -> (0 until group.childCount).map { index ->
             val tab = group.getChildAt(index)
-            TabViewState(tab, tab.background, android.graphics.Rect(
+            TabViewState(tab.background, android.graphics.Rect(
                 tab.paddingLeft, tab.paddingTop, tab.paddingRight, tab.paddingBottom))
         } } ?: emptyList()
 

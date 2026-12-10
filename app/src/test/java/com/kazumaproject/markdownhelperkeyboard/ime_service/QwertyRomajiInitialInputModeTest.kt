@@ -69,7 +69,7 @@ class QwertyRomajiInitialInputModeTest {
 
     @After
     fun tearDown() {
-        main.keyboardView.cancelTenKeyScope()
+        main.keyboardViewOrNull?.cancelTenKeyScope()
         listOf("scope", "ioScope").forEach { Reflect.getField<CoroutineScope>(service, it).cancel() }
         Reflect.getField<ExecutorCoroutineDispatcher>(service, "kanaKanjiConversionDispatcher").close()
         PreferenceManager.getDefaultSharedPreferences(context).edit().clear().commit()
@@ -94,7 +94,7 @@ class QwertyRomajiInitialInputModeTest {
 
         show(KeyboardType.ROMAJI)
         assertRomajiMode(InputMode.ModeEnglish)
-        val listener = Reflect.getField<QWERTYKeyListener>(main.qwertyView, "qwertyKeyListener")
+        val listener = Reflect.getField<QWERTYKeyListener>(main.inflateQwertyView(), "qwertyKeyListener")
         listener.onReleasedQWERTYKey(QWERTYKey.QWERTYKeySwitchRomajiEnglish, null, null)
         assertRomajiMode(InputMode.ModeJapanese)
         listener.onReleasedQWERTYKey(QWERTYKey.QWERTYKeySwitchRomajiEnglish, null, null)
@@ -115,8 +115,8 @@ class QwertyRomajiInitialInputModeTest {
         assertRomajiMode(InputMode.ModeJapanese)
         show(KeyboardType.QWERTY)
         assertEquals(InputMode.ModeEnglish, Reflect.getField<InputMode>(service, "currentInputModeForSession"))
-        assertFalse(main.qwertyView.snapshotUiState().romajiMode)
-        assertFalse(main.qwertyView.snapshotUiState().showRomajiEnglishSwitchKey)
+        assertFalse(main.inflateQwertyView().snapshotUiState().romajiMode)
+        assertFalse(main.inflateQwertyView().snapshotUiState().showRomajiEnglishSwitchKey)
     }
 
     @Test
@@ -144,7 +144,7 @@ class QwertyRomajiInitialInputModeTest {
             Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value)
         assertEquals(input, Reflect.getField<InputMode>(service, "currentInputModeForSession"))
         assertEquals(japanese, Reflect.getField<Boolean>(service, "currentQwertyRomajiModeForSession"))
-        val ui = main.qwertyView.snapshotUiState()
+        val ui = main.inflateQwertyView().snapshotUiState()
         assertEquals(japanese, ui.romajiMode)
         assertTrue(ui.showRomajiEnglishSwitchKey)
     }

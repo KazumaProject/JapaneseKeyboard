@@ -80,7 +80,10 @@ class CinematicWaveContractTest {
         ).readText()
 
         assertTrue(imeService.contains("KeyboardTouchEffectType.isCinematicWave(effectType)"))
-        assertTrue(imeService.contains("cinematicWaveEffectView.configure"))
+        assertTrue(
+            imeService.contains("cinematicWaveEffectView.configure") ||
+                (imeService.contains("inflateCinematicWaveEffectView()") && imeService.contains("waveView?.configure"))
+        )
         assertTrue(imeService.contains("dispatchCinematicWaveMotionEvent"))
         assertTrue(imeService.contains("clearWave()"))
         assertTrue(imeService.contains("pauseWave()"))

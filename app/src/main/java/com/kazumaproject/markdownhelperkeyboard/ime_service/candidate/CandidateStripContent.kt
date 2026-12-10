@@ -22,6 +22,8 @@ sealed interface CandidateStripContent {
     data class ZeroQuerySuggestions(
         val candidates: List<Candidate>,
         val inlineSuggestionToggle: InlineSuggestionToggle? = null,
+        val useNormalCandidateStyle: Boolean = false,
+        val showToggle: Boolean = true,
     ) : CandidateStripContent
 
     data class CustomLayoutPicker(
@@ -41,6 +43,7 @@ sealed interface CandidateStripContent {
         val shortcutItems: List<ShortcutType>,
         val showIntegratedShortcuts: Boolean,
         val showZeroQueryToggle: Boolean = false,
+        val useNormalZeroQueryToggleIcon: Boolean = false,
         val inlineSuggestionToggle: InlineSuggestionToggle? = null,
     ) : CandidateStripContent
 

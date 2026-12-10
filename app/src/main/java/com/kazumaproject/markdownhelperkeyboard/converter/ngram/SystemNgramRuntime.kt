@@ -1,6 +1,9 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.ngram
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -23,6 +26,20 @@ object SystemNgramRuntime {
     fun setEnabled(context: Context, value: Boolean) {
         if (value) ensureLoaded(context.applicationContext)
         enabled.set(value)
+    }
+
+    /**
+     * Non-blocking variant for UI/main-thread lifecycle callbacks (`onStartInput` / `onStartInputView`).
+     * Updates the enabled flag immediately and loads the 3 packed assets off the main thread when needed.
+     */
+    fun setEnabledAsync(context: Context, value: Boolean, scope: CoroutineScope) {
+        enabled.set(value)
+        if (value && dictionary.get().ruleCount == 0 && !loadAttempted.get()) {
+            val appCtx = context.applicationContext
+            scope.launch(Dispatchers.IO) {
+                ensureLoaded(appCtx)
+            }
+        }
     }
 
     fun isEnabled(): Boolean = enabled.get()

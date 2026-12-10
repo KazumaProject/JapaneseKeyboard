@@ -102,7 +102,7 @@ class IMEServiceSumireFlickRotationTest {
     @Test
     fun changingRotationOnFloatingSumireAlsoUpdatesCachedDockedLayout() {
         val (main, floating) = installSumireSurfaces()
-        assertKaIColumn(main.customLayoutDefault, TfbiFlickDirection.DOWN_LEFT)
+        assertKaIColumn(main.inflateCustomLayoutDefault(), TfbiFlickDirection.DOWN_LEFT)
         assertKaIColumn(floating.customLayoutFloating, TfbiFlickDirection.DOWN_LEFT)
         ReflectionHelpers.setField(service, "isKeyboardFloatingMode", true)
 
@@ -113,22 +113,22 @@ class IMEServiceSumireFlickRotationTest {
         // Floating mode OFF renders the cached main surface without generating a new layout.
         ReflectionHelpers.setField(service, "isKeyboardFloatingMode", false)
         ReflectionHelpers.callInstanceMethod<Unit>(service, "renderCurrentKeyboardSurface")
-        assertKaIColumn(main.customLayoutDefault, TfbiFlickDirection.UP_LEFT)
+        assertKaIColumn(main.inflateCustomLayoutDefault(), TfbiFlickDirection.UP_LEFT)
     }
 
     @Test
     fun changingRotationDoesNotReplaceAnActiveCustomLayout() {
         val (main, floating) = installSumireSurfaces()
         setPresentedMode(TenKeyQWERTYMode.Custom)
-        main.customLayoutDefault.setKeyboard(KeyboardDefaultLayouts.defaultLayout())
+        main.inflateCustomLayoutDefault().setKeyboard(KeyboardDefaultLayouts.defaultLayout())
         floating.customLayoutFloating.setKeyboard(KeyboardDefaultLayouts.defaultLayout())
-        val mainLayout = layoutOf(main.customLayoutDefault)
+        val mainLayout = layoutOf(main.inflateCustomLayoutDefault())
         val floatingLayout = layoutOf(floating.customLayoutFloating)
 
         AppPreference.sumire_flick_rotation_preference = TfbiFlickRotation.CLOCKWISE
         notifyPreferenceChanged()
 
-        assertSame(mainLayout, layoutOf(main.customLayoutDefault))
+        assertSame(mainLayout, layoutOf(main.inflateCustomLayoutDefault()))
         assertSame(floatingLayout, layoutOf(floating.customLayoutFloating))
     }
 
@@ -150,7 +150,7 @@ class IMEServiceSumireFlickRotationTest {
         ReflectionHelpers.setField(service, "floatingKeyboardBinding", floating)
         setPresentedMode(TenKeyQWERTYMode.Custom)
         val customLayout = layoutOf(floating.customLayoutFloating)
-        val dockedLayout = layoutOf(main.customLayoutDefault)
+        val dockedLayout = layoutOf(main.inflateCustomLayoutDefault())
 
         AppPreference.sumire_flick_rotation_preference = TfbiFlickRotation.CLOCKWISE
         notifyPreferenceChanged()
@@ -162,7 +162,7 @@ class IMEServiceSumireFlickRotationTest {
         pending!!.invoke()
         assertKaIColumn(kana.customLayoutFloating, TfbiFlickDirection.UP_LEFT)
         assertSame(customLayout, layoutOf(floating.customLayoutFloating))
-        assertSame(dockedLayout, layoutOf(main.customLayoutDefault))
+        assertSame(dockedLayout, layoutOf(main.inflateCustomLayoutDefault()))
         assertEquals(SplitSlot.SUB, ReflectionHelpers.getField<SplitSlot>(service, "activeSplitSlot"))
     }
 
@@ -181,7 +181,7 @@ class IMEServiceSumireFlickRotationTest {
         AppPreference.sumire_keyboard_style = style
         ReflectionHelpers.setField(service, "sumireInputStyle", style)
         setPresentedMode(TenKeyQWERTYMode.Sumire)
-        setSumireLayout(main.customLayoutDefault)
+        setSumireLayout(main.inflateCustomLayoutDefault())
         setSumireLayout(floating.customLayoutFloating)
         return main to floating
     }

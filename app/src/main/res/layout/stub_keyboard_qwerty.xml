@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/qwerty_view"
+    android:layout_width="match_parent"
+    android:layout_height="@dimen/keyboard_height"
+    android:layout_gravity="bottom"
+    android:clickable="true"
+    android:focusable="true"
+    android:importantForAccessibility="yes"
+    android:visibility="gone" />

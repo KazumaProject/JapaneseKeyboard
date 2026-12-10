@@ -547,6 +547,79 @@ class SuggestionAdapterDisplayItemTest {
     }
 
     @Test
+    fun normalStyleZeroQueryBuildsToggleIconThenNormalCandidates() {
+        val adapter = SuggestionAdapter()
+        val candidates = listOf(candidate("おめでとうございます"), candidate("よろしくお願いします"))
+        adapter.submitContent(
+            CandidateStripContent.ZeroQuerySuggestions(
+                candidates = candidates,
+                useNormalCandidateStyle = true,
+            )
+        )
+
+        assertEquals(
+            listOf(
+                SuggestionAdapter.SuggestionDisplayItemKind.ZeroQueryToggleItem,
+                SuggestionAdapter.SuggestionDisplayItemKind.ZeroQueryNormalCandidateItem,
+                SuggestionAdapter.SuggestionDisplayItemKind.ZeroQueryNormalCandidateItem,
+            ),
+            adapter.buildDisplayItemKindsForTesting()
+        )
+        assertTrue(adapter.buildClickCandidatesForTesting().isEmpty())
+
+        adapter.submitContent(
+            CandidateStripContent.ZeroQuerySuggestions(
+                candidates = candidates,
+                useNormalCandidateStyle = true,
+                showToggle = false,
+            )
+        )
+        assertEquals(
+            listOf(
+                SuggestionAdapter.SuggestionDisplayItemKind.ZeroQueryNormalCandidateItem,
+                SuggestionAdapter.SuggestionDisplayItemKind.ZeroQueryNormalCandidateItem,
+            ),
+            adapter.buildDisplayItemKindsForTesting()
+        )
+        adapter.release()
+    }
+
+    @Test
+    fun hiddenNormalZeroQueryEmptyStateBuildsToggleIconAndPreservesStartAnchor() {
+        val adapter = SuggestionAdapter()
+        adapter.submitContent(
+            emptyActions(
+                undoEnabled = true,
+                showIntegratedShortcuts = true,
+                showZeroQueryToggle = true,
+            ).copy(useNormalZeroQueryToggleIcon = true)
+        )
+
+        assertEquals(
+            listOf(
+                SuggestionAdapter.SuggestionDisplayItemKind.ZeroQueryToggleItem,
+                SuggestionAdapter.SuggestionDisplayItemKind.QuickActionsItem,
+                SuggestionAdapter.SuggestionDisplayItemKind.ShortcutItem,
+                SuggestionAdapter.SuggestionDisplayItemKind.ShortcutItem,
+            ),
+            adapter.buildDisplayItemKindsForTesting()
+        )
+        assertEquals(
+            SuggestionAdapter.StartAnchorSignature(
+                role = SuggestionAdapter.StartAnchorRole.QuickActions,
+                quickActions = SuggestionAdapter.QuickActionsVisibilitySignature(
+                    incognitoVisible = false,
+                    undoVisible = true,
+                    redoVisible = false,
+                    reconvertVisible = false
+                )
+            ),
+            adapter.buildStartAnchorSignatureForTesting()
+        )
+        adapter.release()
+    }
+
+    @Test
     fun hiddenZeroQueryEmptyStateBuildsToggleThenNormalItems() {
         val adapter = SuggestionAdapter()
         adapter.submitContent(

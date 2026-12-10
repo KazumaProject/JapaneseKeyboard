@@ -73,6 +73,23 @@ class LearnBigramRepository @Inject constructor(
             .toList()
     }
 
+    /**
+     * Zero-thread-hop lookup for context bonuses when [prevOut] is already present in [prevOutCache].
+     * Returns `null` on cache miss so callers can fall back to [lookupContextBonuses] on `Dispatchers.IO`.
+     */
+    fun lookupContextBonusesIfCached(
+        prevOut: String,
+        nextInput: String,
+        nowMs: Long = System.currentTimeMillis(),
+        strength: LearningStrength = LearningStrength.HIGH,
+    ): Map<String, Int>? {
+        if (!strength.isEnabled) return emptyMap()
+        val key = normalizeToken(prevOut, MAX_PREV_LENGTH) ?: return emptyMap()
+        if (nextInput.isEmpty()) return emptyMap()
+        val entries = prevOutCache[key] ?: return null
+        return computeContextBonuses(entries, nextInput, nowMs, strength)
+    }
+
     suspend fun lookupContextBonuses(
         prevOut: String,
         nextInput: String,
@@ -83,6 +100,15 @@ class LearnBigramRepository @Inject constructor(
         val key = normalizeToken(prevOut, MAX_PREV_LENGTH) ?: return emptyMap()
         if (nextInput.isEmpty()) return emptyMap()
         val entries = getByPrevOutCached(key)
+        return computeContextBonuses(entries, nextInput, nowMs, strength)
+    }
+
+    private fun computeContextBonuses(
+        entries: List<LearnBigramEntity>,
+        nextInput: String,
+        nowMs: Long,
+        strength: LearningStrength,
+    ): Map<String, Int> {
         if (entries.isEmpty()) return emptyMap()
 
         val bonuses = HashMap<String, Int>()

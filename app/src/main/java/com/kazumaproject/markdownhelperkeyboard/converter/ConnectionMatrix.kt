@@ -11,6 +11,8 @@ object ConnectionMatrix {
         val matrixSize: Int
         val entryCount: Int
         val nativeHandle: Long get() = 0L
+        val isNativeHandleReleased: Boolean get() = false
+        fun releaseNativeHandle() {}
         fun cost(rid: Int, lid: Int): Int
     }
 
@@ -51,13 +53,20 @@ object ConnectionMatrix {
         private var nativeHandleInitialized: Boolean = false
 
         @Volatile
+        private var nativeHandleReleased: Boolean = false
+
+        @Volatile
         private var cachedNativeHandle: Long = 0L
+
+        override val isNativeHandleReleased: Boolean
+            get() = nativeHandleReleased
 
         override val nativeHandle: Long
             get() {
-                if (!ConverterNativeBridge.isAvailable) return 0L
+                if (!ConverterNativeBridge.isAvailable || nativeHandleReleased) return 0L
                 if (nativeHandleInitialized) return cachedNativeHandle
                 synchronized(this) {
+                    if (nativeHandleReleased) return 0L
                     if (nativeHandleInitialized) return cachedNativeHandle
                     cachedNativeHandle = runCatching {
                         ConverterNativeBridge.nativeCreateDenseConnectionMatrix(connectionIds, matrixSize)
@@ -66,6 +75,19 @@ object ConnectionMatrix {
                     return cachedNativeHandle
                 }
             }
+
+        override fun releaseNativeHandle() {
+            val handleToRelease = synchronized(this) {
+                nativeHandleReleased = true
+                nativeHandleInitialized = true
+                val h = cachedNativeHandle
+                cachedNativeHandle = 0L
+                h
+            }
+            if (handleToRelease != 0L && ConverterNativeBridge.isAvailable) {
+                runCatching { ConverterNativeBridge.nativeReleaseConnectionMatrix(handleToRelease) }
+            }
+        }
 
         override fun cost(rid: Int, lid: Int): Int {
             val index = indexOf(rid, lid, matrixSize, entryCount)
@@ -87,75 +109,96 @@ object ConnectionMatrix {
         override val matrixSize: Int
         override val entryCount: Int
 
-        private val resolution: Int
-        private var data: ByteArray = data
-        private var defaultCosts: ShortArray
-        private var chunkBitsOffsets: IntArray
-        private var compactBitsOffsets: IntArray
-        private var valuesOffsets: IntArray
-        private var chunkRankStarts: IntArray
-        private var compactRankStarts: IntArray
-        private var rankPrefixes: IntArray
-        private val chunkBitsSize: Int
+        private class JavaBackingData(
+            val data: ByteArray,
+            val defaultCosts: ShortArray,
+            val chunkBitsOffsets: IntArray,
+            val compactBitsOffsets: IntArray,
+            val valuesOffsets: IntArray,
+            val chunkRankStarts: IntArray,
+            val compactRankStarts: IntArray,
+            val rankPrefixes: IntArray,
+            val cacheKeys: IntArray = IntArray(CACHE_SIZE) { -1 },
+            val cacheValues: IntArray = IntArray(CACHE_SIZE),
+        )
 
-        private var cacheKeys = IntArray(CACHE_SIZE) { -1 }
-        private var cacheValues = IntArray(CACHE_SIZE)
+        private val resolution: Int
+        private val chunkBitsSize: Int
+        @Volatile
+        private var javaData: JavaBackingData?
+
         @Volatile
         private var nativeHandleInitialized: Boolean = false
 
         @Volatile
+        private var nativeHandleReleased: Boolean = false
+
+        @Volatile
         private var cachedNativeHandle: Long = 0L
+
+        override val isNativeHandleReleased: Boolean
+            get() = nativeHandleReleased
 
         override val nativeHandle: Long
             get() {
-                if (!ConverterNativeBridge.isAvailable) return 0L
+                if (!ConverterNativeBridge.isAvailable || nativeHandleReleased) return 0L
                 if (nativeHandleInitialized) return cachedNativeHandle
                 synchronized(this) {
+                    if (nativeHandleReleased) return 0L
                     if (nativeHandleInitialized) return cachedNativeHandle
-                    val handle = runCatching {
-                        ConverterNativeBridge.nativeCreateCompactConnectionMatrix(
-                            data = data,
-                            matrixSize = matrixSize,
-                            chunkBitsSize = chunkBitsSize,
-                            defaultCosts = defaultCosts,
-                            chunkBitsOffsets = chunkBitsOffsets,
-                            compactBitsOffsets = compactBitsOffsets,
-                            valuesOffsets = valuesOffsets,
-                            chunkRankStarts = chunkRankStarts,
-                            compactRankStarts = compactRankStarts,
-                            rankPrefixes = rankPrefixes,
-                        )
-                    }.getOrDefault(0L)
+                    val backing = javaData
+                    val handle = if (backing != null) {
+                        runCatching {
+                            ConverterNativeBridge.nativeCreateCompactConnectionMatrix(
+                                data = backing.data,
+                                matrixSize = matrixSize,
+                                chunkBitsSize = chunkBitsSize,
+                                defaultCosts = backing.defaultCosts,
+                                chunkBitsOffsets = backing.chunkBitsOffsets,
+                                compactBitsOffsets = backing.compactBitsOffsets,
+                                valuesOffsets = backing.valuesOffsets,
+                                chunkRankStarts = backing.chunkRankStarts,
+                                compactRankStarts = backing.compactRankStarts,
+                                rankPrefixes = backing.rankPrefixes,
+                            )
+                        }.getOrDefault(0L)
+                    } else {
+                        0L
+                    }
                     cachedNativeHandle = handle
                     nativeHandleInitialized = true
                     if (handle != 0L && !ConverterNativeBridge.keepJavaCopiesForTest) {
-                        // Release duplicate Java copies now that C++ owns the compact matrix.
-                        this.data = ByteArray(0)
-                        this.defaultCosts = ShortArray(0)
-                        this.chunkBitsOffsets = IntArray(0)
-                        this.compactBitsOffsets = IntArray(0)
-                        this.valuesOffsets = IntArray(0)
-                        this.chunkRankStarts = IntArray(0)
-                        this.compactRankStarts = IntArray(0)
-                        this.rankPrefixes = IntArray(0)
-                        this.cacheKeys = IntArray(0)
-                        this.cacheValues = IntArray(0)
+                        // Release duplicate Java copies atomically now that C++ owns the compact matrix.
+                        this.javaData = null
                     }
                     return cachedNativeHandle
                 }
             }
 
+        override fun releaseNativeHandle() {
+            val handleToRelease = synchronized(this) {
+                nativeHandleReleased = true
+                nativeHandleInitialized = true
+                val h = cachedNativeHandle
+                cachedNativeHandle = 0L
+                h
+            }
+            if (handleToRelease != 0L && ConverterNativeBridge.isAvailable) {
+                runCatching { ConverterNativeBridge.nativeReleaseConnectionMatrix(handleToRelease) }
+            }
+        }
+
         init {
             require(data.size >= HEADER_SIZE) { "Compact connection matrix header is truncated" }
-            require(readUInt16(0) == MAGIC) {
-                "Invalid compact connection matrix magic: ${readUInt16(0)}"
+            require(readUInt16(data, 0) == MAGIC) {
+                "Invalid compact connection matrix magic: ${readUInt16(data, 0)}"
             }
-            resolution = readUInt16(2)
+            resolution = readUInt16(data, 2)
             require(resolution == 1) {
                 "Only exact compact connection matrices are supported: resolution=$resolution"
             }
-            val rSize = readUInt16(4)
-            val lSize = readUInt16(6)
+            val rSize = readUInt16(data, 4)
+            val lSize = readUInt16(data, 6)
             require(rSize > 0 && rSize == lSize) {
                 "Compact connection matrix must be a non-empty square: rSize=$rSize lSize=$lSize"
             }
@@ -182,44 +225,47 @@ object ConnectionMatrix {
                         "Compact connection row-index size mismatch"
                     }
                 }
-                precomputed.chunkBitsOffsets.forEach { requireAvailable(it, precomputed.chunkBitsSize) }
-                precomputed.compactBitsOffsets.forEach { requireAvailable(it, 0) }
-                precomputed.valuesOffsets.forEach { requireAvailable(it, 0) }
+                precomputed.chunkBitsOffsets.forEach { requireAvailable(data, it, precomputed.chunkBitsSize) }
+                precomputed.compactBitsOffsets.forEach { requireAvailable(data, it, 0) }
+                precomputed.valuesOffsets.forEach { requireAvailable(data, it, 0) }
                 require(
                     precomputed.chunkRankStarts.all { it in precomputed.rankPrefixes.indices } &&
                         precomputed.compactRankStarts.all { it in precomputed.rankPrefixes.indices },
                 ) { "Compact connection rank index is out of range" }
-                defaultCosts = precomputed.defaultCosts
                 chunkBitsSize = precomputed.chunkBitsSize
-                chunkBitsOffsets = precomputed.chunkBitsOffsets
-                compactBitsOffsets = precomputed.compactBitsOffsets
-                valuesOffsets = precomputed.valuesOffsets
-                chunkRankStarts = precomputed.chunkRankStarts
-                compactRankStarts = precomputed.compactRankStarts
-                rankPrefixes = precomputed.rankPrefixes
+                javaData = JavaBackingData(
+                    data = data,
+                    defaultCosts = precomputed.defaultCosts,
+                    chunkBitsOffsets = precomputed.chunkBitsOffsets,
+                    compactBitsOffsets = precomputed.compactBitsOffsets,
+                    valuesOffsets = precomputed.valuesOffsets,
+                    chunkRankStarts = precomputed.chunkRankStarts,
+                    compactRankStarts = precomputed.compactRankStarts,
+                    rankPrefixes = precomputed.rankPrefixes,
+                )
             } else {
-                defaultCosts = ShortArray(matrixSize)
+                val defaultCosts = ShortArray(matrixSize)
                 var cursor = HEADER_SIZE
                 defaultCosts.indices.forEach { index ->
-                    requireAvailable(cursor, Short.SIZE_BYTES)
-                    defaultCosts[index] = readUInt16(cursor).toShort()
+                    requireAvailable(data, cursor, Short.SIZE_BYTES)
+                    defaultCosts[index] = readUInt16(data, cursor).toShort()
                     cursor += Short.SIZE_BYTES
                 }
                 if ((matrixSize and 1) != 0) {
-                    requireAvailable(cursor, Short.SIZE_BYTES)
+                    requireAvailable(data, cursor, Short.SIZE_BYTES)
                     cursor += Short.SIZE_BYTES
                 }
 
                 val chunkBitCount = (matrixSize + 7) / 8
                 chunkBitsSize = ((chunkBitCount + 31) / 32) * Int.SIZE_BYTES
-                chunkBitsOffsets = IntArray(matrixSize)
-                compactBitsOffsets = IntArray(matrixSize)
-                valuesOffsets = IntArray(matrixSize)
+                val chunkBitsOffsets = IntArray(matrixSize)
+                val compactBitsOffsets = IntArray(matrixSize)
+                val valuesOffsets = IntArray(matrixSize)
                 val compactBitsSizes = IntArray(matrixSize)
                 for (rid in 0 until matrixSize) {
-                    requireAvailable(cursor, 2 * Short.SIZE_BYTES)
-                    val compactBitsSize = readUInt16(cursor)
-                    val valuesSize = readUInt16(cursor + Short.SIZE_BYTES)
+                    requireAvailable(data, cursor, 2 * Short.SIZE_BYTES)
+                    val compactBitsSize = readUInt16(data, cursor)
+                    val valuesSize = readUInt16(data, cursor + Short.SIZE_BYTES)
                     require(compactBitsSize % Int.SIZE_BYTES == 0) {
                         "Compact bit vector for row $rid is not 32-bit aligned: $compactBitsSize"
                     }
@@ -227,7 +273,7 @@ object ConnectionMatrix {
                         "Compact values for row $rid are not UInt16 aligned: $valuesSize"
                     }
                     cursor += 2 * Short.SIZE_BYTES
-                    requireAvailable(cursor, chunkBitsSize + compactBitsSize + valuesSize)
+                    requireAvailable(data, cursor, chunkBitsSize + compactBitsSize + valuesSize)
                     chunkBitsOffsets[rid] = cursor
                     cursor += chunkBitsSize
                     compactBitsOffsets[rid] = cursor
@@ -241,87 +287,116 @@ object ConnectionMatrix {
                 }
 
                 val rankBuilder = IntArrayBuilder()
-                chunkRankStarts = IntArray(matrixSize)
-                compactRankStarts = IntArray(matrixSize)
+                val chunkRankStarts = IntArray(matrixSize)
+                val compactRankStarts = IntArray(matrixSize)
                 for (rid in 0 until matrixSize) {
                     chunkRankStarts[rid] = rankBuilder.size
-                    appendRankPrefixes(chunkBitsOffsets[rid], chunkBitsSize, rankBuilder)
+                    appendRankPrefixes(data, chunkBitsOffsets[rid], chunkBitsSize, rankBuilder)
                     compactRankStarts[rid] = rankBuilder.size
-                    appendRankPrefixes(compactBitsOffsets[rid], compactBitsSizes[rid], rankBuilder)
+                    appendRankPrefixes(data, compactBitsOffsets[rid], compactBitsSizes[rid], rankBuilder)
                 }
-                rankPrefixes = rankBuilder.toIntArray()
+                javaData = JavaBackingData(
+                    data = data,
+                    defaultCosts = defaultCosts,
+                    chunkBitsOffsets = chunkBitsOffsets,
+                    compactBitsOffsets = compactBitsOffsets,
+                    valuesOffsets = valuesOffsets,
+                    chunkRankStarts = chunkRankStarts,
+                    compactRankStarts = compactRankStarts,
+                    rankPrefixes = rankBuilder.toIntArray(),
+                )
             }
         }
 
         override fun cost(rid: Int, lid: Int): Int {
             indexOf(rid, lid, matrixSize, entryCount)
-            val h = if (nativeHandleInitialized) cachedNativeHandle else 0L
-            if (h != 0L && (!ConverterNativeBridge.forceKotlinFallbackForTest || data.isEmpty())) {
-                return ConverterNativeBridge.nativeConnectionCost(h, rid, lid)
+            val backing = javaData
+            val nativeCost = ConverterNativeBridge.withNativeReadLock {
+                val h = if (nativeHandleInitialized) cachedNativeHandle else 0L
+                if (h != 0L && (!ConverterNativeBridge.forceKotlinFallbackForTest || backing == null)) {
+                    ConverterNativeBridge.nativeConnectionCost(h, rid, lid)
+                } else {
+                    null
+                }
+            }
+            if (nativeCost != null) {
+                return nativeCost
+            }
+            if (backing == null) {
+                if (nativeHandleReleased) {
+                    throw java.util.concurrent.CancellationException(
+                        "ConnectionMatrix native handle was released during dictionary reload"
+                    )
+                }
+                return 0
             }
             val key = (rid shl 16) or lid
             val bucket = (3 * rid + lid) and CACHE_MASK
-            val firstKey = cacheKeys[bucket]
+            val firstKey = backing.cacheKeys[bucket]
             if (firstKey == key) {
-                val cached = cacheValues[bucket]
-                if (cacheKeys[bucket] == firstKey) return cached
+                val cached = backing.cacheValues[bucket]
+                if (backing.cacheKeys[bucket] == firstKey) return cached
             }
-            val value = lookupCost(rid, lid)
+            val value = lookupCost(backing, rid, lid)
             // Cost is written before its key and the read path verifies the key twice. This keeps
             // concurrent readers exact without allocating an AtomicLongArray for the hot cache.
-            cacheValues[bucket] = value
-            cacheKeys[bucket] = key
+            backing.cacheValues[bucket] = value
+            backing.cacheKeys[bucket] = key
             return value
         }
 
-        private fun lookupCost(rid: Int, lid: Int): Int {
+        private fun lookupCost(backing: JavaBackingData, rid: Int, lid: Int): Int {
             val chunkBitPosition = lid / 8
-            val chunkOffset = chunkBitsOffsets[rid]
-            if (!getBit(chunkOffset, chunkBitPosition)) {
-                return defaultCosts[rid].toInt() and 0xFFFF
+            val chunkOffset = backing.chunkBitsOffsets[rid]
+            if (!getBit(backing.data, chunkOffset, chunkBitPosition)) {
+                return backing.defaultCosts[rid].toInt() and 0xFFFF
             }
             val compactBitPosition =
                 rank1(
+                    backing = backing,
                     dataOffset = chunkOffset,
                     bitPosition = chunkBitPosition,
-                    rankStart = chunkRankStarts[rid],
+                    rankStart = backing.chunkRankStarts[rid],
                 ) * 8 + lid % 8
-            val compactOffset = compactBitsOffsets[rid]
-            if (!getBit(compactOffset, compactBitPosition)) {
-                return defaultCosts[rid].toInt() and 0xFFFF
+            val compactOffset = backing.compactBitsOffsets[rid]
+            if (!getBit(backing.data, compactOffset, compactBitPosition)) {
+                return backing.defaultCosts[rid].toInt() and 0xFFFF
             }
             val valuePosition = rank1(
+                backing = backing,
                 dataOffset = compactOffset,
                 bitPosition = compactBitPosition,
-                rankStart = compactRankStarts[rid],
+                rankStart = backing.compactRankStarts[rid],
             )
-            return readUInt16(valuesOffsets[rid] + valuePosition * Short.SIZE_BYTES) * resolution
+            return readUInt16(backing.data, backing.valuesOffsets[rid] + valuePosition * Short.SIZE_BYTES) * resolution
         }
 
         private fun rank1(
+            backing: JavaBackingData,
             dataOffset: Int,
             bitPosition: Int,
             rankStart: Int,
         ): Int {
             val bytePosition = bitPosition / Byte.SIZE_BITS
             val rankBlock = bytePosition / RANK_BLOCK_BYTES
-            var result = rankPrefixes[rankStart + rankBlock]
+            var result = backing.rankPrefixes[rankStart + rankBlock]
             val firstWord = rankBlock * RANK_BLOCK_BYTES / Int.SIZE_BYTES
             val lastFullWord = bitPosition / Int.SIZE_BITS
             for (wordIndex in firstWord until lastFullWord) {
-                result += Integer.bitCount(readInt32(dataOffset + wordIndex * Int.SIZE_BYTES))
+                result += Integer.bitCount(readInt32(backing.data, dataOffset + wordIndex * Int.SIZE_BYTES))
             }
             val remainingBits = bitPosition and (Int.SIZE_BITS - 1)
             if (remainingBits > 0) {
                 val mask = (1L shl remainingBits) - 1L
                 result += Integer.bitCount(
-                    readInt32(dataOffset + lastFullWord * Int.SIZE_BYTES) and mask.toInt(),
+                    readInt32(backing.data, dataOffset + lastFullWord * Int.SIZE_BYTES) and mask.toInt(),
                 )
             }
             return result
         }
 
         private fun appendRankPrefixes(
+            bytes: ByteArray,
             dataOffset: Int,
             byteSize: Int,
             destination: IntArrayBuilder,
@@ -333,29 +408,29 @@ object ConnectionMatrix {
                 val blockEnd = minOf(blockOffset + RANK_BLOCK_BYTES, byteSize)
                 var wordOffset = blockOffset
                 while (wordOffset < blockEnd) {
-                    cumulative += Integer.bitCount(readInt32(dataOffset + wordOffset))
+                    cumulative += Integer.bitCount(readInt32(bytes, dataOffset + wordOffset))
                     wordOffset += Int.SIZE_BYTES
                 }
                 blockOffset = blockEnd
             }
         }
 
-        private fun getBit(offset: Int, position: Int): Boolean =
-            ((data[offset + position / Byte.SIZE_BITS].toInt() ushr (position and 7)) and 1) != 0
+        private fun getBit(bytes: ByteArray, offset: Int, position: Int): Boolean =
+            ((bytes[offset + position / Byte.SIZE_BITS].toInt() ushr (position and 7)) and 1) != 0
 
-        private fun readUInt16(offset: Int): Int =
-            (data[offset].toInt() and 0xFF) or
-                ((data[offset + 1].toInt() and 0xFF) shl 8)
+        private fun readUInt16(bytes: ByteArray, offset: Int): Int =
+            (bytes[offset].toInt() and 0xFF) or
+                ((bytes[offset + 1].toInt() and 0xFF) shl 8)
 
-        private fun readInt32(offset: Int): Int =
-            (data[offset].toInt() and 0xFF) or
-                ((data[offset + 1].toInt() and 0xFF) shl 8) or
-                ((data[offset + 2].toInt() and 0xFF) shl 16) or
-                ((data[offset + 3].toInt() and 0xFF) shl 24)
+        private fun readInt32(bytes: ByteArray, offset: Int): Int =
+            (bytes[offset].toInt() and 0xFF) or
+                ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+                ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+                ((bytes[offset + 3].toInt() and 0xFF) shl 24)
 
-        private fun requireAvailable(offset: Int, byteCount: Int) {
-            require(offset >= 0 && byteCount >= 0 && offset <= data.size - byteCount) {
-                "Compact connection matrix is truncated at offset=$offset bytes=$byteCount size=${data.size}"
+        private fun requireAvailable(bytes: ByteArray, offset: Int, byteCount: Int) {
+            require(offset >= 0 && byteCount >= 0 && offset <= bytes.size - byteCount) {
+                "Compact connection matrix is truncated at offset=$offset bytes=$byteCount size=${bytes.size}"
             }
         }
     }

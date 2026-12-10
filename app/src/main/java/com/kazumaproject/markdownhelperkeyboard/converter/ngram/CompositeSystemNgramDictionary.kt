@@ -40,4 +40,14 @@ class CompositeSystemNgramDictionary(
 
     override fun mayMatchFirstNode(node: Node): Boolean =
         dictionaries.any { it.mayMatchFirstNode(node) }
+
+    override fun rawPackedTables(): List<Pair<ByteArray, Boolean>> {
+        val all = ArrayList<Pair<ByteArray, Boolean>>(dictionaries.size)
+        for (d in dictionaries) {
+            val part = d.rawPackedTables()
+            if (part.isEmpty()) return emptyList()
+            all.addAll(part)
+        }
+        return all
+    }
 }

@@ -17,6 +17,7 @@ add_library(converter_native SHARED
     converter_native.cpp
     louds_native.cpp
     session_native.cpp
+    system_ngram_native.cpp
     converter_jni.cpp
 )
 

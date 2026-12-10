@@ -576,12 +576,23 @@ int32_t NativeNgramRuleSet::scoreSlow(
 // --- NativeConversionSession ---
 
 struct NativeConversionSession::AStarScratch {
+    struct PendingPath {
+        std::vector<int32_t> nodes;
+        int32_t cost = 0;
+        uint8_t sys_hit = 0;
+    };
     SessionCharArena char_arena;
     SessionStateTable state_table;
     SessionMinHeap heap;
     std::vector<AStarElem> pool;
     std::unordered_set<int32_t> found_path_ids;
     std::vector<int32_t> path_tmp;
+    std::vector<PendingPath> pending_paths;
+    std::vector<int32_t> pending_order;
+    std::vector<SysNgramNodeView> sys_ngram_views;
+    std::vector<uint8_t> sys_query_buf;
+    std::vector<uint8_t> sys_record_buf;
+    std::unordered_map<uint64_t, uint8_t> sys_pair_cache;
 };
 
 NativeConversionSession::NativeConversionSession(
@@ -639,6 +650,7 @@ void NativeConversionSession::reset() {
     node_yomi_off_.clear();
     node_yomi_len_.clear();
     node_yomi_in_input_.clear();
+    node_sysngram_single_.clear();
 
     tango_arena_.clear();
     om_yomi_arena_.clear();
@@ -663,6 +675,7 @@ void NativeConversionSession::reset() {
     node_yomi_off_.push_back(0);
     node_yomi_len_.push_back(0);
     node_yomi_in_input_.push_back(1);
+    node_sysngram_single_.push_back(1);
 
     pos_node_offsets_.clear();
     pos_node_offsets_.push_back(0);
@@ -732,6 +745,7 @@ void NativeConversionSession::truncateTo(int32_t new_len) {
     node_yomi_off_.resize(static_cast<size_t>(keep_nodes));
     node_yomi_len_.resize(static_cast<size_t>(keep_nodes));
     node_yomi_in_input_.resize(static_cast<size_t>(keep_nodes));
+    node_sysngram_single_.resize(static_cast<size_t>(keep_nodes));
 
     const int32_t keep_beam = beam_pos_offsets_[static_cast<size_t>(new_len + 1)];
     beam_pos_offsets_.resize(static_cast<size_t>(new_len + 2));
@@ -1024,6 +1038,7 @@ int32_t NativeConversionSession::addNodeAtPos(
     node_yomi_off_.push_back(yomi_off);
     node_yomi_len_.push_back(yomi_len);
     node_yomi_in_input_.push_back(yomi_in_input ? 1 : 0);
+    node_sysngram_single_.push_back(0);
 
     dedup_stamps_[slot] = dedup_gen_;
     dedup_entries_[slot] = {dedup_key, nid};
@@ -1979,6 +1994,7 @@ void NativeConversionSession::clearEphemeralTailIfPresent() {
     node_yomi_off_.resize(static_cast<size_t>(keep_nodes));
     node_yomi_len_.resize(static_cast<size_t>(keep_nodes));
     node_yomi_in_input_.resize(static_cast<size_t>(keep_nodes));
+    node_sysngram_single_.resize(static_cast<size_t>(keep_nodes));
 
     tango_arena_.resize(static_cast<size_t>(ephemeral_tail_tango_start_));
     om_yomi_arena_.resize(static_cast<size_t>(ephemeral_tail_yomi_start_));
@@ -2205,6 +2221,7 @@ void NativeConversionSession::injectExternalNodes(
         node_yomi_off_.push_back(yoff);
         node_yomi_len_.push_back(static_cast<int16_t>(ylen));
         node_yomi_in_input_.push_back(0);
+        node_sysngram_single_.push_back(0);
 
         if (!keep_all) {
             dedup_stamps_[slot] = dedup_gen_;
@@ -2232,7 +2249,8 @@ void NativeConversionSession::solveRich(
     bool collect_splits,
     bool collect_segments,
     SessionSolveRichResult& out,
-    int32_t tail_pred_requested_n
+    int32_t tail_pred_requested_n,
+    int32_t sys_ngram_return_limit
 ) {
     const auto t0 = Clock::now();
     out.cancelled = false;
@@ -2248,9 +2266,13 @@ void NativeConversionSession::solveRich(
     out.source_masks.clear();
     out.correction_masks.clear();
     out.tail_incomplete.clear();
+    out.sys_ngram_matched.clear();
     out.split_positions.clear();
     out.split_offsets.clear();
     out.split_offsets.push_back(0);
+    out.unique_split_positions.clear();
+    out.unique_split_offsets.clear();
+    out.unique_split_offsets.push_back(0);
     out.seg_spos.clear();
     out.seg_epos.clear();
     out.seg_lr.clear();
@@ -2269,7 +2291,7 @@ void NativeConversionSession::solveRich(
 
     ensureSuffixPenaltyApplied();
 
-    auto emitPathNodes = [&](const std::vector<int32_t>& path_nodes, int32_t total_cost) {
+    auto emitPathNodes = [&](const std::vector<int32_t>& path_nodes, int32_t total_cost, uint8_t sys_hit) {
         int32_t src_mask = 0;
         int32_t corr_mask = 0;
         int32_t cur_pos = 0;
@@ -2331,6 +2353,7 @@ void NativeConversionSession::solveRich(
             }
         }
         out.tail_incomplete.push_back(tail_inc);
+        out.sys_ngram_matched.push_back(sys_hit);
     };
 
     // Mode 0: Ultra-fast Best-1 (A* bypass, ~1-2 us, 100% Top-1 exact!)
@@ -2351,7 +2374,7 @@ void NativeConversionSession::solveRich(
         }
         if (!has_rule_node || !ngram_rules_ || ngram_rules_->empty()) {
             std::reverse(backtrack_tmp_.begin(), backtrack_tmp_.end());
-            emitPathNodes(backtrack_tmp_, eos_cost);
+            emitPathNodes(backtrack_tmp_, eos_cost, 0);
             out.solve_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
             return;
         }
@@ -2396,6 +2419,79 @@ void NativeConversionSession::solveRich(
     sc.heap.push(0, sc.pool);
 
     const bool tail_pred_active = (ephemeral_tail_len_ == L && tail_pred_requested_n > 0);
+    const bool sys_ngram_active = (sys_ngram_ != nullptr && !sys_ngram_->empty() && sys_ngram_return_limit > 0);
+    int32_t pending_count = 0;
+    int32_t sys_hit_count = 0;
+    if (sys_ngram_active) {
+        const size_t need_buf = static_cast<size_t>(sys_ngram_->maxKeyBytes());
+        if (sc.sys_query_buf.size() < need_buf) sc.sys_query_buf.resize(need_buf);
+        if (sc.sys_record_buf.size() < need_buf) sc.sys_record_buf.resize(need_buf);
+        sc.sys_pair_cache.clear();
+        if (static_cast<int32_t>(sc.pending_paths.size()) < n_best) {
+            sc.pending_paths.resize(static_cast<size_t>(n_best));
+        }
+    }
+
+    auto matchPathSystemNgram = [&](const std::vector<int32_t>& path_nodes) -> bool {
+        const size_t sz = path_nodes.size();
+        if (sz == 0 || !sys_ngram_) return false;
+        // Decode all tangos BEFORE taking raw pointers into tango_arena_ so reallocation cannot dangle.
+        for (size_t i = 0; i < sz; ++i) {
+            ensureTangoDecoded(path_nodes[i]);
+        }
+        sc.sys_ngram_views.resize(sz);
+        int32_t cur_pos = 0;
+        for (size_t i = 0; i < sz; ++i) {
+            const int32_t nid = path_nodes[i];
+            const int32_t nlen = static_cast<int32_t>(node_len_[nid]);
+            const uint16_t* tptr = nullptr;
+            int32_t tlen = 0;
+            getTangoSpan(nid, tptr, tlen);
+            sc.sys_ngram_views[i] = SysNgramNodeView{cur_pos, nlen, node_l_[nid], tptr, tlen};
+            cur_pos += nlen;
+        }
+        uint8_t* qbuf = sc.sys_query_buf.data();
+        uint8_t* rbuf = sc.sys_record_buf.data();
+        if (sz == 1 && sys_ngram_->matchesStandaloneNode(sc.sys_ngram_views[0], input_u16_.data(), L, qbuf, rbuf)) {
+            return true;
+        }
+        for (size_t i = 0; i < sz; ++i) {
+            const int32_t id0 = path_nodes[i];
+            const SysNgramNodeView& v0 = sc.sys_ngram_views[i];
+            uint8_t st = node_sysngram_single_[static_cast<size_t>(id0)];
+            if (st == 0) {
+                const bool hit = sys_ngram_->mayMatchFirstNode(v0) && sys_ngram_->matchesSingleNode(v0, qbuf, rbuf);
+                st = hit ? 2 : 1;
+                node_sysngram_single_[static_cast<size_t>(id0)] = st;
+            }
+            if (st == 2) return true;
+            if (i + 1 >= sz) return false;
+            const int32_t id1 = path_nodes[i + 1];
+            const SysNgramNodeView& v1 = sc.sys_ngram_views[i + 1];
+            const uint64_t pkey = (static_cast<uint64_t>(static_cast<uint32_t>(id0)) << 32) |
+                static_cast<uint64_t>(static_cast<uint32_t>(id1));
+            bool pair_may = false;
+            auto pit = sc.sys_pair_cache.find(pkey);
+            if (pit != sc.sys_pair_cache.end()) {
+                pair_may = (pit->second != 0);
+            } else {
+                pair_may = sys_ngram_->mayMatchFirstPair(v0, v1);
+                sc.sys_pair_cache.emplace(pkey, pair_may ? static_cast<uint8_t>(1) : static_cast<uint8_t>(0));
+            }
+            if (pair_may && sys_ngram_->matches(
+                    v0,
+                    v1,
+                    (i + 2 < sz) ? &sc.sys_ngram_views[i + 2] : nullptr,
+                    (i + 3 < sz) ? &sc.sys_ngram_views[i + 3] : nullptr,
+                    (i + 4 < sz) ? &sc.sys_ngram_views[i + 4] : nullptr,
+                    qbuf,
+                    rbuf)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
     const int32_t min_required_non_pred = tail_pred_active ? std::min(tail_pred_requested_n, 3) : 0;
     const int32_t max_tail_pred_kept = tail_pred_active ? std::max(tail_pred_requested_n, 6) : 0;
     const int32_t max_tail_pred_pops = tail_pred_active ? 24 : 0;
@@ -2446,14 +2542,34 @@ void NativeConversionSession::solveRich(
                 }
                 const bool should_keep = !tail_pred_active || !is_tail_pred || (tail_pred_count < max_tail_pred_kept);
                 if (should_keep) {
-                    emitPathNodes(sc.path_tmp, elem.priority_cost);
+                    if (sys_ngram_active) {
+                        if (pending_count >= static_cast<int32_t>(sc.pending_paths.size())) {
+                            sc.pending_paths.resize(static_cast<size_t>(pending_count + 16));
+                        }
+                        auto& slot = sc.pending_paths[static_cast<size_t>(pending_count++)];
+                        slot.nodes = sc.path_tmp;
+                        slot.cost = elem.priority_cost;
+                        slot.sys_hit = matchPathSystemNgram(slot.nodes) ? 1 : 0;
+                        if (slot.sys_hit) ++sys_hit_count;
+                    } else {
+                        emitPathNodes(sc.path_tmp, elem.priority_cost, 0);
+                    }
                     if (is_tail_pred) ++tail_pred_count;
                     else ++non_pred_count;
                 }
+                const int32_t kept_total = sys_ngram_active ? pending_count : static_cast<int32_t>(out.costs.size());
                 const bool tail_quota_ok = !tail_pred_active ||
                     non_pred_count >= min_required_non_pred ||
                     distinct_bos_paths >= max_tail_pred_pops;
-                if ((static_cast<int32_t>(out.costs.size()) >= n_best && tail_quota_ok) ||
+                const bool can_early_exit_sys_ngram =
+                    !collect_splits &&
+                    !tail_pred_active &&
+                    sys_ngram_active &&
+                    !use_lex &&
+                    (!ngram_rules_ || ngram_rules_->empty()) &&
+                    sys_hit_count >= sys_ngram_return_limit;
+                if (can_early_exit_sys_ngram ||
+                    (kept_total >= n_best && tail_quota_ok) ||
                     (tail_pred_active && distinct_bos_paths >= max_tail_pred_pops)) {
                     break;
                 }
@@ -2532,6 +2648,61 @@ void NativeConversionSession::solveRich(
             for (int32_t bi = pb0; bi < pb1; ++bi) {
                 expandPrev(beam_nodes_[static_cast<size_t>(bi)]);
             }
+        }
+    }
+
+    if (sys_ngram_active && !out.cancelled && pending_count > 0) {
+        if (collect_splits) {
+            // Preserve exact pre-sort cost-order collection of up to 4 unique bunsetsu split patterns.
+            std::vector<int32_t> tmp_splits;
+            int32_t unique_count = 0;
+            for (int32_t i = 0; i < pending_count && unique_count < 4; ++i) {
+                tmp_splits.clear();
+                int32_t cur_pos = 0;
+                for (int32_t nid : sc.pending_paths[static_cast<size_t>(i)].nodes) {
+                    if (cur_pos > 0 && isIndependentWordNative(node_l_[nid])) {
+                        tmp_splits.push_back(cur_pos);
+                    }
+                    cur_pos += static_cast<int32_t>(node_len_[nid]);
+                }
+                bool dup = false;
+                for (int32_t u = 0; u < unique_count; ++u) {
+                    const int32_t u0 = out.unique_split_offsets[static_cast<size_t>(u)];
+                    const int32_t u1 = out.unique_split_offsets[static_cast<size_t>(u + 1)];
+                    if ((u1 - u0) == static_cast<int32_t>(tmp_splits.size()) &&
+                        (tmp_splits.empty() || std::memcmp(
+                            out.unique_split_positions.data() + u0,
+                            tmp_splits.data(),
+                            tmp_splits.size() * sizeof(int32_t)) == 0)) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    out.unique_split_positions.insert(
+                        out.unique_split_positions.end(),
+                        tmp_splits.begin(),
+                        tmp_splits.end()
+                    );
+                    out.unique_split_offsets.push_back(static_cast<int32_t>(out.unique_split_positions.size()));
+                    ++unique_count;
+                }
+            }
+        }
+        sc.pending_order.resize(static_cast<size_t>(pending_count));
+        for (int32_t i = 0; i < pending_count; ++i) sc.pending_order[static_cast<size_t>(i)] = i;
+        if (sys_hit_count > 0) {
+            std::stable_sort(sc.pending_order.begin(), sc.pending_order.end(), [&](int32_t a, int32_t b) {
+                const auto& pa = sc.pending_paths[static_cast<size_t>(a)];
+                const auto& pb = sc.pending_paths[static_cast<size_t>(b)];
+                if (pa.sys_hit != pb.sys_hit) return pa.sys_hit > pb.sys_hit;
+                return pa.cost < pb.cost;
+            });
+        }
+        const int32_t emit_n = std::min(pending_count, sys_ngram_return_limit);
+        for (int32_t i = 0; i < emit_n; ++i) {
+            const auto& p = sc.pending_paths[static_cast<size_t>(sc.pending_order[static_cast<size_t>(i)])];
+            emitPathNodes(p.nodes, p.cost, p.sys_hit);
         }
     }
 

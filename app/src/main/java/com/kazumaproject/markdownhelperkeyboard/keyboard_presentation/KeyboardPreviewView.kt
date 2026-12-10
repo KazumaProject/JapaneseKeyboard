@@ -263,14 +263,14 @@ internal class KeyboardPreviewView(
         val keyboardWidth = surfaceWidth - sideWidth
         val keyboardLeft = if (sideWidth > 0 && geometry.candidates == GeometryCandidatePlacement.LEFT) sideWidth else 0
         val actualBody: View = when (bodyType) {
-            KeyboardType.TENKEY -> binding.keyboardView.apply {
+            KeyboardType.TENKEY -> binding.inflateKeyboardView().apply {
                 style.apply(this); KeyboardKeyPresentation.tenkey(this)
                 setCurrentMode(inputMode)
                 setKeyboardGeometry(geometry.geometry, height, onGeometryHeight)
                 setSideKeyEnterDrawable(ContextCompat.getDrawable(ctx, com.kazumaproject.core.R.drawable.baseline_keyboard_return_24))
             }
-            KeyboardType.GOJUON -> binding.gojuonView.apply { style.apply(this); ModeKeySizing.applyGojuon(this); currentInputMode.set(inputMode); resetLayout() }
-            KeyboardType.QWERTY, KeyboardType.ROMAJI -> binding.qwertyView.apply {
+            KeyboardType.GOJUON -> binding.inflateGojuonView().apply { style.apply(this); ModeKeySizing.applyGojuon(this); currentInputMode.set(inputMode); resetLayout() }
+            KeyboardType.QWERTY, KeyboardType.ROMAJI -> binding.inflateQwertyView().apply {
                 style.apply(this); KeyboardKeyPresentation.qwerty(this)
                 val japanese = bodyType == KeyboardType.ROMAJI && previewInputMode != InputMode.ModeEnglish
                 if (japanese) setRomajiKeyboard(EditorEnterPolicy.label(EditorEnterAction.Enter, true))
@@ -280,7 +280,7 @@ internal class KeyboardPreviewView(
                 setRomajiEnglishSwitchKeyVisibility(bodyType == KeyboardType.ROMAJI)
                 setKeyboardGeometry(geometry.geometry, height, onGeometryHeight)
             }
-            KeyboardType.SUMIRE, KeyboardType.CUSTOM -> binding.customLayoutDefault.apply {
+            KeyboardType.SUMIRE, KeyboardType.CUSTOM -> binding.inflateCustomLayoutDefault().apply {
                 style.apply(this)
                 val sumire = bodyType == KeyboardType.SUMIRE
                 setPopupMapOptions(com.kazumaproject.markdownhelperkeyboard.sumire_popup.FreeFlickPreferences.read(ctx,
@@ -305,7 +305,7 @@ internal class KeyboardPreviewView(
                         target.customRomajiMode ?: row?.let { KeyboardRestartPresentation.customRomaji(it.layoutId, it.stableId, layout.isRomaji) } ?: layout.isRomaji)
                 }
             }
-            KeyboardType.MORSE -> binding.morseView.apply {
+            KeyboardType.MORSE -> binding.inflateMorseView().apply {
                 val morse = MorsePreferences(ctx)
                 configure(morse.settings(), morse.enabledMaps(), morse.selectedMapId)
                 val dark = style.night == Configuration.UI_MODE_NIGHT_YES
@@ -429,8 +429,9 @@ internal class KeyboardPreviewView(
             binding.candidateTabLayout.background?.alpha = 0
             binding.shortcutToolbarRecyclerview.setBackgroundColor(Color.TRANSPARENT)
             owned.players.add(player)
-            binding.keyboardBackgroundVideo.apply { this.player = player; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM; isVisible = true }
-            val videoView = binding.keyboardBackgroundVideo
+            val videoView = binding.inflateKeyboardBackgroundVideo().apply {
+                this.player = player; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM; isVisible = true
+            }
             owned.releases.add { videoView.player = null; player.release() }
             player.addListener(object : Player.Listener {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
