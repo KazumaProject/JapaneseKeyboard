@@ -320,12 +320,22 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         val isLetter: Boolean,
     )
 
+    private class ActiveOverlayPreview(
+        val host: ViewGroup,
+        val view: View,
+        val holder: Any,
+    )
+
     private val keyPreviewPopups = mutableMapOf<Int, PopupWindow>()
+    private val keyPreviewOverlays = mutableMapOf<Int, ActiveOverlayPreview>()
     private val activePreviewHolders = java.util.IdentityHashMap<PopupWindow, Any>()
     private val defaultPreviewPool = ArrayDeque<PooledDefaultPreview>(3)
     private val skinPreviewPool = ArrayDeque<PooledSkinPreview>(3)
     private var previewPoolGeneration = 0
     private val deferredPopupDismissals = mutableMapOf<PopupWindow, Runnable>()
+    private val deferredOverlayDismissals = java.util.IdentityHashMap<ActiveOverlayPreview, Runnable>()
+    private val previewAnchorLoc = IntArray(2)
+    private val previewRootLoc = IntArray(2)
     private val hitRect = Rect()
     private var cachedHitEntries: Array<CachedKeyHitEntry> = emptyArray()
     private var cachedHitEntriesDirty: Boolean = true
@@ -333,14 +343,16 @@ class QWERTYKeyboardView @JvmOverloads constructor(
 
     private fun invalidateKeyPreviewPool() {
         previewPoolGeneration++
+        clearDeferredPopups()
+        keyPreviewOverlays.values.toList().forEach { dismissOverlayPreview(it, defer = false) }
+        keyPreviewOverlays.clear()
         defaultPreviewPool.forEach { runCatching { it.popup.dismiss() } }
         defaultPreviewPool.clear()
         skinPreviewPool.forEach { runCatching { it.popup.dismiss() } }
         skinPreviewPool.clear()
     }
 
-    private fun returnPreviewPopupToPool(popup: PopupWindow) {
-        val holder = activePreviewHolders.remove(popup) ?: return
+    private fun returnPreviewHolderToPool(holder: Any) {
         when (holder) {
             is PooledDefaultPreview -> {
                 if (holder.generation == previewPoolGeneration && defaultPreviewPool.size < 3) {
@@ -353,6 +365,43 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 }
             }
         }
+    }
+
+    private fun returnPreviewPopupToPool(popup: PopupWindow) {
+        val holder = activePreviewHolders.remove(popup) ?: return
+        returnPreviewHolderToPool(holder)
+    }
+
+    private fun tryShowKeyPreviewInWindowOverlay(
+        anchor: View,
+        pointerId: Int,
+        content: View,
+        holder: Any,
+        width: Int,
+        height: Int,
+        xOffset: Int,
+        yOffset: Int,
+    ): Boolean {
+        val host = rootView as? ViewGroup ?: return false
+        if (host.width <= 0 || host.height <= 0 || !isAttachedToWindow) return false
+        anchor.getLocationInWindow(previewAnchorLoc)
+        host.getLocationInWindow(previewRootLoc)
+        val rawLeft = (previewAnchorLoc[0] - previewRootLoc[0]) + xOffset
+        val relTop = (previewAnchorLoc[1] - previewRootLoc[1]) + anchor.height + yOffset
+        val maxLeft = (host.width - width).coerceAtLeast(0)
+        val relLeft = rawLeft.coerceIn(0, maxLeft)
+        if (relTop < 0 || relTop + height > host.height || width > host.width) {
+            return false
+        }
+        (content.parent as? ViewGroup)?.removeView(content)
+        content.measure(
+            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+        )
+        content.layout(relLeft, relTop, relLeft + width, relTop + height)
+        host.overlay.add(content)
+        keyPreviewOverlays[pointerId] = ActiveOverlayPreview(host = host, view = content, holder = holder)
+        return true
     }
 
     private fun ensureHitEntriesCache(): Array<CachedKeyHitEntry> {
@@ -3053,10 +3102,13 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 KeyboardFontApplicator.apply(content, keyboardFontSnapshot)
                 holder.lastFontSnapshot = keyboardFontSnapshot
             }
+            skin.showPopup(content)
+            if (tryShowKeyPreviewInWindowOverlay(view, pointerId, content, holder, w, h, xOffset, geometry.yOffset)) {
+                return
+            }
             val popup = holder.popup
             if (popup.width != w) popup.width = w
             if (popup.height != h) popup.height = h
-            skin.showPopup(content)
             popup.showAsDropDown(view, xOffset, geometry.yOffset)
             activePreviewHolders[popup] = holder
             keyPreviewPopups[pointerId] = popup
@@ -3140,12 +3192,14 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         val scale = keyPreviewPopupStyle.sizeScalePercent.coerceIn(50, 200) / 100f
         val popupWidth = (view.width * 2 * scale).toInt().coerceAtLeast(1)
         val popupHeight = ((view.height * 2 + 64) * scale).toInt().coerceAtLeast(1)
+        val xOffset = -((popupWidth - view.width) / 2)
+        val yOffset = -popupHeight
+        if (tryShowKeyPreviewInWindowOverlay(view, pointerId, popupView, holder, popupWidth, popupHeight, xOffset, yOffset)) {
+            return
+        }
         val popup = holder.popup
         if (popup.width != popupWidth) popup.width = popupWidth
         if (popup.height != popupHeight) popup.height = popupHeight
-
-        val xOffset = -((popupWidth - view.width) / 2)
-        val yOffset = -popupHeight
         popup.showAsDropDown(view, xOffset, yOffset)
         activePreviewHolders[popup] = holder
         keyPreviewPopups[pointerId] = popup
@@ -3158,6 +3212,30 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             returnPreviewPopupToPool(popup)
         }
         deferredPopupDismissals.clear()
+        deferredOverlayDismissals.entries.toList().forEach { (overlay, callback) ->
+            removeCallbacks(callback)
+            overlay.host.overlay.remove(overlay.view)
+            returnPreviewHolderToPool(overlay.holder)
+        }
+        deferredOverlayDismissals.clear()
+    }
+
+    private fun dismissOverlayPreview(overlay: ActiveOverlayPreview?, defer: Boolean) {
+        if (overlay == null) return
+        deferredOverlayDismissals.remove(overlay)?.let(::removeCallbacks)
+        val hold = if (defer) KeyboardSkinRegistry.find(keyboardSkinId)?.popupReleaseDelayMillis ?: 0L else 0L
+        if (hold == 0L || !isAttachedToWindow) {
+            overlay.host.overlay.remove(overlay.view)
+            returnPreviewHolderToPool(overlay.holder)
+        } else {
+            val callback = Runnable {
+                deferredOverlayDismissals.remove(overlay)
+                overlay.host.overlay.remove(overlay.view)
+                returnPreviewHolderToPool(overlay.holder)
+            }
+            deferredOverlayDismissals[overlay] = callback
+            postDelayed(callback, hold)
+        }
     }
 
     private fun dismissPopup(popup: PopupWindow?, defer: Boolean) {
@@ -3180,9 +3258,13 @@ class QWERTYKeyboardView @JvmOverloads constructor(
 
     private fun dismissKeyPreview(defer: Boolean = false, pointerId: Int? = null) {
         if (pointerId != null) {
+            dismissOverlayPreview(keyPreviewOverlays.remove(pointerId), defer)
             dismissPopup(keyPreviewPopups.remove(pointerId), defer)
         } else {
             if (!defer) clearDeferredPopups()
+            val overlays = keyPreviewOverlays.values.toList()
+            keyPreviewOverlays.clear()
+            overlays.forEach { dismissOverlayPreview(it, defer) }
             val popups = keyPreviewPopups.values.toList()
             keyPreviewPopups.clear()
             popups.forEach { dismissPopup(it, defer) }

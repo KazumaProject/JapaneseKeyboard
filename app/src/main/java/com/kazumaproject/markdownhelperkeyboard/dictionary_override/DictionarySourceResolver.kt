@@ -186,14 +186,6 @@ class DictionarySourceResolver @Inject constructor(
 
     fun resolveCategoryLoadState(category: DictionaryCategory): DictionaryCategoryLoadState {
         val specs = DictionaryFileSpecs.forCategory(category)
-        val hasAny = specs.any { store.hasOverride(it.key) }
-        val hasAll = specs.all { store.hasOverride(it.key) }
-        val validAll = specs.all { store.isValidOverride(it.key) }
-        val hasInvalid = specs.any {
-            store.hasOverride(it.key) &&
-                (store.getOverrideMetadata(it.key)?.validationStatus == ValidationStatus.INVALID)
-        }
-
         if (specs.all { !it.partOfTripleDictionary }) {
             return DictionaryCategoryLoadState.Bundled
         }
@@ -202,6 +194,33 @@ class DictionarySourceResolver @Inject constructor(
         ) {
             return DictionaryCategoryLoadState.Disabled
         }
+
+        // Fast path: if the override directory does not exist, no override files can exist.
+        if (!store.directory.exists()) {
+            return DictionaryCategoryLoadState.Bundled
+        }
+
+        var hasAny = false
+        var hasAll = true
+        var validAll = true
+        var hasInvalid = false
+        for (spec in specs) {
+            val exists = store.hasOverride(spec.key)
+            if (exists) {
+                hasAny = true
+                val meta = store.getOverrideMetadata(spec.key)
+                if (meta?.validationStatus == ValidationStatus.INVALID) {
+                    hasInvalid = true
+                }
+                if (meta?.validationStatus != ValidationStatus.VALID) {
+                    validAll = false
+                }
+            } else {
+                hasAll = false
+                validAll = false
+            }
+        }
+
         // An enabled classified dictionary remains usable while an external
         // replacement is incomplete or invalid; the reader opens the bundled triple.
         if (category in ClassifiedDictionaries.categories &&
@@ -210,13 +229,6 @@ class DictionarySourceResolver @Inject constructor(
         if (hasInvalid) return DictionaryCategoryLoadState.Invalid
         if (hasAny && (!hasAll || !validAll)) return DictionaryCategoryLoadState.Partial
         if (validAll && store.isExternalEnabledForCategory(category)) return DictionaryCategoryLoadState.User
-        if (category.isDisableableBundledDictionary()) {
-            return if (store.isOptionalBundledEnabled(category)) {
-                DictionaryCategoryLoadState.Bundled
-            } else {
-                DictionaryCategoryLoadState.Disabled
-            }
-        }
         return DictionaryCategoryLoadState.Bundled
     }
 }

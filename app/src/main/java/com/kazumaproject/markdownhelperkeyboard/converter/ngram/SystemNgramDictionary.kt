@@ -32,6 +32,12 @@ interface SystemNgramDictionary {
 
     /** Returns false only when no rule can use [node] as its first node. */
     fun mayMatchFirstNode(node: Node): Boolean = true
+
+    /**
+     * Raw packed binary blobs `(bytes, standalone)` backing this dictionary for native C++ evaluation.
+     * Returns empty when backed by a custom or non-packed implementation so callers fall back to Kotlin.
+     */
+    fun rawPackedTables(): List<Pair<ByteArray, Boolean>> = emptyList()
 }
 
 object EmptySystemNgramDictionary : SystemNgramDictionary {

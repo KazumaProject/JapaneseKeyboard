@@ -13,6 +13,7 @@ class PackedSystemNgramDictionary private constructor(
     private val formatVersion = buffer.getInt(4)
     override val ruleCount: Int = buffer.getInt(8)
     override val storageBytes: Int = bytes.size
+    override fun rawPackedTables(): List<Pair<ByteArray, Boolean>> = listOf(bytes to standalone)
     private val contextCount = buffer.getInt(12)
     private val signatureCount = buffer.getInt(20)
     private val maxKeyBytes = buffer.getInt(24)

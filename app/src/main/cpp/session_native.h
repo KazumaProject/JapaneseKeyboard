@@ -2,6 +2,7 @@
 
 #include "converter_native.h"
 #include "louds_native.h"
+#include "system_ngram_native.h"
 
 #include <atomic>
 #include <cstdint>
@@ -124,6 +125,7 @@ struct SessionSolveRichResult {
     std::vector<int32_t> source_masks;
     std::vector<int32_t> correction_masks;
     std::vector<uint8_t> tail_incomplete;
+    std::vector<uint8_t> sys_ngram_matched;
     // Per-candidate bunsetsu split positions (flat)
     std::vector<int32_t> split_positions;
     std::vector<int32_t> split_offsets;   // size = count + 1
@@ -187,6 +189,12 @@ public:
         mozc_seg_ = seg;
         mozc_boundary_mode_ = boundary_mode;
     }
+    void setSystemNgram(const NativeSystemNgramDictionary* sys_ngram) {
+        if (sys_ngram_ != sys_ngram) {
+            sys_ngram_ = sys_ngram;
+            std::fill(node_sysngram_single_.begin(), node_sysngram_single_.end(), static_cast<uint8_t>(0));
+        }
+    }
     void setCancelRevision(uint64_t rev) {
         cancel_revision_.store(rev, std::memory_order_relaxed);
     }
@@ -229,7 +237,8 @@ public:
         bool collect_splits,
         bool collect_segments,
         SessionSolveRichResult& out,
-        int32_t tail_pred_requested_n = 0
+        int32_t tail_pred_requested_n = 0,
+        int32_t sys_ngram_return_limit = 0
     );
 
     void reset();
@@ -328,6 +337,7 @@ private:
     const NativeLexicalVocab* vocab_ = nullptr;
     const NativeNgramRuleSet* ngram_rules_ = nullptr;
     const NativeMozcSegmenter* mozc_seg_ = nullptr;
+    const NativeSystemNgramDictionary* sys_ngram_ = nullptr;
     int32_t mozc_boundary_mode_ = 0;
     int32_t suffix_applied_len_ = -1;
     int32_t ephemeral_tail_len_ = -1;
@@ -362,6 +372,7 @@ private:
     std::vector<int32_t> node_yomi_off_;
     std::vector<int16_t> node_yomi_len_;
     std::vector<uint8_t> node_yomi_in_input_;
+    std::vector<uint8_t> node_sysngram_single_; // 0=unchecked, 1=no, 2=single_hit
 
     std::vector<uint16_t> tango_arena_;
     std::vector<uint16_t> om_yomi_arena_;

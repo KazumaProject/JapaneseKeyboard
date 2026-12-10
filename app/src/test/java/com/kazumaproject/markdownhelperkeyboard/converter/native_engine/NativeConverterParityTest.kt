@@ -55,6 +55,8 @@ class NativeConverterParityTest {
     fun resetToggle() {
         ConverterNativeBridge.forceKotlinFallbackForTest = false
         ConverterNativeBridge.keepJavaCopiesForTest = false
+        ConverterNativeBridge.disableNativeSystemNgramForTest = false
+        com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime.resetForTesting()
     }
 
     @Test
@@ -493,6 +495,80 @@ class NativeConverterParityTest {
                         assertEquals("Best1 Top-1 mismatch on '$sentence'", expectedTop.string, lastBest1!!.surfaces[0])
                     }
                 }
+            }
+        }
+    }
+
+    @Test
+    fun nativeSystemNgramParityMatchesKotlinPackedSystemNgramExactly() = runBlocking {
+        assumeTrue("Host libconverter_native not built", ConverterNativeBridge.isAvailable)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val loaded = com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramAssetLoader.load(context)
+        assertTrue("Expected non-empty SystemNgram asset", loaded.ruleCount > 0)
+        assertTrue("Expected raw packed tables for native port", loaded.rawPackedTables().isNotEmpty())
+        com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime.install(loaded)
+
+        val matrix = productionDictionaryReader().loadConnectionMatrix(DictionaryFileKey.CONNECTION_ID)
+        val engine = TestEngineFactory.create(connectionMatrix = matrix)
+        val userDictionaryRepository = mock<UserDictionaryRepository>()
+        whenever(userDictionaryRepository.commonPrefixSearchInUserDict(any())).thenReturn(emptyList())
+        whenever(userDictionaryRepository.exactMatchesForConversion(any())).thenReturn(emptyList())
+        whenever(userDictionaryRepository.isEmptyForConversionOrNull()).thenReturn(true)
+
+        val sentences = listOf(
+            "きょうはいいてんきですね",
+            "にほんごにゅうりょくのへんかんそくどをちょうぶんでもけんしょうしています",
+            "あしたはあめがふるかもしれません",
+            "おせわになっております",
+            "よろしくおねがいします",
+            "かんじへんかんのせいどをかくにんします",
+            "ほんじつはせいてんなり",
+            "ありがとう",
+            "わたし",
+        )
+
+        for (bunsetsu in listOf(false, true)) {
+            val kotlinSession = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+            val nativeSession = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+            try {
+                for (sentence in sentences) {
+                    val req = KanaKanjiQueryRequest(
+                        input = sentence,
+                        mode = CandidateQueryMode.NO_TAB_DEFAULT,
+                        bunsetsuSeparation = bunsetsu,
+                        n = 4,
+                        enabledDictionaryCategories = emptySet(),
+                        userDictionaryRepository = userDictionaryRepository,
+                        learnRepository = null,
+                        omissionSearchEnabled = false,
+                        typoCorrectionJapaneseFlickEnabled = false,
+                        typoCorrectionQwertyEnglishEnabled = false,
+                        typoCorrectionOffsetScore = 3000,
+                        omissionSearchOffsetScore = 1900,
+                        beamWidth = 20,
+                        collectCandidateSegments = true,
+                    )
+                    ConverterNativeBridge.disableNativeSystemNgramForTest = true
+                    val expected = kotlinSession.query(req)
+
+                    ConverterNativeBridge.disableNativeSystemNgramForTest = false
+                    val actual = nativeSession.query(req)
+
+                    assertEquals(
+                        "Native SystemNgram candidate parity mismatch (bunsetsu=$bunsetsu, input=$sentence)",
+                        expected.candidates.fingerprint(),
+                        actual.candidates.fingerprint(),
+                    )
+                    assertEquals(
+                        "standaloneUnigramMatched parity mismatch (bunsetsu=$bunsetsu, input=$sentence)",
+                        expected.candidates.map { it.standaloneUnigramMatched },
+                        actual.candidates.map { it.standaloneUnigramMatched },
+                    )
+                }
+            } finally {
+                kotlinSession.close()
+                nativeSession.close()
             }
         }
     }

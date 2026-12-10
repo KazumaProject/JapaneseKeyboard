@@ -1,6 +1,7 @@
 #include "converter_native.h"
 #include "louds_native.h"
 #include "session_native.h"
+#include "system_ngram_native.h"
 
 #include <jni.h>
 
@@ -994,6 +995,54 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     return static_cast<jint>(wrapper->session->nonUnknownTailMask(static_cast<int32_t>(max_tail_len)));
 }
 
+JNIEXPORT jlong JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeCreateSystemNgramDictionary(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jobjectArray j_blobs,
+    jbooleanArray j_standalone_flags
+) {
+    if (!j_blobs || !j_standalone_flags) return 0L;
+    const jsize count = env->GetArrayLength(j_blobs);
+    if (count <= 0 || env->GetArrayLength(j_standalone_flags) != count) return 0L;
+    jboolean* flags = env->GetBooleanArrayElements(j_standalone_flags, nullptr);
+    if (!flags) return 0L;
+
+    auto* dict = new NativeSystemNgramDictionary();
+    bool ok = true;
+    for (jsize i = 0; i < count; ++i) {
+        auto j_arr = static_cast<jbyteArray>(env->GetObjectArrayElement(j_blobs, i));
+        if (!j_arr) {
+            ok = false;
+            break;
+        }
+        const jsize len = env->GetArrayLength(j_arr);
+        jbyte* bytes = env->GetByteArrayElements(j_arr, nullptr);
+        if (!bytes || len <= 0 ||
+            !dict->addTable(reinterpret_cast<const uint8_t*>(bytes), static_cast<size_t>(len), flags[i] == JNI_TRUE)) {
+            ok = false;
+        }
+        if (bytes) env->ReleaseByteArrayElements(j_arr, bytes, JNI_ABORT);
+        env->DeleteLocalRef(j_arr);
+        if (!ok) break;
+    }
+    env->ReleaseBooleanArrayElements(j_standalone_flags, flags, JNI_ABORT);
+    if (!ok || dict->empty()) {
+        delete dict;
+        return 0L;
+    }
+    return reinterpret_cast<jlong>(dict);
+}
+
+JNIEXPORT void JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeReleaseSystemNgramDictionary(
+    JNIEnv* /* env */,
+    jobject /* thiz */,
+    jlong handle
+) {
+    delete reinterpret_cast<NativeSystemNgramDictionary*>(handle);
+}
+
 JNIEXPORT jobjectArray JNICALL
 Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeSessionSolveRich(
     JNIEnv* env,
@@ -1005,10 +1054,15 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jint confluence_window,
     jboolean collect_splits,
     jboolean collect_segments,
-    jint tail_pred_requested_n
+    jint tail_pred_requested_n,
+    jlong sys_ngram_handle,
+    jint sys_ngram_return_limit
 ) {
     auto* wrapper = reinterpret_cast<JniResidentSession*>(handle);
     if (!wrapper || !wrapper->session) return nullptr;
+
+    const auto* sys_ngram = reinterpret_cast<const NativeSystemNgramDictionary*>(sys_ngram_handle);
+    wrapper->session->setSystemNgram(sys_ngram);
 
     auto& res = wrapper->rich_scratch;
     wrapper->session->solveRich(
@@ -1019,7 +1073,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         collect_splits == JNI_TRUE,
         collect_segments == JNI_TRUE,
         res,
-        static_cast<int32_t>(tail_pred_requested_n)
+        static_cast<int32_t>(tail_pred_requested_n),
+        static_cast<int32_t>(sys_ngram_return_limit)
     );
     if (res.cancelled) return nullptr;
 
@@ -1053,7 +1108,10 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
             (static_cast<jint>(res.right_ids[static_cast<size_t>(i)]) & 0xFFFF);
         meta[static_cast<size_t>(i) * 5u + 2u] = static_cast<jint>(res.source_masks[static_cast<size_t>(i)]);
         meta[static_cast<size_t>(i) * 5u + 3u] = static_cast<jint>(res.correction_masks[static_cast<size_t>(i)]);
-        meta[static_cast<size_t>(i) * 5u + 4u] = static_cast<jint>(res.tail_incomplete[static_cast<size_t>(i)]);
+        const jint tail_inc_bit = res.tail_incomplete[static_cast<size_t>(i)] ? 1 : 0;
+        const jint sys_hit_bit = (i < static_cast<jsize>(res.sys_ngram_matched.size()) &&
+            res.sys_ngram_matched[static_cast<size_t>(i)]) ? 2 : 0;
+        meta[static_cast<size_t>(i) * 5u + 4u] = tail_inc_bit | sys_hit_bit;
     }
     if (count > 0) {
         env->SetIntArrayRegion(j_meta, 0, count * 5, meta.data());
