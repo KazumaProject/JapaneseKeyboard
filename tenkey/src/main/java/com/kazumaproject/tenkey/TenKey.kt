@@ -79,6 +79,7 @@ import com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
 import com.kazumaproject.core.ui.skin.AboveKeyFlickPopup
 import com.kazumaproject.core.ui.input_mode_witch.InputModeSwitch
+import com.kazumaproject.core.ui.input_mode_witch.TenKeySpecialKeyLabelScales
 import com.kazumaproject.core.ui.key_window.KeyWindowLayout
 import com.kazumaproject.tenkey.databinding.KeyboardLayoutBinding
 import com.kazumaproject.tenkey.databinding.PopupLayoutActiveBinding
@@ -1598,9 +1599,32 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     }
 
     fun setSpecialKeyLabelScalePercent(percent: Int) {
-        val scale = percent.coerceIn(60, 150) / 100f
-        binding.keySwitchKeyMode.labelScale = scale
-        binding.sideKeySymbolModeContainer.setLabelScale(scale)
+        setSpecialKeyLabelScales(TenKeySpecialKeyLabelScales.uniform(percent))
+    }
+
+    fun setSpecialKeyLabelScales(scales: TenKeySpecialKeyLabelScales) {
+        val min = TenKeySpecialKeyLabelScales.MIN_PERCENT
+        val max = TenKeySpecialKeyLabelScales.MAX_PERCENT
+        binding.keySwitchKeyMode.setTenKeyLabelScales(
+            threeStateScale = scales.threeStateModePercent.coerceIn(min, max) / 100f,
+            twoStateScale = scales.twoStateModePercent.coerceIn(min, max) / 100f,
+            twoStateKanaReturnScale = scales.twoStateKanaReturnPercent.coerceIn(min, max) / 100f,
+            twoStateEnglishReturnScale = scales.twoStateEnglishReturnPercent.coerceIn(min, max) / 100f,
+        )
+        binding.sideKeySymbolModeContainer.setLabelScales(
+            numberScale = scales.numberKeyPercent.coerceIn(min, max) / 100f,
+            symbolScale = scales.symbolKeyPercent.coerceIn(min, max) / 100f,
+        )
+    }
+
+    fun setTwoStateNumberReturnTarget(target: TwoStateNumberReturnTarget) {
+        twoStateNumberReturnTarget = target
+        binding.keySwitchKeyMode.setInputMode(
+            inputMode = currentInputMode.value,
+            isGojuon = false,
+            useThreeStateKeyboard = useThreeStateKeyboard,
+            twoStateNumberReturnTarget = target,
+        )
     }
 
     fun setUseThreeStateKeyboard(enabled: Boolean, numberSymbolKeyGapDp: Int = 4) {

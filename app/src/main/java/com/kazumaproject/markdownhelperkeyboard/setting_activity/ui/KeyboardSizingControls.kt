@@ -159,6 +159,11 @@ internal class KeyboardSizingControls(
         out.putBoolean("sizingGuides", (guideSwitch?.isChecked ?: false))
     }
 
+    fun selectMode(target: KeyboardInputMode) {
+        if (mode == target) return
+        modeButtons.check(buttonFor(target))
+    }
+
     fun refreshPreview() {
         render(mode, (guideSwitch?.isChecked ?: false), values)
     }

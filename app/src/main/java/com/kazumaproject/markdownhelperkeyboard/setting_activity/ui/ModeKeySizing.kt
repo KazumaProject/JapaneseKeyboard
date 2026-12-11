@@ -68,7 +68,7 @@ internal object ModeKeySizing {
     }
 
     fun applyTenkey(view: TenKey) {
-        view.setSpecialKeyLabelScalePercent(AppPreference.tenkey_special_key_label_scale_percent)
+        view.setSpecialKeyLabelScales(AppPreference.tenkeySpecialKeyLabelScales)
         applyTenkeyLetterSizes(view)
     }
 

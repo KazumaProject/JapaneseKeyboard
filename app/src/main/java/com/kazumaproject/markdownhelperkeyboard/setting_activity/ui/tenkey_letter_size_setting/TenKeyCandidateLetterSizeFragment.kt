@@ -11,10 +11,14 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
+import com.kazumaproject.core.domain.state.InputMode
+import com.kazumaproject.core.domain.state.TwoStateNumberReturnTarget
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable
+import com.kazumaproject.core.ui.input_mode_witch.TenKeySpecialKeyLabelScales
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_layout_edit.KeyboardLayoutEditConstraints
@@ -29,10 +33,22 @@ import com.kazumaproject.tenkey.TenKey
 class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_candidate_letter_size) {
     private var controls: KeyboardSizingControls? = null
     private var previewInputting: Boolean = true
+    private var previewThreeState: Boolean = true
+    private var previewReturnTarget: TwoStateNumberReturnTarget = TwoStateNumberReturnTarget.Japanese
+    private var switchScales: TenKeySpecialKeyLabelScales = TenKeySpecialKeyLabelScales()
     private var suppressInputSwitchRefresh: Boolean = false
     private var latestPreviewMode: KeyboardInputMode = KeyboardInputMode.HIRAGANA
     private var pendingPreviewSync: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private enum class SwitchScaleField {
+        THREE_STATE_MODE,
+        TWO_STATE_MODE,
+        KANA_RETURN,
+        ENGLISH_RETURN,
+        NUMBER_KEY,
+        SYMBOL_KEY,
+    }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -68,19 +84,81 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
             skinId = AppPreference.keyboardSkin,
         )
         keyboard.setKeyboardFont(KeyboardFontApplicator.processSnapshot)
-        keyboard.setUseThreeStateKeyboard(
-            AppPreference.tenkey_use_three_state_keyboard_preference,
-            AppPreference.tenkey_number_symbol_key_gap_preference,
-        )
         // Preview always shows the requested TenKey mode, including its numeric keys.
         keyboard.setUseQwertyNumberWhenThreeStateOff(false)
         keyboard.setOnTouchListener { _, _ -> true }
 
         previewInputting = savedInstanceState?.getBoolean(STATE_PREVIEW_INPUTTING, true) ?: true
+        previewThreeState = savedInstanceState?.getBoolean(
+            STATE_PREVIEW_THREE_STATE,
+            AppPreference.tenkey_use_three_state_keyboard_preference,
+        ) ?: AppPreference.tenkey_use_three_state_keyboard_preference
+        previewReturnTarget = savedInstanceState?.getString(STATE_PREVIEW_RETURN_TARGET)
+            ?.let { name -> TwoStateNumberReturnTarget.entries.firstOrNull { it.name == name } }
+            ?: TwoStateNumberReturnTarget.Japanese
+        switchScales = AppPreference.tenkeySpecialKeyLabelScales
+
         val inputSwitch = view.findViewById<MaterialSwitch>(R.id.sizingInputPreview)
+        val modeKeyLayoutGroup = view.findViewById<MaterialButtonToggleGroup>(R.id.sizingModeKeyLayout)
+        val returnTargetContainer = view.findViewById<View>(R.id.sizingReturnTargetContainer)
+        val returnTargetGroup = view.findViewById<MaterialButtonToggleGroup>(R.id.sizingReturnTargetGroup)
+        val threeStateSwitchControls = view.findViewById<View>(R.id.sizingThreeStateSwitchControls)
+        val twoStateSwitchControls = view.findViewById<View>(R.id.sizingTwoStateSwitchControls)
         val smallKeyLabel = view.findViewById<TextView>(R.id.sizingSmallKeyLabel)
         val smallKeyHelp = view.findViewById<TextView>(R.id.sizingSmallKeyHelp)
         val smallKeySlider = view.findViewById<Slider>(R.id.sizingSmallKey)
+
+        val switchSliders = linkedMapOf(
+            SwitchScaleField.THREE_STATE_MODE to (R.id.sizingModeKeyThreeStateScale to R.id.sizingModeKeyThreeStateValue),
+            SwitchScaleField.TWO_STATE_MODE to (R.id.sizingModeKeyTwoStateScale to R.id.sizingModeKeyTwoStateValue),
+            SwitchScaleField.KANA_RETURN to (R.id.sizingModeKeyKanaReturnScale to R.id.sizingModeKeyKanaReturnValue),
+            SwitchScaleField.ENGLISH_RETURN to (R.id.sizingModeKeyEnglishReturnScale to R.id.sizingModeKeyEnglishReturnValue),
+            SwitchScaleField.NUMBER_KEY to (R.id.sizingNumberKeyScale to R.id.sizingNumberKeyValue),
+            SwitchScaleField.SYMBOL_KEY to (R.id.sizingSymbolKeyScale to R.id.sizingSymbolKeyValue),
+        )
+
+        fun readScale(field: SwitchScaleField): Int = when (field) {
+            SwitchScaleField.THREE_STATE_MODE -> switchScales.threeStateModePercent
+            SwitchScaleField.TWO_STATE_MODE -> switchScales.twoStateModePercent
+            SwitchScaleField.KANA_RETURN -> switchScales.twoStateKanaReturnPercent
+            SwitchScaleField.ENGLISH_RETURN -> switchScales.twoStateEnglishReturnPercent
+            SwitchScaleField.NUMBER_KEY -> switchScales.numberKeyPercent
+            SwitchScaleField.SYMBOL_KEY -> switchScales.symbolKeyPercent
+        }
+
+        fun updateSwitchScaleState(field: SwitchScaleField, value: Int) {
+            switchScales = when (field) {
+                SwitchScaleField.THREE_STATE_MODE -> switchScales.copy(threeStateModePercent = value)
+                SwitchScaleField.TWO_STATE_MODE -> switchScales.copy(twoStateModePercent = value)
+                SwitchScaleField.KANA_RETURN -> switchScales.copy(twoStateKanaReturnPercent = value)
+                SwitchScaleField.ENGLISH_RETURN -> switchScales.copy(twoStateEnglishReturnPercent = value)
+                SwitchScaleField.NUMBER_KEY -> switchScales.copy(numberKeyPercent = value)
+                SwitchScaleField.SYMBOL_KEY -> switchScales.copy(symbolKeyPercent = value)
+            }
+        }
+
+        fun saveSwitchScale(field: SwitchScaleField, value: Int) {
+            when (field) {
+                SwitchScaleField.THREE_STATE_MODE -> AppPreference.tenkey_mode_key_three_state_scale_percent = value
+                SwitchScaleField.TWO_STATE_MODE -> AppPreference.tenkey_mode_key_two_state_scale_percent = value
+                SwitchScaleField.KANA_RETURN -> AppPreference.tenkey_mode_key_kana_return_scale_percent = value
+                SwitchScaleField.ENGLISH_RETURN -> AppPreference.tenkey_mode_key_english_return_scale_percent = value
+                SwitchScaleField.NUMBER_KEY -> AppPreference.tenkey_number_switch_key_scale_percent = value
+                SwitchScaleField.SYMBOL_KEY -> AppPreference.tenkey_symbol_switch_key_scale_percent = value
+            }
+        }
+
+        fun syncSwitchScaleViews() {
+            threeStateSwitchControls.visibility = if (previewThreeState) View.VISIBLE else View.GONE
+            twoStateSwitchControls.visibility = if (previewThreeState) View.GONE else View.VISIBLE
+            switchSliders.forEach { (field, ids) ->
+                val slider = view.findViewById<Slider>(ids.first)
+                val valueText = view.findViewById<TextView>(ids.second)
+                val percent = readScale(field)
+                slider.value = percent.toFloat().coerceIn(slider.valueFrom, slider.valueTo)
+                valueText.text = getString(R.string.sizing_percent, percent)
+            }
+        }
 
         fun syncSmallKeyCopy(mode: KeyboardInputMode) {
             val (labelRes, helpRes) = when (mode) {
@@ -155,6 +233,64 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
             keyboard.setSideKeyEnterDrawable(enterDrawable)
         }
 
+        switchSliders.forEach { (field, ids) ->
+            val slider = view.findViewById<Slider>(ids.first)
+            val valueText = view.findViewById<TextView>(ids.second)
+            slider.valueFrom = TenKeySpecialKeyLabelScales.MIN_PERCENT.toFloat()
+            slider.valueTo = TenKeySpecialKeyLabelScales.MAX_PERCENT.toFloat()
+            slider.stepSize = 1f
+            slider.setLabelFormatter { getString(R.string.sizing_percent, it.toInt()) }
+            var touchChanged = false
+            slider.addOnChangeListener { _, value, fromUser ->
+                if (!fromUser) return@addOnChangeListener
+                touchChanged = true
+                val percent = value.toInt()
+                updateSwitchScaleState(field, percent)
+                if (!slider.isPressed) {
+                    saveSwitchScale(field, percent)
+                    touchChanged = false
+                }
+                valueText.text = getString(R.string.sizing_percent, percent)
+                when (field) {
+                    SwitchScaleField.KANA_RETURN -> {
+                        previewReturnTarget = TwoStateNumberReturnTarget.Japanese
+                        returnTargetGroup.check(R.id.sizingReturnTargetKana)
+                        controls?.selectMode(KeyboardInputMode.SYMBOLS)
+                        keyboard.setTwoStateNumberReturnTarget(previewReturnTarget)
+                    }
+
+                    SwitchScaleField.ENGLISH_RETURN -> {
+                        previewReturnTarget = TwoStateNumberReturnTarget.English
+                        returnTargetGroup.check(R.id.sizingReturnTargetEnglish)
+                        controls?.selectMode(KeyboardInputMode.SYMBOLS)
+                        keyboard.setTwoStateNumberReturnTarget(previewReturnTarget)
+                    }
+
+                    SwitchScaleField.TWO_STATE_MODE -> {
+                        if (keyboard.currentInputMode.value == InputMode.ModeNumber) {
+                            controls?.selectMode(KeyboardInputMode.HIRAGANA)
+                        }
+                    }
+
+                    else -> Unit
+                }
+                keyboard.setSpecialKeyLabelScales(switchScales)
+            }
+            slider.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
+                override fun onStartTrackingTouch(slider: Slider) = Unit
+                override fun onStopTrackingTouch(slider: Slider) {
+                    if (touchChanged) {
+                        val percent = slider.value.toInt()
+                        updateSwitchScaleState(field, percent)
+                        saveSwitchScale(field, percent)
+                        touchChanged = false
+                        valueText.text = getString(R.string.sizing_percent, percent)
+                        keyboard.setSpecialKeyLabelScales(switchScales)
+                    }
+                }
+            })
+        }
+
         inputSwitch.isChecked = previewInputting
         inputSwitch.setOnCheckedChangeListener { _, isChecked ->
             previewInputting = isChecked
@@ -163,11 +299,39 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
             }
         }
 
+        modeKeyLayoutGroup.check(
+            if (previewThreeState) R.id.sizingModeKeyThreeState else R.id.sizingModeKeyTwoState
+        )
+        modeKeyLayoutGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            previewThreeState = checkedId == R.id.sizingModeKeyThreeState
+            syncSwitchScaleViews()
+            controls?.refreshPreview()
+        }
+
+        returnTargetGroup.check(
+            if (previewReturnTarget == TwoStateNumberReturnTarget.English) {
+                R.id.sizingReturnTargetEnglish
+            } else {
+                R.id.sizingReturnTargetKana
+            }
+        )
+        returnTargetGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            previewReturnTarget = if (checkedId == R.id.sizingReturnTargetEnglish) {
+                TwoStateNumberReturnTarget.English
+            } else {
+                TwoStateNumberReturnTarget.Japanese
+            }
+            controls?.refreshPreview()
+        }
+
+        syncSwitchScaleViews()
+
         controls = KeyboardSizingControls(
             view,
             savedInstanceState,
             tenkey = true,
-            specialLabelScaleControl = true,
             smallKeyControl = true,
             read = { mode, guides ->
                 KeyboardSizingValues(
@@ -175,7 +339,6 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
                     guide = ModeKeySizing.tenkeyGuide(mode),
                     width = (AppPreference.tenkey_key_width_scale_percent ?: 100).toFloat(),
                     height = (AppPreference.tenkey_key_height_scale_percent ?: 100).toFloat(),
-                    special = AppPreference.tenkey_special_key_label_scale_percent.toFloat(),
                     centerOverride = AppPreference.modeKeySize("tenkey", mode, false),
                     guideOverride = AppPreference.modeKeySize("tenkey", mode, true),
                     smallKey = ModeKeySizing.tenkeySmallKey(mode),
@@ -189,14 +352,20 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
                     SizingField.SMALL_KEY -> AppPreference.setTenkeySmallKeySize(mode, value)
                     SizingField.WIDTH -> AppPreference.tenkey_key_width_scale_percent = value.toInt()
                     SizingField.HEIGHT -> AppPreference.tenkey_key_height_scale_percent = value.toInt()
-                    SizingField.SPECIAL -> AppPreference.tenkey_special_key_label_scale_percent = value.toInt()
                     else -> Unit
                 }
             },
             render = { mode, guides, values ->
                 syncSmallKeyCopy(mode)
+                returnTargetContainer.visibility =
+                    if (!previewThreeState && mode == KeyboardInputMode.SYMBOLS) View.VISIBLE else View.GONE
                 keyboard.setKeyLetterSizeDelta((AppPreference.key_letter_size ?: 0f).toInt())
                 keyboard.setCurrentMode(ModeKeySizing.inputMode(mode))
+                keyboard.setUseThreeStateKeyboard(
+                    previewThreeState,
+                    AppPreference.tenkey_number_symbol_key_gap_preference,
+                )
+                keyboard.setTwoStateNumberReturnTarget(previewReturnTarget)
                 keyboard.setFlickGuideEnabled(guides, guides, guides)
                 keyboard.setModeSmallKeySizes(
                     values.smallKeyOverride?.let { mapOf(ModeKeySizing.inputMode(mode) to it) }
@@ -209,7 +378,7 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
                         ?: emptyMap(),
                 )
                 keyboard.setKeySizeScale(values.width.toInt(), values.height.toInt())
-                keyboard.setSpecialKeyLabelScalePercent(values.special.toInt())
+                keyboard.setSpecialKeyLabelScales(switchScales)
                 latestPreviewMode = mode
                 applyPreviewSideAndSmallKeys(mode)
                 pendingPreviewSync?.let(mainHandler::removeCallbacks)
@@ -223,7 +392,9 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
                     AppPreference.key_letter_size = 0f
                     AppPreference.tenkey_key_width_scale_percent = 100
                     AppPreference.tenkey_key_height_scale_percent = 100
-                    AppPreference.tenkey_special_key_label_scale_percent = 100
+                    AppPreference.resetTenkeySpecialKeyLabelScales()
+                    switchScales = AppPreference.tenkeySpecialKeyLabelScales
+                    syncSwitchScaleViews()
                 }
             },
             inherited = { mode ->
@@ -252,6 +423,8 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
     override fun onSaveInstanceState(outState: Bundle) {
         controls?.saveState(outState)
         outState.putBoolean(STATE_PREVIEW_INPUTTING, previewInputting)
+        outState.putBoolean(STATE_PREVIEW_THREE_STATE, previewThreeState)
+        outState.putString(STATE_PREVIEW_RETURN_TARGET, previewReturnTarget.name)
         super.onSaveInstanceState(outState)
     }
 
@@ -264,5 +437,7 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
 
     companion object {
         private const val STATE_PREVIEW_INPUTTING = "tenkeyPreviewInputting"
+        private const val STATE_PREVIEW_THREE_STATE = "tenkeyPreviewThreeState"
+        private const val STATE_PREVIEW_RETURN_TARGET = "tenkeyPreviewReturnTarget"
     }
 }

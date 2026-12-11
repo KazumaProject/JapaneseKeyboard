@@ -177,8 +177,12 @@ class SideKeySymbolModeContainerView @JvmOverloads constructor(
     }
 
     internal fun setLabelScale(scale: Float) {
-        numberButton.labelScale = scale
-        symbolButton.labelScale = scale
+        setLabelScales(scale, scale)
+    }
+
+    internal fun setLabelScales(numberScale: Float, symbolScale: Float) {
+        numberButton.labelScale = numberScale
+        symbolButton.labelScale = symbolScale
     }
 
     fun setPressedKey(key: Key?) {

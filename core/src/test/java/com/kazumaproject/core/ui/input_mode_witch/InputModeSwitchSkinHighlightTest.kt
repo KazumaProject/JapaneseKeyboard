@@ -146,6 +146,43 @@ class InputModeSwitchSkinHighlightTest {
     }
 
     @Test
+    fun tenKeyEnglishReturnLabelMatchesScaledReturnHeightAndPerIconScalesApplyIndependently() {
+        val view = newView().apply { scaleType = ImageView.ScaleType.CENTER_INSIDE }
+        view.setImageResource(R.drawable.input_mode_english_custom)
+        val originalHeight = inkBounds(view).height()
+        view.setInputMode(
+            InputMode.ModeNumber,
+            isGojuon = false,
+            useThreeStateKeyboard = false,
+            twoStateNumberReturnTarget = com.kazumaproject.core.domain.state.TwoStateNumberReturnTarget.English,
+        )
+        val englishReturnHeight = inkBounds(view).height()
+        assertTrue(
+            "English return label ($englishReturnHeight px) should be larger than raw 24dp ($originalHeight px)",
+            englishReturnHeight > originalHeight,
+        )
+
+        view.setTenKeyLabelScales(
+            threeStateScale = 0.8f,
+            twoStateScale = 1.1f,
+            twoStateKanaReturnScale = 1.4f,
+            twoStateEnglishReturnScale = 1.6f,
+        )
+        assertEquals(1.6f, view.labelScale, 0.001f)
+        view.setInputMode(
+            InputMode.ModeNumber,
+            isGojuon = false,
+            useThreeStateKeyboard = false,
+            twoStateNumberReturnTarget = com.kazumaproject.core.domain.state.TwoStateNumberReturnTarget.Japanese,
+        )
+        assertEquals(1.4f, view.labelScale, 0.001f)
+        view.setInputMode(InputMode.ModeJapanese, isGojuon = false, useThreeStateKeyboard = false)
+        assertEquals(1.1f, view.labelScale, 0.001f)
+        view.setInputMode(InputMode.ModeJapanese, isGojuon = false, useThreeStateKeyboard = true)
+        assertEquals(0.8f, view.labelScale, 0.001f)
+    }
+
+    @Test
     fun tenKeyScaleGrowsFittedLabelsAndKeepsTheirInkInsideNarrowKeys() {
         val view = newView().apply {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
