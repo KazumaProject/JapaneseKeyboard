@@ -2774,13 +2774,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             KeyboardFontApplicator.processSnapshot,
         )
 
-    private val cachedNumberDrawable: Drawable?
-        get() = KeyboardFontGlyphDrawable.create(
-            applicationContext,
-            com.kazumaproject.core.R.drawable.number_small,
-            KeyboardFontApplicator.processSnapshot,
-        )
-
     private val cachedArrowDropDownDrawable: Drawable? by lazy {
         ContextCompat.getDrawable(
             applicationContext, com.kazumaproject.core.R.drawable.outline_arrow_drop_down_24
@@ -13272,6 +13265,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             japaneseEnabled = tenkeyKeymapGuideSettings.japanese,
             englishEnabled = tenkeyKeymapGuideSettings.english,
             numberEnabled = tenkeyKeymapGuideSettings.number
+        )
+        floatingKeyboardLayoutBinding.keyboardViewFloating.setLanguageEnableKeyState(
+            tenkeyShowIMEButtonPreference ?: true
         )
         ModeKeySizing.applyTenkey(floatingKeyboardLayoutBinding.keyboardViewFloating)
         floatingKeyboardLayoutBinding.keyboardViewFloating.apply {
@@ -26359,7 +26355,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         InputTypeForIME.Time,
                             -> {
                             setCurrentMode(InputMode.ModeNumber)
-                            setSideKeyPreviousState(true)
+                            setSideKeyPreviousState(false)
                             this.setSideKeyEnterDrawable(
                                 cachedArrowRightDrawable
                             )
@@ -26371,7 +26367,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     floatingKeyboardBinding?.gojuonViewFloating?.apply {
                         currentInputMode.set(currentInputModeForSession)
                         setInputModeSwitchState()
-                        setSideKeyPreviousState(currentInputModeForSession != InputMode.ModeEnglish)
+                        setSideKeyPreviousState(currentInputModeForSession != InputMode.ModeNumber)
                     }
                     floatingKeyboardBinding?.let {
                         setDrawableToEnterKeyCorrespondingToImeOptionsFloating(it)
@@ -31159,12 +31155,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun setTenkeyIconsInHenkan(insertString: String, mainView: MainLayoutBinding) {
+        if (splitController != null) { scheduleSplitPresentation(); return }
+        val isComposing = insertString.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get()
         if (isGojuonSurface()) {
             mainView.gojuonViewOrNull?.apply {
                 when (currentInputMode.get()) {
                     is InputMode.ModeJapanese -> {
                         setSideKeySpaceDrawable(
-                            if (insertString.isNotEmpty()) cachedHenkanDrawable else cachedSpaceDrawable
+                            if (isComposing) cachedHenkanDrawable else cachedSpaceDrawable
                         )
                         setSideKeyPreviousState(true)
                     }
@@ -31190,7 +31188,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     is InputMode.ModeJapanese -> {
                         setSideKeyPreviousState(true)
                         setSideKeySpaceDrawable(
-                            if (insertString.isNotEmpty()) cachedHenkanDrawable else cachedSpaceDrawable
+                            if (isComposing) cachedHenkanDrawable else cachedSpaceDrawable
                         )
                         if (insertString.isNotEmpty() && insertString.last().isHiragana()) {
                             setBackgroundSmallLetterKey(cachedKanaDrawable)
@@ -31229,12 +31227,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String, floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding
     ) {
         if (splitController != null) { scheduleSplitPresentation(); return }
+        val isComposing = insertString.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get()
         if (isGojuonSurface()) {
             floatingKeyboardLayoutBinding.gojuonViewFloating.apply {
                 when (currentInputMode.get()) {
                     InputMode.ModeJapanese -> {
                         setSideKeySpaceDrawable(
-                            if (insertString.isNotEmpty()) cachedHenkanDrawable else cachedSpaceDrawable
+                            if (isComposing) cachedHenkanDrawable else cachedSpaceDrawable
                         )
                         setSideKeyPreviousState(true)
                     }
@@ -31256,7 +31255,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 is InputMode.ModeJapanese -> {
                     setSideKeyPreviousState(true)
                     setSideKeySpaceDrawable(
-                        if (insertString.isNotEmpty()) cachedHenkanDrawable else cachedSpaceDrawable
+                        if (isComposing) cachedHenkanDrawable else cachedSpaceDrawable
                     )
                     if (insertString.isNotEmpty() && insertString.last().isHiragana()) {
                         setBackgroundSmallLetterKey(cachedKanaDrawable)

@@ -173,6 +173,66 @@ class FloatingTenkeyInputModeTest {
         )
     }
 
+    @Test
+    fun modeSwitchWithActiveComposingTextRetainsHenkanAndSmallKeyIconsAfterLooperIdle() {
+        Reflect.setField(service, "tenkeyQWERTYSwitchNumber", false)
+        Reflect.setField(service, "tenkeyShowIMEButtonPreference", true)
+        configure()
+
+        val inputFlow = Reflect.getField<MutableStateFlow<String>>(service, "_inputString")
+        val smallKey = floating.keyboardViewFloating
+            .findViewById<android.widget.ImageButton>(com.kazumaproject.tenkey.R.id.key_small_letter)
+        val spaceKey = floating.keyboardViewFloating
+            .findViewById<android.widget.ImageButton>(com.kazumaproject.tenkey.R.id.key_space)
+
+        // Composing hiragana: switch away and back to Japanese; icons must survive StateFlow collection.
+        inputFlow.value = "あ"
+        switchMode() // English
+        switchMode() // Number
+        switchMode() // Japanese
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(
+            com.kazumaproject.core.R.drawable.kana_small,
+            (smallKey.drawable as com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable).resourceId,
+        )
+        assertEquals(
+            com.kazumaproject.core.R.drawable.henkan,
+            (spaceKey.drawable as com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable).resourceId,
+        )
+
+        // Composing Latin: switch to English; a/A icon must survive StateFlow collection.
+        inputFlow.value = "a"
+        switchMode() // English
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(
+            com.kazumaproject.core.R.drawable.english_small,
+            (smallKey.drawable as com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable).resourceId,
+        )
+    }
+
+    @Test
+    fun floatingTenkeySyncsDisabledImeButtonPreferenceAcrossModeSwitches() {
+        Reflect.setField(service, "tenkeyQWERTYSwitchNumber", false)
+        Reflect.setField(service, "tenkeyShowIMEButtonPreference", false)
+        configure()
+
+        val smallKey = floating.keyboardViewFloating
+            .findViewById<android.widget.ImageButton>(com.kazumaproject.tenkey.R.id.key_small_letter)
+        switchMode() // English
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(
+            com.kazumaproject.core.R.drawable.english_small,
+            (smallKey.drawable as com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable).resourceId,
+        )
+        switchMode() // Number
+        switchMode() // Japanese
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(
+            com.kazumaproject.core.R.drawable.kana_small,
+            (smallKey.drawable as com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable).resourceId,
+        )
+    }
+
     private fun configure() = Reflect.callInstanceMethod<Unit>(service, "configureFloatingTenKeyView",
         ClassParameter.from(FloatingKeyboardLayoutBinding::class.java, floating))
 
