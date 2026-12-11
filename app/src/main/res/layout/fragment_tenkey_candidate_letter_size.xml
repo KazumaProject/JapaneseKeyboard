@@ -11,6 +11,7 @@
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingTop="16dp" android:paddingBottom="16dp">
                 <TextView android:layout_marginStart="16dp" android:layout_marginEnd="16dp" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="@string/sizing_preview" android:textAppearance="?attr/textAppearanceTitleMedium" />
                 <com.google.android.material.materialswitch.MaterialSwitch android:layout_marginStart="16dp" android:layout_marginEnd="16dp" android:id="@+id/sizingGuidePreview" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/sizing_show_guides" />
+                <com.google.android.material.materialswitch.MaterialSwitch android:layout_marginStart="16dp" android:layout_marginEnd="16dp" android:id="@+id/sizingInputPreview" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/tenkey_sizing_preview_input_state" />
                 <!-- Match the IME viewport; horizontal card padding would crop wide keyboards. -->
                 <com.kazumaproject.tenkey.TenKey android:id="@+id/tenkeyLetterSizePreview" android:layout_width="match_parent" android:layout_height="280dp" android:layout_marginTop="12dp" />
             </LinearLayout>
@@ -31,6 +32,12 @@
                 </LinearLayout>
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="@string/sizing_guide_help" android:textAppearance="?attr/textAppearanceBodyMedium" />
                 <com.google.android.material.slider.Slider android:id="@+id/sizingGuide" android:layout_width="match_parent" android:layout_height="wrap_content" android:contentDescription="@string/sizing_guide" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="12dp">
+                    <TextView android:id="@+id/sizingSmallKeyLabel" android:layout_width="0dp" android:layout_height="wrap_content" android:text="@string/tenkey_sizing_small_key_hiragana" android:textAppearance="?attr/textAppearanceBodyLarge" android:layout_weight="1" />
+                    <TextView android:id="@+id/sizingSmallKeyValue" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textAppearance="?attr/textAppearanceBodyLarge" android:accessibilityLiveRegion="polite" android:layout_marginStart="12dp" android:textStyle="bold" android:textColor="?attr/colorPrimary" />
+                </LinearLayout>
+                <TextView android:id="@+id/sizingSmallKeyHelp" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="@string/tenkey_sizing_small_key_hiragana_help" android:textAppearance="?attr/textAppearanceBodyMedium" />
+                <com.google.android.material.slider.Slider android:id="@+id/sizingSmallKey" android:layout_width="match_parent" android:layout_height="wrap_content" android:contentDescription="@string/tenkey_sizing_small_key_hiragana" />
                 <com.google.android.material.button.MaterialButton style="@style/Widget.Material3.Button.TextButton" android:id="@+id/sizingResetMode" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/sizing_reset_mode" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>

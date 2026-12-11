@@ -271,6 +271,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     private var keySizeDelta = 0
     private var modeLetterSizes: Map<InputMode, Float> = emptyMap()
     private var modeGuideSizes: Map<InputMode, Float> = emptyMap()
+    private var modeSmallKeySizes: Map<InputMode, Float> = emptyMap()
 
     private var isLanguageIconEnabled = true
     private var useThreeStateKeyboard = true
@@ -923,6 +924,12 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         modeLetterSizes = letterSizes.toMap()
         modeGuideSizes = guideSizes.toMap()
         handleCurrentInputModeSwitch(currentInputMode.value)
+    }
+
+    /** Applies independent sp text sizes for the small/modifier key (`゛゜小大`, `a/A`, `()[]`). */
+    fun setModeSmallKeySizes(smallKeySizes: Map<InputMode, Float>) {
+        modeSmallKeySizes = smallKeySizes.toMap()
+        applySmallLetterKeySize()
     }
 
     /** Sets the shared size for the main keys (key1 to key12), in sp. */
@@ -2464,17 +2471,23 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     fun setNumberSmallKeyPresentation() {
         KeyboardFontGlyphDrawable.setImageDrawable(
             binding.keySmallLetter,
-            if (isNumberFlickGuideEnabled) {
-                cachedNumberSmallFlickGuideDrawable
-            } else {
-                cachedNumberSmallDrawable
-            },
+            cachedNumberSmallDrawable,
             keyboardFontSnapshot,
         )
-        (binding.keySmallLetter.drawable as? KeyboardFontGlyphDrawable)?.setBracketTextSizes(
-            binding.keySmallLetter, modeLetterSizes[InputMode.ModeNumber],
-            modeGuideSizes[InputMode.ModeNumber].takeIf { isNumberFlickGuideEnabled },
-        )
+        applySmallLetterKeySize()
+    }
+
+    private fun applySmallLetterKeySize() {
+        val glyphDrawable = binding.keySmallLetter.drawable as? KeyboardFontGlyphDrawable ?: return
+        val sizeSp = when (glyphDrawable.resourceId) {
+            com.kazumaproject.core.R.drawable.kana_small,
+            com.kazumaproject.core.R.drawable.kana_small_custom -> modeSmallKeySizes[InputMode.ModeJapanese]
+            com.kazumaproject.core.R.drawable.english_small -> modeSmallKeySizes[InputMode.ModeEnglish]
+            com.kazumaproject.core.R.drawable.number_small ->
+                modeSmallKeySizes[InputMode.ModeNumber] ?: modeLetterSizes[InputMode.ModeNumber]
+            else -> return
+        }
+        glyphDrawable.setSmallKeyTextSize(binding.keySmallLetter, sizeSp)
     }
 
     private fun keyForCharacterButton(button: AppCompatButton): Key? {
@@ -3143,6 +3156,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         drawable: Drawable? = cachedLanguageDrawable
     ) {
         KeyboardFontGlyphDrawable.setImageDrawable(binding.keySmallLetter, drawable, keyboardFontSnapshot)
+        applySmallLetterKeySize()
     }
 
     /** Set default drawable for the small/dakuten key **/
@@ -3159,6 +3173,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 KeyboardFontGlyphDrawable.setImageDrawable(binding.keySmallLetter, cachedKanaDrawable, keyboardFontSnapshot)
             }
         }
+        applySmallLetterKeySize()
     }
 
     /** Set custom drawable on the Enter key **/
@@ -3367,6 +3382,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 keySmallLetter.setImageDrawable(cachedLanguageDrawable)
             } else {
                 KeyboardFontGlyphDrawable.setImageDrawable(keySmallLetter, cachedKanaDrawable, keyboardFontSnapshot)
+                applySmallLetterKeySize()
             }
             resetFromSelectMode(binding)
             keyMoveCursorRight.setImageDrawable(
@@ -3397,6 +3413,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 keySmallLetter.setImageDrawable(cachedLanguageDrawable)
             } else {
                 KeyboardFontGlyphDrawable.setImageDrawable(keySmallLetter, cachedEnglishDrawable, keyboardFontSnapshot)
+                applySmallLetterKeySize()
             }
             keyDelete.setImageDrawable(cachedBackSpaceDrawable)
         }

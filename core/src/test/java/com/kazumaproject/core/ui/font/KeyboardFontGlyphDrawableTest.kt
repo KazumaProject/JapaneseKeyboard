@@ -177,6 +177,36 @@ class KeyboardFontGlyphDrawableTest {
     }
 
     @Test
+    fun smallKeyTextSizesResizeKanaEnglishAndNumberAndResetRestoresArtwork() {
+        val resources = listOf(R.drawable.kana_small, R.drawable.english_small, R.drawable.number_small)
+        for (resId in resources) {
+            for (typeface in listOf(null, Typeface.MONOSPACE)) {
+                val drawable = KeyboardFontGlyphDrawable.create(
+                    context,
+                    resId,
+                    KeyboardFontSnapshot(typeface, 1),
+                ) as KeyboardFontGlyphDrawable
+                val image = ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.CENTER
+                    setImageDrawable(drawable)
+                    layout(0, 0, 200, 200)
+                }
+                val original = render(drawable, 200, 200)
+                drawable.setSmallKeyTextSize(image, 10f)
+                val small = render(drawable, 200, 200)
+                drawable.setSmallKeyTextSize(image, 26f)
+                val large = render(drawable, 200, 200)
+                val smallBounds = checkNotNull(inkBounds(small, RectF(0f, 0f, 200f, 200f)))
+                val largeBounds = checkNotNull(inkBounds(large, RectF(0f, 0f, 200f, 200f)))
+                assertTrue("res=$resId typeface=$typeface did not grow horizontally", largeBounds.width() > smallBounds.width())
+                assertTrue("res=$resId typeface=$typeface did not grow vertically", largeBounds.height() > smallBounds.height())
+                drawable.setSmallKeyTextSize(image, null)
+                assertTrue("res=$resId reset did not restore artwork", original.sameAs(render(drawable, 200, 200)))
+            }
+        }
+    }
+
+    @Test
     fun bracketGuideSpIsIndependentOfTheImageViewScale() {
         fun guideBounds(scale: Float): RectF {
             val drawable = KeyboardFontGlyphDrawable.create(context, R.drawable.number_small_flick_guide,

@@ -48,6 +48,8 @@ class KeyboardFontGlyphDrawable private constructor(
     private var bracketView: WeakReference<ImageView>? = null
     private var bracketCenterSp: Float? = null
     private var bracketGuideSp: Float? = null
+    private var smallKeyView: WeakReference<ImageView>? = null
+    private var smallKeySizeSp: Float? = null
 
     /** True while this icon is rendered with the selected local keyboard typeface. */
     val usesCustomFont: Boolean
@@ -73,11 +75,32 @@ class KeyboardFontGlyphDrawable private constructor(
         invalidateSelf()
     }
 
+    /** Applies an explicit sp text size to TenKey's small/modifier key drawables while keeping font awareness. */
+    fun setSmallKeyTextSize(imageView: ImageView, sizeSp: Float?) {
+        require(
+            resourceId == R.drawable.kana_small ||
+                resourceId == R.drawable.kana_small_custom ||
+                resourceId == R.drawable.english_small ||
+                resourceId == R.drawable.number_small
+        )
+        smallKeyView = WeakReference(imageView)
+        smallKeySizeSp = sizeSp
+        invalidateSelf()
+    }
+
     override fun draw(canvas: Canvas) {
+        if (smallKeySizeSp != null) {
+            drawSizedSmallKey(canvas)
+            return
+        }
         if (bracketCenterSp != null || bracketGuideSp != null) {
             drawSizedBrackets(canvas)
             return
         }
+        drawStandard(canvas)
+    }
+
+    private fun drawStandard(canvas: Canvas, clipToViewport: Boolean = true) {
         val typeface = snapshot.typeface
         if (typeface == null) {
             drawDelegate(canvas)
@@ -87,7 +110,9 @@ class KeyboardFontGlyphDrawable private constructor(
         val save = canvas.save()
         canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
         canvas.scale(bounds.width() / spec.viewportWidth, bounds.height() / spec.viewportHeight)
-        canvas.clipRect(0f, 0f, spec.viewportWidth, spec.viewportHeight)
+        if (clipToViewport) {
+            canvas.clipRect(0f, 0f, spec.viewportWidth, spec.viewportHeight)
+        }
 
         val baseColor = resolvedTintColor ?: spec.defaultColor(context)
         val color = Color.argb(
@@ -112,6 +137,53 @@ class KeyboardFontGlyphDrawable private constructor(
             drawDecoration(canvas, decoration, color)
         }
         canvas.restoreToCount(save)
+    }
+
+    private fun drawSizedSmallKey(canvas: Canvas) {
+        val sizeSp = smallKeySizeSp ?: return drawStandard(canvas)
+        val imageScale = smallKeyView?.get()?.imageMatrix?.mapRadius(1f)?.takeIf { it > 0f } ?: 1f
+        val textSizePx = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            sizeSp,
+            context.resources.displayMetrics,
+        ) / imageScale
+        when (resourceId) {
+            R.drawable.number_small, R.drawable.english_small -> {
+                val baseColor = resolvedTintColor ?: spec.defaultColor(context)
+                val color = Color.argb(
+                    Color.alpha(baseColor) * alphaValue / 255,
+                    Color.red(baseColor),
+                    Color.green(baseColor),
+                    Color.blue(baseColor),
+                )
+                textPaint.color = color
+                textPaint.colorFilter = explicitColorFilter
+                textPaint.typeface = Typeface.create(snapshot.typeface ?: Typeface.DEFAULT, Typeface.NORMAL)
+                textPaint.textSize = textSizePx
+                val label = if (resourceId == R.drawable.number_small) "()[]" else "a/A"
+                val ink = Rect()
+                textPaint.getTextBounds(label, 0, label.length, ink)
+                canvas.drawText(
+                    label,
+                    bounds.exactCenterX() - ink.exactCenterX(),
+                    bounds.exactCenterY() - ink.exactCenterY(),
+                    textPaint,
+                )
+            }
+
+            R.drawable.kana_small, R.drawable.kana_small_custom -> {
+                // Default kana_small characters ("小"/"大") occupy ~14% of the 100dp artwork height.
+                val baseGlyphPx = (bounds.height() * 0.14f).takeIf { it > 0f }
+                    ?: TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 14f, context.resources.displayMetrics)
+                val scale = (textSizePx / baseGlyphPx).coerceIn(0.25f, 3.5f)
+                val save = canvas.save()
+                canvas.scale(scale, scale, bounds.exactCenterX(), bounds.exactCenterY())
+                drawStandard(canvas, clipToViewport = false)
+                canvas.restoreToCount(save)
+            }
+
+            else -> drawStandard(canvas)
+        }
     }
 
     private fun drawSizedBrackets(canvas: Canvas) {

@@ -11,22 +11,25 @@ import com.google.android.material.slider.Slider
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.R
 
-internal enum class SizingField { CENTER, GUIDE, WIDTH, HEIGHT, ICON, SPECIAL, SPECIAL_WIDTH, SPECIAL_HEIGHT }
+internal enum class SizingField { CENTER, GUIDE, SMALL_KEY, WIDTH, HEIGHT, ICON, SPECIAL, SPECIAL_WIDTH, SPECIAL_HEIGHT }
 internal data class KeyboardSizingValues(
     val center: Float, val guide: Float, val width: Float, val height: Float,
     val icon: Float = 80f, val special: Float = 12f,
     val specialWidth: Float = 100f, val specialHeight: Float = 100f,
     // Preserve absence of an override, including while a slider has an unsaved touch value.
     val centerOverride: Float? = null, val guideOverride: Float? = null,
+    val smallKey: Float = 16f, val smallKeyOverride: Float? = null,
 ) {
     fun value(field: SizingField): Float = when (field) {
         SizingField.CENTER -> center; SizingField.GUIDE -> guide
+        SizingField.SMALL_KEY -> smallKey
         SizingField.WIDTH -> width; SizingField.HEIGHT -> height
         SizingField.ICON -> icon; SizingField.SPECIAL -> special
         SizingField.SPECIAL_WIDTH -> specialWidth; SizingField.SPECIAL_HEIGHT -> specialHeight
     }
     fun with(field: SizingField, value: Float): KeyboardSizingValues = when (field) {
         SizingField.CENTER -> copy(center = value, centerOverride = value); SizingField.GUIDE -> copy(guide = value, guideOverride = value)
+        SizingField.SMALL_KEY -> copy(smallKey = value, smallKeyOverride = value)
         SizingField.WIDTH -> copy(width = value); SizingField.HEIGHT -> copy(height = value)
         SizingField.ICON -> copy(icon = value); SizingField.SPECIAL -> copy(special = value)
         SizingField.SPECIAL_WIDTH -> copy(specialWidth = value); SizingField.SPECIAL_HEIGHT -> copy(specialHeight = value)
@@ -42,11 +45,13 @@ internal class KeyboardSizingControls(
     private val guideControls: Boolean = true,
     private val specialKeyControls: Boolean = false,
     private val specialLabelScaleControl: Boolean = false,
+    private val smallKeyControl: Boolean = false,
     private val read: (KeyboardInputMode, Boolean) -> KeyboardSizingValues,
     private val save: (KeyboardInputMode, SizingField, Float) -> Unit,
     private val render: (KeyboardInputMode, Boolean, KeyboardSizingValues) -> Unit,
     private val reset: (KeyboardInputMode?) -> Unit,
     private val inherited: (KeyboardInputMode) -> Boolean,
+    private val onUserFieldChanged: ((KeyboardInputMode, SizingField) -> Unit)? = null,
 ) {
     private val modeButtons = root.findViewById<MaterialButtonToggleGroup>(R.id.sizingModes)
     private val guideSwitch = root.findViewById<MaterialSwitch>(R.id.sizingGuidePreview)
@@ -60,6 +65,7 @@ internal class KeyboardSizingControls(
         SizingField.HEIGHT to (R.id.sizingHeight to R.id.sizingHeightValue),
     ).apply {
         if (guideControls) put(SizingField.GUIDE, R.id.sizingGuide to R.id.sizingGuideValue)
+        if (smallKeyControl) put(SizingField.SMALL_KEY, R.id.sizingSmallKey to R.id.sizingSmallKeyValue)
         if (!tenkey || specialKeyControls) {
             put(SizingField.ICON, R.id.sizingIcon to R.id.sizingIconValue)
         }
@@ -80,6 +86,7 @@ internal class KeyboardSizingControls(
                 // Legacy guide labels start at 11 sp and the old delta could be -7 sp.
                 SizingField.CENTER -> if (tenkey && guideControls) 4f..40f else 8f..32f
                 SizingField.GUIDE -> 6f..16f
+                SizingField.SMALL_KEY -> 4f..40f
                 SizingField.SPECIAL -> if (specialLabelScaleControl) 60f..150f else 8f..32f
                 SizingField.ICON -> if (specialKeyControls) 40f..200f else 40f..220f
                 else -> if (tenkey) 60f..140f else 40f..220f
@@ -98,6 +105,7 @@ internal class KeyboardSizingControls(
                         save(mode, field, value)
                         touchChanged = false
                     }
+                    onUserFieldChanged?.invoke(mode, field)
                     updateLabels()
                     render(mode, (guideSwitch?.isChecked ?: false), values)
                 }
@@ -147,6 +155,15 @@ internal class KeyboardSizingControls(
     fun saveState(out: Bundle) {
         out.putString("sizingMode", mode.name)
         out.putBoolean("sizingGuides", (guideSwitch?.isChecked ?: false))
+    }
+
+    fun selectMode(target: KeyboardInputMode) {
+        if (mode == target) return
+        modeButtons.check(buttonFor(target))
+    }
+
+    fun refreshPreview() {
+        render(mode, (guideSwitch?.isChecked ?: false), values)
     }
 
     private fun reload() {

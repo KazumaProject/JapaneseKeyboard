@@ -1220,12 +1220,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
             }
-            if (key == null || key == AppPreference.TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY) {
+            if (key == null || key == AppPreference.TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY ||
+                appPreference.isTenkeyLetterSizeKey(key)
+            ) {
                 runOnMainThread {
-                    val scale = appPreference.tenkey_special_key_label_scale_percent
-                    mainLayoutBinding?.keyboardViewOrNull?.setSpecialKeyLabelScalePercent(scale)
-                    floatingKeyboardBinding?.keyboardViewFloating?.setSpecialKeyLabelScalePercent(scale)
-                    splitInputs.values.forEach { it.binding.keyboardViewFloating.setSpecialKeyLabelScalePercent(scale) }
+                    mainLayoutBinding?.keyboardViewOrNull?.let(ModeKeySizing::applyTenkey)
+                    floatingKeyboardBinding?.keyboardViewFloating?.let(ModeKeySizing::applyTenkey)
+                    splitInputs.values.forEach { ModeKeySizing.applyTenkey(it.binding.keyboardViewFloating) }
                 }
             }
             if (key == null || KeyboardSurfaceSizePreferences.isLegacySizeKey(key)) {
