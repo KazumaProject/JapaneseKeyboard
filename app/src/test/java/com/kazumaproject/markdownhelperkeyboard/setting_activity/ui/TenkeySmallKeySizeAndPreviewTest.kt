@@ -90,7 +90,7 @@ class TenkeySmallKeySizeAndPreviewTest {
 
         modes.check(R.id.sizingEnglish)
         ShadowLooper.idleMainLooper()
-        assertEquals(16f, smallKeySlider.value, 0.01f)
+        assertEquals(20f, smallKeySlider.value, 0.01f)
         assertNull(AppPreference.tenkeySmallKeySize(KeyboardInputMode.ENGLISH))
 
         // Numbers inherits existing center-size override when small-key override is unset.
@@ -99,7 +99,41 @@ class TenkeySmallKeySizeAndPreviewTest {
         assertEquals(20f, smallKeySlider.value, 0.01f)
         assertNull(AppPreference.tenkeySmallKeySize(KeyboardInputMode.SYMBOLS))
 
+        // User adjustment of center size in Numbers keeps inherited small-key slider in sync without writing override.
+        val centerSlider = root.findViewById<Slider>(R.id.sizingCenter)
+        centerSlider.requestFocus()
+        centerSlider.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT))
+        centerSlider.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_RIGHT))
+        assertEquals(centerSlider.value, smallKeySlider.value, 0.01f)
+        assertNull(AppPreference.tenkeySmallKeySize(KeyboardInputMode.SYMBOLS))
+
         root.findViewById<TenKey>(R.id.tenkeyLetterSizePreview).cancelTenKeyScope()
+    }
+
+    @Test
+    fun liveLetterSizeUpdatePreservesActiveComposingIcons() {
+        val root = LayoutInflater.from(themedContext)
+            .inflate(R.layout.fragment_tenkey_candidate_letter_size, null)
+        val keyboard = root.findViewById<TenKey>(R.id.tenkeyLetterSizePreview)
+        try {
+            keyboard.setLanguageEnableKeyState(true)
+            keyboard.setCurrentMode(InputMode.ModeJapanese)
+            ShadowLooper.idleMainLooper()
+            keyboard.setBackgroundSmallLetterKey(isLanguageEnable = false, isEnglish = false)
+            keyboard.setSideKeySpaceDrawable(
+                KeyboardFontGlyphDrawable.create(themedContext, com.kazumaproject.core.R.drawable.henkan)
+            )
+            val smallKey = keyboard.findViewById<ImageButton>(com.kazumaproject.tenkey.R.id.key_small_letter)
+            val spaceKey = keyboard.findViewById<ImageButton>(com.kazumaproject.tenkey.R.id.key_space)
+
+            // Updating letter sizes live must NOT wipe ゛゜小大 or 変換 back to idle icons.
+            AppPreference.setTenkeySmallKeySize(KeyboardInputMode.HIRAGANA, 22f)
+            ModeKeySizing.applyTenkeyLetterSizes(keyboard)
+            assertEquals(com.kazumaproject.core.R.drawable.kana_small, (smallKey.drawable as KeyboardFontGlyphDrawable).resourceId)
+            assertEquals(com.kazumaproject.core.R.drawable.henkan, (spaceKey.drawable as KeyboardFontGlyphDrawable).resourceId)
+        } finally {
+            keyboard.cancelTenKeyScope()
+        }
     }
 
     @Test

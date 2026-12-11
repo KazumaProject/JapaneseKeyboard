@@ -213,19 +213,19 @@ class ModeSizingRegressionDeviceTest {
         prefs.edit().putBoolean("tenkey_keymap_guide_number", true).putBoolean("tenkey_use_three_state_keyboard_preference", true).commit()
         val observations = mutableListOf<String>()
         val bitmaps = mutableListOf<Bitmap>()
-        for (size in listOf(6f, 16f)) {
+        for (size in listOf(10f, 26f)) {
             val activity = openSettings()
             main { activity.findViewById<MaterialButtonToggleGroup>(R.id.sizingModes).check(R.id.sizingNumbers) }
-            slider(activity, R.id.sizingGuide, size)
+            slider(activity, R.id.sizingSmallKey, size)
             val host = openEditor()
             repeat(2) { tap(main { liveTenkeys().first().findViewById<View>(com.kazumaproject.tenkey.R.id.key_switch_key_mode) }); SystemClock.sleep(700) }
             waitFor("live-number") { liveTenkeys().first().currentInputMode.value == com.kazumaproject.core.domain.state.InputMode.ModeNumber }
             val keySize = main { metrics(liveTenkeys().first().findViewById(com.kazumaproject.tenkey.R.id.key_1), "☆") }
-            observations.add("guide_saved=$size ordinary_star_guide=$keySize")
+            observations.add("small_key_saved=$size ordinary_star_guide=$keySize")
             val bitmap = main { Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888).also { bitmap -> val drawable = liveTenkeys().first().findViewById<ImageView>(com.kazumaproject.tenkey.R.id.key_small_letter).drawable; drawable.setBounds(0, 0, 200, 200); drawable.draw(Canvas(bitmap)) } }
-            File(output, "live-bracket-guide${size.toInt()}.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            File(output, "live-bracket-small${size.toInt()}.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmaps.add(bitmap)
-            capture("live-number-guide${size.toInt()}")
+            capture("live-number-small${size.toInt()}")
             main { host.finish() }; SystemClock.sleep(300)
         }
         val a = IntArray(40000); val b = IntArray(40000)
@@ -233,7 +233,7 @@ class ModeSizingRegressionDeviceTest {
         val changed = a.indices.count { a[it] != b[it] }
         record("live-bracket", observations.joinToString("\n") + "\nbracket_changed_pixels=$changed")
         bitmaps.forEach { it.recycle() }
-        assertTrue("Live bracket directional guides must resize alongside the other number guides", changed > 0)
+        assertTrue("Live bracket key must resize with the small-key slider while keeping compact ()[] shape", changed > 0)
     }
     @Test fun tenkeyPreviewRespectsConfiguredKeyboardHeight() {
         prefs.edit().putInt("keyboard_height_preference", 180).putBoolean("tenkey_keymap_guide", true).commit()

@@ -81,7 +81,8 @@ class KeyboardFontGlyphDrawable private constructor(
             resourceId == R.drawable.kana_small ||
                 resourceId == R.drawable.kana_small_custom ||
                 resourceId == R.drawable.english_small ||
-                resourceId == R.drawable.number_small
+                resourceId == R.drawable.number_small ||
+                resourceId == R.drawable.open_bracket
         )
         smallKeyView = WeakReference(imageView)
         smallKeySizeSp = sizeSp
@@ -148,7 +149,7 @@ class KeyboardFontGlyphDrawable private constructor(
             context.resources.displayMetrics,
         ) / imageScale
         when (resourceId) {
-            R.drawable.number_small, R.drawable.english_small -> {
+            R.drawable.number_small, R.drawable.english_small, R.drawable.open_bracket -> {
                 val baseColor = resolvedTintColor ?: spec.defaultColor(context)
                 val color = Color.argb(
                     Color.alpha(baseColor) * alphaValue / 255,
@@ -160,7 +161,11 @@ class KeyboardFontGlyphDrawable private constructor(
                 textPaint.colorFilter = explicitColorFilter
                 textPaint.typeface = Typeface.create(snapshot.typeface ?: Typeface.DEFAULT, Typeface.NORMAL)
                 textPaint.textSize = textSizePx
-                val label = if (resourceId == R.drawable.number_small) "()[]" else "a/A"
+                val label = when (resourceId) {
+                    R.drawable.number_small -> "()[]"
+                    R.drawable.open_bracket -> "("
+                    else -> "a/A"
+                }
                 val ink = Rect()
                 textPaint.getTextBounds(label, 0, label.length, ink)
                 canvas.drawText(
@@ -172,7 +177,7 @@ class KeyboardFontGlyphDrawable private constructor(
             }
 
             R.drawable.kana_small, R.drawable.kana_small_custom -> {
-                // Default kana_small characters ("小"/"大") occupy ~14% of the 100dp artwork height.
+                // Reference baseline of 14dp (= 0.14 * 100dp artwork height) yields scale 1.0 at the 14sp default.
                 val baseGlyphPx = (bounds.height() * 0.14f).takeIf { it > 0f }
                     ?: TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 14f, context.resources.displayMetrics)
                 val scale = (textSizePx / baseGlyphPx).coerceIn(0.25f, 3.5f)

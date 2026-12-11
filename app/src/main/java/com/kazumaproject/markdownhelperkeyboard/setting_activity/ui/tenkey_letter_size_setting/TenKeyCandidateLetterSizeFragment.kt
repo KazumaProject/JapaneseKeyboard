@@ -29,6 +29,7 @@ import com.kazumaproject.tenkey.TenKey
 class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_candidate_letter_size) {
     private var controls: KeyboardSizingControls? = null
     private var previewInputting: Boolean = true
+    private var suppressInputSwitchRefresh: Boolean = false
     private var latestPreviewMode: KeyboardInputMode = KeyboardInputMode.HIRAGANA
     private var pendingPreviewSync: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -157,7 +158,9 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
         inputSwitch.isChecked = previewInputting
         inputSwitch.setOnCheckedChangeListener { _, isChecked ->
             previewInputting = isChecked
-            controls?.refreshPreview()
+            if (!suppressInputSwitchRefresh) {
+                controls?.refreshPreview()
+            }
         }
 
         controls = KeyboardSizingControls(
@@ -235,7 +238,12 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
                     AppPreference.tenkey_show_language_button_preference
                 ) {
                     previewInputting = true
-                    inputSwitch.isChecked = true
+                    suppressInputSwitchRefresh = true
+                    try {
+                        inputSwitch.isChecked = true
+                    } finally {
+                        suppressInputSwitchRefresh = false
+                    }
                 }
             },
         )

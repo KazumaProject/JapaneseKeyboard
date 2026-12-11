@@ -380,11 +380,6 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             context, com.kazumaproject.core.R.drawable.number_small, keyboardFontSnapshot
         )
 
-    private val cachedNumberSmallFlickGuideDrawable: Drawable?
-        get() = KeyboardFontGlyphDrawable.create(
-            context, com.kazumaproject.core.R.drawable.number_small_flick_guide, keyboardFontSnapshot
-        )
-
     private val cachedKanaDrawable: Drawable?
         get() = KeyboardFontGlyphDrawable.create(
             context, com.kazumaproject.core.R.drawable.kana_small, keyboardFontSnapshot
@@ -923,7 +918,21 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     fun setModeLetterSizes(letterSizes: Map<InputMode, Float>, guideSizes: Map<InputMode, Float>) {
         modeLetterSizes = letterSizes.toMap()
         modeGuideSizes = guideSizes.toMap()
-        handleCurrentInputModeSwitch(currentInputMode.value)
+        refreshCharacterButtonLabelsForCurrentMode()
+        applySmallLetterKeySize()
+    }
+
+    private fun refreshCharacterButtonLabelsForCurrentMode() {
+        if (isCursorMode || binding.key11.visibility != View.VISIBLE) return
+        val mode = currentInputMode.value
+        characterButtons().forEach { button ->
+            when (mode) {
+                InputMode.ModeJapanese -> setJapaneseTextFor(button)
+                InputMode.ModeEnglish -> setEnglishTextFor(button)
+                InputMode.ModeNumber -> setNumberTextFor(button)
+            }
+            button.setCompoundDrawables(null, null, null, null)
+        }
     }
 
     /** Applies independent sp text sizes for the small/modifier key (`゛゜小大`, `a/A`, `()[]`). */
@@ -2464,7 +2473,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     }
 
     /**
-     * 数字モードの括弧キーを、現在のガイド設定に合わせた既定表示へ戻す。
+     * 数字モードの括弧キーを常にコンパクトな `()[]` 表示へ戻し、現在の文字サイズ設定を適用する。
      *
      * IME 側で候補表示などを更新した後も、旧アイコンを直接設定せずこのメソッドを使う。
      */
@@ -2483,7 +2492,8 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             com.kazumaproject.core.R.drawable.kana_small,
             com.kazumaproject.core.R.drawable.kana_small_custom -> modeSmallKeySizes[InputMode.ModeJapanese]
             com.kazumaproject.core.R.drawable.english_small -> modeSmallKeySizes[InputMode.ModeEnglish]
-            com.kazumaproject.core.R.drawable.number_small ->
+            com.kazumaproject.core.R.drawable.number_small,
+            com.kazumaproject.core.R.drawable.open_bracket ->
                 modeSmallKeySizes[InputMode.ModeNumber] ?: modeLetterSizes[InputMode.ModeNumber]
             else -> return
         }
@@ -2915,6 +2925,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             if (it is AppCompatImageButton && currentInputMode.value == InputMode.ModeNumber && it == binding.keySmallLetter) {
                 it.isPressed = true
                 KeyboardFontGlyphDrawable.setImageDrawable(it, cachedOpenBracketDrawable, keyboardFontSnapshot)
+                applySmallLetterKeySize()
                 if (showLongPressGuide) popTextActive.setTextTapNumber(it.id)
                 if (showLongPressGuide) {
                     popupWindowActive.setPopUpWindowCenter(context, bubbleViewActive, it, popupViewStyle.sizeScalePercent)

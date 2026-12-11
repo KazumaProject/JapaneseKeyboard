@@ -101,6 +101,7 @@ internal class KeyboardSizingControls(
                 if (fromUser) {
                     touchChanged = true
                     values = values.with(field, value)
+                    syncInheritedSmallKey(field, value)
                     if (!slider.isPressed) {
                         save(mode, field, value)
                         touchChanged = false
@@ -115,6 +116,7 @@ internal class KeyboardSizingControls(
                 override fun onStopTrackingTouch(slider: Slider) {
                     if (touchChanged) {
                         values = values.with(field, slider.value)
+                        syncInheritedSmallKey(field, slider.value)
                         save(mode, field, slider.value)
                         touchChanged = false
                         updateLabels()
@@ -157,13 +159,19 @@ internal class KeyboardSizingControls(
         out.putBoolean("sizingGuides", (guideSwitch?.isChecked ?: false))
     }
 
-    fun selectMode(target: KeyboardInputMode) {
-        if (mode == target) return
-        modeButtons.check(buttonFor(target))
-    }
-
     fun refreshPreview() {
         render(mode, (guideSwitch?.isChecked ?: false), values)
+    }
+
+    private fun syncInheritedSmallKey(field: SizingField, value: Float) {
+        if (smallKeyControl && mode == KeyboardInputMode.SYMBOLS &&
+            field == SizingField.CENTER && values.smallKeyOverride == null
+        ) {
+            values = values.copy(smallKey = value)
+            val smallIds = fields[SizingField.SMALL_KEY] ?: return
+            val smallSlider = root.findViewById<Slider>(smallIds.first)
+            smallSlider.value = value.coerceIn(smallSlider.valueFrom, smallSlider.valueTo)
+        }
     }
 
     private fun reload() {

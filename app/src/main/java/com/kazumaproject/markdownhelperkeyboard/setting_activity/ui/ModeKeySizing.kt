@@ -32,9 +32,9 @@ internal object ModeKeySizing {
     fun tenkeySmallKey(mode: KeyboardInputMode): Float =
         AppPreference.tenkeySmallKeySize(mode) ?: when (mode) {
             KeyboardInputMode.HIRAGANA -> 14f
-            KeyboardInputMode.ENGLISH -> 16f
+            KeyboardInputMode.ENGLISH -> 20f
             KeyboardInputMode.SYMBOLS ->
-                AppPreference.modeKeySize("tenkey", KeyboardInputMode.SYMBOLS, false) ?: 16f
+                AppPreference.modeKeySize("tenkey", KeyboardInputMode.SYMBOLS, false) ?: 19f
         }
 
     fun sumireCenter(mode: KeyboardInputMode): Float =
@@ -69,6 +69,10 @@ internal object ModeKeySizing {
 
     fun applyTenkey(view: TenKey) {
         view.setSpecialKeyLabelScalePercent(AppPreference.tenkey_special_key_label_scale_percent)
+        applyTenkeyLetterSizes(view)
+    }
+
+    fun applyTenkeyLetterSizes(view: TenKey) {
         view.setKeyLetterSizeDelta((AppPreference.key_letter_size ?: 0f).toInt())
         view.setModeSmallKeySizes(
             KeyboardInputMode.entries.mapNotNull { mode ->

@@ -1,6 +1,5 @@
 package com.kazumaproject.markdownhelperkeyboard.keyboard_presentation
 
-import androidx.appcompat.content.res.AppCompatResources
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
