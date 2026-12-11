@@ -134,6 +134,45 @@ class FloatingTenkeyInputModeTest {
         assertMode(TenKeyQWERTYMode.TenKeyQWERTY, InputMode.ModeEnglish)
     }
 
+    @Test
+    fun pressingNumberKeyAgainInTwoStateModeKeepsBracketIconInsteadOfGlobe() {
+        Reflect.setField(service, "tenkeyUseThreeStateKeyboard", false)
+        Reflect.setField(service, "tenkeySwitchNumberToQwertyNumberPreference", false)
+        Reflect.setField(service, "tenkeyShowIMEButtonPreference", true)
+        configure()
+
+        val smallKey = floating.keyboardViewFloating
+            .findViewById<android.widget.ImageButton>(com.kazumaproject.tenkey.R.id.key_small_letter)
+        Reflect.callInstanceMethod<Unit>(floating.keyboardViewFloating, "switchToNumberMode")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(InputMode.ModeNumber, floating.keyboardViewFloating.currentInputMode.value)
+        assertEquals(
+            com.kazumaproject.core.R.drawable.number_small,
+            (smallKey.drawable as com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable).resourceId,
+        )
+
+        // Pressing 123 again while already in Number mode must keep ()[] instead of showing the globe icon.
+        Reflect.callInstanceMethod<Unit>(floating.keyboardViewFloating, "switchToNumberMode")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(InputMode.ModeNumber, floating.keyboardViewFloating.currentInputMode.value)
+        assertEquals(
+            com.kazumaproject.core.R.drawable.number_small,
+            (smallKey.drawable as com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable).resourceId,
+        )
+
+        // Calling setTenkeyIconsInHenkanFloating directly in Number mode must also keep ()[].
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setTenkeyIconsInHenkanFloating",
+            ClassParameter.from(String::class.java, ""),
+            ClassParameter.from(FloatingKeyboardLayoutBinding::class.java, floating),
+        )
+        assertEquals(
+            com.kazumaproject.core.R.drawable.number_small,
+            (smallKey.drawable as com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable).resourceId,
+        )
+    }
+
     private fun configure() = Reflect.callInstanceMethod<Unit>(service, "configureFloatingTenKeyView",
         ClassParameter.from(FloatingKeyboardLayoutBinding::class.java, floating))
 

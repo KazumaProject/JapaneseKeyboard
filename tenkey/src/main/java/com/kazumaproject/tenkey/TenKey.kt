@@ -3217,6 +3217,10 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             qwertyNumberModeRequestedListener?.invoke()
             return
         }
+        if (currentInputMode.value == InputMode.ModeNumber) {
+            setNumberSmallKeyPresentation()
+            return
+        }
         _currentInputMode.update { InputMode.ModeNumber }
         inputModeChangedListener?.invoke(InputMode.ModeNumber)
     }

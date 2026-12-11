@@ -14018,9 +14018,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 stopDeleteLongPress()
             }
 
-            Key.SideKeyInputMode -> {
-                setTenkeyIconsInHenkan(insertString, mainView)
-            }
+            Key.SideKeyInputMode,
+            Key.SideKeyNumberMode -> Unit
 
             Key.SideKeyImeSwitch -> {
                 if (!isFlick && !onKeyboardSwitchLongPressUp) switchNextKeyboard()
@@ -14220,9 +14219,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 stopDeleteLongPress()
             }
 
-            Key.SideKeyInputMode -> {
-                setTenkeyIconsInHenkanFloating(insertString, floatingKeyboardLayoutBinding)
-            }
+            Key.SideKeyInputMode,
+            Key.SideKeyNumberMode -> Unit
 
             Key.SideKeyImeSwitch -> {
                 if (!isFlick && !onKeyboardSwitchLongPressUp) switchNextKeyboard()
@@ -31166,7 +31164,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 when (currentInputMode.get()) {
                     is InputMode.ModeJapanese -> {
                         setSideKeySpaceDrawable(
-                            cachedSpaceDrawable
+                            if (insertString.isNotEmpty()) cachedHenkanDrawable else cachedSpaceDrawable
                         )
                         setSideKeyPreviousState(true)
                     }
@@ -31175,11 +31173,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         setSideKeySpaceDrawable(
                             cachedSpaceDrawable
                         )
-                        setSideKeyPreviousState(false)
+                        setSideKeyPreviousState(true)
                     }
 
                     is InputMode.ModeNumber -> {
-                        setSideKeyPreviousState(true)
+                        setSideKeySpaceDrawable(
+                            cachedSpaceDrawable
+                        )
+                        setSideKeyPreviousState(false)
                     }
                 }
             }
@@ -31187,23 +31188,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainView.keyboardViewOrNull?.apply {
                 when (currentInputMode.value) {
                     is InputMode.ModeJapanese -> {
-                        setSideKeySpaceDrawable(
-                            cachedSpaceDrawable
-                        )
                         setSideKeyPreviousState(true)
-                        if (insertString.isNotEmpty()) {
-                            if (insertString.isNotEmpty() && insertString.last()
-                                    .isLatinAlphabet()
-                            ) {
-                                setBackgroundSmallLetterKey(
-                                    cachedEnglishDrawable
-                                )
-                            } else {
-                                setBackgroundSmallLetterKey(
-                                    isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
-                                    isEnglish = false
-                                )
-                            }
+                        setSideKeySpaceDrawable(
+                            if (insertString.isNotEmpty()) cachedHenkanDrawable else cachedSpaceDrawable
+                        )
+                        if (insertString.isNotEmpty() && insertString.last().isHiragana()) {
+                            setBackgroundSmallLetterKey(cachedKanaDrawable)
                         } else {
                             setBackgroundSmallLetterKey(
                                 isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
@@ -31213,40 +31203,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
 
                     is InputMode.ModeEnglish -> {
-                        setSideKeySpaceDrawable(
-                            cachedSpaceDrawable
-                        )
-                        setBackgroundSmallLetterKey(
-                            cachedNumberDrawable
-                        )
-                        setSideKeyPreviousState(false)
+                        setSideKeyPreviousState(true)
+                        setSideKeySpaceDrawable(cachedSpaceDrawable)
+                        if (insertString.isNotEmpty() && insertString.last().isLatinAlphabet()) {
+                            setBackgroundSmallLetterKey(cachedEnglishDrawable)
+                        } else {
+                            setBackgroundSmallLetterKey(
+                                isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
+                                isEnglish = true
+                            )
+                        }
                     }
 
                     is InputMode.ModeNumber -> {
-                        setSideKeyPreviousState(true)
-                        if (insertString.isNotEmpty()) {
-                            setSideKeySpaceDrawable(
-                                cachedHenkanDrawable
-                            )
-                            if (insertString.last().isHiragana()) {
-                                setBackgroundSmallLetterKey(
-                                    cachedKanaDrawable
-                                )
-                            } else {
-                                setBackgroundSmallLetterKey(
-                                    isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
-                                    isEnglish = false
-                                )
-                            }
-                        } else {
-                            setSideKeySpaceDrawable(
-                                cachedSpaceDrawable
-                            )
-                            setBackgroundSmallLetterKey(
-                                isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
-                                isEnglish = false
-                            )
-                        }
+                        setSideKeyPreviousState(false)
+                        setSideKeySpaceDrawable(cachedSpaceDrawable)
+                        setNumberSmallKeyPresentation()
                     }
                 }
             }
@@ -31261,18 +31233,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             floatingKeyboardLayoutBinding.gojuonViewFloating.apply {
                 when (currentInputMode.get()) {
                     InputMode.ModeJapanese -> {
-                        setSideKeySpaceDrawable(cachedSpaceDrawable)
+                        setSideKeySpaceDrawable(
+                            if (insertString.isNotEmpty()) cachedHenkanDrawable else cachedSpaceDrawable
+                        )
                         setSideKeyPreviousState(true)
                     }
                     InputMode.ModeEnglish -> {
                         setSideKeySpaceDrawable(cachedSpaceDrawable)
-                        setSideKeyPreviousState(false)
+                        setSideKeyPreviousState(true)
                     }
                     InputMode.ModeNumber -> {
-                        setSideKeyPreviousState(true)
-                        setSideKeySpaceDrawable(
-                            if (insertString.isNotEmpty()) cachedHenkanDrawable else cachedSpaceDrawable
-                        )
+                        setSideKeySpaceDrawable(cachedSpaceDrawable)
+                        setSideKeyPreviousState(false)
                     }
                 }
             }
@@ -31282,21 +31254,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             Timber.d("setTenkeyIconsInHenkanFloating: ${currentInputMode.value}")
             when (currentInputMode.value) {
                 is InputMode.ModeJapanese -> {
-                    setSideKeySpaceDrawable(
-                        cachedSpaceDrawable
-                    )
                     setSideKeyPreviousState(true)
-                    if (insertString.isNotEmpty()) {
-                        if (insertString.isNotEmpty() && insertString.last().isLatinAlphabet()) {
-                            setBackgroundSmallLetterKey(
-                                cachedEnglishDrawable
-                            )
-                        } else {
-                            setBackgroundSmallLetterKey(
-                                isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
-                                isEnglish = false
-                            )
-                        }
+                    setSideKeySpaceDrawable(
+                        if (insertString.isNotEmpty()) cachedHenkanDrawable else cachedSpaceDrawable
+                    )
+                    if (insertString.isNotEmpty() && insertString.last().isHiragana()) {
+                        setBackgroundSmallLetterKey(cachedKanaDrawable)
                     } else {
                         setBackgroundSmallLetterKey(
                             isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
@@ -31306,40 +31269,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
 
                 is InputMode.ModeEnglish -> {
-                    setSideKeySpaceDrawable(
-                        cachedSpaceDrawable
-                    )
-                    setBackgroundSmallLetterKey(
-                        cachedNumberDrawable
-                    )
-                    setSideKeyPreviousState(false)
+                    setSideKeyPreviousState(true)
+                    setSideKeySpaceDrawable(cachedSpaceDrawable)
+                    if (insertString.isNotEmpty() && insertString.last().isLatinAlphabet()) {
+                        setBackgroundSmallLetterKey(cachedEnglishDrawable)
+                    } else {
+                        setBackgroundSmallLetterKey(
+                            isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
+                            isEnglish = true
+                        )
+                    }
                 }
 
                 is InputMode.ModeNumber -> {
-                    setSideKeyPreviousState(true)
-                    if (insertString.isNotEmpty()) {
-                        setSideKeySpaceDrawable(
-                            cachedHenkanDrawable
-                        )
-                        if (insertString.last().isHiragana()) {
-                            setBackgroundSmallLetterKey(
-                                cachedKanaDrawable
-                            )
-                        } else {
-                            setBackgroundSmallLetterKey(
-                                isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
-                                isEnglish = false
-                            )
-                        }
-                    } else {
-                        setSideKeySpaceDrawable(
-                            cachedSpaceDrawable
-                        )
-                        setBackgroundSmallLetterKey(
-                            isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
-                            isEnglish = false
-                        )
-                    }
+                    setSideKeyPreviousState(false)
+                    setSideKeySpaceDrawable(cachedSpaceDrawable)
+                    setNumberSmallKeyPresentation()
                 }
             }
         }
