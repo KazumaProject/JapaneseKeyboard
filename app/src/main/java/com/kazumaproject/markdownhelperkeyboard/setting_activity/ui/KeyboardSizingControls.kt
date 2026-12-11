@@ -44,7 +44,6 @@ internal class KeyboardSizingControls(
     private val modeSpecific: Boolean = true,
     private val guideControls: Boolean = true,
     private val specialKeyControls: Boolean = false,
-    private val specialLabelScaleControl: Boolean = false,
     private val smallKeyControl: Boolean = false,
     private val read: (KeyboardInputMode, Boolean) -> KeyboardSizingValues,
     private val save: (KeyboardInputMode, SizingField, Float) -> Unit,
@@ -69,7 +68,7 @@ internal class KeyboardSizingControls(
         if (!tenkey || specialKeyControls) {
             put(SizingField.ICON, R.id.sizingIcon to R.id.sizingIconValue)
         }
-        if (!tenkey || specialKeyControls || specialLabelScaleControl) {
+        if (!tenkey || specialKeyControls) {
             put(SizingField.SPECIAL, R.id.sizingSpecial to R.id.sizingSpecialValue)
         }
         if (specialKeyControls) {
@@ -87,7 +86,7 @@ internal class KeyboardSizingControls(
                 SizingField.CENTER -> if (tenkey && guideControls) 4f..40f else 8f..32f
                 SizingField.GUIDE -> 6f..16f
                 SizingField.SMALL_KEY -> 4f..40f
-                SizingField.SPECIAL -> if (specialLabelScaleControl) 60f..150f else 8f..32f
+                SizingField.SPECIAL -> 8f..32f
                 SizingField.ICON -> if (specialKeyControls) 40f..200f else 40f..220f
                 else -> if (tenkey) 60f..140f else 40f..220f
             }
@@ -200,7 +199,6 @@ internal class KeyboardSizingControls(
     private fun usesPercent(field: SizingField): Boolean = when (field) {
         SizingField.WIDTH, SizingField.HEIGHT, SizingField.ICON,
         SizingField.SPECIAL_WIDTH, SizingField.SPECIAL_HEIGHT -> true
-        SizingField.SPECIAL -> specialLabelScaleControl
         else -> false
     }
 

@@ -58,6 +58,11 @@ class TenkeyModeSwitchPreviewAndIconScalesTest {
         assertEquals(175, AppPreference.tenkeySpecialKeyLabelScales.twoStateEnglishReturnPercent)
         assertEquals(125, AppPreference.tenkeySpecialKeyLabelScales.twoStateKanaReturnPercent)
 
+        // Setting an individual key back to 100% must stick instead of falling back to legacy 125%.
+        AppPreference.tenkey_mode_key_kana_return_scale_percent = 100
+        assertEquals(100, AppPreference.tenkeySpecialKeyLabelScales.twoStateKanaReturnPercent)
+        assertEquals(125, AppPreference.tenkeySpecialKeyLabelScales.twoStateModePercent)
+
         AppPreference.resetTenkeySpecialKeyLabelScales()
         val reset = AppPreference.tenkeySpecialKeyLabelScales
         assertEquals(100, reset.threeStateModePercent)
@@ -99,12 +104,13 @@ class TenkeyModeSwitchPreviewAndIconScalesTest {
         assertEquals(View.GONE, returnContainer.visibility)
         assertEquals(1.2f, modeSwitch.labelScale, 0.001f)
 
-        // Switch preview to 2-state: user's actual preference remains true!
+        // Switch preview to 2-state: user's actual preference remains true, return-target toggle stays visible to avoid layout jumps.
         layoutGroup.check(R.id.sizingModeKeyTwoState)
         ShadowLooper.idleMainLooper()
         assertTrue(AppPreference.tenkey_use_three_state_keyboard_preference)
         assertEquals(View.GONE, threeControls.visibility)
         assertEquals(View.VISIBLE, twoControls.visibility)
+        assertEquals(View.VISIBLE, returnContainer.visibility)
         assertEquals(1.3f, modeSwitch.labelScale, 0.001f)
 
         // Verify independent 123 and § scales on side container buttons

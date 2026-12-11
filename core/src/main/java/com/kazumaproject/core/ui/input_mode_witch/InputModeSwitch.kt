@@ -56,6 +56,10 @@ class InputModeSwitch(context: Context, attrs: AttributeSet) :
     private var tenKeyKanaReturnLabelScale: Float? = null
     private var tenKeyEnglishReturnLabelScale: Float? = null
 
+    init {
+        setLabelInkFractions(.85f, .4f)
+    }
+
     fun setInputMode(inputMode: InputMode, isGojuon: Boolean) {
         setInputMode(inputMode, isGojuon, useThreeStateKeyboard = true)
     }
@@ -113,7 +117,10 @@ class InputModeSwitch(context: Context, attrs: AttributeSet) :
             twoStateNumberReturnTarget = numberReturnTarget,
         )
     ) {
-        if (isGojuonMode) return
+        if (isGojuonMode) {
+            labelScale = 1f
+            return
+        }
         val resolved = when {
             useThreeStateKeyboard -> tenKeyThreeStateLabelScale
             resId == R.drawable.input_mode_japanese_select_custom -> tenKeyKanaReturnLabelScale

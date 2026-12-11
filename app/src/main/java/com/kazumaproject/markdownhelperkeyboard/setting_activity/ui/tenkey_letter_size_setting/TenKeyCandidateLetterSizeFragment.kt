@@ -37,6 +37,7 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
     private var previewReturnTarget: TwoStateNumberReturnTarget = TwoStateNumberReturnTarget.Japanese
     private var switchScales: TenKeySpecialKeyLabelScales = TenKeySpecialKeyLabelScales()
     private var suppressInputSwitchRefresh: Boolean = false
+    private var suppressReturnTargetRefresh: Boolean = false
     private var latestPreviewMode: KeyboardInputMode = KeyboardInputMode.HIRAGANA
     private var pendingPreviewSync: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -151,6 +152,7 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
         fun syncSwitchScaleViews() {
             threeStateSwitchControls.visibility = if (previewThreeState) View.VISIBLE else View.GONE
             twoStateSwitchControls.visibility = if (previewThreeState) View.GONE else View.VISIBLE
+            returnTargetContainer.visibility = if (previewThreeState) View.GONE else View.VISIBLE
             switchSliders.forEach { (field, ids) ->
                 val slider = view.findViewById<Slider>(ids.first)
                 val valueText = view.findViewById<TextView>(ids.second)
@@ -251,30 +253,51 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
                     touchChanged = false
                 }
                 valueText.text = getString(R.string.sizing_percent, percent)
+                var rerendered = false
                 when (field) {
-                    SwitchScaleField.KANA_RETURN -> {
-                        previewReturnTarget = TwoStateNumberReturnTarget.Japanese
-                        returnTargetGroup.check(R.id.sizingReturnTargetKana)
-                        controls?.selectMode(KeyboardInputMode.SYMBOLS)
-                        keyboard.setTwoStateNumberReturnTarget(previewReturnTarget)
-                    }
-
-                    SwitchScaleField.ENGLISH_RETURN -> {
-                        previewReturnTarget = TwoStateNumberReturnTarget.English
-                        returnTargetGroup.check(R.id.sizingReturnTargetEnglish)
-                        controls?.selectMode(KeyboardInputMode.SYMBOLS)
-                        keyboard.setTwoStateNumberReturnTarget(previewReturnTarget)
+                    SwitchScaleField.KANA_RETURN, SwitchScaleField.ENGLISH_RETURN -> {
+                        val desiredTarget = if (field == SwitchScaleField.ENGLISH_RETURN) {
+                            TwoStateNumberReturnTarget.English
+                        } else {
+                            TwoStateNumberReturnTarget.Japanese
+                        }
+                        val targetChanged = previewReturnTarget != desiredTarget
+                        val modeChanged = latestPreviewMode != KeyboardInputMode.SYMBOLS
+                        if (targetChanged) {
+                            previewReturnTarget = desiredTarget
+                            suppressReturnTargetRefresh = true
+                            try {
+                                returnTargetGroup.check(
+                                    if (desiredTarget == TwoStateNumberReturnTarget.English) {
+                                        R.id.sizingReturnTargetEnglish
+                                    } else {
+                                        R.id.sizingReturnTargetKana
+                                    }
+                                )
+                            } finally {
+                                suppressReturnTargetRefresh = false
+                            }
+                        }
+                        if (modeChanged) {
+                            controls?.selectMode(KeyboardInputMode.SYMBOLS)
+                            rerendered = true
+                        } else if (targetChanged) {
+                            keyboard.setTwoStateNumberReturnTarget(previewReturnTarget)
+                        }
                     }
 
                     SwitchScaleField.TWO_STATE_MODE -> {
-                        if (keyboard.currentInputMode.value == InputMode.ModeNumber) {
+                        if (latestPreviewMode == KeyboardInputMode.SYMBOLS) {
                             controls?.selectMode(KeyboardInputMode.HIRAGANA)
+                            rerendered = true
                         }
                     }
 
                     else -> Unit
                 }
-                keyboard.setSpecialKeyLabelScales(switchScales)
+                if (!rerendered) {
+                    keyboard.setSpecialKeyLabelScales(switchScales)
+                }
             }
             slider.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
                 override fun onStartTrackingTouch(slider: Slider) = Unit
@@ -323,7 +346,13 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
             } else {
                 TwoStateNumberReturnTarget.Japanese
             }
-            controls?.refreshPreview()
+            if (!suppressReturnTargetRefresh) {
+                if (latestPreviewMode != KeyboardInputMode.SYMBOLS) {
+                    controls?.selectMode(KeyboardInputMode.SYMBOLS)
+                } else {
+                    keyboard.setTwoStateNumberReturnTarget(previewReturnTarget)
+                }
+            }
         }
 
         syncSwitchScaleViews()
@@ -357,8 +386,7 @@ class TenKeyCandidateLetterSizeFragment : Fragment(R.layout.fragment_tenkey_cand
             },
             render = { mode, guides, values ->
                 syncSmallKeyCopy(mode)
-                returnTargetContainer.visibility =
-                    if (!previewThreeState && mode == KeyboardInputMode.SYMBOLS) View.VISIBLE else View.GONE
+                returnTargetContainer.visibility = if (previewThreeState) View.GONE else View.VISIBLE
                 keyboard.setKeyLetterSizeDelta((AppPreference.key_letter_size ?: 0f).toInt())
                 keyboard.setCurrentMode(ModeKeySizing.inputMode(mode))
                 keyboard.setUseThreeStateKeyboard(

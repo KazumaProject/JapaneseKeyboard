@@ -1225,6 +1225,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     val scales = appPreference.tenkeySpecialKeyLabelScales
                     mainLayoutBinding?.keyboardViewOrNull?.setSpecialKeyLabelScales(scales)
                     floatingKeyboardBinding?.keyboardViewFloating?.setSpecialKeyLabelScales(scales)
+                    savedSingleFloatingBinding?.keyboardViewFloating?.setSpecialKeyLabelScales(scales)
                     splitInputs.values.forEach { it.binding.keyboardViewFloating.setSpecialKeyLabelScales(scales) }
                 }
             }
@@ -1232,6 +1233,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 runOnMainThread {
                     mainLayoutBinding?.keyboardViewOrNull?.let(ModeKeySizing::applyTenkeyLetterSizes)
                     floatingKeyboardBinding?.keyboardViewFloating?.let(ModeKeySizing::applyTenkeyLetterSizes)
+                    savedSingleFloatingBinding?.keyboardViewFloating?.let(ModeKeySizing::applyTenkeyLetterSizes)
                     splitInputs.values.forEach { ModeKeySizing.applyTenkeyLetterSizes(it.binding.keyboardViewFloating) }
                 }
             }

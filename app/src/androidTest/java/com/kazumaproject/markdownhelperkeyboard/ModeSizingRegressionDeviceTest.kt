@@ -361,7 +361,17 @@ class ModeSizingRegressionDeviceTest {
         main { reopened.findViewById<View>(R.id.sizingResetAll).performClick() }
         waitFor("tenkey-reset-dialog") { roots().any { it.findViewById<View>(android.R.id.button1)?.let(::shown) == true } }
         main { roots().mapNotNull { it.findViewById<View>(android.R.id.button1) }.first(::shown).performClick() }
-        waitFor("tenkey-switch-label-reset") { !prefs.contains(twoStateKey) }
+        waitFor("tenkey-switch-label-reset") {
+            listOf(
+                AppPreference.TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY,
+                AppPreference.TENKEY_MODE_KEY_THREE_STATE_SCALE_KEY,
+                twoStateKey,
+                kanaReturnKey,
+                AppPreference.TENKEY_MODE_KEY_ENGLISH_RETURN_SCALE_KEY,
+                numberKey,
+                symbolKey,
+            ).none(prefs::contains)
+        }
         assertEquals(100f, main { reopened.findViewById<Slider>(R.id.sizingModeKeyTwoStateScale).value }, .01f)
         main { assertTenkeyLabelScale(reopened.findViewById(R.id.tenkeyLetterSizePreview), 100) }
     }
