@@ -166,4 +166,9 @@ class LearningStrengthPreferenceTest {
             legacySearch.first { it.key == "learn_dictionary_strength_preference" }.category,
         )
     }
+
+    @Test
+    fun symbolLearningIsOptInAndSearchableOnBothScreens() {
+        verifyLearningSwitches(SpecialCandidateKind.SYMBOL)
+    }
 }
