@@ -233,8 +233,6 @@ import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.Clipb
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ItemType
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BunsetsuCandidateResult
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ERA
-import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FULL_WIDTH_SYMBOL
-import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_HALF_WIDTH_SYMBOL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CALCULATION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FORMULA_TEX
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FORMULA_UNICODE
@@ -416,8 +414,11 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIM
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BigramContextReranker
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.PersonalCandidateMerger
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
+import com.kazumaproject.markdownhelperkeyboard.learning.learningReading
 import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LastLearnedCommitGuard
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LearnedCandidateRejectionDetector
@@ -2695,7 +2696,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var enableZenzRightContextPreference: Boolean? = false
 
     private var learnFirstCandidateDictionaryPreference: Boolean? = false
-    private var learnDictionaryAllowMixedSymbolsNumbersPreference: Boolean = true
+    private var learningEligibilityPolicy = LearningEligibilityPolicy()
     private var enablePredictionSearchLearnDictionaryPreference: Boolean? = false
     private var learnPredictionPreference: Int? = 4
     private var userDictionaryPredictionCandidateLimit: Int = 4
@@ -5768,8 +5769,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         enableZenzRightContextPreference = preferences.enableZenzRightContextPreference
         learnFirstCandidateDictionaryPreference =
             preferences.learnFirstCandidateDictionaryPreference
-        learnDictionaryAllowMixedSymbolsNumbersPreference =
-            preferences.learnDictionaryAllowMixedSymbolsNumbersPreference
+        if (learningEligibilityPolicy != preferences.learningEligibilityPolicy) {
+            conversionLearningSession.cancel()
+            clearBigramContextToken()
+            learningEligibilityPolicy = preferences.learningEligibilityPolicy
+        }
         enablePredictionSearchLearnDictionaryPreference =
             preferences.enablePredictionSearchLearnDictionaryPreference
         learnPredictionPreference = preferences.learnPredictionPreference
@@ -8334,7 +8338,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         conversionCandidatesRomajiEnablePreference = null
         enableZenzRightContextPreference = null
         learnFirstCandidateDictionaryPreference = null
-        learnDictionaryAllowMixedSymbolsNumbersPreference = true
+        learningEligibilityPolicy = LearningEligibilityPolicy()
         enablePredictionSearchLearnDictionaryPreference = null
         learnPredictionPreference = null
         userDictionaryPredictionCandidateLimit = 4
@@ -29616,6 +29620,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             originalReading = session.rawInput,
             segments = session.segments.take(focusedIndex + 1),
             complete = nextInput.isEmpty(),
+            explicitlySelectedIndex = focusedIndex,
         )
 
         if (nextInput.isEmpty()) {
@@ -30313,6 +30318,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             requestedIndex = requestedIndex
         ) ?: return
         val candidate = suggestions[selectedIndex]
+        if (SpecialCandidateKind.fromType(candidate.type) != null) {
+            recordSpecialCandidate(
+                candidate, currentInput, currentInputModeForSession, selectedIndex, explicitlySelected = false,
+            )
+            return
+        }
         if (!isAutoCommitLearnableCandidate(candidate)) return
 
         val commitString = getCandidateCommitString(candidate)
@@ -30355,6 +30366,32 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun recordSpecialCandidate(
+        candidate: Candidate,
+        input: String,
+        mode: InputMode,
+        index: Int,
+        explicitlySelected: Boolean,
+    ) {
+        val reading = candidate.learningReading(input)
+        if (reading == null) {
+            conversionLearningSession.cancel()
+            clearBigramContextToken()
+            return
+        }
+        val tail = stringInTail.get()
+        recordCandidateLearning(
+            currentInputMode = mode,
+            originalReading = reading + tail,
+            segmentReading = reading,
+            output = candidate.commitText,
+            candidate = candidate,
+            candidateIndex = index,
+            complete = tail.isEmpty(),
+            explicitlySelected = explicitlySelected,
+        )
+    }
+
     private fun isAutoCommitLearnableCandidate(candidate: Candidate): Boolean =
         when (candidate.type.toInt()) {
             CANDIDATE_TYPE_TEXT_MACRO.toInt(),
@@ -30364,11 +30401,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             CANDIDATE_TYPE_FORMULA_UNICODE.toInt(),
             CANDIDATE_TYPE_FORMULA_TEX.toInt(),
             CANDIDATE_TYPE_KANA_TYPO_CORRECTION.toInt(),
-            11,
-            12,
-            13,
-            CANDIDATE_TYPE_FULL_WIDTH_SYMBOL.toInt(),
-            CANDIDATE_TYPE_HALF_WIDTH_SYMBOL.toInt(),
             14,
             15,
             28,
@@ -30467,6 +30499,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             commitQwertyGlideCandidate(candidate)
             return
         }
+        if (SpecialCandidateKind.fromType(candidate.type) != null) {
+            recordSpecialCandidate(candidate, insertString, currentInputMode, position, explicitlySelected = true)
+            commitAndClearInput(candidate.string)
+            return
+        }
         when (candidate.type.toInt()) {
             CANDIDATE_TYPE_CALCULATION.toInt(),
             CANDIDATE_TYPE_UNIT_CONVERSION.toInt() -> {
@@ -30503,11 +30540,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 commitAndClearInput(candidate.string)
             }
 
-            11,
-            12,
-            13,
-            CANDIDATE_TYPE_FULL_WIDTH_SYMBOL.toInt(),
-            CANDIDATE_TYPE_HALF_WIDTH_SYMBOL.toInt(),
             14,
             28,
             30,
@@ -30575,6 +30607,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         conversionLearningSession.record(
             LearningFragment(
                 reading = segmentReading,
+                candidateType = candidate.type,
                 output = output,
                 candidateScore = candidate.score,
                 candidateIndex = candidateIndex,
@@ -30590,6 +30623,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         originalReading: String,
         segments: List<BunsetsuSegmentState>,
         complete: Boolean,
+        explicitlySelectedIndex: Int? = null,
     ) {
         if (!isLearningWriteEnabled()) {
             conversionLearningSession.cancel()
@@ -30597,9 +30631,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val skippedTopLearned = mutableListOf<Pair<String, String>>()
         conversionLearningSession.beginIfNeeded(originalReading)
-        segments.forEach { segment ->
+        segments.forEachIndexed { index, segment ->
             val candidate = segment.overrideDisplayCandidate
-                ?: segment.candidates.getOrNull(segment.selectedIndex)
+                ?: segment.candidates.getOrNull(segment.selectedIndex)?.takeIf { it.string == segment.displayText }
             if (segment.selectedIndex > 0) {
                 LearnedCandidateRejectionDetector.findSkippedTopLearnedCandidate(
                     reading = segment.reading,
@@ -30608,15 +30642,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     displayedCandidates = segment.candidates,
                 )?.let { skippedTopLearned += it }
             }
+            val reading = if (candidate != null && SpecialCandidateKind.fromType(candidate.type) != null) {
+                candidate.learningReading(segment.reading).orEmpty()
+            } else {
+                segment.reading
+            }
             conversionLearningSession.record(
                 LearningFragment(
-                    reading = segment.reading,
+                    reading = reading,
+                    candidateType = candidate?.type,
                     output = segment.displayText,
                     candidateScore = candidate?.score ?: 3000,
                     candidateIndex = segment.selectedIndex,
                     leftId = candidate?.leftId,
                     rightId = candidate?.rightId,
-                    explicitlySelected = segment.overrideDisplayCandidate != null,
+                    explicitlySelected = segment.overrideDisplayCandidate != null || index == explicitlySelectedIndex,
                 )
             )
         }
@@ -30635,8 +30675,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val completed = conversionLearningSession.finishWithContext(
             learnFirstCandidate = learnFirstCandidateDictionaryPreference == true,
             learningStrength = learningStrength,
-        ) ?: return
-        val allowMixedSymbolsAndNumbers = learnDictionaryAllowMixedSymbolsNumbersPreference
+            policy = if (::kanaKanjiEngine.isInitialized) {
+                learningEligibilityPolicy.copy(
+                    emoticons = kanaKanjiEngine.emoticonSurfaces,
+                    symbolReadings = kanaKanjiEngine.symbolReadings,
+                )
+            } else {
+                learningEligibilityPolicy
+            },
+        ) ?: run {
+            clearBigramContextToken()
+            return
+        }
         val nowMs = System.currentTimeMillis()
         val rollbackPlan = synchronized(lastLearnedCommitGuard) {
             lastLearnedCommitGuard.consumeRollbackIfCorrected(
@@ -30662,7 +30712,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             nextOut = firstPair.second,
                         )
                     )
-                    if (completed.segmentPairs.size > 1) {
+                    if (completed.segmentPairs.size > 1 && completed.canLearnPhraseContext) {
                         add(
                             LearnBigramRepository.Transition(
                                 prevOut = previousBigramToken,
@@ -30673,8 +30723,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
                 for (index in 0 until completed.segmentPairs.lastIndex) {
-                    val prevSeg = completed.segmentPairs[index]
-                    val nextSeg = completed.segmentPairs[index + 1]
+                    val prevSeg = completed.segmentPairs[index] ?: continue
+                    val nextSeg = completed.segmentPairs[index + 1] ?: continue
                     add(
                         LearnBigramRepository.Transition(
                             prevOut = prevSeg.second,
@@ -30687,8 +30737,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             emptyList()
         }
-        val nextBigramToken = completed.segmentPairs.lastOrNull()?.second ?: completed.completeOutput
-        if (allowBigramWrite && nextBigramToken.isNotBlank()) {
+        val nextBigramToken = completed.segmentPairs.lastOrNull()?.second
+        if (allowBigramWrite && !nextBigramToken.isNullOrBlank()) {
             lastCommittedTokenForBigram = nextBigramToken
             lastCommittedTokenForBigramAtMs = nowMs
             lastCommittedBigramConnectionIdentity = currentConnectionIdentity
@@ -30705,13 +30755,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                     }
                 }
-                val insertedKeys = learnRepository.upsertLearnedDataBatchWithResult(
-                    learnDataList = completed.entries,
-                    allowJapaneseWithSymbolsAndNumbers = allowMixedSymbolsAndNumbers,
-                    nowMs = nowMs,
-                )
+                val insertedKeys = learnRepository.upsertCompletedSession(completed, nowMs)
                 if (bigramTransitions.isNotEmpty() && ::learnBigramRepository.isInitialized) {
-                    learnBigramRepository.recordBigrams(bigramTransitions, nowMs = nowMs)
+                    // Only CONTEXT segments reach this list. Standalone and disabled ones are boundaries.
+                    learnBigramRepository.recordBigrams(bigramTransitions, nowMs = nowMs, allowSpecialTokens = true)
                 }
                 val recordedEntries = completed.entries.map { entry ->
                     LastLearnedCommitGuard.RecordedEntry(

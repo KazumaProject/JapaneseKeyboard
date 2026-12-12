@@ -3,10 +3,13 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 import android.content.Context
 import androidx.preference.ListPreference
 import androidx.preference.PreferenceManager
+import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferencesSnapshot
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningMode
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,6 +32,53 @@ class LearningStrengthPreferenceTest {
         context = ApplicationProvider.getApplicationContext()
         PreferenceManager.getDefaultSharedPreferences(context).edit().clear().commit()
         AppPreference.init(context)
+    }
+
+    private fun verifyLearningSwitches(kind: SpecialCandidateKind) {
+        val manager = PreferenceManager(context)
+        val screen = manager.inflateFromResource(context, R.xml.pref_dictionary, null)
+        manager.setPreferences(screen)
+        screen.onAttached()
+        val parent = requireNotNull(screen.findPreference<SwitchPreferenceCompat>(kind.enabledKey))
+        val child = requireNotNull(screen.findPreference<SwitchPreferenceCompat>(kind.standaloneKey))
+        val strengthKey = "learn_dictionary_strength_preference"
+        assertEquals(screen.findPreference<ListPreference>(strengthKey)!!.parent, parent.parent)
+        assertEquals(parent.parent, child.parent)
+        assertEquals(parent.order + 1, child.order)
+        assertEquals(parent.key, child.dependency)
+        assertFalse(parent.isChecked)
+        assertTrue(child.isChecked)
+        assertFalse(child.isEnabled)
+        fun mode() = ImePreferencesSnapshot.from(AppPreference).learningEligibilityPolicy.modes.getValue(kind)
+        assertEquals(LearningMode.OFF, mode())
+        parent.isChecked = true
+        assertEquals(LearningMode.STANDALONE, mode())
+        assertTrue(child.isEnabled)
+        parent.isEnabled = false
+        assertFalse(child.isEnabled)
+        parent.isEnabled = true
+        child.isChecked = false
+        assertEquals(LearningMode.CONTEXT, mode())
+        parent.isChecked = false
+        assertEquals(LearningMode.OFF, mode())
+        parent.isChecked = true
+        assertEquals(LearningMode.CONTEXT, mode())
+        val policy = ImePreferencesSnapshot.from(AppPreference).learningEligibilityPolicy
+        assertTrue(policy.modes.filterKeys { it != kind }.values.all { it == LearningMode.OFF })
+        for (scope in SettingSearchScope.entries) {
+            val index = SettingSearchIndex.searchable(context, scope)
+            for (key in listOf(parent.key, child.key)) {
+                val result = index.single { it.key == key }
+                assertEquals(SettingCategory.DICTIONARY, result.category)
+                val destination = result.destination as SettingDestinationType.NavDestination
+                assertEquals(key, destination.highlightPreferenceKey)
+                if (scope == SettingSearchScope.LEGACY_TABS) {
+                    val related = requireNotNull(result.legacyTarget).relatedPreferenceKeys
+                    assertTrue(strengthKey in related)
+                    if (key == child.key) assertTrue(parent.key in related)
+                }
+            }
+        }
     }
 
     @Test
@@ -110,5 +160,10 @@ class LearningStrengthPreferenceTest {
             SettingCategory.DICTIONARY,
             legacySearch.first { it.key == "learn_dictionary_strength_preference" }.category,
         )
+    }
+
+    @Test
+    fun symbolLearningIsOptInAndSearchableOnBothScreens() {
+        verifyLearningSwitches(SpecialCandidateKind.SYMBOL)
     }
 }

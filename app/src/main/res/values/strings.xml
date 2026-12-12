@@ -230,7 +230,8 @@
     <string name="category_ng_word_summary">You can register words by long-pressing a conversion candidate.</string>
     <string name="category_learning_dictionary_title">Learning Dictionary</string>
     <string name="learn_dictionary_allow_mixed_symbols_numbers_title">Learn Japanese containing symbols and numbers</string>
-    <string name="learn_dictionary_allow_mixed_symbols_numbers_summary">Learn mixed phrases such as “令和8年” while excluding candidates made only of symbols or numbers.</string>
+    <string name="learn_dictionary_allow_mixed_symbols_numbers_summary">Learn words that combine letters with symbols or numbers, such as “令和8年”. Numbers alone are excluded.</string>
+    <string name="learn_dictionary_standalone_summary">Use the full reading even for predictions. Do not learn phrases or associations with surrounding words.</string>
     <string name="category_user_dictionary_title">User Dictionary</string>
     <string name="dictionary_candidate_label_category_title">Candidate labels</string>
     <string name="show_dictionary_candidate_labels_title">Show dictionary candidate labels</string>
@@ -381,6 +382,9 @@
     <string name="learn_dictionary_strength_summary_medium">Medium — Balanced learning that prioritizes repeated choices while avoiding one-shot noise</string>
     <string name="learn_dictionary_strength_summary_low">Low — Prioritizes dictionary and context, gently boosting frequent words</string>
     <string name="learn_dictionary_strength_summary_off">Off — Disables saving and showing learned candidates</string>
+    <string name="learn_dictionary_symbol_title">Learn symbols</string>
+    <string name="learn_dictionary_symbol_summary">Learn symbols selected during conversion, such as “ほし → ★”.</string>
+    <string name="learn_dictionary_symbol_standalone_title">Learn symbols only as standalone readings</string>
     <string name="incognito_mode_detection_title">Detect incognito mode</string>
     <string name="incognito_mode_detection_summary_on">When an app requests no personalized learning, show the incognito icon and do not save new learning data.</string>
     <string name="incognito_mode_detection_summary_off">Ignore no-personalized-learning requests from the input field.</string>

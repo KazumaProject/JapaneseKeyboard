@@ -1112,6 +1112,18 @@
             app:defaultValue="true"
             app:summary="@string/learn_dictionary_allow_mixed_symbols_numbers_summary" />
 
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="learn_dictionary_symbol_preference"
+            android:title="@string/learn_dictionary_symbol_title"
+            app:summary="@string/learn_dictionary_symbol_summary" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:dependency="learn_dictionary_symbol_preference"
+            android:key="learn_dictionary_symbol_standalone_preference"
+            android:title="@string/learn_dictionary_symbol_standalone_title"
+            app:summary="@string/learn_dictionary_standalone_summary" />
 
 
 

@@ -1590,6 +1590,7 @@ class KanaKanjiEngine {
         this@KanaKanjiEngine.emoticonSuccinctBitVectorTokenArray =
             emoticonSuccinctBitVectorTokenArray
         this@KanaKanjiEngine.emoticonSuccinctBitVectorTangoLBS = emoticonSuccinctBitVectorTangoLBS
+        emoticonSurfaces = readEmoticonSurfaces()
 
         /** Symbol **/
         this@KanaKanjiEngine.symbolTangoTrie = symbolTangoTrie
@@ -1599,6 +1600,7 @@ class KanaKanjiEngine {
         this@KanaKanjiEngine.symbolSuccinctBitVectorIsLeafYomi = symbolSuccinctBitVectorIsLeafYomi
         this@KanaKanjiEngine.symbolSuccinctBitVectorTokenArray = symbolSuccinctBitVectorTokenArray
         this@KanaKanjiEngine.symbolSuccinctBitVectorTangoLBS = symbolSuccinctBitVectorTangoLBS
+        symbolReadings = readSymbolReadings()
 
         /** Reading Correction **/
         this@KanaKanjiEngine.readingCorrectionTangoTrie = readingCorrectionTangoTrie
@@ -1675,6 +1677,7 @@ class KanaKanjiEngine {
         emoticonSuccinctBitVectorIsLeafYomi = data.succinctBitVectorIsLeafYomi
         emoticonSuccinctBitVectorTokenArray = data.succinctBitVectorTokenArray
         emoticonSuccinctBitVectorTangoLBS = data.succinctBitVectorTangoLBS
+        emoticonSurfaces = readEmoticonSurfaces()
     }
 
     private fun assignSymbolDictionary(data: TripleDictionaryData) {
@@ -1685,6 +1688,7 @@ class KanaKanjiEngine {
         symbolSuccinctBitVectorIsLeafYomi = data.succinctBitVectorIsLeafYomi
         symbolSuccinctBitVectorTokenArray = data.succinctBitVectorTokenArray
         symbolSuccinctBitVectorTangoLBS = data.succinctBitVectorTangoLBS
+        symbolReadings = readSymbolReadings()
     }
 
     private fun assignReadingCorrectionDictionary(data: TripleDictionaryData) {
@@ -5608,14 +5612,46 @@ class KanaKanjiEngine {
         )
     }.sortByEmojiCategory()
 
-    fun getSymbolEmoticonCandidates(): List<Emoticon> = emoticonTokenArray.getNodeIds().map {
-        emoticonTangoTrie.getLetterShortArray(
-            it, emoticonSuccinctBitVectorTangoLBS
-        )
-    }.distinct().map { symbol ->
+    // The category map covers only some dictionary entries. Keep the active surfaces, including
+    // uncategorized faces, so learned candidates can be recognized after losing their source ID.
+    @Volatile
+    internal var emoticonSurfaces: Set<String> = emptySet()
+        private set
+
+    private fun readEmoticonSurfaces(): Set<String> =
+        emoticonTokenArray.getNodeIds().mapTo(linkedSetOf()) {
+            emoticonTangoTrie.getLetterShortArray(it, emoticonSuccinctBitVectorTangoLBS)
+        }
+
+    fun getSymbolEmoticonCandidates(): List<Emoticon> = emoticonSurfaces.map { symbol ->
         Emoticon(
             symbol = symbol, category = symbol.toEmoticonCategory()
         )
+    }
+
+    // Some symbol surfaces are also ordinary words or emoji. Index the actual reading
+    // pairs on dictionary load, including replacements, outside the IME commit path.
+    @Volatile
+    internal var symbolReadings: Map<String, Set<String>> = emptyMap()
+        private set
+
+    private fun readSymbolReadings(): Map<String, Set<String>> {
+        val readings = mutableMapOf<String, MutableSet<String>>()
+        symbolYomiTrie.forEachPredictiveMatch(
+            "", Int.MAX_VALUE, symbolSuccinctBitVectorLBSYomi, symbolSuccinctBitVectorIsLeafYomi,
+        ) { reading, termId ->
+            symbolTokenArray.forEachDictionaryByYomiTermId(
+                termId, symbolSuccinctBitVectorTokenArray,
+            ) { _, _, nodeId ->
+                val surface = when (nodeId) {
+                    -2 -> reading
+                    -1 -> reading.hiraToKata()
+                    else -> symbolTangoTrie.getLetterShortArray(nodeId, symbolSuccinctBitVectorTangoLBS)
+                }
+                readings.getOrPut(surface) { mutableSetOf() }.add(reading)
+            }
+        }
+        return readings
     }
 
     fun getSymbolCandidates(): List<Symbol> {
@@ -5886,6 +5922,7 @@ class KanaKanjiEngine {
                     },
                     type = type,
                     length = yomi.length.toUByte(),
+                    yomi = yomi.takeIf { it.length > input.length },
                     score = entry.wordCost.toInt() + predictionConfig.completionPenalty(
                         inputLength = input.length,
                         readingLength = yomi.length,

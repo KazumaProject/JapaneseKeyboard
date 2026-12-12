@@ -232,7 +232,8 @@
     <string name="category_ng_word_summary">変換候補を長押しで登録できます。</string>
     <string name="category_learning_dictionary_title">学習辞書</string>
     <string name="learn_dictionary_allow_mixed_symbols_numbers_title">記号・数字を含む日本語を学習</string>
-    <string name="learn_dictionary_allow_mixed_symbols_numbers_summary">「令和8年」などを学習します。記号・数字だけの候補は学習しません。</string>
+    <string name="learn_dictionary_allow_mixed_symbols_numbers_summary">「令和8年」など、文字と記号・数字が混ざった語を学習します。数字だけの候補は対象外です。</string>
+    <string name="learn_dictionary_standalone_summary">予測から選んでも候補の読み全体で学習し、前後の語とはつなげません。</string>
     <string name="category_user_dictionary_title">ユーザー辞書</string>
     <string name="dictionary_candidate_label_category_title">候補ラベル</string>
     <string name="show_dictionary_candidate_labels_title">辞書候補のラベルを表示</string>
@@ -375,6 +376,9 @@
     <string name="learn_dictionary_strength_summary_medium">中 — 繰り返し使う語をバランスよく優先し、1回きりの誤学習を抑えます</string>
     <string name="learn_dictionary_strength_summary_low">低 — 辞書と文脈を優先しつつ、よく使う語だけを控えめに後押しします</string>
     <string name="learn_dictionary_strength_summary_off">なし — 学習の記録と候補への反映を停止します</string>
+    <string name="learn_dictionary_symbol_title">記号を学習</string>
+    <string name="learn_dictionary_symbol_summary">「ほし → ★」のように、変換で選んだ記号を学習します。</string>
+    <string name="learn_dictionary_symbol_standalone_title">記号は単体の読みだけで学習</string>
     <string name="incognito_mode_detection_title">シークレットモードの検知</string>
     <string name="incognito_mode_detection_summary_on">入力先が個人用学習の無効化を要求したとき、アイコンを表示し、新しい学習を保存しません。</string>
     <string name="incognito_mode_detection_summary_off">入力先からの個人用学習無効化要求を無視します。</string>
