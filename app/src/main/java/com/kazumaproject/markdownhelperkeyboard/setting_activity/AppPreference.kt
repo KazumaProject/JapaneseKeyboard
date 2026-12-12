@@ -13,6 +13,7 @@ import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.core.domain.flick.TfbiDiagonalRecognitionMode
 import com.kazumaproject.core.data.popup.TfbiFlickStartPositionMode
 import com.kazumaproject.core.data.popup.TfbiPopupPresentationMode
+import com.kazumaproject.core.ui.input_mode_witch.TenKeySpecialKeyLabelScales
 import com.kazumaproject.custom_keyboard.data.CircularFlickDirection
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.custom_keyboard.data.TfbiFlickRotation
@@ -174,6 +175,12 @@ object AppPreference {
     const val TENKEY_USE_THREE_STATE_KEY = "tenkey_use_three_state_keyboard_preference"
     const val TENKEY_NUMBER_SYMBOL_KEY_GAP_KEY = "tenkey_number_symbol_key_gap_preference"
     const val TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY = "tenkey_special_key_label_scale_percent"
+    const val TENKEY_MODE_KEY_THREE_STATE_SCALE_KEY = "tenkey_mode_key_three_state_scale_percent"
+    const val TENKEY_MODE_KEY_TWO_STATE_SCALE_KEY = "tenkey_mode_key_two_state_scale_percent"
+    const val TENKEY_MODE_KEY_KANA_RETURN_SCALE_KEY = "tenkey_mode_key_kana_return_scale_percent"
+    const val TENKEY_MODE_KEY_ENGLISH_RETURN_SCALE_KEY = "tenkey_mode_key_english_return_scale_percent"
+    const val TENKEY_NUMBER_SWITCH_KEY_SCALE_KEY = "tenkey_number_switch_key_scale_percent"
+    const val TENKEY_SYMBOL_SWITCH_KEY_SCALE_KEY = "tenkey_symbol_switch_key_scale_percent"
     const val SUMIRE_KEYMAP_GUIDE_JAPANESE_KEY = "sumire_keymap_guide_japanese"
     const val SUMIRE_KEYMAP_GUIDE_ENGLISH_KEY = "sumire_keymap_guide_english"
     const val SUMIRE_KEYMAP_GUIDE_NUMBER_KEY = "sumire_keymap_guide_number"
@@ -3764,11 +3771,99 @@ object AppPreference {
         }
 
     var tenkey_special_key_label_scale_percent: Int
-        get() = preferences.getInt(TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY, 100).coerceIn(60, 150)
+        get() = preferences.getInt(
+            TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY,
+            TenKeySpecialKeyLabelScales.DEFAULT_PERCENT,
+        ).coerceIn(TenKeySpecialKeyLabelScales.MIN_PERCENT, TenKeySpecialKeyLabelScales.MAX_PERCENT)
         set(value) = preferences.edit {
-            if (value == 100) it.remove(TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY)
-            else it.putInt(TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY, value.coerceIn(60, 150))
+            if (value == TenKeySpecialKeyLabelScales.DEFAULT_PERCENT) {
+                it.remove(TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY)
+            } else {
+                it.putInt(
+                    TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY,
+                    value.coerceIn(
+                        TenKeySpecialKeyLabelScales.MIN_PERCENT,
+                        TenKeySpecialKeyLabelScales.MAX_PERCENT,
+                    ),
+                )
+            }
         }
+
+    private fun readTenkeySwitchScale(key: String): Int =
+        if (preferences.contains(key)) {
+            preferences.getInt(key, tenkey_special_key_label_scale_percent).coerceIn(
+                TenKeySpecialKeyLabelScales.MIN_PERCENT,
+                TenKeySpecialKeyLabelScales.MAX_PERCENT,
+            )
+        } else {
+            tenkey_special_key_label_scale_percent
+        }
+
+    private fun writeTenkeySwitchScale(key: String, value: Int) {
+        preferences.edit {
+            it.putInt(
+                key,
+                value.coerceIn(
+                    TenKeySpecialKeyLabelScales.MIN_PERCENT,
+                    TenKeySpecialKeyLabelScales.MAX_PERCENT,
+                ),
+            )
+        }
+    }
+
+    var tenkey_mode_key_three_state_scale_percent: Int
+        get() = readTenkeySwitchScale(TENKEY_MODE_KEY_THREE_STATE_SCALE_KEY)
+        set(value) = writeTenkeySwitchScale(TENKEY_MODE_KEY_THREE_STATE_SCALE_KEY, value)
+
+    var tenkey_mode_key_two_state_scale_percent: Int
+        get() = readTenkeySwitchScale(TENKEY_MODE_KEY_TWO_STATE_SCALE_KEY)
+        set(value) = writeTenkeySwitchScale(TENKEY_MODE_KEY_TWO_STATE_SCALE_KEY, value)
+
+    var tenkey_mode_key_kana_return_scale_percent: Int
+        get() = readTenkeySwitchScale(TENKEY_MODE_KEY_KANA_RETURN_SCALE_KEY)
+        set(value) = writeTenkeySwitchScale(TENKEY_MODE_KEY_KANA_RETURN_SCALE_KEY, value)
+
+    var tenkey_mode_key_english_return_scale_percent: Int
+        get() = readTenkeySwitchScale(TENKEY_MODE_KEY_ENGLISH_RETURN_SCALE_KEY)
+        set(value) = writeTenkeySwitchScale(TENKEY_MODE_KEY_ENGLISH_RETURN_SCALE_KEY, value)
+
+    var tenkey_number_switch_key_scale_percent: Int
+        get() = readTenkeySwitchScale(TENKEY_NUMBER_SWITCH_KEY_SCALE_KEY)
+        set(value) = writeTenkeySwitchScale(TENKEY_NUMBER_SWITCH_KEY_SCALE_KEY, value)
+
+    var tenkey_symbol_switch_key_scale_percent: Int
+        get() = readTenkeySwitchScale(TENKEY_SYMBOL_SWITCH_KEY_SCALE_KEY)
+        set(value) = writeTenkeySwitchScale(TENKEY_SYMBOL_SWITCH_KEY_SCALE_KEY, value)
+
+    val tenkeySpecialKeyLabelScales: TenKeySpecialKeyLabelScales
+        get() = TenKeySpecialKeyLabelScales(
+            threeStateModePercent = tenkey_mode_key_three_state_scale_percent,
+            twoStateModePercent = tenkey_mode_key_two_state_scale_percent,
+            twoStateKanaReturnPercent = tenkey_mode_key_kana_return_scale_percent,
+            twoStateEnglishReturnPercent = tenkey_mode_key_english_return_scale_percent,
+            numberKeyPercent = tenkey_number_switch_key_scale_percent,
+            symbolKeyPercent = tenkey_symbol_switch_key_scale_percent,
+        )
+
+    fun resetTenkeySpecialKeyLabelScales() {
+        preferences.edit { editor ->
+            editor.remove(TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY)
+            editor.remove(TENKEY_MODE_KEY_THREE_STATE_SCALE_KEY)
+            editor.remove(TENKEY_MODE_KEY_TWO_STATE_SCALE_KEY)
+            editor.remove(TENKEY_MODE_KEY_KANA_RETURN_SCALE_KEY)
+            editor.remove(TENKEY_MODE_KEY_ENGLISH_RETURN_SCALE_KEY)
+            editor.remove(TENKEY_NUMBER_SWITCH_KEY_SCALE_KEY)
+            editor.remove(TENKEY_SYMBOL_SWITCH_KEY_SCALE_KEY)
+        }
+    }
+
+    fun isTenkeySpecialKeyLabelScaleKey(key: String): Boolean = key == TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY ||
+        key == TENKEY_MODE_KEY_THREE_STATE_SCALE_KEY ||
+        key == TENKEY_MODE_KEY_TWO_STATE_SCALE_KEY ||
+        key == TENKEY_MODE_KEY_KANA_RETURN_SCALE_KEY ||
+        key == TENKEY_MODE_KEY_ENGLISH_RETURN_SCALE_KEY ||
+        key == TENKEY_NUMBER_SWITCH_KEY_SCALE_KEY ||
+        key == TENKEY_SYMBOL_SWITCH_KEY_SCALE_KEY
 
     var gojuon_key_width_scale_percent: Int
         get() = preferences.getInt("gojuon_key_width_scale_percent", 100).coerceIn(60, 140)
@@ -3854,9 +3949,39 @@ object AppPreference {
             (mode?.let { listOf(it) } ?: KeyboardInputMode.entries).forEach { inputMode ->
                 editor.remove(modeKeySizeKey(surface, inputMode, false))
                 editor.remove(modeKeySizeKey(surface, inputMode, true))
+                if (surface == "tenkey") {
+                    editor.remove(tenkeySmallKeySizeKey(inputMode))
+                }
             }
         }
     }
+
+    fun tenkeySmallKeySize(mode: KeyboardInputMode): Float? {
+        val key = tenkeySmallKeySizeKey(mode)
+        return if (preferences.contains(key)) preferences.getFloat(key, 0f).takeIf { it.isFinite() }
+        else null
+    }
+
+    fun setTenkeySmallKeySize(mode: KeyboardInputMode, size: Float?) {
+        preferences.edit {
+            val key = tenkeySmallKeySizeKey(mode)
+            if (size == null) it.remove(key)
+            else {
+                require(size.isFinite())
+                it.putFloat(key, size.coerceIn(4f, 40f))
+            }
+        }
+    }
+
+    fun isTenkeyLetterSizeKey(key: String): Boolean =
+        KeyboardInputMode.entries.any { mode ->
+            key == modeKeySizeKey("tenkey", mode, false) ||
+                key == modeKeySizeKey("tenkey", mode, true) ||
+                key == tenkeySmallKeySizeKey(mode)
+        } || key == KEY_LETTER_SIZE.first
+
+    private fun tenkeySmallKeySizeKey(mode: KeyboardInputMode): String =
+        "tenkey_${mode.name.lowercase(java.util.Locale.ROOT)}_small_key_text_size_sp"
 
     private fun modeKeySizeKey(surface: String, mode: KeyboardInputMode, guide: Boolean): String {
         require(surface == "tenkey" || surface == "sumire" || surface == "gojuon")

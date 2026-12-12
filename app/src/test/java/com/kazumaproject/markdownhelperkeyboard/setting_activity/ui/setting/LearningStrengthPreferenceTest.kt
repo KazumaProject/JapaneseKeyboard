@@ -97,6 +97,11 @@ class LearningStrengthPreferenceTest {
     }
 
     @Test
+    fun emojiLearningIsOptInAndSearchableOnBothScreens() {
+        verifyLearningSwitches(SpecialCandidateKind.EMOJI)
+    }
+
+    @Test
     fun existingUsersMigrateToHighWhenEnabledAndOffWhenDisabled() {
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
 
@@ -165,5 +170,10 @@ class LearningStrengthPreferenceTest {
             SettingCategory.DICTIONARY,
             legacySearch.first { it.key == "learn_dictionary_strength_preference" }.category,
         )
+    }
+
+    @Test
+    fun symbolLearningIsOptInAndSearchableOnBothScreens() {
+        verifyLearningSwitches(SpecialCandidateKind.SYMBOL)
     }
 }
