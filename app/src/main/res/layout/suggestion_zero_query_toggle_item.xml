@@ -9,6 +9,7 @@
 
     <ImageView
         android:id="@+id/suggestion_zero_query_toggle_icon"
+        android:importantForAccessibility="no"
         android:layout_width="36dp"
         android:layout_height="36dp"
         android:layout_gravity="center"
@@ -16,7 +17,7 @@
         android:contentDescription="@null"
         android:padding="6dp"
         android:scaleType="fitCenter"
-        android:src="@drawable/more_horiz_24px" />
+        android:src="@drawable/shortcut_grid_24" />
 
     <View
         android:id="@+id/suggestion_zero_query_toggle_divider"

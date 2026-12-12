@@ -2655,9 +2655,9 @@ class SuggestionAdapter internal constructor(
             }
         }
         val iconResId = if (item.zeroQueryVisible) {
-            R.drawable.more_horiz_24px
+            R.drawable.shortcut_grid_24
         } else {
-            com.kazumaproject.core.R.drawable.swap_horiz_24px
+            com.kazumaproject.core.R.drawable.outline_arrow_left_alt_24
         }
         val contentDescriptionResId = if (item.zeroQueryVisible) {
             R.string.zero_query_toggle_show_empty_content_description
@@ -2692,6 +2692,7 @@ class SuggestionAdapter internal constructor(
         holder.itemView.contentDescription = description
         holder.itemView.isPressed = false
         holder.itemView.setOnClickListener {
+            if (item !in lastSubmittedDisplayItems) return@setOnClickListener
             onZeroQueryCloseClickListener?.invoke()
         }
         holder.itemView.setOnLongClickListener {

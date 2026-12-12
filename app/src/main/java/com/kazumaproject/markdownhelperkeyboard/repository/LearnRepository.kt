@@ -8,6 +8,7 @@ import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnDao
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
 import com.kazumaproject.markdownhelperkeyboard.learning.model.LearnResult
+import com.kazumaproject.markdownhelperkeyboard.learning.session.CompletedLearningSession
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LastLearnedCommitGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -248,6 +249,19 @@ class LearnRepository @Inject constructor(
                 allowJapaneseWithSymbolsAndNumbers = allowJapaneseWithSymbolsAndNumbers,
             )
         }
+        return upsertEligibleEntries(eligibleEntries, nowMs)
+    }
+
+    // The session already checked the source types, which LearnEntity does not retain.
+    internal suspend fun upsertCompletedSession(
+        session: CompletedLearningSession,
+        nowMs: Long,
+    ): Set<Pair<String, String>> = upsertEligibleEntries(session.entries, nowMs)
+
+    private suspend fun upsertEligibleEntries(
+        eligibleEntries: List<LearnEntity>,
+        nowMs: Long,
+    ): Set<Pair<String, String>> {
         if (eligibleEntries.isEmpty()) return emptySet()
         val (stampedEntries, insertedKeys) = eventSeqMutex.withLock {
             ensureEventSeqInitializedLocked()

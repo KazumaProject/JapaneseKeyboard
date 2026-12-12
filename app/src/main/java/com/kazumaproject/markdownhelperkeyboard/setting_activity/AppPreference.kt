@@ -13,6 +13,7 @@ import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.core.domain.flick.TfbiDiagonalRecognitionMode
 import com.kazumaproject.core.data.popup.TfbiFlickStartPositionMode
 import com.kazumaproject.core.data.popup.TfbiPopupPresentationMode
+import com.kazumaproject.core.ui.input_mode_witch.TenKeySpecialKeyLabelScales
 import com.kazumaproject.custom_keyboard.data.CircularFlickDirection
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.custom_keyboard.data.TfbiFlickRotation
@@ -28,7 +29,10 @@ import com.kazumaproject.markdownhelperkeyboard.converter.utility.UnitTargetSett
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.UtilityCandidateConfig
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.CinematicWaveSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectQuality
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningMode
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectType
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SprayPaintSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
@@ -130,6 +134,7 @@ object AppPreference {
     const val SHORTCUT_TOOLBAR_ICON_SIZE_DEFAULT_DP = 28
     const val SHORTCUT_TOOLBAR_ICON_SIZE_MIN_DP = 18
     const val SHORTCUT_TOOLBAR_ICON_SIZE_MAX_DP = 56
+    const val DEFAULT_LEARN_PREDICTION_START = 2
     const val PREDICTION_LOOKAHEAD_CHARACTER_COUNT_MIN =
         PredictionConfig.MIN_LOOKAHEAD_CHARACTER_COUNT
     const val PREDICTION_LOOKAHEAD_CHARACTER_COUNT_MAX =
@@ -171,6 +176,12 @@ object AppPreference {
     const val TENKEY_USE_THREE_STATE_KEY = "tenkey_use_three_state_keyboard_preference"
     const val TENKEY_NUMBER_SYMBOL_KEY_GAP_KEY = "tenkey_number_symbol_key_gap_preference"
     const val TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY = "tenkey_special_key_label_scale_percent"
+    const val TENKEY_MODE_KEY_THREE_STATE_SCALE_KEY = "tenkey_mode_key_three_state_scale_percent"
+    const val TENKEY_MODE_KEY_TWO_STATE_SCALE_KEY = "tenkey_mode_key_two_state_scale_percent"
+    const val TENKEY_MODE_KEY_KANA_RETURN_SCALE_KEY = "tenkey_mode_key_kana_return_scale_percent"
+    const val TENKEY_MODE_KEY_ENGLISH_RETURN_SCALE_KEY = "tenkey_mode_key_english_return_scale_percent"
+    const val TENKEY_NUMBER_SWITCH_KEY_SCALE_KEY = "tenkey_number_switch_key_scale_percent"
+    const val TENKEY_SYMBOL_SWITCH_KEY_SCALE_KEY = "tenkey_symbol_switch_key_scale_percent"
     const val SUMIRE_KEYMAP_GUIDE_JAPANESE_KEY = "sumire_keymap_guide_japanese"
     const val SUMIRE_KEYMAP_GUIDE_ENGLISH_KEY = "sumire_keymap_guide_english"
     const val SUMIRE_KEYMAP_GUIDE_NUMBER_KEY = "sumire_keymap_guide_number"
@@ -269,6 +280,7 @@ object AppPreference {
         Pair("suppress_hentaigana_candidates_preference", false)
     const val ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY =
         "zero_query_display_as_normal_candidate_preference"
+    const val ZERO_QUERY_TOGGLE_VISIBILITY_KEY = "zero_query_toggle_visibility_preference"
     private val ZERO_QUERY_SUGGESTION_PREFERENCE =
         Pair("zero_query_suggestion_preference", false)
     private val ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_PREFERENCE =
@@ -859,7 +871,7 @@ object AppPreference {
     private val ENABLE_PREDICTION_SEARCH_LEARN_DICTIONARY_PREFERENCE =
         Pair("enable_prediction_search_learn_dictionary_preference", true)
 
-    private val LEARN_PREDICTION_PREFERENCE = Pair("learn_prediction_preference", 2)
+    private val LEARN_PREDICTION_PREFERENCE = Pair("learn_prediction_preference", DEFAULT_LEARN_PREDICTION_START)
     private val LEARN_PREDICTION_CANDIDATE_LIMIT_PREFERENCE =
         Pair("learn_dictionary_prediction_candidate_limit_preference", 4)
     private val USER_DICTIONARY_PREDICTION_CANDIDATE_LIMIT_PREFERENCE =
@@ -2694,6 +2706,10 @@ object AppPreference {
             it.putBoolean(ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_PREFERENCE.first, value)
         }
 
+    var zero_query_toggle_visibility_preference: Boolean
+        get() = preferences.getBoolean(ZERO_QUERY_TOGGLE_VISIBILITY_KEY, true)
+        set(value) = preferences.edit { it.putBoolean(ZERO_QUERY_TOGGLE_VISIBILITY_KEY, value) }
+
     var time_same_pronounce_typing_preference: Int?
         get() = preferences.getInt(
             TIME_SAME_PRONOUNCE_TYPING.first, TIME_SAME_PRONOUNCE_TYPING.second
@@ -3761,11 +3777,99 @@ object AppPreference {
         }
 
     var tenkey_special_key_label_scale_percent: Int
-        get() = preferences.getInt(TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY, 100).coerceIn(60, 150)
+        get() = preferences.getInt(
+            TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY,
+            TenKeySpecialKeyLabelScales.DEFAULT_PERCENT,
+        ).coerceIn(TenKeySpecialKeyLabelScales.MIN_PERCENT, TenKeySpecialKeyLabelScales.MAX_PERCENT)
         set(value) = preferences.edit {
-            if (value == 100) it.remove(TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY)
-            else it.putInt(TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY, value.coerceIn(60, 150))
+            if (value == TenKeySpecialKeyLabelScales.DEFAULT_PERCENT) {
+                it.remove(TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY)
+            } else {
+                it.putInt(
+                    TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY,
+                    value.coerceIn(
+                        TenKeySpecialKeyLabelScales.MIN_PERCENT,
+                        TenKeySpecialKeyLabelScales.MAX_PERCENT,
+                    ),
+                )
+            }
         }
+
+    private fun readTenkeySwitchScale(key: String): Int =
+        if (preferences.contains(key)) {
+            preferences.getInt(key, tenkey_special_key_label_scale_percent).coerceIn(
+                TenKeySpecialKeyLabelScales.MIN_PERCENT,
+                TenKeySpecialKeyLabelScales.MAX_PERCENT,
+            )
+        } else {
+            tenkey_special_key_label_scale_percent
+        }
+
+    private fun writeTenkeySwitchScale(key: String, value: Int) {
+        preferences.edit {
+            it.putInt(
+                key,
+                value.coerceIn(
+                    TenKeySpecialKeyLabelScales.MIN_PERCENT,
+                    TenKeySpecialKeyLabelScales.MAX_PERCENT,
+                ),
+            )
+        }
+    }
+
+    var tenkey_mode_key_three_state_scale_percent: Int
+        get() = readTenkeySwitchScale(TENKEY_MODE_KEY_THREE_STATE_SCALE_KEY)
+        set(value) = writeTenkeySwitchScale(TENKEY_MODE_KEY_THREE_STATE_SCALE_KEY, value)
+
+    var tenkey_mode_key_two_state_scale_percent: Int
+        get() = readTenkeySwitchScale(TENKEY_MODE_KEY_TWO_STATE_SCALE_KEY)
+        set(value) = writeTenkeySwitchScale(TENKEY_MODE_KEY_TWO_STATE_SCALE_KEY, value)
+
+    var tenkey_mode_key_kana_return_scale_percent: Int
+        get() = readTenkeySwitchScale(TENKEY_MODE_KEY_KANA_RETURN_SCALE_KEY)
+        set(value) = writeTenkeySwitchScale(TENKEY_MODE_KEY_KANA_RETURN_SCALE_KEY, value)
+
+    var tenkey_mode_key_english_return_scale_percent: Int
+        get() = readTenkeySwitchScale(TENKEY_MODE_KEY_ENGLISH_RETURN_SCALE_KEY)
+        set(value) = writeTenkeySwitchScale(TENKEY_MODE_KEY_ENGLISH_RETURN_SCALE_KEY, value)
+
+    var tenkey_number_switch_key_scale_percent: Int
+        get() = readTenkeySwitchScale(TENKEY_NUMBER_SWITCH_KEY_SCALE_KEY)
+        set(value) = writeTenkeySwitchScale(TENKEY_NUMBER_SWITCH_KEY_SCALE_KEY, value)
+
+    var tenkey_symbol_switch_key_scale_percent: Int
+        get() = readTenkeySwitchScale(TENKEY_SYMBOL_SWITCH_KEY_SCALE_KEY)
+        set(value) = writeTenkeySwitchScale(TENKEY_SYMBOL_SWITCH_KEY_SCALE_KEY, value)
+
+    val tenkeySpecialKeyLabelScales: TenKeySpecialKeyLabelScales
+        get() = TenKeySpecialKeyLabelScales(
+            threeStateModePercent = tenkey_mode_key_three_state_scale_percent,
+            twoStateModePercent = tenkey_mode_key_two_state_scale_percent,
+            twoStateKanaReturnPercent = tenkey_mode_key_kana_return_scale_percent,
+            twoStateEnglishReturnPercent = tenkey_mode_key_english_return_scale_percent,
+            numberKeyPercent = tenkey_number_switch_key_scale_percent,
+            symbolKeyPercent = tenkey_symbol_switch_key_scale_percent,
+        )
+
+    fun resetTenkeySpecialKeyLabelScales() {
+        preferences.edit { editor ->
+            editor.remove(TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY)
+            editor.remove(TENKEY_MODE_KEY_THREE_STATE_SCALE_KEY)
+            editor.remove(TENKEY_MODE_KEY_TWO_STATE_SCALE_KEY)
+            editor.remove(TENKEY_MODE_KEY_KANA_RETURN_SCALE_KEY)
+            editor.remove(TENKEY_MODE_KEY_ENGLISH_RETURN_SCALE_KEY)
+            editor.remove(TENKEY_NUMBER_SWITCH_KEY_SCALE_KEY)
+            editor.remove(TENKEY_SYMBOL_SWITCH_KEY_SCALE_KEY)
+        }
+    }
+
+    fun isTenkeySpecialKeyLabelScaleKey(key: String): Boolean = key == TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY ||
+        key == TENKEY_MODE_KEY_THREE_STATE_SCALE_KEY ||
+        key == TENKEY_MODE_KEY_TWO_STATE_SCALE_KEY ||
+        key == TENKEY_MODE_KEY_KANA_RETURN_SCALE_KEY ||
+        key == TENKEY_MODE_KEY_ENGLISH_RETURN_SCALE_KEY ||
+        key == TENKEY_NUMBER_SWITCH_KEY_SCALE_KEY ||
+        key == TENKEY_SYMBOL_SWITCH_KEY_SCALE_KEY
 
     var gojuon_key_width_scale_percent: Int
         get() = preferences.getInt("gojuon_key_width_scale_percent", 100).coerceIn(60, 140)
@@ -3851,9 +3955,39 @@ object AppPreference {
             (mode?.let { listOf(it) } ?: KeyboardInputMode.entries).forEach { inputMode ->
                 editor.remove(modeKeySizeKey(surface, inputMode, false))
                 editor.remove(modeKeySizeKey(surface, inputMode, true))
+                if (surface == "tenkey") {
+                    editor.remove(tenkeySmallKeySizeKey(inputMode))
+                }
             }
         }
     }
+
+    fun tenkeySmallKeySize(mode: KeyboardInputMode): Float? {
+        val key = tenkeySmallKeySizeKey(mode)
+        return if (preferences.contains(key)) preferences.getFloat(key, 0f).takeIf { it.isFinite() }
+        else null
+    }
+
+    fun setTenkeySmallKeySize(mode: KeyboardInputMode, size: Float?) {
+        preferences.edit {
+            val key = tenkeySmallKeySizeKey(mode)
+            if (size == null) it.remove(key)
+            else {
+                require(size.isFinite())
+                it.putFloat(key, size.coerceIn(4f, 40f))
+            }
+        }
+    }
+
+    fun isTenkeyLetterSizeKey(key: String): Boolean =
+        KeyboardInputMode.entries.any { mode ->
+            key == modeKeySizeKey("tenkey", mode, false) ||
+                key == modeKeySizeKey("tenkey", mode, true) ||
+                key == tenkeySmallKeySizeKey(mode)
+        } || key == KEY_LETTER_SIZE.first
+
+    private fun tenkeySmallKeySizeKey(mode: KeyboardInputMode): String =
+        "tenkey_${mode.name.lowercase(java.util.Locale.ROOT)}_small_key_text_size_sp"
 
     private fun modeKeySizeKey(surface: String, mode: KeyboardInputMode, guide: Boolean): String {
         require(surface == "tenkey" || surface == "sumire" || surface == "gojuon")
@@ -4551,6 +4685,18 @@ object AppPreference {
         set(value) = preferences.edit {
             it.putBoolean(LEARN_FIRST_CANDIDATE_DICTIONARY_PREFERENCE.first, value)
         }
+
+    val learningEligibilityPolicy: LearningEligibilityPolicy
+        get() = LearningEligibilityPolicy(
+            allowMixed = learn_dictionary_allow_mixed_symbols_numbers_preference,
+            modes = SpecialCandidateKind.entries.associateWith { kind ->
+                when {
+                    !preferences.getBoolean(kind.enabledKey, false) -> LearningMode.OFF
+                    preferences.getBoolean(kind.standaloneKey, true) -> LearningMode.STANDALONE
+                    else -> LearningMode.CONTEXT
+                }
+            },
+        )
 
     var learn_dictionary_allow_mixed_symbols_numbers_preference: Boolean
         get() = preferences.getBoolean(

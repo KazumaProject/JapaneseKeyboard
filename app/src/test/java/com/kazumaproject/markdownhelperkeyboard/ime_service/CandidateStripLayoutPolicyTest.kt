@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.QuickActionsState
+import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -53,6 +54,29 @@ class CandidateStripLayoutPolicyTest {
                 )
             )
         )
+    }
+
+    @Test
+    fun normalZeroQueryKeepsActiveHeightUntilTheReturnButtonIsGone() {
+        val words = CandidateStripContent.ZeroQuerySuggestions(
+            candidates = listOf(candidate("の")), useNormalCandidateStyle = true
+        )
+        val toolbar = CandidateStripContent.EmptyState(
+            showShortcutEntry = false,
+            quickActions = QuickActionsState(false, false, false, false, "", ""),
+            clipboardPreview = null,
+            shortcutItems = listOf(ShortcutType.SETTINGS),
+            showIntegratedShortcuts = true,
+            showZeroQueryToggle = true,
+            useNormalZeroQueryToggleIcon = true,
+        )
+        assertTrue(CandidateStripLayoutPolicy.usesNormalZeroQueryHeight(words))
+        assertTrue(CandidateStripLayoutPolicy.usesNormalZeroQueryHeight(words.copy(showToggle = false)))
+        assertTrue(CandidateStripLayoutPolicy.usesNormalZeroQueryHeight(toolbar))
+        assertFalse(CandidateStripLayoutPolicy.usesNormalZeroQueryHeight(toolbar.copy(showZeroQueryToggle = false)))
+        assertFalse(CandidateStripLayoutPolicy.usesNormalZeroQueryHeight(toolbar.copy(useNormalZeroQueryToggleIcon = false)))
+        assertFalse(CandidateStripLayoutPolicy.usesNormalZeroQueryHeight(words.copy(useNormalCandidateStyle = false)))
+        assertFalse(CandidateStripLayoutPolicy.usesNormalZeroQueryHeight(CandidateStripContent.Empty))
     }
 
     @Test

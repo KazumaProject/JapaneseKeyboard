@@ -591,6 +591,11 @@ class LegacyCommonPreferenceFragment : CommonPreferenceFragment() {
         // Reuse the existing titles, summaries and XML-owned keys without changing saved values.
         return preferenceManager.createPreferenceScreen(context).apply {
             sections.forEach { section ->
+                val shortcut = if (section.key?.startsWith("setting_route_") == true) {
+                    SettingDestinations.routeDestinationId(section.key) ?: return@forEach
+                } else {
+                    null
+                }
                 addPreference(Preference(context).apply {
                     key = section.key
                     title = section.title
@@ -598,7 +603,11 @@ class LegacyCommonPreferenceFragment : CommonPreferenceFragment() {
                     isPersistent = false
                     isIconSpaceReserved = false
                     configureClickListener {
-                        navigateSafely(R.id.legacyCommonSectionFragment, bundleOf(ARG_SECTION_KEY to section.key))
+                        if (shortcut != null) {
+                            navigateSafely(shortcut)
+                        } else {
+                            navigateSafely(R.id.legacyCommonSectionFragment, bundleOf(ARG_SECTION_KEY to section.key))
+                        }
                         true
                     }
                 })
