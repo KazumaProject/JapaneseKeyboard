@@ -103,6 +103,38 @@ class SpecialCandidateLearningTest {
     }
 
     @Test
+    fun learnedSymbolsUseDictionaryReadingsToDistinguishOrdinaryWordsAndEmoji() {
+        val learned = CANDIDATE_TYPE_LEARNED_DICTIONARY
+        val readings = mapOf("火" to setOf("ひへん"), "°C" to setOf("せっし"), "©" to setOf("ちょさくけん"))
+        for (mode in LearningMode.entries) {
+            val policy = LearningEligibilityPolicy(
+                modes = mapOf(SpecialCandidateKind.SYMBOL to mode),
+                symbolReadings = readings,
+            )
+            for ((symbol, names) in readings) {
+                val reading = names.single()
+                assertEquals(mode, policy.mode(reading, symbol, learned))
+                val phrase = policy.mode("きょう$reading", "今日$symbol", learned)
+                assertEquals(mode == LearningMode.CONTEXT, phrase == LearningMode.CONTEXT)
+            }
+            assertEquals(LearningMode.CONTEXT, policy.mode("ひ", "火", learned))
+            assertEquals(LearningMode.CONTEXT, policy.mode("かようび", "火曜日", learned))
+        }
+    }
+
+    @Test
+    fun unrelatedReadingsInsideMixedWordsDoNotTriggerTheSymbolSwitch() {
+        val policy = LearningEligibilityPolicy(
+            modes = mapOf(SpecialCandidateKind.EMOJI to LearningMode.CONTEXT),
+            symbolReadings = mapOf("日" to setOf("ぶしゅ"), "+" to setOf("ぷらす")),
+        )
+        val learned = CANDIDATE_TYPE_LEARNED_DICTIONARY
+        assertEquals(LearningMode.CONTEXT, policy.mode("きょうあらぶしゅちょうこくれんぽう", "今日🇦🇪", learned))
+        assertEquals(LearningMode.CONTEXT, policy.mode("しーぷらぷら", "C++", learned))
+        assertEquals(LearningMode.OFF, policy.mode("きょうぷらす", "今日+", learned))
+    }
+
+    @Test
     fun punctuationInLearnedPhrasesRespectsSymbolMode() {
         checkReselection(SpecialCandidateKind.SYMBOL, "！")
         checkReselection(SpecialCandidateKind.SYMBOL, "+")
