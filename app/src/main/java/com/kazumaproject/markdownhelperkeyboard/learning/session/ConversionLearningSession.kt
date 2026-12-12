@@ -1,6 +1,9 @@
 package com.kazumaproject.markdownhelperkeyboard.learning.session
 
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHiragana
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningMode
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
@@ -13,13 +16,16 @@ data class LearningFragment(
     val leftId: Short? = null,
     val rightId: Short? = null,
     val explicitlySelected: Boolean = false,
+    val candidateType: Byte? = null,
 )
 
 data class CompletedLearningSession(
     val originalReading: String,
     val completeOutput: String,
     val entries: List<LearnEntity>,
-    val segmentPairs: List<Pair<String, String>> = emptyList(),
+    // Null is a boundary. Dropping a segment would connect unrelated neighbors.
+    val segmentPairs: List<Pair<String, String>?>,
+    val canLearnPhraseContext: Boolean,
 )
 
 /** Collects every committed fragment until the original reading has been fully committed. */
@@ -37,7 +43,7 @@ class ConversionLearningSession {
     }
 
     fun record(fragment: LearningFragment) {
-        if (originalReading == null || fragment.reading.isEmpty() || fragment.output.isEmpty()) return
+        if (originalReading == null || fragment.output.isEmpty()) return
         fragments += fragment
     }
 
@@ -55,14 +61,24 @@ class ConversionLearningSession {
         learnFirstCandidate: Boolean,
         timestamp: Long = System.currentTimeMillis(),
         learningStrength: LearningStrength = LearningStrength.HIGH,
+        policy: LearningEligibilityPolicy = LearningEligibilityPolicy(),
     ): CompletedLearningSession? {
-        val reading = originalReading
+        val original = originalReading
         val recorded = fragments.toList()
         cancel()
-        if (reading.isNullOrEmpty() || recorded.isEmpty() || !learningStrength.isEnabled) return null
+        if (original.isNullOrEmpty() || recorded.isEmpty() || !learningStrength.isEnabled) return null
 
-        val learnable = recorded.filter {
-            learnFirstCandidate || it.explicitlySelected || it.candidateIndex != 0
+        // A completed prediction can expand one segment beyond the original typed prefix.
+        val reading = if (recorded.any { SpecialCandidateKind.fromType(it.candidateType) != null }) {
+            recorded.joinToString("") { it.reading }
+        } else {
+            original
+        }
+
+        val modes = recorded.map { policy.mode(it.reading, it.output, it.candidateType) }
+        val learnable = recorded.filterIndexed { index, fragment ->
+            modes[index] != LearningMode.OFF &&
+                (learnFirstCandidate || fragment.explicitlySelected || fragment.candidateIndex != 0)
         }
         if (learnable.isEmpty()) return null
 
@@ -98,11 +114,13 @@ class ConversionLearningSession {
                 (reading.length == 1 ||
                     (learningStrength != LearningStrength.HIGH && completeOutput.isAllHiragana()))
         val shouldRecordComplete = if (isPhraseCandidate) {
-            recorded.size <= maxSegments &&
+            modes.all { it == LearningMode.CONTEXT } &&
+                recorded.size <= maxSegments &&
                 reading.length <= maxReadingLen &&
                 completeOutput.length <= maxOutputLen &&
                 !hasDisallowedPhrasePunctuation &&
-                !isUnconfirmedCompleteHiraganaIdentity
+                !isUnconfirmedCompleteHiraganaIdentity &&
+                policy.mode(reading, completeOutput) == LearningMode.CONTEXT
         } else {
             segmentEntries.isNotEmpty()
         }
@@ -138,7 +156,10 @@ class ConversionLearningSession {
             originalReading = reading,
             completeOutput = completeOutput,
             entries = entries,
-            segmentPairs = recorded.map { it.reading to it.output },
+            segmentPairs = recorded.mapIndexed { index, fragment ->
+                if (modes[index] == LearningMode.CONTEXT) fragment.reading to fragment.output else null
+            },
+            canLearnPhraseContext = isPhraseCandidate && shouldRecordComplete,
         )
     }
 

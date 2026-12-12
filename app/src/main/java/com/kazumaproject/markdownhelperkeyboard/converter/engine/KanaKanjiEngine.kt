@@ -5886,6 +5886,7 @@ class KanaKanjiEngine {
                     },
                     type = type,
                     length = yomi.length.toUByte(),
+                    yomi = yomi.takeIf { it.length > input.length },
                     score = entry.wordCost.toInt() + predictionConfig.completionPenalty(
                         inputLength = input.length,
                         readingLength = yomi.length,

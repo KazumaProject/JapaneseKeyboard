@@ -28,6 +28,9 @@ import com.kazumaproject.markdownhelperkeyboard.converter.utility.UnitTargetSett
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.UtilityCandidateConfig
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.CinematicWaveSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectQuality
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningMode
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectType
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SprayPaintSettings
@@ -4551,6 +4554,18 @@ object AppPreference {
         set(value) = preferences.edit {
             it.putBoolean(LEARN_FIRST_CANDIDATE_DICTIONARY_PREFERENCE.first, value)
         }
+
+    val learningEligibilityPolicy: LearningEligibilityPolicy
+        get() = LearningEligibilityPolicy(
+            allowMixed = learn_dictionary_allow_mixed_symbols_numbers_preference,
+            modes = SpecialCandidateKind.entries.associateWith { kind ->
+                when {
+                    !preferences.getBoolean(kind.enabledKey, false) -> LearningMode.OFF
+                    preferences.getBoolean(kind.standaloneKey, true) -> LearningMode.STANDALONE
+                    else -> LearningMode.CONTEXT
+                }
+            },
+        )
 
     var learn_dictionary_allow_mixed_symbols_numbers_preference: Boolean
         get() = preferences.getBoolean(

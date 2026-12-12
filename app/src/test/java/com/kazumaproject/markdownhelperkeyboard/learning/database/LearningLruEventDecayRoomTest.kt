@@ -1,5 +1,10 @@
 package com.kazumaproject.markdownhelperkeyboard.learning.database
 
+import com.kazumaproject.markdownhelperkeyboard.learning.session.LearningFragment
+import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningMode
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -33,6 +38,21 @@ class LearningLruEventDecayRoomTest {
         database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
+    }
+
+    @Test
+    fun standaloneWritesOnlyEligibleReadingsAndCanBeQueriedAgain() = runBlocking {
+        val repository = LearnRepository(database.learnDao())
+        val policy = LearningEligibilityPolicy(modes = mapOf(SpecialCandidateKind.SYMBOL to LearningMode.STANDALONE))
+        val session = ConversionLearningSession().apply {
+            beginIfNeeded("きょうほしえがお")
+            record(LearningFragment("きょう", "今日", 3000, 1))
+            record(LearningFragment("ほし", "★", 3000, 1))
+            record(LearningFragment("えがお", "😀", 3000, 1))
+        }.finishWithContext(learnFirstCandidate = true, policy = policy)!!
+        repository.upsertCompletedSession(session, nowMs = System.currentTimeMillis())
+        assertEquals("★", repository.findExactMatchesForConversion("ほし").single().out)
+        assertEquals(setOf("今日", "★"), database.learnDao().getAllSuspend().map { it.out }.toSet())
     }
 
     @After

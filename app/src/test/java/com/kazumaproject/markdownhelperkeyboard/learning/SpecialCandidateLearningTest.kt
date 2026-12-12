@@ -1,0 +1,108 @@
+package com.kazumaproject.markdownhelperkeyboard.learning
+
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EMOJI
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EMOTICON
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FULL_WIDTH_SYMBOL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_HALF_WIDTH_SYMBOL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_SYMBOL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
+import com.kazumaproject.markdownhelperkeyboard.learning.session.LearningFragment
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SpecialCandidateLearningTest {
+    private val examples = listOf(
+        LearningFragment("ほし", "★", 3000, 1, candidateType = CANDIDATE_TYPE_SYMBOL),
+        LearningFragment("えがお", "😀", 3000, 1, candidateType = CANDIDATE_TYPE_EMOJI),
+        LearningFragment("かお", "(^^)", 3000, 1, candidateType = CANDIDATE_TYPE_EMOTICON),
+    )
+    private val today = LearningFragment("きょう", "今日", 3000, 1)
+
+    private fun complete(
+        policy: LearningEligibilityPolicy,
+        vararg fragments: LearningFragment,
+        strength: LearningStrength = LearningStrength.HIGH,
+        typed: String = fragments.joinToString("") { it.reading },
+    ) = ConversionLearningSession().run {
+        beginIfNeeded(typed)
+        fragments.forEach(::record)
+        finishWithContext(learnFirstCandidate = false, learningStrength = strength, policy = policy)
+    }
+
+    @Test
+    fun independentModesApplyToExactAndReselectedCandidates() {
+        for (fragment in examples) {
+            val kind = SpecialCandidateKind.fromType(fragment.candidateType)!!
+            val policy = LearningEligibilityPolicy(false, mapOf(kind to LearningMode.STANDALONE))
+            for (other in examples) {
+                val expected = if (other == fragment) LearningMode.STANDALONE else LearningMode.OFF
+                assertEquals(expected, policy.mode(other.reading, other.output, other.candidateType))
+                assertEquals(expected, policy.mode(other.reading, other.output))
+            }
+            assertNull(complete(policy, fragment, strength = LearningStrength.OFF))
+            assertNull(complete(policy, fragment.copy(candidateIndex = 0)))
+            val tapped = fragment.copy(candidateIndex = 0, explicitlySelected = true)
+            assertEquals(fragment.output, complete(policy, tapped)!!.entries.single().out)
+        }
+    }
+
+    @Test
+    fun standaloneCreatesABoundaryOnBothSidesWithoutDroppingNeighbors() {
+        val end = LearningFragment("です", "です", 3000, 1)
+        for (fragment in examples) {
+            val kind = SpecialCandidateKind.fromType(fragment.candidateType)!!
+            for (mode in LearningMode.entries) {
+                val policy = LearningEligibilityPolicy(modes = mapOf(kind to mode))
+                val result = complete(policy, today, fragment, end)!!
+                assertEquals(mode != LearningMode.OFF, result.entries.any { it.out == fragment.output })
+                assertEquals(mode == LearningMode.CONTEXT, result.entries.any { it.isPhrase })
+                assertEquals(mode == LearningMode.CONTEXT, result.canLearnPhraseContext)
+                assertEquals(mode == LearningMode.CONTEXT, result.segmentPairs[1] != null)
+                assertEquals("今日", result.segmentPairs.first()!!.second)
+                assertEquals("です", result.segmentPairs.last()!!.second)
+                if (mode == LearningMode.STANDALONE) {
+                    assertNull(complete(policy, fragment, today)!!.segmentPairs.first())
+                    assertNull(complete(policy, today, fragment)!!.segmentPairs.last())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun completionsUseTheFullReadingForBothTheSegmentAndThePhrase() {
+        val star = examples.first()
+        val candidate = Candidate("★", CANDIDATE_TYPE_SYMBOL, 2u, 3000, yomi = "ほし")
+        assertEquals("ほし", candidate.learningReading("ほ"))
+        assertEquals("ほし", candidate.copy(yomi = null).learningReading("ほし"))
+        assertNull(candidate.copy(yomi = null).learningReading("ほ"))
+        assertNull(candidate.learningReading("あ"))
+        assertNull(candidate.learningReading(""))
+        val policy = LearningEligibilityPolicy(modes = mapOf(SpecialCandidateKind.SYMBOL to LearningMode.CONTEXT))
+        val result = complete(policy, today, star, typed = "きょうほ")!!
+        assertEquals("きょうほし", result.entries.single { it.isPhrase }.input)
+        assertFalse(result.entries.any { it.input == "きょうほ" || it.input == "ほ" })
+        assertFalse(complete(policy.copy(allowMixed = false), today, star)!!.entries.any { it.isPhrase })
+    }
+
+    @Test
+    fun unicodeAndNumbersDoNotLeakAcrossSwitches() {
+        val symbols = LearningEligibilityPolicy(modes = mapOf(SpecialCandidateKind.SYMBOL to LearningMode.CONTEXT))
+        val emoji = LearningEligibilityPolicy(modes = mapOf(SpecialCandidateKind.EMOJI to LearningMode.STANDALONE))
+        for (output in listOf("😀", "👩🏽‍💻", "🇯🇵", "1️⃣", "❤️", "🦱")) {
+            assertEquals(output, LearningMode.OFF, symbols.mode("よみ", output))
+            assertEquals(output, LearningMode.STANDALONE, emoji.mode("よみ", output))
+        }
+        for (output in listOf("123", "１２", "①", "𝟚", "😀😀", "(^^)", "(^o^)", " ")) {
+            assertEquals(output, LearningMode.OFF, symbols.mode("よみ", output))
+        }
+        assertEquals(LearningMode.CONTEXT, symbols.mode("よみ", "！", CANDIDATE_TYPE_FULL_WIDTH_SYMBOL))
+        assertEquals(LearningMode.CONTEXT, symbols.mode("よみ", "!", CANDIDATE_TYPE_HALF_WIDTH_SYMBOL))
+        assertEquals(LearningMode.OFF, symbols.mode("いち", "①", CANDIDATE_TYPE_SYMBOL))
+        assertTrue(LearningEligibilityPolicy.isEligible("しかる", "𠮟る", false))
+        assertTrue(LearningEligibilityPolicy.isEligible("しー", "C++入門", true))
+    }
+}
