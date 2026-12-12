@@ -368,6 +368,9 @@
     <string name="learn_dictionary_summary_on">学習辞書を有効化\n学習した変換候補を表示します</string>
     <string name="learn_dictionary_summary_off">学習辞書を無効化\n学習した変換候補を表示しません</string>
     <string name="learn_dictionary_strength_title">学習の強さ</string>
+    <string name="learn_dictionary_emoji_title">絵文字を学習</string>
+    <string name="learn_dictionary_emoji_summary">「えがお → 😀」のように、変換で選んだ絵文字を学習します。</string>
+    <string name="learn_dictionary_emoji_standalone_title">絵文字は単体の読みだけで学習</string>
     <string name="learn_dictionary_strength_high">高</string>
     <string name="learn_dictionary_strength_medium">中</string>
     <string name="learn_dictionary_strength_low">低</string>
