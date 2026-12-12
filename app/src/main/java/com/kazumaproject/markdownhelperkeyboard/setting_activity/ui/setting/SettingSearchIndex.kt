@@ -7,6 +7,7 @@ import androidx.annotation.IdRes
 import androidx.annotation.XmlRes
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
 import org.xmlpull.v1.XmlPullParser
@@ -657,7 +658,10 @@ object SettingSearchIndex {
             }
             if (key.startsWith("live_conversion_candidate_yomi_")) add("settings_theme_enable_live_conversion_link")
             if (key == "composing_guide_show_live_reading" || key == "composing_guide_text_size_setting") add("settings_theme_enable_composing_guide_link")
-            if (key in setOf("learn_first_candidate_dictionary_preference", "learn_dictionary_allow_mixed_symbols_numbers_preference")) add("learn_dictionary_strength_preference")
+            if (key == "learn_first_candidate_dictionary_preference" ||
+                key == "learn_dictionary_allow_mixed_symbols_numbers_preference" ||
+                SpecialCandidateKind.entries.any { key == it.enabledKey || key == it.standaloneKey }
+            ) add("learn_dictionary_strength_preference")
             if (key in setOf("enable_prediction_search_learn_dictionary_preference", "learn_prediction_preference", "learn_dictionary_prediction_candidate_limit_preference")) add("settings_engine_enable_learning_dictionary_link")
             if (key in setOf("user_dictionary_prefix_match_number", "user_dictionary_prediction_candidate_limit_preference")) add("settings_engine_enable_user_dictionary_link")
             if (key.startsWith("keyboard_touch_effect_") && key != "keyboard_touch_effect_type_preference") {
@@ -728,6 +732,8 @@ object SettingSearchIndex {
                 .any { it.preferenceKey == key }) return fallback
         // Open the shared screen so replacement/custom-text dependencies also apply to search/favorites.
         if (destinationId == R.id.voiceInputPreferenceFragment) return fallback
+        // Keep the learning strength and parent-switch dependencies in effect when searching.
+        if (SpecialCandidateKind.entries.any { it.enabledKey == key || it.standaloneKey == key }) return fallback
 
         val simpleTagName = parser.name.substringAfterLast('.')
         return when (simpleTagName) {

@@ -233,8 +233,6 @@ import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.Clipb
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ItemType
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BunsetsuCandidateResult
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ERA
-import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FULL_WIDTH_SYMBOL
-import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_HALF_WIDTH_SYMBOL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CALCULATION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FORMULA_TEX
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FORMULA_UNICODE
@@ -416,8 +414,11 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIM
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BigramContextReranker
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.PersonalCandidateMerger
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
+import com.kazumaproject.markdownhelperkeyboard.learning.learningReading
 import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LastLearnedCommitGuard
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LearnedCandidateRejectionDetector
@@ -1220,12 +1221,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
             }
-            if (key == null || key == AppPreference.TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY) {
+            if (key == null || appPreference.isTenkeySpecialKeyLabelScaleKey(key)) {
                 runOnMainThread {
-                    val scale = appPreference.tenkey_special_key_label_scale_percent
-                    mainLayoutBinding?.keyboardViewOrNull?.setSpecialKeyLabelScalePercent(scale)
-                    floatingKeyboardBinding?.keyboardViewFloating?.setSpecialKeyLabelScalePercent(scale)
-                    splitInputs.values.forEach { it.binding.keyboardViewFloating.setSpecialKeyLabelScalePercent(scale) }
+                    val scales = appPreference.tenkeySpecialKeyLabelScales
+                    mainLayoutBinding?.keyboardViewOrNull?.setSpecialKeyLabelScales(scales)
+                    floatingKeyboardBinding?.keyboardViewFloating?.setSpecialKeyLabelScales(scales)
+                    savedSingleFloatingBinding?.keyboardViewFloating?.setSpecialKeyLabelScales(scales)
+                    splitInputs.values.forEach { it.binding.keyboardViewFloating.setSpecialKeyLabelScales(scales) }
+                }
+            }
+            if (key == null || appPreference.isTenkeyLetterSizeKey(key)) {
+                runOnMainThread {
+                    mainLayoutBinding?.keyboardViewOrNull?.let(ModeKeySizing::applyTenkeyLetterSizes)
+                    floatingKeyboardBinding?.keyboardViewFloating?.let(ModeKeySizing::applyTenkeyLetterSizes)
+                    savedSingleFloatingBinding?.keyboardViewFloating?.let(ModeKeySizing::applyTenkeyLetterSizes)
+                    splitInputs.values.forEach { ModeKeySizing.applyTenkeyLetterSizes(it.binding.keyboardViewFloating) }
                 }
             }
             if (key == null || KeyboardSurfaceSizePreferences.isLegacySizeKey(key)) {
@@ -2686,7 +2696,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var enableZenzRightContextPreference: Boolean? = false
 
     private var learnFirstCandidateDictionaryPreference: Boolean? = false
-    private var learnDictionaryAllowMixedSymbolsNumbersPreference: Boolean = true
+    private var learningEligibilityPolicy = LearningEligibilityPolicy()
     private var enablePredictionSearchLearnDictionaryPreference: Boolean? = false
     private var learnPredictionPreference = AppPreference.DEFAULT_LEARN_PREDICTION_START
     private var userDictionaryPredictionCandidateLimit: Int = 4
@@ -2771,13 +2781,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         get() = KeyboardFontGlyphDrawable.create(
             applicationContext,
             com.kazumaproject.core.R.drawable.henkan,
-            KeyboardFontApplicator.processSnapshot,
-        )
-
-    private val cachedNumberDrawable: Drawable?
-        get() = KeyboardFontGlyphDrawable.create(
-            applicationContext,
-            com.kazumaproject.core.R.drawable.number_small,
             KeyboardFontApplicator.processSnapshot,
         )
 
@@ -5766,8 +5769,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         enableZenzRightContextPreference = preferences.enableZenzRightContextPreference
         learnFirstCandidateDictionaryPreference =
             preferences.learnFirstCandidateDictionaryPreference
-        learnDictionaryAllowMixedSymbolsNumbersPreference =
-            preferences.learnDictionaryAllowMixedSymbolsNumbersPreference
+        if (learningEligibilityPolicy != preferences.learningEligibilityPolicy) {
+            conversionLearningSession.cancel()
+            clearBigramContextToken()
+            learningEligibilityPolicy = preferences.learningEligibilityPolicy
+        }
         enablePredictionSearchLearnDictionaryPreference =
             preferences.enablePredictionSearchLearnDictionaryPreference
         learnPredictionPreference = preferences.learnPredictionPreference
@@ -8332,7 +8338,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         conversionCandidatesRomajiEnablePreference = null
         enableZenzRightContextPreference = null
         learnFirstCandidateDictionaryPreference = null
-        learnDictionaryAllowMixedSymbolsNumbersPreference = true
+        learningEligibilityPolicy = LearningEligibilityPolicy()
         enablePredictionSearchLearnDictionaryPreference = null
         learnPredictionPreference = AppPreference.DEFAULT_LEARN_PREDICTION_START
         userDictionaryPredictionCandidateLimit = 4
@@ -9874,7 +9880,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setFlickThresholdShape(thresholdShape)
             setLongPressTimeout(longPressTimeout)
             setIndependentMultiTouchEnabled(multiTouch)
-            setSpecialKeyLabelScalePercent(appPreference.tenkey_special_key_label_scale_percent)
+            setSpecialKeyLabelScales(appPreference.tenkeySpecialKeyLabelScales)
             setFlickGuideEnabled(
                 japaneseEnabled = tenkeyKeymapGuideSettings.japanese,
                 englishEnabled = tenkeyKeymapGuideSettings.english,
@@ -9934,7 +9940,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         tenKey.setOnQwertyNumberModeRequestedListener {
             switchTenkeyTwoStateNumberToQwertyNumber()
         }
-        tenKey.setSpecialKeyLabelScalePercent(appPreference.tenkey_special_key_label_scale_percent)
+        tenKey.setSpecialKeyLabelScales(appPreference.tenkeySpecialKeyLabelScales)
         tenKey.setFlickGuideEnabled(
             japaneseEnabled = tenkeyKeymapGuideSettings.japanese,
             englishEnabled = tenkeyKeymapGuideSettings.english,
@@ -10383,11 +10389,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 ) // avoid unnecessary allocations elsewhere
             }
 
-            // Caret moved while tail exists → commit tail
             hasTail -> {
                 Timber.d("onUpdateSelection hasTail : $tail")
-                _inputString.update { tail }
+                // Main.immediate can render input + tail inside the StateFlow write.
+                // Transfer the reading out of the pending range before publishing it.
                 stringInTail.set("")
+                _inputString.value = tail
             }
 
             // No tail but still holding input → cleanup
@@ -13273,6 +13280,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             englishEnabled = tenkeyKeymapGuideSettings.english,
             numberEnabled = tenkeyKeymapGuideSettings.number
         )
+        floatingKeyboardLayoutBinding.keyboardViewFloating.setLanguageEnableKeyState(
+            tenkeyShowIMEButtonPreference ?: true
+        )
         ModeKeySizing.applyTenkey(floatingKeyboardLayoutBinding.keyboardViewFloating)
         floatingKeyboardLayoutBinding.keyboardViewFloating.apply {
             spatialTouchCollectionEnabled = enableTypoCorrectionJapaneseFlickKeyboardPreference == true
@@ -14018,9 +14028,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 stopDeleteLongPress()
             }
 
-            Key.SideKeyInputMode -> {
-                setTenkeyIconsInHenkan(insertString, mainView)
-            }
+            Key.SideKeyInputMode,
+            Key.SideKeyNumberMode -> Unit
 
             Key.SideKeyImeSwitch -> {
                 if (!isFlick && !onKeyboardSwitchLongPressUp) switchNextKeyboard()
@@ -14220,9 +14229,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 stopDeleteLongPress()
             }
 
-            Key.SideKeyInputMode -> {
-                setTenkeyIconsInHenkanFloating(insertString, floatingKeyboardLayoutBinding)
-            }
+            Key.SideKeyInputMode,
+            Key.SideKeyNumberMode -> Unit
 
             Key.SideKeyImeSwitch -> {
                 if (!isFlick && !onKeyboardSwitchLongPressUp) switchNextKeyboard()
@@ -26361,7 +26369,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         InputTypeForIME.Time,
                             -> {
                             setCurrentMode(InputMode.ModeNumber)
-                            setSideKeyPreviousState(true)
+                            setSideKeyPreviousState(false)
                             this.setSideKeyEnterDrawable(
                                 cachedArrowRightDrawable
                             )
@@ -26373,7 +26381,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     floatingKeyboardBinding?.gojuonViewFloating?.apply {
                         currentInputMode.set(currentInputModeForSession)
                         setInputModeSwitchState()
-                        setSideKeyPreviousState(currentInputModeForSession != InputMode.ModeEnglish)
+                        setSideKeyPreviousState(currentInputModeForSession != InputMode.ModeNumber)
                     }
                     floatingKeyboardBinding?.let {
                         setDrawableToEnterKeyCorrespondingToImeOptionsFloating(it)
@@ -29612,6 +29620,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             originalReading = session.rawInput,
             segments = session.segments.take(focusedIndex + 1),
             complete = nextInput.isEmpty(),
+            explicitlySelectedIndex = focusedIndex,
         )
 
         if (nextInput.isEmpty()) {
@@ -30309,6 +30318,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             requestedIndex = requestedIndex
         ) ?: return
         val candidate = suggestions[selectedIndex]
+        if (SpecialCandidateKind.fromType(candidate.type) != null) {
+            recordSpecialCandidate(
+                candidate, currentInput, currentInputModeForSession, selectedIndex, explicitlySelected = false,
+            )
+            return
+        }
         if (!isAutoCommitLearnableCandidate(candidate)) return
 
         val commitString = getCandidateCommitString(candidate)
@@ -30351,6 +30366,32 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun recordSpecialCandidate(
+        candidate: Candidate,
+        input: String,
+        mode: InputMode,
+        index: Int,
+        explicitlySelected: Boolean,
+    ) {
+        val reading = candidate.learningReading(input)
+        if (reading == null) {
+            conversionLearningSession.cancel()
+            clearBigramContextToken()
+            return
+        }
+        val tail = stringInTail.get()
+        recordCandidateLearning(
+            currentInputMode = mode,
+            originalReading = reading + tail,
+            segmentReading = reading,
+            output = candidate.commitText,
+            candidate = candidate,
+            candidateIndex = index,
+            complete = tail.isEmpty(),
+            explicitlySelected = explicitlySelected,
+        )
+    }
+
     private fun isAutoCommitLearnableCandidate(candidate: Candidate): Boolean =
         when (candidate.type.toInt()) {
             CANDIDATE_TYPE_TEXT_MACRO.toInt(),
@@ -30360,11 +30401,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             CANDIDATE_TYPE_FORMULA_UNICODE.toInt(),
             CANDIDATE_TYPE_FORMULA_TEX.toInt(),
             CANDIDATE_TYPE_KANA_TYPO_CORRECTION.toInt(),
-            11,
-            12,
-            13,
-            CANDIDATE_TYPE_FULL_WIDTH_SYMBOL.toInt(),
-            CANDIDATE_TYPE_HALF_WIDTH_SYMBOL.toInt(),
             14,
             15,
             28,
@@ -30463,6 +30499,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             commitQwertyGlideCandidate(candidate)
             return
         }
+        if (SpecialCandidateKind.fromType(candidate.type) != null) {
+            recordSpecialCandidate(candidate, insertString, currentInputMode, position, explicitlySelected = true)
+            commitAndClearInput(candidate.string)
+            return
+        }
         when (candidate.type.toInt()) {
             CANDIDATE_TYPE_CALCULATION.toInt(),
             CANDIDATE_TYPE_UNIT_CONVERSION.toInt() -> {
@@ -30499,11 +30540,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 commitAndClearInput(candidate.string)
             }
 
-            11,
-            12,
-            13,
-            CANDIDATE_TYPE_FULL_WIDTH_SYMBOL.toInt(),
-            CANDIDATE_TYPE_HALF_WIDTH_SYMBOL.toInt(),
             14,
             28,
             30,
@@ -30571,6 +30607,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         conversionLearningSession.record(
             LearningFragment(
                 reading = segmentReading,
+                candidateType = candidate.type,
                 output = output,
                 candidateScore = candidate.score,
                 candidateIndex = candidateIndex,
@@ -30586,6 +30623,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         originalReading: String,
         segments: List<BunsetsuSegmentState>,
         complete: Boolean,
+        explicitlySelectedIndex: Int? = null,
     ) {
         if (!isLearningWriteEnabled()) {
             conversionLearningSession.cancel()
@@ -30593,9 +30631,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val skippedTopLearned = mutableListOf<Pair<String, String>>()
         conversionLearningSession.beginIfNeeded(originalReading)
-        segments.forEach { segment ->
+        segments.forEachIndexed { index, segment ->
             val candidate = segment.overrideDisplayCandidate
-                ?: segment.candidates.getOrNull(segment.selectedIndex)
+                ?: segment.candidates.getOrNull(segment.selectedIndex)?.takeIf { it.string == segment.displayText }
             if (segment.selectedIndex > 0) {
                 LearnedCandidateRejectionDetector.findSkippedTopLearnedCandidate(
                     reading = segment.reading,
@@ -30604,15 +30642,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     displayedCandidates = segment.candidates,
                 )?.let { skippedTopLearned += it }
             }
+            val reading = if (candidate != null && SpecialCandidateKind.fromType(candidate.type) != null) {
+                candidate.learningReading(segment.reading).orEmpty()
+            } else {
+                segment.reading
+            }
             conversionLearningSession.record(
                 LearningFragment(
-                    reading = segment.reading,
+                    reading = reading,
+                    candidateType = candidate?.type,
                     output = segment.displayText,
                     candidateScore = candidate?.score ?: 3000,
                     candidateIndex = segment.selectedIndex,
                     leftId = candidate?.leftId,
                     rightId = candidate?.rightId,
-                    explicitlySelected = segment.overrideDisplayCandidate != null,
+                    explicitlySelected = segment.overrideDisplayCandidate != null || index == explicitlySelectedIndex,
                 )
             )
         }
@@ -30631,8 +30675,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val completed = conversionLearningSession.finishWithContext(
             learnFirstCandidate = learnFirstCandidateDictionaryPreference == true,
             learningStrength = learningStrength,
-        ) ?: return
-        val allowMixedSymbolsAndNumbers = learnDictionaryAllowMixedSymbolsNumbersPreference
+            policy = if (::kanaKanjiEngine.isInitialized) {
+                learningEligibilityPolicy.copy(
+                    emoticons = kanaKanjiEngine.emoticonSurfaces,
+                    symbolReadings = kanaKanjiEngine.symbolReadings,
+                )
+            } else {
+                learningEligibilityPolicy
+            },
+        ) ?: run {
+            clearBigramContextToken()
+            return
+        }
         val nowMs = System.currentTimeMillis()
         val rollbackPlan = synchronized(lastLearnedCommitGuard) {
             lastLearnedCommitGuard.consumeRollbackIfCorrected(
@@ -30658,7 +30712,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             nextOut = firstPair.second,
                         )
                     )
-                    if (completed.segmentPairs.size > 1) {
+                    if (completed.segmentPairs.size > 1 && completed.canLearnPhraseContext) {
                         add(
                             LearnBigramRepository.Transition(
                                 prevOut = previousBigramToken,
@@ -30669,8 +30723,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
                 for (index in 0 until completed.segmentPairs.lastIndex) {
-                    val prevSeg = completed.segmentPairs[index]
-                    val nextSeg = completed.segmentPairs[index + 1]
+                    val prevSeg = completed.segmentPairs[index] ?: continue
+                    val nextSeg = completed.segmentPairs[index + 1] ?: continue
                     add(
                         LearnBigramRepository.Transition(
                             prevOut = prevSeg.second,
@@ -30683,8 +30737,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             emptyList()
         }
-        val nextBigramToken = completed.segmentPairs.lastOrNull()?.second ?: completed.completeOutput
-        if (allowBigramWrite && nextBigramToken.isNotBlank()) {
+        val nextBigramToken = completed.segmentPairs.lastOrNull()?.second
+        if (allowBigramWrite && !nextBigramToken.isNullOrBlank()) {
             lastCommittedTokenForBigram = nextBigramToken
             lastCommittedTokenForBigramAtMs = nowMs
             lastCommittedBigramConnectionIdentity = currentConnectionIdentity
@@ -30701,13 +30755,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                     }
                 }
-                val insertedKeys = learnRepository.upsertLearnedDataBatchWithResult(
-                    learnDataList = completed.entries,
-                    allowJapaneseWithSymbolsAndNumbers = allowMixedSymbolsAndNumbers,
-                    nowMs = nowMs,
-                )
+                val insertedKeys = learnRepository.upsertCompletedSession(completed, nowMs)
                 if (bigramTransitions.isNotEmpty() && ::learnBigramRepository.isInitialized) {
-                    learnBigramRepository.recordBigrams(bigramTransitions, nowMs = nowMs)
+                    // Only CONTEXT segments reach this list. Standalone and disabled ones are boundaries.
+                    learnBigramRepository.recordBigrams(bigramTransitions, nowMs = nowMs, allowSpecialTokens = true)
                 }
                 val recordedEntries = completed.entries.map { entry ->
                     LastLearnedCommitGuard.RecordedEntry(
@@ -31161,12 +31212,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun setTenkeyIconsInHenkan(insertString: String, mainView: MainLayoutBinding) {
+        if (splitController != null) { scheduleSplitPresentation(); return }
+        val isComposing = insertString.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get()
         if (isGojuonSurface()) {
             mainView.gojuonViewOrNull?.apply {
                 when (currentInputMode.get()) {
                     is InputMode.ModeJapanese -> {
                         setSideKeySpaceDrawable(
-                            cachedSpaceDrawable
+                            if (isComposing) cachedHenkanDrawable else cachedSpaceDrawable
                         )
                         setSideKeyPreviousState(true)
                     }
@@ -31175,11 +31228,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         setSideKeySpaceDrawable(
                             cachedSpaceDrawable
                         )
-                        setSideKeyPreviousState(false)
+                        setSideKeyPreviousState(true)
                     }
 
                     is InputMode.ModeNumber -> {
-                        setSideKeyPreviousState(true)
+                        setSideKeySpaceDrawable(
+                            cachedSpaceDrawable
+                        )
+                        setSideKeyPreviousState(false)
                     }
                 }
             }
@@ -31187,23 +31243,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainView.keyboardViewOrNull?.apply {
                 when (currentInputMode.value) {
                     is InputMode.ModeJapanese -> {
-                        setSideKeySpaceDrawable(
-                            cachedSpaceDrawable
-                        )
                         setSideKeyPreviousState(true)
-                        if (insertString.isNotEmpty()) {
-                            if (insertString.isNotEmpty() && insertString.last()
-                                    .isLatinAlphabet()
-                            ) {
-                                setBackgroundSmallLetterKey(
-                                    cachedEnglishDrawable
-                                )
-                            } else {
-                                setBackgroundSmallLetterKey(
-                                    isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
-                                    isEnglish = false
-                                )
-                            }
+                        setSideKeySpaceDrawable(
+                            if (isComposing) cachedHenkanDrawable else cachedSpaceDrawable
+                        )
+                        if (insertString.isNotEmpty() && insertString.last().isHiragana()) {
+                            setBackgroundSmallLetterKey(cachedKanaDrawable)
                         } else {
                             setBackgroundSmallLetterKey(
                                 isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
@@ -31213,40 +31258,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
 
                     is InputMode.ModeEnglish -> {
-                        setSideKeySpaceDrawable(
-                            cachedSpaceDrawable
-                        )
-                        setBackgroundSmallLetterKey(
-                            cachedNumberDrawable
-                        )
-                        setSideKeyPreviousState(false)
+                        setSideKeyPreviousState(true)
+                        setSideKeySpaceDrawable(cachedSpaceDrawable)
+                        if (insertString.isNotEmpty() && insertString.last().isLatinAlphabet()) {
+                            setBackgroundSmallLetterKey(cachedEnglishDrawable)
+                        } else {
+                            setBackgroundSmallLetterKey(
+                                isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
+                                isEnglish = true
+                            )
+                        }
                     }
 
                     is InputMode.ModeNumber -> {
-                        setSideKeyPreviousState(true)
-                        if (insertString.isNotEmpty()) {
-                            setSideKeySpaceDrawable(
-                                cachedHenkanDrawable
-                            )
-                            if (insertString.last().isHiragana()) {
-                                setBackgroundSmallLetterKey(
-                                    cachedKanaDrawable
-                                )
-                            } else {
-                                setBackgroundSmallLetterKey(
-                                    isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
-                                    isEnglish = false
-                                )
-                            }
-                        } else {
-                            setSideKeySpaceDrawable(
-                                cachedSpaceDrawable
-                            )
-                            setBackgroundSmallLetterKey(
-                                isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
-                                isEnglish = false
-                            )
-                        }
+                        setSideKeyPreviousState(false)
+                        setSideKeySpaceDrawable(cachedSpaceDrawable)
+                        setNumberSmallKeyPresentation()
                     }
                 }
             }
@@ -31257,22 +31284,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String, floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding
     ) {
         if (splitController != null) { scheduleSplitPresentation(); return }
+        val isComposing = insertString.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get()
         if (isGojuonSurface()) {
             floatingKeyboardLayoutBinding.gojuonViewFloating.apply {
                 when (currentInputMode.get()) {
                     InputMode.ModeJapanese -> {
-                        setSideKeySpaceDrawable(cachedSpaceDrawable)
+                        setSideKeySpaceDrawable(
+                            if (isComposing) cachedHenkanDrawable else cachedSpaceDrawable
+                        )
                         setSideKeyPreviousState(true)
                     }
                     InputMode.ModeEnglish -> {
                         setSideKeySpaceDrawable(cachedSpaceDrawable)
-                        setSideKeyPreviousState(false)
+                        setSideKeyPreviousState(true)
                     }
                     InputMode.ModeNumber -> {
-                        setSideKeyPreviousState(true)
-                        setSideKeySpaceDrawable(
-                            if (insertString.isNotEmpty()) cachedHenkanDrawable else cachedSpaceDrawable
-                        )
+                        setSideKeySpaceDrawable(cachedSpaceDrawable)
+                        setSideKeyPreviousState(false)
                     }
                 }
             }
@@ -31282,21 +31310,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             Timber.d("setTenkeyIconsInHenkanFloating: ${currentInputMode.value}")
             when (currentInputMode.value) {
                 is InputMode.ModeJapanese -> {
-                    setSideKeySpaceDrawable(
-                        cachedSpaceDrawable
-                    )
                     setSideKeyPreviousState(true)
-                    if (insertString.isNotEmpty()) {
-                        if (insertString.isNotEmpty() && insertString.last().isLatinAlphabet()) {
-                            setBackgroundSmallLetterKey(
-                                cachedEnglishDrawable
-                            )
-                        } else {
-                            setBackgroundSmallLetterKey(
-                                isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
-                                isEnglish = false
-                            )
-                        }
+                    setSideKeySpaceDrawable(
+                        if (isComposing) cachedHenkanDrawable else cachedSpaceDrawable
+                    )
+                    if (insertString.isNotEmpty() && insertString.last().isHiragana()) {
+                        setBackgroundSmallLetterKey(cachedKanaDrawable)
                     } else {
                         setBackgroundSmallLetterKey(
                             isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
@@ -31306,40 +31325,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
 
                 is InputMode.ModeEnglish -> {
-                    setSideKeySpaceDrawable(
-                        cachedSpaceDrawable
-                    )
-                    setBackgroundSmallLetterKey(
-                        cachedNumberDrawable
-                    )
-                    setSideKeyPreviousState(false)
+                    setSideKeyPreviousState(true)
+                    setSideKeySpaceDrawable(cachedSpaceDrawable)
+                    if (insertString.isNotEmpty() && insertString.last().isLatinAlphabet()) {
+                        setBackgroundSmallLetterKey(cachedEnglishDrawable)
+                    } else {
+                        setBackgroundSmallLetterKey(
+                            isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
+                            isEnglish = true
+                        )
+                    }
                 }
 
                 is InputMode.ModeNumber -> {
-                    setSideKeyPreviousState(true)
-                    if (insertString.isNotEmpty()) {
-                        setSideKeySpaceDrawable(
-                            cachedHenkanDrawable
-                        )
-                        if (insertString.last().isHiragana()) {
-                            setBackgroundSmallLetterKey(
-                                cachedKanaDrawable
-                            )
-                        } else {
-                            setBackgroundSmallLetterKey(
-                                isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
-                                isEnglish = false
-                            )
-                        }
-                    } else {
-                        setSideKeySpaceDrawable(
-                            cachedSpaceDrawable
-                        )
-                        setBackgroundSmallLetterKey(
-                            isLanguageEnable = tenkeyShowIMEButtonPreference ?: true,
-                            isEnglish = false
-                        )
-                    }
+                    setSideKeyPreviousState(false)
+                    setSideKeySpaceDrawable(cachedSpaceDrawable)
+                    setNumberSmallKeyPresentation()
                 }
             }
         }

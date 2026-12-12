@@ -14,6 +14,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionAggre
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.UtilityCandidateConfig
 import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateConfig
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSettings
@@ -262,7 +263,7 @@ data class ImePreferencesSnapshot(
     val conversionCandidatesRomajiEnablePreference: Boolean,
     val enableZenzRightContextPreference: Boolean,
     val learnFirstCandidateDictionaryPreference: Boolean,
-    val learnDictionaryAllowMixedSymbolsNumbersPreference: Boolean,
+    val learningEligibilityPolicy: LearningEligibilityPolicy,
     val enablePredictionSearchLearnDictionaryPreference: Boolean,
     val learnPredictionPreference: Int,
     val userDictionaryPredictionCandidateLimit: Int,
@@ -790,8 +791,7 @@ data class ImePreferencesSnapshot(
                     AppVariantConfig.hasZenz && appPreference.enable_zenz_right_context_preference,
                 learnFirstCandidateDictionaryPreference =
                     appPreference.learn_first_candidate_dictionary_preference,
-                learnDictionaryAllowMixedSymbolsNumbersPreference =
-                    appPreference.learn_dictionary_allow_mixed_symbols_numbers_preference,
+                learningEligibilityPolicy = appPreference.learningEligibilityPolicy,
                 enablePredictionSearchLearnDictionaryPreference =
                     appPreference.enable_prediction_search_learn_dictionary_preference,
                 learnPredictionPreference = appPreference.learn_prediction_preference,
