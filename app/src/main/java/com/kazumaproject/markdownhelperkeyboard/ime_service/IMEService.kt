@@ -30672,7 +30672,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             learnFirstCandidate = learnFirstCandidateDictionaryPreference == true,
             learningStrength = learningStrength,
             policy = if (::kanaKanjiEngine.isInitialized) {
-                learningEligibilityPolicy.copy(emoticons = kanaKanjiEngine.emoticonSurfaces)
+                learningEligibilityPolicy.copy(
+                    emoticons = kanaKanjiEngine.emoticonSurfaces,
+                    symbolReadings = kanaKanjiEngine.symbolReadings,
+                )
             } else {
                 learningEligibilityPolicy
             },

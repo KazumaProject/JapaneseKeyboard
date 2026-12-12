@@ -1600,6 +1600,7 @@ class KanaKanjiEngine {
         this@KanaKanjiEngine.symbolSuccinctBitVectorIsLeafYomi = symbolSuccinctBitVectorIsLeafYomi
         this@KanaKanjiEngine.symbolSuccinctBitVectorTokenArray = symbolSuccinctBitVectorTokenArray
         this@KanaKanjiEngine.symbolSuccinctBitVectorTangoLBS = symbolSuccinctBitVectorTangoLBS
+        symbolReadings = readSymbolReadings()
 
         /** Reading Correction **/
         this@KanaKanjiEngine.readingCorrectionTangoTrie = readingCorrectionTangoTrie
@@ -1687,6 +1688,7 @@ class KanaKanjiEngine {
         symbolSuccinctBitVectorIsLeafYomi = data.succinctBitVectorIsLeafYomi
         symbolSuccinctBitVectorTokenArray = data.succinctBitVectorTokenArray
         symbolSuccinctBitVectorTangoLBS = data.succinctBitVectorTangoLBS
+        symbolReadings = readSymbolReadings()
     }
 
     private fun assignReadingCorrectionDictionary(data: TripleDictionaryData) {
@@ -5625,6 +5627,31 @@ class KanaKanjiEngine {
         Emoticon(
             symbol = symbol, category = symbol.toEmoticonCategory()
         )
+    }
+
+    // Some symbol surfaces are also ordinary words or emoji. Index the actual reading
+    // pairs on dictionary load, including replacements, outside the IME commit path.
+    @Volatile
+    internal var symbolReadings: Map<String, Set<String>> = emptyMap()
+        private set
+
+    private fun readSymbolReadings(): Map<String, Set<String>> {
+        val readings = mutableMapOf<String, MutableSet<String>>()
+        symbolYomiTrie.forEachPredictiveMatch(
+            "", Int.MAX_VALUE, symbolSuccinctBitVectorLBSYomi, symbolSuccinctBitVectorIsLeafYomi,
+        ) { reading, termId ->
+            symbolTokenArray.forEachDictionaryByYomiTermId(
+                termId, symbolSuccinctBitVectorTokenArray,
+            ) { _, _, nodeId ->
+                val surface = when (nodeId) {
+                    -2 -> reading
+                    -1 -> reading.hiraToKata()
+                    else -> symbolTangoTrie.getLetterShortArray(nodeId, symbolSuccinctBitVectorTangoLBS)
+                }
+                readings.getOrPut(surface) { mutableSetOf() }.add(reading)
+            }
+        }
+        return readings
     }
 
     fun getSymbolCandidates(): List<Symbol> {
