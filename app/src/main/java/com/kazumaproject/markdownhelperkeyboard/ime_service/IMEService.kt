@@ -1220,18 +1220,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
             }
-            if (key == null || key == AppPreference.TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY) {
+            if (key == null || appPreference.isTenkeySpecialKeyLabelScaleKey(key)) {
                 runOnMainThread {
-                    val scale = appPreference.tenkey_special_key_label_scale_percent
-                    mainLayoutBinding?.keyboardViewOrNull?.setSpecialKeyLabelScalePercent(scale)
-                    floatingKeyboardBinding?.keyboardViewFloating?.setSpecialKeyLabelScalePercent(scale)
-                    splitInputs.values.forEach { it.binding.keyboardViewFloating.setSpecialKeyLabelScalePercent(scale) }
+                    val scales = appPreference.tenkeySpecialKeyLabelScales
+                    mainLayoutBinding?.keyboardViewOrNull?.setSpecialKeyLabelScales(scales)
+                    floatingKeyboardBinding?.keyboardViewFloating?.setSpecialKeyLabelScales(scales)
+                    savedSingleFloatingBinding?.keyboardViewFloating?.setSpecialKeyLabelScales(scales)
+                    splitInputs.values.forEach { it.binding.keyboardViewFloating.setSpecialKeyLabelScales(scales) }
                 }
             }
             if (key == null || appPreference.isTenkeyLetterSizeKey(key)) {
                 runOnMainThread {
                     mainLayoutBinding?.keyboardViewOrNull?.let(ModeKeySizing::applyTenkeyLetterSizes)
                     floatingKeyboardBinding?.keyboardViewFloating?.let(ModeKeySizing::applyTenkeyLetterSizes)
+                    savedSingleFloatingBinding?.keyboardViewFloating?.let(ModeKeySizing::applyTenkeyLetterSizes)
                     splitInputs.values.forEach { ModeKeySizing.applyTenkeyLetterSizes(it.binding.keyboardViewFloating) }
                 }
             }
@@ -9874,7 +9876,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setFlickThresholdShape(thresholdShape)
             setLongPressTimeout(longPressTimeout)
             setIndependentMultiTouchEnabled(multiTouch)
-            setSpecialKeyLabelScalePercent(appPreference.tenkey_special_key_label_scale_percent)
+            setSpecialKeyLabelScales(appPreference.tenkeySpecialKeyLabelScales)
             setFlickGuideEnabled(
                 japaneseEnabled = tenkeyKeymapGuideSettings.japanese,
                 englishEnabled = tenkeyKeymapGuideSettings.english,
@@ -9934,7 +9936,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         tenKey.setOnQwertyNumberModeRequestedListener {
             switchTenkeyTwoStateNumberToQwertyNumber()
         }
-        tenKey.setSpecialKeyLabelScalePercent(appPreference.tenkey_special_key_label_scale_percent)
+        tenKey.setSpecialKeyLabelScales(appPreference.tenkeySpecialKeyLabelScales)
         tenKey.setFlickGuideEnabled(
             japaneseEnabled = tenkeyKeymapGuideSettings.japanese,
             englishEnabled = tenkeyKeymapGuideSettings.english,

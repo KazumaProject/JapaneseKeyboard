@@ -315,25 +315,34 @@ class ModeSizingRegressionDeviceTest {
     }
 
     @Test fun tenkeySwitchLabelScalePreviewsPersistsAndResets() {
-        val key = AppPreference.TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY
+        val twoStateKey = AppPreference.TENKEY_MODE_KEY_TWO_STATE_SCALE_KEY
+        val kanaReturnKey = AppPreference.TENKEY_MODE_KEY_KANA_RETURN_SCALE_KEY
+        val numberKey = AppPreference.TENKEY_NUMBER_SWITCH_KEY_SCALE_KEY
+        val symbolKey = AppPreference.TENKEY_SYMBOL_SWITCH_KEY_SCALE_KEY
         prefs.edit().putBoolean(AppPreference.TENKEY_USE_THREE_STATE_KEY, false)
             .putBoolean("tenkey_switch_number_to_qwerty_number_preference", false).commit()
         val activity = openSettings()
         val preview = main { activity.findViewById<TenKey>(R.id.tenkeyLetterSizePreview) }
-        val control = main { activity.findViewById<Slider>(R.id.sizingSpecial) }
-        assertFalse(prefs.contains(key))
-        assertEquals(100f, main { control.value }, .01f)
+        val twoStateSlider = main { activity.findViewById<Slider>(R.id.sizingModeKeyTwoStateScale) }
+        assertFalse(prefs.contains(twoStateKey))
+        assertEquals(100f, main { twoStateSlider.value }, .01f)
         main { assertTenkeyLabelScale(preview, 100) }
         for (percent in listOf(60, 150)) {
-            slider(activity, R.id.sizingSpecial, percent.toFloat())
-            assertEquals(percent, prefs.getInt(key, -1))
+            slider(activity, R.id.sizingModeKeyTwoStateScale, percent.toFloat())
+            slider(activity, R.id.sizingModeKeyKanaReturnScale, percent.toFloat())
+            slider(activity, R.id.sizingNumberKeyScale, percent.toFloat())
+            slider(activity, R.id.sizingSymbolKeyScale, percent.toFloat())
+            assertEquals(percent, prefs.getInt(twoStateKey, -1))
+            assertEquals(percent, prefs.getInt(kanaReturnKey, -1))
+            assertEquals(percent, prefs.getInt(numberKey, -1))
+            assertEquals(percent, prefs.getInt(symbolKey, -1))
             main { assertTenkeyLabelScale(preview, percent) }
         }
         main {
             activity.findViewById<MaterialButtonToggleGroup>(R.id.sizingModes).check(R.id.sizingNumbers)
-            control.requestRectangleOnScreen(Rect(0, 0, control.width, control.height), true)
+            twoStateSlider.requestRectangleOnScreen(Rect(0, 0, twoStateSlider.width, twoStateSlider.height), true)
         }
-        assertEquals(150f, main { control.value }, .01f)
+        assertEquals(150f, main { twoStateSlider.value }, .01f)
         main { assertTenkeyLabelScale(preview, 150) }
         capture("tenkey-switch-label-setting")
 
@@ -348,12 +357,22 @@ class ModeSizingRegressionDeviceTest {
 
         main { host.finish() }
         val reopened = openSettings()
-        assertEquals(150f, main { reopened.findViewById<Slider>(R.id.sizingSpecial).value }, .01f)
+        assertEquals(150f, main { reopened.findViewById<Slider>(R.id.sizingModeKeyTwoStateScale).value }, .01f)
         main { reopened.findViewById<View>(R.id.sizingResetAll).performClick() }
         waitFor("tenkey-reset-dialog") { roots().any { it.findViewById<View>(android.R.id.button1)?.let(::shown) == true } }
         main { roots().mapNotNull { it.findViewById<View>(android.R.id.button1) }.first(::shown).performClick() }
-        waitFor("tenkey-switch-label-reset") { !prefs.contains(key) }
-        assertEquals(100f, main { reopened.findViewById<Slider>(R.id.sizingSpecial).value }, .01f)
+        waitFor("tenkey-switch-label-reset") {
+            listOf(
+                AppPreference.TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY,
+                AppPreference.TENKEY_MODE_KEY_THREE_STATE_SCALE_KEY,
+                twoStateKey,
+                kanaReturnKey,
+                AppPreference.TENKEY_MODE_KEY_ENGLISH_RETURN_SCALE_KEY,
+                numberKey,
+                symbolKey,
+            ).none(prefs::contains)
+        }
+        assertEquals(100f, main { reopened.findViewById<Slider>(R.id.sizingModeKeyTwoStateScale).value }, .01f)
         main { assertTenkeyLabelScale(reopened.findViewById(R.id.tenkeyLetterSizePreview), 100) }
     }
 
