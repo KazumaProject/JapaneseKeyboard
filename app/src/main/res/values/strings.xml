@@ -2024,6 +2024,13 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="sizing_special">Special key letters</string>
     <string name="tenkey_sizing_switch_labels">Switch key text size</string>
     <string name="tenkey_sizing_switch_labels_help">Changes the labels on the input mode, number, and symbol keys. On narrow keys, labels grow only as far as they fit.</string>
+    <string name="tenkey_sizing_preview_input_state">Show inputting state in preview</string>
+    <string name="tenkey_sizing_small_key_hiragana">Voiced / small kana key text</string>
+    <string name="tenkey_sizing_small_key_hiragana_help">Text size of the ゛゜小大 key.</string>
+    <string name="tenkey_sizing_small_key_english">a/A key text</string>
+    <string name="tenkey_sizing_small_key_english_help">Text size of the a/A key.</string>
+    <string name="tenkey_sizing_small_key_number">()[] key text</string>
+    <string name="tenkey_sizing_small_key_number_help">Text size of the ()[] key.</string>
     <string name="sizing_reset_mode">Reset this mode’s letter sizes</string>
     <string name="sizing_reset_all">Reset all sizes</string>
     <string name="sizing_reset_message">Reset letter sizes for every mode and the shared key sizes?</string>

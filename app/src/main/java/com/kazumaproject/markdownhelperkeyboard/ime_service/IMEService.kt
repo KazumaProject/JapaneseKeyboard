@@ -1228,6 +1228,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     splitInputs.values.forEach { it.binding.keyboardViewFloating.setSpecialKeyLabelScalePercent(scale) }
                 }
             }
+            if (key == null || appPreference.isTenkeyLetterSizeKey(key)) {
+                runOnMainThread {
+                    mainLayoutBinding?.keyboardViewOrNull?.let(ModeKeySizing::applyTenkeyLetterSizes)
+                    floatingKeyboardBinding?.keyboardViewFloating?.let(ModeKeySizing::applyTenkeyLetterSizes)
+                    splitInputs.values.forEach { ModeKeySizing.applyTenkeyLetterSizes(it.binding.keyboardViewFloating) }
+                }
+            }
             if (key == null || KeyboardSurfaceSizePreferences.isLegacySizeKey(key)) {
                 runOnMainThread {
                     mainHandler.removeCallbacks(refreshLegacySizePreference)

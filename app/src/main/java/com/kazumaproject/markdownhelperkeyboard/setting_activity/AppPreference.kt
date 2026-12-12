@@ -3851,9 +3851,39 @@ object AppPreference {
             (mode?.let { listOf(it) } ?: KeyboardInputMode.entries).forEach { inputMode ->
                 editor.remove(modeKeySizeKey(surface, inputMode, false))
                 editor.remove(modeKeySizeKey(surface, inputMode, true))
+                if (surface == "tenkey") {
+                    editor.remove(tenkeySmallKeySizeKey(inputMode))
+                }
             }
         }
     }
+
+    fun tenkeySmallKeySize(mode: KeyboardInputMode): Float? {
+        val key = tenkeySmallKeySizeKey(mode)
+        return if (preferences.contains(key)) preferences.getFloat(key, 0f).takeIf { it.isFinite() }
+        else null
+    }
+
+    fun setTenkeySmallKeySize(mode: KeyboardInputMode, size: Float?) {
+        preferences.edit {
+            val key = tenkeySmallKeySizeKey(mode)
+            if (size == null) it.remove(key)
+            else {
+                require(size.isFinite())
+                it.putFloat(key, size.coerceIn(4f, 40f))
+            }
+        }
+    }
+
+    fun isTenkeyLetterSizeKey(key: String): Boolean =
+        KeyboardInputMode.entries.any { mode ->
+            key == modeKeySizeKey("tenkey", mode, false) ||
+                key == modeKeySizeKey("tenkey", mode, true) ||
+                key == tenkeySmallKeySizeKey(mode)
+        } || key == KEY_LETTER_SIZE.first
+
+    private fun tenkeySmallKeySizeKey(mode: KeyboardInputMode): String =
+        "tenkey_${mode.name.lowercase(java.util.Locale.ROOT)}_small_key_text_size_sp"
 
     private fun modeKeySizeKey(surface: String, mode: KeyboardInputMode, guide: Boolean): String {
         require(surface == "tenkey" || surface == "sumire" || surface == "gojuon")
