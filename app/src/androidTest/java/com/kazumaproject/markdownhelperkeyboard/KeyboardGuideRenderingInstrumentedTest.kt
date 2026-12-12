@@ -92,7 +92,7 @@ class KeyboardGuideRenderingInstrumentedTest {
     }
 
     @Test
-    fun tenKey_numberBracketGuideUsesDirectionalLayout() {
+    fun tenKey_numberBracketKeepsCompactLayoutWhenGuideEnabled() {
         lateinit var legacyIcon: Bitmap
         lateinit var guideIcon: Bitmap
         instrumentation.runOnMainSync {
@@ -112,23 +112,11 @@ class KeyboardGuideRenderingInstrumentedTest {
 
         val legacyTopPixels = countOpaquePixels(legacyIcon, 40, 10, 60, 38)
         val guideTopPixels = countOpaquePixels(guideIcon, 40, 10, 60, 38)
-        val guideLeftPixels = countOpaquePixels(guideIcon, 10, 40, 38, 62)
-        val guideCenterPixels = countOpaquePixels(guideIcon, 40, 40, 60, 62)
-        val guideRightPixels = countOpaquePixels(guideIcon, 62, 40, 90, 62)
         val changedPixels = countChangedPixels(legacyIcon, guideIcon)
 
-        Log.i(
-            MEASUREMENT_TAG,
-            "TenKey number bracket guide changedPixels=$changedPixels " +
-                "top=$guideTopPixels left=$guideLeftPixels " +
-                "center=$guideCenterPixels right=$guideRightPixels"
-        )
         assertEquals(0, legacyTopPixels)
-        assertTrue("Expected [ in the top guide position", guideTopPixels > 5)
-        assertTrue("Expected ) in the left guide position", guideLeftPixels > 5)
-        assertTrue("Expected ( in the tap position", guideCenterPixels > 5)
-        assertTrue("Expected ] in the right guide position", guideRightPixels > 5)
-        assertTrue("Expected the bracket guide to differ from the legacy icon", changedPixels > 100)
+        assertEquals(0, guideTopPixels)
+        assertEquals("Compact ()[] shape must remain unchanged when flick guide is enabled", 0, changedPixels)
     }
 
     @Test
