@@ -283,6 +283,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     /** ← REPLACED AtomicReference with StateFlow **/
     private val _currentInputMode = MutableStateFlow<InputMode>(InputMode.ModeJapanese)
     val currentInputMode: StateFlow<InputMode> = _currentInputMode
+    private var lastAppliedInputMode: InputMode? = null
 
     // Popups: active (center) and directional
     private lateinit var popupWindowActive: PopupWindow
@@ -510,14 +511,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         scope.launch {
             currentInputMode.collect { inputMode ->
                 Log.d("TenKey", "currentInputMode: $inputMode")
+                if (lastAppliedInputMode == inputMode) return@collect
                 // Whenever inputMode changes, update all keys and switch UI
-                handleCurrentInputModeSwitch(inputMode)
-                binding.keySwitchKeyMode.setInputMode(
-                    inputMode = inputMode,
-                    isGojuon = false,
-                    useThreeStateKeyboard = useThreeStateKeyboard,
-                    twoStateNumberReturnTarget = twoStateNumberReturnTarget
-                )
+                applyInputModePresentation(inputMode)
             }
         }
     }
@@ -1556,6 +1552,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             cancelActiveTouch(KeyTouchCancelReason.PointerInterrupted)
         }
         Log.d("setCurrentMode", "$inputMode")
+        lastAppliedInputMode = null
         _currentInputMode.update { inputMode }
     }
 
@@ -3252,12 +3249,12 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 InputMode.ModeNumber -> twoStateNumberReturnTarget.toInputMode()
             }
         }
-        // ← WRITE to MutableStateFlow:
+        // Apply base mode UI synchronously before notifying IME listeners so that
+        // subsequent IME-specific icon overrides (e.g., 変換 / ゛゜小 / a/A) are not
+        // overwritten on the next main-looper frame by the StateFlow collector.
+        applyInputModePresentation(newInputMode)
         _currentInputMode.update { newInputMode }
         inputModeChangedListener?.invoke(newInputMode)
-        // We don’t need to manually call setKeysInXXX or setInputMode(...) here,
-        // because our collector in init { … } already calls `handleCurrentInputModeSwitch(...)`
-        // and `binding.keySwitchKeyMode.setInputMode(...)`.
     }
 
     private fun switchToNumberMode() {
@@ -3267,8 +3264,24 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             qwertyNumberModeRequestedListener?.invoke()
             return
         }
+        if (currentInputMode.value == InputMode.ModeNumber) {
+            setNumberSmallKeyPresentation()
+            return
+        }
+        applyInputModePresentation(InputMode.ModeNumber)
         _currentInputMode.update { InputMode.ModeNumber }
         inputModeChangedListener?.invoke(InputMode.ModeNumber)
+    }
+
+    private fun applyInputModePresentation(inputMode: InputMode) {
+        lastAppliedInputMode = inputMode
+        handleCurrentInputModeSwitch(inputMode)
+        binding.keySwitchKeyMode.setInputMode(
+            inputMode = inputMode,
+            isGojuon = false,
+            useThreeStateKeyboard = useThreeStateKeyboard,
+            twoStateNumberReturnTarget = twoStateNumberReturnTarget
+        )
     }
 
     private fun rememberTwoStateNumberReturnTargetFromCurrentMode() {
