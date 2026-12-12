@@ -23,6 +23,7 @@ import org.robolectric.annotation.Config
 class ZeroQueryNormalCandidateSettingsTest {
     private lateinit var context: Context
     private val key = AppPreference.ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY
+    private val toggleKey = AppPreference.ZERO_QUERY_TOGGLE_VISIBILITY_KEY
 
     @Before
     fun setup() {
@@ -67,6 +68,58 @@ class ZeroQueryNormalCandidateSettingsTest {
                 "setting_route_canonical_settings_engine_prediction"
             )
         )
+    }
+
+    @Test
+    fun bothScreensShareTheToggleImmediatelyAfterTheStyleSetting() {
+        val legacy = SettingTabRegistry.createTabs().single { it.key == SettingTabRegistry.TAB_CONVERSION_ENGINE }
+        assertEquals(R.xml.pref_conversion_engine, legacy.xmlRes)
+        assertEquals(R.id.conversionEnginePreferenceFragment, legacy.destinationId)
+
+        val manager = PreferenceManager(context)
+        val screen = manager.inflateFromResource(context, R.xml.pref_conversion_engine, null)
+        manager.setPreferences(screen)
+        screen.onAttached()
+        val parent = screen.findPreference<SwitchPreferenceCompat>("zero_query_suggestion_preference")!!
+        val style = screen.findPreference<SwitchPreferenceCompat>(key)!!
+        val toggle = screen.findPreference<SwitchPreferenceCompat>(toggleKey)!!
+        val group = toggle.parent!!
+        assertEquals("settings_engine_prediction", group.key)
+        val keys = (0 until group.preferenceCount).map { group.getPreference(it).key }
+        assertEquals(keys.indexOf(key) + 1, keys.indexOf(toggleKey))
+        assertTrue(toggle.isChecked)
+        assertFalse(toggle.isEnabled)
+        parent.isChecked = true
+        style.isChecked = false
+        assertTrue(toggle.isEnabled)
+        toggle.isChecked = false
+        assertFalse(ImePreferencesSnapshot.from(AppPreference).zeroQueryToggleEnabled)
+        assertTrue(parent.isChecked)
+        parent.isChecked = false
+        assertFalse(toggle.isEnabled)
+        parent.isChecked = true
+        assertFalse(toggle.isChecked)
+        assertTrue(toggle.isEnabled)
+    }
+
+    @Test
+    fun toggleIsSearchableAndBackedUpIndependentlyOfStyle() {
+        for (scope in listOf(SettingSearchScope.NEW_HOME, SettingSearchScope.LEGACY_TABS)) {
+            val index = SettingSearchIndex.searchable(context, scope)
+            val result = index.single { it.key == toggleKey }
+            assertTrue(SettingSearchIndex.search(context, index, "後続語 アイコン").any { it.key == toggleKey })
+            assertEquals(R.id.conversionEnginePreferenceFragment, SettingDestinations.destinationId(result.destination))
+        }
+        assertTrue(SettingDestinations.frequentCandidates(context).any { it.key == toggleKey })
+        assertTrue(ImePreferencesSnapshot.from(AppPreference).zeroQueryToggleEnabled)
+        AppPreference.zero_query_toggle_visibility_preference = false
+        val backup = AppPreference.exportAllToJson()
+        AppPreference.zero_query_toggle_visibility_preference = true
+        AppPreference.importAllFromJson(backup)
+        assertFalse(AppPreference.zero_query_toggle_visibility_preference)
+        assertTrue(AppPreference.zero_query_display_as_normal_candidate_preference)
+        AppPreference.importAllFromJson("{\"entries\":[]}")
+        assertTrue(AppPreference.zero_query_toggle_visibility_preference)
     }
 
     @Test

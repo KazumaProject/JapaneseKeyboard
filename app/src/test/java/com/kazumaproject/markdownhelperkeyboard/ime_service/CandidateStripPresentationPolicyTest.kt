@@ -373,6 +373,21 @@ class CandidateStripPresentationPolicyTest {
     }
 
     @Test
+    fun containerFitsNextWordsTogetherWithIndependentToolbar() {
+        // 500 body + 20 inset + 80 active strip + 36 toolbar. Empty strip is only 48.
+        assertEquals(636, resolveDockedCandidateContainerHeightPx(
+            500, 48, 80, 0, 36, 20, normalZeroQueryEnabled = true
+        ))
+        // A larger tab or empty strip must remain fully reserved.
+        assertEquals(660, resolveDockedCandidateContainerHeightPx(
+            500, 48, 80, 60, 36, 20, normalZeroQueryEnabled = true
+        ))
+        assertEquals(656, resolveDockedCandidateContainerHeightPx(
+            500, 100, 80, 0, 36, 20, normalZeroQueryEnabled = true
+        ))
+    }
+
+    @Test
     fun disabledOrIntegratedToolbarKeepsOnlyVisibleCandidateTabHeight() {
         for (state in listOf(baseState(shortcutToolbarVisible = false), baseState())) {
             for (candidatesShown in listOf(false, true)) {
