@@ -130,6 +130,7 @@ object AppPreference {
     const val SHORTCUT_TOOLBAR_ICON_SIZE_DEFAULT_DP = 28
     const val SHORTCUT_TOOLBAR_ICON_SIZE_MIN_DP = 18
     const val SHORTCUT_TOOLBAR_ICON_SIZE_MAX_DP = 56
+    const val DEFAULT_LEARN_PREDICTION_START = 2
     const val PREDICTION_LOOKAHEAD_CHARACTER_COUNT_MIN =
         PredictionConfig.MIN_LOOKAHEAD_CHARACTER_COUNT
     const val PREDICTION_LOOKAHEAD_CHARACTER_COUNT_MAX =
@@ -859,7 +860,7 @@ object AppPreference {
     private val ENABLE_PREDICTION_SEARCH_LEARN_DICTIONARY_PREFERENCE =
         Pair("enable_prediction_search_learn_dictionary_preference", true)
 
-    private val LEARN_PREDICTION_PREFERENCE = Pair("learn_prediction_preference", 2)
+    private val LEARN_PREDICTION_PREFERENCE = Pair("learn_prediction_preference", DEFAULT_LEARN_PREDICTION_START)
     private val LEARN_PREDICTION_CANDIDATE_LIMIT_PREFERENCE =
         Pair("learn_dictionary_prediction_candidate_limit_preference", 4)
     private val USER_DICTIONARY_PREDICTION_CANDIDATE_LIMIT_PREFERENCE =
