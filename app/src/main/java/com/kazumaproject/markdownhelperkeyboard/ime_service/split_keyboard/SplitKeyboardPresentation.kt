@@ -68,7 +68,7 @@ internal fun renderSplitKeyboardPresentation(
         TenKeyQWERTYMode.Default -> binding.keyboardViewFloating.apply {
             setSideKeyEnterDrawable(enter)
             setSideKeySpaceDrawable(space)
-            setSideKeyPreviousState(p.japanese || p.smallKey == SplitKeyboardPresentation.SmallKey.NUMBER)
+            setSideKeyPreviousState(p.smallKey != SplitKeyboardPresentation.SmallKey.NUMBER)
             when (p.smallKey) {
                 SplitKeyboardPresentation.SmallKey.KANA -> setBackgroundSmallLetterKey(drawables.kana)
                 SplitKeyboardPresentation.SmallKey.ENGLISH -> setBackgroundSmallLetterKey(drawables.english)
@@ -79,7 +79,7 @@ internal fun renderSplitKeyboardPresentation(
         TenKeyQWERTYMode.Gojuon -> binding.gojuonViewFloating.apply {
             setSideKeyEnterDrawable(enter)
             setSideKeySpaceDrawable(space)
-            setSideKeyPreviousState(p.japanese || p.smallKey == SplitKeyboardPresentation.SmallKey.NUMBER)
+            setSideKeyPreviousState(p.smallKey != SplitKeyboardPresentation.SmallKey.NUMBER)
         }
         TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji -> binding.qwertyViewFloating.apply {
             setSpaceKeyText(if (p.japanese) { if (p.composing) "変換" else "空白" } else "space")
