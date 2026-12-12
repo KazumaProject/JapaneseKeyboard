@@ -48,6 +48,7 @@ internal fun Candidate.learningReading(input: String): String? {
 data class LearningEligibilityPolicy(
     val allowMixed: Boolean = true,
     val modes: Map<SpecialCandidateKind, LearningMode> = emptyMap(),
+    val emoticons: Set<String> = emptySet(),
 ) {
     private fun modeFor(kind: SpecialCandidateKind) = modes[kind] ?: LearningMode.OFF
 
@@ -66,22 +67,27 @@ data class LearningEligibilityPolicy(
         var hasLetter = false
         var hasSymbol = false
         var hasNumber = false
+        var hasMark = false
         var index = 0
         while (index < output.length) {
             val cp = output.codePointAt(index)
             when {
+                // U+2139 is both a Unicode letter and an emoji base.
+                cp == 0x2139 -> hasSymbol = true
                 Character.isLetter(cp) -> hasLetter = true
+                Character.getType(cp) == Character.NON_SPACING_MARK.toInt() -> hasMark = true
                 cp.isNumber() -> hasNumber = true
                 cp.isPunctuationOrSymbol() || cp == 0x20E3 || !Character.isDefined(cp) -> hasSymbol = true
             }
             index += Character.charCount(cp)
         }
-        if (!hasSymbol) {
+        if (!hasSymbol && !hasMark) {
             return if (hasLetter && (!hasNumber || allowMixed)) LearningMode.CONTEXT else LearningMode.OFF
         }
-        if (output.toEmoticonCategory() != EmoticonCategory.UNKNOWN) return modeFor(SpecialCandidateKind.EMOTICON)
+        if (output.isEmoticon()) return modeFor(SpecialCandidateKind.EMOTICON)
+        if (output.isEmojiSequence()) return modeFor(SpecialCandidateKind.EMOJI)
         if (hasLetter) {
-            if (!allowMixed) return LearningMode.OFF
+            if (!allowMixed && (hasNumber || hasSymbol)) return LearningMode.OFF
             // A previously learned phrase may be selected again as a single candidate after a
             // switch changes. Do not reinforce that phrase via the ordinary mixed-word rule.
             if (type == CANDIDATE_TYPE_LEARNED_DICTIONARY && containsRestrictedCandidate(output)) {
@@ -89,7 +95,6 @@ data class LearningEligibilityPolicy(
             }
             return LearningMode.CONTEXT
         }
-        if (output.isEmojiSequence()) return modeFor(SpecialCandidateKind.EMOJI)
         if (hasNumber || !output.codePoints().allMatch { it.isPunctuationOrSymbol() }) return LearningMode.OFF
         // A run of emoji must never become eligible just because symbol learning is on.
         if (output.codePointCount(0, output.length) > 1 && output.codePoints().anyMatch {
@@ -99,24 +104,35 @@ data class LearningEligibilityPolicy(
         return modeFor(SpecialCandidateKind.SYMBOL)
     }
 
+    private fun String.isEmoticon() =
+        this in emoticons || toEmoticonCategory() != EmoticonCategory.UNKNOWN
+
     private fun containsRestrictedCandidate(output: String): Boolean {
-        val first = output.indexOfFirst { !it.isLetterOrDigit() }
-        val last = output.indexOfLast { !it.isLetterOrDigit() }
-        if (first < 0) return false
-        val token = output.substring(first, last + 1)
-        if (token.toEmoticonCategory() != EmoticonCategory.UNKNOWN) {
-            return modeFor(SpecialCandidateKind.EMOTICON) != LearningMode.CONTEXT
-        }
-        if (token.isEmojiSequence()) return modeFor(SpecialCandidateKind.EMOJI) != LearningMode.CONTEXT
-        return token.codePoints().anyMatch { cp ->
-            if (Character.getType(cp) != Character.OTHER_SYMBOL.toInt()) return@anyMatch false
-            val kind = if (String(Character.toChars(cp)).isEmojiSequence()) {
-                SpecialCandidateKind.EMOJI
-            } else {
-                SpecialCandidateKind.SYMBOL
+        // Match whole tokens first. A face can start/end in letters, and a keycap can start
+        // with a digit. Checking the punctuation between the outer letters loses both.
+        var start = 0
+        while (start < output.length) {
+            val cp = output.codePointAt(start)
+            val next = start + Character.charCount(cp)
+            val symbol = cp.isPunctuationOrSymbol() || cp == 0x2139 || !Character.isDefined(cp)
+            var end = minOf(output.length, start + ConversionLearningSession.MAX_PHRASE_OUTPUT_LENGTH)
+            while (end >= next) {
+                val token = output.substring(start, end)
+                val kind = when {
+                    token.isEmoticon() -> SpecialCandidateKind.EMOTICON
+                    (symbol || Character.isDigit(cp)) && token.isEmojiSequence() -> SpecialCandidateKind.EMOJI
+                    end == next && symbol -> SpecialCandidateKind.SYMBOL
+                    else -> null
+                }
+                if (kind != null) {
+                    if (modeFor(kind) != LearningMode.CONTEXT) return true
+                    break
+                }
+                end -= Character.charCount(output.codePointBefore(end))
             }
-            modeFor(kind) != LearningMode.CONTEXT
+            start = maxOf(next, end)
         }
+        return false
     }
 
     // The bundled dictionary also contains the four standalone hair components.
