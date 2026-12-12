@@ -2698,7 +2698,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var learnFirstCandidateDictionaryPreference: Boolean? = false
     private var learningEligibilityPolicy = LearningEligibilityPolicy()
     private var enablePredictionSearchLearnDictionaryPreference: Boolean? = false
-    private var learnPredictionPreference: Int? = 4
+    private var learnPredictionPreference = AppPreference.DEFAULT_LEARN_PREDICTION_START
     private var userDictionaryPredictionCandidateLimit: Int = 4
     private var learnDictionaryPredictionCandidateLimit: Int = 4
     private val conversionLearningSession = ConversionLearningSession()
@@ -8340,7 +8340,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         learnFirstCandidateDictionaryPreference = null
         learningEligibilityPolicy = LearningEligibilityPolicy()
         enablePredictionSearchLearnDictionaryPreference = null
-        learnPredictionPreference = null
+        learnPredictionPreference = AppPreference.DEFAULT_LEARN_PREDICTION_START
         userDictionaryPredictionCandidateLimit = 4
         learnDictionaryPredictionCandidateLimit = 4
         circularFlickWindowScale = null
@@ -32136,7 +32136,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         val suggestionLearnRepository = learnedRepositoryForSuggestion()
         val activeLearningStrength = learningStrength
-        val learnPrefixMatchNumber = (learnPredictionPreference ?: 4) - 1
         val learnEffectiveLimit = PersonalCandidateMerger.effectivePredictionLimit(
             configuredLimit = learnDictionaryPredictionCandidateLimit,
             strength = activeLearningStrength,
@@ -32144,7 +32143,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val learnDictionaryDeferred = if (
             enablePredictionSearchLearnDictionaryPreference == true &&
             suggestionLearnRepository != null &&
-            insertString.length > learnPrefixMatchNumber &&
+            insertString.length >= learnPredictionPreference &&
             learnEffectiveLimit > 0 &&
             !suggestionLearnRepository.isPredictionGuaranteedEmptyIfCached(
                 prefix = insertString,
@@ -32283,7 +32282,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         val suggestionLearnRepository = learnedRepositoryForSuggestion()
         val activeLearningStrength = learningStrength
-        val learnPrefixMatchNumber = (learnPredictionPreference ?: 4) - 1
         val learnEffectiveLimit = PersonalCandidateMerger.effectivePredictionLimit(
             configuredLimit = learnDictionaryPredictionCandidateLimit,
             strength = activeLearningStrength,
@@ -32291,7 +32289,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val learnDictionaryDeferred = if (
             enablePredictionSearchLearnDictionaryPreference == true &&
             suggestionLearnRepository != null &&
-            insertString.length > learnPrefixMatchNumber &&
+            insertString.length >= learnPredictionPreference &&
             learnEffectiveLimit > 0 &&
             !suggestionLearnRepository.isPredictionGuaranteedEmptyIfCached(
                 prefix = insertString,

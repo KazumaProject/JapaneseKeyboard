@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.content.res.XmlResourceParser
 import androidx.annotation.IdRes
 import androidx.annotation.XmlRes
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
@@ -461,7 +462,7 @@ object SettingSearchIndex {
         add(PreferenceXmlSource(R.xml.pref_utility_candidate, R.id.utilityCandidatePreferenceFragment, SettingCategory.CONVERSION_ENGINE))
         add(PreferenceXmlSource(R.xml.pref_dictionary, R.id.dictionaryPreferenceFragment, SettingCategory.DICTIONARY))
         add(PreferenceXmlSource(R.xml.pref_ai_conversion, R.id.aiConversionPreferenceFragment, SettingCategory.AI_CONVERSION))
-        if (com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider.isSupported) {
+        if (CandidateRerankerProvider.isSupported) {
             add(PreferenceXmlSource(R.xml.pref_nazuna, R.id.nazunaPreferenceFragment, SettingCategory.NAZUNA))
         }
         if (AppVariantConfig.hasZenz) {
@@ -541,8 +542,15 @@ object SettingSearchIndex {
                             val summary = readSummary(context, parser)
                             val isOfficial = source.xmlRes in setOf(R.xml.pref_common_legacy, R.xml.pref_theme, R.xml.pref_conversion_engine, R.xml.pref_candidate_display)
                             val classified = key.startsWith("optional_bundled_enabled_CLASSIFIED_")
-                            val destinationId = if (classified) R.id.classifiedDictionarySettingsFragment else if (isOfficial) source.destinationId else
-                                SettingDestinations.routeDestinationId(key) ?: source.destinationId
+                            // The common screen starts with direct shortcuts, followed by section headings.
+                            // Only children of those sections should open the section editor.
+                            val commonShortcut = source.xmlRes == R.xml.pref_common_legacy &&
+                                parser.depth == 2 && key.startsWith("setting_route_")
+                            val destinationId = when {
+                                classified -> R.id.classifiedDictionarySettingsFragment
+                                isOfficial && !commonShortcut -> source.destinationId
+                                else -> SettingDestinations.routeDestinationId(key) ?: source.destinationId
+                            }
                             val highlightKey =
                                 key.takeIf {
                                     classified || (destinationId == source.destinationId &&
@@ -697,6 +705,13 @@ object SettingSearchIndex {
 
     private fun isVisibleInCurrentVariant(key: String): Boolean =
         when (key) {
+            "setting_route_nazuna_preferences",
+            "enable_joint_ime_reranker_preference",
+            "joint_ime_reranker_style_preference",
+            "joint_ime_reranker_threads_preference",
+            "joint_ime_reranker_max_candidates_preference" -> CandidateRerankerProvider.isSupported
+            "conversion_key_long_press_ai_conversion_preference" ->
+                CandidateRerankerProvider.isSupported || AppVariantConfig.hasZenz
             "setting_route_zenz_preferences" -> AppVariantConfig.hasZenz
             "setting_route_gemma_preferences" -> AppVariantConfig.hasGemma
             else -> true

@@ -628,7 +628,7 @@ object SettingDestinations {
         "gemma_prompt_template_management_preference",
     )
 
-    fun categories(context: Context): List<SettingDestination> = listOf(
+    fun categories(context: Context): List<SettingDestination> = listOfNotNull(
         destination(
             key = "setting_route_morse",
             title = context.getString(R.string.morse_title),
@@ -691,7 +691,7 @@ object SettingDestinations {
             keywords = listOf("nazuna", "なずな", "ナズナ", "rerank", "リランカー", "文脈変換", "表記スタイル"),
             destinationId = R.id.nazunaPreferenceFragment,
             iconRes = CoreR.drawable.lightbulb_24dp,
-        ),
+        ).takeIf { CandidateRerankerProvider.isSupported },
         destination(
             key = "setting_route_candidate_conversion",
             title = context.getString(R.string.setting_category_candidate_conversion_title),
@@ -781,9 +781,7 @@ object SettingDestinations {
             destination(key, context.getString(title), context.getString(summary), category, emptyList(), id, icon)
         return buildList {
             add(existing.getValue("setting_route_optimization"))
-            if (CandidateRerankerProvider.isSupported) {
-                add(existing.getValue("setting_route_nazuna_preferences"))
-            }
+            existing["setting_route_nazuna_preferences"]?.let(::add)
             add(route("settings_home_keyboard_list", R.string.settings_keyboard_list, R.string.settings_keyboard_list_summary,
                 R.id.keyboardSelectionFragment, CoreR.drawable.keyboard_24px, SettingCategory.INPUT_METHOD))
             add(existing.getValue("setting_route_keyboard_display").copy(title = context.getString(R.string.settings_appearance_title), summary = context.getString(R.string.settings_appearance_summary)))
