@@ -142,7 +142,14 @@ class KeyboardFontGlyphDrawable private constructor(
 
     private fun drawSizedSmallKey(canvas: Canvas) {
         val sizeSp = smallKeySizeSp ?: return drawStandard(canvas)
-        val imageScale = smallKeyView?.get()?.imageMatrix?.mapRadius(1f)?.takeIf { it > 0f } ?: 1f
+        val view = smallKeyView?.get()
+        val imageScale = view?.imageMatrix?.mapRadius(1f)?.takeIf { it > 0f } ?: 1f
+        // CENTER can put a 100dp drawable in a much smaller key. Limit the ink to the
+        // actual content area, leaving a pixel on each edge for antialiasing.
+        fun available(pixels: Int): Float =
+            if (pixels > 0) (pixels - 2).coerceAtLeast(1) / imageScale else Float.POSITIVE_INFINITY
+        val width = available(view?.run { width - paddingLeft - paddingRight } ?: 0)
+        val height = available(view?.run { height - paddingTop - paddingBottom } ?: 0)
         val textSizePx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
             sizeSp,
@@ -168,19 +175,24 @@ class KeyboardFontGlyphDrawable private constructor(
                 }
                 val ink = Rect()
                 textPaint.getTextBounds(label, 0, label.length, ink)
-                canvas.drawText(
-                    label,
-                    bounds.exactCenterX() - ink.exactCenterX(),
-                    bounds.exactCenterY() - ink.exactCenterY(),
-                    textPaint,
-                )
+                val fit = minOf(1f, width / ink.width().coerceAtLeast(1), height / ink.height().coerceAtLeast(1))
+                val save = canvas.save()
+                canvas.translate(bounds.exactCenterX(), bounds.exactCenterY())
+                canvas.scale(fit, fit)
+                canvas.drawText(label, -ink.exactCenterX(), -ink.exactCenterY(), textPaint)
+                canvas.restoreToCount(save)
             }
 
             R.drawable.kana_small, R.drawable.kana_small_custom -> {
                 // Reference baseline of 14dp (= 0.14 * 100dp artwork height) yields scale 1.0 at the 14sp default.
                 val baseGlyphPx = (bounds.height() * 0.14f).takeIf { it > 0f }
                     ?: TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 14f, context.resources.displayMetrics)
-                val scale = (textSizePx / baseGlyphPx).coerceIn(0.25f, 3.5f)
+                // The kana glyphs and arrow occupy the central 40% of the viewport.
+                val scale = minOf(
+                    (textSizePx / baseGlyphPx).coerceIn(0.25f, 3.5f),
+                    width / (bounds.width() * .4f),
+                    height / (bounds.height() * .4f),
+                )
                 val save = canvas.save()
                 canvas.scale(scale, scale, bounds.exactCenterX(), bounds.exactCenterY())
                 drawStandard(canvas, clipToViewport = false)

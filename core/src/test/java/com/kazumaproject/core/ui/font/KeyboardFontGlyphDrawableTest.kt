@@ -177,6 +177,26 @@ class KeyboardFontGlyphDrawableTest {
     }
 
     @Test
+    fun maximumSmallKeySizeKeepsAllInkInsideANarrowKey() {
+        val resources = listOf(R.drawable.kana_small, R.drawable.english_small, R.drawable.number_small)
+        for (resId in resources) {
+            val drawable = KeyboardFontGlyphDrawable.create(
+                context, resId, KeyboardFontSnapshot(Typeface.MONOSPACE, 1),
+            ) as KeyboardFontGlyphDrawable
+            val image = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER
+                setImageDrawable(drawable)
+                layout(0, 0, 48, 48)
+            }
+            drawable.setSmallKeyTextSize(image, 40f)
+            // Draw on a larger surface to detect ink that ImageView would clip.
+            val bitmap = render(drawable, 100, 100)
+            val ink = checkNotNull(inkBounds(bitmap, RectF(0f, 0f, 100f, 100f)))
+            assertTrue("res=$resId, ink=$ink", RectF(26f, 26f, 74f, 74f).contains(ink))
+        }
+    }
+
+    @Test
     fun smallKeyTextSizesResizeKanaEnglishAndNumberAndResetRestoresArtwork() {
         val resources = listOf(R.drawable.kana_small, R.drawable.english_small, R.drawable.number_small)
         for (resId in resources) {
