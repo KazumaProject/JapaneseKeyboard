@@ -49,12 +49,18 @@ data class LearningEligibilityPolicy(
     val allowMixed: Boolean = true,
     val modes: Map<SpecialCandidateKind, LearningMode> = emptyMap(),
     val emoticons: Set<String> = emptySet(),
+    val symbolReadings: Map<String, Set<String>> = emptyMap(),
 ) {
     private fun modeFor(kind: SpecialCandidateKind) = modes[kind] ?: LearningMode.OFF
 
     fun mode(input: String, output: String, type: Byte? = null): LearningMode {
         if (input.isBlank() || output.isBlank()) return LearningMode.OFF
-        val source = SpecialCandidateKind.fromType(type)
+        val learned = type == CANDIDATE_TYPE_LEARNED_DICTIONARY
+        val source = if (learned && input in symbolReadings[output].orEmpty()) {
+            SpecialCandidateKind.SYMBOL
+        } else {
+            SpecialCandidateKind.fromType(type)
+        }
         if (source != null) {
             if (source == SpecialCandidateKind.SYMBOL && output.codePoints().allMatch { it.isNumber() }) {
                 return LearningMode.OFF
@@ -81,16 +87,15 @@ data class LearningEligibilityPolicy(
             }
             index += Character.charCount(cp)
         }
-        if (!hasSymbol && !hasMark) {
-            return if (hasLetter && (!hasNumber || allowMixed)) LearningMode.CONTEXT else LearningMode.OFF
+        if (hasSymbol || hasMark) {
+            if (output.isEmoticon()) return modeFor(SpecialCandidateKind.EMOTICON)
+            if (output.isEmojiSequence()) return modeFor(SpecialCandidateKind.EMOJI)
         }
-        if (output.isEmoticon()) return modeFor(SpecialCandidateKind.EMOTICON)
-        if (output.isEmojiSequence()) return modeFor(SpecialCandidateKind.EMOJI)
         if (hasLetter) {
             if (!allowMixed && (hasNumber || hasSymbol)) return LearningMode.OFF
             // A previously learned phrase may be selected again as a single candidate after a
             // switch changes. Do not reinforce that phrase via the ordinary mixed-word rule.
-            if (type == CANDIDATE_TYPE_LEARNED_DICTIONARY && containsRestrictedCandidate(output)) {
+            if (learned && containsRestrictedCandidate(input, output, hasSymbol || hasMark)) {
                 return LearningMode.OFF
             }
             return LearningMode.CONTEXT
@@ -107,7 +112,8 @@ data class LearningEligibilityPolicy(
     private fun String.isEmoticon() =
         this in emoticons || toEmoticonCategory() != EmoticonCategory.UNKNOWN
 
-    private fun containsRestrictedCandidate(output: String): Boolean {
+    private fun containsRestrictedCandidate(input: String, output: String, checkSequences: Boolean): Boolean {
+        if (!checkSequences && symbolReadings.isEmpty()) return false
         // Match whole tokens first. A face can start/end in letters, and a keycap can start
         // with a digit. Checking the punctuation between the outer letters loses both.
         var start = 0
@@ -118,14 +124,26 @@ data class LearningEligibilityPolicy(
             var end = minOf(output.length, start + ConversionLearningSession.MAX_PHRASE_OUTPUT_LENGTH)
             while (end >= next) {
                 val token = output.substring(start, end)
+                val readings = symbolReadings[token]
+                val symbolMatch = readings?.any { reading ->
+                    token.length < output.length && reading.length < input.length && when {
+                        start == 0 -> input.startsWith(reading)
+                        end == output.length -> input.endsWith(reading)
+                        // An unanchored letter in mixed text can match another token's reading,
+                        // e.g. 日 (ぶしゅ) inside 今日🇦🇪 (きょうあらぶしゅちょうこくれんぽう).
+                        else -> (!checkSequences || !Character.isLetter(cp)) && input.contains(reading)
+                    }
+                } == true
                 val kind = when {
-                    token.isEmoticon() -> SpecialCandidateKind.EMOTICON
+                    symbolMatch -> SpecialCandidateKind.SYMBOL
+                    checkSequences && token.isEmoticon() -> SpecialCandidateKind.EMOTICON
                     (symbol || Character.isDigit(cp)) && token.isEmojiSequence() -> SpecialCandidateKind.EMOJI
-                    end == next && symbol -> SpecialCandidateKind.SYMBOL
+                    // A known punctuation mark without its reading may be part of a word (C++).
+                    end == next && symbol && readings == null -> SpecialCandidateKind.SYMBOL
                     else -> null
                 }
                 if (kind != null) {
-                    if (modeFor(kind) != LearningMode.CONTEXT) return true
+                    if (!allowMixed || modeFor(kind) != LearningMode.CONTEXT) return true
                     break
                 }
                 end -= Character.charCount(output.codePointBefore(end))
