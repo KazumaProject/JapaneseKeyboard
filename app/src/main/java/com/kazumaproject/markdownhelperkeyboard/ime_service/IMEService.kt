@@ -10385,11 +10385,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 ) // avoid unnecessary allocations elsewhere
             }
 
-            // Caret moved while tail exists → commit tail
             hasTail -> {
                 Timber.d("onUpdateSelection hasTail : $tail")
-                _inputString.update { tail }
+                // Main.immediate can render input + tail inside the StateFlow write.
+                // Transfer the reading out of the pending range before publishing it.
                 stringInTail.set("")
+                _inputString.value = tail
             }
 
             // No tail but still holding input → cleanup
