@@ -1162,6 +1162,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY,
         AppPreference.CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY,
         AppPreference.ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY,
+        AppPreference.ZERO_QUERY_TOGGLE_VISIBILITY_KEY,
         AppPreference.FLICK_SENSITIVITY_KEY,
         AppPreference.FLICK_THRESHOLD_SHAPE_KEY,
         AppPreference.TFBI_DIAGONAL_RECOGNITION_MODE_KEY,
@@ -1751,6 +1752,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             zeroQueryCandidates = zeroQueryCandidates,
             includeZeroQuery = includeZeroQuery,
             zeroQueryDisplayAsNormalCandidate = zeroQueryDisplayAsNormalCandidate,
+            zeroQueryToggleEnabled = zeroQueryToggleEnabled,
             includeZeroQueryToggle = includeZeroQueryToggle,
             inputStringEmpty = inputString.value.isEmpty(),
             tailEmpty = stringInTail.get().isEmpty(),
@@ -1875,6 +1877,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun invalidateZeroQueryForEditorMutation() {
         editorMutationRevision.advance()
         clearZeroQueryAllState(refresh = true)
+    }
+
+    private fun updateZeroQueryDisplayPreferences(normalStyle: Boolean, toggleEnabled: Boolean): Boolean {
+        val changed = zeroQueryDisplayAsNormalCandidate != normalStyle || zeroQueryToggleEnabled != toggleEnabled
+        zeroQueryDisplayAsNormalCandidate = normalStyle
+        zeroQueryToggleEnabled = toggleEnabled
+        return changed
     }
 
     private fun toggleZeroQueryVisibility() {
@@ -2481,6 +2490,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var suppressHentaiganaCandidates: Boolean = false
     private var zeroQuerySuggestionPreference: Boolean = false
     private var zeroQueryDisplayAsNormalCandidate: Boolean = true
+    private var zeroQueryToggleEnabled: Boolean = true
     private var hankakuPreference: Boolean? = false
     private var customDirectModeSpaceHankakuPreference: Boolean = true
     private var isLiveConversionEnable: Boolean? = false
@@ -5146,14 +5156,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             appPreference.candidate_fullscreen_button_visibility_preference
         )
 
-        val previousZeroQueryDisplayAsNormalCandidate = zeroQueryDisplayAsNormalCandidate
-        zeroQueryDisplayAsNormalCandidate =
-            appPreference.zero_query_display_as_normal_candidate_preference
-        if (
-            previousZeroQueryDisplayAsNormalCandidate != zeroQueryDisplayAsNormalCandidate &&
-            isInputViewActive &&
-            zeroQueryCandidates.isNotEmpty()
-        ) {
+        val zeroQueryDisplayChanged = updateZeroQueryDisplayPreferences(
+            appPreference.zero_query_display_as_normal_candidate_preference,
+            appPreference.zero_query_toggle_visibility_preference,
+        )
+        if (zeroQueryDisplayChanged && isInputViewActive && zeroQueryCandidates.isNotEmpty()) {
             refreshCandidateStripContent()
         }
 
@@ -5454,9 +5461,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         suppressHentaiganaCandidates = preferences.suppressHentaiganaCandidates
         zeroQuerySuggestionPreference = preferences.zeroQuerySuggestionPreference
-        val zeroQueryDisplayModeChanged =
-            zeroQueryDisplayAsNormalCandidate != preferences.zeroQueryDisplayAsNormalCandidate
-        zeroQueryDisplayAsNormalCandidate = preferences.zeroQueryDisplayAsNormalCandidate
+        val zeroQueryDisplayModeChanged = updateZeroQueryDisplayPreferences(
+            preferences.zeroQueryDisplayAsNormalCandidate,
+            preferences.zeroQueryToggleEnabled,
+        )
         if (!zeroQuerySuggestionPreference) {
             clearZeroQueryAllState(refresh = true)
         } else if (zeroQueryDisplayModeChanged && zeroQueryCandidates.isNotEmpty()) {
@@ -8272,6 +8280,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         stabilizeCandidateStripHeightPreference = false
         candidateFullscreenButtonVisibility = true
         zeroQueryDisplayAsNormalCandidate = true
+        zeroQueryToggleEnabled = true
         dockedCandidateHeightStabilized = false
         isTablet = null
         isNgWordEnable = null

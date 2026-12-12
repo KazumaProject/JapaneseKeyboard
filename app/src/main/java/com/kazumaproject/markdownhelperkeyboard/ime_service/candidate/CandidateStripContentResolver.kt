@@ -102,11 +102,14 @@ object CandidateStripContentResolver {
 
     private fun shouldShowZeroQuerySuggestions(state: CandidateStripInputState): Boolean {
         // A retained list must not be stranded if the toolbar is disabled or becomes empty.
-        return canShowZeroQuerySurface(state) && (state.zeroQueryVisible || !canShowShortcutEntry(state))
+        return canShowZeroQuerySurface(state) && (state.zeroQueryVisible || !canSwitchToShortcuts(state))
     }
 
+    private fun canSwitchToShortcuts(state: CandidateStripInputState): Boolean =
+        state.zeroQueryToggleEnabled && canShowShortcutEntry(state)
+
     private fun canToggleZeroQuery(state: CandidateStripInputState): Boolean =
-        state.includeZeroQueryToggle && canShowShortcutEntry(state)
+        state.includeZeroQueryToggle && canSwitchToShortcuts(state)
 
     private fun canShowZeroQuerySurface(state: CandidateStripInputState): Boolean {
         if (!state.includeZeroQuery) return false

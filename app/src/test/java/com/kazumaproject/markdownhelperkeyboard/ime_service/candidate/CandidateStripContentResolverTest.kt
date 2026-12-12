@@ -444,6 +444,7 @@ class CandidateStripContentResolverTest {
             assertEquals(normal, hidden.useNormalZeroQueryToggleIcon)
 
             for (unavailable in listOf(
+                ready.copy(zeroQueryToggleEnabled = false),
                 ready.copy(shortcutToolbarVisible = false),
                 ready.copy(shortcutToolbarIntegratedInSuggestion = false),
                 ready.copy(shortcutItems = emptyList()),

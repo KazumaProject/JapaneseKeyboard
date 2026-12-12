@@ -99,6 +99,10 @@ object SettingSearchIndex {
             "zero query", "next word", "normal candidate", "toggle", "legacy",
             "後続語", "続きの候補", "通常候補", "通常の変換候補", "従来", "トグル", "切り替え",
         ),
+        "zero_query_toggle_visibility_preference" to listOf(
+            "zero query", "next word", "toggle", "shortcut toolbar", "icon", "hide",
+            "後続語", "続きの候補", "切り替え", "切替", "アイコン", "非表示", "ショートカット", "ツールバー",
+        ),
         "learn_dictionary_strength_preference" to listOf(
             "learning", "learn", "strength", "dictionary", "high", "medium", "low", "off",
             "学習", "学習辞書", "学習の強さ", "高", "中", "低", "なし",

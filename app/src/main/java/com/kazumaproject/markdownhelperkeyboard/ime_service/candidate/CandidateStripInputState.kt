@@ -11,6 +11,7 @@ data class CandidateStripInputState(
     val zeroQueryCandidates: List<Candidate> = emptyList(),
     val includeZeroQuery: Boolean = false,
     val zeroQueryDisplayAsNormalCandidate: Boolean = false,
+    val zeroQueryToggleEnabled: Boolean = true,
     val includeZeroQueryToggle: Boolean = true,
     val inputStringEmpty: Boolean,
     val tailEmpty: Boolean,
