@@ -1114,6 +1114,18 @@
 
 
 
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="learn_dictionary_emoticon_preference"
+            android:title="@string/learn_dictionary_emoticon_title"
+            app:summary="@string/learn_dictionary_emoticon_summary" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:dependency="learn_dictionary_emoticon_preference"
+            android:key="learn_dictionary_emoticon_standalone_preference"
+            android:title="@string/learn_dictionary_emoticon_standalone_title"
+            app:summary="@string/learn_dictionary_standalone_summary" />
 
     </PreferenceCategory>
 

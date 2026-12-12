@@ -121,6 +121,11 @@ class LearningStrengthPreferenceTest {
     }
 
     @Test
+    fun emoticonLearningIsOptInAndSearchableOnBothScreens() {
+        verifyLearningSwitches(SpecialCandidateKind.EMOTICON)
+    }
+
+    @Test
     fun legacyBooleanDisableAlwaysOverridesStoredStrengthForTestCompatibility() {
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
         AppPreference.learn_dictionary_strength_preference = LearningStrength.HIGH.preferenceValue
