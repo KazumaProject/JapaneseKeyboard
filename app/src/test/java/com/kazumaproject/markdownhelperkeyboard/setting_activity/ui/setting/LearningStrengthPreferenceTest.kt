@@ -35,7 +35,10 @@ class LearningStrengthPreferenceTest {
     }
 
     private fun verifyLearningSwitches(kind: SpecialCandidateKind) {
-        val screen = PreferenceManager(context).inflateFromResource(context, R.xml.pref_dictionary, null)
+        val manager = PreferenceManager(context)
+        val screen = manager.inflateFromResource(context, R.xml.pref_dictionary, null)
+        manager.setPreferences(screen)
+        screen.onAttached()
         val parent = requireNotNull(screen.findPreference<SwitchPreferenceCompat>(kind.enabledKey))
         val child = requireNotNull(screen.findPreference<SwitchPreferenceCompat>(kind.standaloneKey))
         val strengthKey = "learn_dictionary_strength_preference"
@@ -45,10 +48,15 @@ class LearningStrengthPreferenceTest {
         assertEquals(parent.key, child.dependency)
         assertFalse(parent.isChecked)
         assertTrue(child.isChecked)
+        assertFalse(child.isEnabled)
         fun mode() = ImePreferencesSnapshot.from(AppPreference).learningEligibilityPolicy.modes.getValue(kind)
         assertEquals(LearningMode.OFF, mode())
         parent.isChecked = true
         assertEquals(LearningMode.STANDALONE, mode())
+        assertTrue(child.isEnabled)
+        parent.isEnabled = false
+        assertFalse(child.isEnabled)
+        parent.isEnabled = true
         child.isChecked = false
         assertEquals(LearningMode.CONTEXT, mode())
         parent.isChecked = false

@@ -8,6 +8,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EMOTICON
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FULL_WIDTH_SYMBOL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_HALF_WIDTH_SYMBOL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_SYMBOL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isNumber
@@ -37,7 +38,7 @@ enum class SpecialCandidateKind(key: String) {
 /** Never bind a completion to a typed prefix, or to a stale candidate's unrelated reading. */
 internal fun Candidate.learningReading(input: String): String? {
     if (input.isBlank()) return null
-    if (effectiveLength == input.length) return input
+    if (effectiveLength == input.length) return input.takeIf { yomi == null || yomi == it }
     return yomi?.takeIf {
         it.length == effectiveLength && it.length <= ConversionLearningSession.MAX_PHRASE_READING_LENGTH &&
             it.startsWith(input)
@@ -79,7 +80,15 @@ data class LearningEligibilityPolicy(
             return if (hasLetter && (!hasNumber || allowMixed)) LearningMode.CONTEXT else LearningMode.OFF
         }
         if (output.toEmoticonCategory() != EmoticonCategory.UNKNOWN) return modeFor(SpecialCandidateKind.EMOTICON)
-        if (hasLetter) return if (allowMixed) LearningMode.CONTEXT else LearningMode.OFF
+        if (hasLetter) {
+            if (!allowMixed) return LearningMode.OFF
+            // A previously learned phrase may be selected again as a single candidate after a
+            // switch changes. Do not reinforce that phrase via the ordinary mixed-word rule.
+            if (type == CANDIDATE_TYPE_LEARNED_DICTIONARY && containsRestrictedCandidate(output)) {
+                return LearningMode.OFF
+            }
+            return LearningMode.CONTEXT
+        }
         if (output.isEmojiSequence()) return modeFor(SpecialCandidateKind.EMOJI)
         if (hasNumber || !output.codePoints().allMatch { it.isPunctuationOrSymbol() }) return LearningMode.OFF
         // A run of emoji must never become eligible just because symbol learning is on.
@@ -88,6 +97,26 @@ data class LearningEligibilityPolicy(
             }
         ) return LearningMode.OFF
         return modeFor(SpecialCandidateKind.SYMBOL)
+    }
+
+    private fun containsRestrictedCandidate(output: String): Boolean {
+        val first = output.indexOfFirst { !it.isLetterOrDigit() }
+        val last = output.indexOfLast { !it.isLetterOrDigit() }
+        if (first < 0) return false
+        val token = output.substring(first, last + 1)
+        if (token.toEmoticonCategory() != EmoticonCategory.UNKNOWN) {
+            return modeFor(SpecialCandidateKind.EMOTICON) != LearningMode.CONTEXT
+        }
+        if (token.isEmojiSequence()) return modeFor(SpecialCandidateKind.EMOJI) != LearningMode.CONTEXT
+        return token.codePoints().anyMatch { cp ->
+            if (Character.getType(cp) != Character.OTHER_SYMBOL.toInt()) return@anyMatch false
+            val kind = if (String(Character.toChars(cp)).isEmojiSequence()) {
+                SpecialCandidateKind.EMOJI
+            } else {
+                SpecialCandidateKind.SYMBOL
+            }
+            modeFor(kind) != LearningMode.CONTEXT
+        }
     }
 
     // The bundled dictionary also contains the four standalone hair components.

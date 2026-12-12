@@ -415,10 +415,10 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BigramContextReranker
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.PersonalCandidateMerger
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
-import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
-import com.kazumaproject.markdownhelperkeyboard.learning.learningReading
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
+import com.kazumaproject.markdownhelperkeyboard.learning.learningReading
 import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LastLearnedCommitGuard
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LearnedCandidateRejectionDetector
@@ -5767,7 +5767,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         enableZenzRightContextPreference = preferences.enableZenzRightContextPreference
         learnFirstCandidateDictionaryPreference =
             preferences.learnFirstCandidateDictionaryPreference
-        learningEligibilityPolicy = preferences.learningEligibilityPolicy
+        if (learningEligibilityPolicy != preferences.learningEligibilityPolicy) {
+            conversionLearningSession.cancel()
+            clearBigramContextToken()
+            learningEligibilityPolicy = preferences.learningEligibilityPolicy
+        }
         enablePredictionSearchLearnDictionaryPreference =
             preferences.enablePredictionSearchLearnDictionaryPreference
         learnPredictionPreference = preferences.learnPredictionPreference
@@ -30311,7 +30315,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) ?: return
         val candidate = suggestions[selectedIndex]
         if (SpecialCandidateKind.fromType(candidate.type) != null) {
-            recordSpecialCandidate(candidate, currentInput, currentInputModeForSession, selectedIndex, explicitlySelected = false)
+            recordSpecialCandidate(
+                candidate, currentInput, currentInputModeForSession, selectedIndex, explicitlySelected = false,
+            )
             return
         }
         if (!isAutoCommitLearnableCandidate(candidate)) return
@@ -30623,7 +30629,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         conversionLearningSession.beginIfNeeded(originalReading)
         segments.forEachIndexed { index, segment ->
             val candidate = segment.overrideDisplayCandidate
-                ?: segment.candidates.getOrNull(segment.selectedIndex)
+                ?: segment.candidates.getOrNull(segment.selectedIndex)?.takeIf { it.string == segment.displayText }
             if (segment.selectedIndex > 0) {
                 LearnedCandidateRejectionDetector.findSkippedTopLearnedCandidate(
                     reading = segment.reading,

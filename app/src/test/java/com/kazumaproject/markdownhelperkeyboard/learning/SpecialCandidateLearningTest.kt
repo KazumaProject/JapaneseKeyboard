@@ -4,6 +4,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EMOTICON
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FULL_WIDTH_SYMBOL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_HALF_WIDTH_SYMBOL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_SYMBOL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
@@ -80,12 +81,38 @@ class SpecialCandidateLearningTest {
         assertEquals("ほし", candidate.copy(yomi = null).learningReading("ほし"))
         assertNull(candidate.copy(yomi = null).learningReading("ほ"))
         assertNull(candidate.learningReading("あ"))
+        assertNull(candidate.learningReading("あい"))
         assertNull(candidate.learningReading(""))
         val policy = LearningEligibilityPolicy(modes = mapOf(SpecialCandidateKind.SYMBOL to LearningMode.CONTEXT))
         val result = complete(policy, today, star, typed = "きょうほ")!!
         assertEquals("きょうほし", result.entries.single { it.isPhrase }.input)
         assertFalse(result.entries.any { it.input == "きょうほ" || it.input == "ほ" })
         assertFalse(complete(policy.copy(allowMixed = false), today, star)!!.entries.any { it.isPhrase })
+    }
+
+    @Test
+    fun changingToStandaloneDoesNotReinforceEarlierMixedPhrases() {
+        for (fragment in examples) {
+            val kind = SpecialCandidateKind.fromType(fragment.candidateType)!!
+            for (mode in LearningMode.entries) {
+                val policy = LearningEligibilityPolicy(modes = mapOf(kind to mode))
+                val phrase = policy.mode("よみ", "今日" + fragment.output, CANDIDATE_TYPE_LEARNED_DICTIONARY)
+                assertEquals(mode == LearningMode.CONTEXT, phrase == LearningMode.CONTEXT)
+            }
+        }
+    }
+
+    @Test
+    fun mixedNumberSegmentsStillFormWordsWithoutSavingTheBareNumber() {
+        val parts = arrayOf(
+            LearningFragment("れいわ", "令和", 3000, 1),
+            LearningFragment("はち", "8", 3000, 1),
+            LearningFragment("ねん", "年", 3000, 1),
+        )
+        val enabled = complete(LearningEligibilityPolicy(), *parts)!!
+        assertEquals("令和8年", enabled.entries.single { it.isPhrase }.out)
+        assertFalse(enabled.entries.any { it.out == "8" })
+        assertFalse(complete(LearningEligibilityPolicy(false), *parts)!!.entries.any { it.isPhrase })
     }
 
     @Test

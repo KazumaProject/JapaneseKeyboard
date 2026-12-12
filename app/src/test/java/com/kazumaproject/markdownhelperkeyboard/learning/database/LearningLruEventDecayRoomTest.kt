@@ -1,17 +1,17 @@
 package com.kazumaproject.markdownhelperkeyboard.learning.database
 
-import com.kazumaproject.markdownhelperkeyboard.learning.session.LearningFragment
-import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
-import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
-import com.kazumaproject.markdownhelperkeyboard.learning.LearningMode
-import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.gson.Gson
 import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningMode
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.learning.backup.LearnDictionaryBackupCodec
+import com.kazumaproject.markdownhelperkeyboard.learning.session.ConversionLearningSession
+import com.kazumaproject.markdownhelperkeyboard.learning.session.LearningFragment
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers

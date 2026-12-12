@@ -1,10 +1,11 @@
 package com.kazumaproject.markdownhelperkeyboard.learning.session
 
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHiragana
+import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isNumber
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningMode
-import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
 
@@ -114,7 +115,12 @@ class ConversionLearningSession {
                 (reading.length == 1 ||
                     (learningStrength != LearningStrength.HIGH && completeOutput.isAllHiragana()))
         val shouldRecordComplete = if (isPhraseCandidate) {
-            modes.all { it == LearningMode.CONTEXT } &&
+            // A numeric segment can be part of e.g. 令和8年 without learning 8 on its own.
+            recorded.indices.all { index ->
+                val part = recorded[index]
+                modes[index] == LearningMode.CONTEXT ||
+                    (policy.allowMixed && part.reading.isNotBlank() && part.output.codePoints().allMatch { it.isNumber() })
+            } &&
                 recorded.size <= maxSegments &&
                 reading.length <= maxReadingLen &&
                 completeOutput.length <= maxOutputLen &&

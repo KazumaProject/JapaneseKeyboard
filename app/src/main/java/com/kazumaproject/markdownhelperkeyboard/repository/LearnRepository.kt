@@ -3,12 +3,12 @@ package com.kazumaproject.markdownhelperkeyboard.repository
 import android.database.sqlite.SQLiteConstraintException
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.PersonalCandidateMerger
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
-import com.kazumaproject.markdownhelperkeyboard.learning.session.CompletedLearningSession
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnDao
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy
 import com.kazumaproject.markdownhelperkeyboard.learning.model.LearnResult
+import com.kazumaproject.markdownhelperkeyboard.learning.session.CompletedLearningSession
 import com.kazumaproject.markdownhelperkeyboard.learning.session.LastLearnedCommitGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
