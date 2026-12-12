@@ -324,7 +324,7 @@ class SuggestionAdapterShortcutEntryClickTest {
 
     @Test
     fun normalStyleZeroQueryUsesToggleViewTypeAndNormalSuggestionViewType() {
-        val adapter = SuggestionAdapter()
+        val adapter = SuggestionAdapter(java.util.concurrent.Executor { it.run() })
         val zeroQueryCandidate = candidate("おめでとうございます")
         adapter.submitContent(
             CandidateStripContent.ZeroQuerySuggestions(
@@ -359,6 +359,24 @@ class SuggestionAdapterShortcutEntryClickTest {
         assertFalse(normalCandidateClicked)
         assertTrue(candidateHolder.itemView.performLongClick())
         assertFalse(normalCandidateLongClicked)
+
+        // The old view may remain clickable for a frame while the new list is diffed.
+        toggleClicked = false
+        adapter.submitContent(CandidateStripContent.ZeroQuerySuggestions(
+            candidates = listOf(zeroQueryCandidate),
+            useNormalCandidateStyle = true,
+            showToggle = false,
+        ))
+        toggleHolder.itemView.performClick()
+        assertFalse(toggleClicked)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, adapter.itemCount)
+        assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, adapter.getItemViewType(0))
+        zeroQueryClicked = null
+        adapter.onBindViewHolder(candidateHolder, 0)
+        candidateHolder.itemView.performClick()
+        assertEquals(zeroQueryCandidate, zeroQueryClicked)
+        assertFalse(normalCandidateClicked)
         adapter.release()
     }
 

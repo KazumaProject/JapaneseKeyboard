@@ -406,9 +406,9 @@
     <string name="zero_query_suggestion_summary_on">Show suggestions immediately after committing text when there is no current input</string>
     <string name="zero_query_suggestion_summary_off">Do not show next-word suggestions after committing text</string>
     <string name="zero_query_display_as_normal_candidate_title">Show next-word suggestions as normal candidates</string>
-    <string name="zero_query_display_as_normal_candidate_summary_on">Display next-word suggestions in the normal candidate style with a toggle icon for the empty bar</string>
+    <string name="zero_query_display_as_normal_candidate_summary_on">Show next words like regular candidates. When the shortcut toolbar is integrated into the candidate bar, tap the icon to switch between them.</string>
     <string name="zero_query_display_as_normal_candidate_summary_off">Display next-word suggestions in the legacy single-row empty-bar style</string>
-    <string name="zero_query_toggle_show_empty_content_description">Switch to normal empty bar</string>
+    <string name="zero_query_toggle_show_empty_content_description">Show shortcut toolbar</string>
     <string name="zero_query_toggle_show_candidates_content_description">Show next-word suggestions</string>
     <string name="custom_zero_query_dictionary_title">Custom next-word dictionary</string>
     <string name="custom_zero_query_dictionary_summary">Create next-word suggestions shown after committed text</string>

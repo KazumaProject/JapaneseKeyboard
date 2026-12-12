@@ -1538,8 +1538,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val content = resolveCandidateStripContent(
             candidates = currentCandidateStripCandidates,
             candidatesShown = effectiveCandidatesShown,
-            includeZeroQuery = true
+            includeZeroQuery = true,
+            includeZeroQueryToggle = suggestionViewStatus.value,
         )
+        if (content is CandidateStripContent.ZeroQuerySuggestions) {
+            zeroQueryVisible = true
+        }
         val fullContent = resolveCandidateStripContent(
             candidates = currentCandidateStripFullCandidates,
             candidatesShown = effectiveCandidatesShown,
@@ -1603,7 +1607,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         val wasNormalZeroQuery = isNormalZeroQueryCandidatesShown(previousContent)
         val isNormalZeroQuery = isNormalZeroQueryCandidatesShown(currentContent)
-        if (wasNormalZeroQuery == isNormalZeroQuery) return
+        if (wasNormalZeroQuery == isNormalZeroQuery) {
+            // Leaving the temporary toolbar also ends the active-height reservation.
+            if (CandidateStripLayoutPolicy.usesNormalZeroQueryHeight(previousContent) !=
+                CandidateStripLayoutPolicy.usesNormalZeroQueryHeight(currentContent)
+            ) {
+                refreshZeroQueryLayout()
+            }
+            return
+        }
 
         if (!isNormalZeroQuery && !_suggestionViewStatus.value &&
             currentContent !is CandidateStripContent.Candidates
@@ -1644,6 +1656,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
 
+        refreshZeroQueryLayout()
+    }
+
+    private fun refreshZeroQueryLayout() {
         if (isKeyboardFloatingMode != true && !floatingCandidateSurfaceActive &&
             !keyboardSymbolViewState.value.isShown
         ) {
@@ -1867,7 +1883,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
 
-        zeroQueryVisible = !zeroQueryVisible
+        // Ignore taps from a recycled button after the strip changes or expands.
+        if (!suggestionViewStatus.value) return
+        zeroQueryVisible = when (val content = currentCandidateStripContent) {
+            is CandidateStripContent.ZeroQuerySuggestions -> if (content.showToggle) false else return
+            is CandidateStripContent.EmptyState -> if (content.showZeroQueryToggle) true else return
+            else -> return
+        }
         zeroQuerySelectionUpdateSuppressCount = 0
         refreshCandidateStripContent(candidatesShown = false)
     }
@@ -23458,7 +23480,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             symbolKeyboardShown = false,
         )
         val configuredCandidateStripHeightDp = resolveCandidateStripHeightDp(
-            candidatesShown = candidatesShown || isNormalZeroQueryCandidatesShown(),
+            candidatesShown = candidatesShown ||
+                CandidateStripLayoutPolicy.usesNormalZeroQueryHeight(currentCandidateStripContent),
             candidateHeightDp = prefs.candidateHeight,
             emptyHeightDp = prefs.candidateEmptyHeight
         )
@@ -23524,7 +23547,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 activeCandidateHeightPx = candidateHeightPx(prefs.candidateHeight),
                 candidateTabHeightPx = if (candidateTabVisibility == true) candidateTabHeightPx else 0,
                 shortcutToolbarHeightPx = if (independentToolbarEnabled) shortcutToolbarHeightPx() else 0,
-                bottomInsetPx = systemBottomInset
+                bottomInsetPx = systemBottomInset,
+                normalZeroQueryEnabled = zeroQuerySuggestionPreference && zeroQueryDisplayAsNormalCandidate,
             )
         } else {
             null
@@ -24175,6 +24199,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             refreshCandidateStripContent(candidatesShown = true)
             scheduleExpandedSideCandidateFirstRow()
         } else if (wasExpanded) {
+            if (isNormalZeroQueryCandidatesShown()) {
+                refreshCandidateStripContent(candidatesShown = false)
+            }
             // The expanded list remains visible until its closing animation finishes.
             // Reattach side candidates after it is gone, without waiting for another keystroke.
             mainView.root.postDelayed({
@@ -26752,10 +26779,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     commitZeroQueryCandidate(candidate)
                 }
             }
-            adapter.setOnZeroQueryCloseClickListener {
-                _suggestionViewStatus.value = true
-                toggleZeroQueryVisibility()
-            }
         }
         mainView.suggestionRecyclerView.apply {
             itemAnimator = null
@@ -27624,15 +27647,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
-    private fun applyCandidateTabSuggestionOffset(
+    private fun applyCandidateStripOffset(
         mainView: MainLayoutBinding,
-        showCandidateTab: Boolean
+        presentation: CandidateStripPresentation,
     ) {
         if (floatingCandidateSurfaceActive) return
-        val tabOffset = if (showCandidateTab) candidateTabHeightPx(mainView) else 0
+        // The WRAP_CONTENT strip must not measure into the independent toolbar above it.
+        val topOffset = when {
+            presentation.showCandidateTab -> candidateTabHeightPx(mainView)
+            presentation.showIndependentShortcutToolbar && isNormalZeroQueryCandidatesShown() ->
+                shortcutToolbarHeightPx()
+            else -> 0
+        }
         (mainView.suggestionViewParent.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-            if (params.topMargin != tabOffset) {
-                params.topMargin = tabOffset
+            if (params.topMargin != topOffset) {
+                params.topMargin = topOffset
                 mainView.suggestionViewParent.layoutParams = params
             }
         }
@@ -27691,7 +27720,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun applyCandidateStripPresentation(presentation: CandidateStripPresentation) {
         val mainView = mainLayoutBinding ?: return
-        applyCandidateTabSuggestionOffset(mainView, presentation.showCandidateTab)
+        applyCandidateStripOffset(mainView, presentation)
         mainView.candidateTabLayout.isVisible = presentation.showCandidateTab
         if (presentation.resetCandidateTabSelection) {
             val tab = mainView.candidateTabLayout.getTabAt(0)
@@ -27717,7 +27746,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun handleShortcutAction(type: ShortcutType, mainView: MainLayoutBinding) {
-        clearZeroQueryAllState(refresh = false)
+        // Some actions only open a popup and never trigger another strip update.
+        clearZeroQueryAllState(refresh = true)
         when (type) {
             ShortcutType.SETTINGS -> {
                 launchSettingsActivity("setting_fragment_request")

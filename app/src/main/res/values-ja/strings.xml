@@ -400,9 +400,9 @@
     <string name="zero_query_suggestion_summary_on">入力が空のとき、文字を確定した直後に後続語候補を表示します</string>
     <string name="zero_query_suggestion_summary_off">文字を確定した直後の後続語候補を表示しません</string>
     <string name="zero_query_display_as_normal_candidate_title">後続語を通常の変換候補として表示</string>
-    <string name="zero_query_display_as_normal_candidate_summary_on">後続語を通常の変換候補スタイルで表示し、左端のアイコンで未入力時表示と切り替えられます</string>
+    <string name="zero_query_display_as_normal_candidate_summary_on">後続語を通常の変換候補と同じスタイルで表示します。ショートカットツールバーを候補欄に統合している場合は、アイコンで切り替えられます</string>
     <string name="zero_query_display_as_normal_candidate_summary_off">従来の未入力時専用スタイルで後続語候補を表示します</string>
-    <string name="zero_query_toggle_show_empty_content_description">通常の未入力表示に切り替え</string>
+    <string name="zero_query_toggle_show_empty_content_description">ショートカットツールバーを表示</string>
     <string name="zero_query_toggle_show_candidates_content_description">後続語候補を表示</string>
     <string name="custom_zero_query_dictionary_title">カスタム後続語辞書</string>
     <string name="custom_zero_query_dictionary_summary">確定した文字のあとに表示する後続語候補を作成します</string>
