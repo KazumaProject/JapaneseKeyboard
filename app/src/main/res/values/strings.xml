@@ -374,6 +374,9 @@
     <string name="learn_dictionary_summary_on">Enable learning dictionary\nShows learned conversion candidates</string>
     <string name="learn_dictionary_summary_off">Disable learning dictionary\nDoes not show learned conversion candidates</string>
     <string name="learn_dictionary_strength_title">Learning strength</string>
+    <string name="learn_dictionary_emoji_title">Learn emoji</string>
+    <string name="learn_dictionary_emoji_summary">Learn emoji selected during conversion, such as “えがお → 😀”.</string>
+    <string name="learn_dictionary_emoji_standalone_title">Learn emoji only as standalone readings</string>
     <string name="learn_dictionary_strength_high">High</string>
     <string name="learn_dictionary_strength_medium">Medium</string>
     <string name="learn_dictionary_strength_low">Low</string>

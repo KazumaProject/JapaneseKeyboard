@@ -97,6 +97,11 @@ class LearningStrengthPreferenceTest {
     }
 
     @Test
+    fun emojiLearningIsOptInAndSearchableOnBothScreens() {
+        verifyLearningSwitches(SpecialCandidateKind.EMOJI)
+    }
+
+    @Test
     fun existingUsersMigrateToHighWhenEnabledAndOffWhenDisabled() {
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
 
