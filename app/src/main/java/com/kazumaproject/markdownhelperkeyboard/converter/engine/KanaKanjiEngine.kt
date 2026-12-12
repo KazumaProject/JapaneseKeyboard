@@ -1590,6 +1590,7 @@ class KanaKanjiEngine {
         this@KanaKanjiEngine.emoticonSuccinctBitVectorTokenArray =
             emoticonSuccinctBitVectorTokenArray
         this@KanaKanjiEngine.emoticonSuccinctBitVectorTangoLBS = emoticonSuccinctBitVectorTangoLBS
+        emoticonSurfaces = readEmoticonSurfaces()
 
         /** Symbol **/
         this@KanaKanjiEngine.symbolTangoTrie = symbolTangoTrie
@@ -1675,6 +1676,7 @@ class KanaKanjiEngine {
         emoticonSuccinctBitVectorIsLeafYomi = data.succinctBitVectorIsLeafYomi
         emoticonSuccinctBitVectorTokenArray = data.succinctBitVectorTokenArray
         emoticonSuccinctBitVectorTangoLBS = data.succinctBitVectorTangoLBS
+        emoticonSurfaces = readEmoticonSurfaces()
     }
 
     private fun assignSymbolDictionary(data: TripleDictionaryData) {
@@ -5608,11 +5610,18 @@ class KanaKanjiEngine {
         )
     }.sortByEmojiCategory()
 
-    fun getSymbolEmoticonCandidates(): List<Emoticon> = emoticonTokenArray.getNodeIds().map {
-        emoticonTangoTrie.getLetterShortArray(
-            it, emoticonSuccinctBitVectorTangoLBS
-        )
-    }.distinct().map { symbol ->
+    // The category map covers only some dictionary entries. Keep the active surfaces, including
+    // uncategorized faces, so learned candidates can be recognized after losing their source ID.
+    @Volatile
+    internal var emoticonSurfaces: Set<String> = emptySet()
+        private set
+
+    private fun readEmoticonSurfaces(): Set<String> =
+        emoticonTokenArray.getNodeIds().mapTo(linkedSetOf()) {
+            emoticonTangoTrie.getLetterShortArray(it, emoticonSuccinctBitVectorTangoLBS)
+        }
+
+    fun getSymbolEmoticonCandidates(): List<Emoticon> = emoticonSurfaces.map { symbol ->
         Emoticon(
             symbol = symbol, category = symbol.toEmoticonCategory()
         )

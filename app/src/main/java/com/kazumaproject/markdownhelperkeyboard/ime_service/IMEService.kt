@@ -30671,7 +30671,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val completed = conversionLearningSession.finishWithContext(
             learnFirstCandidate = learnFirstCandidateDictionaryPreference == true,
             learningStrength = learningStrength,
-            policy = learningEligibilityPolicy,
+            policy = if (::kanaKanjiEngine.isInitialized) {
+                learningEligibilityPolicy.copy(emoticons = kanaKanjiEngine.emoticonSurfaces)
+            } else {
+                learningEligibilityPolicy
+            },
         ) ?: run {
             clearBigramContextToken()
             return

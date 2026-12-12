@@ -103,6 +103,51 @@ class SpecialCandidateLearningTest {
     }
 
     @Test
+    fun punctuationInLearnedPhrasesRespectsSymbolMode() {
+        checkReselection(SpecialCandidateKind.SYMBOL, "！")
+        checkReselection(SpecialCandidateKind.SYMBOL, "+")
+    }
+
+    @Test
+    fun keycapAndLetterEmojiInLearnedPhrasesRespectEmojiMode() {
+        checkReselection(SpecialCandidateKind.EMOJI, "1️⃣")
+        checkReselection(SpecialCandidateKind.EMOJI, "ℹ️")
+    }
+
+    @Test
+    fun emoticonsWithLetterEdgesKeepTheirOwnModeInLearnedPhrases() {
+        checkReselection(SpecialCandidateKind.EMOTICON, "ʕ•ٹ•ʔ")
+    }
+
+    @Test
+    fun uncategorizedDictionaryFacesDoNotBecomeOrdinaryMixedWords() {
+        val faces = setOf("(o・ω・o)", "ʕº̫͡ºʔ")
+        val learned = CANDIDATE_TYPE_LEARNED_DICTIONARY
+        for (mode in LearningMode.entries) {
+            val policy = LearningEligibilityPolicy(
+                modes = mapOf(SpecialCandidateKind.EMOTICON to mode),
+                emoticons = faces,
+            )
+            for (face in faces) {
+                assertEquals(mode, policy.mode("かお", face, learned))
+                val phrase = policy.mode("きょうかお", "今日$face", learned)
+                assertEquals(mode == LearningMode.CONTEXT, phrase == LearningMode.CONTEXT)
+            }
+        }
+    }
+
+    private fun checkReselection(kind: SpecialCandidateKind, token: String) {
+        val fragment = LearningFragment(
+            "よみ", "今日$token", 3000, 1, candidateType = CANDIDATE_TYPE_LEARNED_DICTIONARY,
+        )
+        for (mode in LearningMode.entries) {
+            val policy = LearningEligibilityPolicy(modes = mapOf(kind to mode))
+            val result = complete(policy, fragment)
+            assertEquals("$token $mode", mode == LearningMode.CONTEXT, result != null)
+        }
+    }
+
+    @Test
     fun mixedNumberSegmentsStillFormWordsWithoutSavingTheBareNumber() {
         val parts = arrayOf(
             LearningFragment("れいわ", "令和", 3000, 1),
@@ -119,7 +164,7 @@ class SpecialCandidateLearningTest {
     fun unicodeAndNumbersDoNotLeakAcrossSwitches() {
         val symbols = LearningEligibilityPolicy(modes = mapOf(SpecialCandidateKind.SYMBOL to LearningMode.CONTEXT))
         val emoji = LearningEligibilityPolicy(modes = mapOf(SpecialCandidateKind.EMOJI to LearningMode.STANDALONE))
-        for (output in listOf("😀", "👩🏽‍💻", "🇯🇵", "1️⃣", "❤️", "🦱")) {
+        for (output in listOf("😀", "👩🏽‍💻", "🇯🇵", "1️⃣", "❤️", "🦱", "ℹ️")) {
             assertEquals(output, LearningMode.OFF, symbols.mode("よみ", output))
             assertEquals(output, LearningMode.STANDALONE, emoji.mode("よみ", output))
         }
