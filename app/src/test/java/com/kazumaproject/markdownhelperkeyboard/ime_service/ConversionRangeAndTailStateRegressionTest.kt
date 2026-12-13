@@ -1785,4 +1785,184 @@ class ConversionRangeAndTailStateRegressionTest {
             }
         }
     }
+
+    @Test
+    fun tappingFullOrPredictionCandidateDuringSyntheticPartialPreviewNeverDuplicatesTail() {
+        startImmediateInputCollector()
+
+        val candidatesToTap = listOf(
+            Candidate(string = "愛飢お", type = 1.toByte(), length = 5.toUByte(), score = 0) to "愛飢お",
+            Candidate(string = "あいうえおかきく", type = 9.toByte(), length = 8.toUByte(), score = 0) to "あいうえおかきく",
+            Candidate(string = "愛飢お\tあいうえお", type = 15.toByte(), length = 5.toUByte(), score = 0) to "愛飢お",
+        )
+        val partialCandidate = Candidate(string = "愛", type = 5.toByte(), length = 2.toUByte(), score = 0)
+
+        for ((tappedCandidate, expectedCommitted) in candidatesToTap) {
+            editorState.reset()
+            tailRef.set("")
+            inputFlow.value = ""
+            isHenkanRef.set(false)
+            Reflect.setField(service, "isFirstClickHasStringTail", false)
+            Reflect.setField(service, "isSyntheticPartialPreviewTail", false)
+
+            // 1. Type "あいうえお" and preview partial candidate "愛"(len=2) -> synthetic tail "うえお"
+            listener.onAction(KeyAction.Text("あいうえお"), false)
+            isHenkanRef.set(true)
+            Reflect.setField(service, "suggestionClickNum", 1)
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "setSuggestionComposingText",
+                ClassParameter.from(List::class.java, listOf(partialCandidate, tappedCandidate)),
+                ClassParameter.from(String::class.java, "あいうえお"),
+            )
+            assertEquals("愛うえお", editorState.composing.toString())
+            assertEquals("うえお", tailRef.get())
+
+            // 2. Tap full / prediction / reading-correction candidate directly from candidate bar
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "processCandidate",
+                ClassParameter.from(Candidate::class.java, tappedCandidate),
+                ClassParameter.from(String::class.java, "あいうえお"),
+                ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+                ClassParameter.from(Int::class.javaPrimitiveType, 1),
+            )
+            Reflect.callInstanceMethod<Unit>(service, "resetFlagsSuggestionClick")
+            // Editor reports composing finished after commitText
+            service.onUpdateSelection(0, 0, expectedCommitted.length, expectedCommitted.length, -1, -1)
+
+            assertFalse(isHenkanRef.get())
+            assertEquals("", inputFlow.value)
+            assertEquals("", tailRef.get())
+            assertEquals("", editorState.composing.toString())
+            assertEquals(expectedCommitted, editorState.fullText())
+        }
+    }
+
+    @Test
+    fun tappingAwayInEditorDuringSplitTailOnlyOrSyntheticPreviewNeverDuplicatesTail() {
+        startImmediateInputCollector()
+
+        // Case A: SPLIT ("あいう・えお") -> user taps away in editor without committing head
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("あいう", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+        // Editor finishes "あいうえお" and moves cursor to pos 20
+        editor.finishComposingText()
+        service.onUpdateSelection(5, 5, 20, 20, -1, -1)
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("", editorState.composing.toString())
+        assertEquals("あいうえお", editorState.fullText())
+
+        // Case B: TAIL_ONLY ("・あいうえお") -> user taps away in editor without committing
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        repeat(5) { listener.onAction(KeyAction.MoveCursorLeft, false) }
+        assertEquals("", inputFlow.value)
+        assertEquals("あいうえお", tailRef.get())
+        editor.finishComposingText()
+        service.onUpdateSelection(5, 5, 20, 20, -1, -1)
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("", editorState.composing.toString())
+        assertEquals("あいうえお", editorState.fullText())
+
+        // Case C: Synthetic partial preview ("愛うえお") -> user taps away in editor
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        val partialCandidate = Candidate(string = "愛", type = 5.toByte(), length = 2.toUByte(), score = 0)
+        isHenkanRef.set(true)
+        Reflect.setField(service, "isFirstClickHasStringTail", false)
+        Reflect.setField(service, "suggestionClickNum", 1)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSuggestionComposingText",
+            ClassParameter.from(List::class.java, listOf(partialCandidate)),
+            ClassParameter.from(String::class.java, "あいうえお"),
+        )
+        assertEquals("愛うえお", editorState.composing.toString())
+        editor.finishComposingText()
+        service.onUpdateSelection(4, 4, 20, 20, -1, -1)
+        assertFalse(isHenkanRef.get())
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("", editorState.composing.toString())
+        assertEquals("愛うえお", editorState.fullText())
+
+        // Case D: Legitimate candidate commit STILL promotes remaining real tail on onUpdateSelection
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "commitLearnedCandidate",
+            ClassParameter.from(String::class.java, "あいう"),
+            ClassParameter.from(String::class.java, "愛"),
+        )
+        service.onUpdateSelection(0, 0, 1, 1, -1, -1)
+        assertEquals("えお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("えお", editorState.composing.toString())
+        assertEquals("愛えお", editorState.fullText())
+    }
+
+    @Test
+    fun deferredLiveConversionNeverLosesPendingTextOnEmojiNextImeClipboardOrVoiceCommit() {
+        startImmediateInputCollector()
+        Reflect.setField(service, "isLiveConversionEnable", true)
+        Reflect.setField(service, "isFlickOnlyMode", true)
+        Reflect.setField(service, "liveConversionStartLength", 1)
+
+        fun seedDeferredChar(ch: String) {
+            editorState.reset()
+            tailRef.set("")
+            inputFlow.value = ""
+            isHenkanRef.set(false)
+            listener.onAction(KeyAction.Text(ch), false)
+            assertEquals(ch, inputFlow.value)
+            assertEquals("", editorState.composing.toString())
+            assertEquals("", editorState.fullText())
+        }
+
+        // 1. Toggle Emoji keyboard while 1st char is deferred
+        seedDeferredChar("あ")
+        Reflect.callInstanceMethod<Unit>(service, "toggleEmojiKeyboard")
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あ", editorState.fullText())
+
+        // 2. SwitchToNextIme while 1st char is deferred
+        seedDeferredChar("い")
+        listener.onAction(KeyAction.SwitchToNextIme, false)
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("い", editorState.fullText())
+
+        // 3. ShortcutType.CLIP_BOARD while 1st char is deferred
+        seedDeferredChar("う")
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleShortcutAction",
+            ClassParameter.from(ShortcutType::class.java, ShortcutType.CLIP_BOARD),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+        )
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("う", editorState.fullText())
+
+        // 4. Voice commitRecognizedText while 1st char is deferred
+        seedDeferredChar("え")
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "commitRecognizedText",
+            ClassParameter.from(String::class.java, "音声"),
+        )
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("え音声", editorState.fullText())
+    }
 }

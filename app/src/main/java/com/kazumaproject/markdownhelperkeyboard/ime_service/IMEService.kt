@@ -2371,13 +2371,53 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var stringInTail = AtomicReference("")
     private var suppressEmptyInputTailComposingWrite = false
     private var isSyntheticPartialPreviewTail = false
+    private var pendingTailPromotionAfterCommit = false
     private val preeditState = PreeditCompositionState(
         inputFlow = _inputString,
         getTail = { stringInTail.get() },
         setTail = { stringInTail.set(it) },
     )
 
+    private fun resetPreeditConversionFlags() {
+        isHenkan.set(false)
+        henkanPressedWithBunsetsuDetect = false
+        suggestionClickNum = 0
+        isFirstClickHasStringTail = false
+        isSyntheticPartialPreviewTail = false
+        pendingTailPromotionAfterCommit = false
+        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+    }
+
+    private fun clearPreeditAndConversionState(extraBeforePublish: () -> Unit = {}) {
+        preeditState.clear {
+            resetPreeditConversionFlags()
+            extraBeforePublish()
+        }
+    }
+
+    private fun finishActiveComposingAndClearPreedit(
+        clearComposingAfterFinish: Boolean = false,
+        extraBeforePublish: () -> Unit = {},
+    ) {
+        val committedText = inputString.value
+        val tail = stringInTail.get()
+        val pendingDeferred = deferredLiveComposingInput != null &&
+            deferredLiveComposingInput == committedText &&
+            committedText.isNotEmpty()
+        clearPreeditAndConversionState(extraBeforePublish)
+        if (pendingDeferred) {
+            commitText(committedText + tail, 1)
+        } else {
+            finishComposingText()
+            if (clearComposingAfterFinish) {
+                setComposingText("", 0)
+            }
+        }
+    }
+
     private fun clearInputPreservingTailForCommit() {
+        pendingTailPromotionAfterCommit =
+            stringInTail.get().isNotEmpty() && !isSyntheticPartialPreviewTail
         suppressEmptyInputTailComposingWrite = true
         try {
             _inputString.update { "" }
@@ -4196,7 +4236,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 commitText(commitWord, 1)
                 finishComposingText()
                 updateSuggestionsForFloatingCandidate(emptyList())
-                preeditState.transition(nextInput = tail, nextTail = "")
+                preeditState.transition(nextInput = tail, nextTail = "") {
+                    isFirstClickHasStringTail = false
+                    isSyntheticPartialPreviewTail = false
+                    pendingTailPromotionAfterCommit = false
+                }
                 listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
                 currentHighlightIndex = RecyclerView.NO_POSITION
                 scope.launch {
@@ -4210,7 +4254,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 commitText(commitWord, 1)
                 finishComposingText()
                 updateSuggestionsForFloatingCandidate(emptyList())
-                preeditState.clear()
+                clearPreeditAndConversionState()
                 listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
                 currentHighlightIndex = RecyclerView.NO_POSITION
                 consumePendingZeroQueryAfterCommit()
@@ -8572,11 +8616,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         clearZeroQueryAllState(refresh = false)
         collapseShortcutEntryExpansion()
-        preeditState.clear {
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
-            isSyntheticPartialPreviewTail = false
-        }
+        finishActiveComposingAndClearPreedit()
         when (newConfig.orientation) {
             Configuration.ORIENTATION_PORTRAIT -> {
                 finishComposingText()
@@ -9118,15 +9158,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun commitRecognizedText(text: String) {
         // 確定時：composing を消してから確定文字列を commit
-        preeditState.clear {
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
-            isSyntheticPartialPreviewTail = false
-        }
-        currentInputConnection?.apply {
-            finishComposingText()
-            commitText(text, 1)
-        }
+        finishActiveComposingAndClearPreedit()
+        currentInputConnection?.commitText(text, 1)
     }
 
     private fun createVoiceRecognitionListener(): RecognitionListener = object : RecognitionListener {
@@ -10426,37 +10459,32 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val tail = stringInTail.get()
         val hasTail = tail.isNotEmpty()
         val caretTop = newSelStart == 0 && newSelEnd == 0
+        val shouldPromoteTail = pendingTailPromotionAfterCommit &&
+            hasTail &&
+            !caretTop &&
+            !isSyntheticPartialPreviewTail &&
+            _inputString.value.isEmpty()
+        pendingTailPromotionAfterCommit = false
 
         Timber.d("onUpdateSelection tail: $tail")
 
         when {
-
-            hasTail && caretTop -> {
-                Timber.d("onUpdateSelection hasTail && caretTop: $tail $caretTop")
-                stringInTail.set("")
-                if (_inputString.value.isNotEmpty()) {
-                    clearFunctionKeyConversionSource()
-                    deferredLiveComposingInput = null
-                    _inputString.update { "" }
-                    composingTextArbiter.markCanonicalFinished()
-                }
-                setSuggestionAdapterSuggestionsOnMain(
-                    emptyList()
-                ) // avoid unnecessary allocations elsewhere
-            }
-
-            hasTail -> {
+            shouldPromoteTail -> {
                 Timber.d("onUpdateSelection hasTail : $tail")
                 preeditState.promoteTail()
             }
 
-            // No tail but still holding input → cleanup
-            _inputString.value.isNotEmpty() -> {
-                Timber.d("onUpdateSelection _inputString.value.isNotEmpty() : $tail")
+            hasTail || _inputString.value.isNotEmpty() -> {
+                Timber.d(
+                    "onUpdateSelection cleanup: input=[${_inputString.value}] tail=[$tail] caretTop=$caretTop"
+                )
                 clearFunctionKeyConversionSource()
                 deferredLiveComposingInput = null
-                _inputString.update { "" }
+                clearPreeditAndConversionState()
                 composingTextArbiter.markCanonicalFinished()
+                setSuggestionAdapterSuggestionsOnMain(
+                    emptyList()
+                ) // avoid unnecessary allocations elsewhere
             }
         }
 
@@ -11044,11 +11072,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearPhysicalCandidateCompositionSession("conversion cancelled")
         preservePreEditOnNextSelectionUpdate = restoredInput
         preeditState.transition(nextInput = restoredInput, nextTail = "") {
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
+            resetPreeditConversionFlags()
             currentHighlightIndex = RecyclerView.NO_POSITION
-            suggestionClickNum = 0
-            isFirstClickHasStringTail = false
         }
         listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
         suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
@@ -11464,12 +11489,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingDockView.setText(showInputModeText)
         setCurrentInputModeForSession(inputMode)
 
-        preeditState.clear {
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
-            isSyntheticPartialPreviewTail = false
-        }
-        finishComposingText()
+        finishActiveComposingAndClearPreedit()
         showFloatingModeSwitchView(showInputModeText)
         return true
     }
@@ -11485,8 +11505,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         Timber.d("switchToHiraganaMode: $inputMode $showInputModeText")
         floatingDockView.setText(showInputModeText)
         setCurrentInputModeForSession(inputMode)
+        finishActiveComposingAndClearPreedit()
         resetFlagsEnterKeyNotHenkan()
-        finishComposingText()
         romajiConverter?.clear()
         showFloatingModeSwitchView(showInputModeText)
         return true
@@ -11510,8 +11530,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         Timber.d("switchToEnglishMode (MUHENKAN): $inputMode $showInputModeText")
         floatingDockView.setText(showInputModeText)
         setCurrentInputModeForSession(inputMode)
+        finishActiveComposingAndClearPreedit()
         resetFlagsEnterKeyNotHenkan()
-        finishComposingText()
         romajiConverter?.clear()
         showFloatingModeSwitchView(showInputModeText)
         return true
@@ -11976,7 +11996,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (subString.isNotEmpty()) {
                 commitText(commitWord, 1)
                 updateSuggestionsForFloatingCandidate(emptyList())
-                preeditState.transition(nextInput = subString, nextTail = "")
+                preeditState.transition(nextInput = subString, nextTail = "") {
+                    isFirstClickHasStringTail = false
+                    isSyntheticPartialPreviewTail = false
+                    pendingTailPromotionAfterCommit = false
+                }
                 listAdapter.updateHighlightPosition(-1)
                 currentHighlightIndex = -1
                 scope.launch {
@@ -11989,7 +12013,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 commitText(commitWord, 1)
                 updateSuggestionsForFloatingCandidate(emptyList())
-                preeditState.clear()
+                clearPreeditAndConversionState()
                 listAdapter.updateHighlightPosition(-1)
                 currentHighlightIndex = -1
                 consumePendingZeroQueryAfterCommit()
@@ -14137,13 +14161,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 _keyboardSymbolViewState.value = SymbolKeyboardState(
                     isShown = !_keyboardSymbolViewState.value.isShown
                 )
-                preeditState.clear {
-                    isHenkan.set(false)
-                    henkanPressedWithBunsetsuDetect = false
-                    isSyntheticPartialPreviewTail = false
-                }
-                finishComposingText()
-                setComposingText("", 0)
+                finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
             }
 
             else -> {
@@ -14343,13 +14361,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 _keyboardSymbolViewState.value = SymbolKeyboardState(
                     isShown = !_keyboardSymbolViewState.value.isShown
                 )
-                preeditState.clear {
-                    isHenkan.set(false)
-                    henkanPressedWithBunsetsuDetect = false
-                    isSyntheticPartialPreviewTail = false
-                }
-                finishComposingText()
-                setComposingText("", 0)
+                finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
             }
 
             else -> {
@@ -17588,13 +17600,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 _keyboardSymbolViewState.value = SymbolKeyboardState(
                                     isShown = !_keyboardSymbolViewState.value.isShown
                                 )
-                                preeditState.clear {
-                                    isHenkan.set(false)
-                                    henkanPressedWithBunsetsuDetect = false
-                                    isSyntheticPartialPreviewTail = false
-                                }
-                                finishComposingText()
-                                setComposingText("", 0)
+                                finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
                             }
                         }
                     }
@@ -18395,13 +18401,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     return
                                 }
                                 if (isCustomLayoutDirectMode) {
-                                    preeditState.clear {
-                                        isHenkan.set(false)
-                                        henkanPressedWithBunsetsuDetect = false
-                                        isSyntheticPartialPreviewTail = false
-                                    }
-                                    finishComposingText()
-                                    setComposingText("", 0)
+                                    finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
                                     commitText(shiftedText, 1)
                                     consumeCustomKeyboardOneShotShift()
                                     return
@@ -18446,13 +18446,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
                                 } else {
                                     if (isCustomKeyboardTwoWordsOutputEnable == true) {
-                                        preeditState.clear {
-                                            isHenkan.set(false)
-                                            henkanPressedWithBunsetsuDetect = false
-                                            isSyntheticPartialPreviewTail = false
-                                        }
-                                        finishComposingText()
-                                        setComposingText("", 0)
+                                        finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
                                         commitText(shiftedText, 1)
                                     } else {
                                         if (isCustomLayoutRomajiMode) {
@@ -18513,13 +18507,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     _keyboardSymbolViewState.value = SymbolKeyboardState(
                                         isShown = !_keyboardSymbolViewState.value.isShown
                                     )
-                                    preeditState.clear {
-                                        isHenkan.set(false)
-                                        henkanPressedWithBunsetsuDetect = false
-                                        isSyntheticPartialPreviewTail = false
-                                    }
-                                    finishComposingText()
-                                    setComposingText("", 0)
+                                    finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
                                 }
                             }
 
@@ -18576,12 +18564,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     KeyAction.SwitchToNextIme -> {
                         if (!onKeyboardSwitchLongPressUp) {
                             switchNextKeyboard()
-                            preeditState.clear {
-                                isHenkan.set(false)
-                                henkanPressedWithBunsetsuDetect = false
-                            }
-                            finishComposingText()
-                            setComposingText("", 0)
+                            finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
                         }
                     }
 
@@ -19311,13 +19294,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         if (dispatchDirectTextIfNeeded(text)) return
         if (isCustomLayoutDirectMode) {
-            preeditState.clear {
-                isHenkan.set(false)
-                henkanPressedWithBunsetsuDetect = false
-                isSyntheticPartialPreviewTail = false
-            }
-            finishComposingText()
-            setComposingText("", 0)
+            finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
             commitText(text, 1)
             return
         }
@@ -22761,7 +22738,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun commitUtilityCandidate(text: String) {
         conversionLearningSession.cancel()
-        preeditState.clear()
+        clearPreeditAndConversionState()
         commitText(text, 1)
     }
 
@@ -25785,10 +25762,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val rawInput = session.rawInput
         val shouldForceRefresh = inputString.value == rawInput
         clearBunsetsuConversionSession()
-        isHenkan.set(false)
-        henkanPressedWithBunsetsuDetect = false
-        suggestionClickNum = 0
-        isFirstClickHasStringTail = false
+        resetPreeditConversionFlags()
         stringInTail.set("")
         val spannableString = SpannableString(rawInput)
         setComposingTextAfterEdit(
@@ -26008,6 +25982,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentHighlightIndex = RecyclerView.NO_POSITION
         }
         isFirstClickHasStringTail = false
+        isSyntheticPartialPreviewTail = false
+        pendingTailPromotionAfterCommit = false
         preeditState.transition(nextInput = tailText, nextTail = "") {
             clearBunsetsuConversionSession()
         }
@@ -27842,13 +27818,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 _keyboardSymbolViewState.value = SymbolKeyboardState(
                     isShown = !_keyboardSymbolViewState.value.isShown
                 )
-                preeditState.clear {
-                    isHenkan.set(false)
-                    henkanPressedWithBunsetsuDetect = false
-                    isSyntheticPartialPreviewTail = false
-                }
-                finishComposingText()
-                setComposingText("", 0)
+                finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
             }
 
             ShortcutType.FLOATING_LEARN_DICTIONARY,
@@ -27931,13 +27901,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     isShown = true,
                     mode = SymbolMode.CLIPBOARD
                 )
-                preeditState.clear {
-                    isHenkan.set(false)
-                    henkanPressedWithBunsetsuDetect = false
-                    isSyntheticPartialPreviewTail = false
-                }
-                finishComposingText()
-                setComposingText("", 0)
+                finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
             }
         }
     }
@@ -27977,10 +27941,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         // Keep the original characters in the editor while the external app owns the screen.
-        preeditState.clear {
-            isHenkan.set(false)
-        }
-        finishComposingText()
+        finishActiveComposingAndClearPreedit()
         requestCandidateRefresh(CandidateShowFlag.Idle)
         mushroomTarget = target
         mushroomEditor = currentMushroomEditor()
@@ -28113,8 +28074,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             _keyboardSymbolViewState.value = SymbolKeyboardState()
         }
         clearZeroQueryAllState(refresh = false)
-        preeditState.clear()
-        finishComposingText()
+        finishActiveComposingAndClearPreedit()
         setSuggestionAdapterSuggestionsOnMain(emptyList())
     }
 
@@ -28149,12 +28109,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     if (inputSessionId != gemmaInputSessionId) return false
                     val inputConnection = currentInputConnection ?: return false
                     clearZeroQueryAllState(refresh = false)
-                    preeditState.clear {
-                        isHenkan.set(false)
-                        henkanPressedWithBunsetsuDetect = false
-                        isSyntheticPartialPreviewTail = false
-                    }
-                    finishComposingText()
+                    finishActiveComposingAndClearPreedit()
                     endCursorSelectionForInput()
                     inputConnection.commitText(text, 1)
                     refreshCandidateStripContent()
@@ -28247,8 +28202,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (keyboardSymbolViewState.value.isShown) {
             _keyboardSymbolViewState.value = SymbolKeyboardState()
         }
-        preeditState.clear()
-        finishComposingText()
+        finishActiveComposingAndClearPreedit()
     }
 
     private fun ensureGemmaMediaPanelController(): GemmaImeMediaPanelController {
@@ -28272,12 +28226,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 override fun insertResult(text: String, inputSessionId: Long): Boolean {
                     if (inputSessionId != gemmaInputSessionId) return false
                     val inputConnection = currentInputConnection ?: return false
-                    preeditState.clear {
-                        isHenkan.set(false)
-                        henkanPressedWithBunsetsuDetect = false
-                        isSyntheticPartialPreviewTail = false
-                    }
-                    finishComposingText()
+                    finishActiveComposingAndClearPreedit()
                     endCursorSelectionForInput()
                     inputConnection.commitText(text, 1)
                     showToastMessage(getString(R.string.gemma_result_ready))
@@ -28380,13 +28329,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     _keyboardSymbolViewState.value = SymbolKeyboardState(
                         isShown = !_keyboardSymbolViewState.value.isShown
                     )
-                    preeditState.clear {
-                        isHenkan.set(false)
-                        henkanPressedWithBunsetsuDetect = false
-                        isSyntheticPartialPreviewTail = false
-                    }
-                    finishComposingText()
-                    setComposingText("", 0)
+                    finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
                 }
             })
             setOnDeleteButtonSymbolViewClickListener(object : DeleteButtonSymbolViewClickListener {
@@ -28475,13 +28418,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     _keyboardSymbolViewState.value = SymbolKeyboardState(
                         isShown = !_keyboardSymbolViewState.value.isShown
                     )
-                    preeditState.clear {
-                        isHenkan.set(false)
-                        henkanPressedWithBunsetsuDetect = false
-                        isSyntheticPartialPreviewTail = false
-                    }
-                    finishComposingText()
-                    setComposingText("", 0)
+                    finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
                 }
             })
             setOnDeleteButtonSymbolViewClickListener(object : DeleteButtonSymbolViewClickListener {
@@ -28767,12 +28704,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         QWERTYKey.QWERTYKeySwitchDefaultLayout -> {
                             if (!onKeyboardSwitchLongPressUp) {
                                 switchNextKeyboard()
-                                preeditState.clear {
-                                    isHenkan.set(false)
-                                    henkanPressedWithBunsetsuDetect = false
-                                }
-                                finishComposingText()
-                                setComposingText("", 0)
+                                finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
                                 clearQwertySwitchNumberKeyReturnSource()
                             }
                         }
@@ -29830,6 +29762,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentHighlightIndex = RecyclerView.NO_POSITION
         }
         isFirstClickHasStringTail = false
+        isSyntheticPartialPreviewTail = false
+        pendingTailPromotionAfterCommit = false
         val previousInput = inputString.value
         preeditState.transition(
             nextInput = nextInput,
@@ -30660,6 +30594,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidate: Candidate, insertString: String, currentInputMode: InputMode, position: Int
     ) {
         Timber.d("processCandidate ${candidate.type.toInt()} ${insertString.length == candidate.effectiveLength}")
+        if (isSyntheticPartialPreviewTail) {
+            // A synthetic tail only previews the suffix of the active partial candidate;
+            // clear it before committing any candidate so full/prediction/special commits never duplicate it.
+            stringInTail.set("")
+            isSyntheticPartialPreviewTail = false
+        }
         val qwertyGlideDecision = QwertyGlideCommitPolicy.resolveTapCommitDecision(
             candidate = candidate,
             insertString = insertString
@@ -30960,10 +30900,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         customKeyboardRenderJob?.cancel()
         customKeyboardRenderJob = null
         clearFunctionKeyConversionSource()
-        preeditState.clear {
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
-        }
+        clearPreeditAndConversionState()
         _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Default }
         clearZenzLiveSlot("resetAllFlags")
         setSuggestionAdapterSuggestionsOnMain(emptyList())
@@ -31027,12 +30964,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentQwertyGlideCompositionText = null
         suppressNextQwertyGlideSuggestionRefresh = false
         romajiGlideSegmentTracker.clear()
-        preeditState.clear {
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
+        clearPreeditAndConversionState {
             bunsetusMultipleDetect = false
-            isFirstClickHasStringTail = false
-            isSyntheticPartialPreviewTail = false
         }
         suggestionClickNum = 0
         filteredCandidateList = emptyList()
@@ -31175,18 +31108,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun resetFlagsEnterKeyNotHenkan() {
         clearPhysicalCandidateCompositionSession("enter key without conversion")
-        isHenkan.set(false)
-        henkanPressedWithBunsetsuDetect = false
-        suggestionClickNum = 0
         englishSpaceKeyPressed.set(false)
         onDeleteLongPressUp.set(false)
         _dakutenPressed.value = false
         lastFlickConvertedNextHiragana.set(true)
         isContinuousTapInputEnabled.set(true)
-        preeditState.clear()
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-        isFirstClickHasStringTail = false
-        isSyntheticPartialPreviewTail = false
+        clearPreeditAndConversionState()
         clearBunsetsuConversionSession()
         conversionLearningSession.cancel()
         refreshReconversionUi()
@@ -33977,13 +33904,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             if (stringInTail.get().isNotEmpty()) return
             commitText(space, 1)
-            preeditState.clear {
-                if (isHenkan.get()) {
+            val wasHenkan = isHenkan.get()
+            clearPreeditAndConversionState {
+                if (wasHenkan) {
                     setSuggestionAdapterSuggestionsOnMain(emptyList())
-                    isHenkan.set(false)
-                    henkanPressedWithBunsetsuDetect = false
-                    suggestionClickNum = 0
-                    suggestionAdapter?.updateHighlightPosition(-1)
                 }
             }
         }
@@ -34436,7 +34360,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val showEnglishContinuations = currentInputModeForSession == InputMode.ModeEnglish && !hadTail
         fever.noteConfirmation()
         clearZeroQueryAllState(refresh = false)
-        preeditState.clear()
+        clearPreeditAndConversionState()
         val finished = if (pendingDeferred) {
             commitText(committedText + tail, 1)
         } else {
@@ -35543,13 +35467,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             commitText("$insertString$space", 1)
         }
-        preeditState.clear {
-            if (isHenkan.get()) {
+        val wasHenkan = isHenkan.get()
+        clearPreeditAndConversionState {
+            if (wasHenkan) {
                 setSuggestionAdapterSuggestionsOnMain(emptyList())
-                isHenkan.set(false)
-                henkanPressedWithBunsetsuDetect = false
-                suggestionClickNum = 0
-                suggestionAdapter?.updateHighlightPosition(-1)
             }
         }
     }
@@ -35591,13 +35512,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
             }
         }
-        preeditState.clear {
-            if (isHenkan.get()) {
+        val wasHenkan = isHenkan.get()
+        clearPreeditAndConversionState {
+            if (wasHenkan) {
                 setSuggestionAdapterSuggestionsOnMain(emptyList())
-                isHenkan.set(false)
-                henkanPressedWithBunsetsuDetect = false
-                suggestionClickNum = 0
-                suggestionAdapter?.updateHighlightPosition(-1)
             }
         }
     }
@@ -35919,13 +35837,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         _keyboardSymbolViewState.value = SymbolKeyboardState(
             isShown = !_keyboardSymbolViewState.value.isShown
         )
-        preeditState.clear {
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
-            isSyntheticPartialPreviewTail = false
-        }
-        finishComposingText()
-        setComposingText("", 0)
+        finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
     }
 
     private fun getKeySoundType(action: KeyAction): KeySoundType {

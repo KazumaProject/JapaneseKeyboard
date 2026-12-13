@@ -28,7 +28,15 @@ class PreeditStateOrderingContractTest {
             val line = lines[i].trim()
             if (line.startsWith("//")) continue
             val publishesInput =
-                line.contains("_inputString.update") || line.contains("_inputString.value =")
+                line.contains("_inputString.update") ||
+                    line.contains("_inputString.value =") ||
+                    line.contains("preeditState.transition") ||
+                    line.contains("preeditState.clear") ||
+                    line.contains("preeditState.shrinkLeft") ||
+                    line.contains("preeditState.extendRight") ||
+                    line.contains("preeditState.splitAt") ||
+                    line.contains("preeditState.promoteTail") ||
+                    line.contains("clearPreeditAndConversionState(")
             if (!publishesInput) continue
 
             // Scan subsequent statements within the same enclosing block (including nested `if` blocks,
@@ -60,7 +68,9 @@ class PreeditStateOrderingContractTest {
                     val forbiddenAfterPublish =
                         next.contains("stringInTail.set(") ||
                             next.contains("isHenkan.set(") ||
-                            next.contains("beginHenkan(")
+                            next.contains("beginHenkan(") ||
+                            next.contains("isSyntheticPartialPreviewTail =") ||
+                            next.contains("isFirstClickHasStringTail =")
                     if (forbiddenAfterPublish) {
                         violations.add("Line ${i + 1} publishes _inputString before line ${j + 1}: $next")
                     }
@@ -107,6 +117,14 @@ class PreeditStateOrderingContractTest {
         assertTrue(
             "floatingCandidateEnterPressed must atomically clear tail before promoting remaining reading",
             source.contains("preeditState.transition(nextInput = subString, nextTail = \"\")"),
+        )
+        assertTrue(
+            "processCandidate must clear synthetic partial preview tail before committing any candidate",
+            source.contains("if (isSyntheticPartialPreviewTail)"),
+        )
+        assertTrue(
+            "applyEditorSelectionUpdate must gate tail promotion on pendingTailPromotionAfterCommit",
+            source.contains("val shouldPromoteTail = pendingTailPromotionAfterCommit &&"),
         )
     }
 }
