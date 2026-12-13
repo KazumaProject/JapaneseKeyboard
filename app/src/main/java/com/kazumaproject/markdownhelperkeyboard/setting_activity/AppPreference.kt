@@ -574,6 +574,8 @@ object AppPreference {
         Pair("setting_home_frequent_keys_preference", "")
     private val SETTING_USE_NEW_HOME_SCREEN =
         Pair("setting_use_new_home_screen_preference", true)
+    private val LAST_SEEN_RELEASE_NOTES_VERSION_CODE =
+        Pair("last_seen_release_notes_version_code_preference", 0)
 
     private val defaultCandidateTabJson = gson.toJson(
         listOf(
@@ -1974,6 +1976,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(SETTING_USE_NEW_HOME_SCREEN.first, value)
+        }
+
+    var last_seen_release_notes_version_code: Int
+        get() = preferences.getInt(
+            LAST_SEEN_RELEASE_NOTES_VERSION_CODE.first,
+            LAST_SEEN_RELEASE_NOTES_VERSION_CODE.second
+        )
+        set(value) = preferences.edit {
+            it.putInt(LAST_SEEN_RELEASE_NOTES_VERSION_CODE.first, value)
         }
 
     var candidate_tab_order: List<CandidateTab>

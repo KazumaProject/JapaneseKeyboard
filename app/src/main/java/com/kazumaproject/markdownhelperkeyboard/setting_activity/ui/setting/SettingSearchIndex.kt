@@ -607,6 +607,7 @@ object SettingSearchIndex {
                             !key.isNullOrBlank() &&
                             isVisibleInCurrentVariant(key) &&
                             (!key.startsWith("setting_route_") || key == "setting_route_utility_candidates") &&
+                            !key.startsWith("setting_management_") &&
                             !key.startsWith("settings_theme_enable_") &&
                             !key.startsWith("settings_theme_unavailable_") &&
                             !key.startsWith("settings_engine_enable_") &&

@@ -69,7 +69,7 @@ class NewSettingsHomeRedesignInstrumentedTest {
                     assertEquals(activity.getString(R.string.settings_keyboard_selected), activity.findViewById<TextView>(R.id.setting_home_preview_summary).text.toString())
                     assertEquals(2, activity.findViewById<ViewGroup>(R.id.setting_home_frequent_grid).childCount)
                     val basics = descendants(activity.findViewById(R.id.setting_home_category_list)).filterIsInstance<TextView>().map { it.text.toString() }.toList()
-                    for (name in listOf(R.string.settings_keyboard_list, R.string.settings_appearance_title, R.string.settings_input_flick_title, R.string.settings_sound_title, R.string.settings_dictionary_title))
+                    for (name in listOf(R.string.settings_gboard_cat_keyboard, R.string.settings_gboard_cat_preferences, R.string.settings_gboard_cat_theme, R.string.settings_gboard_cat_text_correction, R.string.settings_gboard_cat_dictionary))
                         assertTrue("Missing basic destination: ${activity.getString(name)}", activity.getString(name) in basics)
                     activity.findViewById<View>(R.id.setting_home_keyboard_list).performClick()
                 }
@@ -154,6 +154,9 @@ class NewSettingsHomeRedesignInstrumentedTest {
             shell("ime enable $ime"); shell("ime set $ime")
             ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
                 scenario.awaitSettingsContentReady()
+                await(scenario, "Search action did not load") {
+                    it.findViewById<View>(R.id.setting_home_search_button)?.isShown == true
+                }
                 scenario.onActivity { it.findViewById<View>(R.id.setting_home_search_button).performClick() }
                 await(scenario, "Search did not focus and show the real Sumire IME") { activity ->
                     activity.findViewById<View>(R.id.setting_search_input)?.hasFocus() == true &&

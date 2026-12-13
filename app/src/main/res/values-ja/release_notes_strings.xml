@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_notes_title">お知らせ・更新履歴</string>
+    <string name="release_notes_new_badge">NEW</string>
+    <string name="release_notes_latest_badge">最新</string>
+    <string name="release_notes_read_more">詳しく見る</string>
+    <string name="release_notes_dismiss_content_description">お知らせを閉じる</string>
+    <string name="release_notes_slim_bar_title">v%1$s のお知らせ</string>
+    <string name="release_notes_version_header">バージョン %1$s</string>
+    <string name="release_notes_open_setting">設定を開く</string>
+    <string name="release_notes_empty">お知らせはありません。</string>
+    <string name="release_notes_type_feature">新機能</string>
+    <string name="release_notes_type_performance">高速化</string>
+    <string name="release_notes_type_improvement">改善</string>
+    <string name="release_notes_type_fix">修正</string>
+    <string name="release_notes_menu_title">お知らせ</string>
+    <string name="release_notes_menu_unread_description">お知らせ（未読の更新があります）</string>
+    <string name="release_notes_about_summary">最新の変更や更新履歴を確認します</string>
+
+    <string name="settings_gboard_cat_keyboard">キーボード</string>
+    <string name="settings_gboard_cat_preferences">基本設定</string>
+    <string name="settings_gboard_cat_theme">テーマ</string>
+    <string name="settings_gboard_cat_text_correction">変換・入力補正</string>
+    <string name="settings_gboard_cat_ai">AI変換</string>
+    <string name="settings_gboard_cat_dictionary">辞書</string>
+    <string name="settings_gboard_cat_clipboard">クリップボード</string>
+    <string name="settings_gboard_cat_voice">音声入力</string>
+    <string name="settings_gboard_cat_external">外付け・大画面</string>
+    <string name="settings_gboard_cat_advanced">詳細設定</string>
+    <string name="settings_gboard_cat_about">アプリについて</string>
+    <string name="settings_home_frequent_add_chip">よく使う設定を追加</string>
+</resources>

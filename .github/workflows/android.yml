@@ -15,6 +15,8 @@ on:
       - 'app/src/main/java/com/kazumaproject/markdownhelperkeyboard/converter/compact/**'
       - 'app/src/main/java/com/kazumaproject/markdownhelperkeyboard/dictionary_override/**'
       - 'app/src/test/java/com/kazumaproject/markdownhelperkeyboard/converter/compact/**'
+      - 'app/src/main/res/raw/release_notes.json'
+      - 'app/src/main/res/raw-ja/release_notes.json'
       - 'tools/release/**'
       - 'tools/classified-dictionaries/**'
   push:
@@ -93,6 +95,9 @@ jobs:
 
       - name: Verify dictionary distribution and notices
         run: python3 tools/classified-dictionaries/prepare.py --check
+
+      - name: Verify bundled offline release notes are up to date
+        run: python3 tools/release/update-release-notes.py --check
 
       - name: Install dictionary verification tool
         run: command -v zstd || sudo apt-get install -y zstd
@@ -177,6 +182,7 @@ jobs:
         run: |
           command -v zstd || sudo apt-get install -y zstd
           python3 -m unittest discover -s tools/release
+          python3 tools/release/update-release-notes.py --check
 
       - name: Build unsigned F-Droid APK without restored caches
         env:
@@ -198,6 +204,7 @@ jobs:
           GRADLE_USER_HOME: ${{ runner.temp }}/fdroid-gradle-${{ matrix.build }}
         run: |
           ./gradlew :app:testLiteFdroidDebugUnitTest \
+            -PskipRobolectricSeed \
             --tests '*BundledEnglishDictionaryReaderTest' \
             --tests '*MappedDictionaryAssetCacheTest' \
             --no-daemon --max-workers=1

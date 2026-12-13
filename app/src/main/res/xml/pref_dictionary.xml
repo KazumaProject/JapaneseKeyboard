@@ -1203,6 +1203,22 @@
 
     <PreferenceCategory android:title="@string/settings_related_settings">
         <Preference
+            android:key="setting_management_learn_dictionary"
+            android:title="@string/learn_dictionary_fragment_title"
+            android:summary="@string/setting_management_learn_dictionary_summary" />
+        <Preference
+            android:key="setting_management_user_dictionary"
+            android:title="@string/user_dictionary_title"
+            android:summary="@string/setting_management_user_dictionary_summary" />
+        <Preference
+            android:key="setting_management_user_template"
+            android:title="@string/user_template_fragment_title"
+            android:summary="@string/setting_management_user_template_summary" />
+        <Preference
+            android:key="setting_management_text_macro"
+            android:title="@string/text_macro_title"
+            android:summary="@string/text_macro_management_summary" />
+        <Preference
             android:key="setting_route_canonical_settings_engine_dictionaries"
             android:title="@string/settings_engine_dictionaries_title"
             android:summary="@string/settings_engine_dictionaries_summary" />
