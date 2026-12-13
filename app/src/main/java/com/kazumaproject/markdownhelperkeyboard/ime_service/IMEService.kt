@@ -2421,6 +2421,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             suppressEmptyInputTailComposingWrite = false
         }
     }
+
+    private fun dropLastCodePoint(text: String): String {
+        if (text.isEmpty()) return ""
+        val dropLen = if (
+            text.length >= 2 &&
+            Character.isLowSurrogate(text[text.lastIndex]) &&
+            Character.isHighSurrogate(text[text.lastIndex - 1])
+        ) 2 else 1
+        return text.dropLast(dropLen)
+    }
     private var physicalCandidateCompositionSession: PhysicalCandidateCompositionSession? = null
     private var physicalCandidateCompositionGeneration: Long = 0L
     private var pendingPhysicalCandidatePreviewGeneration: Long? = null
@@ -4226,13 +4236,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val tail = FloatingCandidateTailResolver.resolveTail(
                 originalInput = inputString.value,
                 selectedCandidateLength = suggestion.effectiveLength
-            )
+            ) + stringInTail.get()
             val commitWord = suggestion.formulaFallbackText ?: suggestion.word
             if (tail.isNotEmpty()) {
+                val previousInput = inputString.value
+                val wasHenkan = isHenkan.get()
                 commitText(commitWord, 1)
                 finishComposingText()
                 updateSuggestionsForFloatingCandidate(emptyList())
+                if (previousInput == tail) {
+                    clearPreeditAndConversionState()
+                }
                 preeditState.transition(nextInput = tail, nextTail = "") {
+                    if (wasHenkan) beginHenkan()
                     pendingTailPromotionAfterCommit = false
                 }
                 listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
@@ -7828,6 +7844,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         composingGuide?.stop()
         forwardDeleteCoordinator.cancel()
         resetCustomToggleState()
+        finishActiveComposingAndClearPreedit()
         deferredLiveComposingInput = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             inlineAutofillController?.clear()
@@ -7864,6 +7881,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         composingGuide?.stop()
         forwardDeleteCoordinator.cancel()
         resetCustomToggleState()
+        finishActiveComposingAndClearPreedit()
         deferredLiveComposingInput = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             inlineAutofillController?.clear()
@@ -9208,7 +9226,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun updateVoiceInputText(text: String) {
-        _inputString.update { activeVoiceInputSettings.transform(text, activeVoiceInputLanguage) }
+        preeditState.transition(
+            nextInput = activeVoiceInputSettings.transform(text, activeVoiceInputLanguage),
+            nextTail = "",
+        ) {
+            resetPreeditConversionFlags()
+        }
     }
 
     private fun startVoiceInput(
@@ -9220,6 +9243,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             visible = false
         )
         if (isListening) return
+        finishActiveComposingAndClearPreedit()
 
         val languageValue: String = when {
             physicalKeyboardEnable.replayCache.firstOrNull() == true -> {
@@ -9251,7 +9275,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val controller = aiVoiceInputController ?: com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.AiVoiceInputController(
                 this, scope, aiVoiceInputManager,
                 sessionId = { gemmaInputSessionId },
-                onResult = { text -> _inputString.update { text } },
+                onResult = { text ->
+                    preeditState.transition(nextInput = text, nextTail = "") {
+                        resetPreeditConversionFlags()
+                    }
+                },
                 onBusy = { busy -> setSuggestionProgressVisible(SuggestionProgressReason.VoiceInput, busy) },
                 onMessage = { message -> showToastMessage(message) },
             ).also { created ->
@@ -11038,6 +11066,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ): Boolean {
         if (dispatchDirectBackspaceIfNeeded()) return true
         if (insertString.isEmpty()) {
+            if (stringInTail.get().isNotEmpty()) return true
             return super.onKeyDown(keyCode, event)
         }
         if (isBunsetsuCursorMoveSessionActive()) {
@@ -11829,15 +11858,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
         currentHighlightIndex = RecyclerView.NO_POSITION
         if (result.remainingReading.isNotEmpty()) {
-            beginHenkan()
             beginPhysicalCandidateCompositionSession(result.remainingReading)
             pendingPhysicalCandidatePreviewGeneration = physicalCandidateCompositionSession?.generation
             // Request explicitly: StateFlow may conflate the preceding edit, or the reading
             // may be unchanged. The list commit callback will preview the matching result.
             requestCandidateRefresh(CandidateShowFlag.Updating, result.remainingReading)
         } else {
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
             if (!commitAll) {
                 if (result.committedText.isNotBlank()) rememberZeroQueryKeyAfterCommit(result.committedText)
                 consumePendingZeroQueryAfterCommit()
@@ -11901,7 +11927,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             // An additional finishComposingText can flush selection notifications before
             // the tail is restored (notably in Sora's nested composing batch).
             commitText(committedText, 1)
-            preeditState.transition(nextInput = tail, nextTail = "")
+            // Detach the old physical session before publishing nextInput so synchronous
+            // Main.immediate collection cannot restore the old session's trailingText into stringInTail.
+            physicalCandidateCompositionSession = null
+            pendingPhysicalCandidatePreviewGeneration = null
+            preeditState.transition(nextInput = tail, nextTail = "") {
+                if (tail.isNotEmpty()) {
+                    beginHenkan()
+                    pendingTailPromotionAfterCommit = false
+                } else {
+                    resetPreeditConversionFlags()
+                }
+            }
             if (tail.isNotEmpty()) {
                 val spannableString = SpannableString(tail)
                 setComposingTextAfterEdit(
@@ -11923,7 +11960,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } finally {
             endBatchEdit()
         }
-        clearPhysicalCandidateCompositionSession("candidate committed")
     }
 
     private fun displayComposingTextInHardwareKeyboardConnected(
@@ -11942,15 +11978,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         // Bunsetsu cursor-move conversion has its own source/range bookkeeping. Keep its
-        // existing composing behavior when this shared navigation method is reached.
+        // existing composing behavior without mutating stringInTail during preview.
         val tail = FloatingCandidateTailResolver.resolveTail(
             originalInput = insertString,
             selectedCandidateLength = selectedSuggestion.effectiveLength
         )
         val commitWord = selectedSuggestion.formulaFallbackText ?: selectedSuggestion.word
-        stringInTail.set(tail)
         Timber.d("displayComposingTextInHardwareKeyboardConnected: $commitWord ${selectedSuggestion.length} $insertString $tail ${insertString.length} ${selectedSuggestion.effectiveLength}")
-        val spannableString = SpannableString(commitWord + tail)
+        val spannableString = SpannableString(commitWord + tail + stringInTail.get())
         setComposingTextAfterEdit(
             inputString = commitWord,
             spannableString = spannableString,
@@ -11984,12 +12019,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 return
             }
 
-            val subString = stringInTail.get()
+            val resolvedTail = FloatingCandidateTailResolver.resolveTail(
+                originalInput = inputString.value,
+                selectedCandidateLength = selectedSuggestion.effectiveLength,
+            )
+            val subString = resolvedTail + stringInTail.get()
             val commitWord = selectedSuggestion.formulaFallbackText ?: selectedSuggestion.word
             if (subString.isNotEmpty()) {
+                val previousInput = inputString.value
+                val wasHenkan = isHenkan.get()
                 commitText(commitWord, 1)
                 updateSuggestionsForFloatingCandidate(emptyList())
+                if (previousInput == subString) {
+                    clearPreeditAndConversionState()
+                }
                 preeditState.transition(nextInput = subString, nextTail = "") {
+                    if (wasHenkan) beginHenkan()
                     pendingTailPromotionAfterCommit = false
                 }
                 listAdapter.updateHighlightPosition(-1)
@@ -25950,9 +25995,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             updateSuggestionsForFloatingCandidate(emptyList())
             currentHighlightIndex = RecyclerView.NO_POSITION
         }
+        val previousInput = inputString.value
         pendingTailPromotionAfterCommit = false
         preeditState.transition(nextInput = tailText, nextTail = "") {
             clearBunsetsuConversionSession()
+        }
+        if (tailText.isNotEmpty() && previousInput == tailText) {
+            requestCandidateRefresh(CandidateShowFlag.Updating, tailText)
         }
         if (shouldRememberZeroQuery) {
             consumePendingZeroQueryAfterCommit()
@@ -33147,7 +33196,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 suffix = expanded.text.substring(cursor),
             )
         )
-        preeditState.clear()
+        clearPreeditAndConversionState()
         currentQwertyGlideCompositionText = null
         clearSelectionActionSession(clearSuggestions = false)
         clearSuggestionStateAfterCommit()
@@ -33177,7 +33226,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         if (insertString.isNotEmpty()) {
             val beforeTail = stringInTail.get()
-            preeditState.clear()
+            clearPreeditAndConversionState()
             setComposingText("", 0)
             finishComposingText()
             if (isConfiguredDeleteUndoAvailable()) {
@@ -33313,10 +33362,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             break
                         }
                     } else {
-                        val newString = current.dropLast(1)
+                        val newString = dropLastCodePoint(current)
+                        val wasDeferredOnly =
+                            newString.isEmpty() &&
+                                tailIsEmpty &&
+                                deferredLiveComposingInput == current &&
+                                !composingTextArbiter.hasCanonicalText() &&
+                                !composingTextArbiter.isPreviewVisible()
                         _inputString.update { newString }
                         if (newString.isEmpty() && tailIsEmpty) {
-                            clearStyledComposingTextAfterFinalDelete(current)
+                            if (wasDeferredOnly) {
+                                deferredLiveComposingInput = null
+                            } else {
+                                clearStyledComposingTextAfterFinalDelete(current)
+                            }
                         }
                     }
 
@@ -34667,34 +34726,38 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val poppedSegment = romajiGlideSegmentTracker.popTrailingSegmentIfMatches(insertString)
             if (poppedSegment != null) {
                 val remaining = insertString.dropLast(poppedSegment.text.length)
-                _inputString.update { remaining }
-                if (remaining.isEmpty() && stringInTail.get().isEmpty()) {
-                    setComposingText("", 0)
-                }
-                return
-            }
-        }
-        val length = insertString.length
-        when {
-            length > 1 -> {
-                _inputString.update {
-                    it.dropLast(1)
-                }
-            }
-
-            else -> {
                 val wasDeferredOnly =
-                    stringInTail.get().isEmpty() &&
+                    remaining.isEmpty() &&
+                        stringInTail.get().isEmpty() &&
                         deferredLiveComposingInput == insertString &&
                         !composingTextArbiter.hasCanonicalText() &&
                         !composingTextArbiter.isPreviewVisible()
-                _inputString.update { "" }
-                if (stringInTail.get().isEmpty()) {
+                _inputString.update { remaining }
+                if (remaining.isEmpty() && stringInTail.get().isEmpty()) {
                     if (wasDeferredOnly) {
                         deferredLiveComposingInput = null
                     } else {
                         setComposingText("", 0)
                     }
+                }
+                return
+            }
+        }
+        val remaining = dropLastCodePoint(insertString)
+        if (remaining.isNotEmpty()) {
+            _inputString.update { remaining }
+        } else {
+            val wasDeferredOnly =
+                stringInTail.get().isEmpty() &&
+                    deferredLiveComposingInput == insertString &&
+                    !composingTextArbiter.hasCanonicalText() &&
+                    !composingTextArbiter.isPreviewVisible()
+            _inputString.update { "" }
+            if (stringInTail.get().isEmpty()) {
+                if (wasDeferredOnly) {
+                    deferredLiveComposingInput = null
+                } else {
+                    setComposingText("", 0)
                 }
             }
         }
@@ -35281,8 +35344,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isContinuousTapInputEnabled.set(false)
         if (isHenkan.get()) {
             clearBunsetsuConversionSession()
-            resetPreeditConversionFlags()
-            stringInTail.set("")
+            clearPreeditAndConversionState()
             finishComposingText()
             setComposingText("", 0)
             preeditState.transition(nextInput = key.toString(), nextTail = "")

@@ -127,5 +127,16 @@ class PreeditStateOrderingContractTest {
             "setSuggestionComposingText must never mutate stringInTail (keep input and tail strictly disjoint)",
             !previewBody.contains("stringInTail.set("),
         )
+
+        // Legacy floating preview must also keep input and tail strictly disjoint
+        val hwPreviewStart = source.indexOf("private fun displayComposingTextInHardwareKeyboardConnected(")
+        assertTrue("Missing displayComposingTextInHardwareKeyboardConnected", hwPreviewStart >= 0)
+        val hwPreviewEnd = source.indexOf("private fun floatingCandidateEnterPressed(", hwPreviewStart)
+        assertTrue("Missing floatingCandidateEnterPressed", hwPreviewEnd > hwPreviewStart)
+        val hwPreviewBody = source.substring(hwPreviewStart, hwPreviewEnd)
+        assertTrue(
+            "displayComposingTextInHardwareKeyboardConnected must never mutate stringInTail",
+            !hwPreviewBody.contains("stringInTail.set("),
+        )
     }
 }

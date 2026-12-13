@@ -143,7 +143,9 @@ class ConversionRangeAndTailStateRegressionTest {
         Reflect.setField(it, "isFlickOnlyMode", true)
         Reflect.setField(it, "isLiveConversionEnable", false)
         Reflect.setField(it, "delayTime", 500)
-    }).also {
+    }).also { spied ->
+        doReturn(mock<android.app.Dialog>()).whenever(spied).window
+    }.also {
         doReturn(EditorInfo().apply { inputType = 1 }).`when`(it).getCurrentInputEditorInfo()
         doReturn(editor).`when`(it).getCurrentInputConnection()
         Reflect.setField(
@@ -1361,9 +1363,9 @@ class ConversionRangeAndTailStateRegressionTest {
         Reflect.setField(service, "listAdapter", mockListAdapter)
         Reflect.setField(service, "currentHighlightIndex", 0)
 
-        // Simulate legacy non-physical floating candidate path with remaining tail "うえお"
+        // Simulate legacy non-physical floating candidate path with input="あいうえお", tail=""
         listener.onAction(KeyAction.Text("あいうえお"), false)
-        tailRef.set("うえお")
+        assertEquals("", tailRef.get())
         Reflect.callInstanceMethod<Unit>(service, "floatingCandidateEnterPressed")
 
         assertEquals("愛", editorState.beforeCursor)
@@ -1371,18 +1373,56 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals("", tailRef.get())
         assertEquals("うえお", editorState.composing.toString())
 
+        // Also verify real-tail preservation ("あいう・えお" + partial "愛"(len=2) -> remaining "うえお")
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("あいう", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+        Reflect.callInstanceMethod<Unit>(service, "floatingCandidateEnterPressed")
+        assertEquals("愛", editorState.beforeCursor)
+        assertEquals("うえお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("うえお", editorState.composing.toString())
+
+        // Equal-value StateFlow deduplication check: "あ・あ" -> commit "亜"(len=1) -> remaining "あ" MUST re-compose
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        val singleItem = CandidateItem(
+            word = "亜",
+            length = 1.toUByte(),
+            candidateType = 1.toByte(),
+        )
+        whenever(mockListAdapter.getHighlightedItem()).thenReturn(singleItem)
+        Reflect.setField(service, "currentHighlightIndex", 0)
+        listener.onAction(KeyAction.Text("ああ"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("あ", inputFlow.value)
+        assertEquals("あ", tailRef.get())
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Unit>(service, "floatingCandidateEnterPressed")
+        assertEquals("亜", editorState.beforeCursor)
+        assertEquals("あ", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あ", editorState.composing.toString())
+        assertTrue(isHenkanRef.get())
+
         // Full candidate commit clears both input and tail cleanly
         val fullItem = CandidateItem(
             word = "上尾",
-            length = 3.toUByte(),
+            length = 1.toUByte(),
             candidateType = 1.toByte(),
         )
         whenever(mockListAdapter.getHighlightedItem()).thenReturn(fullItem)
         Reflect.setField(service, "currentHighlightIndex", 0)
-        tailRef.set("")
         Reflect.callInstanceMethod<Unit>(service, "floatingCandidateEnterPressed")
 
-        assertEquals("愛上尾", editorState.beforeCursor)
+        assertEquals("亜上尾", editorState.beforeCursor)
+        assertFalse(isHenkanRef.get())
         assertEquals("", inputFlow.value)
         assertEquals("", tailRef.get())
         assertEquals("", editorState.composing.toString())
@@ -1952,5 +1992,449 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals("", inputFlow.value)
         assertEquals("", tailRef.get())
         assertEquals("え音声", editorState.fullText())
+
+        // 5. onFinishInputView(false) preserves deferred live text and clears preedit (no ghost on reopen)
+        seedDeferredChar("お")
+        service.onFinishInputView(false)
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("お", editorState.fullText())
+        listener.onAction(KeyAction.Text("か"), false)
+        assertEquals("か", inputFlow.value)
+        assertEquals("お", editorState.beforeCursor)
+    }
+
+    @Test
+    fun lifecycleFinishInputViewSurrogateBackspaceAndPhysicalCommitPreserveAllInvariants() {
+        startImmediateInputCollector()
+
+        // 1. onFinishInputView(false) with SPLIT ("あいう・えお") commits composing and clears state
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        isHenkanRef.set(true)
+        service.onFinishInputView(false)
+        assertFalse(isHenkanRef.get())
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("", editorState.composing.toString())
+        assertEquals("あいうえお", editorState.fullText())
+        // Reopening and typing "か" must NOT resurrect "あいう" or "えお"
+        listener.onAction(KeyAction.Text("か"), false)
+        assertEquals("か", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あいうえおか", editorState.fullText())
+
+        // 2. Emoji surrogate-pair Backspace deletes full code point without lone surrogate
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あ😀い"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("あ😀", inputFlow.value)
+        assertEquals("い", tailRef.get())
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "deleteStringCommon",
+            ClassParameter.from(String::class.java, inputFlow.value),
+        )
+        assertEquals("あ", inputFlow.value)
+        assertEquals("い", tailRef.get())
+        assertEquals("あい", editorState.composing.toString())
+
+        // Deleting a single emoji leaves empty input cleanly
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("😀"), false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "deleteStringCommon",
+            ClassParameter.from(String::class.java, inputFlow.value),
+        )
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("", editorState.composing.toString())
+
+        // 3. updateVoiceInputText clears stale tail instead of appending it
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "updateVoiceInputText",
+            ClassParameter.from(String::class.java, "こんにちは"),
+        )
+        assertEquals("こんにちは", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("こんにちは", editorState.composing.toString())
+
+        // 4. setKeyTouch during Henkan with identical char ("あ" -> Henkan -> tap 'あ') MUST NOT be dropped by StateFlow
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        listener.onAction(KeyAction.Text("あ"), false)
+        isHenkanRef.set(true)
+        editor.setComposingText("亜", 1)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setKeyTouch",
+            ClassParameter.from(Char::class.javaPrimitiveType, 'あ'),
+            ClassParameter.from(String::class.java, inputFlow.value),
+            ClassParameter.from(StringBuilder::class.java, StringBuilder()),
+        )
+        assertFalse(isHenkanRef.get())
+        assertEquals("あ", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あ", editorState.composing.toString())
+        assertEquals("亜あ", editorState.fullText())
+    }
+
+    @Test
+    fun adversarial100RoundRandomizedStatefulFuzzerNeverCorruptsPreedit() {
+        startImmediateInputCollector()
+        val adapter = SuggestionAdapter()
+        Reflect.setField(service, "suggestionAdapter", adapter)
+
+        val charPool = listOf("あ", "い", "う", "え", "お", "か", "き", "😀", "🍣")
+
+        fun hasLoneSurrogate(s: String): Boolean {
+            var i = 0
+            while (i < s.length) {
+                val c = s[i]
+                if (Character.isHighSurrogate(c)) {
+                    if (i + 1 >= s.length || !Character.isLowSurrogate(s[i + 1])) return true
+                    i += 2
+                } else if (Character.isLowSurrogate(c)) {
+                    return true
+                } else {
+                    i += 1
+                }
+            }
+            return false
+        }
+
+        fun dropLastCp(s: String): String {
+            if (s.isEmpty()) return ""
+            val n = if (
+                s.length >= 2 &&
+                Character.isLowSurrogate(s[s.lastIndex]) &&
+                Character.isHighSurrogate(s[s.lastIndex - 1])
+            ) 2 else 1
+            return s.dropLast(n)
+        }
+
+        fun firstCpLen(s: String): Int {
+            if (s.isEmpty()) return 0
+            return if (
+                s.length >= 2 &&
+                Character.isHighSurrogate(s[0]) &&
+                Character.isLowSurrogate(s[1])
+            ) 2 else 1
+        }
+
+        for (round in 0 until 100) {
+            val rng = java.util.Random(10_000L + round)
+            val liveConv = (round % 3 == 1)
+            val flickOnly = (round % 2 == 0)
+            val startLen = listOf(1, 2, 4)[round % 3]
+            val suppress = (round % 10 == 9)
+            val delHighlight = (round % 4 != 0)
+
+            editorState.reset()
+            tailRef.set("")
+            inputFlow.value = ""
+            isHenkanRef.set(false)
+            Reflect.setField(service, "isLiveConversionEnable", liveConv)
+            Reflect.setField(service, "isFlickOnlyMode", flickOnly)
+            Reflect.setField(service, "liveConversionStartLength", startLen)
+            Reflect.setField(service, "suppressSuggestions", suppress)
+            Reflect.setField(service, "deleteKeyHighLight", delHighlight)
+            Reflect.setField(service, "suggestionClickNum", 0)
+            Reflect.setField(service, "pendingTailPromotionAfterCommit", false)
+            Reflect.setField(service, "deferredLiveComposingInput", null)
+
+            var oracleInput = ""
+            var oracleTail = ""
+            var oracleHenkan = false
+            val trace = mutableListOf<String>()
+
+            for (step in 0 until 40) {
+                val op = rng.nextInt(18)
+
+                when (op) {
+                    0, 1, 2 -> {
+                        // Type char or emoji
+                        val ch = charPool[rng.nextInt(charPool.size)]
+                        trace.add("Type($ch)")
+                        if (oracleHenkan) {
+                            // Auto-commit current henkan via cancel or enter before typing
+                            Reflect.callInstanceMethod<Unit>(service, "cancelHenkanByLongPressDeleteKey")
+                            oracleHenkan = false
+                        }
+                        listener.onAction(KeyAction.Text(ch), true)
+                        oracleInput += ch
+                    }
+
+                    3, 4 -> {
+                        // Left shrink (tap or long-press)
+                        trace.add("Left")
+                        if (!oracleHenkan && oracleInput.isNotEmpty()) {
+                            val move = oracleInput.length - dropLastCp(oracleInput).length
+                            val moved = oracleInput.takeLast(move)
+                            oracleInput = oracleInput.dropLast(move)
+                            oracleTail = moved + oracleTail
+                            if (op == 3) {
+                                listener.onAction(KeyAction.MoveCursorLeft, false)
+                            } else {
+                                Reflect.callInstanceMethod<Unit>(
+                                    service,
+                                    "updateLeftInputString",
+                                    ClassParameter.from(String::class.java, inputFlow.value),
+                                )
+                            }
+                        } else if (!oracleHenkan) {
+                            listener.onAction(KeyAction.MoveCursorLeft, false)
+                        }
+                    }
+
+                    5, 6 -> {
+                        // Right extend (tap or long-press)
+                        trace.add("Right")
+                        if (!oracleHenkan && oracleTail.isNotEmpty()) {
+                            val move = firstCpLen(oracleTail)
+                            oracleInput += oracleTail.take(move)
+                            oracleTail = oracleTail.drop(move)
+                            if (op == 5) {
+                                listener.onAction(KeyAction.MoveCursorRight, false)
+                            } else {
+                                Reflect.callInstanceMethod<Unit>(
+                                    service,
+                                    "actionInRightKeyPressed",
+                                    ClassParameter.from(String::class.java, inputFlow.value),
+                                )
+                            }
+                        } else if (!oracleHenkan) {
+                            listener.onAction(KeyAction.MoveCursorRight, false)
+                        }
+                    }
+
+                    7 -> {
+                        // Backspace
+                        trace.add("BS")
+                        if (oracleInput.isNotEmpty()) {
+                            if (oracleHenkan) {
+                                Reflect.callInstanceMethod<Unit>(service, "cancelHenkanByLongPressDeleteKey")
+                                oracleHenkan = false
+                            } else {
+                                Reflect.callInstanceMethod<Unit>(
+                                    service,
+                                    "handleDeleteKeyTap",
+                                    ClassParameter.from(String::class.java, inputFlow.value),
+                                    ClassParameter.from(List::class.java, emptyList<Candidate>()),
+                                )
+                                oracleInput = dropLastCp(oracleInput)
+                            }
+                        }
+                    }
+
+                    8 -> {
+                        // ForwardDelete
+                        trace.add("FwdDel")
+                        if (oracleTail.isNotEmpty()) {
+                            val move = firstCpLen(oracleTail)
+                            Reflect.callInstanceMethod<Unit>(service, "handleDeleteAfterCursor")
+                            oracleTail = oracleTail.drop(move)
+                            oracleHenkan = false
+                        }
+                    }
+
+                    9, 10, 11 -> {
+                        // Space candidate preview (full, partial, oversized, macro, type=15)
+                        if (oracleInput.isNotEmpty()) {
+                            val firstCp = firstCpLen(oracleInput)
+                            val cands = listOf(
+                                Candidate(string = "全変換", type = 1.toByte(), length = oracleInput.length.toUByte(), score = 0),
+                                Candidate(string = "部分", type = 5.toByte(), length = firstCp.toUByte(), score = 0),
+                                Candidate(string = "長予測候補", type = 5.toByte(), length = (oracleInput.length + 3).toUByte(), score = 0),
+                                Candidate(string = "MACRO", type = CANDIDATE_TYPE_TEXT_MACRO, length = oracleInput.length.toUByte(), score = 0),
+                                Candidate(string = "修正\tよみ", type = 15.toByte(), length = oracleInput.length.toUByte(), score = 0),
+                            )
+                            val pickIdx = rng.nextInt(cands.size)
+                            trace.add("Preview($pickIdx)")
+                            adapter.suggestions = cands
+                            isHenkanRef.set(true)
+                            oracleHenkan = true
+                            Reflect.setField(service, "suggestionClickNum", pickIdx + 1)
+                            Reflect.callInstanceMethod<Unit>(
+                                service,
+                                "setSuggestionComposingText",
+                                ClassParameter.from(List::class.java, cands),
+                                ClassParameter.from(String::class.java, oracleInput),
+                            )
+                        }
+                    }
+
+                    12 -> {
+                        // Candidate bar tap (full, partial, prediction, or type=15)
+                        if (oracleInput.isNotEmpty()) {
+                            val firstCp = firstCpLen(oracleInput)
+                            val isPartial = firstCp < oracleInput.length && rng.nextBoolean()
+                            val cand = if (isPartial) {
+                                Candidate(string = "部", type = 5.toByte(), length = firstCp.toUByte(), score = 0)
+                            } else {
+                                when (rng.nextInt(3)) {
+                                    0 -> Candidate(string = "全", type = 1.toByte(), length = oracleInput.length.toUByte(), score = 0)
+                                    1 -> Candidate(string = "予", type = 9.toByte(), length = (oracleInput.length + 2).toUByte(), score = 0)
+                                    else -> Candidate(string = "修\tよ", type = 15.toByte(), length = oracleInput.length.toUByte(), score = 0)
+                                }
+                            }
+                            trace.add("TapCand(partial=$isPartial)")
+                            Reflect.callInstanceMethod<Unit>(
+                                service,
+                                "processCandidate",
+                                ClassParameter.from(Candidate::class.java, cand),
+                                ClassParameter.from(String::class.java, oracleInput),
+                                ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+                                ClassParameter.from(Int::class.javaPrimitiveType, 0),
+                            )
+                            Reflect.callInstanceMethod<Unit>(service, "resetFlagsSuggestionClick")
+                            val promoted = if (isPartial) {
+                                oracleInput.substring(firstCp) + oracleTail
+                            } else {
+                                oracleTail
+                            }
+                            service.onUpdateSelection(0, 0, editorState.beforeCursor.length.coerceAtLeast(1), editorState.beforeCursor.length.coerceAtLeast(1), -1, -1)
+                            oracleInput = promoted
+                            oracleTail = ""
+                            oracleHenkan = false
+                        }
+                    }
+
+                    13 -> {
+                        // Enter (non-henkan finish or empty-input enter)
+                        trace.add("Enter")
+                        if (oracleInput.isNotEmpty() && !oracleHenkan) {
+                            Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+                            oracleInput = ""
+                            oracleTail = ""
+                            oracleHenkan = false
+                        } else if (oracleInput.isEmpty() && oracleTail.isNotEmpty()) {
+                            Reflect.callInstanceMethod<Unit>(
+                                service,
+                                "handleEmptyInputEnterKey",
+                                ClassParameter.from(MainLayoutBinding::class.java, binding),
+                            )
+                            oracleTail = ""
+                            oracleHenkan = false
+                        }
+                    }
+
+                    14 -> {
+                        // Cancel Henkan
+                        if (oracleHenkan) {
+                            trace.add("CancelHenkan")
+                            Reflect.callInstanceMethod<Unit>(service, "cancelHenkanByLongPressDeleteKey")
+                            oracleHenkan = false
+                        }
+                    }
+
+                    15 -> {
+                        // Editor tap-away (without committing candidate)
+                        trace.add("TapAway")
+                        editor.finishComposingText()
+                        service.onUpdateSelection(0, 0, 20, 20, -1, -1)
+                        val isDeferredUnwritten = liveConv && flickOnly && oracleInput.length >= startLen &&
+                            editorState.composing.isEmpty() &&
+                            Reflect.getField<String?>(service, "deferredLiveComposingInput") == oracleInput
+                        if (!isDeferredUnwritten) {
+                            oracleInput = ""
+                            oracleTail = ""
+                            oracleHenkan = false
+                        }
+                    }
+
+                    16 -> {
+                        // Lifecycle / shortcut finish-and-clear
+                        when (rng.nextInt(4)) {
+                            0 -> {
+                                trace.add("Emoji")
+                                Reflect.callInstanceMethod<Unit>(service, "toggleEmojiKeyboard")
+                            }
+                            1 -> {
+                                trace.add("NextIme")
+                                listener.onAction(KeyAction.SwitchToNextIme, false)
+                            }
+                            2 -> {
+                                trace.add("FinishView")
+                                service.onFinishInputView(false)
+                            }
+                            else -> {
+                                trace.add("VoiceCommit")
+                                Reflect.callInstanceMethod<Unit>(
+                                    service,
+                                    "commitRecognizedText",
+                                    ClassParameter.from(String::class.java, "声"),
+                                )
+                            }
+                        }
+                        oracleInput = ""
+                        oracleTail = ""
+                        oracleHenkan = false
+                    }
+
+                    17 -> {
+                        // Direct-commit FINISH_AND_CLEAR transition
+                        trace.add("FinishAndClearDirect")
+                        Reflect.callInstanceMethod<Unit>(
+                            service,
+                            "finishActiveComposingAndClearPreedit",
+                            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+                            ClassParameter.from(Function0::class.java, { Unit }),
+                        )
+                        Reflect.callInstanceMethod<Unit>(
+                            service,
+                            "clearDirectCommitCompositionState",
+                            ClassParameter.from(String::class.java, "fuzz"),
+                        )
+                        oracleInput = ""
+                        oracleTail = ""
+                        oracleHenkan = false
+                    }
+                }
+
+                // === Verify ALL invariants at EVERY step ===
+                val ctx = "round=$round step=$step live=$liveConv flick=$flickOnly start=$startLen sup=$suppress trace=$trace"
+                assertEquals("input mismatch ($ctx)", oracleInput, inputFlow.value)
+                assertEquals("tail mismatch ($ctx)", oracleTail, tailRef.get())
+                assertFalse("lone surrogate in input ($ctx)", hasLoneSurrogate(inputFlow.value))
+                assertFalse("lone surrogate in tail ($ctx)", hasLoneSurrogate(tailRef.get()))
+                assertFalse("lone surrogate in composing ($ctx)", hasLoneSurrogate(editorState.composing.toString()))
+                assertFalse("lone surrogate in beforeCursor ($ctx)", hasLoneSurrogate(editorState.beforeCursor))
+
+                val compLen = editorState.composing.length
+                editorState.highlightBoundary()?.let { hl ->
+                    assertTrue("highlight $hl out of 0..$compLen ($ctx)", hl in 0..compLen)
+                }
+                editorState.underlineEnd()?.let { ul ->
+                    assertTrue("underline $ul out of 0..$compLen ($ctx)", ul in 0..compLen)
+                }
+                if (inputFlow.value.isEmpty() && tailRef.get().isEmpty()) {
+                    assertFalse("stale isHenkan on empty preedit ($ctx)", isHenkanRef.get())
+                }
+                val isDeferred =
+                    oracleInput.isNotEmpty() &&
+                        Reflect.getField<String?>(service, "deferredLiveComposingInput") == oracleInput
+                if (!oracleHenkan && !isDeferred && editorState.composing.isNotEmpty()) {
+                    assertEquals(
+                        "non-henkan composing must equal exact input+tail ($ctx)",
+                        oracleInput + oracleTail,
+                        editorState.composing.toString(),
+                    )
+                }
+            }
+        }
     }
 }
