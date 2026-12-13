@@ -24,7 +24,6 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.R as MaterialR
 import com.google.android.material.card.MaterialCardView
-import com.kazumaproject.core.R as CoreR
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentSettingHomeBinding
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
@@ -50,6 +49,7 @@ class SettingHomeFragment : Fragment() {
     private lateinit var settingCardEditorController: SettingCardEditorController
     private var frequentCandidates: List<SettingDestination>? = null
     private var frequentCandidatesJob: Job? = null
+    private var releaseNotesJob: Job? = null
     private var initialDataJob: Job? = null
     private var loadingUi: SettingsLoadingUi? = null
     private var keyboardPreview: com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewCarousel? = null
@@ -68,8 +68,7 @@ class SettingHomeFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         settingCardEditorController = SettingCardEditorController(requireContext(), appPreference)
         loadInitialData()
-        renderReleaseNotesBanner()
-        loadAndRenderFrequentChips()
+        loadAndRenderReleaseNotesBanner()
         renderGboardCategoryRows()
         keyboardPreview = com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewCarousel(
             requireContext(), viewLifecycleOwner, childFragmentManager, binding.settingHomePreviewSummary,
@@ -114,7 +113,7 @@ class SettingHomeFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        renderReleaseNotesBanner()
+        loadAndRenderReleaseNotesBanner()
         keyboardPreview?.reload()
         frequentCandidates = null
         loadAndRenderFrequentChips()
@@ -122,7 +121,11 @@ class SettingHomeFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        frequentCandidatesJob?.cancel()
         frequentCandidatesJob = null
+        releaseNotesJob?.cancel()
+        releaseNotesJob = null
+        initialDataJob?.cancel()
         initialDataJob = null
         keyboardPreview = null
         loadingUi = null
@@ -130,8 +133,24 @@ class SettingHomeFragment : Fragment() {
         _binding = null
     }
 
-    private fun renderReleaseNotesBanner() {
-        val latest = ReleaseNotesRepository.latest(requireContext())
+    private fun loadAndRenderReleaseNotesBanner() {
+        val ctx = requireContext()
+        val cached = ReleaseNotesRepository.peekCached(ctx)
+        if (cached != null) {
+            renderReleaseNotesBanner(cached.firstOrNull())
+            return
+        }
+        if (releaseNotesJob?.isActive == true) return
+        releaseNotesJob = viewLifecycleOwner.lifecycleScope.launch {
+            val latest = settingsIo(SettingsLoadStage.PREFERENCES) {
+                ReleaseNotesRepository.latest(ctx)
+            }
+            if (_binding == null || !isAdded) return@launch
+            renderReleaseNotesBanner(latest)
+        }
+    }
+
+    private fun renderReleaseNotesBanner(latest: ReleaseNoteEntry?) {
         if (latest == null) {
             binding.settingHomeNoticeCard.isVisible = false
             binding.settingHomeNoticeSlim.isVisible = false
@@ -158,7 +177,7 @@ class SettingHomeFragment : Fragment() {
         }
         binding.settingHomeNoticeDismiss.setOnClickListener {
             appPreference.last_seen_release_notes_version_code = latest.versionCode
-            renderReleaseNotesBanner()
+            renderReleaseNotesBanner(latest)
         }
     }
 
@@ -184,7 +203,9 @@ class SettingHomeFragment : Fragment() {
                     SettingDestinations.frequentCandidates(context)
                 }
                 frequentCandidates = candidates
-                renderFrequentChips(candidates)
+                if (_binding != null && isAdded) {
+                    renderFrequentChips(candidates)
+                }
             }
         }
     }
@@ -220,6 +241,7 @@ class SettingHomeFragment : Fragment() {
             strokeWidth = dp(1)
             strokeColor = resolveColor(MaterialR.attr.colorOutlineVariant)
             setCardBackgroundColor(resolveColor(MaterialR.attr.colorSurfaceContainerLow))
+            minimumHeight = dp(48)
             isClickable = true
             isFocusable = true
             setOnClickListener { navigateSafely(R.id.frequentSettingsEditFragment) }
@@ -229,7 +251,9 @@ class SettingHomeFragment : Fragment() {
                     setTextColor(resolveColor(AppCompatR.attr.colorPrimary))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     typeface = Typeface.DEFAULT_BOLD
-                    setPadding(dp(14), dp(8), dp(14), dp(8))
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(48)
+                    setPadding(dp(16), dp(10), dp(16), dp(10))
                 }
             )
         }
@@ -253,7 +277,7 @@ class SettingHomeFragment : Fragment() {
             else MaterialR.attr.colorOnSurface
         )
         val iconColor = resolveColor(
-            if (isActive) AppCompatR.attr.colorPrimary
+            if (isActive) MaterialR.attr.colorOnPrimaryContainer
             else MaterialR.attr.colorOnSurfaceVariant
         )
 
@@ -263,9 +287,10 @@ class SettingHomeFragment : Fragment() {
             strokeWidth = if (isActive) 0 else dp(1)
             strokeColor = resolveColor(MaterialR.attr.colorOutlineVariant)
             setCardBackgroundColor(bgColor)
+            minimumHeight = dp(48)
             isClickable = true
             isFocusable = true
-            contentDescription = label
+            contentDescription = title
             compactValue?.let { ViewCompat.setStateDescription(this, it) }
             setOnClickListener { handleFrequentCardClick(destination) }
         }
@@ -273,8 +298,8 @@ class SettingHomeFragment : Fragment() {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(14), dp(8))
-            minimumHeight = dp(38)
+            setPadding(dp(14), dp(10), dp(16), dp(10))
+            minimumHeight = dp(48)
         }
         row.addView(
             ImageView(ctx).apply {
@@ -282,8 +307,8 @@ class SettingHomeFragment : Fragment() {
                 imageTintList = ColorStateList.valueOf(iconColor)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             },
-            LinearLayout.LayoutParams(dp(16), dp(16)).apply {
-                marginEnd = dp(6)
+            LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                marginEnd = dp(8)
             },
         )
         row.addView(
@@ -309,7 +334,10 @@ class SettingHomeFragment : Fragment() {
         switchValue: Boolean?,
     ): String? {
         if (switchValue != null) {
-            return if (switchValue) "ON" else "OFF"
+            return getString(
+                if (switchValue) R.string.setting_status_enabled
+                else R.string.setting_status_disabled
+            )
         }
         return when (destination.key) {
             "keyboard_screen_preference" -> "${appPreference.keyboard_height ?: 220}dp"

@@ -163,6 +163,10 @@ android {
             all {
                 maxHeapSize = '4g'
                 inputs.file(rootProject.file("tools/classified-dictionaries/distribution-manifest.json"))
+                def customMavenRepo = providers.systemProperty('maven.repo.local').orNull?.trim()
+                if (customMavenRepo) {
+                    systemProperty 'maven.repo.local', customMavenRepo
+                }
                 def fixtureRoot = providers.gradleProperty('classifiedFixtureRoot').orNull
                 if (fixtureRoot != null) {
                     systemProperty 'classifiedFixtureRoot', fixtureRoot
@@ -1789,7 +1793,10 @@ tasks.named("preBuild").configure {
 }
 
 configurations {
-    robolectricSdk35
+    robolectricSdk35 {
+        canBeConsumed = false
+        canBeResolved = true
+    }
 }
 
 dependencies {
@@ -2185,17 +2192,94 @@ tasks.named("check").configure {
     dependsOn(verifyLearnBackupR8RoundTrip)
 }
 
-def seedRobolectricSdk35 = tasks.register("seedRobolectricSdk35", Copy) {
-    group = "verification"
-    description = "Seed ~/.m2/repository with Robolectric SDK 35 jar resolved by Gradle."
-    from(configurations.named("robolectricSdk35"))
-    into(providers.systemProperty("user.home").map { home ->
-        file("${home}/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-13954326-i7")
-    })
+abstract class SeedRobolectricSdkTask extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract ConfigurableFileCollection getSdkJars()
+
+    @Input
+    abstract Property<String> getLocalRepoDir()
+
+    @Input
+    abstract Property<String> getArtifactRelativeDir()
+
+    @OutputFile
+    abstract RegularFileProperty getStampFile()
+
+    @TaskAction
+    void seed() {
+        def targetDir = new File(localRepoDir.get(), artifactRelativeDir.get())
+        targetDir.mkdirs()
+        def seeded = []
+        sdkJars.files.each { src ->
+            def dest = new File(targetDir, src.name)
+            if (!dest.isFile() || dest.length() != src.length()) {
+                def tmp = java.nio.file.Files.createTempFile(targetDir.toPath(), ".seed-", ".tmp")
+                try {
+                    java.nio.file.Files.copy(
+                        src.toPath(),
+                        tmp,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                    try {
+                        java.nio.file.Files.move(
+                            tmp,
+                            dest.toPath(),
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        )
+                    } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
+                        java.nio.file.Files.move(
+                            tmp,
+                            dest.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        )
+                    }
+                } finally {
+                    java.nio.file.Files.deleteIfExists(tmp)
+                }
+            }
+            seeded.add("${dest.name}:${dest.length()}")
+        }
+        def stamp = stampFile.get().asFile
+        stamp.parentFile.mkdirs()
+        stamp.text = seeded.join("\n") + "\n"
+    }
 }
 
-tasks.withType(Test).configureEach {
-    dependsOn(seedRobolectricSdk35)
+def robolectricSdk35RelativeDir = "org/robolectric/android-all-instrumented/15-robolectric-13954326-i7"
+def robolectricLocalRepoProvider = providers.systemProperty("maven.repo.local")
+    .map { it.trim() }
+    .flatMap { trimmed ->
+        trimmed.isEmpty()
+            ? providers.systemProperty("user.home").map { home -> "${home}/.m2/repository" }
+            : providers.provider { trimmed }
+    }
+    .orElse(providers.systemProperty("user.home").map { home -> "${home}/.m2/repository" })
+def skipRobolectricSeedProp = providers.gradleProperty("skipRobolectricSeed")
+    .map { it.isEmpty() || it.equalsIgnoreCase("true") }
+    .getOrElse(false)
+def skipRobolectricSeed = skipRobolectricSeedProp ||
+    (gradle.startParameter.offline && new File(
+        robolectricLocalRepoProvider.get(),
+        "${robolectricSdk35RelativeDir}/android-all-instrumented-15-robolectric-13954326-i7.jar"
+    ).isFile())
+
+def seedRobolectricSdk35 = tasks.register("seedRobolectricSdk35", SeedRobolectricSdkTask) {
+    group = "verification"
+    description = "Atomically seed local Maven repository with Robolectric SDK 35 jar resolved by Gradle."
+    sdkJars.from(configurations.named("robolectricSdk35"))
+    localRepoDir.set(robolectricLocalRepoProvider)
+    artifactRelativeDir.set(robolectricSdk35RelativeDir)
+    stampFile.set(layout.buildDirectory.file("intermediates/robolectric/sdk35.stamp"))
+    // External ~/.m2 repository may be cleaned independently of app/build; seed() is a fast stat no-op when intact.
+    outputs.upToDateWhen { false }
+}
+
+if (!skipRobolectricSeed) {
+    tasks.withType(Test).configureEach {
+        dependsOn(seedRobolectricSdk35)
+    }
 }
 
 tasks.register("updateReleaseNotes", Exec) {

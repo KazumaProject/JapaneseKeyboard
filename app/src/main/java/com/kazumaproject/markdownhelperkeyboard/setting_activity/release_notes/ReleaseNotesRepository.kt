@@ -1,6 +1,10 @@
 package com.kazumaproject.markdownhelperkeyboard.setting_activity.release_notes
 
 import android.content.Context
+import android.content.res.Configuration
+import androidx.annotation.VisibleForTesting
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.kazumaproject.markdownhelperkeyboard.R
 import java.io.InputStreamReader
@@ -42,13 +46,43 @@ object ReleaseNotesRepository {
 
     const val MAX_DISPLAY_VERSIONS = 3
 
-    fun load(context: Context): List<ReleaseNoteEntry> = runCatching {
-        context.resources.openRawResource(R.raw.release_notes).use { input ->
-            InputStreamReader(input, StandardCharsets.UTF_8).use { reader ->
-                parse(reader.readText())
+    private data class CachedEntries(
+        val localeTag: String,
+        val entries: List<ReleaseNoteEntry>,
+    )
+
+    @Volatile
+    private var cache: CachedEntries? = null
+
+    private fun localeKey(context: Context): String {
+        val config: Configuration = context.resources.configuration
+        return config.locales.toLanguageTags()
+    }
+
+    fun peekCached(context: Context): List<ReleaseNoteEntry>? {
+        val key = localeKey(context)
+        return cache?.takeIf { it.localeTag == key }?.entries
+    }
+
+    fun hasUnreadCached(context: Context, lastSeenVersionCode: Int): Boolean? {
+        val entries = peekCached(context) ?: return null
+        val latestEntry = entries.firstOrNull() ?: return false
+        return latestEntry.versionCode > lastSeenVersionCode
+    }
+
+    fun load(context: Context): List<ReleaseNoteEntry> {
+        val key = localeKey(context)
+        cache?.takeIf { it.localeTag == key }?.let { return it.entries }
+        val loaded = runCatching {
+            context.resources.openRawResource(R.raw.release_notes).use { input ->
+                InputStreamReader(input, StandardCharsets.UTF_8).use { reader ->
+                    parse(reader.readText())
+                }
             }
-        }
-    }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList())
+        cache = CachedEntries(localeTag = key, entries = loaded)
+        return loaded
+    }
 
     fun latest(context: Context): ReleaseNoteEntry? = load(context).firstOrNull()
 
@@ -57,39 +91,75 @@ object ReleaseNotesRepository {
         return latestEntry.versionCode > lastSeenVersionCode
     }
 
+    @VisibleForTesting
+    fun clearCache() {
+        cache = null
+    }
+
     fun parse(json: String, maxVersions: Int = MAX_DISPLAY_VERSIONS): List<ReleaseNoteEntry> {
         if (json.isBlank() || maxVersions <= 0) return emptyList()
-        return runCatching {
-            val root = JsonParser.parseString(json).asJsonArray
-            root.mapNotNull { element ->
-                val obj = element.asJsonObject
-                val versionName = obj.get("versionName")?.asString?.trim().orEmpty()
-                val versionCode = obj.get("versionCode")?.asInt ?: 0
-                if (versionName.isEmpty() || versionCode <= 0) return@mapNotNull null
+        val rootElement = runCatching { JsonParser.parseString(json) }.getOrNull() ?: return emptyList()
+        if (!rootElement.isJsonArray) return emptyList()
 
-                val date = obj.get("date")?.asString?.trim().orEmpty()
-                val headline = obj.get("headline")?.asString?.trim().orEmpty()
-                val summary = obj.get("summary")?.asString?.trim().orEmpty()
-                val items = obj.getAsJsonArray("items")?.mapNotNull { itemEl ->
-                    val itemObj = itemEl.asJsonObject
-                    val text = itemObj.get("text")?.asString?.trim().orEmpty()
-                    if (text.isEmpty()) return@mapNotNull null
-                    val type = ReleaseNoteType.fromRaw(itemObj.get("type")?.asString)
-                    val settingKey = itemObj.get("settingKey")?.takeIf { !it.isJsonNull }?.asString?.trim()
-                        ?.takeIf { it.isNotEmpty() }
-                    ReleaseNoteItem(type = type, text = text, settingKey = settingKey)
-                }.orEmpty()
+        return rootElement.asJsonArray.mapNotNull { element ->
+            parseEntry(element)
+        }
+            .sortedByDescending { it.versionCode }
+            .distinctBy { it.versionCode }
+            .take(maxVersions)
+    }
 
-                ReleaseNoteEntry(
-                    versionName = versionName,
-                    versionCode = versionCode,
-                    date = date,
-                    headline = headline.ifEmpty { "v$versionName" },
-                    summary = summary.ifEmpty { items.firstOrNull()?.text.orEmpty() },
-                    items = items,
-                )
-            }.sortedByDescending { it.versionCode }
-                .take(maxVersions)
-        }.getOrDefault(emptyList())
+    private fun parseEntry(element: JsonElement?): ReleaseNoteEntry? {
+        if (element == null || !element.isJsonObject) return null
+        val obj = element.asJsonObject
+        val versionName = obj.optString("versionName")?.trim().orEmpty()
+        val versionCode = obj.optPositiveInt("versionCode") ?: return null
+        if (versionName.isEmpty()) return null
+
+        val date = obj.optString("date")?.trim().orEmpty()
+        val headline = obj.optString("headline")?.trim().orEmpty()
+        val summary = obj.optString("summary")?.trim().orEmpty()
+        val itemsElement = obj.get("items")
+        val items = if (itemsElement != null && itemsElement.isJsonArray) {
+            itemsElement.asJsonArray.mapNotNull { itemEl -> parseItem(itemEl) }
+        } else {
+            emptyList()
+        }
+
+        return ReleaseNoteEntry(
+            versionName = versionName,
+            versionCode = versionCode,
+            date = date,
+            headline = headline.ifEmpty { "v$versionName" },
+            summary = summary.ifEmpty { items.firstOrNull()?.text.orEmpty() },
+            items = items,
+        )
+    }
+
+    private fun parseItem(element: JsonElement?): ReleaseNoteItem? {
+        if (element == null || !element.isJsonObject) return null
+        val itemObj = element.asJsonObject
+        val text = itemObj.optString("text")?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val type = ReleaseNoteType.fromRaw(itemObj.optString("type"))
+        val settingKey = itemObj.optString("settingKey")?.trim()?.takeIf { it.isNotEmpty() }
+        return ReleaseNoteItem(type = type, text = text, settingKey = settingKey)
+    }
+
+    private fun JsonObject.optString(key: String): String? {
+        val el = get(key) ?: return null
+        if (!el.isJsonPrimitive) return null
+        val primitive = el.asJsonPrimitive
+        return if (primitive.isString) primitive.asString else null
+    }
+
+    private fun JsonObject.optPositiveInt(key: String): Int? {
+        val el = get(key) ?: return null
+        if (!el.isJsonPrimitive) return null
+        val primitive = el.asJsonPrimitive
+        if (!primitive.isNumber) return null
+        val num = runCatching { primitive.asDouble }.getOrNull() ?: return null
+        if (num % 1.0 != 0.0 || num <= 0.0 || num > Int.MAX_VALUE.toDouble()) return null
+        return num.toInt()
     }
 }

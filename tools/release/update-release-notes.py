@@ -45,11 +45,32 @@ NOISE_PATTERNS = (
 )
 
 CONVENTIONAL_PREFIX = re.compile(
-    r"^(feat|perf|fix|refactor|improve|improvement)(?:\([^)]*\))?:\s*(.+)$",
+    r"^(feat|perf|fix|improve|improvement)(?:\([^)]*\))?:\s*(.+)$",
     re.IGNORECASE,
 )
 PR_SUFFIX = re.compile(r"\s*\(#\d+\)\s*$")
 JP_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
+BUMP_COMMIT_RE = re.compile(r"^bump (?:internal )?release to ([^\s(]+)", re.IGNORECASE)
+
+
+def _strict_positive_int(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
+def _strict_str(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return value.strip()
+
+
+def _version_tuple(version_name: str) -> tuple[int, ...] | None:
+    core = version_name.lstrip("vV").split("-", 1)[0]
+    parts = core.split(".")
+    if not parts or any(not p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
 
 
 def read_gradle_version(build_gradle: Path) -> tuple[str, int]:
@@ -71,16 +92,31 @@ def load_entries(path: Path) -> list[dict[str, Any]]:
 
 
 def normalize_entries(entries: list[dict[str, Any]], limit: int = MAX_VERSIONS) -> list[dict[str, Any]]:
-    by_code: dict[int, dict[str, Any]] = {}
+    if limit < 1:
+        raise ValueError(f"limit must be >= 1, got {limit}")
+    valid_with_codes: list[tuple[int, str, dict[str, Any]]] = []
     for entry in entries:
-        code = int(entry.get("versionCode", 0))
-        name = str(entry.get("versionName", "")).strip()
-        if code <= 0 or not name:
+        if not isinstance(entry, dict):
             continue
-        if code not in by_code:
-            by_code[code] = entry
-    ordered = sorted(by_code.values(), key=lambda e: int(e["versionCode"]), reverse=True)
-    return ordered[:limit]
+        code = _strict_positive_int(entry.get("versionCode"))
+        name = _strict_str(entry.get("versionName"))
+        if code is None or not name:
+            continue
+        valid_with_codes.append((code, name, entry))
+
+    valid_with_codes.sort(key=lambda pair: pair[0], reverse=True)
+    result: list[dict[str, Any]] = []
+    seen_codes: set[int] = set()
+    seen_names: set[str] = set()
+    for code, name, entry in valid_with_codes:
+        if code in seen_codes or name in seen_names:
+            continue
+        seen_codes.add(code)
+        seen_names.add(name)
+        result.append(entry)
+        if len(result) >= limit:
+            break
+    return result
 
 
 def classify_commit_subject(subject: str) -> tuple[str, str, str] | None:
@@ -105,11 +141,11 @@ def classify_commit_subject(subject: str) -> tuple[str, str, str] | None:
             note_type = "fix"
         else:
             note_type = "improvement"
-    elif re.search(r"(修正|バグ|不具合|fix\b)", cleaned, re.IGNORECASE):
+    elif re.search(r"(修正|バグ|不具合|\bfix\b)", cleaned, re.IGNORECASE):
         note_type = "fix"
-    elif re.search(r"(高速化|遅延|パフォーマンス|faster|latency|speed|perf\b)", cleaned, re.IGNORECASE):
+    elif re.search(r"(高速化|遅延|パフォーマンス|\bfaster\b|\blatency\b|\bspeed\b|\bperf\b)", cleaned, re.IGNORECASE):
         note_type = "performance"
-    elif re.search(r"(追加|新機能|add\b|support\b)", cleaned, re.IGNORECASE):
+    elif re.search(r"(追加|新機能|\badd\b|\bsupport\b)", cleaned, re.IGNORECASE):
         note_type = "feature"
 
     # Support bilingual PR titles such as "日本語の説明 / English description"
@@ -132,16 +168,83 @@ def collect_git_subjects(repo_root: Path, since_ref: str | None) -> list[str]:
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
-def find_previous_version_tag(repo_root: Path, current_version_name: str) -> str | None:
-    cmd = ["git", "-C", str(repo_root), "tag", "-l", "v*", "--sort=-v:refname"]
-    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+def _commit_distance_from_head(repo_root: Path, ref: str) -> int | None:
+    result = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-list", "--count", f"{ref}..HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if result.returncode != 0:
         return None
+    try:
+        return int(result.stdout.strip())
+    except ValueError:
+        return None
+
+
+def find_previous_version_tag(repo_root: Path, current_version_name: str) -> str | None:
+    """Find the closest previous release boundary in HEAD's ancestry.
+
+    Considers both merged `v*` tags strictly older than `current_version_name`
+    and previous `Bump (internal )?release to <version>` commits, choosing the
+    boundary closest to HEAD so internal releases without tags only scan
+    commits since the immediately preceding release.
+    """
+    candidates: list[str] = []
+    current_tuple = _version_tuple(current_version_name)
     current_tag = f"v{current_version_name}"
-    for tag in (line.strip() for line in result.stdout.splitlines() if line.strip()):
-        if tag != current_tag:
-            return tag
-    return None
+
+    tag_result = subprocess.run(
+        ["git", "-C", str(repo_root), "tag", "--merged", "HEAD", "-l", "v*", "--sort=-v:refname"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if tag_result.returncode == 0:
+        for tag in (line.strip() for line in tag_result.stdout.splitlines() if line.strip()):
+            if tag == current_tag:
+                continue
+            tag_tuple = _version_tuple(tag)
+            if current_tuple is not None and (tag_tuple is None or tag_tuple >= current_tuple):
+                continue
+            candidates.append(tag)
+            break
+
+    bump_result = subprocess.run(
+        ["git", "-C", str(repo_root), "log", "--format=%H\t%s", "-n", "80", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if bump_result.returncode == 0:
+        for line in bump_result.stdout.splitlines():
+            parts = line.split("\t", 1)
+            if len(parts) != 2:
+                continue
+            sha, subject = parts[0].strip(), parts[1].strip()
+            match = BUMP_COMMIT_RE.match(subject)
+            if not match:
+                continue
+            bumped_version = match.group(1).strip()
+            if bumped_version == current_version_name:
+                continue
+            bumped_tuple = _version_tuple(bumped_version)
+            if current_tuple is not None and (bumped_tuple is None or bumped_tuple >= current_tuple):
+                continue
+            candidates.append(sha)
+            break
+
+    best_ref: str | None = None
+    best_distance: int | None = None
+    for ref in candidates:
+        dist = _commit_distance_from_head(repo_root, ref)
+        if dist is None:
+            continue
+        if best_distance is None or dist < best_distance:
+            best_distance = dist
+            best_ref = ref
+    return best_ref
 
 
 def build_entries_from_subjects(
@@ -151,7 +254,13 @@ def build_entries_from_subjects(
     release_date: str | None = None,
     max_items: int = 5,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    today = release_date or date.today().strftime("%Y-%m")
+    if release_date is not None:
+        cleaned_date = release_date.strip()
+        if not cleaned_date:
+            raise ValueError("--date must not be empty or whitespace")
+        today = cleaned_date
+    else:
+        today = date.today().strftime("%Y-%m")
     ja_date = re.sub(r"^(\d{4})-(\d{2})$", lambda m: f"{m.group(1)}年{int(m.group(2))}月", today)
 
     ja_items: list[dict[str, Any]] = []
@@ -204,8 +313,14 @@ def validate_release_notes(
     expected_version_code: int,
     limit: int = MAX_VERSIONS,
 ) -> list[str]:
+    if limit < 1:
+        return [f"limit must be >= 1, got {limit}"]
+
     errors: list[str] = []
     for label, entries in (("en", en_entries), ("ja", ja_entries)):
+        if not isinstance(entries, list):
+            errors.append(f"{label}: expected JSON array")
+            continue
         if not entries:
             errors.append(f"{label}: release_notes.json must contain at least 1 version entry")
             continue
@@ -214,44 +329,98 @@ def validate_release_notes(
                 f"{label}: release_notes.json contains {len(entries)} versions (max allowed: {limit})"
             )
         codes: list[int] = []
+        names: list[str] = []
         for idx, entry in enumerate(entries):
-            name = str(entry.get("versionName", "")).strip()
-            code = entry.get("versionCode")
+            if not isinstance(entry, dict):
+                errors.append(f"{label}[{idx}]: expected JSON object")
+                continue
+            name = _strict_str(entry.get("versionName"))
+            code = _strict_positive_int(entry.get("versionCode"))
+            date_str = _strict_str(entry.get("date"))
+            headline = _strict_str(entry.get("headline"))
+            summary = _strict_str(entry.get("summary"))
             items = entry.get("items")
+
             if not name:
-                errors.append(f"{label}[{idx}]: missing versionName")
-            if not isinstance(code, int) or code <= 0:
-                errors.append(f"{label}[{idx}]: invalid versionCode ({code!r})")
+                errors.append(f"{label}[{idx}]: missing or non-string versionName")
+            else:
+                names.append(name)
+            if code is None:
+                errors.append(f"{label}[{idx}]: invalid versionCode ({entry.get('versionCode')!r})")
             else:
                 codes.append(code)
+            if not date_str:
+                errors.append(f"{label}[{idx}]: missing or non-string date")
+            if not headline:
+                errors.append(f"{label}[{idx}]: missing or non-string headline")
+            if not summary:
+                errors.append(f"{label}[{idx}]: missing or non-string summary")
+
             if not isinstance(items, list) or not items:
                 errors.append(f"{label}[{idx}] (v{name}): must contain at least 1 item")
             else:
                 for item_idx, item in enumerate(items):
-                    item_type = str(item.get("type", "")).strip().lower()
-                    item_text = str(item.get("text", "")).strip()
+                    if not isinstance(item, dict):
+                        errors.append(f"{label}[{idx}].items[{item_idx}]: expected JSON object")
+                        continue
+                    raw_type = _strict_str(item.get("type"))
+                    item_type = raw_type.lower() if raw_type is not None else ""
+                    item_text = _strict_str(item.get("text"))
                     if item_type not in VALID_TYPES:
                         errors.append(
-                            f"{label}[{idx}].items[{item_idx}]: invalid type {item_type!r}"
+                            f"{label}[{idx}].items[{item_idx}]: invalid type {item.get('type')!r}"
                         )
                     if not item_text:
-                        errors.append(f"{label}[{idx}].items[{item_idx}]: empty text")
+                        errors.append(f"{label}[{idx}].items[{item_idx}]: empty or non-string text")
+                    if "settingKey" in item and item["settingKey"] is not None:
+                        skey = _strict_str(item["settingKey"])
+                        if not skey:
+                            errors.append(
+                                f"{label}[{idx}].items[{item_idx}]: settingKey must be a non-empty string"
+                            )
         if codes != sorted(codes, reverse=True) or len(codes) != len(set(codes)):
             errors.append(f"{label}: versionCode values must be strictly descending without duplicates")
+        if len(names) != len(set(names)):
+            errors.append(f"{label}: versionName values must not contain duplicates")
 
-        latest = entries[0]
-        if latest.get("versionName") != expected_version_name or latest.get("versionCode") != expected_version_code:
+        latest = entries[0] if isinstance(entries[0], dict) else {}
+        if latest.get("versionName") != expected_version_name or _strict_positive_int(latest.get("versionCode")) != expected_version_code:
             errors.append(
                 f"{label}: latest entry is v{latest.get('versionName')} ({latest.get('versionCode')}), "
                 f"expected v{expected_version_name} ({expected_version_code}) from app/build.gradle"
             )
 
-    en_versions = [(e.get("versionName"), e.get("versionCode")) for e in en_entries]
-    ja_versions = [(e.get("versionName"), e.get("versionCode")) for e in ja_entries]
-    if en_versions != ja_versions:
-        errors.append(f"en/ja version list mismatch: en={en_versions} vs ja={ja_versions}")
+    if isinstance(en_entries, list) and isinstance(ja_entries, list):
+        en_versions = [
+            (e.get("versionName"), e.get("versionCode")) if isinstance(e, dict) else None
+            for e in en_entries
+        ]
+        ja_versions = [
+            (e.get("versionName"), e.get("versionCode")) if isinstance(e, dict) else None
+            for e in ja_entries
+        ]
+        if en_versions != ja_versions:
+            errors.append(f"en/ja version list mismatch: en={en_versions} vs ja={ja_versions}")
 
     return errors
+
+
+def _matches_current(entry: Any, version_name: str, version_code: int) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    return (
+        _strict_positive_int(entry.get("versionCode")) == version_code
+        and entry.get("versionName") == version_name
+    )
+
+
+def _conflicts_with_current(entry: Any, version_name: str, version_code: int) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    return (
+        _strict_positive_int(entry.get("versionCode")) == version_code
+        or _strict_str(entry.get("versionName")) == version_name
+    )
 
 
 def update_release_notes(
@@ -264,12 +433,28 @@ def update_release_notes(
     limit: int = MAX_VERSIONS,
     release_date: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if limit < 1:
+        raise ValueError(f"limit must be >= 1, got {limit}")
+
     version_name, version_code = read_gradle_version(build_gradle)
     en_entries = load_entries(en_path)
     ja_entries = load_entries(ja_path)
 
-    has_current_en = any(int(e.get("versionCode", 0)) == version_code for e in en_entries)
-    has_current_ja = any(int(e.get("versionCode", 0)) == version_code for e in ja_entries)
+    for label, existing in (("en", en_entries), ("ja", ja_entries)):
+        newer = [
+            e for e in existing
+            if isinstance(e, dict)
+            and (_strict_positive_int(e.get("versionCode")) or 0) > version_code
+        ]
+        if newer:
+            newer_codes = [e.get("versionCode") for e in newer]
+            raise ValueError(
+                f"{label}: existing release notes contain newer versionCode(s) {newer_codes} "
+                f"than app/build.gradle ({version_code})"
+            )
+
+    has_current_en = any(_matches_current(e, version_name, version_code) for e in en_entries)
+    has_current_ja = any(_matches_current(e, version_name, version_code) for e in ja_entries)
 
     if force_current or not has_current_en or not has_current_ja:
         since_ref = find_previous_version_tag(repo_root, version_name)
@@ -281,14 +466,26 @@ def update_release_notes(
             release_date=release_date,
         )
         if force_current or not has_current_en:
-            en_entries = [e for e in en_entries if int(e.get("versionCode", 0)) != version_code]
+            en_entries = [e for e in en_entries if not _conflicts_with_current(e, version_name, version_code)]
             en_entries.insert(0, en_new)
         if force_current or not has_current_ja:
-            ja_entries = [e for e in ja_entries if int(e.get("versionCode", 0)) != version_code]
+            ja_entries = [e for e in ja_entries if not _conflicts_with_current(e, version_name, version_code)]
             ja_entries.insert(0, ja_new)
 
     en_normalized = normalize_entries(en_entries, limit=limit)
     ja_normalized = normalize_entries(ja_entries, limit=limit)
+
+    validation_errors = validate_release_notes(
+        en_entries=en_normalized,
+        ja_entries=ja_normalized,
+        expected_version_name=version_name,
+        expected_version_code=version_code,
+        limit=limit,
+    )
+    if validation_errors:
+        raise ValueError(
+            "Updated release notes failed validation:\n  - " + "\n  - ".join(validation_errors)
+        )
 
     en_path.parent.mkdir(parents=True, exist_ok=True)
     ja_path.parent.mkdir(parents=True, exist_ok=True)
@@ -313,11 +510,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
     args = parser.parse_args(argv)
 
-    version_name, version_code = read_gradle_version(args.build_gradle)
+    if args.limit < 1:
+        parser.error("--limit must be >= 1")
+
+    try:
+        version_name, version_code = read_gradle_version(args.build_gradle)
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
     if args.check:
-        en_entries = load_entries(args.en_path)
-        ja_entries = load_entries(args.ja_path)
+        try:
+            en_entries = load_entries(args.en_path)
+            ja_entries = load_entries(args.ja_path)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"ERROR: failed to read release notes JSON: {exc}", file=sys.stderr)
+            return 1
+
         errors = validate_release_notes(
             en_entries=en_entries,
             ja_entries=ja_entries,
@@ -340,15 +549,20 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    en_entries, ja_entries = update_release_notes(
-        build_gradle=args.build_gradle,
-        en_path=args.en_path,
-        ja_path=args.ja_path,
-        repo_root=args.repo_root,
-        force_current=args.force_current,
-        limit=args.limit,
-        release_date=args.date,
-    )
+    try:
+        en_entries, ja_entries = update_release_notes(
+            build_gradle=args.build_gradle,
+            en_path=args.en_path,
+            ja_path=args.ja_path,
+            repo_root=args.repo_root,
+            force_current=args.force_current,
+            limit=args.limit,
+            release_date=args.date,
+        )
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
     print(
         f"Updated bundled release notes for v{version_name} ({version_code}): "
         f"en={len(en_entries)} / ja={len(ja_entries)} version(s) (max {args.limit})."

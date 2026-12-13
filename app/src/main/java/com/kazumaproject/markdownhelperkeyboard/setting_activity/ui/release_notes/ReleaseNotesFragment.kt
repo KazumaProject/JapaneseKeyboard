@@ -34,17 +34,26 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.Sett
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.navigateSafely
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.settingsIo
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @AndroidEntryPoint
 class ReleaseNotesFragment : Fragment() {
 
+    private data class ResolvedShortcut(
+        val destinationId: Int,
+        val highlightKey: String?,
+    )
+
     private var _binding: FragmentReleaseNotesBinding? = null
     private val binding get() = _binding!!
 
     @Inject
     lateinit var appPreference: AppPreference
+
+    private var loadJob: Job? = null
+    private var isNavigatingToSetting = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -57,14 +66,64 @@ class ReleaseNotesFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        val entries = ReleaseNotesRepository.load(requireContext())
-        markLatestAsSeen(entries)
-        renderEntries(entries)
+        isNavigatingToSetting = false
+        val ctx = requireContext()
+        loadJob?.cancel()
+        loadJob = viewLifecycleOwner.lifecycleScope.launch {
+            val entries = settingsIo(SettingsLoadStage.PREFERENCES) {
+                ReleaseNotesRepository.load(ctx)
+            }
+            val keys = entries.flatMap { it.items }.mapNotNull { it.settingKey }.distinct()
+            val shortcuts = if (keys.isEmpty()) {
+                emptyMap()
+            } else {
+                settingsIo(SettingsLoadStage.SEARCH) {
+                    resolveShortcuts(ctx, keys)
+                }
+            }
+            if (_binding == null || !isAdded) return@launch
+            markLatestAsSeen(entries)
+            renderEntries(entries, shortcuts)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isNavigatingToSetting = false
     }
 
     override fun onDestroyView() {
+        loadJob?.cancel()
+        loadJob = null
         super.onDestroyView()
         _binding = null
+    }
+
+    private fun resolveShortcuts(
+        context: android.content.Context,
+        keys: List<String>,
+    ): Map<String, ResolvedShortcut> {
+        val bySearch = SettingSearchIndex.destinationsForKeys(context, keys).associateBy { it.key }
+        return buildMap {
+            keys.forEach { key ->
+                val searchDest = bySearch[key]
+                val searchDestId = searchDest?.let { SettingDestinations.destinationId(it.destination) }
+                if (searchDestId != null) {
+                    put(
+                        key,
+                        ResolvedShortcut(
+                            destinationId = searchDestId,
+                            highlightKey = SettingDestinations.highlightPreferenceKey(searchDest.destination) ?: key,
+                        ),
+                    )
+                } else {
+                    val routeDestId = SettingDestinations.routeDestinationId(key)
+                    if (routeDestId != null) {
+                        put(key, ResolvedShortcut(destinationId = routeDestId, highlightKey = null))
+                    }
+                }
+            }
+        }
     }
 
     private fun markLatestAsSeen(entries: List<ReleaseNoteEntry>) {
@@ -75,7 +134,10 @@ class ReleaseNotesFragment : Fragment() {
         }
     }
 
-    private fun renderEntries(entries: List<ReleaseNoteEntry>) {
+    private fun renderEntries(
+        entries: List<ReleaseNoteEntry>,
+        shortcuts: Map<String, ResolvedShortcut>,
+    ) {
         val list = binding.releaseNotesList
         list.removeAllViews()
         if (entries.isEmpty()) {
@@ -88,11 +150,15 @@ class ReleaseNotesFragment : Fragment() {
             return
         }
         entries.forEachIndexed { index, entry ->
-            list.addView(createReleaseCard(entry, isLatest = index == 0))
+            list.addView(createReleaseCard(entry, isLatest = index == 0, shortcuts = shortcuts))
         }
     }
 
-    private fun createReleaseCard(entry: ReleaseNoteEntry, isLatest: Boolean): View {
+    private fun createReleaseCard(
+        entry: ReleaseNoteEntry,
+        isLatest: Boolean,
+        shortcuts: Map<String, ResolvedShortcut>,
+    ): View {
         val ctx = requireContext()
         val card = MaterialCardView(ctx).apply {
             radius = dp(18).toFloat()
@@ -103,13 +169,11 @@ class ReleaseNotesFragment : Fragment() {
                     else MaterialR.attr.colorSurfaceContainerLow
                 )
             )
-            if (isLatest) {
-                strokeWidth = dp(1)
-                strokeColor = resolveColor(AppCompatR.attr.colorPrimary)
-            } else {
-                strokeWidth = dp(1)
-                strokeColor = resolveColor(MaterialR.attr.colorOutlineVariant)
-            }
+            strokeWidth = dp(1)
+            strokeColor = resolveColor(
+                if (isLatest) AppCompatR.attr.colorPrimary
+                else MaterialR.attr.colorOutlineVariant
+            )
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -177,7 +241,7 @@ class ReleaseNotesFragment : Fragment() {
 
         entry.items.forEachIndexed { itemIdx, item ->
             container.addView(
-                createItemRow(item),
+                createItemRow(item, shortcuts),
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -191,7 +255,10 @@ class ReleaseNotesFragment : Fragment() {
         return card
     }
 
-    private fun createItemRow(item: ReleaseNoteItem): View {
+    private fun createItemRow(
+        item: ReleaseNoteItem,
+        shortcuts: Map<String, ResolvedShortcut>,
+    ): View {
         val ctx = requireContext()
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -248,8 +315,8 @@ class ReleaseNotesFragment : Fragment() {
             ),
         )
 
-        val settingKey = item.settingKey
-        if (!settingKey.isNullOrEmpty()) {
+        val shortcut = item.settingKey?.let(shortcuts::get)
+        if (shortcut != null) {
             val shortcutButton = MaterialButton(
                 ctx,
                 null,
@@ -257,17 +324,15 @@ class ReleaseNotesFragment : Fragment() {
             ).apply {
                 text = "${getString(R.string.release_notes_open_setting)} →"
                 textSize = 12f
-                minHeight = dp(34)
-                minimumHeight = dp(34)
-                insetTop = 0
-                insetBottom = 0
-                setPadding(dp(12), dp(4), dp(12), dp(4))
+                minHeight = dp(48)
+                minimumHeight = dp(48)
+                setPadding(dp(14), dp(4), dp(14), dp(4))
                 cornerRadius = dp(999)
                 backgroundTintList = ColorStateList.valueOf(
                     resolveColor(MaterialR.attr.colorSecondaryContainer),
                 )
                 setTextColor(resolveColor(MaterialR.attr.colorOnSecondaryContainer))
-                setOnClickListener { openSettingByKey(settingKey) }
+                setOnClickListener { openResolvedShortcut(shortcut) }
             }
             rightCol.addView(
                 shortcutButton,
@@ -275,7 +340,7 @@ class ReleaseNotesFragment : Fragment() {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply {
-                    topMargin = dp(6)
+                    topMargin = dp(2)
                 },
             )
         }
@@ -287,18 +352,15 @@ class ReleaseNotesFragment : Fragment() {
         return row
     }
 
-    private fun openSettingByKey(settingKey: String) {
-        val ctx = requireContext()
-        viewLifecycleOwner.lifecycleScope.launch {
-            val destination = settingsIo(SettingsLoadStage.SEARCH) {
-                SettingSearchIndex.destinationsForKeys(ctx, listOf(settingKey)).firstOrNull()
-            } ?: return@launch
-            val destinationId = SettingDestinations.destinationId(destination.destination) ?: return@launch
-            val highlightKey = SettingDestinations.highlightPreferenceKey(destination.destination) ?: settingKey
-            navigateSafely(
-                destinationId,
-                bundleOf(CommonPreferenceFragment.ARG_HIGHLIGHT_PREFERENCE_KEY to highlightKey),
-            )
+    private fun openResolvedShortcut(shortcut: ResolvedShortcut) {
+        if (isNavigatingToSetting || !isAdded) return
+        isNavigatingToSetting = true
+        val args = shortcut.highlightKey?.let { key ->
+            bundleOf(CommonPreferenceFragment.ARG_HIGHLIGHT_PREFERENCE_KEY to key)
+        }
+        val navigated = navigateSafely(shortcut.destinationId, args)
+        if (!navigated) {
+            isNavigatingToSetting = false
         }
     }
 

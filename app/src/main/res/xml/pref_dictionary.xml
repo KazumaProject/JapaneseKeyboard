@@ -1211,10 +1211,6 @@
             android:title="@string/user_dictionary_title"
             android:summary="@string/setting_management_user_dictionary_summary" />
         <Preference
-            android:key="dictionary_browser_preference"
-            android:title="@string/dictionary_browser_title"
-            android:summary="@string/dictionary_browser_summary" />
-        <Preference
             android:key="setting_management_user_template"
             android:title="@string/user_template_fragment_title"
             android:summary="@string/setting_management_user_template_summary" />

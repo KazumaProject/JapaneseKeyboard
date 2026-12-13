@@ -47,6 +47,7 @@ import javax.inject.Provider
 import android.widget.FrameLayout
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadingUi
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadStage
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.navigateSafely
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.settingsIo
 import kotlinx.coroutines.Job
 import com.kazumaproject.core.R as CoreR
@@ -59,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     @Inject
     lateinit var localFontRepositoryProvider: Provider<LocalFontRepository>
     private var initializationJob: Job? = null
+    private var releaseNotesWarmupJob: Job? = null
     private lateinit var initializationUi: SettingsLoadingUi
     private lateinit var contentContainer: FrameLayout
     private lateinit var appPreference: AppPreference
@@ -614,8 +616,18 @@ class MainActivity : AppCompatActivity() {
                     menu.findItem(R.id.action_setting_release_notes)?.apply {
                         isVisible = isNewHome
                         if (isNewHome) {
-                            val hasUnread = com.kazumaproject.markdownhelperkeyboard.setting_activity.release_notes.ReleaseNotesRepository
-                                .hasUnread(this@MainActivity, appPreference.last_seen_release_notes_version_code)
+                            val cachedUnread = com.kazumaproject.markdownhelperkeyboard.setting_activity.release_notes.ReleaseNotesRepository
+                                .hasUnreadCached(this@MainActivity, appPreference.last_seen_release_notes_version_code)
+                            if (cachedUnread == null && releaseNotesWarmupJob?.isActive != true) {
+                                releaseNotesWarmupJob = lifecycleScope.launch {
+                                    settingsIo(SettingsLoadStage.PREFERENCES) {
+                                        com.kazumaproject.markdownhelperkeyboard.setting_activity.release_notes.ReleaseNotesRepository
+                                            .load(this@MainActivity)
+                                    }
+                                    if (!isFinishing && !isDestroyed) invalidateOptionsMenu()
+                                }
+                            }
+                            val hasUnread = cachedUnread == true
                             setIcon(
                                 if (hasUnread) R.drawable.ic_gboard_notifications_unread_24
                                 else R.drawable.ic_gboard_notifications_24
@@ -635,7 +647,8 @@ class MainActivity : AppCompatActivity() {
                 override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
                     return when (menuItem.itemId) {
                         R.id.setting_home_search_button -> {
-                            navController.navigate(
+                            if (currentDestinationId != R.id.navigation_setting) return true
+                            navController.navigateSafely(
                                 R.id.settingSearchFragment,
                                 navigationArguments(R.id.settingSearchFragment),
                             )
@@ -643,7 +656,8 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         R.id.action_setting_release_notes -> {
-                            navController.navigate(R.id.releaseNotesFragment)
+                            if (currentDestinationId != R.id.navigation_setting) return true
+                            navController.navigateSafely(R.id.releaseNotesFragment)
                             true
                         }
 

@@ -154,6 +154,9 @@ class NewSettingsHomeRedesignInstrumentedTest {
             shell("ime enable $ime"); shell("ime set $ime")
             ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
                 scenario.awaitSettingsContentReady()
+                await(scenario, "Search action did not load") {
+                    it.findViewById<View>(R.id.setting_home_search_button)?.isShown == true
+                }
                 scenario.onActivity { it.findViewById<View>(R.id.setting_home_search_button).performClick() }
                 await(scenario, "Search did not focus and show the real Sumire IME") { activity ->
                     activity.findViewById<View>(R.id.setting_search_input)?.hasFocus() == true &&
