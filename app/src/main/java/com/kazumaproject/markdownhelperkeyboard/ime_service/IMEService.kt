@@ -21238,11 +21238,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             else -> {
                 // 状態不整合ならアンカーをリセット
                 anchorPos = -1
-            } else {
-                beginBatchEdit()
-                finishComposingText()
-                setSelection(absStart, base + newRelEnd)
-                endBatchEdit()
             }
         }
     }
