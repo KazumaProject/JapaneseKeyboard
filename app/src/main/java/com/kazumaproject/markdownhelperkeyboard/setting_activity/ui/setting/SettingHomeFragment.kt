@@ -1,36 +1,35 @@
 package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
-import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.os.Bundle
-import android.view.Gravity
+import android.text.TextUtils
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
-import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.AttrRes
-import androidx.appcompat.widget.SwitchCompat
+import androidx.appcompat.R as AppCompatR
 import androidx.core.content.ContextCompat
 import androidx.core.os.bundleOf
 import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.card.MaterialCardView
 import com.google.android.material.R as MaterialR
-import androidx.appcompat.R as AppCompatR
+import com.google.android.material.card.MaterialCardView
 import com.kazumaproject.core.R as CoreR
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentSettingHomeBinding
-import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.release_notes.ReleaseNoteEntry
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.release_notes.ReleaseNotesRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -69,9 +68,9 @@ class SettingHomeFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         settingCardEditorController = SettingCardEditorController(requireContext(), appPreference)
         loadInitialData()
-        loadAndRenderFrequentCards()
-        renderCategoryRows()
-        renderManagementRows()
+        renderReleaseNotesBanner()
+        loadAndRenderFrequentChips()
+        renderGboardCategoryRows()
         keyboardPreview = com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewCarousel(
             requireContext(), viewLifecycleOwner, childFragmentManager, binding.settingHomePreviewSummary,
         ) {
@@ -82,9 +81,6 @@ class SettingHomeFragment : Fragment() {
         }.also { binding.settingHomePreview.addView(it) }
         binding.settingHomeKeyboardList.setOnClickListener { navigateSafely(R.id.keyboardSelectionFragment) }
 
-        binding.settingHomeSearchButton.setOnClickListener {
-            navigateSafely(R.id.settingSearchFragment)
-        }
         binding.settingHomeFrequentEditButton.setOnClickListener {
             navigateSafely(R.id.frequentSettingsEditFragment)
         }
@@ -113,14 +109,15 @@ class SettingHomeFragment : Fragment() {
                 if (enabled == false && isResumed) navigateSafely(R.id.enableKeyboardFragment)
             }
         }
-        loadAndRenderFrequentCards()
+        loadAndRenderFrequentChips()
     }
 
     override fun onResume() {
         super.onResume()
+        renderReleaseNotesBanner()
         keyboardPreview?.reload()
         frequentCandidates = null
-        loadAndRenderFrequentCards()
+        loadAndRenderFrequentChips()
         if (initialDataJob?.isActive != true) loadInitialData()
     }
 
@@ -133,9 +130,49 @@ class SettingHomeFragment : Fragment() {
         _binding = null
     }
 
-    private fun loadAndRenderFrequentCards() {
+    private fun renderReleaseNotesBanner() {
+        val latest = ReleaseNotesRepository.latest(requireContext())
+        if (latest == null) {
+            binding.settingHomeNoticeCard.isVisible = false
+            binding.settingHomeNoticeSlim.isVisible = false
+            return
+        }
+        val hasUnread = latest.versionCode > appPreference.last_seen_release_notes_version_code
+        binding.settingHomeNoticeCard.isVisible = hasUnread
+        binding.settingHomeNoticeSlim.isVisible = !hasUnread
+
+        if (hasUnread) {
+            bindUnreadNoticeCard(latest)
+        } else {
+            bindSlimNoticeBar(latest)
+        }
+        activity?.invalidateOptionsMenu()
+    }
+
+    private fun bindUnreadNoticeCard(latest: ReleaseNoteEntry) {
+        binding.settingHomeNoticeHeadline.text = latest.headline
+        binding.settingHomeNoticeSummary.text = latest.summary
+        binding.settingHomeNoticeAction.text = "${getString(R.string.release_notes_read_more)} →"
+        binding.settingHomeNoticeCard.setOnClickListener {
+            navigateSafely(R.id.releaseNotesFragment)
+        }
+        binding.settingHomeNoticeDismiss.setOnClickListener {
+            appPreference.last_seen_release_notes_version_code = latest.versionCode
+            renderReleaseNotesBanner()
+        }
+    }
+
+    private fun bindSlimNoticeBar(latest: ReleaseNoteEntry) {
+        binding.settingHomeNoticeSlimText.text =
+            getString(R.string.release_notes_slim_bar_title, latest.versionName)
+        binding.settingHomeNoticeSlim.setOnClickListener {
+            navigateSafely(R.id.releaseNotesFragment)
+        }
+    }
+
+    private fun loadAndRenderFrequentChips() {
         frequentCandidates?.let { candidates ->
-            renderFrequentCards(candidates)
+            renderFrequentChips(candidates)
             return
         }
         if (frequentCandidatesJob?.isActive == true) return
@@ -147,173 +184,188 @@ class SettingHomeFragment : Fragment() {
                     SettingDestinations.frequentCandidates(context)
                 }
                 frequentCandidates = candidates
-                renderFrequentCards(candidates)
+                renderFrequentChips(candidates)
             }
         }
     }
 
-    private fun renderFrequentCards(candidates: List<SettingDestination>) {
-        val columnCount = when {
-            resources.configuration.fontScale >= 1.3f || resources.configuration.screenWidthDp < 360 -> 1
-            resources.configuration.screenWidthDp >= 600 -> 3
-            else -> 2
-        }
-        binding.settingHomeFrequentGrid.columnCount = columnCount
-        binding.settingHomeFrequentGrid.removeAllViews()
-        homeFrequentDestinations(candidates).filter {
+    private fun renderFrequentChips(candidates: List<SettingDestination>) {
+        val container = binding.settingHomeFrequentGrid
+        container.removeAllViews()
+        val items = homeFrequentDestinations(candidates).filter {
             it.key != "fever_settings" || SettingDestinations.isFeverSelected(requireContext())
-        }.forEach { destination ->
-            binding.settingHomeFrequentGrid.addView(
-                createFrequentCard(destination),
-                GridLayout.LayoutParams().apply {
-                    width = 0
-                    height = ViewGroup.LayoutParams.WRAP_CONTENT
-                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                    setGravity(Gravity.FILL)
-                    setMargins(dp(4), dp(4), dp(4), dp(4))
+        }
+        if (items.isEmpty()) {
+            container.addView(createAddFrequentChip())
+            return
+        }
+        items.forEachIndexed { index, destination ->
+            container.addView(
+                createFrequentChip(destination),
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    if (index > 0) marginStart = dp(8)
+                },
+            )
+        }
+    }
+
+    private fun createAddFrequentChip(): View {
+        val ctx = requireContext()
+        return MaterialCardView(ctx).apply {
+            radius = dp(999).toFloat()
+            cardElevation = 0f
+            strokeWidth = dp(1)
+            strokeColor = resolveColor(MaterialR.attr.colorOutlineVariant)
+            setCardBackgroundColor(resolveColor(MaterialR.attr.colorSurfaceContainerLow))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { navigateSafely(R.id.frequentSettingsEditFragment) }
+            addView(
+                TextView(ctx).apply {
+                    text = "+ ${getString(R.string.settings_home_frequent_add_chip)}"
+                    setTextColor(resolveColor(AppCompatR.attr.colorPrimary))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setPadding(dp(14), dp(8), dp(14), dp(8))
                 }
             )
         }
     }
 
-    private fun renderCategoryRows() {
-        binding.settingHomeCategoryList.removeAllViews()
-        SettingDestinations.homeCategories(requireContext()).forEach { destination ->
-            binding.settingHomeCategoryList.addView(createCategoryRow(destination))
-        }
-    }
-
-    private fun renderManagementRows() {
-        binding.settingHomeManagementList.removeAllViews()
-        SettingDestinations.management(requireContext()).forEach { destination ->
-            binding.settingHomeManagementList.addView(createCategoryRow(destination))
-        }
-    }
-
-    private fun createFrequentCard(destination: SettingDestination): View {
-        val context = requireContext()
+    private fun createFrequentChip(destination: SettingDestination): View {
+        val ctx = requireContext()
         val title = destination.title
-        val summary = currentSummary(destination)
-        val valueText = currentValueText(destination)
         val switchTarget = destination.destination as? SettingDestinationType.SwitchPreference
         val switchValue = switchTarget?.let { settingCardEditorController.readSwitchPreference(it) }
-        val card = MaterialCardView(context).apply {
-            radius = dp(14).toFloat()
-            strokeWidth = 0
-            setStrokeColor(resolveColor(MaterialR.attr.colorOutline))
-            setCardBackgroundColor(resolveColor(MaterialR.attr.colorSurfaceContainerLow))
+        val compactValue = compactValueLabel(destination, switchValue)
+        val label = if (compactValue != null) "$title $compactValue" else title
+        val isActive = switchValue == true
+
+        val bgColor = resolveColor(
+            if (isActive) MaterialR.attr.colorPrimaryContainer
+            else MaterialR.attr.colorSurfaceContainerHigh
+        )
+        val fgColor = resolveColor(
+            if (isActive) MaterialR.attr.colorOnPrimaryContainer
+            else MaterialR.attr.colorOnSurface
+        )
+        val iconColor = resolveColor(
+            if (isActive) AppCompatR.attr.colorPrimary
+            else MaterialR.attr.colorOnSurfaceVariant
+        )
+
+        val card = MaterialCardView(ctx).apply {
+            radius = dp(999).toFloat()
+            cardElevation = 0f
+            strokeWidth = if (isActive) 0 else dp(1)
+            strokeColor = resolveColor(MaterialR.attr.colorOutlineVariant)
+            setCardBackgroundColor(bgColor)
             isClickable = true
             isFocusable = true
-            contentDescription = listOf(title, summary, valueText)
-                .filter { !it.isNullOrBlank() }
-                .joinToString(". ")
-            valueText?.let { ViewCompat.setStateDescription(this, it) }
+            contentDescription = label
+            compactValue?.let { ViewCompat.setStateDescription(this, it) }
             setOnClickListener { handleFrequentCardClick(destination) }
         }
 
-        val content = LinearLayout(context).apply {
+        val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            minimumHeight = dp(80)
+            setPadding(dp(12), dp(8), dp(14), dp(8))
+            minimumHeight = dp(38)
         }
-        content.addView(ImageView(context).apply {
-            setImageResource(destination.iconRes)
-            imageTintList = ColorStateList.valueOf(resolveColor(AppCompatR.attr.colorPrimary))
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
-        content.addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(context).apply {
-                text = title; textSize = 14f; typeface = Typeface.DEFAULT_BOLD
-                setTextColor(resolveColor(MaterialR.attr.colorOnSurface))
-            })
-            addView(TextView(context).apply {
-                text = if (switchValue != null) statusLabel(switchValue) else valueText ?: summary
-                textSize = 12f
-                setTextColor(resolveColor(MaterialR.attr.colorOnSurfaceVariant))
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        if (switchValue != null) content.addView(SwitchCompat(context).apply {
-            isChecked = switchValue; isClickable = false; isFocusable = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(-2, -2))
-
-        card.addView(content)
+        row.addView(
+            ImageView(ctx).apply {
+                setImageResource(destination.iconRes)
+                imageTintList = ColorStateList.valueOf(iconColor)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+            LinearLayout.LayoutParams(dp(16), dp(16)).apply {
+                marginEnd = dp(6)
+            },
+        )
+        row.addView(
+            TextView(ctx).apply {
+                text = label
+                setTextColor(fgColor)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = if (isActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        card.addView(row)
         return card
     }
 
-    private fun createCategoryRow(destination: SettingDestination): View {
-        val context = requireContext()
-        val title = destination.title
-        val summary = currentSummary(destination)
-        val card = MaterialCardView(context).apply {
-            radius = 0f
-            strokeWidth = 0
-            setStrokeColor(resolveColor(MaterialR.attr.colorOutline))
-            setCardBackgroundColor(resolveColor(MaterialR.attr.colorSurface))
+    private fun compactValueLabel(
+        destination: SettingDestination,
+        switchValue: Boolean?,
+    ): String? {
+        if (switchValue != null) {
+            return if (switchValue) "ON" else "OFF"
+        }
+        return when (destination.key) {
+            "keyboard_screen_preference" -> "${appPreference.keyboard_height ?: 220}dp"
+            "keyboard_screen_landscape_preference" -> "${appPreference.keyboard_height_landscape ?: 220}dp"
+            else -> settingCardEditorController.currentValueLabel(destination)
+        }
+    }
+
+    private fun renderGboardCategoryRows() {
+        val list = binding.settingHomeCategoryList
+        list.removeAllViews()
+        SettingDestinations.homeCategories(requireContext()).forEach { destination ->
+            list.addView(createGboardCategoryRow(destination))
+        }
+    }
+
+    private fun createGboardCategoryRow(destination: SettingDestination): View {
+        val ctx = requireContext()
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56)
+            setPadding(dp(20), dp(12), dp(20), dp(12))
             isClickable = true
             isFocusable = true
-            contentDescription = "$title. $summary"
+            contentDescription = destination.title
+            val outValue = TypedValue()
+            if (ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, outValue, true)) {
+                setBackgroundResource(outValue.resourceId)
+            }
             setOnClickListener { navigateTo(destination) }
         }
 
-        val row = LinearLayout(context).apply {
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(14), dp(12), dp(12), dp(12))
-            minimumHeight = resources.getDimensionPixelSize(R.dimen.settings_row_min_height)
-        }
-
         row.addView(
-            ImageView(context).apply {
+            ImageView(ctx).apply {
                 setImageResource(destination.iconRes)
-                imageTintList = ColorStateList.valueOf(resolveColor(AppCompatR.attr.colorPrimary))
+                imageTintList = ColorStateList.valueOf(resolveColor(MaterialR.attr.colorOnSurfaceVariant))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             },
-            LinearLayout.LayoutParams(dp(28), dp(28))
+            LinearLayout.LayoutParams(dp(24), dp(24)),
         )
 
-        val textColumn = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        textColumn.addView(
-            TextView(context).apply {
-                text = title
+        row.addView(
+            TextView(ctx).apply {
+                text = destination.title
                 setTextColor(resolveColor(MaterialR.attr.colorOnSurface))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                typeface = Typeface.DEFAULT_BOLD
-                maxLines = 2
-            }
-        )
-        textColumn.addView(
-            TextView(context).apply {
-                text = summary
-                setTextColor(resolveColor(MaterialR.attr.colorOnSurfaceVariant))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                maxLines = 2
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
             },
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(3)
-            }
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(20)
+            },
         )
 
-        row.addView(
-            textColumn,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(14)
-            }
-        )
-        card.addView(row)
-        card.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            bottomMargin = dp(1)
-        }
-        return card
+        return row
     }
 
     private fun navigateTo(destination: SettingDestination) {
@@ -326,7 +378,7 @@ class SettingHomeFragment : Fragment() {
 
     private fun handleFrequentCardClick(destination: SettingDestination) {
         val handled = settingCardEditorController.handleClick(destination) {
-            frequentCandidates?.let(::renderFrequentCards)
+            frequentCandidates?.let(::renderFrequentChips)
         }
         if (!handled) {
             navigateTo(destination)
@@ -354,129 +406,6 @@ class SettingHomeFragment : Fragment() {
                     effectType = touchEffectType,
                 )
             }
-    }
-
-    private fun currentSummary(destination: SettingDestination): String {
-        return when (destination.key) {
-            "keyboard_screen_preference" -> getString(
-                R.string.setting_home_keyboard_size_summary,
-                appPreference.keyboard_height ?: 220,
-                appPreference.keyboard_width ?: 100,
-            )
-
-            "keyboard_screen_landscape_preference" -> getString(
-                R.string.setting_home_keyboard_size_summary,
-                appPreference.keyboard_height_landscape ?: 220,
-                appPreference.keyboard_width_landscape ?: 100,
-            )
-
-            "candidate_view_height_setting_fragment_preference" ->
-                candidateHeightSummary(isLandscape = false)
-
-            "candidate_view_height_landscape_setting_fragment_preference" ->
-                candidateHeightSummary(isLandscape = true)
-
-            "setting_route_keyboard_theme" -> getString(
-                R.string.setting_home_current_value,
-                if (appPreference.keyboardSkin == com.kazumaproject.core.domain.skin.KeyboardSkinId.DEFAULT)
-                    themeModeLabel(appPreference.theme_mode)
-                else getString(com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_theme.KeyboardThemeCatalog.find(appPreference.keyboardSkin).titleRes),
-            )
-
-            "setting_route_input_method" -> getString(
-                R.string.setting_home_keyboard_order_summary,
-                appPreference.keyboard_order.size,
-            )
-
-            "setting_route_dictionary" -> getString(
-                R.string.setting_home_dictionary_status_summary,
-                statusLabel(appPreference.user_dictionary_preference == true),
-                learningStrengthLabel(appPreference.learningStrength),
-            )
-
-            "setting_route_zenz_preferences" -> getString(
-                R.string.setting_home_status_summary,
-                statusLabel(
-                    appPreference.enable_zenz_preference &&
-                        !(com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider.isSupported &&
-                            appPreference.enable_joint_ime_reranker_preference)
-                ),
-            )
-
-            "setting_route_ai_conversion" -> getString(
-                R.string.setting_home_ai_status_summary,
-                statusLabel(
-                    appPreference.enable_zenz_preference &&
-                        !(com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider.isSupported &&
-                            appPreference.enable_joint_ime_reranker_preference)
-                ),
-                statusLabel(appPreference.enable_gemma_translation_preference),
-            )
-
-            "setting_route_clipboard_shortcut" -> getString(
-                R.string.setting_home_clipboard_shortcut_status_summary,
-                statusLabel(appPreference.clipboard_history_enable == true),
-                statusLabel(appPreference.shortcut_toolbar_visibility_preference),
-            )
-
-            "setting_route_operation_feedback" -> getString(
-                R.string.setting_home_operation_status_summary,
-                statusLabel(appPreference.vibration_preference == true),
-                statusLabel(appPreference.key_sound_preference == true),
-            )
-
-            else -> destination.summary
-        }
-    }
-
-    private fun candidateHeightSummary(isLandscape: Boolean): String {
-        appPreference.migrateCandidateHeightPerColumnPreferencesIfNeeded()
-        val currentColumn = appPreference.getCandidateColumn(isLandscape)
-        val activeHeight = appPreference.getCandidateVisibleHeightDp(isLandscape, currentColumn)
-        val candidateTextSize = appPreference.candidate_letter_size ?: 14.0f
-        return getString(
-            R.string.setting_home_candidate_height_summary,
-            appPreference.getCandidateVisibleHeightDp(isLandscape, "1"),
-            appPreference.getCandidateVisibleHeightDp(isLandscape, "2"),
-            appPreference.getCandidateVisibleHeightDp(isLandscape, "3"),
-            currentColumn.toIntOrNull() ?: 1,
-            activeHeight,
-            candidateTextSize,
-        )
-    }
-
-    private fun currentValueText(destination: SettingDestination): String? {
-        return settingCardEditorController.currentValueLabel(destination)
-            ?.let { getString(R.string.setting_home_current_value, it) }
-    }
-
-    private fun themeModeLabel(mode: String): String {
-        return when (mode) {
-            "light" -> getString(R.string.theme_light)
-            "dark" -> getString(R.string.theme_dark)
-            "custom" -> getString(R.string.theme_custom)
-            else -> getString(R.string.theme_default)
-        }
-    }
-
-    private fun statusLabel(enabled: Boolean): String =
-        if (enabled) {
-            getString(R.string.setting_status_enabled)
-        } else {
-            getString(R.string.setting_status_disabled)
-        }
-
-    private fun learningStrengthLabel(strength: LearningStrength): String =
-        when (strength) {
-            LearningStrength.HIGH -> getString(R.string.learn_dictionary_strength_high)
-            LearningStrength.MEDIUM -> getString(R.string.learn_dictionary_strength_medium)
-            LearningStrength.LOW -> getString(R.string.learn_dictionary_strength_low)
-            LearningStrength.OFF -> getString(R.string.learn_dictionary_strength_off)
-        }
-
-    private fun isKeyboardBoardEnabled(): Boolean? {
-        val imm = ContextCompat.getSystemService(requireContext(), InputMethodManager::class.java)
-        return imm?.enabledInputMethodList?.any { it.packageName == requireContext().packageName }
     }
 
     private fun resolveColor(@AttrRes attr: Int): Int {

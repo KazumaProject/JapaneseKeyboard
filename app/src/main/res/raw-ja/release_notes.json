@@ -1,0 +1,62 @@
+[
+  {
+    "versionName": "1.7.182",
+    "versionCode": 939,
+    "date": "2026年12月",
+    "headline": "v1.7.182 の新機能・変更点",
+    "summary": "起動の高速化・ライブ変換の遅延改善など",
+    "items": [
+      {
+        "type": "performance",
+        "text": "キーボード起動・再構築を大幅に高速化しました。"
+      },
+      {
+        "type": "performance",
+        "text": "ライブ変換 ON 時の入力遅延を改善しました。"
+      },
+      {
+        "type": "fix",
+        "text": "メモリ使用量の最適化と安定性を向上しました。"
+      }
+    ]
+  },
+  {
+    "versionName": "1.7.181",
+    "versionCode": 936,
+    "date": "2026年12月",
+    "headline": "v1.7.181 の新機能・変更点",
+    "summary": "全画面切替ボタン設定・後続語候補の改善など",
+    "items": [
+      {
+        "type": "feature",
+        "text": "変換候補の全画面切り替えボタンの表示・非表示設定を追加しました。",
+        "settingKey": "candidate_fullscreen_button_visibility_preference"
+      },
+      {
+        "type": "feature",
+        "text": "後続語を通常の変換候補として表示し、トグルアイコンを追加しました。"
+      },
+      {
+        "type": "fix",
+        "text": "カスタムキーボードでのライブ変換の動作を修正しました。"
+      }
+    ]
+  },
+  {
+    "versionName": "1.7.180",
+    "versionCode": 933,
+    "date": "2026年12月",
+    "headline": "v1.7.180 の新機能・変更点",
+    "summary": "起動直後の入力レスポンス改善・高速入力の最適化",
+    "items": [
+      {
+        "type": "performance",
+        "text": "キーボード表示直後の入力レスポンスを改善しました。"
+      },
+      {
+        "type": "performance",
+        "text": "連続入力および削除操作時の候補生成を高速化しました。"
+      }
+    ]
+  }
+]

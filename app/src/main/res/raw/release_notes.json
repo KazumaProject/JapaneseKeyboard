@@ -1,0 +1,62 @@
+[
+  {
+    "versionName": "1.7.182",
+    "versionCode": 939,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.182",
+    "summary": "Faster keyboard startup and lower Live Conversion latency",
+    "items": [
+      {
+        "type": "performance",
+        "text": "Significantly sped up keyboard cold startup and layout switching with lazy view inflation."
+      },
+      {
+        "type": "performance",
+        "text": "Reduced typing latency when Live Conversion is enabled."
+      },
+      {
+        "type": "fix",
+        "text": "Optimized memory usage and improved stability across keyboard rebuilds."
+      }
+    ]
+  },
+  {
+    "versionName": "1.7.181",
+    "versionCode": 936,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.181",
+    "summary": "Fullscreen candidate toggle option and next-word prediction improvements",
+    "items": [
+      {
+        "type": "feature",
+        "text": "Added a setting to show or hide the candidate fullscreen toggle button.",
+        "settingKey": "candidate_fullscreen_button_visibility_preference"
+      },
+      {
+        "type": "feature",
+        "text": "Displayed next-word predictions as normal conversion candidates with a quick toggle icon."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed Live Conversion behavior when typing on custom keyboards."
+      }
+    ]
+  },
+  {
+    "versionName": "1.7.180",
+    "versionCode": 933,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.180",
+    "summary": "Immediate typing responsiveness and faster rapid input",
+    "items": [
+      {
+        "type": "performance",
+        "text": "Improved typing responsiveness right after opening the keyboard."
+      },
+      {
+        "type": "performance",
+        "text": "Accelerated candidate generation during rapid typing and deletion."
+      }
+    ]
+  }
+]

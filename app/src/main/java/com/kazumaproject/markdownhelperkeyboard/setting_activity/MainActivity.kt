@@ -589,7 +589,7 @@ class MainActivity : AppCompatActivity() {
             .mapNotNull { com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingDestinations.destinationId(it.destination) } +
             com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType.entries.map {
                 com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.keyboardSettingsDestination(it)
-            }
+            } + R.id.releaseNotesFragment
         val bottomDestination = if (!directlyRepresented && destination in basicPages) R.id.navigation_setting else resolved
         for (index in 0 until menu.size()) menu.getItem(index).isChecked = menu.getItem(index).itemId == bottomDestination
     }
@@ -609,6 +609,24 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onPrepareMenu(menu: Menu) {
+                    val isNewHome = currentDestinationId == R.id.navigation_setting
+                    menu.findItem(R.id.setting_home_search_button)?.isVisible = isNewHome
+                    menu.findItem(R.id.action_setting_release_notes)?.apply {
+                        isVisible = isNewHome
+                        if (isNewHome) {
+                            val hasUnread = com.kazumaproject.markdownhelperkeyboard.setting_activity.release_notes.ReleaseNotesRepository
+                                .hasUnread(this@MainActivity, appPreference.last_seen_release_notes_version_code)
+                            setIcon(
+                                if (hasUnread) R.drawable.ic_gboard_notifications_unread_24
+                                else R.drawable.ic_gboard_notifications_24
+                            )
+                            val desc = getString(
+                                if (hasUnread) R.string.release_notes_menu_unread_description
+                                else R.string.release_notes_menu_title
+                            )
+                            androidx.core.view.MenuItemCompat.setContentDescription(this, desc)
+                        }
+                    }
                     updateSettingHomeSwitchMenuItem(
                         menu.findItem(R.id.action_switch_setting_home)
                     )
@@ -616,6 +634,19 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
                     return when (menuItem.itemId) {
+                        R.id.setting_home_search_button -> {
+                            navController.navigate(
+                                R.id.settingSearchFragment,
+                                navigationArguments(R.id.settingSearchFragment),
+                            )
+                            true
+                        }
+
+                        R.id.action_setting_release_notes -> {
+                            navController.navigate(R.id.releaseNotesFragment)
+                            true
+                        }
+
                         R.id.action_switch_setting_home -> {
                             switchSettingHome(navController)
                             true
@@ -639,11 +670,13 @@ class MainActivity : AppCompatActivity() {
 
         if (appPreference.setting_use_new_home_screen_preference) {
             item.setTitle(R.string.settings_legacy_short)
+            item.setIcon(null)
+            item.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         } else {
             item.setTitle(R.string.settings_new_short)
+            item.setIcon(null)
+            item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
         }
-        item.setIcon(null)
-        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
     }
 
     private fun switchSettingHome(navController: NavController) {

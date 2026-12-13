@@ -13,6 +13,7 @@ internal data class SettingsNavigationItem(val key: String, val title: String, v
 internal fun settingsNavigationCatalog(context: Context): List<SettingsNavigationItem> {
     val core = listOf(
         SettingsNavigationItem("home", context.getString(R.string.settings_navigation_home), R.id.navigation_setting, CoreR.drawable.baseline_settings_24),
+        SettingsNavigationItem("release_notes", context.getString(R.string.release_notes_title), R.id.releaseNotesFragment, R.drawable.ic_gboard_notifications_24),
         SettingsNavigationItem("search", context.getString(R.string.setting_search_title), R.id.settingSearchFragment, CoreR.drawable.baseline_search_24),
         SettingsNavigationItem("selection", context.getString(R.string.settings_keyboard_list), R.id.keyboardSelectionFragment, CoreR.drawable.keyboard_24px),
         SettingsNavigationItem("appearance", context.getString(R.string.settings_appearance_title), R.id.keyboardDisplayPreferenceFragment, CoreR.drawable.keyboard_24px),

@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <PreferenceCategory android:title="@string/release_notes_title">
+        <Preference
+            android:icon="@drawable/ic_gboard_notifications_24"
+            android:key="setting_route_release_notes"
+            android:title="@string/release_notes_title"
+            android:summary="@string/release_notes_about_summary" />
+    </PreferenceCategory>
+
     <PreferenceCategory android:title="@string/settings_related_settings">
         <Preference
             android:key="setting_route_canonical_settings_common_app"
