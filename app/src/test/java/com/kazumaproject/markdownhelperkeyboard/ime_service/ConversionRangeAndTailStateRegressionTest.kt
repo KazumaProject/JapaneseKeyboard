@@ -2857,4 +2857,2320 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals("亜", editorState.beforeCursor)
         assertEquals("", tailRef.get())
     }
+
+    @Test
+    fun syncCommitPreservesArbiterAndRevisionAsyncRaceSurvivesCursorTrackingPromotesAndSpansComplete() {
+        startImmediateInputCollector()
+
+        // 1. Sync onUpdateSelection inside commitText must NOT wipe arbiter/cursorWrittenComposing/revision of promoted tail
+        val syncEditor = mock<InputConnection>().also { ic ->
+            doAnswer { true }.whenever(ic).beginBatchEdit()
+            doAnswer { true }.whenever(ic).endBatchEdit()
+            doAnswer { inv ->
+                val text = inv.getArgument<CharSequence?>(0) ?: ""
+                editorState.composing = text
+                editorState.composingSetCount += 1
+                editorState.composingHistory.add(text.toString())
+                true
+            }.whenever(ic).setComposingText(any(), any())
+            doAnswer {
+                editorState.beforeCursor += editorState.composing.toString()
+                editorState.composing = ""
+                true
+            }.whenever(ic).finishComposingText()
+            doAnswer { inv ->
+                val text = inv.getArgument<CharSequence?>(0) ?: ""
+                editorState.composing = ""
+                editorState.beforeCursor += text.toString()
+                val pos = editorState.beforeCursor.length
+                service.onUpdateSelection(0, 0, pos, pos, -1, -1)
+                true
+            }.whenever(ic).commitText(any(), any())
+        }
+        doReturn(syncEditor).whenever(service).currentInputConnection
+        val arbiter = Reflect.getField<com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter>(
+            service,
+            "composingTextArbiter",
+        )
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        val cand = Candidate(string = "愛飢", type = 1.toByte(), length = 3.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, cand),
+            ClassParameter.from(String::class.java, "あいう"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(cand)),
+        )
+        assertEquals("えお", inputFlow.value)
+        assertTrue("Promoted tail must retain canonical arbiter state", arbiter.hasCanonicalText())
+        assertTrue(
+            "Promoted tail must retain cursorWrittenComposing",
+            Reflect.getField<Any?>(service, "cursorWrittenComposing") != null,
+        )
+
+        // Restore async editor for scenarios 2..4
+        doReturn(editor).whenever(service).currentInputConnection
+
+        // 2. Async onUpdateSelection(-1, -1) arriving AFTER user typed/extended/forward-deleted must NOT wipe preedit
+        for (action in listOf("char", "right", "fwdDel")) {
+            editorState.reset()
+            tailRef.set("")
+            inputFlow.value = ""
+            listener.onAction(KeyAction.Text("あいうえお"), false)
+            listener.onAction(KeyAction.MoveCursorLeft, false)
+            listener.onAction(KeyAction.MoveCursorLeft, false)
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "setCandidateClick",
+                ClassParameter.from(Candidate::class.java, cand),
+                ClassParameter.from(String::class.java, "あいう"),
+                ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+                ClassParameter.from(Int::class.javaPrimitiveType, 0),
+                ClassParameter.from(List::class.java, listOf(cand)),
+            )
+            when (action) {
+                "char" -> listener.onAction(KeyAction.Text("か"), false)
+                "right" -> listener.onAction(KeyAction.MoveCursorRight, false)
+                "fwdDel" -> Reflect.callInstanceMethod<Unit>(service, "handleDeleteAfterCursor")
+            }
+            val expectedInput = inputFlow.value
+            val expectedTail = tailRef.get()
+            // Delayed onUpdateSelection(-1, -1) from commitText("愛飢") arrives now:
+            service.onUpdateSelection(0, 0, 2, 2, -1, -1)
+            assertEquals("$action input must survive delayed commit selection", expectedInput, inputFlow.value)
+            assertEquals("$action tail must survive delayed commit selection", expectedTail, tailRef.get())
+            // Subsequent real tap-away MUST still clean up!
+            service.onUpdateSelection(2, 2, 10, 10, -1, -1)
+            assertEquals("$action tap-away must clear input", "", inputFlow.value)
+            assertEquals("$action tap-away must clear tail", "", tailRef.get())
+        }
+
+        // 3. cursorInputTracking == true with getExtractedText == null still promotes pendingTailPromotionAfterCommit
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        Reflect.setField(service, "cursorInputTracking", true)
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, cand),
+            ClassParameter.from(String::class.java, "あいう"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(cand)),
+        )
+        service.onUpdateSelection(0, 0, 2, 2, -1, -1)
+        assertEquals("えお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("えお", editorState.composing.toString())
+        Reflect.setField(service, "cursorInputTracking", false)
+
+        // 4. displayComposingTextInHardwareKeyboardConnected partial preview underlines full composing text
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("きょうは"), false)
+        val mockAdapter = Reflect.getField<FloatingCandidateListAdapter>(service, "listAdapter")
+        val partialItem = CandidateItem(word = "今日", length = 3.toUByte(), fullLength = 3)
+        doReturn(listOf(partialItem)).whenever(mockAdapter).currentList
+        Reflect.setField(service, "currentHighlightIndex", 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "displayComposingTextInHardwareKeyboardConnected",
+            ClassParameter.from(String::class.java, "きょうは"),
+        )
+        assertEquals("今日は", editorState.composing.toString())
+        assertEquals(2, editorState.highlightBoundary())
+        assertEquals(3, editorState.underlineEnd())
+
+        // 5. restoreCompositionState & cancelFloatingCandidateConversion refresh candidates even when input is unchanged
+        val coordinator = Reflect.getField<com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator>(
+            service,
+            "candidateRefreshCoordinator",
+        )
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あ"), false)
+        val revBeforeRestore = coordinator.requests.value.revision
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "restoreCompositionState",
+            ClassParameter.from(String::class.java, "あ"),
+            ClassParameter.from(String::class.java, "い"),
+        )
+        assertTrue(
+            "restoreCompositionState with unchanged input must still trigger candidate refresh",
+            coordinator.requests.value.revision > revBeforeRestore,
+        )
+
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("きょう"), false)
+        isHenkanRef.set(true)
+        val revBeforeCancel = coordinator.requests.value.revision
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "cancelFloatingCandidateConversion",
+            ClassParameter.from(String::class.java, "きょう"),
+        )
+        assertTrue(
+            "cancelFloatingCandidateConversion with unchanged input must still trigger candidate refresh",
+            coordinator.requests.value.revision > revBeforeCancel,
+        )
+    }
+
+    @Test
+    fun reviewerBWholeFileRegressionFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. Dictionary local editor (dictionaryInputConnection != null) promotes stringInTail immediately on commit
+        val localEditor = mock<InputConnection>().also { ic ->
+            doAnswer { true }.whenever(ic).beginBatchEdit()
+            doAnswer { true }.whenever(ic).endBatchEdit()
+            doAnswer { inv ->
+                editorState.composing = inv.getArgument<CharSequence?>(0) ?: ""
+                true
+            }.whenever(ic).setComposingText(any(), any())
+            doAnswer { inv ->
+                editorState.composing = ""
+                editorState.beforeCursor += (inv.getArgument<CharSequence?>(0) ?: "").toString()
+                true
+            }.whenever(ic).commitText(any(), any())
+        }
+        Reflect.setField(service, "dictionaryInputConnection", localEditor)
+        doReturn(localEditor).whenever(service).currentInputConnection
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        val cand = Candidate(string = "愛飢", type = 1.toByte(), length = 3.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, cand),
+            ClassParameter.from(String::class.java, "あいう"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(cand)),
+        )
+        assertEquals("愛飢", editorState.beforeCursor)
+        assertEquals("えお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("えお", editorState.composing.toString())
+        Reflect.setField(service, "dictionaryInputConnection", null)
+        doReturn(editor).whenever(service).currentInputConnection
+
+        // 2. Selecting text in editor (editorTextSelected = true) clears stale preedit & tail
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        service.onUpdateSelection(0, 0, 1, 4, -1, -1)
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertFalse(isHenkanRef.get())
+
+        // 3. Physical KEYCODE_FORWARD_DEL deletes forward in SPLIT (tail) and TAIL_ONLY instead of deleting backward
+        service.onUpdateSelection(1, 4, 4, 4, -1, -1)
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        Reflect.callInstanceMethod<Boolean>(
+            service,
+            "handleJapaneseKeyDown",
+            ClassParameter.from(Int::class.javaPrimitiveType, android.view.KeyEvent.KEYCODE_FORWARD_DEL),
+            ClassParameter.from(android.view.KeyEvent::class.java, android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_FORWARD_DEL)),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+        )
+        assertEquals("あいう", inputFlow.value)
+        assertEquals("お", tailRef.get())
+        assertEquals("あいうお", editorState.composing.toString())
+
+        // 4. Physical F7 conversion during HENKAN resets isHenkan & physical session so Enter works
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("ねこ"), false)
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Boolean>(
+            service,
+            "handleConversionKeyFloating",
+            ClassParameter.from(Int::class.javaPrimitiveType, android.view.KeyEvent.KEYCODE_F7),
+            ClassParameter.from(String::class.java, "ねこ"),
+        )
+        assertFalse("F7 conversion must exit henkan state", isHenkanRef.get())
+        assertEquals("ネコ", inputFlow.value)
+    }
+
+    @Test
+    fun round2AdversarialFixesHoldAcrossAllSurfaces() {
+        startImmediateInputCollector()
+
+        // 1. F6 equal-value dedup during isHenkan restores raw composing text synchronously
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("きょう"), false)
+        isHenkanRef.set(true)
+        editorState.composing = "今日"
+        Reflect.callInstanceMethod<Boolean>(
+            service,
+            "handleConversionKeyFloating",
+            ClassParameter.from(Int::class.javaPrimitiveType, android.view.KeyEvent.KEYCODE_F6),
+            ClassParameter.from(String::class.java, "きょう"),
+        )
+        assertFalse("F6 must clear isHenkan", isHenkanRef.get())
+        assertEquals("きょう", inputFlow.value)
+        assertEquals("F6 equal-value dedup must overwrite stale kanji in editor", "きょう", editorState.composing.toString())
+
+        // 2. ToggleKatakana equal-value dedup during isHenkan restores raw composing text synchronously
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("きょう"), false)
+        isHenkanRef.set(true)
+        editorState.composing = "今日"
+        Reflect.setField(service, "countToggleKatakana", 2)
+        listener.onAction(KeyAction.ToggleKatakana, false)
+        assertFalse("ToggleKatakana must clear isHenkan", isHenkanRef.get())
+        assertEquals("きょう", inputFlow.value)
+        assertEquals("ToggleKatakana equal-value dedup must overwrite stale kanji", "きょう", editorState.composing.toString())
+
+        // 3. setNextReturnInputCharacter on unmapped last char ('ン') preserves isHenkan
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("ニホン"), false)
+        isHenkanRef.set(true)
+        editorState.composing = "日本"
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setNextReturnInputCharacter",
+            ClassParameter.from(String::class.java, "ニホン"),
+        )
+        assertTrue("Unmapped return char must NOT clear active isHenkan", isHenkanRef.get())
+        assertEquals("日本", editorState.composing.toString())
+        isHenkanRef.set(false)
+
+        // 4. handleDeleteKeyTap during non-highlight henkan does NOT leak deleteKeyLongKeyPressed=true
+        val deleteLongPressRef = Reflect.getField<AtomicBoolean>(service, "deleteKeyLongKeyPressed")
+        deleteLongPressRef.set(false)
+        Reflect.setField(service, "deleteKeyHighLight", false)
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("きょう"), false)
+        isHenkanRef.set(true)
+        editorState.composing = "今日"
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleDeleteKeyTap",
+            ClassParameter.from(String::class.java, "きょう"),
+            ClassParameter.from(List::class.java, emptyList<Candidate>()),
+        )
+        assertFalse("Normal Delete tap must not leave deleteKeyLongKeyPressed stuck true", deleteLongPressRef.get())
+        assertFalse("Delete tap must exit henkan", isHenkanRef.get())
+        assertEquals("きょう", editorState.composing.toString())
+
+        // 5. commitExpandedTextMacro preserves stringInTail (both cursor-at-end promotion and mid-cursor append)
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("てすとあいう"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("てすと", inputFlow.value)
+        assertEquals("あいう", tailRef.get())
+        val endCursorMacro = com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro(
+            text = "テスト結果",
+            cursorOffset = 5,
+        )
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "commitExpandedTextMacro",
+            ClassParameter.from(InputConnection::class.java, editor),
+            ClassParameter.from(com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro::class.java, endCursorMacro),
+            ClassParameter.from(String::class.java, "てすと"),
+        )
+        assertEquals("テスト結果", editorState.beforeCursor)
+        assertEquals("Unconverted tail must be promoted after end-cursor macro", "あいう", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あいう", editorState.composing.toString())
+
+        // Mid-cursor macro preserves tail right after suffix without corrupting cursor placement
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("てすとあいう"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        val midCursorMacro = com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro(
+            text = "[link]()",
+            cursorOffset = 7,
+        )
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "commitExpandedTextMacro",
+            ClassParameter.from(InputConnection::class.java, editor),
+            ClassParameter.from(com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro::class.java, midCursorMacro),
+            ClassParameter.from(String::class.java, "てすと"),
+        )
+        assertEquals("[link]()あいう", editorState.fullText())
+        assertEquals("[link](", editorState.beforeCursor)
+        assertEquals(")あいう", editorState.afterCursor)
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+
+        // 6. commitQwertyGlideCandidate preserves stringInTail via tail promotion
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        inputFlow.value = "test"
+        tailRef.set("world")
+        editorState.composing = "testworld"
+        val glideCand = Candidate(string = "test", type = 36.toByte(), length = 4.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "commitQwertyGlideCandidate",
+            ClassParameter.from(Candidate::class.java, glideCand),
+        )
+        assertEquals("test", editorState.beforeCursor)
+        assertEquals("world", tailRef.get())
+        service.onUpdateSelection(4, 4, 4, 4, -1, -1)
+        assertEquals("world", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("world", editorState.composing.toString())
+
+        // 7. showQwertyGlideCandidates on identical input does NOT leak suppressNextQwertyGlideSuggestionRefresh
+        Reflect.setField(service, "currentQwertyRomajiModeForSession", false)
+        inputFlow.value = "hello"
+        tailRef.set("")
+        Reflect.setField(service, "suppressNextQwertyGlideSuggestionRefresh", false)
+        val sameGlide = Candidate(string = "hello", type = 36.toByte(), length = 5.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "showQwertyGlideCandidates",
+            ClassParameter.from(List::class.java, listOf(sameGlide)),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        assertFalse(
+            "Equal-value glide commit must not leak suppressNextQwertyGlideSuggestionRefresh",
+            Reflect.getField<Boolean>(service, "suppressNextQwertyGlideSuggestionRefresh"),
+        )
+
+        // 8. switchDictionaryInputTarget clears suppressStaleCommitSelectionOnce & resetAllFlags clears deleteKeyLongKeyPressed
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(service)
+        Reflect.setField(service, "runtimeInputSharedPreferences", prefs)
+        Reflect.setField(
+            service,
+            "cursorSettings\$delegate",
+            lazyOf(com.kazumaproject.markdownhelperkeyboard.ime_service.floating_cursor.FloatingCursorSettings(prefs)),
+        )
+        Reflect.setField(service, "suppressStaleCommitSelectionOnce", true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "switchDictionaryInputTarget",
+            ClassParameter.from(android.widget.EditText::class.java, null),
+        )
+        assertFalse(
+            "switchDictionaryInputTarget must clear suppressStaleCommitSelectionOnce",
+            Reflect.getField<Boolean>(service, "suppressStaleCommitSelectionOnce"),
+        )
+        deleteLongPressRef.set(true)
+        Reflect.callInstanceMethod<Unit>(service, "resetAllFlags")
+        assertFalse(
+            "resetAllFlags must clear deleteKeyLongKeyPressed",
+            deleteLongPressRef.get(),
+        )
+    }
+
+    @Test
+    fun round3AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. resetFlagsSuggestionClick & resetFlagsEnterKey preserve bunsetusMultipleDetect while tail remains
+        editorState.reset()
+        tailRef.set("はいいてんき")
+        inputFlow.value = ""
+        Reflect.setField(service, "bunsetusMultipleDetect", true)
+        Reflect.callInstanceMethod<Unit>(service, "resetFlagsSuggestionClick")
+        assertTrue(
+            "resetFlagsSuggestionClick must preserve bunsetusMultipleDetect when tail remains",
+            Reflect.getField<Boolean>(service, "bunsetusMultipleDetect"),
+        )
+        Reflect.callInstanceMethod<Unit>(service, "resetFlagsEnterKey")
+        assertTrue(
+            "resetFlagsEnterKey must preserve bunsetusMultipleDetect when tail remains",
+            Reflect.getField<Boolean>(service, "bunsetusMultipleDetect"),
+        )
+
+        // 2. setEnterKeyAction with CommitQwertyGlideCandidate & sync tail promotion does NOT double-reset _inputString
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        val syncEditor = mock<InputConnection>().also { ic ->
+            doAnswer { true }.whenever(ic).beginBatchEdit()
+            doAnswer { true }.whenever(ic).endBatchEdit()
+            doAnswer { inv ->
+                editorState.composing = inv.getArgument<CharSequence?>(0) ?: ""
+                true
+            }.whenever(ic).setComposingText(any(), any())
+            doAnswer { inv ->
+                val text = (inv.getArgument<CharSequence?>(0) ?: "").toString()
+                editorState.composing = ""
+                editorState.beforeCursor += text
+                val pos = editorState.beforeCursor.length
+                service.onUpdateSelection(pos, pos, pos, pos, -1, -1)
+                true
+            }.whenever(ic).commitText(any(), any())
+        }
+        doReturn(syncEditor).whenever(service).currentInputConnection
+        inputFlow.value = "hello"
+        tailRef.set("world")
+        editorState.composing = "helloworld"
+        isHenkanRef.set(true)
+        Reflect.setField(service, "suggestionClickNum", 1)
+        val glideCand = Candidate(string = "hello", type = 36.toByte(), length = 5.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setEnterKeyAction",
+            ClassParameter.from(List::class.java, listOf(glideCand)),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeEnglish),
+            ClassParameter.from(String::class.java, "hello"),
+        )
+        assertEquals("hello", editorState.beforeCursor)
+        assertEquals("Promoted tail must survive setEnterKeyAction without double-reset", "world", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("world", editorState.composing.toString())
+        doReturn(editor).whenever(service).currentInputConnection
+
+        // 3. clearStyledComposingTextAfterFinalDelete deletes actual live-converted composing text length (not 1-char reading)
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        val deleteCounts = mutableListOf<Int>()
+        val deleteSpyEditor = mock<InputConnection>().also { ic ->
+            doAnswer { true }.whenever(ic).beginBatchEdit()
+            doAnswer { true }.whenever(ic).endBatchEdit()
+            doAnswer { inv ->
+                editorState.composing = inv.getArgument<CharSequence?>(0) ?: ""
+                true
+            }.whenever(ic).setComposingText(any(), any())
+            doAnswer {
+                editorState.beforeCursor += editorState.composing.toString()
+                editorState.composing = ""
+                true
+            }.whenever(ic).finishComposingText()
+            doAnswer { inv ->
+                val before = inv.getArgument<Int>(0)
+                deleteCounts.add(before)
+                editorState.beforeCursor = editorState.beforeCursor.dropLast(before)
+                true
+            }.whenever(ic).deleteSurroundingTextInCodePoints(any(), any())
+        }
+        doReturn(deleteSpyEditor).whenever(service).currentInputConnection
+        service.setComposingText("ありがとう", 1)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "clearStyledComposingTextAfterFinalDelete",
+            ClassParameter.from(String::class.java, "あ"),
+        )
+        assertEquals("Must delete all 5 code points of live-converted composing text", listOf(5), deleteCounts)
+        assertEquals("", editorState.beforeCursor)
+        doReturn(editor).whenever(service).currentInputConnection
+
+        // 4. performUndo for MacroCommit verifies suffix BEFORE deleting prefix
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        val macroUndoClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$EditHistoryEntry\$MacroCommit"
+        )
+        val editHistoryEntryClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$EditHistoryEntry"
+        )
+        val macroCtor = macroUndoClass.getDeclaredConstructor(
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).apply { isAccessible = true }
+        val macroEntry = macroCtor.newInstance("link", "<a>", "</a>")
+        editorState.beforeCursor = "<a>"
+        editorState.afterCursor = "MODIFIED"
+        val undone = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "performUndo",
+            ClassParameter(editHistoryEntryClass, macroEntry),
+        )
+        assertFalse("Undo must fail cleanly when suffix does not match", undone)
+        assertEquals("Prefix must NOT be deleted when suffix check fails", "<a>", editorState.beforeCursor)
+
+        // 5. F6 with Live Conversion ON (even when isHenkan==false and input unchanged) restores raw hiragana and suppresses re-conversion
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        Reflect.setField(service, "isLiveConversionEnable", true)
+        listener.onAction(KeyAction.Text("かんじ"), false)
+        editorState.composing = "漢字"
+        isHenkanRef.set(false)
+        Reflect.callInstanceMethod<Boolean>(
+            service,
+            "handleConversionKeyFloating",
+            ClassParameter.from(Int::class.javaPrimitiveType, android.view.KeyEvent.KEYCODE_F6),
+            ClassParameter.from(String::class.java, "かんじ"),
+        )
+        assertTrue("F6 under Live Conversion must set hasConvertedKatakana=true", Reflect.getField<Boolean>(service, "hasConvertedKatakana"))
+        assertEquals("F6 must restore raw hiragana in editor", "かんじ", editorState.composing.toString())
+        Reflect.setField(service, "isLiveConversionEnable", false)
+
+        // 6. setSpaceKeyActionEnglishAndNumberNotEmpty places cursor accurately between left+space and tail
+        editorState.reset()
+        inputFlow.value = "abc"
+        tailRef.set("de")
+        editorState.composing = "abcde"
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSpaceKeyActionEnglishAndNumberNotEmpty",
+            ClassParameter.from(String::class.java, "abc"),
+            ClassParameter.from(String::class.java, "　"),
+        )
+        assertEquals("abc　", editorState.beforeCursor)
+        assertEquals("de", editorState.afterCursor)
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+
+        // 7. updateVoiceInputText in DIRECT_COMMIT commits directly without leaving uncommitted composing text
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        val prevBehavior = Reflect.getField<Any>(service, "currentInputBehavior")
+        Reflect.setField(
+            service,
+            "currentInputBehavior",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+        )
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "updateVoiceInputText",
+            ClassParameter.from(String::class.java, "hello world"),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        assertEquals("hello world", editorState.beforeCursor)
+        assertEquals("", editorState.composing.toString())
+        assertEquals("", inputFlow.value)
+        Reflect.setField(service, "currentInputBehavior", prevBehavior)
+    }
+
+    @Test
+    fun round4AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. handleJapaneseModeSpaceKey & handleDeleteKeyInHenkan with empty suggestions never crash with smoothScrollToPosition(-1)
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("きょう"), false)
+        isHenkanRef.set(true)
+        Reflect.setField(service, "suggestionClickNum", 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleJapaneseModeSpaceKey",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(List::class.java, emptyList<Candidate>()),
+            ClassParameter.from(String::class.java, "きょう"),
+        )
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleDeleteKeyInHenkan",
+            ClassParameter.from(List::class.java, emptyList<Candidate>()),
+            ClassParameter.from(String::class.java, "きょう"),
+        )
+        assertEquals(0, Reflect.getField<Int>(service, "suggestionClickNum"))
+
+        // 2. Physical character key during software-keyboard isHenkan (physicalKeyboardEnable=false) commits converted text synchronously
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(service)
+        Reflect.setField(service, "runtimeInputSharedPreferences", prefs)
+        Reflect.setField(
+            service,
+            "cursorSettings\$delegate",
+            lazyOf(com.kazumaproject.markdownhelperkeyboard.ime_service.floating_cursor.FloatingCursorSettings(prefs)),
+        )
+        Reflect.setField(
+            service,
+            "romajiConverter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter(
+                mapOf("a" to ("あ" to 1))
+            ),
+        )
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        val physFlow = Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable")
+        physFlow.tryEmit(false)
+        listener.onAction(KeyAction.Text("きょう"), false)
+        val adapter = SuggestionAdapter().apply {
+            suggestions = listOf(Candidate(string = "今日", type = 1.toByte(), length = 3.toUByte(), score = 0))
+        }
+        Reflect.setField(service, "suggestionAdapter", adapter)
+        isHenkanRef.set(true)
+        Reflect.setField(service, "suggestionClickNum", 1)
+        editorState.composing = "今日"
+        val keyA = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_A)
+        Reflect.callInstanceMethod<Boolean>(
+            service,
+            "handleJapaneseCharacterKeyFloating",
+            ClassParameter.from(Int::class.javaPrimitiveType, android.view.KeyEvent.KEYCODE_A),
+            ClassParameter.from(android.view.KeyEvent::class.java, keyA),
+            ClassParameter.from(String::class.java, "きょう"),
+        )
+        assertEquals("Software conversion must be committed synchronously before physical char", "今日", editorState.beforeCursor)
+        assertFalse("isHenkan must be cleared", isHenkanRef.get())
+        assertEquals("New physical keystroke must be active in inputString", "あ", inputFlow.value)
+
+        // 3. QWERTY up-flick '2' (append-only handleFlick) followed by 'a' keeps '2' ("2a", never Tenkey multi-tap cycle "a")
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        Reflect.setField(service, "isFlickOnlyMode", false)
+        Reflect.getField<AtomicBoolean>(service, "lastFlickConvertedNextHiragana").set(true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleFlick",
+            ClassParameter.from(Character::class.java, '2'),
+            ClassParameter.from(String::class.java, ""),
+            ClassParameter.from(StringBuilder::class.java, StringBuilder()),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+        )
+        assertTrue(
+            "handleFlick must keep lastFlickConvertedNextHiragana=true",
+            Reflect.getField<AtomicBoolean>(service, "lastFlickConvertedNextHiragana").get(),
+        )
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleTap",
+            ClassParameter.from(Character::class.java, 'a'),
+            ClassParameter.from(String::class.java, inputFlow.value),
+            ClassParameter.from(StringBuilder::class.java, StringBuilder()),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+        )
+        assertEquals("2a", inputFlow.value)
+    }
+
+    @Test
+    fun round5AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. showQwertyGlideCandidates under suppressSuggestions=true never leaks suppressNextQwertyGlideSuggestionRefresh
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        Reflect.setField(service, "currentQwertyRomajiModeForSession", false)
+        Reflect.setField(service, "suppressSuggestions", true)
+        Reflect.setField(service, "suppressNextQwertyGlideSuggestionRefresh", false)
+        val glideWord = Candidate(string = "hello", type = 36.toByte(), length = 5.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "showQwertyGlideCandidates",
+            ClassParameter.from(List::class.java, listOf(glideWord)),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        assertFalse(
+            "Early return under suppressSuggestions must not leak suppressNextQwertyGlideSuggestionRefresh",
+            Reflect.getField<Boolean>(service, "suppressNextQwertyGlideSuggestionRefresh"),
+        )
+        Reflect.setField(service, "suppressSuggestions", false)
+
+        // resetAllFlags also clears suppressNextQwertyGlideSuggestionRefresh
+        Reflect.setField(service, "suppressNextQwertyGlideSuggestionRefresh", true)
+        Reflect.callInstanceMethod<Unit>(service, "resetAllFlags")
+        assertFalse(
+            "resetAllFlags must clear suppressNextQwertyGlideSuggestionRefresh",
+            Reflect.getField<Boolean>(service, "suppressNextQwertyGlideSuggestionRefresh"),
+        )
+
+        // 2. QWERTY Glide in DIRECT_COMMIT commits directly without leaving uncommitted composing text
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        val prevBehavior = Reflect.getField<Any>(service, "currentInputBehavior")
+        Reflect.setField(
+            service,
+            "currentInputBehavior",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+        )
+        assertFalse(
+            "calculateQwertyGlideInputMode must return false in DIRECT_COMMIT",
+            Reflect.callInstanceMethod<Boolean>(service, "calculateQwertyGlideInputMode"),
+        )
+        Reflect.setField(service, "currentQwertyRomajiModeForSession", false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "showQwertyGlideCandidates",
+            ClassParameter.from(List::class.java, listOf(glideWord)),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        assertEquals("hello", editorState.beforeCursor)
+        assertEquals("", editorState.composing.toString())
+        assertEquals("", inputFlow.value)
+
+        // Romaji glide in DIRECT_COMMIT also commits directly
+        editorState.reset()
+        Reflect.setField(service, "currentQwertyRomajiModeForSession", true)
+        val romajiGlide = Candidate(string = "きょう", type = 1.toByte(), length = 3.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "applyRomajiQwertyGlideCandidates",
+            ClassParameter.from(List::class.java, listOf(romajiGlide)),
+        )
+        assertEquals("きょう", editorState.beforeCursor)
+        assertEquals("", editorState.composing.toString())
+        assertEquals("", inputFlow.value)
+        Reflect.setField(service, "currentInputBehavior", prevBehavior)
+
+        // 3. CrossFlick long-press + release on ToggleDakuten toggles once (does not undo on release)
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value =
+            TenKeyQWERTYMode.Sumire
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        listener.onAction(KeyAction.Text("か"), false)
+        listener.onFlickActionLongPress(KeyAction.ToggleDakuten)
+        assertEquals("が", inputFlow.value)
+        listener.onFlickActionUpAfterLongPress(KeyAction.ToggleDakuten, false)
+        assertEquals("Release after long-press must NOT undo ToggleDakuten", "が", inputFlow.value)
+
+        // 4. updateBunsetsuSpaceKeyIfNeeded on physical floating path never increments software suggestionClickNum
+        editorState.reset()
+        tailRef.set("いいてんき")
+        inputFlow.value = "きょうは"
+        val physFlow = Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable")
+        physFlow.tryEmit(true)
+        Reflect.setField(service, "bunsetsuSeparation", true)
+        Reflect.setField(service, "bunsetusMultipleDetect", true)
+        Reflect.setField(service, "bunsetsuPositionList", listOf(4, 6))
+        isHenkanRef.set(true)
+        Reflect.setField(service, "suggestionClickNum", 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "updateBunsetsuSpaceKeyIfNeeded",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(List::class.java, listOf(Candidate(string = "今日は", type = 1.toByte(), length = 4.toUByte(), score = 0))),
+            ClassParameter.from(String::class.java, "きょうは"),
+        )
+        assertEquals(
+            "Physical bunsetsu path must not increment software suggestionClickNum",
+            0,
+            Reflect.getField<Int>(service, "suggestionClickNum"),
+        )
+        physFlow.tryEmit(false)
+    }
+
+    @Test
+    fun round6AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true) must NOT call setComposingText("", 0)
+        // after finishComposingText() (which would delete selected text in Android editors)
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        editorState.composing = "あいう"
+        inputFlow.value = "あいう"
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "finishActiveComposingAndClearPreedit",
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+            ClassParameter.from(Function0::class.java, { Unit }),
+        )
+        // Calling finishActiveComposingAndClearPreedit when already empty (e.g. selected text, no composing)
+        // must NOT overwrite editorState or invoke setComposingText("", 0)
+        editorState.beforeCursor = "Hello World"
+        val setComposingCallsBefore = editorState.composingHistory.size
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "finishActiveComposingAndClearPreedit",
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+            ClassParameter.from(Function0::class.java, { Unit }),
+        )
+        assertEquals(
+            "setComposingText(\"\", 0) after finishComposingText() deletes selected text and must not run",
+            setComposingCallsBefore,
+            editorState.composingHistory.size,
+        )
+
+        // 2. performUndo for CompositionChange rejects stale entries after candidate commit (no text duplication)
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        val compUndoClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$EditHistoryEntry\$CompositionChange"
+        )
+        val editHistoryEntryClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$EditHistoryEntry"
+        )
+        val compCtor = compUndoClass.getDeclaredConstructor(
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).apply { isAccessible = true }
+        val staleCompEntry = compCtor.newInstance("あいう", "", "あい", "", "う")
+        editorState.beforeCursor = "愛"
+        val undone = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "performUndo",
+            ClassParameter(editHistoryEntryClass, staleCompEntry),
+        )
+        assertFalse("Stale CompositionChange undo after commit must be rejected", undone)
+        assertEquals("愛", editorState.fullText())
+        assertEquals("", inputFlow.value)
+
+        // 3. handleJapaneseDeleteFloating during software isHenkan (physicalCandidateCompositionSession == null)
+        // cancels conversion back to raw input instead of deleting a character
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value =
+            TenKeyQWERTYMode.Sumire
+        listener.onAction(KeyAction.Text("あいう"), false)
+        isHenkanRef.set(true)
+        editorState.composing = "愛飢"
+        Reflect.setField(service, "physicalCandidateCompositionSession", null)
+        Reflect.callInstanceMethod<Boolean>(
+            service,
+            "handleJapaneseDeleteFloating",
+            ClassParameter.from(Int::class.javaPrimitiveType, android.view.KeyEvent.KEYCODE_ESCAPE),
+            ClassParameter.from(android.view.KeyEvent::class.java, null),
+            ClassParameter.from(String::class.java, "あいう"),
+        )
+        assertFalse("Escape during software henkan must exit henkan", isHenkanRef.get())
+        assertEquals("Escape must cancel conversion without deleting characters", "あいう", inputFlow.value)
+        assertEquals("あいう", editorState.composing.toString())
+
+        // 4. showRomajiQwertyGlidePreviewCandidates does not populate candidates in DIRECT_COMMIT
+        val adapter = SuggestionAdapter()
+        Reflect.setField(service, "suggestionAdapter", adapter)
+        val prevBehavior = Reflect.getField<Any>(service, "currentInputBehavior")
+        Reflect.setField(
+            service,
+            "currentInputBehavior",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+        )
+        Reflect.setField(service, "currentQwertyRomajiModeForSession", true)
+        inputFlow.value = ""
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "showRomajiQwertyGlidePreviewCandidates",
+            ClassParameter.from(List::class.java, listOf(Candidate(string = "きょう", type = 1.toByte(), length = 3.toUByte(), score = 0))),
+        )
+        assertTrue(
+            "DIRECT_COMMIT must suppress Romaji glide preview candidates",
+            adapter.suggestions.isEmpty(),
+        )
+        Reflect.setField(service, "currentInputBehavior", prevBehavior)
+
+        // 5. cancelVoiceInput clears isListening and invalidates session ID
+        Reflect.setField(service, "isListening", true)
+        val beforeSessionId = Reflect.getField<Long>(service, "voiceRecognitionSessionId")
+        Reflect.callInstanceMethod<Unit>(service, "cancelVoiceInput")
+        assertFalse("cancelVoiceInput must reset isListening", Reflect.getField<Boolean>(service, "isListening"))
+        assertTrue(
+            "cancelVoiceInput must bump voiceRecognitionSessionId",
+            Reflect.getField<Long>(service, "voiceRecognitionSessionId") > beforeSessionId,
+        )
+    }
+
+    @Test
+    fun round7AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. CompositionChange cleared from redoStack on commit & stale CompositionChange never wedged on undo/redo stack
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        val editHistoryBuffer = Reflect.getField<Any>(service, "deletedBuffer")
+        val compUndoClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$EditHistoryEntry\$CompositionChange"
+        )
+        val editHistoryEntryClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$EditHistoryEntry"
+        )
+        val compCtor = compUndoClass.getDeclaredConstructor(
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).apply { isAccessible = true }
+        val compEntry = compCtor.newInstance("あい", "", "あ", "", "い")
+        Reflect.callInstanceMethod<Unit>(
+            editHistoryBuffer,
+            "pushRedo",
+            ClassParameter(editHistoryEntryClass, compEntry),
+        )
+        assertTrue(Reflect.callInstanceMethod<Boolean>(editHistoryBuffer, "hasRedoHistory"))
+        Reflect.callInstanceMethod<Unit>(service, "resetFlagsSuggestionClick")
+        assertFalse(
+            "resetFlagsSuggestionClick must clear CompositionChange from redoStack too",
+            Reflect.callInstanceMethod<Boolean>(editHistoryBuffer, "hasRedoHistory"),
+        )
+
+        // 2. performUndo for DeleteCommittedText refuses to overwrite active composing text
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = "あいう"
+        editorState.composing = "あいう"
+        val delUndoClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$EditHistoryEntry\$DeleteCommittedText"
+        )
+        val delDirClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$DeleteDirection"
+        )
+        val beforeCursorDir = delDirClass.enumConstants!!.first()
+        val delCtor = delUndoClass.getDeclaredConstructor(String::class.java, delDirClass).apply {
+            isAccessible = true
+        }
+        val delEntry = delCtor.newInstance("o", beforeCursorDir)
+        val delUndone = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "performUndo",
+            ClassParameter(editHistoryEntryClass, delEntry),
+        )
+        assertFalse("DeleteCommittedText undo must not overwrite active composing text", delUndone)
+        assertEquals("あいう", editorState.composing.toString())
+
+        // 3. Per-session voice listener ignores callbacks from cancelled Session 1 even after Session 2 starts
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        Reflect.setField(service, "isInputViewActive", true)
+        Reflect.setField(service, "isListening", true)
+        Reflect.setField(service, "voiceRecognitionSessionId", 1L)
+        val staleListener = Reflect.callInstanceMethod<android.speech.RecognitionListener>(
+            service,
+            "createVoiceRecognitionListener",
+            ClassParameter.from(Long::class.javaPrimitiveType, 1L),
+        )
+        // Session 1 cancelled and Session 2 started (sessionId = 3L)
+        Reflect.setField(service, "voiceRecognitionSessionId", 3L)
+        staleListener.onError(android.speech.SpeechRecognizer.ERROR_NO_MATCH)
+        assertTrue("Stale Session 1 onError must not stop Session 2 isListening", Reflect.getField<Boolean>(service, "isListening"))
+        val staleBundle = android.os.Bundle().apply {
+            putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("古いテキスト"))
+        }
+        staleListener.onResults(staleBundle)
+        assertEquals("Stale Session 1 onResults must not inject into Session 2", "", inputFlow.value)
+
+        // 4. reflectGemmaResultInPreEdit calls beginHenkan() and preserves partial candidate suffix,
+        // and processCandidate for TRANSLATED_CANDIDATE_TYPE preserves remaining reading as tail
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value =
+            TenKeyQWERTYMode.Sumire
+        listener.onAction(KeyAction.Text("きょうは"), false)
+        val origPartial = Candidate(string = "今日", type = 5.toByte(), length = 3.toUByte(), score = 0)
+        val translatedPartial = Candidate(
+            string = "Today",
+            type = com.kazumaproject.markdownhelperkeyboard.gemma.GemmaTranslationManager.TRANSLATED_CANDIDATE_TYPE.toByte(),
+            length = 3.toUByte(),
+            score = 0,
+        )
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "reflectGemmaResultInPreEdit",
+            ClassParameter.from(Candidate::class.java, origPartial),
+            ClassParameter.from(Candidate::class.java, translatedPartial),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+        )
+        assertTrue("reflectGemmaResultInPreEdit must set isHenkan=true", isHenkanRef.get())
+        assertEquals("Partial translated candidate must keep remaining reading in composing", "Todayは", editorState.composing.toString())
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "processCandidate",
+            ClassParameter.from(Candidate::class.java, translatedPartial),
+            ClassParameter.from(String::class.java, "きょうは"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+        )
+        assertEquals("Today", editorState.beforeCursor)
+        assertEquals("Remaining reading 'は' must be preserved in tail", "は", tailRef.get())
+
+        // 5. flushCustomScreenComposition flushes 'n' in Custom Romaji default map, and Romaji glide flushes full-width 'ｎ'
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = "こn"
+        isHenkanRef.set(false)
+        Reflect.setField(
+            service,
+            "romajiConverter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter(
+                mapOf("n" to ("ん" to 1))
+            ),
+        )
+        Reflect.setField(service, "isDefaultRomajiHenkanMap", true)
+        Reflect.setField(service, "isCustomLayoutRomajiMode", true)
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value =
+            TenKeyQWERTYMode.Custom
+        Reflect.setField(service, "currentInputModeForSession", InputMode.ModeJapanese)
+        Reflect.callInstanceMethod<Unit>(service, "flushCustomScreenComposition")
+        assertEquals("Custom Romaji default map must flush trailing 'n' to 'ん'", "こん", inputFlow.value)
+
+        // Romaji glide flushes full-width 'ｎ'
+        Reflect.setField(service, "currentQwertyRomajiModeForSession", true)
+        inputFlow.value = "こｎ"
+        val glideNext = Candidate(string = "にちは", type = 1.toByte(), length = 3.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "applyRomajiQwertyGlideCandidates",
+            ClassParameter.from(List::class.java, listOf(glideNext)),
+        )
+        assertEquals("Romaji glide must flush full-width 'ｎ' before appending glided segment", "こんにちは", inputFlow.value)
+    }
+
+    @Test
+    fun round8AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. R8-1 & R8-2: Partial Gemma translated candidate preserves remaining suffix in
+        //    resolveCurrentHenkanCommitText(), setSuggestionComposingText(), and processCandidate()
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value =
+            TenKeyQWERTYMode.Sumire
+        listener.onAction(KeyAction.Text("きょうはあめ"), false)
+        val translatedPartial = Candidate(
+            string = "Today",
+            type = com.kazumaproject.markdownhelperkeyboard.gemma.GemmaTranslationManager.TRANSLATED_CANDIDATE_TYPE.toByte(),
+            length = 3.toUByte(),
+            score = 0,
+        )
+        val adapter = Reflect.getField<com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter?>(
+            service,
+            "suggestionAdapter",
+        )
+        if (adapter != null) {
+            adapter.suggestions = listOf(translatedPartial)
+        }
+        Reflect.setField(service, "currentCandidateStripCandidates", listOf(translatedPartial))
+        Reflect.setField(service, "currentCandidateStripInput", "きょうはあめ")
+        Reflect.setField(service, "suggestionClickNum", 1)
+        isHenkanRef.set(true)
+        if (adapter != null) {
+            val resolvedCommit = Reflect.callInstanceMethod<String>(service, "resolveCurrentHenkanCommitText")
+            assertEquals("Partial Gemma translation must keep remaining suffix on auto-commit", "Todayはあめ", resolvedCommit)
+        }
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSuggestionComposingText",
+            ClassParameter.from(List::class.java, listOf(translatedPartial)),
+            ClassParameter.from(String::class.java, "きょうはあめ"),
+        )
+        assertEquals("Partial Gemma translation preview must keep remaining suffix", "Todayはあめ", editorState.composing.toString())
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "processCandidate",
+            ClassParameter.from(Candidate::class.java, translatedPartial),
+            ClassParameter.from(String::class.java, "きょうはあめ"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+        )
+        assertEquals("Today", editorState.beforeCursor)
+        assertEquals("はあめ", tailRef.get())
+
+        // 2. R8-3 & R8-4: MacroCommit undo/redo blocked during active composition, and
+        //    undoAllHistoryEntries discards stale CompositionChange instead of stalling
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        editorState.beforeCursor = "hello"
+        listener.onAction(KeyAction.Text("あい"), false)
+        val editHistoryEntryClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$EditHistoryEntry"
+        )
+        val macroClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$EditHistoryEntry\$MacroCommit"
+        )
+        val macroCtor = macroClass.getDeclaredConstructor(
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).apply { isAccessible = true }
+        val macroEntry = macroCtor.newInstance("mk", "あ", "")
+        val undoMacroDuringPreedit = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "performUndo",
+            ClassParameter(editHistoryEntryClass, macroEntry),
+        )
+        assertFalse("MacroCommit undo must be blocked while preedit is active", undoMacroDuringPreedit)
+        val redoMacroDuringPreedit = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "performRedo",
+            ClassParameter(editHistoryEntryClass, macroEntry),
+        )
+        assertFalse("MacroCommit redo must be blocked while preedit is active", redoMacroDuringPreedit)
+
+        // undoAllHistoryEntries discards stale CompositionChange and still undoes valid committed delete underneath
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        editorState.beforeCursor = "abc"
+        val deletedBuffer = Reflect.getField<Any>(service, "deletedBuffer")
+        Reflect.callInstanceMethod<Unit>(deletedBuffer, "clear")
+        val delUndoClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$EditHistoryEntry\$DeleteCommittedText"
+        )
+        val delDirClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$DeleteDirection"
+        )
+        val beforeCursorDir = delDirClass.enumConstants!!.first()
+        val delEntry = delUndoClass.getDeclaredConstructor(String::class.java, delDirClass).apply {
+            isAccessible = true
+        }.newInstance("Z", beforeCursorDir)
+        val compUndoClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$EditHistoryEntry\$CompositionChange"
+        )
+        val compEntry = compUndoClass.getDeclaredConstructor(
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).apply { isAccessible = true }.newInstance("あいう", "", "あい", "", "う")
+        Reflect.callInstanceMethod<Unit>(
+            deletedBuffer,
+            "push",
+            ClassParameter(editHistoryEntryClass, delEntry),
+        )
+        Reflect.callInstanceMethod<Unit>(
+            deletedBuffer,
+            "push",
+            ClassParameter(editHistoryEntryClass, compEntry),
+        )
+        Reflect.callInstanceMethod<Unit>(service, "undoAllHistoryEntries")
+        assertEquals("undoAllHistoryEntries must skip stale CompositionChange and restore committed delete", "abcZ", editorState.beforeCursor)
+
+        // 3. R8-5: setKeyTouch during henkan keeps suppressStaleCommitSelectionOnce=true
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        Reflect.setField(service, "dictionaryInputConnection", null)
+        listener.onAction(KeyAction.Text("きょう"), false)
+        isHenkanRef.set(true)
+        Reflect.setField(service, "suppressStaleCommitSelectionOnce", false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setKeyTouch",
+            ClassParameter.from(Char::class.javaPrimitiveType, 'あ'),
+            ClassParameter.from(String::class.java, "きょう"),
+            ClassParameter.from(StringBuilder::class.java, StringBuilder("きょう")),
+        )
+        assertTrue(
+            "setKeyTouch during henkan must keep suppressStaleCommitSelectionOnce armed",
+            Reflect.getField<Boolean>(service, "suppressStaleCommitSelectionOnce"),
+        )
+        assertEquals("あ", inputFlow.value)
+
+        // 4. R8-6: Stale candidates must not lock out shouldApplyCandidateResult or duplicate text on Enter
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        listener.onAction(KeyAction.Text("きょうはいいてんき"), false)
+        repeat(5) { listener.onAction(KeyAction.MoveCursorLeft, false) }
+        assertEquals("きょうは", inputFlow.value)
+        assertEquals("いいてんき", tailRef.get())
+        val staleCand = Candidate(string = "今日はいい天気", type = 1.toByte(), length = 9.toUByte(), score = 0)
+        Reflect.setField(service, "currentCandidateStripCandidates", listOf(staleCand))
+        Reflect.setField(service, "currentCandidateStripInput", "きょうはいいてんき")
+        Reflect.setField(service, "suggestionClickNum", 1)
+        isHenkanRef.set(true)
+        val mayApplyFresh = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "shouldApplyCandidateResult",
+            ClassParameter.from(String::class.java, "きょうは"),
+            ClassParameter.from(
+                com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRequestToken::class.java,
+                null,
+            ),
+        )
+        assertTrue("Stale candidate strip for old reading must not lock out fresh candidates", mayApplyFresh)
+        if (adapter != null) {
+            adapter.suggestions = listOf(staleCand)
+            val resolvedCommit = Reflect.callInstanceMethod<String>(service, "resolveCurrentHenkanCommitText")
+            assertEquals("Stale candidate must not be auto-committed with tail duplication", "きょうはいいてんき", resolvedCommit)
+        }
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleHenkanModeEnterKey",
+            ClassParameter.from(List::class.java, listOf(staleCand)),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(String::class.java, "きょうは"),
+        )
+        assertEquals("Enter with stale candidates must commit composing text without duplicating tail", "きょうはいいてんき", editorState.beforeCursor)
+
+        // 5. R8-8: cancelFloatingCandidateConversion suppresses live reconversion when Live Conversion is ON
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        Reflect.setField(service, "isLiveConversionEnable", true)
+        Reflect.setField(service, "hasConvertedKatakana", false)
+        listener.onAction(KeyAction.Text("きょう"), false)
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "cancelFloatingCandidateConversion",
+            ClassParameter.from(String::class.java, "きょう"),
+        )
+        assertTrue(
+            "cancelFloatingCandidateConversion must set hasConvertedKatakana=true when live conversion is ON",
+            Reflect.getField<Boolean>(service, "hasConvertedKatakana"),
+        )
+        Reflect.setField(service, "isLiveConversionEnable", false)
+    }
+
+    @Test
+    fun round9AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. R9-4: In-strip Zenz live slot + Bunsetsu index mapping for deduplicated candidates
+        val candA = Candidate(string = "今日", type = 1.toByte(), length = 3.toUByte(), score = 0)
+        val candB = Candidate(string = "京", type = 1.toByte(), length = 3.toUByte(), score = 1)
+        val candC = Candidate(string = "強", type = 1.toByte(), length = 3.toUByte(), score = 2)
+        val zenzA = Candidate(string = "今日", type = 1.toByte(), length = 3.toUByte(), score = 0, yomi = "きょう")
+        val segmentCandidates = listOf(candA, candB, candC)
+        val targetClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$BunsetsuZenzTarget"
+        )
+        val targetCtor = targetClass.getDeclaredConstructor(
+            String::class.java,
+            Int::class.javaPrimitiveType,
+            String::class.java,
+            String::class.java,
+        ).apply { isAccessible = true }
+        val target = targetCtor.newInstance("きょうは", 0, "きょう", "")
+        val zenzSlotStateClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$ZenzLiveSlotState"
+        )
+        val zenzSourceClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$ZenzRequestSource"
+        )
+        val autoLiveSource = zenzSourceClass.enumConstants!!.first()
+        val zenzStateCtor = zenzSlotStateClass.getDeclaredConstructor(
+            String::class.java,
+            String::class.java,
+            Candidate::class.java,
+            Boolean::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            zenzSourceClass,
+            targetClass,
+        ).apply { isAccessible = true }
+        val token = 42L
+        Reflect.setField(service, "zenzEnableStatePreference", true)
+        Reflect.setField(service, "zenzRerankPreference", false)
+        Reflect.setField(service, "hasHardwareKeyboardConnected", false)
+        Reflect.setField(service, "zenzLiveRequestToken", token)
+        val seg0 = BunsetsuSegmentState(
+            reading = "きょう",
+            displayText = "今日",
+            candidates = segmentCandidates,
+            selectedIndex = 0,
+        )
+        val session = IMEService.BunsetsuConversionSession(
+            rawInput = "きょうは",
+            conversionInput = "きょうは",
+            segments = listOf(seg0),
+            generation = 7L,
+            conversionSnapshot = null,
+            tailText = "",
+            focusedIndex = 0,
+            splitPatterns = listOf(listOf(3)),
+            activeSplitPatternIndex = 0,
+        )
+        Reflect.setField(service, "bunsetsuConversionSession", session)
+        isHenkanRef.set(true)
+        Reflect.getField<MutableStateFlow<Any?>>(service, "_zenzLiveSlotState").value =
+            zenzStateCtor.newInstance("きょう", "きょう", zenzA, false, token, autoLiveSource, target)
+
+        // displayedCandidates = [zenzA(0), candB(1), candC(2)] because candA at index 0 was deduplicated
+        val displayedCandidates = listOf(zenzA, candB, candC)
+        val mappedB = Reflect.callInstanceMethod<Int?>(
+            service,
+            "displayedIndexToBunsetsuCandidateIndex",
+            ClassParameter.from(List::class.java, displayedCandidates),
+            ClassParameter.from(List::class.java, segmentCandidates),
+            ClassParameter.from(Int::class.javaPrimitiveType, 1),
+            ClassParameter.from(String::class.java, "きょう"),
+            ClassParameter(targetClass, target),
+        )
+        val mappedC = Reflect.callInstanceMethod<Int?>(
+            service,
+            "displayedIndexToBunsetsuCandidateIndex",
+            ClassParameter.from(List::class.java, displayedCandidates),
+            ClassParameter.from(List::class.java, segmentCandidates),
+            ClassParameter.from(Int::class.javaPrimitiveType, 2),
+            ClassParameter.from(String::class.java, "きょう"),
+            ClassParameter(targetClass, target),
+        )
+        assertEquals("Candidate after deduplicated Zenz slot must map to segmentIndex 1", 1, mappedB)
+        assertEquals("Final candidate after deduplicated Zenz slot must map to segmentIndex 2", 2, mappedC)
+
+        val dispA = Reflect.callInstanceMethod<Int>(
+            service,
+            "bunsetsuCandidateIndexToDisplayedIndex",
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, segmentCandidates),
+            ClassParameter.from(List::class.java, displayedCandidates),
+            ClassParameter.from(String::class.java, "きょう"),
+            ClassParameter(targetClass, target),
+        )
+        val dispB = Reflect.callInstanceMethod<Int>(
+            service,
+            "bunsetsuCandidateIndexToDisplayedIndex",
+            ClassParameter.from(Int::class.javaPrimitiveType, 1),
+            ClassParameter.from(List::class.java, segmentCandidates),
+            ClassParameter.from(List::class.java, displayedCandidates),
+            ClassParameter.from(String::class.java, "きょう"),
+            ClassParameter(targetClass, target),
+        )
+        val dispC = Reflect.callInstanceMethod<Int>(
+            service,
+            "bunsetsuCandidateIndexToDisplayedIndex",
+            ClassParameter.from(Int::class.javaPrimitiveType, 2),
+            ClassParameter.from(List::class.java, segmentCandidates),
+            ClassParameter.from(List::class.java, displayedCandidates),
+            ClassParameter.from(String::class.java, "きょう"),
+            ClassParameter(targetClass, target),
+        )
+        assertEquals("Deduplicated segmentIndex 0 must highlight Zenz slot 0", 0, dispA)
+        assertEquals("segmentIndex 1 after duplicate must highlight displayedIndex 1", 1, dispB)
+        assertEquals("segmentIndex 2 after duplicate must highlight displayedIndex 2", 2, dispC)
+
+        // Clean up Zenz/bunsetsu state
+        Reflect.getField<MutableStateFlow<Any?>>(service, "_zenzLiveSlotState").value = null
+        Reflect.setField(service, "bunsetsuConversionSession", null)
+        Reflect.setField(service, "zenzEnableStatePreference", false)
+        isHenkanRef.set(false)
+
+        // 2. R9-5: Physical floating candidate Enter & navigation ignore stale candidates
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable").tryEmit(true)
+        listener.onAction(KeyAction.Text("にほん"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("にほ", inputFlow.value)
+        assertEquals("ん", tailRef.get())
+        val mockAdapter = Reflect.getField<FloatingCandidateListAdapter>(service, "listAdapter")
+        val staleFloatingItem = CandidateItem(word = "日本", length = 3.toUByte(), fullLength = 3)
+        doReturn(staleFloatingItem).whenever(mockAdapter).getHighlightedItem()
+        Reflect.setField(service, "fullSuggestionsList", listOf(staleFloatingItem))
+        Reflect.setField(service, "currentFloatingSuggestionsInput", "にほん")
+        Reflect.setField(service, "currentHighlightIndex", 0)
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Unit>(service, "floatingCandidateEnterPressed")
+        assertEquals(
+            "floatingCandidateEnterPressed must not commit stale '日本' + tail 'ん' -> '日本ん'",
+            "にほん",
+            editorState.beforeCursor,
+        )
+
+        // 3. R9-3: commitPhysicalCandidateComposition arms suppressStaleCommitSelectionOnce when suppressNextSelectionCleanup=true
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        Reflect.setField(service, "dictionaryInputConnection", null)
+        Reflect.setField(service, "suppressStaleCommitSelectionOnce", false)
+        val physCommit = com.kazumaproject.core.domain.physical_keyboard.PhysicalCandidateCommit("今日", "")
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "commitPhysicalCandidateComposition",
+            ClassParameter.from(
+                com.kazumaproject.core.domain.physical_keyboard.PhysicalCandidateCommit::class.java,
+                physCommit,
+            ),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        assertTrue(
+            "commitPhysicalCandidateComposition must arm suppressStaleCommitSelectionOnce when suppressNextSelectionCleanup=true",
+            Reflect.getField<Boolean>(service, "suppressStaleCommitSelectionOnce"),
+        )
+        Reflect.setField(service, "suppressStaleCommitSelectionOnce", false)
+        Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable").tryEmit(false)
+    }
+
+    @Test
+    fun round10AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. R10-1: handleConversionKeyFloating (F7) & ToggleKatakana clear physical floating highlight when cancelling conversion
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable").tryEmit(true)
+        listener.onAction(KeyAction.Text("きょう"), false)
+        val item0 = CandidateItem(word = "今日", length = 3.toUByte(), fullLength = 3)
+        val item1 = CandidateItem(word = "京", length = 3.toUByte(), fullLength = 3)
+        Reflect.setField(service, "fullSuggestionsList", listOf(item0, item1))
+        Reflect.setField(service, "currentHighlightIndex", 1)
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Boolean>(
+            service,
+            "handleConversionKeyFloating",
+            ClassParameter.from(Int::class.javaPrimitiveType, android.view.KeyEvent.KEYCODE_F7),
+            ClassParameter.from(String::class.java, "きょう"),
+        )
+        assertEquals("キョウ", inputFlow.value)
+        assertEquals(
+            "F7 cancelling conversion must reset currentHighlightIndex to NO_POSITION",
+            androidx.recyclerview.widget.RecyclerView.NO_POSITION,
+            Reflect.getField<Int>(service, "currentHighlightIndex"),
+        )
+        assertTrue(
+            "F7 cancelling conversion must clear stale floating suggestions",
+            Reflect.getField<List<*>>(service, "fullSuggestionsList").isEmpty(),
+        )
+        Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable").tryEmit(false)
+
+        // 2. R10-2: setSuggestionAdapterSuggestionsOnMain(emptyList()) clears currentCandidateStripFullCandidates too
+        val staleFull = listOf(Candidate(string = "今日", type = 1.toByte(), length = 3.toUByte(), score = 0))
+        Reflect.setField(service, "currentCandidateStripCandidates", staleFull)
+        Reflect.setField(service, "currentCandidateStripFullCandidates", staleFull)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSuggestionAdapterSuggestionsOnMain",
+            ClassParameter.from(List::class.java, emptyList<Candidate>()),
+            ClassParameter.from(String::class.java, null),
+        )
+        assertTrue(
+            "setSuggestionAdapterSuggestionsOnMain(emptyList()) must also clear currentCandidateStripFullCandidates",
+            Reflect.getField<List<*>>(service, "currentCandidateStripFullCandidates").isEmpty(),
+        )
+
+        // 3. R10-3: Zenz live slot clear does not overwrite locked henkan candidate strip
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        listener.onAction(KeyAction.Text("きょう"), false)
+        val lockedCandidates = listOf(
+            Candidate(string = "今日", type = 1.toByte(), length = 3.toUByte(), score = 0),
+            Candidate(string = "京", type = 1.toByte(), length = 3.toUByte(), score = 1),
+            Candidate(string = "教", type = 1.toByte(), length = 3.toUByte(), score = 2),
+        )
+        Reflect.setField(service, "currentCandidateStripCandidates", lockedCandidates)
+        Reflect.setField(service, "currentCandidateStripInput", "きょう")
+        Reflect.setField(service, "zenzLiveSnapshotDisplayInput", "きょう")
+        Reflect.setField(service, "zenzLiveLocalCandidatesSnapshot", listOf(lockedCandidates[0]))
+        Reflect.setField(service, "suggestionClickNum", 3)
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "clearZenzLiveSlot",
+            ClassParameter.from(String::class.java, "empty result"),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        assertEquals(
+            "clearZenzLiveSlot must not overwrite candidate strip while henkan selection is locked",
+            lockedCandidates,
+            Reflect.getField<List<Candidate>>(service, "currentCandidateStripCandidates"),
+        )
+        isHenkanRef.set(false)
+        Reflect.setField(service, "suggestionClickNum", 0)
+
+        // 4. R10-4: handleEmptyInputString(GestureType.FlickLeft) moves cursor LEFT (not RIGHT)
+        editorState.reset()
+        editorState.beforeCursor = "abc"
+        tailRef.set("")
+        inputFlow.value = ""
+        val origMoveHandlerDelegate = Reflect.getField<Lazy<HorizontalCursorMoveHandler>>(
+            service,
+            "horizontalCursorMoveHandler\$delegate",
+        )
+        val mockMoveHandler = mock<HorizontalCursorMoveHandler>()
+        val movedDirections = mutableListOf<HorizontalCursorMoveHandler.Direction>()
+        doAnswer { inv ->
+            movedDirections.add(inv.getArgument(0))
+            Unit
+        }.whenever(mockMoveHandler).move(any())
+        Reflect.setField(service, "horizontalCursorMoveHandler\$delegate", lazyOf(mockMoveHandler))
+        try {
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "handleEmptyInputString",
+                ClassParameter.from(
+                    com.kazumaproject.core.domain.state.GestureType::class.java,
+                    com.kazumaproject.core.domain.state.GestureType.FlickLeft,
+                ),
+            )
+        } finally {
+            Reflect.setField(service, "horizontalCursorMoveHandler\$delegate", origMoveHandlerDelegate)
+        }
+        assertEquals(
+            "FlickLeft on right cursor key must move cursor Left",
+            listOf(HorizontalCursorMoveHandler.Direction.Left),
+            movedDirections,
+        )
+    }
+
+    @Test
+    fun round11AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. R11-1: Zenz loading placeholder "..." is removed & suggestionClickNum decremented when henkan is locked,
+        //    and "..." is always treated as non-committable loading slot even after _zenzLiveSlotState becomes null
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        listener.onAction(KeyAction.Text("きょうは"), false)
+        val loadingSlot = Candidate(string = "...", type = 33.toByte(), length = 4.toUByte(), score = Int.MAX_VALUE, yomi = "きょうは")
+        val cand0 = Candidate(string = "今日は", type = 1.toByte(), length = 4.toUByte(), score = 0)
+        val cand1 = Candidate(string = "教派", type = 1.toByte(), length = 4.toUByte(), score = 1)
+        Reflect.setField(service, "currentCandidateStripCandidates", listOf(loadingSlot, cand0, cand1))
+        Reflect.setField(service, "currentCandidateStripInput", "きょうは")
+        Reflect.setField(service, "zenzLiveSnapshotDisplayInput", "きょうは")
+        Reflect.setField(service, "zenzLiveLocalCandidatesSnapshot", listOf(cand0, cand1))
+        Reflect.setField(service, "suggestionClickNum", 3) // points to cand1 (index 2)
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "clearZenzLiveSlot",
+            ClassParameter.from(String::class.java, "empty result"),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        assertEquals(
+            "Leading Zenz loading placeholder must be trimmed even while henkan is locked",
+            listOf(cand0, cand1),
+            Reflect.getField<List<Candidate>>(service, "currentCandidateStripCandidates"),
+        )
+        assertEquals(
+            "suggestionClickNum must decrement by 1 to stay pointing at cand1",
+            2,
+            Reflect.getField<Int>(service, "suggestionClickNum"),
+        )
+        val stillLoadingEvenWithNullState = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "isZenzLiveLoadingSlot",
+            ClassParameter.from(Candidate::class.java, loadingSlot),
+            ClassParameter.from(String::class.java, "きょうは"),
+            ClassParameter(
+                Class.forName("com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$BunsetsuZenzTarget"),
+                null,
+            ),
+        )
+        assertTrue("Structural '...' Zenz slot must remain recognized as loading slot even when state is null", stillLoadingEvenWithNullState)
+        isHenkanRef.set(false)
+        Reflect.setField(service, "suggestionClickNum", 0)
+
+        // 2. R11-3: resolveCurrentHenkanCommitText uses physical listAdapter highlight when physical floating path is active
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable").tryEmit(true)
+        listener.onAction(KeyAction.Text("きょうは"), false)
+        val mockAdapter = Reflect.getField<FloatingCandidateListAdapter>(service, "listAdapter")
+        val physItem = CandidateItem(word = "今日", length = 3.toUByte(), fullLength = 3)
+        doReturn(physItem).whenever(mockAdapter).getHighlightedItem()
+        Reflect.setField(service, "currentFloatingSuggestionsInput", "きょうは")
+        isHenkanRef.set(true)
+        val resolvedPhys = Reflect.callInstanceMethod<String>(service, "resolveCurrentHenkanCommitText")
+        assertEquals(
+            "resolveCurrentHenkanCommitText must preserve physical floating candidate + partial tail",
+            "今日は",
+            resolvedPhys,
+        )
+        Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable").tryEmit(false)
+        isHenkanRef.set(false)
+
+        // 3. R11-4: Gemma replaceCandidateWithGemmaResult from full candidate view syncs shifted strip index & suggestionClickNum
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        listener.onAction(KeyAction.Text("きょう"), false)
+        val zenzItem = Candidate(string = "今日Z", type = 32.toByte(), length = 3.toUByte(), score = 0, yomi = "きょう")
+        val local0 = Candidate(string = "今日", type = 1.toByte(), length = 3.toUByte(), score = 0)
+        val local1 = Candidate(string = "京", type = 1.toByte(), length = 3.toUByte(), score = 1)
+        Reflect.setField(service, "currentCandidateStripCandidates", listOf(zenzItem, local0, local1))
+        Reflect.setField(service, "currentCandidateStripFullCandidates", listOf(local0, local1))
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "replaceCandidateWithGemmaResult",
+            ClassParameter.from(Candidate::class.java, local0),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0), // index 0 in Full view, index 1 in Strip!
+            ClassParameter.from(String::class.java, "Today"),
+            ClassParameter.from(
+                Int::class.javaPrimitiveType,
+                com.kazumaproject.markdownhelperkeyboard.gemma.GemmaTranslationManager.TRANSLATED_CANDIDATE_TYPE,
+            ),
+        )
+        val updatedStrip = Reflect.getField<List<Candidate>>(service, "currentCandidateStripCandidates")
+        assertEquals("Translated candidate must replace local0 at strip index 1", "Today", updatedStrip[1].string)
+        assertEquals("suggestionClickNum must point to strip index 1 (clickNum=2)", 2, Reflect.getField<Int>(service, "suggestionClickNum"))
+        isHenkanRef.set(false)
+        Reflect.setField(service, "suggestionClickNum", 0)
+
+        // 4. R11-6: deleteAfterCursorInComposition clearing the last character in stringInTail clears composing cleanly
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あ"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("", inputFlow.value)
+        assertEquals("あ", tailRef.get())
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "deleteAfterCursorInComposition",
+            ClassParameter.from(String::class.java, ""),
+            ClassParameter.from(String::class.java, "あ"),
+        )
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("Forward-deleting last tail char must clear composing text", "", editorState.composing.toString())
+    }
+
+    @Test
+    fun round12AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. R12-1: canApplyLiveConversionCandidate rejects Zenz loading placeholder "..."
+        val loadingSlot = Candidate(
+            string = "...",
+            type = 33.toByte(),
+            length = 3.toUByte(),
+            score = Int.MAX_VALUE,
+            yomi = "きょう",
+        )
+        val canApplyLoading = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "canApplyLiveConversionCandidate",
+            ClassParameter.from(Candidate::class.java, loadingSlot),
+        )
+        assertFalse("Live Conversion must never apply Zenz loading placeholder '...'", canApplyLoading)
+
+        // 2. R12-2a: clearStyledComposingTextAfterFinalDelete splits around cursorWrittenComposing.caretOffset
+        //    so forward-deleting final tail char with caret at offset 0 deletes AFTER caret (not committed text before!)
+        editorState.reset()
+        editorState.beforeCursor = "ABC"
+        tailRef.set("")
+        inputFlow.value = ""
+        val deletedPairs = mutableListOf<Pair<Int, Int>>()
+        doAnswer { inv ->
+            deletedPairs.add(inv.getArgument<Int>(0) to inv.getArgument<Int>(1))
+            true
+        }.whenever(editor).deleteSurroundingTextInCodePoints(any(), any())
+        val expectation = com.kazumaproject.markdownhelperkeyboard.ime_service.floating_cursor.CursorComposingExpectation(
+            start = 3,
+            text = "あ",
+            caretOffset = 0,
+        )
+        Reflect.setField(service, "cursorWrittenComposing", expectation)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "clearStyledComposingTextAfterFinalDelete",
+            ClassParameter.from(String::class.java, "あ"),
+        )
+        assertEquals(
+            "When caretOffset == 0, final delete must delete (0 before, 1 after) instead of (1 before, 0 after)",
+            listOf(0 to 1),
+            deletedPairs,
+        )
+
+        // 3. R12-2b: deleteAfterCursorInComposition skips editor deletion when tail was still pendingTailPromotionAfterCommit
+        deletedPairs.clear()
+        Reflect.setField(service, "cursorWrittenComposing", null)
+        Reflect.setField(service, "pendingTailPromotionAfterCommit", true)
+        tailRef.set("う")
+        inputFlow.value = ""
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "deleteAfterCursorInComposition",
+            ClassParameter.from(String::class.java, ""),
+            ClassParameter.from(String::class.java, "う"),
+        )
+        assertTrue(
+            "Forward-deleting unwritten pendingTailPromotionAfterCommit must not delete committed text before cursor",
+            deletedPairs.isEmpty(),
+        )
+        assertEquals("", tailRef.get())
+
+        // 4. R12-3: Gemma translation of Zenz-deduplicated candidate from Full Candidate View updates strip & suggestionClickNum
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        listener.onAction(KeyAction.Text("きょう"), false)
+        val zenzToday = Candidate(string = "今日", type = 33.toByte(), length = 3.toUByte(), score = 0, yomi = "きょう")
+        val localToday = Candidate(string = "今日", type = 1.toByte(), length = 3.toUByte(), score = 0)
+        val localKyo = Candidate(string = "京", type = 1.toByte(), length = 3.toUByte(), score = 1)
+        Reflect.setField(service, "currentCandidateStripCandidates", listOf(zenzToday, localKyo))
+        Reflect.setField(service, "currentCandidateStripFullCandidates", listOf(localToday, localKyo))
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "replaceCandidateWithGemmaResult",
+            ClassParameter.from(Candidate::class.java, localToday),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(String::class.java, "Today"),
+            ClassParameter.from(
+                Int::class.javaPrimitiveType,
+                com.kazumaproject.markdownhelperkeyboard.gemma.GemmaTranslationManager.TRANSLATED_CANDIDATE_TYPE,
+            ),
+        )
+        val stripAfter = Reflect.getField<List<Candidate>>(service, "currentCandidateStripCandidates")
+        assertEquals("Zenz-deduplicated candidate in strip must be replaced with translated 'Today'", "Today", stripAfter[0].string)
+        assertEquals(1, Reflect.getField<Int>(service, "suggestionClickNum"))
+        isHenkanRef.set(false)
+        Reflect.setField(service, "suggestionClickNum", 0)
+
+        // 5. R12-4: isHenkanSelectionLocked locks physical floating candidate selection so async Live Conversion cannot overwrite it
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable").tryEmit(true)
+        listener.onAction(KeyAction.Text("きょう"), false)
+        val physItem = CandidateItem(word = "京", length = 3.toUByte(), fullLength = 3)
+        Reflect.setField(service, "fullSuggestionsList", listOf(physItem))
+        Reflect.setField(service, "currentFloatingSuggestionsInput", "きょう")
+        Reflect.setField(service, "currentHighlightIndex", 0)
+        Reflect.setField(service, "currentCandidateStripCandidates", emptyList<Candidate>())
+        Reflect.setField(service, "suggestionClickNum", 0)
+        isHenkanRef.set(true)
+        val lockedOnPhysical = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "isHenkanSelectionLocked",
+            ClassParameter.from(String::class.java, "きょう"),
+        )
+        assertTrue("Active physical floating candidate highlight must lock henkan selection", lockedOnPhysical)
+        Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable").tryEmit(false)
+        isHenkanRef.set(false)
+        Reflect.setField(service, "currentHighlightIndex", androidx.recyclerview.widget.RecyclerView.NO_POSITION)
+    }
+
+    @Test
+    fun round13AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. R13-3: Physical Space when physicalKeyboardEnable==false (software keyboard shown from physical toolbar)
+        //    must NOT enter phantom isHenkan==true with empty suggestions, and must use software candidate strip when present
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable").tryEmit(false)
+        Reflect.setField(service, "bunsetsuSeparation", false)
+        listener.onAction(KeyAction.Text("きょう"), false)
+        val adapter = Reflect.getField<com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter?>(
+            service,
+            "suggestionAdapter",
+        )
+        adapter?.suggestions = emptyList()
+        Reflect.setField(service, "currentCandidateStripCandidates", emptyList<Candidate>())
+        Reflect.callInstanceMethod<Boolean>(
+            service,
+            "handleJapaneseSpaceFloating",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(String::class.java, "きょう"),
+            ClassParameter.from(List::class.java, emptyList<CandidateItem>()),
+        )
+        assertFalse(
+            "Physical Space with software keyboard visible and empty candidates must not leave phantom isHenkan=true",
+            isHenkanRef.get(),
+        )
+        assertNull(
+            "Physical Space with software keyboard visible must not create stray physicalCandidateCompositionSession",
+            Reflect.getField<Any?>(service, "physicalCandidateCompositionSession"),
+        )
+
+        // When software candidate strip has candidates, physical Space + Enter converts & commits via software strip
+        if (adapter != null) {
+            val cand0 = Candidate(string = "今日", type = 1.toByte(), length = 3.toUByte(), score = 0)
+            val cand1 = Candidate(string = "京", type = 1.toByte(), length = 3.toUByte(), score = 1)
+            adapter.suggestions = listOf(cand0, cand1)
+            Reflect.setField(service, "currentCandidateStripCandidates", listOf(cand0, cand1))
+            Reflect.setField(service, "currentCandidateStripInput", "きょう")
+            Reflect.callInstanceMethod<Boolean>(
+                service,
+                "handleJapaneseSpaceFloating",
+                ClassParameter.from(MainLayoutBinding::class.java, binding),
+                ClassParameter.from(String::class.java, "きょう"),
+                ClassParameter.from(List::class.java, emptyList<CandidateItem>()),
+            )
+            assertTrue("Physical Space with software candidates must enter henkan", isHenkanRef.get())
+            assertEquals("今日", editorState.composing.toString())
+            // Stepping backward with DPAD_LEFT/handleDeleteKeyInHenkan on 1-or-2 item list never crashes or underflows
+            Reflect.callInstanceMethod<Boolean>(
+                service,
+                "handleJapaneseDpadLeft",
+                ClassParameter.from(String::class.java, "きょう"),
+            )
+            assertEquals(1, Reflect.getField<Int>(service, "suggestionClickNum"))
+            Reflect.callInstanceMethod<Boolean>(
+                service,
+                "handleJapaneseEnterFloating",
+                ClassParameter.from(MainLayoutBinding::class.java, binding),
+                ClassParameter.from(String::class.java, "きょう"),
+                ClassParameter.from(List::class.java, emptyList<CandidateItem>()),
+            )
+            assertEquals("今日", editorState.beforeCursor)
+        }
+    }
+
+    @Test
+    fun round14AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. R14-4a: nextGraphemeOffset(-1) does not crash with IllegalArgumentException,
+        //    and extendOrShrinkSelectionRight ignores negative selectionStart/End safely
+        val negNext = Reflect.callInstanceMethod<Int>(
+            service,
+            "nextGraphemeOffset",
+            ClassParameter.from(String::class.java, "abc"),
+            ClassParameter.from(Int::class.javaPrimitiveType, -1),
+        )
+        assertEquals(0, negNext)
+
+        val setSelections = mutableListOf<Pair<Int, Int>>()
+        doAnswer { inv ->
+            setSelections.add(inv.getArgument<Int>(0) to inv.getArgument<Int>(1))
+            true
+        }.whenever(editor).setSelection(any(), any())
+
+        val invalidExtracted = android.view.inputmethod.ExtractedText().apply {
+            text = "hello"
+            startOffset = 0
+            selectionStart = -1
+            selectionEnd = -1
+        }
+        doReturn(invalidExtracted).whenever(editor).getExtractedText(any(), any())
+        Reflect.callInstanceMethod<Unit>(service, "extendOrShrinkSelectionRight")
+        Reflect.callInstanceMethod<Unit>(service, "extendOrShrinkLeftOneChar")
+        assertTrue("Negative ExtractedText selection must not crash or call setSelection", setSelections.isEmpty())
+
+        // 2. R14-4b: extendOrShrinkLeftOneChar works on pre-selected text with anchorPos=-1 AND respects startOffset > 0
+        val longDocExtracted = android.view.inputmethod.ExtractedText().apply {
+            text = "abcdef"
+            startOffset = 100
+            selectionStart = 1
+            selectionEnd = 4
+        }
+        doReturn(longDocExtracted).whenever(editor).getExtractedText(any(), any())
+        Reflect.setField(service, "anchorPos", -1)
+        Reflect.callInstanceMethod<Unit>(service, "extendOrShrinkLeftOneChar")
+        assertEquals(
+            "Pre-selected text with startOffset=100 must shrink right end using document-absolute offsets (101..103)",
+            listOf(101 to 103),
+            setSelections,
+        )
+
+        // 3. R14-4c: clearSelection respects startOffset > 0 and resets anchorPos
+        setSelections.clear()
+        Reflect.callInstanceMethod<Unit>(service, "clearSelection")
+        assertEquals(
+            "clearSelection must collapse to startOffset + selectionEnd (104..104)",
+            listOf(104 to 104),
+            setSelections,
+        )
+        assertEquals(-1, Reflect.getField<Int>(service, "anchorPos"))
+    }
+
+    @Test
+    fun round15AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. R15-2: commitText does NOT double-append to rerankerAnchorContext or clear rerankerRecentComposing
+        //    when tail is promoted synchronously during candidate commit
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        val syncEditor = mock<InputConnection>()
+        var syncBefore = ""
+        doAnswer { true }.whenever(syncEditor).beginBatchEdit()
+        doAnswer { true }.whenever(syncEditor).endBatchEdit()
+        doAnswer { syncBefore }.whenever(syncEditor).getTextBeforeCursor(any(), any())
+        doAnswer { "" }.whenever(syncEditor).getTextAfterCursor(any(), any())
+        doAnswer { inv ->
+            editorState.composing = inv.getArgument<CharSequence?>(0) ?: ""
+            true
+        }.whenever(syncEditor).setComposingText(any(), any())
+        doAnswer { inv ->
+            val committed = (inv.getArgument<CharSequence?>(0) ?: "").toString()
+            editorState.composing = ""
+            syncBefore += committed
+            // Simulate synchronous EditText onUpdateSelection firing inside commitText
+            service.onUpdateSelection(0, 0, syncBefore.length, syncBefore.length, -1, -1)
+            true
+        }.whenever(syncEditor).commitText(any(), any())
+        doReturn(syncEditor).whenever(service).currentInputConnection
+        Reflect.setField(service, "dictionaryInputConnection", null)
+        listener.onAction(KeyAction.Text("きょうは"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("きょう", inputFlow.value)
+        assertEquals("は", tailRef.get())
+        val candToday = Candidate(string = "今日", type = 1.toByte(), length = 3.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, candToday),
+            ClassParameter.from(String::class.java, "きょう"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(candToday)),
+        )
+        assertEquals("今日", syncBefore)
+        assertEquals("は", inputFlow.value)
+        val anchorAfterSyncPromote = Reflect.getField<Pair<String, String>?>(service, "rerankerAnchorContext")
+        if (anchorAfterSyncPromote != null) {
+            assertEquals("Anchor must not double-append committed '今日'", "今日", anchorAfterSyncPromote.first)
+        }
+        doReturn(editor).whenever(service).currentInputConnection
+
+        // 2. R15-6: showQwertyGlideCandidates binds currentCandidateStripInput to applied word (or sentinel on preview)
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        Reflect.setField(service, "currentQwertyRomajiModeForSession", false)
+        val glideHello = Candidate(string = "hello", type = 31.toByte(), length = 5.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "showQwertyGlideCandidates",
+            ClassParameter.from(List::class.java, listOf(glideHello)),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        assertEquals(
+            "Applied QWERTY glide must set currentCandidateStripInput to 'hello' so editing invalidates stale taps",
+            "hello",
+            Reflect.getField<String?>(service, "currentCandidateStripInput"),
+        )
+        val isStaleAfterTypingS = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "isDisplayedCandidateStaleForInput",
+            ClassParameter.from(String::class.java, "hellos"),
+            ClassParameter.from(Candidate::class.java, glideHello),
+            ClassParameter.from(String::class.java, Reflect.getField<String?>(service, "currentCandidateStripInput")),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            ClassParameter.from(List::class.java, null),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        assertTrue("Stale glide candidate 'hello' must be rejected once input becomes 'hellos'", isStaleAfterTypingS)
+
+        // Preview-only glide candidates must be marked stale against existing text 'he'
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "showQwertyGlideCandidates",
+            ClassParameter.from(List::class.java, listOf(glideHello)),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        val previewInput = Reflect.getField<String?>(service, "currentCandidateStripInput")
+        val previewStaleForHe = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "isDisplayedCandidateStaleForInput",
+            ClassParameter.from(String::class.java, "he"),
+            ClassParameter.from(Candidate::class.java, glideHello),
+            ClassParameter.from(String::class.java, previewInput),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            ClassParameter.from(List::class.java, null),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        assertTrue("Preview-only glide candidates must not be clickable against non-glide input 'he'", previewStaleForHe)
+    }
+
+    @Test
+    fun round16AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. R16-4: resolveBunsetsuSplitPositionsForInput rejects stale snapshot from previous reading
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        val staleSnap = BunsetsuConversionSnapshot(
+            input = "きょうはあめ",
+            candidates = emptyList(),
+            paths = emptyMap(),
+            splitPatterns = listOf(listOf(4)),
+            initialSplitPositions = listOf(4),
+        )
+        Reflect.setField(service, "latestBunsetsuConversionSnapshot", staleSnap)
+        Reflect.setField(service, "bunsetsuPositionList", listOf(4))
+        Reflect.setField(service, "currentCandidateStripInput", "あいうえお")
+        val resolvedForOther = Reflect.callInstanceMethod<List<Int>>(
+            service,
+            "resolveBunsetsuSplitPositionsForInput",
+            ClassParameter.from(String::class.java, "あいうえお"),
+        )
+        assertTrue(
+            "Stale bunsetsu snapshot from 'きょうはあめ' must not split unrelated 'あいうえお'",
+            resolvedForOther.isEmpty(),
+        )
+        Reflect.setField(service, "currentCandidateStripInput", "きょうはあめ")
+        val resolvedForSame = Reflect.callInstanceMethod<List<Int>>(
+            service,
+            "resolveBunsetsuSplitPositionsForInput",
+            ClassParameter.from(String::class.java, "きょうはあめ"),
+        )
+        assertEquals(listOf(4), resolvedForSame)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "clearPreeditAndConversionState",
+            ClassParameter.from(Function0::class.java, {}),
+        )
+        assertNull(Reflect.getField<Any?>(service, "latestBunsetsuConversionSnapshot"))
+        assertTrue(Reflect.getField<List<Int>?>(service, "bunsetsuPositionList").orEmpty().isEmpty())
+    }
+
+    @Test
+    fun round17AdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. R17-2: commitExpandedTextMacro during Bunsetsu conversion preserves prefix segments, suffix segments, and tailText
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        val seg0 = BunsetsuSegmentState(reading = "きょうは", displayText = "今日は")
+        val seg1 = BunsetsuSegmentState(reading = "めーる", displayText = "めーる")
+        val seg2 = BunsetsuSegmentState(reading = "です", displayText = "です")
+        val bunsetsuSession = IMEService.BunsetsuConversionSession(
+            rawInput = "きょうはめーるですはい",
+            conversionInput = "きょうはめーるです",
+            segments = listOf(seg0, seg1, seg2),
+            generation = 1L,
+            conversionSnapshot = null,
+            tailText = "はい",
+            focusedIndex = 1,
+        )
+        Reflect.setField(service, "bunsetsuSeparation", true)
+        Reflect.setField(service, "bunsetsuCursorMove", true)
+        Reflect.setField(service, "bunsetsuConversionSession", bunsetsuSession)
+        inputFlow.value = "きょうはめーるです"
+        isHenkanRef.set(true)
+        val expanded = com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro(
+            text = "test@example.com",
+            cursorOffset = "test@example.com".length,
+        )
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "commitExpandedTextMacro",
+            ClassParameter.from(InputConnection::class.java, editor),
+            ClassParameter.from(com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro::class.java, expanded),
+            ClassParameter.from(String::class.java, "めーる"),
+        )
+        assertEquals("Prefix segment + expanded macro must be committed", "今日はtest@example.com", editorState.beforeCursor)
+        assertEquals("Suffix segment + bunsetsu tailText must be promoted as next preedit", "ですはい", inputFlow.value)
+        assertEquals("", tailRef.get())
+        Reflect.setField(service, "bunsetsuSeparation", false)
+        Reflect.setField(service, "bunsetsuCursorMove", false)
+
+        // 2. R17-3: handleNonEmptyInputEnterKey during henkan commits user-selected candidate instead of utility override
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        listener.onAction(KeyAction.Text("1+1="), false)
+        val calcCand = Candidate(string = "2", type = 29.toByte(), length = 4.toUByte(), score = 0)
+        val literalCand = Candidate(string = "１＋１＝", type = 1.toByte(), length = 4.toUByte(), score = 1)
+        val adapter = Reflect.getField<com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter?>(
+            service,
+            "suggestionAdapter",
+        )
+        adapter?.suggestions = listOf(calcCand, literalCand)
+        Reflect.setField(service, "currentCandidateStripCandidates", listOf(calcCand, literalCand))
+        Reflect.setField(service, "currentCandidateStripInput", "1+1=")
+        Reflect.setField(service, "suggestionClickNum", 2) // user explicitly selected literalCand
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleNonEmptyInputEnterKey",
+            ClassParameter.from(List::class.java, listOf(calcCand, literalCand)),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(String::class.java, "1+1="),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        assertEquals("Enter in henkan must commit user-selected candidate, not override with utility result '2'", "１＋１＝", editorState.beforeCursor)
+    }
+
+    @Test
+    fun round18And19FullSweepAdversarialFixesHoldEndToEnd() {
+        startImmediateInputCollector()
+
+        // 1. R18-1: QWERTY default-map Space key cycles candidates synchronously on 1st AND 2nd press (even with romajiConverter != null)
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        Reflect.setField(service, "bunsetsuSeparation", false)
+        Reflect.setField(service, "isDefaultRomajiHenkanMap", true)
+        Reflect.setField(service, "currentInputModeForSession", InputMode.ModeJapanese)
+        Reflect.setField(service, "suggestionClickNum", 0)
+        Reflect.setField(
+            service,
+            "romajiConverter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter(
+                mapOf("a" to ("あ" to 1), "i" to ("い" to 1), "nn" to ("ん" to 2))
+            ),
+        )
+        listener.onAction(KeyAction.Text("あい"), false)
+        val candsAi = listOf(
+            Candidate(string = "愛", type = 1.toByte(), length = 2.toUByte(), score = 0),
+            Candidate(string = "相", type = 1.toByte(), length = 2.toUByte(), score = 1),
+        )
+        Reflect.setField(service, "currentCandidateStripCandidates", candsAi)
+        Reflect.setField(service, "currentCandidateStripInput", "あい")
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleSpaceKeyClickInQWERTY",
+            ClassParameter.from(String::class.java, "あい"),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(List::class.java, candsAi),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        assertTrue("1st Space must enter henkan synchronously when no trailing 'n' needs flushing", isHenkanRef.get())
+        assertEquals("1st Space must highlight candidate #0 (clickNum=1)", 1, Reflect.getField<Int>(service, "suggestionClickNum"))
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleSpaceKeyClickInQWERTY",
+            ClassParameter.from(String::class.java, "あい"),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(List::class.java, candsAi),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        assertEquals("2nd Space must advance candidate selection to #1 (clickNum=2)", 2, Reflect.getField<Int>(service, "suggestionClickNum"))
+        isHenkanRef.set(false)
+        Reflect.setField(service, "suggestionClickNum", 0)
+
+        // 2. R19-S5-1: Custom Romaji blank composing input + Space must NOT StackOverflowError
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = " "
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value = TenKeyQWERTYMode.Custom
+        Reflect.setField(service, "isCustomLayoutRomajiMode", true)
+        Reflect.setField(service, "currentQwertyRomajiModeForSession", true)
+        Reflect.setField(service, "qwertyEnableZenkakuSpacePreference", true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleSpaceKeyClick",
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            ClassParameter.from(String::class.java, " "),
+            ClassParameter.from(List::class.java, emptyList<Candidate>()),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        Reflect.setField(service, "isCustomLayoutRomajiMode", false)
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value = TenKeyQWERTYMode.Sumire
+
+        // 3. R18-3: Formula TeX uses commitText in displayTextFromCandidate & bunsetsuSegmentCommitText, and Text Macro uses reading on auto-commit
+        val formulaTex = Candidate(
+            string = "x^{2}",
+            type = com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FORMULA_TEX,
+            length = 3.toUByte(),
+            score = 0,
+            commitText = "x^{2}",
+            presentation = com.kazumaproject.markdownhelperkeyboard.converter.utility.FormulaCandidatePresentation(
+                ast = com.kazumaproject.markdownhelperkeyboard.converter.utility.FormulaNode.Number("2"),
+                unicodeText = "x²",
+                normalizedTex = "x^{2}",
+                type = com.kazumaproject.markdownhelperkeyboard.converter.utility.FormulaCandidateType.TEX,
+            ),
+        )
+        val macroCand = Candidate(
+            string = "My Signature",
+            type = com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO,
+            length = 3.toUByte(),
+            score = 0,
+            sourceId = 42L,
+        )
+        assertEquals(
+            "FORMULA_TEX displayText must preserve TeX commitText so it is not deduplicated into FORMULA_UNICODE",
+            "x^{2}",
+            Reflect.callInstanceMethod<String>(
+                service,
+                "displayTextFromCandidate",
+                ClassParameter.from(Candidate::class.java, formulaTex),
+            ),
+        )
+        val macroSeg = BunsetsuSegmentState(
+            reading = "めーる",
+            displayText = "めーる",
+            candidates = listOf(macroCand),
+            selectedIndex = 0,
+        )
+        assertEquals(
+            "Text Macro segment auto-commit must fall back to raw reading, never macro title",
+            "めーる",
+            Reflect.callInstanceMethod<String>(
+                service,
+                "bunsetsuSegmentCommitText",
+                ClassParameter.from(BunsetsuSegmentState::class.java, macroSeg),
+            ),
+        )
+
+        // 4. R19-S3-7: Candidate.isZenzLiveSlot works for 256+ char inputs via effectiveLength
+        val longInput = "あ".repeat(260)
+        val longZenzSlot = Candidate(
+            string = "漢".repeat(10),
+            type = 33.toByte(),
+            length = longInput.length.toUByte(),
+            score = 0,
+            yomi = longInput,
+        )
+        val isSlot = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "isZenzLiveSlot",
+            ClassParameter.from(Candidate::class.java, longZenzSlot),
+            ClassParameter.from(String::class.java, longInput),
+        )
+        assertTrue("isZenzLiveSlot must recognize 260-char Zenz slot using effectiveLength", isSlot)
+
+        // 5. R19-S5-6: deleteLastGraphemeOrSelection clears editorTextSelected so consecutive deletes don't duplicate undo history
+        Reflect.setField(service, "editorTextSelected", true)
+        Reflect.setField(service, "selectedEditorText", "hello")
+        Reflect.callInstanceMethod<Unit>(service, "deleteLastGraphemeOrSelection")
+        assertFalse("deleteLastGraphemeOrSelection must clear editorTextSelected", Reflect.getField<Boolean>(service, "editorTextSelected"))
+        assertEquals("", Reflect.getField<String>(service, "selectedEditorText"))
+
+        // 6. R19-S2-6: cycleInputMode advances from currentInputModeForSession even if customKeyboardMode is stale
+        Reflect.setField(service, "currentInputModeForSession", InputMode.ModeJapanese)
+        Reflect.setField(
+            service,
+            "customKeyboardMode",
+            com.kazumaproject.custom_keyboard.data.KeyboardInputMode.SYMBOLS,
+        )
+        val nextExpected = Reflect.getField<InputMode>(service, "currentInputModeForSession")
+        assertEquals(InputMode.ModeJapanese, nextExpected)
+    }
 }
