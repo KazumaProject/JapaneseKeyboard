@@ -2447,6 +2447,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) 2 else 1
         return text.dropLast(dropLen)
     }
+
+    private fun isValidUtf16SplitBoundary(text: String, position: Int): Boolean {
+        if (position !in 1 until text.length) return false
+        return !(Character.isLowSurrogate(text[position]) && Character.isHighSurrogate(text[position - 1]))
+    }
     private var physicalCandidateCompositionSession: PhysicalCandidateCompositionSession? = null
     private var physicalCandidateCompositionGeneration: Long = 0L
     private var pendingPhysicalCandidatePreviewGeneration: Long? = null
@@ -25159,7 +25164,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         splitPositions: List<Int>
     ): List<Int> {
         return splitPositions
-            .filter { it in 1 until input.length }
+            .filter { isValidUtf16SplitBoundary(input, it) }
             .distinct()
             .sorted()
     }
@@ -30399,7 +30404,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val selectedType = selectedCandidate.type.toInt()
             val partialSuffix =
                 if ((selectedType == 5 || selectedType == 7 || selectedType == 8) &&
-                    selectedCandidate.effectiveLength in 1 until inputString.value.length
+                    isValidUtf16SplitBoundary(inputString.value, selectedCandidate.effectiveLength)
                 ) {
                     inputString.value.substring(selectedCandidate.effectiveLength)
                 } else {
@@ -30481,7 +30486,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
             }
 
-            currentInput.length > candidateLength && candidateLength > 0 -> {
+            isValidUtf16SplitBoundary(currentInput, candidateLength) -> {
                 recordCandidateLearning(
                     currentInputMode = currentMode,
                     originalReading = currentInput + stringInTail.get(),
@@ -30585,7 +30590,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         val candidateLength = candidate.effectiveLength
         val candidateString = candidate.commitText
-        if (candidateLength in 1 until insertString.length) {
+        if (isValidUtf16SplitBoundary(insertString, candidateLength)) {
             val existingTail = stringInTail.get()
             recordCandidateLearning(
                 currentInputMode = currentInputMode,
@@ -34004,10 +34009,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         val position = bunsetsuPositionList?.firstOrNull()
-
-        if (position != null && stringInTail.get().isEmpty()) {
+        val split = if (position != null && stringInTail.get().isEmpty()) {
             // 区切り位置がある場合：文字列を分割する
-            val split = preeditState.splitAt(input = insertString, position = position) {
+            preeditState.splitAt(input = insertString, position = position) {
                 beginHenkan()
                 henkanPressedWithBunsetsuDetect = true
                 bunsetsuPositionList?.let {
@@ -34016,11 +34020,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
             }
-            if (split != null) {
-                Timber.d(
-                    "handleJapaneseModeSpaceKeyWithBunsetsu called: $bunsetsuPositionList | head: ${split.input}, tail: ${split.tail} $stringInTail"
-                )
-            }
+        } else {
+            null
+        }
+
+        if (split != null) {
+            Timber.d(
+                "handleJapaneseModeSpaceKeyWithBunsetsu called: $bunsetsuPositionList | head: ${split.input}, tail: ${split.tail} $stringInTail"
+            )
         } else {
             beginHenkan()
             suggestionClickNum += 1
@@ -34063,18 +34070,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         val position = bunsetsuPositionList?.firstOrNull()
-
-        if (position != null && stringInTail.get().isEmpty()) {
+        val split = if (position != null && stringInTail.get().isEmpty()) {
             // 区切り位置がある場合：文字列を分割する
-            val split = preeditState.splitAt(input = insertString, position = position) {
+            preeditState.splitAt(input = insertString, position = position) {
                 beginHenkan()
                 henkanPressedWithBunsetsuDetect = true
             }
-            if (split != null) {
-                Timber.d(
-                    "handleJapaneseModeSpaceKeyWithBunsetsu called: $bunsetsuPositionList | head: ${split.input}, tail: ${split.tail} $stringInTail"
-                )
-            }
+        } else {
+            null
+        }
+
+        if (split != null) {
+            Timber.d(
+                "handleJapaneseModeSpaceKeyWithBunsetsu called: $bunsetsuPositionList | head: ${split.input}, tail: ${split.tail} $stringInTail"
+            )
         } else {
             beginHenkan()
             suggestionClickNum += 1
@@ -35615,7 +35624,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val suggestionLength = nextSuggestion.effectiveLength
         val partialPreviewSuffix =
             if ((candidateType == 5 || candidateType == 7 || candidateType == 8) &&
-                suggestionLength in 1 until insertString.length
+                isValidUtf16SplitBoundary(insertString, suggestionLength)
             ) {
                 insertString.substring(suggestionLength)
             } else {

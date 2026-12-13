@@ -2762,4 +2762,61 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals("AFTER", editorState.afterCursor)
         assertEquals("えお", tailRef.get())
     }
+
+    @Test
+    fun staleOrMidSurrogateBunsetsuSplitFallsBackToNormalConversionAndNeverSplitsEmoji() {
+        startImmediateInputCollector()
+
+        // 1. Stale bunsetsuPositionList ([4] while input was deleted to 3 chars "きょう") falls back to normal conversion
+        listener.onAction(KeyAction.Text("きょう"), false)
+        Reflect.setField(service, "bunsetsuSeparation", true)
+        Reflect.setField(service, "bunsetsuCursorMove", false)
+        Reflect.setField(service, "bunsetsuPositionList", listOf(4, 7))
+        val cands = listOf(Candidate(string = "今日", type = 1.toByte(), length = 3.toUByte(), score = 0))
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleJapaneseModeSpaceKeyWithBunsetsu",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(List::class.java, cands),
+            ClassParameter.from(String::class.java, "きょう"),
+        )
+        assertTrue("Stale bunsetsu split must fall back to normal conversion instead of swallowing Space", isHenkanRef.get())
+        assertEquals("今日", editorState.composing.toString())
+        assertEquals("", tailRef.get())
+
+        // 2. sanitizeSplitPositions filters out mid-surrogate-pair index 2 in "あ😀い" (length 4: あ[0], high[1], low[2], い[3])
+        val sanitized = Reflect.callInstanceMethod<List<Int>>(
+            service,
+            "sanitizeSplitPositions",
+            ClassParameter.from(String::class.java, "あ😀い"),
+            ClassParameter.from(List::class.java, listOf(0, 1, 2, 3, 4)),
+        )
+        assertEquals(listOf(1, 3), sanitized)
+
+        // 3. Mid-surrogate partial candidate length (2 on "あ😀い") never produces lone surrogates in preview or commit
+        editorState.reset()
+        isHenkanRef.set(false)
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あ😀い"), false)
+        val midSurrogateCand = Candidate(string = "亜", type = 5.toByte(), length = 2.toUByte(), score = 0)
+        Reflect.setField(service, "suggestionClickNum", 1)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSuggestionComposingText",
+            ClassParameter.from(List::class.java, listOf(midSurrogateCand)),
+            ClassParameter.from(String::class.java, "あ😀い"),
+        )
+        assertEquals("亜", editorState.composing.toString())
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handlePartialOrExcessLength",
+            ClassParameter.from(String::class.java, "あ😀い"),
+            ClassParameter.from(Candidate::class.java, midSurrogateCand),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+        )
+        assertEquals("亜", editorState.beforeCursor)
+        assertEquals("", tailRef.get())
+    }
 }
