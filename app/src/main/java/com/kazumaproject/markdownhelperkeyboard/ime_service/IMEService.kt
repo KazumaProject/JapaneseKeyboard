@@ -2370,7 +2370,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val inputString = _inputString.asStateFlow()
     private var stringInTail = AtomicReference("")
     private var suppressEmptyInputTailComposingWrite = false
-    private var isSyntheticPartialPreviewTail = false
     private var pendingTailPromotionAfterCommit = false
     private val preeditState = PreeditCompositionState(
         inputFlow = _inputString,
@@ -2382,8 +2381,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isHenkan.set(false)
         henkanPressedWithBunsetsuDetect = false
         suggestionClickNum = 0
-        isFirstClickHasStringTail = false
-        isSyntheticPartialPreviewTail = false
         pendingTailPromotionAfterCommit = false
         suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
     }
@@ -2416,8 +2413,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun clearInputPreservingTailForCommit() {
-        pendingTailPromotionAfterCommit =
-            stringInTail.get().isNotEmpty() && !isSyntheticPartialPreviewTail
+        pendingTailPromotionAfterCommit = stringInTail.get().isNotEmpty()
         suppressEmptyInputTailComposingWrite = true
         try {
             _inputString.update { "" }
@@ -4237,8 +4233,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 finishComposingText()
                 updateSuggestionsForFloatingCandidate(emptyList())
                 preeditState.transition(nextInput = tail, nextTail = "") {
-                    isFirstClickHasStringTail = false
-                    isSyntheticPartialPreviewTail = false
                     pendingTailPromotionAfterCommit = false
                 }
                 listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
@@ -4673,7 +4667,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         forwardDeleteCoordinator.cancel()
         // Finish the old composition before changing targets; never transfer it to another field.
         flickInputPreviewCoordinator.cancel(restore = true)
-        finishComposingText()
+        finishActiveComposingAndClearPreedit()
         cancelPrelaunchedCoreQuery()
         candidateRequestTracker.invalidate()
         candidateRefreshCoordinator.invalidate { propagateCancelRevision(it.cancelRevision) }
@@ -10462,7 +10456,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val shouldPromoteTail = pendingTailPromotionAfterCommit &&
             hasTail &&
             !caretTop &&
-            !isSyntheticPartialPreviewTail &&
             _inputString.value.isEmpty()
         pendingTailPromotionAfterCommit = false
 
@@ -11997,8 +11990,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 commitText(commitWord, 1)
                 updateSuggestionsForFloatingCandidate(emptyList())
                 preeditState.transition(nextInput = subString, nextTail = "") {
-                    isFirstClickHasStringTail = false
-                    isSyntheticPartialPreviewTail = false
                     pendingTailPromotionAfterCommit = false
                 }
                 listAdapter.updateHighlightPosition(-1)
@@ -16038,7 +16029,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
 
     private fun showUserTemplateListPopup() {
-        if (inputString.value.isNotEmpty()) return
+        if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) return
         val request = beginKeyboardPopupRequest() ?: return
         ioScope.launch {
             try {
@@ -16063,7 +16054,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun showCurrentDateListPopup() {
-        if (inputString.value.isNotEmpty()) return
+        if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) return
         val request = beginKeyboardPopupRequest() ?: return
         val dates = createDateStrings(Calendar.getInstance())
         showKeyboardSelectionList(request, dates, "dates") { position -> commitText(dates[position], 1) }
@@ -20200,7 +20191,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * 入力フィールドの全文を全選択する
      */
     private fun selectAllText() {
-        if (inputString.value.isNotEmpty()) return
+        if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) return
         val request = ExtractedTextRequest()
         // 必要に応じて request.flags を設定（デフォルトで OK）
         val extracted: ExtractedText? = getExtractedText(request, 0)
@@ -20254,35 +20245,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun cancelHenkanByLongPressDeleteKey() {
         val insertString = inputString.value
-        val hadTailBeforeHenkan = isFirstClickHasStringTail
-        val selectedIndex = (suggestionClickNum - 1).coerceAtLeast(0)
-        val selectedSuggestion = suggestionAdapter?.suggestions?.getOrNull(selectedIndex)
 
         deleteKeyLongKeyPressed.set(true)
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-        suggestionClickNum = 0
-        isFirstClickHasStringTail = false
+        resetPreeditConversionFlags()
         isContinuousTapInputEnabled.set(true)
         lastFlickConvertedNextHiragana.set(true)
-        isHenkan.set(false)
-        henkanPressedWithBunsetsuDetect = false
         clearBunsetsuConversionSession()
 
-        val currentTail = stringInTail.get()
-        val wasSyntheticPartialTail = isSyntheticPartialPreviewTail || (
-            !hadTailBeforeHenkan &&
-                selectedSuggestion != null &&
-                selectedSuggestion.type.toInt() in setOf(5, 7, 8) &&
-                selectedSuggestion.effectiveLength in 1 until insertString.length &&
-                currentTail == insertString.substring(selectedSuggestion.effectiveLength)
-            )
-        isSyntheticPartialPreviewTail = false
-        val spannableString = if (wasSyntheticPartialTail) {
-            stringInTail.set("")
-            SpannableString(insertString)
-        } else {
-            SpannableString(insertString + currentTail)
-        }
+        val spannableString = SpannableString(insertString + stringInTail.get())
         setComposingTextAfterEdit(
             inputString = insertString,
             spannableString = spannableString,
@@ -25808,7 +25778,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) {
             currentHighlightIndex = RecyclerView.NO_POSITION
         }
-        isFirstClickHasStringTail = false
         return rawInput
     }
 
@@ -25981,8 +25950,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             updateSuggestionsForFloatingCandidate(emptyList())
             currentHighlightIndex = RecyclerView.NO_POSITION
         }
-        isFirstClickHasStringTail = false
-        isSyntheticPartialPreviewTail = false
         pendingTailPromotionAfterCommit = false
         preeditState.transition(nextInput = tailText, nextTail = "") {
             clearBunsetsuConversionSession()
@@ -26026,7 +25993,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) return
 
         if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
-            finishComposingText()
+            finishActiveComposingAndClearPreedit()
         }
         clearDirectCommitCompositionState("forced qwerty english direct input")
     }
@@ -26061,7 +26028,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             DirectCommitTransition.CLEAR -> clearDirectCommitCompositionState("direct commit $reason")
             DirectCommitTransition.FINISH_AND_CLEAR -> {
                 // commitText would replace the editor's active composing span.
-                finishComposingText()
+                finishActiveComposingAndClearPreedit()
                 clearDirectCommitCompositionState("direct commit $reason")
             }
         }
@@ -29347,6 +29314,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         if (decision !is QwertyGlidePreviousCandidateCommitDecision.Commit) return
 
+        stringInTail.set("")
+        pendingTailPromotionAfterCommit = false
         beginBatchEdit()
         try {
             setComposingText("", 0)
@@ -29355,7 +29324,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } finally {
             endBatchEdit()
         }
-        stringInTail.set("")
         currentQwertyGlideCompositionText = null
         resetFlagsSuggestionClick()
     }
@@ -29761,8 +29729,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             updateSuggestionsForFloatingCandidate(emptyList())
             currentHighlightIndex = RecyclerView.NO_POSITION
         }
-        isFirstClickHasStringTail = false
-        isSyntheticPartialPreviewTail = false
         pendingTailPromotionAfterCommit = false
         val previousInput = inputString.value
         preeditState.transition(
@@ -30066,8 +30032,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastFlickConvertedNextHiragana.set(true)
         isContinuousTapInputEnabled.set(true)
         suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-        isFirstClickHasStringTail = false
-        isSyntheticPartialPreviewTail = false
         clearBunsetsuConversionSession()
         conversionLearningSession.cancel()
     }
@@ -30355,8 +30319,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             val selectedType = selectedCandidate.type.toInt()
             val partialSuffix =
-                if (!isSyntheticPartialPreviewTail &&
-                    (selectedType == 5 || selectedType == 7 || selectedType == 8) &&
+                if ((selectedType == 5 || selectedType == 7 || selectedType == 8) &&
                     selectedCandidate.effectiveLength in 1 until inputString.value.length
                 ) {
                     inputString.value.substring(selectedCandidate.effectiveLength)
@@ -30544,8 +30507,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val candidateLength = candidate.effectiveLength
         val candidateString = candidate.commitText
         if (insertString.length > candidateLength) {
-            val existingTail = if (isSyntheticPartialPreviewTail) "" else stringInTail.get()
-            isSyntheticPartialPreviewTail = false
+            val existingTail = stringInTail.get()
             recordCandidateLearning(
                 currentInputMode = currentInputMode,
                 originalReading = insertString + existingTail,
@@ -30557,10 +30519,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
             stringInTail.set(insertString.substring(candidateLength) + existingTail)
         } else if (insertString.length < candidateLength) {
-            if (isSyntheticPartialPreviewTail) {
-                stringInTail.set("")
-                isSyntheticPartialPreviewTail = false
-            }
             recordPredictionCandidateLearningIfEligible(
                 insertString = insertString,
                 candidate = candidate,
@@ -30576,6 +30534,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (candidate.string.isNotBlank() && stringInTail.get().isEmpty()) {
             rememberZeroQueryKeyAfterCommit(candidate.string)
         }
+        stringInTail.set("")
+        pendingTailPromotionAfterCommit = false
         beginBatchEdit()
         try {
             setComposingText("", 0)
@@ -30584,7 +30544,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } finally {
             endBatchEdit()
         }
-        stringInTail.set("")
         currentQwertyGlideCompositionText = null
         resetFlagsSuggestionClick()
         consumePendingZeroQueryAfterCommit()
@@ -30594,12 +30553,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidate: Candidate, insertString: String, currentInputMode: InputMode, position: Int
     ) {
         Timber.d("processCandidate ${candidate.type.toInt()} ${insertString.length == candidate.effectiveLength}")
-        if (isSyntheticPartialPreviewTail) {
-            // A synthetic tail only previews the suffix of the active partial candidate;
-            // clear it before committing any candidate so full/prediction/special commits never duplicate it.
-            stringInTail.set("")
-            isSyntheticPartialPreviewTail = false
-        }
         val qwertyGlideDecision = QwertyGlideCommitPolicy.resolveTapCommitDecision(
             candidate = candidate,
             insertString = insertString
@@ -30924,8 +30877,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isSpaceKeyLongPressed = false
         onKeyboardSwitchLongPressUp = false
         suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-        isFirstClickHasStringTail = false
-        isSyntheticPartialPreviewTail = false
         lastCandidate = ""
         _keyboardSymbolViewState.update { SymbolKeyboardState() }
         conversionLearningSession.cancel()
@@ -31069,8 +31020,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         restoreKeyboardFromFullSuggestionViewIfNeeded()
         suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
         suggestionAdapterFull?.updateHighlightPosition(RecyclerView.NO_POSITION)
-        isFirstClickHasStringTail = false
-        isSyntheticPartialPreviewTail = false
         clearBunsetsuConversionSession()
         if (stringInTail.get().isEmpty()) {
             clearSuggestionStateAfterCommit()
@@ -31099,8 +31048,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastFlickConvertedNextHiragana.set(true)
         isContinuousTapInputEnabled.set(true)
         suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-        isFirstClickHasStringTail = false
-        isSyntheticPartialPreviewTail = false
         clearBunsetsuConversionSession()
         _inputString.update { "" }
         refreshReconversionUi()
@@ -31140,8 +31087,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastFlickConvertedNextHiragana.set(true)
         isContinuousTapInputEnabled.set(true)
         suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-        isFirstClickHasStringTail = false
-        isSyntheticPartialPreviewTail = false
         clearBunsetsuConversionSession()
     }
 
@@ -34217,22 +34162,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (stringInTail.get().isNotEmpty()) {
             stringInTail.set("")
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
-            suggestionClickNum = 0
-            suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-            isFirstClickHasStringTail = false
-            isSyntheticPartialPreviewTail = false
+            resetPreeditConversionFlags()
             finishComposingText()
             setComposingText("", 0)
         } else {
             setEnterKeyPress()
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
-            suggestionClickNum = 0
-            suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-            isFirstClickHasStringTail = false
-            isSyntheticPartialPreviewTail = false
+            resetPreeditConversionFlags()
         }
         refreshCandidateStripContent(
             candidatesShown = false,
@@ -34253,22 +34188,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (stringInTail.get().isNotEmpty()) {
             stringInTail.set("")
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
-            suggestionClickNum = 0
-            suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-            isFirstClickHasStringTail = false
-            isSyntheticPartialPreviewTail = false
+            resetPreeditConversionFlags()
             finishComposingText()
             setComposingText("", 0)
         } else {
             commitText("\n", 1)
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
-            suggestionClickNum = 0
-            suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-            isFirstClickHasStringTail = false
-            isSyntheticPartialPreviewTail = false
+            resetPreeditConversionFlags()
         }
         refreshCandidateStripContent(
             candidatesShown = false,
@@ -34285,22 +34210,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (stringInTail.get().isNotEmpty()) {
             stringInTail.set("")
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
-            suggestionClickNum = 0
-            suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-            isFirstClickHasStringTail = false
-            isSyntheticPartialPreviewTail = false
+            resetPreeditConversionFlags()
             finishComposingText()
             setComposingText("", 0)
         } else {
             setEnterKeyPress()
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
-            suggestionClickNum = 0
-            suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-            isFirstClickHasStringTail = false
-            isSyntheticPartialPreviewTail = false
+            resetPreeditConversionFlags()
         }
         setDrawableToEnterKeyCorrespondingToImeOptionsFloating(floatingKeyboardLayoutBinding)
     }
@@ -35366,11 +35281,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isContinuousTapInputEnabled.set(false)
         if (isHenkan.get()) {
             clearBunsetsuConversionSession()
-            isHenkan.set(false)
-            henkanPressedWithBunsetsuDetect = false
-            suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-            isFirstClickHasStringTail = false
-            isSyntheticPartialPreviewTail = false
+            resetPreeditConversionFlags()
             stringInTail.set("")
             finishComposingText()
             setComposingText("", 0)
@@ -35532,14 +35443,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
-    private var isFirstClickHasStringTail = false
-
     private fun setSuggestionComposingText(suggestions: List<Candidate>, insertString: String) {
-        if (suggestionClickNum == 1 && stringInTail.get().isNotEmpty()) {
-            isFirstClickHasStringTail = true
-        }
-
-        Timber.d("setSuggestionComposingText: $isFirstClickHasStringTail $suggestionClickNum ${stringInTail.get()}")
+        Timber.d("setSuggestionComposingText: $suggestionClickNum ${stringInTail.get()}")
 
         val index = resolveNonLoadingCandidateIndex(
             suggestions = suggestions,
@@ -35553,10 +35458,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val nextSuggestion = suggestions[index]
         val candidateType = nextSuggestion.type.toInt()
         if (nextSuggestion.type == CANDIDATE_TYPE_TEXT_MACRO) {
-            if (isSyntheticPartialPreviewTail) {
-                stringInTail.set("")
-                isSyntheticPartialPreviewTail = false
-            }
             applyComposingText(
                 text = insertString + stringInTail.get(),
                 highlightLength = insertString.length,
@@ -35574,47 +35475,30 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
             return
         }
+        if (candidateType == 15) {
+            val (correctedReading) = nextSuggestion.string.correctReading()
+            val fullText = correctedReading + stringInTail.get()
+            applyComposingText(
+                text = fullText,
+                highlightLength = correctedReading.length,
+                backgroundColor = if (customComposingTextPreference == true) {
+                    inputConversionBackgroundColor
+                        ?: getColor(com.kazumaproject.core.R.color.orange)
+                } else {
+                    getColor(com.kazumaproject.core.R.color.orange)
+                },
+                textColor = if (customComposingTextPreference == true) {
+                    inputConversionTextColor
+                } else {
+                    null
+                }
+            )
+            return
+        }
         val suggestionText = nextSuggestion.string
         val suggestionLength = nextSuggestion.effectiveLength
-        if (candidateType == 5 || candidateType == 7 || candidateType == 8) {
-            if (suggestionLength in 1 until insertString.length) {
-                if (!isFirstClickHasStringTail && (stringInTail.get().isEmpty() || isSyntheticPartialPreviewTail)) {
-                    stringInTail.set(insertString.substring(suggestionLength))
-                    isSyntheticPartialPreviewTail = true
-                }
-            } else if (isSyntheticPartialPreviewTail) {
-                stringInTail.set("")
-                isSyntheticPartialPreviewTail = false
-            }
-        } else {
-            if (isSyntheticPartialPreviewTail) {
-                stringInTail.set("")
-                isSyntheticPartialPreviewTail = false
-            }
-            if (candidateType == 15) {
-                val (correctedReading) = nextSuggestion.string.correctReading()
-                val fullText = correctedReading + stringInTail
-                applyComposingText(
-                    text = fullText,
-                    highlightLength = correctedReading.length,
-                    backgroundColor = if (customComposingTextPreference == true) {
-                        inputConversionBackgroundColor
-                            ?: getColor(com.kazumaproject.core.R.color.orange)
-                    } else {
-                        getColor(com.kazumaproject.core.R.color.orange)
-                    },
-                    textColor = if (customComposingTextPreference == true) {
-                        inputConversionTextColor
-                    } else {
-                        null
-                    }
-                )
-                return
-            }
-        }
         val partialPreviewSuffix =
-            if (!isSyntheticPartialPreviewTail &&
-                (candidateType == 5 || candidateType == 7 || candidateType == 8) &&
+            if ((candidateType == 5 || candidateType == 7 || candidateType == 8) &&
                 suggestionLength in 1 until insertString.length
             ) {
                 insertString.substring(suggestionLength)

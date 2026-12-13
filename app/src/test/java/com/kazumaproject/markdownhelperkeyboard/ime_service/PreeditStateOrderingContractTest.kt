@@ -68,9 +68,7 @@ class PreeditStateOrderingContractTest {
                     val forbiddenAfterPublish =
                         next.contains("stringInTail.set(") ||
                             next.contains("isHenkan.set(") ||
-                            next.contains("beginHenkan(") ||
-                            next.contains("isSyntheticPartialPreviewTail =") ||
-                            next.contains("isFirstClickHasStringTail =")
+                            next.contains("beginHenkan(")
                     if (forbiddenAfterPublish) {
                         violations.add("Line ${i + 1} publishes _inputString before line ${j + 1}: $next")
                     }
@@ -111,20 +109,23 @@ class PreeditStateOrderingContractTest {
             source.contains("preeditState.promoteTail()"),
         )
         assertTrue(
-            "handlePartialOrExcessLength must guard against synthetic partial preview tail duplication",
-            source.contains("val existingTail = if (isSyntheticPartialPreviewTail) \"\" else stringInTail.get()"),
-        )
-        assertTrue(
             "floatingCandidateEnterPressed must atomically clear tail before promoting remaining reading",
             source.contains("preeditState.transition(nextInput = subString, nextTail = \"\")"),
         )
         assertTrue(
-            "processCandidate must clear synthetic partial preview tail before committing any candidate",
-            source.contains("if (isSyntheticPartialPreviewTail)"),
-        )
-        assertTrue(
             "applyEditorSelectionUpdate must gate tail promotion on pendingTailPromotionAfterCommit",
             source.contains("val shouldPromoteTail = pendingTailPromotionAfterCommit &&"),
+        )
+
+        // Structural disjointness invariant: candidate preview must NEVER mutate stringInTail
+        val previewStart = source.indexOf("private fun setSuggestionComposingText(")
+        assertTrue("Missing setSuggestionComposingText", previewStart >= 0)
+        val previewEnd = source.indexOf("private fun applyComposingText(", previewStart)
+        assertTrue("Missing applyComposingText after setSuggestionComposingText", previewEnd > previewStart)
+        val previewBody = source.substring(previewStart, previewEnd)
+        assertTrue(
+            "setSuggestionComposingText must never mutate stringInTail (keep input and tail strictly disjoint)",
+            !previewBody.contains("stringInTail.set("),
         )
     }
 }

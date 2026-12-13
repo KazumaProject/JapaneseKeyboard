@@ -855,7 +855,6 @@ class ConversionRangeAndTailStateRegressionTest {
         listener.onAction(KeyAction.MoveCursorLeft, false)
         listener.onAction(KeyAction.MoveCursorLeft, false)
         isHenkanRef.set(true)
-        Reflect.setField(service, "isFirstClickHasStringTail", true)
         Reflect.setField(service, "suggestionClickNum", 1)
 
         Reflect.callInstanceMethod<Unit>(service, "cancelHenkanByLongPressDeleteKey")
@@ -1133,7 +1132,6 @@ class ConversionRangeAndTailStateRegressionTest {
         listener.onAction(KeyAction.MoveCursorLeft, false)
         listener.onAction(KeyAction.MoveCursorLeft, false)
         isHenkanRef.set(true)
-        Reflect.setField(service, "isFirstClickHasStringTail", true)
         Reflect.setField(service, "suggestionClickNum", 1)
         Reflect.callInstanceMethod<Unit>(
             service,
@@ -1159,9 +1157,8 @@ class ConversionRangeAndTailStateRegressionTest {
             Candidate(string = "あいうえおかきく", type = 5.toByte(), length = 8.toUByte(), score = 0),
         )
         isHenkanRef.set(true)
-        Reflect.setField(service, "isFirstClickHasStringTail", false)
 
-        // Step 1: preview partial candidate -> "愛うえお" (synthetic tail = "うえお")
+        // Step 1: preview partial candidate -> "愛うえお" WITHOUT mutating stringInTail (stays disjoint "")
         Reflect.setField(service, "suggestionClickNum", 1)
         Reflect.callInstanceMethod<Unit>(
             service,
@@ -1170,7 +1167,7 @@ class ConversionRangeAndTailStateRegressionTest {
             ClassParameter.from(String::class.java, "あいうえお"),
         )
         assertEquals("愛うえお", editorState.composing.toString())
-        assertEquals("うえお", tailRef.get())
+        assertEquals("", tailRef.get())
 
         // Step 2: cycle to full candidate -> synthetic tail MUST be cleared ("愛飢お", NOT "愛飢おうえお")
         Reflect.setField(service, "suggestionClickNum", 2)
@@ -1203,7 +1200,6 @@ class ConversionRangeAndTailStateRegressionTest {
         listener.onAction(KeyAction.MoveCursorLeft, false)
         listener.onAction(KeyAction.MoveCursorLeft, false)
         isHenkanRef.set(true)
-        Reflect.setField(service, "isFirstClickHasStringTail", true)
         Reflect.setField(service, "suggestionClickNum", 1)
         val macroCandidate = Candidate(
             string = "MACRO",
@@ -1260,7 +1256,6 @@ class ConversionRangeAndTailStateRegressionTest {
         val partialCandidate = Candidate(string = "愛", type = 5.toByte(), length = 2.toUByte(), score = 0)
         adapter.suggestions = listOf(partialCandidate)
         isHenkanRef.set(true)
-        Reflect.setField(service, "isFirstClickHasStringTail", false)
         Reflect.setField(service, "suggestionClickNum", 1)
 
         Reflect.callInstanceMethod<Unit>(
@@ -1270,7 +1265,7 @@ class ConversionRangeAndTailStateRegressionTest {
             ClassParameter.from(String::class.java, "あいう"),
         )
         assertEquals("愛う", editorState.composing.toString())
-        assertEquals("う", tailRef.get())
+        assertEquals("", tailRef.get())
 
         // Enter commits "愛" and promotes remaining "う" (NOT "うう"!)
         Reflect.callInstanceMethod<Unit>(
@@ -1303,7 +1298,6 @@ class ConversionRangeAndTailStateRegressionTest {
 
         adapter.suggestions = listOf(partialCandidate)
         isHenkanRef.set(true)
-        Reflect.setField(service, "isFirstClickHasStringTail", true)
         Reflect.setField(service, "suggestionClickNum", 1)
         Reflect.callInstanceMethod<Unit>(
             service,
@@ -1342,7 +1336,6 @@ class ConversionRangeAndTailStateRegressionTest {
         listener.onAction(KeyAction.MoveCursorLeft, false)
         val correctionCandidate = Candidate(string = "愛\tあい", type = 15.toByte(), length = 3.toUByte(), score = 0)
         isHenkanRef.set(true)
-        Reflect.setField(service, "isFirstClickHasStringTail", true)
         Reflect.setField(service, "suggestionClickNum", 1)
         Reflect.callInstanceMethod<Unit>(
             service,
@@ -1621,8 +1614,6 @@ class ConversionRangeAndTailStateRegressionTest {
             tailRef.set("")
             inputFlow.value = ""
             isHenkanRef.set(false)
-            Reflect.setField(service, "isFirstClickHasStringTail", false)
-            Reflect.setField(service, "isSyntheticPartialPreviewTail", false)
             Reflect.setField(service, "suggestionClickNum", 0)
             val full = seed.input + seed.tail
             if (full.isNotEmpty()) {
@@ -1802,10 +1793,8 @@ class ConversionRangeAndTailStateRegressionTest {
             tailRef.set("")
             inputFlow.value = ""
             isHenkanRef.set(false)
-            Reflect.setField(service, "isFirstClickHasStringTail", false)
-            Reflect.setField(service, "isSyntheticPartialPreviewTail", false)
 
-            // 1. Type "あいうえお" and preview partial candidate "愛"(len=2) -> synthetic tail "うえお"
+            // 1. Type "あいうえお" and preview partial candidate "愛"(len=2) -> tail stays disjoint ""
             listener.onAction(KeyAction.Text("あいうえお"), false)
             isHenkanRef.set(true)
             Reflect.setField(service, "suggestionClickNum", 1)
@@ -1816,7 +1805,7 @@ class ConversionRangeAndTailStateRegressionTest {
                 ClassParameter.from(String::class.java, "あいうえお"),
             )
             assertEquals("愛うえお", editorState.composing.toString())
-            assertEquals("うえお", tailRef.get())
+            assertEquals("", tailRef.get())
 
             // 2. Tap full / prediction / reading-correction candidate directly from candidate bar
             Reflect.callInstanceMethod<Unit>(
@@ -1875,7 +1864,6 @@ class ConversionRangeAndTailStateRegressionTest {
         listener.onAction(KeyAction.Text("あいうえお"), false)
         val partialCandidate = Candidate(string = "愛", type = 5.toByte(), length = 2.toUByte(), score = 0)
         isHenkanRef.set(true)
-        Reflect.setField(service, "isFirstClickHasStringTail", false)
         Reflect.setField(service, "suggestionClickNum", 1)
         Reflect.callInstanceMethod<Unit>(
             service,
