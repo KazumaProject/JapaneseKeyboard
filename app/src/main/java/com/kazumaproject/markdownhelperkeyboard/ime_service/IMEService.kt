@@ -18528,7 +18528,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     KeyAction.SwitchToNextIme -> {
                         if (!onKeyboardSwitchLongPressUp) {
                             switchNextKeyboard()
-                            preeditState.clear()
+                            preeditState.clear {
+                                isHenkan.set(false)
+                                henkanPressedWithBunsetsuDetect = false
+                            }
                             finishComposingText()
                             setComposingText("", 0)
                         }
@@ -28667,7 +28670,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         QWERTYKey.QWERTYKeySwitchDefaultLayout -> {
                             if (!onKeyboardSwitchLongPressUp) {
                                 switchNextKeyboard()
-                                preeditState.clear()
+                                preeditState.clear {
+                                    isHenkan.set(false)
+                                    henkanPressedWithBunsetsuDetect = false
+                                }
                                 finishComposingText()
                                 setComposingText("", 0)
                                 clearQwertySwitchNumberKeyReturnSource()
@@ -29727,6 +29733,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentHighlightIndex = RecyclerView.NO_POSITION
         }
         isFirstClickHasStringTail = false
+        val previousInput = inputString.value
         preeditState.transition(
             nextInput = nextInput,
             nextTail = if (nextInput.isEmpty()) "" else stringInTail.get(),
@@ -29735,8 +29742,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         if (nextInput.isNotEmpty()) {
-            scope.launch {
-                processInputString(nextInput, mainView)
+            // Only re-invoke processInputString when StateFlow deduplicated an unchanged value;
+            // otherwise Main.immediate collection already processed nextInput once.
+            if (previousInput == nextInput) {
+                scope.launch {
+                    processInputString(nextInput, mainView)
+                }
             }
         } else {
             if (shouldRememberZeroQuery) {

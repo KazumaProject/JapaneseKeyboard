@@ -31,18 +31,32 @@ class PreeditStateOrderingContractTest {
                 line.contains("_inputString.update") || line.contains("_inputString.value =")
             if (!publishesInput) continue
 
-            // Scan subsequent statements within the same brace block (up to 12 lines).
+            // Scan subsequent statements within the same enclosing block (including nested `if` blocks,
+            // up to 12 lines), stopping when leaving the block or entering a sibling branch (`else` / `->`).
             var braceDepth = line.count { it == '{' } - line.count { it == '}' }
+            var insideUpdateLambda = braceDepth > 0
             val maxLookahead = (i + 12).coerceAtMost(lines.lastIndex)
             for (j in (i + 1)..maxLookahead) {
                 val next = lines[j].trim()
                 if (next.startsWith("//")) continue
-                // Stop if we left the enclosing block or entered a new branch/function.
                 if (braceDepth < 0) break
-                if (next.startsWith("}") && braceDepth == 0) break
-                if (next.startsWith("private fun ") || next.startsWith("override fun ") || next.startsWith("fun ")) break
-
                 if (braceDepth == 0) {
+                    if (
+                        next.startsWith("}") ||
+                        next.startsWith("else") ||
+                        next.startsWith("catch") ||
+                        next.startsWith("finally") ||
+                        next.contains("->") ||
+                        next.startsWith("private fun ") ||
+                        next.startsWith("override fun ") ||
+                        next.startsWith("fun ") ||
+                        next.startsWith("return")
+                    ) {
+                        break
+                    }
+                }
+
+                if (!insideUpdateLambda && braceDepth >= 0) {
                     val forbiddenAfterPublish =
                         next.contains("stringInTail.set(") ||
                             next.contains("isHenkan.set(") ||
@@ -53,6 +67,9 @@ class PreeditStateOrderingContractTest {
                 }
 
                 braceDepth += next.count { it == '{' } - next.count { it == '}' }
+                if (insideUpdateLambda && braceDepth <= 0) {
+                    insideUpdateLambda = false
+                }
             }
         }
 
