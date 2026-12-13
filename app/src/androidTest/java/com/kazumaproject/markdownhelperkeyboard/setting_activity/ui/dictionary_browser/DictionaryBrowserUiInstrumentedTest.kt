@@ -69,18 +69,29 @@ class DictionaryBrowserUiInstrumentedTest {
             await("Settings not ready", ::activityReady)
             fun host() = activity.supportFragmentManager.findFragmentById(R.id.nav_host_fragment_activity_main) as NavHostFragment
             main { host().navController.navigate(R.id.navigation_setting) }
-            lateinit var entry: View
-            await("New management entry missing") {
-                val group = activity.findViewById<ViewGroup>(R.id.setting_home_management_list)
+            lateinit var dictionaryRow: View
+            await("Gboard dictionary category entry missing") {
+                val group = activity.findViewById<ViewGroup>(R.id.setting_home_category_list)
                 val text = group?.let { descendants(it).filterIsInstance<TextView>().firstOrNull { label ->
-                    label.text.toString() == context.getString(R.string.dictionary_browser_title)
+                    label.text.toString() == context.getString(R.string.settings_gboard_cat_dictionary)
                 } } ?: return@await false
                 var clickable: View = text
                 while (!clickable.isClickable && clickable.parent is View) clickable = clickable.parent as View
-                entry = clickable
+                dictionaryRow = clickable
                 true
             }
-            main { assertTrue(entry.performClick()) }
+            main { assertTrue(dictionaryRow.performClick()) }
+            lateinit var browserPref: androidx.preference.Preference
+            await("Dictionary browser entry missing in dictionary settings") {
+                val current = host().childFragmentManager.fragments
+                    .filterIsInstance<com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.DictionaryPreferenceFragment>()
+                    .firstOrNull { it.isResumed } ?: return@await false
+                val pref = current.findPreference<androidx.preference.Preference>("dictionary_browser_preference")
+                    ?: return@await false
+                browserPref = pref
+                true
+            }
+            main { browserPref.performClick() }
             lateinit var fragment: DictionaryBrowserFragment
             lateinit var model: DictionaryBrowserViewModel
             fun browserReady(): Boolean {

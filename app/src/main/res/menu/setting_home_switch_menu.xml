@@ -3,8 +3,20 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <item
+        android:id="@+id/setting_home_search_button"
+        android:icon="@drawable/baseline_search_24"
+        android:title="@string/setting_home_search_content_description"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/action_setting_release_notes"
+        android:icon="@drawable/ic_gboard_notifications_24"
+        android:title="@string/release_notes_menu_title"
+        app:showAsAction="always" />
+
+    <item
         android:id="@+id/action_switch_setting_home"
         android:title="@string/setting_switch_to_legacy_home"
-        app:showAsAction="ifRoom" />
+        app:showAsAction="never" />
 
 </menu>

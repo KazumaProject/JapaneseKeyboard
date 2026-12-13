@@ -777,31 +777,135 @@ object SettingDestinations {
     )
 
     fun homeCategories(context: Context): List<SettingDestination> {
-        val existing = categories(context).associateBy { it.key }
-        fun route(key: String, title: Int, summary: Int, id: Int, icon: Int, category: SettingCategory) =
-            destination(key, context.getString(title), context.getString(summary), category, emptyList(), id, icon)
+        fun route(
+            key: String,
+            title: Int,
+            summary: Int,
+            id: Int,
+            icon: Int,
+            category: SettingCategory,
+        ) = destination(
+            key = key,
+            title = context.getString(title),
+            summary = context.getString(summary),
+            category = category,
+            keywords = emptyList(),
+            destinationId = id,
+            iconRes = icon,
+        )
         return buildList {
-            add(existing.getValue("setting_route_optimization"))
-            existing["setting_route_nazuna_preferences"]?.let(::add)
-            add(route("settings_home_keyboard_list", R.string.settings_keyboard_list, R.string.settings_keyboard_list_summary,
-                R.id.keyboardSelectionFragment, CoreR.drawable.keyboard_24px, SettingCategory.INPUT_METHOD))
-            add(existing.getValue("setting_route_keyboard_display").copy(title = context.getString(R.string.settings_appearance_title), summary = context.getString(R.string.settings_appearance_summary)))
-            add(route("settings_home_input_flick", R.string.settings_input_flick_title, R.string.settings_input_flick_summary,
-                R.id.inputFlickPreferenceFragment, CoreR.drawable.input_24px, SettingCategory.INPUT_METHOD))
-            add(existing.getValue("setting_route_candidate_conversion"))
-            add(existing.getValue("setting_route_operation_feedback").copy(title = context.getString(R.string.settings_sound_title), summary = context.getString(R.string.settings_sound_summary),
-                destination = SettingDestinationType.NavDestination(R.id.legacyCommonSectionFragment, "settings_common_feedback")))
-            add(existing.getValue("setting_route_dictionary").copy(title = context.getString(R.string.settings_dictionary_title), summary = context.getString(R.string.settings_dictionary_summary)))
-            add(existing.getValue("setting_route_clipboard_shortcut"))
-            add(route("settings_home_ai_voice", if (AppVariantConfig.hasZenz || AppVariantConfig.hasGemma) R.string.settings_ai_voice_title else R.string.setting_category_voice_input_title,
-                if (AppVariantConfig.hasZenz || AppVariantConfig.hasGemma) R.string.settings_ai_voice_summary else R.string.setting_category_voice_input_summary,
-                R.id.aiVoicePreferenceFragment, CoreR.drawable.settings_voice_24px, SettingCategory.VOICE_INPUT))
-            add(route("settings_home_external", R.string.settings_external_title, R.string.settings_external_summary,
-                R.id.externalKeyboardPreferenceFragment, CoreR.drawable.keyboard_24px, SettingCategory.INPUT_METHOD))
-            add(existing.getValue("setting_route_conversion_engine"))
-            add(existing.getValue("setting_route_advanced"))
-            add(existing.getValue("setting_route_backup"))
-            add(existing.getValue("setting_route_app_info"))
+            add(
+                route(
+                    key = "settings_home_keyboard_list",
+                    title = R.string.settings_gboard_cat_keyboard,
+                    summary = R.string.settings_keyboard_list_summary,
+                    id = R.id.keyboardSelectionFragment,
+                    icon = CoreR.drawable.keyboard_24px,
+                    category = SettingCategory.INPUT_METHOD,
+                )
+            )
+            add(
+                route(
+                    key = "settings_home_input_flick",
+                    title = R.string.settings_gboard_cat_preferences,
+                    summary = R.string.settings_input_flick_summary,
+                    id = R.id.inputFlickPreferenceFragment,
+                    icon = R.drawable.ic_gboard_tune_24,
+                    category = SettingCategory.OPERATION_FEEDBACK,
+                )
+            )
+            add(
+                route(
+                    key = "setting_route_keyboard_display",
+                    title = R.string.settings_gboard_cat_theme,
+                    summary = R.string.settings_appearance_summary,
+                    id = R.id.keyboardDisplayPreferenceFragment,
+                    icon = R.drawable.ic_gboard_palette_24,
+                    category = SettingCategory.KEYBOARD_DISPLAY,
+                )
+            )
+            add(
+                route(
+                    key = "setting_route_candidate_conversion",
+                    title = R.string.settings_gboard_cat_text_correction,
+                    summary = R.string.setting_category_candidate_conversion_summary,
+                    id = R.id.candidateConversionPreferenceFragment,
+                    icon = R.drawable.ic_gboard_auto_fix_24,
+                    category = SettingCategory.CANDIDATE_CONVERSION,
+                )
+            )
+            if (CandidateRerankerProvider.isSupported || AppVariantConfig.hasZenz || AppVariantConfig.hasGemma) {
+                add(
+                    route(
+                        key = "setting_route_ai_conversion",
+                        title = R.string.settings_gboard_cat_ai,
+                        summary = R.string.setting_category_ai_conversion_summary,
+                        id = R.id.aiConversionPreferenceFragment,
+                        icon = CoreR.drawable.lightbulb_24dp,
+                        category = SettingCategory.AI_CONVERSION,
+                    )
+                )
+            }
+            add(
+                route(
+                    key = "setting_route_dictionary",
+                    title = R.string.settings_gboard_cat_dictionary,
+                    summary = R.string.settings_dictionary_summary,
+                    id = R.id.dictionaryPreferenceFragment,
+                    icon = CoreR.drawable.dictionary_24px,
+                    category = SettingCategory.DICTIONARY,
+                )
+            )
+            add(
+                route(
+                    key = "setting_route_clipboard_shortcut",
+                    title = R.string.settings_gboard_cat_clipboard,
+                    summary = R.string.setting_category_clipboard_shortcut_summary,
+                    id = R.id.clipboardShortcutPreferenceFragment,
+                    icon = CoreR.drawable.content_paste_24px,
+                    category = SettingCategory.CLIPBOARD_SHORTCUT,
+                )
+            )
+            add(
+                route(
+                    key = "setting_route_voice_input",
+                    title = R.string.settings_gboard_cat_voice,
+                    summary = R.string.setting_category_voice_input_summary,
+                    id = R.id.voiceInputPreferenceFragment,
+                    icon = CoreR.drawable.settings_voice_24px,
+                    category = SettingCategory.VOICE_INPUT,
+                )
+            )
+            add(
+                route(
+                    key = "settings_home_external",
+                    title = R.string.settings_gboard_cat_external,
+                    summary = R.string.settings_external_summary,
+                    id = R.id.externalKeyboardPreferenceFragment,
+                    icon = CoreR.drawable.keyboard_command_key_24px,
+                    category = SettingCategory.INPUT_METHOD,
+                )
+            )
+            add(
+                route(
+                    key = "setting_route_advanced",
+                    title = R.string.settings_gboard_cat_advanced,
+                    summary = R.string.setting_category_advanced_summary,
+                    id = R.id.advancedPreferenceFragment,
+                    icon = CoreR.drawable.baseline_settings_24,
+                    category = SettingCategory.ADVANCED,
+                )
+            )
+            add(
+                route(
+                    key = "setting_route_app_info",
+                    title = R.string.settings_gboard_cat_about,
+                    summary = R.string.setting_category_app_info_summary,
+                    id = R.id.generalInfoPreferenceFragment,
+                    icon = R.drawable.ic_gboard_info_24,
+                    category = SettingCategory.APP_INFO,
+                )
+            )
         }
     }
 
@@ -940,6 +1044,7 @@ object SettingDestinations {
             "setting_route_clipboard_shortcut" -> R.id.clipboardShortcutPreferenceFragment
             "setting_route_operation_feedback" -> R.id.operationFeedbackPreferenceFragment
             "setting_route_general_info" -> R.id.generalInfoPreferenceFragment
+            "setting_route_release_notes" -> R.id.releaseNotesFragment
             "setting_route_backup" -> R.id.generalInfoPreferenceFragment
             "setting_route_app_info" -> R.id.generalInfoPreferenceFragment
             "setting_route_advanced" -> R.id.advancedPreferenceFragment
