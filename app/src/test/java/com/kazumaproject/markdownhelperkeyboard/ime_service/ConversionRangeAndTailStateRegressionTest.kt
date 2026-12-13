@@ -2591,11 +2591,11 @@ class ConversionRangeAndTailStateRegressionTest {
             ClassParameter.from(String::class.java, "abc"),
             ClassParameter.from(String::class.java, " "),
         )
-        assertEquals("abc de", editorState.beforeCursor)
+        assertEquals("abc de", editorState.fullText())
+        assertEquals("abc ", editorState.beforeCursor)
+        assertEquals("de", editorState.afterCursor)
         assertEquals("", inputFlow.value)
         assertEquals("", tailRef.get())
-        // Extracted length before commit was 5 ("abcde"), tail length was 2 ("de") -> 5 - 2 + 1 = 4 (right after "abc ")
-        assertEquals(4 to 4, lastSetSelection)
         syncCommitCallbackEnabled = false
     }
 
