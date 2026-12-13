@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.junit.After
@@ -631,7 +632,7 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals(2, editorState.highlightBoundary())
         assertEquals(4, editorState.underlineEnd())
 
-        // 2. commitUtilityCandidate with non-empty tail
+        // 2. commitUtilityCandidate with non-empty tail preserves tail for promotion instead of dropping it
         editorState.reset()
         Reflect.callInstanceMethod<Unit>(
             service,
@@ -639,13 +640,19 @@ class ConversionRangeAndTailStateRegressionTest {
             ClassParameter.from(String::class.java, "42"),
         )
         assertEquals("", inputFlow.value)
-        assertEquals("", tailRef.get())
+        assertEquals("くけ", tailRef.get())
         assertEquals("42", editorState.fullText())
         assertEquals("", editorState.composing.toString())
         assertFalse(editorState.composingHistory.contains("くけ"))
+        service.onUpdateSelection(0, 0, 2, 2, -1, -1)
+        assertEquals("くけ", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("くけ", editorState.composing.toString())
 
         // 3. setKeyTouch while in Henkan mode with tail
         editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
         listener.onAction(KeyAction.Text("あいうえお"), false)
         listener.onAction(KeyAction.MoveCursorLeft, false)
         listener.onAction(KeyAction.MoveCursorLeft, false)
@@ -2436,5 +2443,323 @@ class ConversionRangeAndTailStateRegressionTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun synchronousOnUpdateSelectionInsideCommitTextNeverWipesPromotedTailOrCorruptsCursor() {
+        startImmediateInputCollector()
+
+        // Install an InputConnection that fires onUpdateSelection SYNCHRONOUSLY inside commitText,
+        // matching real editors (e.g. BaseInputConnection / EditText / WebView).
+        var lastSetSelection: Pair<Int, Int>? = null
+        var syncCommitCallbackEnabled = true
+        val syncEditor = mock<InputConnection>().also { ic ->
+            doAnswer { true }.whenever(ic).beginBatchEdit()
+            doAnswer { true }.whenever(ic).endBatchEdit()
+            doAnswer { inv ->
+                val text = inv.getArgument<CharSequence?>(0) ?: ""
+                editorState.composing = text
+                editorState.composingSetCount += 1
+                editorState.composingHistory.add(text.toString())
+                true
+            }.whenever(ic).setComposingText(any(), any())
+            doAnswer {
+                editorState.beforeCursor += editorState.composing.toString()
+                editorState.composing = ""
+                true
+            }.whenever(ic).finishComposingText()
+            doAnswer { inv ->
+                val text = inv.getArgument<CharSequence?>(0) ?: ""
+                val newCursorPos = inv.getArgument<Int>(1)
+                editorState.composing = ""
+                if (newCursorPos > 0) {
+                    editorState.beforeCursor += text.toString()
+                } else {
+                    editorState.afterCursor = text.toString() + editorState.afterCursor
+                }
+                if (syncCommitCallbackEnabled) {
+                    val pos = editorState.beforeCursor.length
+                    service.onUpdateSelection(0, 0, pos, pos, -1, -1)
+                }
+                true
+            }.whenever(ic).commitText(any(), any())
+            doAnswer { inv ->
+                lastSetSelection = inv.getArgument<Int>(0) to inv.getArgument<Int>(1)
+                true
+            }.whenever(ic).setSelection(any(), any())
+            doAnswer {
+                android.view.inputmethod.ExtractedText().apply {
+                    text = editorState.fullText()
+                    selectionStart = editorState.fullText().length
+                    selectionEnd = editorState.fullText().length
+                }
+            }.whenever(ic).getExtractedText(any(), any())
+        }
+        doReturn(syncEditor).whenever(service).currentInputConnection
+
+        // 1. setEnterKeyAction with "あいう・えお" and sync onUpdateSelection inside commitText
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        val fullCand = Candidate(string = "愛飢", type = 1.toByte(), length = 3.toUByte(), score = 0)
+        isHenkanRef.set(true)
+        Reflect.setField(service, "suggestionClickNum", 1)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setEnterKeyAction",
+            ClassParameter.from(List::class.java, listOf(fullCand)),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(String::class.java, "あいう"),
+        )
+        assertFalse(isHenkanRef.get())
+        assertEquals("愛飢", editorState.beforeCursor)
+        assertEquals("えお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("えお", editorState.composing.toString())
+
+        // 2. setCandidateClick with "あいう・えお" and partial candidate "愛"(len=2) + sync onUpdateSelection
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        val partialCand = Candidate(string = "愛", type = 5.toByte(), length = 2.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, partialCand),
+            ClassParameter.from(String::class.java, "あいう"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(partialCand)),
+        )
+        assertEquals("愛", editorState.beforeCursor)
+        assertEquals("うえお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("うえお", editorState.composing.toString())
+
+        // 3. setSpaceKeyActionEnglishAndNumberNotEmpty with "abc・de" + sync onUpdateSelection preserves exact cursor pos
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        lastSetSelection = null
+        listener.onAction(KeyAction.Text("abcde"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSpaceKeyActionEnglishAndNumberNotEmpty",
+            ClassParameter.from(String::class.java, "abc"),
+            ClassParameter.from(String::class.java, " "),
+        )
+        assertEquals("abc de", editorState.beforeCursor)
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        // Extracted length before commit was 5 ("abcde"), tail length was 2 ("de") -> 5 - 2 + 1 = 4 (right after "abc ")
+        assertEquals(4 to 4, lastSetSelection)
+        syncCommitCallbackEnabled = false
+    }
+
+    @Test
+    fun physicalSessionClearAndPreviewNeverResurrectOrClobberTail() {
+        startImmediateInputCollector()
+
+        // Enable physical floating candidate path and create an active session with non-empty trailingText
+        val physFlow = Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable")
+        physFlow.tryEmit(true)
+
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("あいう", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+
+        val partialItem = CandidateItem(word = "愛", length = 2.toUByte(), fullLength = 2)
+        val composition = Reflect.callInstanceMethod<Any?>(
+            service,
+            "resolvePhysicalCandidateComposition",
+            ClassParameter.from(CandidateItem::class.java, partialItem),
+            ClassParameter.from(String::class.java, "あいう"),
+            ClassParameter.from(String::class.java, "preview"),
+        )
+        assertTrue("Expected resolved physical composition", composition != null)
+        // Disjointness invariant: preview MUST NOT mutate stringInTail to "うえお"
+        assertEquals("えお", tailRef.get())
+
+        // 1. clearPreeditAndConversionState must NOT resurrect "えお" via inputString.collect -> clearPhysicalCandidateCompositionSession
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "clearPreeditAndConversionState",
+            ClassParameter.from(Function0::class.java, { Unit }),
+        )
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+
+        // 2. Partial commit via handlePartialOrExcessLength while physical session is active must NOT clobber "うえお" with "えお"
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        Reflect.callInstanceMethod<Any?>(
+            service,
+            "resolvePhysicalCandidateComposition",
+            ClassParameter.from(CandidateItem::class.java, partialItem),
+            ClassParameter.from(String::class.java, "あいう"),
+            ClassParameter.from(String::class.java, "preview"),
+        )
+        val partialCand = Candidate(string = "愛", type = 5.toByte(), length = 2.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handlePartialOrExcessLength",
+            ClassParameter.from(String::class.java, "あいう"),
+            ClassParameter.from(Candidate::class.java, partialCand),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+        )
+        assertEquals("愛", editorState.beforeCursor)
+        assertEquals("", inputFlow.value)
+        // Partial remainder "う" + existing tail "えお" must survive intact!
+        assertEquals("うえお", tailRef.get())
+    }
+
+    @Test
+    fun unwrittenPendingTailIsCommittedInsteadOfLostBeforeAsyncOnUpdateSelection() {
+        startImmediateInputCollector()
+
+        // Scenario A: finishActiveComposingAndClearPreedit (e.g. onFinishInputView / voice / emoji) before async onUpdateSelection
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        val fullCand = Candidate(string = "愛飢", type = 1.toByte(), length = 3.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, fullCand),
+            ClassParameter.from(String::class.java, "あいう"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(fullCand)),
+        )
+        // Before async onUpdateSelection: "愛飢" committed, "えお" is pending in stringInTail (NOT in editor yet)
+        assertEquals("愛飢", editorState.beforeCursor)
+        assertEquals("", editorState.composing.toString())
+        assertEquals("えお", tailRef.get())
+
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "finishActiveComposingAndClearPreedit",
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            ClassParameter.from(Function0::class.java, { Unit }),
+        )
+        assertEquals("愛飢えお", editorState.fullText())
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+
+        // Scenario B: handleEmptyInputEnterKey & forceNewLine before async onUpdateSelection
+        for (methodName in listOf("handleEmptyInputEnterKey", "forceNewLine")) {
+            editorState.reset()
+            tailRef.set("")
+            inputFlow.value = ""
+            listener.onAction(KeyAction.Text("あいうえお"), false)
+            listener.onAction(KeyAction.MoveCursorLeft, false)
+            listener.onAction(KeyAction.MoveCursorLeft, false)
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "setCandidateClick",
+                ClassParameter.from(Candidate::class.java, fullCand),
+                ClassParameter.from(String::class.java, "あいう"),
+                ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+                ClassParameter.from(Int::class.javaPrimitiveType, 0),
+                ClassParameter.from(List::class.java, listOf(fullCand)),
+            )
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                methodName,
+                ClassParameter.from(MainLayoutBinding::class.java, binding),
+            )
+            assertEquals("$methodName must commit unwritten pending tail", "愛飢えお", editorState.fullText())
+            assertEquals("", inputFlow.value)
+            assertEquals("", tailRef.get())
+        }
+    }
+
+    @Test
+    fun utilityCandidateCommitLastHenkanCandidateCancelAndDeleteAfterCursorPreserveTail() {
+        startImmediateInputCollector()
+
+        // 1. commitUtilityCandidate preserves stringInTail instead of wiping it
+        listener.onAction(KeyAction.Text("1+1えお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("1+1", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "commitUtilityCandidate",
+            ClassParameter.from(String::class.java, "2"),
+        )
+        assertEquals("2", editorState.beforeCursor)
+        assertEquals("えお", tailRef.get())
+        service.onUpdateSelection(0, 0, 1, 1, -1, -1)
+        assertEquals("えお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("えお", editorState.composing.toString())
+
+        // 2. handleHenkanModeEnterKey confirms the LAST highlighted candidate (suggestionClickNum == suggestions.size)
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あいう"), false)
+        val cands = listOf(
+            Candidate(string = "第一", type = 1.toByte(), length = 3.toUByte(), score = 0),
+            Candidate(string = "第二", type = 1.toByte(), length = 3.toUByte(), score = 0),
+            Candidate(string = "第三", type = 1.toByte(), length = 3.toUByte(), score = 0),
+        )
+        isHenkanRef.set(true)
+        Reflect.setField(service, "suggestionClickNum", 3) // 1-based index for last candidate "第三"
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleHenkanModeEnterKey",
+            ClassParameter.from(List::class.java, cands),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(String::class.java, "あいう"),
+        )
+        assertEquals("第三", editorState.beforeCursor)
+
+        // 3. cancelFloatingCandidateConversion without physical session preserves stringInTail
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "cancelFloatingCandidateConversion",
+            ClassParameter.from(String::class.java, "あいう"),
+        )
+        assertEquals("あいうえお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あいうえお", editorState.composing.toString())
+
+        // 4. deleteWordOrSymbolsAfterCursor in TAIL_ONLY state must not delete committed text after cursor
+        editorState.reset()
+        editorState.afterCursor = "AFTER"
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("えお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "deleteWordOrSymbolsAfterCursor",
+            ClassParameter.from(String::class.java, ""),
+        )
+        assertEquals("AFTER", editorState.afterCursor)
+        assertEquals("えお", tailRef.get())
     }
 }

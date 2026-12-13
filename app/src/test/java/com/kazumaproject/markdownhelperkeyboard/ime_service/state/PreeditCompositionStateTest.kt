@@ -117,6 +117,16 @@ class PreeditCompositionStateTest {
             assertEquals(expected, state.input)
             assertEquals(original, state.fullText)
         }
+
+        // splitAt must reject mid-surrogate-pair offsets ("あ😀い" has surrogate pair at indices 1..2)
+        val emojiSnap = PreeditSnapshot(input = "あ😀い", tail = "")
+        assertEquals(emojiSnap, emojiSnap.splitAt(2))
+        val flow = MutableStateFlow("あ😀い")
+        val tail = AtomicReference("")
+        val ctrl = PreeditCompositionState(flow, tail)
+        assertNull(ctrl.splitAt("あ😀い", 2))
+        assertEquals("あ😀い", flow.value)
+        assertEquals("", tail.get())
     }
 
     @Test

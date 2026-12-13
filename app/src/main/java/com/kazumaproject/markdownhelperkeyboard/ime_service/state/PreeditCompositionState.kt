@@ -50,10 +50,13 @@ data class PreeditSnapshot(
 
     /**
      * Splits [input] at [position] when [tail] is empty, placing the suffix into [tail].
-     * Preserves [fullText] identically.
+     * Preserves [fullText] identically and never splits inside a UTF-16 surrogate pair.
      */
     fun splitAt(position: Int): PreeditSnapshot {
         if (tail.isNotEmpty() || position !in 1 until input.length) return this
+        if (Character.isLowSurrogate(input[position]) && Character.isHighSurrogate(input[position - 1])) {
+            return this
+        }
         return PreeditSnapshot(
             input = input.substring(0, position),
             tail = input.substring(position),
@@ -160,6 +163,9 @@ internal class PreeditCompositionState(
     ): PreeditSnapshot? {
         val currentTail = getTail()
         if (currentTail.isNotEmpty() || position !in 1 until input.length) return null
+        if (Character.isLowSurrogate(input[position]) && Character.isHighSurrogate(input[position - 1])) {
+            return null
+        }
         val next = PreeditSnapshot(input = input, tail = "").splitAt(position)
         return apply(next, beforePublish)
     }

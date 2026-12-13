@@ -138,5 +138,34 @@ class PreeditStateOrderingContractTest {
             "displayComposingTextInHardwareKeyboardConnected must never mutate stringInTail",
             !hwPreviewBody.contains("stringInTail.set("),
         )
+
+        // Physical candidate session preview & teardown must NEVER mutate stringInTail
+        val physClearStart = source.indexOf("private fun clearPhysicalCandidateCompositionSession(")
+        assertTrue("Missing clearPhysicalCandidateCompositionSession", physClearStart >= 0)
+        val physClearEnd = source.indexOf("private fun beginPhysicalCandidateCompositionSession(", physClearStart)
+        assertTrue("Missing beginPhysicalCandidateCompositionSession", physClearEnd > physClearStart)
+        assertTrue(
+            "clearPhysicalCandidateCompositionSession must never mutate/resurrect stringInTail",
+            !source.substring(physClearStart, physClearEnd).contains("stringInTail.set("),
+        )
+
+        val physResolveStart = source.indexOf("private fun resolvePhysicalCandidateComposition(")
+        assertTrue("Missing resolvePhysicalCandidateComposition", physResolveStart >= 0)
+        val physResolveEnd = source.indexOf("private fun commitPhysicalCandidate(", physResolveStart)
+        assertTrue("Missing commitPhysicalCandidate", physResolveEnd > physResolveStart)
+        assertTrue(
+            "resolvePhysicalCandidateComposition must never mutate stringInTail during preview",
+            !source.substring(physResolveStart, physResolveEnd).contains("stringInTail.set("),
+        )
+
+        // Delete-after-cursor-until-symbol must guard TAIL_ONLY state
+        val delAfterStart = source.indexOf("private fun deleteWordOrSymbolsAfterCursor(")
+        assertTrue("Missing deleteWordOrSymbolsAfterCursor", delAfterStart >= 0)
+        val delAfterEnd = source.indexOf("private fun deleteLongPress(", delAfterStart)
+        assertTrue("Missing deleteLongPress after deleteWordOrSymbolsAfterCursor", delAfterEnd > delAfterStart)
+        assertTrue(
+            "deleteWordOrSymbolsAfterCursor must guard stringInTail.get().isNotEmpty()",
+            source.substring(delAfterStart, delAfterEnd).contains("stringInTail.get().isNotEmpty()"),
+        )
     }
 }
