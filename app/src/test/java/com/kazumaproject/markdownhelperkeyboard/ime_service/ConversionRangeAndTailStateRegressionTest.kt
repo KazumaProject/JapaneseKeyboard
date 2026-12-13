@@ -229,7 +229,12 @@ class ConversionRangeAndTailStateRegressionTest {
             SettingCase("Default(TenKey) flickOnly=true", TenKeyQWERTYMode.Default, true, false),
             SettingCase("Default(TenKey) flickOnly=false", TenKeyQWERTYMode.Default, false, false),
             SettingCase("TenKeyQWERTY flickOnly=false", TenKeyQWERTYMode.TenKeyQWERTY, false, false),
+            SettingCase("TenKeyQWERTYRomaji flickOnly=false", TenKeyQWERTYMode.TenKeyQWERTYRomaji, false, false),
             SettingCase("Custom flickOnly=true", TenKeyQWERTYMode.Custom, true, false),
+            SettingCase("Gojuon flickOnly=true", TenKeyQWERTYMode.Gojuon, true, false),
+            SettingCase("Gojuon flickOnly=false", TenKeyQWERTYMode.Gojuon, false, false),
+            SettingCase("Morse flickOnly=false", TenKeyQWERTYMode.Morse, false, false),
+            SettingCase("Number flickOnly=true", TenKeyQWERTYMode.Number, true, false),
         )
 
         for (c in cases) {
@@ -920,5 +925,221 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals("", tailRef.get())
         assertEquals("", editorState.composing.toString())
         assertEquals("愛上お", editorState.fullText())
+    }
+
+    @Test
+    fun suppressSuggestionsPasswordModePreservesTailAcrossRangeResizeAndEnter() {
+        startImmediateInputCollector()
+        Reflect.setField(service, "suppressSuggestions", true)
+
+        listener.onAction(KeyAction.Text("abcde"), false)
+        assertEquals("abcde", editorState.composing.toString())
+
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("abc", inputFlow.value)
+        assertEquals("de", tailRef.get())
+        assertEquals("abcde", editorState.composing.toString())
+
+        listener.onAction(KeyAction.MoveCursorRight, false)
+        assertEquals("abcd", inputFlow.value)
+        assertEquals("e", tailRef.get())
+        assertEquals("abcde", editorState.composing.toString())
+
+        Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+        assertEquals("abcde", editorState.fullText())
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+    }
+
+    @Test
+    fun liveConversionStartLengthThresholdsAndToggleModePreserveAllText() {
+        startImmediateInputCollector()
+
+        for (flickOnly in listOf(true, false)) {
+            for (startLen in listOf(1, 2, 4)) {
+                editorState.reset()
+                tailRef.set("")
+                inputFlow.value = ""
+                isHenkanRef.set(false)
+                Reflect.setField(service, "isLiveConversionEnable", true)
+                Reflect.setField(service, "isFlickOnlyMode", flickOnly)
+                Reflect.setField(service, "liveConversionStartLength", startLen)
+                val label = "flickOnly=$flickOnly startLen=$startLen"
+
+                listener.onAction(KeyAction.Text("あいうえお"), false)
+                // Shrink down to 1 char (below threshold when startLen > 1)
+                repeat(4) { listener.onAction(KeyAction.MoveCursorLeft, false) }
+                assertEquals(label, "あ", inputFlow.value)
+                assertEquals(label, "いうえお", tailRef.get())
+
+                // Extend back across threshold to 4 chars ("あいうえ・お")
+                repeat(3) { listener.onAction(KeyAction.MoveCursorRight, false) }
+                assertEquals(label, "あいうえ", inputFlow.value)
+                assertEquals(label, "お", tailRef.get())
+
+                if (!flickOnly) {
+                    // Toggle mode writes pre-edit immediately even with Live Conversion ON
+                    assertEquals(label, "あいうえお", editorState.composing.toString())
+                    assertEquals(label, 4, editorState.highlightBoundary())
+                }
+
+                // Enter before live candidate arrives must never lose any character
+                Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+                assertEquals(label, "あいうえお", editorState.fullText())
+                assertEquals(label, "", inputFlow.value)
+                assertEquals(label, "", tailRef.get())
+            }
+        }
+    }
+
+    @Test
+    fun floatingModeAndLongPressLeftRightInterleavingPreserveAllText() {
+        startImmediateInputCollector()
+        Reflect.setField(service, "isKeyboardFloatingMode", true)
+        Reflect.setField(service, "isFlickOnlyMode", true)
+        Reflect.setField(service, "isLiveConversionEnable", false)
+
+        listener.onAction(KeyAction.Text("かきくけこ"), false)
+        assertEquals("かきくけこ", editorState.composing.toString())
+
+        // Long-press Left x4 via updateLeftInputString -> "か・きくけこ"
+        repeat(4) {
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "updateLeftInputString",
+                ClassParameter.from(String::class.java, inputFlow.value),
+            )
+            assertEquals("かきくけこ", editorState.composing.toString())
+        }
+        assertEquals("か", inputFlow.value)
+        assertEquals("きくけこ", tailRef.get())
+
+        // Long-press Right x2 via actionInRightKeyPressed(String) -> "かきく・けこ"
+        repeat(2) {
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "actionInRightKeyPressed",
+                ClassParameter.from(String::class.java, inputFlow.value),
+            )
+            assertEquals("かきくけこ", editorState.composing.toString())
+        }
+        assertEquals("かきく", inputFlow.value)
+        assertEquals("けこ", tailRef.get())
+        assertEquals(3, editorState.highlightBoundary())
+
+        // Long-press Left x3 to 0 -> "・かきくけこ"
+        repeat(3) {
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "updateLeftInputString",
+                ClassParameter.from(String::class.java, inputFlow.value),
+            )
+            assertEquals("かきくけこ", editorState.composing.toString())
+        }
+        assertEquals("", inputFlow.value)
+        assertEquals("かきくけこ", tailRef.get())
+
+        // Long-press Right x5 all the way to end -> "かきくけこ・"
+        repeat(5) {
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "actionInRightKeyPressed",
+                ClassParameter.from(String::class.java, inputFlow.value),
+            )
+            assertEquals("かきくけこ", editorState.composing.toString())
+        }
+        assertEquals("かきくけこ", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals(5, editorState.highlightBoundary())
+
+        Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+        assertEquals("かきくけこ", editorState.fullText())
+    }
+
+    @Test
+    fun englishSpaceKeyPhysicalBunsetsuSplitAndDeleteKeyHighlightSettingWorkWithTail() {
+        startImmediateInputCollector()
+
+        // 1. English/Number space key with non-empty input & tail
+        listener.onAction(KeyAction.Text("abcde"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSpaceKeyActionEnglishAndNumberNotEmpty",
+            ClassParameter.from(String::class.java, "abc"),
+            ClassParameter.from(String::class.java, " "),
+        )
+        assertFalse(isHenkanRef.get())
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("", editorState.composing.toString())
+        assertEquals("abc de", editorState.fullText())
+
+        // 2. English/Number space key with empty input & non-empty tail
+        editorState.reset()
+        listener.onAction(KeyAction.Text("de"), false)
+        repeat(2) { listener.onAction(KeyAction.MoveCursorLeft, false) }
+        assertEquals("", inputFlow.value)
+        assertEquals("de", tailRef.get())
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSpaceKeyActionEnglishAndNumberEmpty",
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("", editorState.composing.toString())
+        assertEquals(" de", editorState.fullText())
+
+        // 3. Physical keyboard bunsetsu split + cancelFloatingCandidateConversion
+        editorState.reset()
+        listener.onAction(KeyAction.Text("きょうはいいてんき"), false)
+        val splitApplied = Reflect.callInstanceMethod<Boolean>(
+            service,
+            "applyPhysicalBunsetsuSplit",
+            ClassParameter.from(String::class.java, "きょうはいいてんき"),
+            ClassParameter.from(List::class.java, listOf(4, 9)),
+        )
+        assertTrue(splitApplied)
+        assertTrue(isHenkanRef.get())
+        assertEquals("きょうは", inputFlow.value)
+        assertEquals("いいてんき", tailRef.get())
+        assertEquals("きょうはいいてんき", editorState.composing.toString())
+        assertEquals(4, editorState.highlightBoundary())
+
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "cancelFloatingCandidateConversion",
+            ClassParameter.from(String::class.java, "きょうはいいてんき"),
+        )
+        assertFalse(isHenkanRef.get())
+        assertEquals("きょうはいいてんき", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("きょうはいいてんき", editorState.composing.toString())
+
+        // 4. deleteKeyHighLight = false cancels Henkan on Delete tap and preserves real tail
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        Reflect.setField(service, "deleteKeyHighLight", false)
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        isHenkanRef.set(true)
+        Reflect.setField(service, "isFirstClickHasStringTail", true)
+        Reflect.setField(service, "suggestionClickNum", 1)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleDeleteKeyTap",
+            ClassParameter.from(String::class.java, inputFlow.value),
+            ClassParameter.from(List::class.java, emptyList<Candidate>()),
+        )
+        assertFalse(isHenkanRef.get())
+        assertEquals("あいう", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+        assertEquals("あいうえお", editorState.composing.toString())
     }
 }

@@ -24494,7 +24494,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 return
             }
             if (suppressSuggestions) {
-                setComposingText(string, 1)
+                setComposingText(string + stringInTail.get(), 1)
                 refreshReconversionUi()
                 return
             }
