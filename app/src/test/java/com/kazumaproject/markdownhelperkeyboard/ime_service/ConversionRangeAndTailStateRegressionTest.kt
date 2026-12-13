@@ -709,4 +709,216 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals(2, editorState.underlineEnd())
         tailRef.set("")
     }
+
+    @Test
+    fun zigzagRangeMovesSingleCharAndEmojiPreserveEveryCharacter() {
+        startImmediateInputCollector()
+
+        // 1. Long zigzag sequence across 10 characters
+        val original = "あいうえおかきくけこ"
+        listener.onAction(KeyAction.Text(original), false)
+        assertEquals(original, editorState.composing.toString())
+
+        val deltas = listOf(-1, -1, -1, -1, -1, -1, +1, +1, -1, -1, -1, +1, +1, +1, +1, +1, -1, -1, -1, -1, -1, -1, -1, -1, -1, +1, +1, +1, +1, +1, +1, +1, +1, +1, +1, +1)
+        var expectedLen = original.length
+        for (d in deltas) {
+            if (d < 0) {
+                listener.onAction(KeyAction.MoveCursorLeft, false)
+                expectedLen = (expectedLen - 1).coerceAtLeast(0)
+            } else {
+                listener.onAction(KeyAction.MoveCursorRight, false)
+                expectedLen = (expectedLen + 1).coerceAtMost(original.length)
+            }
+            assertEquals(original.substring(0, expectedLen), inputFlow.value)
+            assertEquals(original.substring(expectedLen), tailRef.get())
+            assertEquals(original, editorState.composing.toString())
+            if (expectedLen > 0) {
+                assertEquals(expectedLen, editorState.highlightBoundary())
+                assertEquals(original.length, editorState.underlineEnd())
+            }
+        }
+        Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+        assertEquals(original, editorState.fullText())
+
+        // 2. Single-character boundary ("あ")
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あ"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("", inputFlow.value)
+        assertEquals("あ", tailRef.get())
+        assertEquals("あ", editorState.composing.toString())
+        listener.onAction(KeyAction.MoveCursorRight, false)
+        assertEquals("あ", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あ", editorState.composing.toString())
+        listener.onAction(KeyAction.MoveCursorRight, false)
+        assertEquals("あ", editorState.composing.toString())
+        Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+        assertEquals("あ", editorState.fullText())
+
+        // 3. Emoji surrogate-pair range moves never split or lose characters
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あ😀い"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("あ😀", inputFlow.value)
+        assertEquals("い", tailRef.get())
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("あ", inputFlow.value)
+        assertEquals("😀い", tailRef.get())
+        listener.onAction(KeyAction.MoveCursorRight, false)
+        assertEquals("あ😀", inputFlow.value)
+        assertEquals("い", tailRef.get())
+        assertEquals("あ😀い", editorState.composing.toString())
+        Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+        assertEquals("あ😀い", editorState.fullText())
+    }
+
+    @Test
+    fun midComposingTypingDakutenForwardDeleteAndEmptyInputEnterPreserveAllText() {
+        startImmediateInputCollector()
+
+        // 1. Typing in middle of composing ("あいう・えお" + "か" -> "あいうか・えお")
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.Text("か"), false)
+        assertEquals("あいうか", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+        assertEquals("あいうかえお", editorState.composing.toString())
+        assertEquals(4, editorState.highlightBoundary())
+
+        // 2. Dakuten toggle while tail is non-empty ("あいうか・えお" -> "あいうが・えお")
+        listener.onAction(KeyAction.ToggleDakuten, false)
+        assertEquals("あいうが", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+        assertEquals("あいうがえお", editorState.composing.toString())
+
+        // 3. Forward delete eats tail one char at a time without losing prefix
+        Reflect.callInstanceMethod<Unit>(service, "handleDeleteAfterCursor")
+        assertEquals("あいうが", inputFlow.value)
+        assertEquals("お", tailRef.get())
+        assertEquals("あいうがお", editorState.composing.toString())
+        Reflect.callInstanceMethod<Unit>(service, "handleDeleteAfterCursor")
+        assertEquals("あいうが", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あいうが", editorState.composing.toString())
+        Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+        assertEquals("あいうが", editorState.fullText())
+
+        // 4. Typing at position 0 (input="", tail="あいう") inserts before tail
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あいう"), false)
+        repeat(3) { listener.onAction(KeyAction.MoveCursorLeft, false) }
+        assertEquals("", inputFlow.value)
+        assertEquals("あいう", tailRef.get())
+        listener.onAction(KeyAction.Text("か"), false)
+        assertEquals("か", inputFlow.value)
+        assertEquals("あいう", tailRef.get())
+        assertEquals("かあいう", editorState.composing.toString())
+        Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+        assertEquals("かあいう", editorState.fullText())
+
+        // 5. Enter when input="" and tail="あいうえお" commits full tail without duplication
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        repeat(5) { listener.onAction(KeyAction.MoveCursorLeft, false) }
+        assertEquals("", inputFlow.value)
+        assertEquals("あいうえお", tailRef.get())
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleEmptyInputEnterKey",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+        )
+        // Simulate editor selection update right after finishComposingText
+        service.onUpdateSelection(0, 0, 5, 5, -1, -1)
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("", editorState.composing.toString())
+        assertEquals("あいうえお", editorState.fullText())
+    }
+
+    @Test
+    fun henkanCancelPreservesRealTailAndClearsOnlySyntheticPartialTail() {
+        startImmediateInputCollector()
+
+        // Case A: User narrowed range ("あいう・えお"), entered Henkan, then cancels with Delete
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        isHenkanRef.set(true)
+        Reflect.setField(service, "isFirstClickHasStringTail", true)
+        Reflect.setField(service, "suggestionClickNum", 1)
+
+        Reflect.callInstanceMethod<Unit>(service, "cancelHenkanByLongPressDeleteKey")
+        assertFalse(isHenkanRef.get())
+        assertEquals("あいう", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+        assertEquals("あいうえお", editorState.composing.toString())
+
+        // Case B: Bunsetsu split ("きょうは・いいてんき"), then cancels with Delete -> keeps "いいてんき"
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        Reflect.setField(service, "bunsetsuSeparation", true)
+        Reflect.setField(service, "bunsetsuCursorMove", false)
+        Reflect.setField(service, "bunsetsuPositionList", listOf(4, 9))
+        listener.onAction(KeyAction.Text("きょうはいいてんき"), false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleJapaneseModeSpaceKeyWithBunsetsu",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(List::class.java, emptyList<Candidate>()),
+            ClassParameter.from(String::class.java, "きょうはいいてんき"),
+        )
+        assertEquals("きょうは", inputFlow.value)
+        assertEquals("いいてんき", tailRef.get())
+
+        Reflect.callInstanceMethod<Unit>(service, "cancelHenkanByLongPressDeleteKey")
+        assertFalse(isHenkanRef.get())
+        assertEquals("きょうは", inputFlow.value)
+        assertEquals("いいてんき", tailRef.get())
+        assertEquals("きょうはいいてんき", editorState.composing.toString())
+    }
+
+    @Test
+    fun chainedMultiSegmentCommitsProduceExactFinalSentence() {
+        startImmediateInputCollector()
+
+        // "あいうえお" -> narrow "あい・うえお" -> commit "愛" -> narrow "うえ・お" -> commit "上" -> Enter "お"
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        repeat(3) { listener.onAction(KeyAction.MoveCursorLeft, false) }
+        assertEquals("あい", inputFlow.value)
+        assertEquals("うえお", tailRef.get())
+
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "commitLearnedCandidate",
+            ClassParameter.from(String::class.java, "あい"),
+            ClassParameter.from(String::class.java, "愛"),
+        )
+        service.onUpdateSelection(0, 0, 1, 1, -1, -1)
+        assertEquals("うえお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("うえお", editorState.composing.toString())
+
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("うえ", inputFlow.value)
+        assertEquals("お", tailRef.get())
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "commitLearnedCandidate",
+            ClassParameter.from(String::class.java, "うえ"),
+            ClassParameter.from(String::class.java, "上"),
+        )
+        service.onUpdateSelection(1, 1, 2, 2, -1, -1)
+        assertEquals("お", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("お", editorState.composing.toString())
+
+        Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("", editorState.composing.toString())
+        assertEquals("愛上お", editorState.fullText())
+    }
 }

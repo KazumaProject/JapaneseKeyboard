@@ -97,6 +97,29 @@ class PreeditCompositionStateTest {
     }
 
     @Test
+    fun surrogatePairEmojiNeverSplitsAcrossShrinkAndExtend() {
+        val original = "あ😀い🍣う"
+        var state = PreeditSnapshot(input = original, tail = "")
+
+        val expectedInputsShrinking = listOf("あ😀い🍣", "あ😀い", "あ😀", "あ", "")
+        for (expected in expectedInputsShrinking) {
+            state = state.shrinkLeft()
+            assertEquals(expected, state.input)
+            assertEquals(original, state.fullText)
+            // No lone surrogates allowed in either half
+            assertTrue(state.input.none { Character.isHighSurrogate(it) && state.input.indexOf(it) == state.input.lastIndex })
+            assertTrue(state.tail.none { Character.isLowSurrogate(it) && state.tail.indexOf(it) == 0 })
+        }
+
+        val expectedInputsExtending = listOf("あ", "あ😀", "あ😀い", "あ😀い🍣", original)
+        for (expected in expectedInputsExtending) {
+            state = state.extendRight()
+            assertEquals(expected, state.input)
+            assertEquals(original, state.fullText)
+        }
+    }
+
+    @Test
     fun tailLambdaBindingsFollowReplacedBackingFieldReference() {
         val inputFlow = MutableStateFlow("あいう")
         var tailHolder = AtomicReference("えお")

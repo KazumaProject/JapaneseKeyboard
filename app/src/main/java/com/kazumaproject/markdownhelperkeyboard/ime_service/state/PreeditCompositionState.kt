@@ -15,26 +15,36 @@ data class PreeditSnapshot(
     val isEmpty: Boolean get() = input.isEmpty() && tail.isEmpty()
 
     /**
-     * Shrinks the conversion range by moving the last character of [input] to the front of [tail].
-     * Preserves [fullText] identically.
+     * Shrinks the conversion range by moving the last character (or UTF-16 surrogate pair)
+     * of [input] to the front of [tail]. Preserves [fullText] identically.
      */
     fun shrinkLeft(): PreeditSnapshot {
         if (input.isEmpty()) return this
+        val moveLen = if (
+            input.length >= 2 &&
+            Character.isLowSurrogate(input[input.lastIndex]) &&
+            Character.isHighSurrogate(input[input.lastIndex - 1])
+        ) 2 else 1
         return PreeditSnapshot(
-            input = input.dropLast(1),
-            tail = input.last() + tail,
+            input = input.dropLast(moveLen),
+            tail = input.takeLast(moveLen) + tail,
         )
     }
 
     /**
-     * Extends the conversion range by moving the first character of [tail] to the end of [input].
-     * Preserves [fullText] identically.
+     * Extends the conversion range by moving the first character (or UTF-16 surrogate pair)
+     * of [tail] to the end of [input]. Preserves [fullText] identically.
      */
     fun extendRight(): PreeditSnapshot {
         if (tail.isEmpty()) return this
+        val moveLen = if (
+            tail.length >= 2 &&
+            Character.isHighSurrogate(tail[0]) &&
+            Character.isLowSurrogate(tail[1])
+        ) 2 else 1
         return PreeditSnapshot(
-            input = input + tail.first(),
-            tail = tail.drop(1),
+            input = input + tail.take(moveLen),
+            tail = tail.drop(moveLen),
         )
     }
 

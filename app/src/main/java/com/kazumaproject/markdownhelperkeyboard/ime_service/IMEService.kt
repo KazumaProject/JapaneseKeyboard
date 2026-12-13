@@ -20234,7 +20234,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun cancelHenkanByLongPressDeleteKey() {
         val insertString = inputString.value
-        val selectedSuggestion = suggestionAdapter?.suggestions?.getOrNull(suggestionClickNum)
+        val hadTailBeforeHenkan = isFirstClickHasStringTail
+        val selectedIndex = (suggestionClickNum - 1).coerceAtLeast(0)
+        val selectedSuggestion = suggestionAdapter?.suggestions?.getOrNull(selectedIndex)
 
         deleteKeyLongKeyPressed.set(true)
         suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
@@ -20246,11 +20248,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         henkanPressedWithBunsetsuDetect = false
         clearBunsetsuConversionSession()
 
-        val spannableString = if (insertString.length == selectedSuggestion?.length?.toInt()) {
-            SpannableString(insertString + stringInTail)
-        } else {
+        val currentTail = stringInTail.get()
+        val isSyntheticPartialTail =
+            !hadTailBeforeHenkan &&
+                selectedSuggestion != null &&
+                selectedSuggestion.type.toInt() in setOf(5, 7, 8) &&
+                selectedSuggestion.effectiveLength in 1 until insertString.length &&
+                currentTail == insertString.substring(selectedSuggestion.effectiveLength)
+        val spannableString = if (isSyntheticPartialTail) {
             stringInTail.set("")
             SpannableString(insertString)
+        } else {
+            SpannableString(insertString + currentTail)
         }
         setComposingTextAfterEdit(
             inputString = insertString,
@@ -34186,9 +34195,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         if (stringInTail.get().isNotEmpty()) {
+            stringInTail.set("")
             finishComposingText()
             setComposingText("", 0)
-            stringInTail.set("")
         } else {
             setEnterKeyPress()
             isHenkan.set(false)
@@ -34215,9 +34224,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         if (stringInTail.get().isNotEmpty()) {
+            stringInTail.set("")
             finishComposingText()
             setComposingText("", 0)
-            stringInTail.set("")
         } else {
             commitText("\n", 1)
             isHenkan.set(false)
@@ -34240,9 +34249,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         if (stringInTail.get().isNotEmpty()) {
+            stringInTail.set("")
             finishComposingText()
             setComposingText("", 0)
-            stringInTail.set("")
         } else {
             setEnterKeyPress()
             isHenkan.set(false)
