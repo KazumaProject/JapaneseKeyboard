@@ -788,7 +788,7 @@
       ],
       "id": "term/general/products_daily_goods",
       "label": "商品・日用品（一般名称）",
-      "recordCount": 1157
+      "recordCount": 1158
     },
     {
       "assetPaths": [
@@ -798,7 +798,7 @@
       ],
       "id": "term/general/food_drink_cooking",
       "label": "食品・飲料・料理",
-      "recordCount": 4079
+      "recordCount": 4080
     },
     {
       "assetPaths": [
@@ -898,7 +898,7 @@
       ],
       "id": "term/specialist/law_politics",
       "label": "法律・政治",
-      "recordCount": 5731
+      "recordCount": 5733
     },
     {
       "assetPaths": [
@@ -1521,9 +1521,9 @@
   "categoryCount": 143,
   "distributionType": "person_category_replacement",
   "englishDictionary": {
-    "version": "v1.7.291",
+    "version": "v1.7.292",
     "revision": "f4c7151ac69d41586135037e658364bf48dae7a8",
-    "archiveSha256": "fda1238215007bf6c514606e538e5d8f283d0ea019882c1399f25d59971524f6",
+    "archiveSha256": "9b92c715720a80fe1779842085c9088281b168cc84372c7ab2809462309ab7d2",
     "supportArchiveSha256": "4d8109de90d2afff02fbf96380110edcaa15f93a1cef004a36473600357fd435",
     "catalogUrl": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/blob/f4c7151ac69d41586135037e658364bf48dae7a8/english-ime/data/catalog/NAMED-VOCABULARY.md",
     "reviewedGrammarSourceUrl": "https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/dbbb97fc9b7cdd32441d3719b76eb0493fa787a2/english-ime/data/reviewed/reviewed-source.tar.gz",
@@ -1533,7 +1533,7 @@
       "app/src/main/assets/english/token.dat.zip": "d6a3d0ec90a4f126262cd4175aa555b500240cbaaa745f7bf44b38039f82df23",
       "app/src/main/assets/english/qwerty_glide_index.dat": "76882e4be7b0ea3ce4cdbdc74315fc40954fff2998d97521bf2dc3fbb0f9afe3",
       "app/src/main/assets/english/grammar/categories.erol": "de5d9a15c9b4a67a4c35cdf4a11e80736042a3945ac80b78b50de9619af7794d",
-      "app/src/main/assets/licenses/english.html": "4fa0793d0f9b339d7fe550ae7fe641bb9ee3d4cd155aa4ca3d97acbb4f066f60",
+      "app/src/main/assets/licenses/english.html": "5a1afc759a6c445a6315393ad9a83a6e13d7a4657fd01f628ff5cb8e5ddb5445",
       "app/src/main/assets/english/grammar/verb-forms.tsv": "fc767d5e091304fb4fabcd86e5eb4b60be125a2c88191b5251d51bb8f2a1d77b"
     }
   },
@@ -1581,11 +1581,11 @@
   "restrictedPersonRecordsIncluded": false,
   "schemaVersion": 1,
   "unclassifiedPersonRecordsIncluded": false,
-  "revision": "c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b",
-  "version": "v1.7.291",
-  "archiveSha256": "fda1238215007bf6c514606e538e5d8f283d0ea019882c1399f25d59971524f6",
-  "upstreamManifestSha256": "965589e2b3f54b37f9a36960cf4bfd8b605e82c91fd7d4b8433764ffe411cd9d",
-  "licensesSha256": "d3e1367237726876f84be710079fc63a19751c22d80c6cad28c9c5ce9f8e4490",
+  "revision": "6088b9310594420144309fdb4b68a30512018030",
+  "version": "v1.7.292",
+  "archiveSha256": "9b92c715720a80fe1779842085c9088281b168cc84372c7ab2809462309ab7d2",
+  "upstreamManifestSha256": "ce8cda88522a5c85ba743d00f1c1a015fb04666979e80aa2d13777a705da4050",
+  "licensesSha256": "38d0c6acb59eec1f6daf4bbaf5721960bd86d3edc67e9cd85554887cb4ce810d",
   "assets": {
     "app/src/main/assets/categories/address/tango.dat.zip": "78d5225c3f0f4b9af4e09e58879ec73b026a32e9e2a5c905fdebcb60433aefca",
     "app/src/main/assets/categories/address/token.dat.zip": "f4ecacf01049e187f787f05c39106589dd057323157007222defee13603a1046",
@@ -1932,9 +1932,9 @@
     "app/src/main/assets/categories/station/tango.dat.zip": "673cbe2022c5f39d000605630588eec15f798f2e3d66e430763b5a93a35573d1",
     "app/src/main/assets/categories/station/token.dat.zip": "9932d540a640db0529003a5ec5875431aaba2b97ca0af69b8162e313c9be0563",
     "app/src/main/assets/categories/station/yomi.dat.zip": "2bbef1e942be2daad5765927a1500131dd2c2a011abe8589f6f0a4abae9a6ae5",
-    "app/src/main/assets/categories/term/general/food_drink_cooking/tango.dat.zip": "cfc1a01c79aea0e2988e3af87ae5439fa9504c99a8b2280a53406722fcdc1942",
-    "app/src/main/assets/categories/term/general/food_drink_cooking/token.dat.zip": "17a5f2bc5f4f05ba814ed3f372def4ecc705a4bd9e4968e34d37cdb519d8f3e4",
-    "app/src/main/assets/categories/term/general/food_drink_cooking/yomi.dat.zip": "5c9c75342fb1cce9902d970404a6fdcd2fe7b1da867ee56c32d2c96fa024c9c5",
+    "app/src/main/assets/categories/term/general/food_drink_cooking/tango.dat.zip": "0a3d0e8a7e45f3db5611bc012d13f71958d6f34c0c438e75518b3e2ef2960e2a",
+    "app/src/main/assets/categories/term/general/food_drink_cooking/token.dat.zip": "afd630c15457be03dacf542564c93309f4b27aec78633d2d57e68bbcba583935",
+    "app/src/main/assets/categories/term/general/food_drink_cooking/yomi.dat.zip": "2e7b4a2f81f7cf1aa3f870bd16ab2f806f7fae8ad2483de79091d9c7259eabac",
     "app/src/main/assets/categories/term/general/internet_slang_culture/tango.dat.zip": "6d97191fd054f43b2554f609ad1089105a748ecdd962e6caf0d5dda802faeccc",
     "app/src/main/assets/categories/term/general/internet_slang_culture/token.dat.zip": "a60595c7e4ab8b470799f89aaf1f1aa24620a22fe7f0a50b2e854480b9c7b3ed",
     "app/src/main/assets/categories/term/general/internet_slang_culture/yomi.dat.zip": "4007a7a4562c1d84de0cdc23e4c7fff2d5b068e455089339df9e89c7f08d655a",
@@ -1944,9 +1944,9 @@
     "app/src/main/assets/categories/term/general/other_general/tango.dat.zip": "669ffd9b0bd0fd098d9405d52597469719a8ff83a943f7700adc9a5cb82897bb",
     "app/src/main/assets/categories/term/general/other_general/token.dat.zip": "a3a420b5a7e092010d20a99c3f2ba7659f101486b4c8d5d8dbcb2c146bf9a1db",
     "app/src/main/assets/categories/term/general/other_general/yomi.dat.zip": "afa9f82bc1128ac1f066ec549f050f3833c3e8b0259071256c131812fd798ea5",
-    "app/src/main/assets/categories/term/general/products_daily_goods/tango.dat.zip": "2270ea24142d70e331f996dad61ec8ea8c3e2aaf984b459d6bf92d13e25b903e",
-    "app/src/main/assets/categories/term/general/products_daily_goods/token.dat.zip": "09a917ac08708404163123993da2cbd9848d73fa086af01590d47114883fa5c2",
-    "app/src/main/assets/categories/term/general/products_daily_goods/yomi.dat.zip": "3e968b59bdbd89ad29076b8340288e333ee436adb40f6a11b280baf10cac9211",
+    "app/src/main/assets/categories/term/general/products_daily_goods/tango.dat.zip": "7766758479baba1ef3fc9edab67bb2f4b524bc206fd9a8e5aa264594709a36ac",
+    "app/src/main/assets/categories/term/general/products_daily_goods/token.dat.zip": "e0253d608b4864809107ca88502eddbb45203bc12e1ed0e780b6b5fe47349be7",
+    "app/src/main/assets/categories/term/general/products_daily_goods/yomi.dat.zip": "434fff0cdac2891697b7e276ece28bdcb43a4f4daed10fe27462361b694e977a",
     "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/tango.dat.zip": "661d166fc30a11b51bbf2e6fd7f6c1434de534c7001affd56975c138ab6b7a4e",
     "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/token.dat.zip": "7eaf3ee6f732efa83b0459c1961aef46afb30687842ee0b7f9ce5c372841929b",
     "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/yomi.dat.zip": "c4f4cf7de12fcdff4811bdcaea9c8ed7179f1870dd601fc39722525aee24217d",
@@ -1968,9 +1968,9 @@
     "app/src/main/assets/categories/term/specialist/information_communications/tango.dat.zip": "436959bec9b0e1318597dcb279752b45f3a5bc31e49737ebf4905a8bd1533915",
     "app/src/main/assets/categories/term/specialist/information_communications/token.dat.zip": "0ad4216fbbb429a642b61b3e70b1fcbb0fbb2530b42a90f5d6d1f3005c32b7d4",
     "app/src/main/assets/categories/term/specialist/information_communications/yomi.dat.zip": "3467bf0e810e2e1ba97980ba03dbac9a07be8096e5291ef2f29f4834b5281b84",
-    "app/src/main/assets/categories/term/specialist/law_politics/tango.dat.zip": "5c8b0615d3a2ef47efba15cf0de67652d8dd21687c9b9d60e14816319fd6e467",
-    "app/src/main/assets/categories/term/specialist/law_politics/token.dat.zip": "98610dccb9f5397799530e50bd4e092911a489468235263c02ca76f14b72206d",
-    "app/src/main/assets/categories/term/specialist/law_politics/yomi.dat.zip": "b2ab6202003656601be2cb4e105ca851ab293555ad564c00245acbdde423a80c",
+    "app/src/main/assets/categories/term/specialist/law_politics/tango.dat.zip": "21f5cadc4a64ad37fad0270bd731c41e0236c2930f69fe7ade84571d389b40b8",
+    "app/src/main/assets/categories/term/specialist/law_politics/token.dat.zip": "1900fdd5dd4b503e24f5209a6773d879b65f524ae53a5dc58f0925feb4a3d108",
+    "app/src/main/assets/categories/term/specialist/law_politics/yomi.dat.zip": "127e0c3b7021c1e4392a33b4604af05538dbb04be41b63d63599aacad37239e0",
     "app/src/main/assets/categories/term/specialist/mathematics_physics/tango.dat.zip": "92bd52ae629c60589235d95c3c02dab3113fb745e913c548e50ddb6dbe023c79",
     "app/src/main/assets/categories/term/specialist/mathematics_physics/token.dat.zip": "57b9cbd74f0ebb4fea1dd20c4419b5b80948840b11e03484a5201714fb0b4d51",
     "app/src/main/assets/categories/term/specialist/mathematics_physics/yomi.dat.zip": "38985ece057c3bc62f0eadd46955e8ced7d959bd8023a3ad6015a1bbac0c52a3",
@@ -2048,8 +2048,8 @@
     "app/src/main/assets/symbol/token_symbol.dat": "060cf0087684bc9c794a167685978884f4b5c86a4d5784ec12487c17b6e9654c",
     "app/src/main/assets/symbol/yomi_symbol.dat": "663baad9a46f7ed2f6ab9ec786c0cb57dac1d91805986622d077f8b952ffac59",
     "app/src/main/assets/system/tango.dat.zip": "698cc6ed8968e3316442579d56419d9e0bab3ac6b30877e949e06528648dc6c6",
-    "app/src/main/assets/system/token.dat.zip": "e7462baa8bbe7553fbd83b03bebf99bf27a2a162d50571a6bae9afc3e0640eee",
+    "app/src/main/assets/system/token.dat.zip": "634cf5749e0c57ab49e3b9da5cd6e37111767238ecd929b9178113e780138835",
     "app/src/main/assets/system/yomi.dat.zip": "a2a6e57d7993bdb23e786932e96d47f53d4cb92236de56587db632917568c7b2"
   },
-  "licensePagesSha256": "b32f50181e601d23fc1510e8a0b59bf294aecefb99ffb3a22752e44ff44d3b90"
+  "licensePagesSha256": "fda88b935cc9a62766555edceb41b705404c957e1be84d829b06aadeec6eb6ea"
 }

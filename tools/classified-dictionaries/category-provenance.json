@@ -1,7 +1,7 @@
 {
   "personSourceSha256": "9dd72ee0e0c63d96956e7222927bcb43430abd6e86e6c56e8213b0d8a47830a4",
-  "revision": "c57ffb92aa6f8ef9e6d5cac01aa11ab8d373157b",
-  "version": "v1.7.291",
+  "revision": "6088b9310594420144309fdb4b68a30512018030",
+  "version": "v1.7.292",
   "inputSha256": {
     "src/main/bin/names.txt": "1148670c030b5b8b07bedde51a458e6ebbb1c054aff21da1f44a6411cc8f2229",
     "src/main/bin/only_neologd.txt.zip": "64222fa806e424556b662619fb7cba9ac9683f89959afee909dadb112027458e",
@@ -56,6 +56,7 @@
     "src/main/classification/person-additions/2026-10-30-reviewed-broadcaster-restoration.jsonl": "f184dedbed55f2ddf03806d9fb9d4160708f1ae931cbc9731d003eeea23cb11e",
     "src/main/classification/person-additions/2026-10-30-reviewed-protected-name-restorations.jsonl": "6b4cdec098ec4f67a510fd843b1bcb6713818e0f8c08e761643e7995d34a74f1",
     "src/main/classification/person-additions/2026-10-30-reviewed-public-careers.jsonl": "74370827be1d04449ac1a0c2e049c887baaa670bd9defc0c5e69671668ec8a9b",
+    "src/main/classification/person-additions/2026-12-06-open-candidate-issues.jsonl": "29ff0e24dad2e795a6ec64cf033455c2210244e14b74bfd7e4093218074edb25",
     "src/main/classification/reviews/2026-10-14-001-uzumaki.jsonl": "574794d0df19f8afd09d06b66897d7b7fce97dd3652bc005674a3ecae28bb30a",
     "src/main/classification/reviews/2026-10-14-003-uzumaki-exclusions.jsonl": "5a373897bbade57c507d08e4813baa7d5975bc752a568cdaee8aaebd9d18f155",
     "src/main/classification/reviews/2026-10-16-pr128-luna-0000.jsonl": "3ab59c82e6e0645da8f513606038212b601c0c4c46273db4faf8122d6812cf1d",
@@ -166,10 +167,10 @@
     "src/main/classification/reviews/2026-12-03-japanese-neologisms.jsonl": "300bd1d6519b86a34a028cb0faf1bb5fa5ebc1aaa1b9003ca86b661ab8ba286a",
     "src/main/classification/reviews/2026-12-06-open-candidate-issues.jsonl": "14a149d6909093b94b1bff850fa0bf10d1362c0c4cbe01ecbe0f4841910ed5a3",
     "src/main/classification/reviews/2026-12-06-open-candidate-issues_demographics.jsonl": "b7ed3c8ed628bd0de9a3d8053c89cf8bb44bd2864ef5963a9435ed3f507906a0",
-    "src/main/classification/reviews/collection-cf7e87c20f1b1c28.jsonl": "0b871422af9c55e7d172b5b0bd9efcfcbae45bdcdebce43bfece67875732addb",
-    "src/main/classification/person-additions/2026-12-06-open-candidate-issues.jsonl": "29ff0e24dad2e795a6ec64cf033455c2210244e14b74bfd7e4093218074edb25"
+    "src/main/classification/reviews/2026-12-13-japanese-neologisms.jsonl": "8838d0619b553a526e765eee6bec9c2c10f4ed47c8048ba83db8bbeb2a8e97fc",
+    "src/main/classification/reviews/collection-cf7e87c20f1b1c28.jsonl": "0b871422af9c55e7d172b5b0bd9efcfcbae45bdcdebce43bfece67875732addb"
   },
-  "decisionSha256": "0a08b26d4de9fba9d8356c39393f19f67bcfccf16655978c80c411b523fe2d29",
+  "decisionSha256": "d4165c0821d87ec34efa8a3d02e88937a24c9a6db117d914eb97fa28951f14ca",
   "categorySourcePairs": {
     "address": {
       "place": 147777,
@@ -129375,7 +129376,7 @@
     },
     "classificationExclusionsSha256": "4dddc11178c355d0289681136bfb4ae3e5007621a9714f15dfbd5d61a8d2749c",
     "idDefSha256": "07a05a268c3783b7e02b36e4aa591555a2dd19a1f3c93891576740761c154f2d",
-    "existingInventorySha256": "036a0939644eaa56eb52bb0563dc4df97a3147878f1c6ac7e921b331fc664cfb",
+    "existingInventorySha256": "21e28af3e603c956ddfe07e94369dc1164fff3d57aeabec25921795ea2c4a8db",
     "existingDictionaryIds": [
       "categories/address",
       "categories/agreement",
@@ -129497,7 +129498,7 @@
       "symbol",
       "system"
     ],
-    "existingUniquePairs": 1867272,
+    "existingUniquePairs": 1867277,
     "sourceRows": {
       "collected/collected-terms/cf7e87c20f1b1c28.jsonl": {
         "rows": 2,
@@ -129672,8 +129673,8 @@
       "surface": "桂枝茯苓丸加薏苡仁"
     }
   ],
-  "surfaceOverridesSha256": "8acf4222cefa95edc52353ef593824bf4b366b8986364e5cca03faec2fba5069",
+  "surfaceOverridesSha256": "6d44c244c901c3caad484632b6c63b736ac16e27c318b870718c5b435ea34c92",
   "englishCatalogSha256": "dd49edb7e2e106ad683426e3fe97f538fd4d8be5fddedbe0169e8280311c694e",
-  "englishFixtureSha256": "48d1852121f4c61181e86926edd0b432f28e25f468844702836d3ed6bae139b5",
-  "classifiedFixtureSha256": "dc257ea0acf15063173a90397ac69e8fe04652fac3906ed7bd139fdc25acab87"
+  "englishFixtureSha256": "ba5401337885a22e0de8f8d457a106ff7e00175c2217532b1c3282ea92c18e70",
+  "classifiedFixtureSha256": "cd9a1f9e4e3cfc013e8c9ccfa4c3a54ced694e78ba2e9a2fc20e85d733c3d5d7"
 }

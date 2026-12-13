@@ -624,16 +624,16 @@
     }
   },
   "term/general/products_daily_goods": {
-    "count": 1157,
-    "digestSum": "ae6d20f640dee5c4ff2114bb322c20ed3fa1e485044b644672ae6349b82a9792",
+    "count": 1158,
+    "digestSum": "641f9c6a19ecc0b3e60849ea024cd97af3073006fae61839e3a661d8b3f9e374",
     "sample": {
       "reading": "あいおいのまつ",
       "surface": "相生の松"
     }
   },
   "term/general/food_drink_cooking": {
-    "count": 4079,
-    "digestSum": "07ac213931b3d34b8af329f420dc2356f7b278890417f4e3e5961992dbe07a8a",
+    "count": 4080,
+    "digestSum": "ae102cc8dff60a05843f4d6df4d37e1549314b96b9ba871b443dbcd3b22c5225",
     "sample": {
       "reading": "あいがな",
       "surface": "鮎河菜"
@@ -712,8 +712,8 @@
     }
   },
   "term/specialist/law_politics": {
-    "count": 5731,
-    "digestSum": "1d69210234a9103302050a6fb4fa1e59d3721c01683e74f27da81d20314126b1",
+    "count": 5733,
+    "digestSum": "8df4021f1291a9051d137bd9f220570c5875c12e075ced1c2fb4c969632af234",
     "sample": {
       "reading": "あいゆうせいど",
       "surface": "隘勇制度"
