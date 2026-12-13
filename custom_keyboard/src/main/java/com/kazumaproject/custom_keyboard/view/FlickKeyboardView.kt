@@ -173,6 +173,11 @@ class FlickKeyboardView @JvmOverloads constructor(
     private var independentMultiTouchForCurrentGesture = false
     private val independentTextPreviews = linkedMapOf<KeyData, FlickTextSelection>()
     private val independentLastCoordinates = mutableMapOf<Int, Pair<Float, Float>>()
+    private var lastNonIndependentPointerId: Int? = null
+    private var lastNonIndependentTouchX = 0f
+    private var lastNonIndependentTouchY = 0f
+    private var hasLastNonIndependentTouch = false
+    private var hasCursorInitialPoint = false
 
     private var builtInPopupMapOptions = com.kazumaproject.custom_keyboard.data.PopupMapInputOptions()
     private var customPopupMapOptions = com.kazumaproject.custom_keyboard.data.PopupMapInputOptions()
@@ -682,8 +687,9 @@ class FlickKeyboardView @JvmOverloads constructor(
             val ownerView = dynamicKeyMap.values.firstOrNull { it.keyData == longPressOwnerKeyData }?.view
             val owner = motionTargets.entries.firstOrNull { it.value.view === ownerView } ?: motionTargets.entries.firstOrNull()
             cursorPointerId = owner?.key
+            hasCursorInitialPoint = false
             owner?.let {
-                independentLastCoordinates[it.key]?.let { position -> cursorInitialX = position.first; cursorInitialY = position.second }
+                independentLastCoordinates[it.key]?.let { position -> cursorInitialX = position.first; cursorInitialY = position.second; hasCursorInitialPoint = true }
                 motionTargets.toList().filter { target -> target.first != it.key }.forEach { (id, target) ->
                     motionTargets.remove(id)
                     val time = pointerDownTime.remove(id) ?: SystemClock.uptimeMillis()
@@ -694,7 +700,19 @@ class FlickKeyboardView @JvmOverloads constructor(
                 independentTextPreviews.clear()
                 cancelTextPreview()
             }
-        } else if (!enabled) cursorPointerId = null
+        } else if (enabled) {
+            cursorPointerId = lastNonIndependentPointerId
+            if (hasLastNonIndependentTouch) {
+                cursorInitialX = lastNonIndependentTouchX
+                cursorInitialY = lastNonIndependentTouchY
+                hasCursorInitialPoint = true
+            } else {
+                hasCursorInitialPoint = false
+            }
+        } else {
+            cursorPointerId = null
+            hasCursorInitialPoint = false
+        }
     }
 
     fun setAngleAndRange(
@@ -3389,6 +3407,9 @@ class FlickKeyboardView @JvmOverloads constructor(
         aboveKeyFlickPopup.dismissAll()
         independentLastCoordinates.clear()
         independentTextPreviews.clear()
+        lastNonIndependentPointerId = null
+        hasLastNonIndependentTouch = false
+        hasCursorInitialPoint = false
         cancelTextPreview()
         if (motionTargets.isEmpty() && pointerDownTime.isEmpty()) return
 
@@ -3759,18 +3780,54 @@ class FlickKeyboardView @JvmOverloads constructor(
         val pointerIndex = event.actionIndex
         val pointerId = event.getPointerId(pointerIndex)
 
+        if (!isCursorMode) {
+            when (action) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                    lastNonIndependentPointerId = pointerId
+                    lastNonIndependentTouchX = event.getX(pointerIndex)
+                    lastNonIndependentTouchY = event.getY(pointerIndex)
+                    hasLastNonIndependentTouch = true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val trackedIdx = lastNonIndependentPointerId?.let(event::findPointerIndex)?.takeIf { it >= 0 } ?: 0
+                    lastNonIndependentPointerId = event.getPointerId(trackedIdx)
+                    lastNonIndependentTouchX = event.getX(trackedIdx)
+                    lastNonIndependentTouchY = event.getY(trackedIdx)
+                    hasLastNonIndependentTouch = true
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    if (pointerId == lastNonIndependentPointerId) {
+                        lastNonIndependentPointerId = null
+                        hasLastNonIndependentTouch = false
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    lastNonIndependentPointerId = null
+                    hasLastNonIndependentTouch = false
+                }
+            }
+        }
         if (isCursorMode) {
+            val activeCursorIdx = cursorPointerId?.let(event::findPointerIndex)?.takeIf { it >= 0 } ?: 0
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    cursorInitialX = event.x
-                    cursorInitialY = event.y
+                    cursorPointerId = pointerId
+                    cursorInitialX = event.getX(pointerIndex)
+                    cursorInitialY = event.getY(pointerIndex)
+                    hasCursorInitialPoint = true
                     return true
                 }
 
                 MotionEvent.ACTION_MOVE -> {
                     val threshold = 30f
-                    val currentX = event.x
-                    val currentY = event.y
+                    val currentX = event.getX(activeCursorIdx)
+                    val currentY = event.getY(activeCursorIdx)
+                    if (!hasCursorInitialPoint) {
+                        cursorInitialX = currentX
+                        cursorInitialY = currentY
+                        hasCursorInitialPoint = true
+                        return true
+                    }
 
                     val dx = currentX - cursorInitialX
                     val dy = currentY - cursorInitialY
@@ -3791,12 +3848,18 @@ class FlickKeyboardView @JvmOverloads constructor(
                     return true
                 }
 
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (event.actionMasked == MotionEvent.ACTION_POINTER_UP &&
+                        cursorPointerId != null &&
+                        pointerId != cursorPointerId
+                    ) {
+                        return true
+                    }
                     val actionToDispatch =
-                        if (event.actionMasked == MotionEvent.ACTION_UP) {
-                            MotionEvent.ACTION_UP
-                        } else {
+                        if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
                             MotionEvent.ACTION_CANCEL
+                        } else {
+                            MotionEvent.ACTION_UP
                         }
 
                     dispatchEndEventToTrackedTargets(event, actionToDispatch)
@@ -3806,6 +3869,8 @@ class FlickKeyboardView @JvmOverloads constructor(
                     }
 
                     setCursorMode(false)
+                    lastNonIndependentPointerId = null
+                    hasLastNonIndependentTouch = false
                     crossFlickControllers.forEach { it.dismissAllPopups() }
                     clearSpaceKeyPressedState()
 
@@ -3813,6 +3878,8 @@ class FlickKeyboardView @JvmOverloads constructor(
 
                     return true
                 }
+
+                else -> return true
             }
         }
 
@@ -3971,10 +4038,15 @@ class FlickKeyboardView @JvmOverloads constructor(
                 cursorPointerId = event.getPointerId(index)
                 cursorInitialX = event.displayX(index)
                 cursorInitialY = event.displayY(index)
+                hasCursorInitialPoint = true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (index < 0) return true
                 val x = event.displayX(index); val y = event.displayY(index)
+                if (!hasCursorInitialPoint) {
+                    cursorInitialX = x; cursorInitialY = y; hasCursorInitialPoint = true
+                    return true
+                }
                 val dx = x - cursorInitialX; val dy = y - cursorInitialY
                 if (abs(dx) > abs(dy) && abs(dx) > 30f) {
                     dispatchNonTapAction(if (dx < 0f) KeyAction.MoveCursorLeft else KeyAction.MoveCursorRight, false)
