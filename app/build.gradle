@@ -2175,3 +2175,17 @@ def verifyLearnBackupR8RoundTrip = tasks.register("verifyLearnBackupR8RoundTrip"
 tasks.named("check").configure {
     dependsOn(verifyLearnBackupR8RoundTrip)
 }
+
+tasks.register("updateReleaseNotes", Exec) {
+    group = "release"
+    description = "Update bundled offline release notes (latest up to 3 versions) for the current app version."
+    workingDir = rootProject.projectDir
+    commandLine("python3", "tools/release/update-release-notes.py")
+}
+
+tasks.register("verifyReleaseNotes", Exec) {
+    group = "verification"
+    description = "Verify bundled offline release notes match app/build.gradle and contain 1..3 versions."
+    workingDir = rootProject.projectDir
+    commandLine("python3", "tools/release/update-release-notes.py", "--check")
+}

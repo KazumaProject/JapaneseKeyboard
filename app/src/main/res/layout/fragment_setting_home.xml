@@ -62,15 +62,10 @@
                         android:textSize="11sp"
                         android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/setting_home_notice_offline_label"
+                    <Space
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_weight="1"
-                        android:text="@string/release_notes_offline_badge"
-                        android:textColor="?attr/colorOnPrimaryContainer"
-                        android:textSize="11sp" />
+                        android:layout_height="0dp"
+                        android:layout_weight="1" />
 
                     <ImageButton
                         android:id="@+id/setting_home_notice_dismiss"

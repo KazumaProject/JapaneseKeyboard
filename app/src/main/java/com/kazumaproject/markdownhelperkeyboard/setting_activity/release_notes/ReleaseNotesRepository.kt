@@ -40,6 +40,8 @@ data class ReleaseNoteEntry(
 
 object ReleaseNotesRepository {
 
+    const val MAX_DISPLAY_VERSIONS = 3
+
     fun load(context: Context): List<ReleaseNoteEntry> = runCatching {
         context.resources.openRawResource(R.raw.release_notes).use { input ->
             InputStreamReader(input, StandardCharsets.UTF_8).use { reader ->
@@ -55,8 +57,8 @@ object ReleaseNotesRepository {
         return latestEntry.versionCode > lastSeenVersionCode
     }
 
-    fun parse(json: String): List<ReleaseNoteEntry> {
-        if (json.isBlank()) return emptyList()
+    fun parse(json: String, maxVersions: Int = MAX_DISPLAY_VERSIONS): List<ReleaseNoteEntry> {
+        if (json.isBlank() || maxVersions <= 0) return emptyList()
         return runCatching {
             val root = JsonParser.parseString(json).asJsonArray
             root.mapNotNull { element ->
@@ -87,6 +89,7 @@ object ReleaseNotesRepository {
                     items = items,
                 )
             }.sortedByDescending { it.versionCode }
+                .take(maxVersions)
         }.getOrDefault(emptyList())
     }
 }

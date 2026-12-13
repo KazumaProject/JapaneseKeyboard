@@ -1,15 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="release_notes_title">What\'s new</string>
-    <string name="release_notes_offline_badge">Offline</string>
     <string name="release_notes_new_badge">NEW</string>
     <string name="release_notes_latest_badge">Latest</string>
     <string name="release_notes_read_more">View details</string>
     <string name="release_notes_dismiss_content_description">Dismiss announcement</string>
-    <string name="release_notes_slim_bar_title">What\'s new in v%1$s (Offline)</string>
+    <string name="release_notes_slim_bar_title">What\'s new in v%1$s</string>
     <string name="release_notes_version_header">Version %1$s</string>
     <string name="release_notes_open_setting">Open setting</string>
-    <string name="release_notes_offline_footer">Saved inside the app so you can view recent updates completely offline.</string>
     <string name="release_notes_empty">No release notes are available.</string>
     <string name="release_notes_type_feature">New</string>
     <string name="release_notes_type_performance">Faster</string>
@@ -17,7 +15,7 @@
     <string name="release_notes_type_fix">Fixed</string>
     <string name="release_notes_menu_title">Announcements</string>
     <string name="release_notes_menu_unread_description">Announcements (unread updates available)</string>
-    <string name="release_notes_about_summary">View offline release notes and recent updates</string>
+    <string name="release_notes_about_summary">View recent updates and release notes</string>
 
     <string name="settings_gboard_cat_keyboard">Keyboards</string>
     <string name="settings_gboard_cat_preferences">Preferences</string>

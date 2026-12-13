@@ -75,6 +75,32 @@ class ReleaseNotesRepositoryTest {
     }
 
     @Test
+    fun parseCapsToLatestThreeVersionsAndSupportsOneOrTwo() {
+        fun entryJson(name: String, code: Int) = """
+            {
+              "versionName": "$name",
+              "versionCode": $code,
+              "date": "2026-12",
+              "headline": "v$name",
+              "summary": "summary $name",
+              "items": [{ "type": "improvement", "text": "change $name" }]
+            }
+        """.trimIndent()
+
+        val one = ReleaseNotesRepository.parse("[${entryJson("1.0.0", 100)}]")
+        assertEquals(listOf("1.0.0"), one.map { it.versionName })
+
+        val two = ReleaseNotesRepository.parse("[${entryJson("1.0.0", 100)}, ${entryJson("1.0.1", 101)}]")
+        assertEquals(listOf("1.0.1", "1.0.0"), two.map { it.versionName })
+
+        val four = ReleaseNotesRepository.parse(
+            "[${entryJson("1.0.0", 100)}, ${entryJson("1.0.3", 103)}, ${entryJson("1.0.1", 101)}, ${entryJson("1.0.2", 102)}]"
+        )
+        assertEquals(3, four.size)
+        assertEquals(listOf("1.0.3", "1.0.2", "1.0.1"), four.map { it.versionName })
+    }
+
+    @Test
     fun bundledOfflineReleaseNotesLoadAndResolveSettingKeys() {
         val entries = ReleaseNotesRepository.load(context)
         assertTrue("Bundled release notes should not be empty", entries.isNotEmpty())
