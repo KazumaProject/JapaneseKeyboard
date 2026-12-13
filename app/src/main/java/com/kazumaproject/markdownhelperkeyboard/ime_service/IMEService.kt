@@ -21171,7 +21171,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun extendOrShrinkLeftOneChar() {
         val extracted = getExtractedText(ExtractedTextRequest(), 0) ?: return
         val textStr = extracted.text?.toString() ?: return
-        if (extracted.startOffset < 0 || extracted.partialStartOffset >= 0) return
+        if (extracted.startOffset < 0 || (extracted.partialStartOffset >= 0 && (extracted.partialStartOffset != 0 || extracted.partialEndOffset != 0))) return
         val rawStart = extracted.selectionStart
         val rawEnd = extracted.selectionEnd
         if (rawStart !in 0..textStr.length || rawEnd !in 0..textStr.length) return
@@ -21201,7 +21201,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         // 1) すでに選択がある
         if (anchorPos != absStart && anchorPos != absEnd) {
-            anchorPos = absEnd
+            anchorPos = absStart
         }
         val cursorOnLeft = (anchorPos == absEnd)   // カーソルが選択範囲の左端にあるか
         val cursorOnRight = (anchorPos == absStart) // カーソルが選択範囲の右端にあるか
@@ -21248,7 +21248,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun extendOrShrinkSelectionRight() {
         val extracted = getExtractedText(ExtractedTextRequest(), 0) ?: return
         val textStr = extracted.text?.toString() ?: return
-        if (extracted.startOffset < 0 || extracted.partialStartOffset >= 0) return
+        if (extracted.startOffset < 0 || (extracted.partialStartOffset >= 0 && (extracted.partialStartOffset != 0 || extracted.partialEndOffset != 0))) return
         val rawStart = extracted.selectionStart
         val rawEnd = extracted.selectionEnd
         val textLen = textStr.length
@@ -21319,7 +21319,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             val extracted: ExtractedText? = getExtractedText(ExtractedTextRequest(), 0)
             val fullText: CharSequence = extracted?.text ?: return
-            if (extracted.startOffset < 0 || extracted.partialStartOffset >= 0) return
+            if (extracted.startOffset < 0 || (extracted.partialStartOffset >= 0 && (extracted.partialStartOffset != 0 || extracted.partialEndOffset != 0))) return
             val baseOffset = extracted.startOffset
             val textLen = fullText.length
             if (baseOffset == 0 && textLen == 0) return
@@ -21348,7 +21348,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // 4. Do a batch edit: finish any composing text, then collapse
         beginBatchEdit()
         finishComposingText()
-        ic.setSelection(collapsePos, collapsePos)
+        ic.setSelection(base + collapsePos, base + collapsePos)
         endBatchEdit()
         anchorPos = -1
     }
@@ -36104,7 +36104,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun setCursorLeftAfterCommitPair(insertString: String) {
-        if (stringInTail.get().isNotEmpty() || inputString.value.isNotEmpty()) return
+        if (stringInTail.get().isNotEmpty() || inputString.value.isNotEmpty() || tailPromotedDuringCommit) return
         if (appPreference.cursor_move_after_commit_target_pairs_preference.contains(insertString)) {
             moveCursorLeftBySelection(insertString)
         }
