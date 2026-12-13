@@ -2857,4 +2857,174 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals("亜", editorState.beforeCursor)
         assertEquals("", tailRef.get())
     }
+
+    @Test
+    fun syncCommitPreservesArbiterAndRevisionAsyncRaceSurvivesCursorTrackingPromotesAndSpansComplete() {
+        startImmediateInputCollector()
+
+        // 1. Sync onUpdateSelection inside commitText must NOT wipe arbiter/cursorWrittenComposing/revision of promoted tail
+        val syncEditor = mock<InputConnection>().also { ic ->
+            doAnswer { true }.whenever(ic).beginBatchEdit()
+            doAnswer { true }.whenever(ic).endBatchEdit()
+            doAnswer { inv ->
+                val text = inv.getArgument<CharSequence?>(0) ?: ""
+                editorState.composing = text
+                editorState.composingSetCount += 1
+                editorState.composingHistory.add(text.toString())
+                true
+            }.whenever(ic).setComposingText(any(), any())
+            doAnswer {
+                editorState.beforeCursor += editorState.composing.toString()
+                editorState.composing = ""
+                true
+            }.whenever(ic).finishComposingText()
+            doAnswer { inv ->
+                val text = inv.getArgument<CharSequence?>(0) ?: ""
+                editorState.composing = ""
+                editorState.beforeCursor += text.toString()
+                val pos = editorState.beforeCursor.length
+                service.onUpdateSelection(0, 0, pos, pos, -1, -1)
+                true
+            }.whenever(ic).commitText(any(), any())
+        }
+        doReturn(syncEditor).whenever(service).currentInputConnection
+        val arbiter = Reflect.getField<com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter>(
+            service,
+            "composingTextArbiter",
+        )
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        val cand = Candidate(string = "愛飢", type = 1.toByte(), length = 3.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, cand),
+            ClassParameter.from(String::class.java, "あいう"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(cand)),
+        )
+        assertEquals("えお", inputFlow.value)
+        assertTrue("Promoted tail must retain canonical arbiter state", arbiter.hasCanonicalText())
+        assertTrue(
+            "Promoted tail must retain cursorWrittenComposing",
+            Reflect.getField<Any?>(service, "cursorWrittenComposing") != null,
+        )
+
+        // Restore async editor for scenarios 2..4
+        doReturn(editor).whenever(service).currentInputConnection
+
+        // 2. Async onUpdateSelection(-1, -1) arriving AFTER user typed/extended/forward-deleted must NOT wipe preedit
+        for (action in listOf("char", "right", "fwdDel")) {
+            editorState.reset()
+            tailRef.set("")
+            inputFlow.value = ""
+            listener.onAction(KeyAction.Text("あいうえお"), false)
+            listener.onAction(KeyAction.MoveCursorLeft, false)
+            listener.onAction(KeyAction.MoveCursorLeft, false)
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "setCandidateClick",
+                ClassParameter.from(Candidate::class.java, cand),
+                ClassParameter.from(String::class.java, "あいう"),
+                ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+                ClassParameter.from(Int::class.javaPrimitiveType, 0),
+                ClassParameter.from(List::class.java, listOf(cand)),
+            )
+            when (action) {
+                "char" -> listener.onAction(KeyAction.Text("か"), false)
+                "right" -> listener.onAction(KeyAction.MoveCursorRight, false)
+                "fwdDel" -> Reflect.callInstanceMethod<Unit>(service, "handleDeleteAfterCursor")
+            }
+            val expectedInput = inputFlow.value
+            val expectedTail = tailRef.get()
+            // Delayed onUpdateSelection(-1, -1) from commitText("愛飢") arrives now:
+            service.onUpdateSelection(0, 0, 2, 2, -1, -1)
+            assertEquals("$action input must survive delayed commit selection", expectedInput, inputFlow.value)
+            assertEquals("$action tail must survive delayed commit selection", expectedTail, tailRef.get())
+            // Subsequent real tap-away MUST still clean up!
+            service.onUpdateSelection(2, 2, 10, 10, -1, -1)
+            assertEquals("$action tap-away must clear input", "", inputFlow.value)
+            assertEquals("$action tap-away must clear tail", "", tailRef.get())
+        }
+
+        // 3. cursorInputTracking == true with getExtractedText == null still promotes pendingTailPromotionAfterCommit
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        Reflect.setField(service, "cursorInputTracking", true)
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, cand),
+            ClassParameter.from(String::class.java, "あいう"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(cand)),
+        )
+        service.onUpdateSelection(0, 0, 2, 2, -1, -1)
+        assertEquals("えお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("えお", editorState.composing.toString())
+        Reflect.setField(service, "cursorInputTracking", false)
+
+        // 4. displayComposingTextInHardwareKeyboardConnected partial preview underlines full composing text
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("きょうは"), false)
+        val mockAdapter = Reflect.getField<FloatingCandidateListAdapter>(service, "listAdapter")
+        val partialItem = CandidateItem(word = "今日", length = 3.toUByte(), fullLength = 3)
+        doReturn(listOf(partialItem)).whenever(mockAdapter).currentList
+        Reflect.setField(service, "currentHighlightIndex", 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "displayComposingTextInHardwareKeyboardConnected",
+            ClassParameter.from(String::class.java, "きょうは"),
+        )
+        assertEquals("今日は", editorState.composing.toString())
+        assertEquals(2, editorState.highlightBoundary())
+        assertEquals(3, editorState.underlineEnd())
+
+        // 5. restoreCompositionState & cancelFloatingCandidateConversion refresh candidates even when input is unchanged
+        val coordinator = Reflect.getField<com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator>(
+            service,
+            "candidateRefreshCoordinator",
+        )
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あ"), false)
+        val revBeforeRestore = coordinator.requests.value.revision
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "restoreCompositionState",
+            ClassParameter.from(String::class.java, "あ"),
+            ClassParameter.from(String::class.java, "い"),
+        )
+        assertTrue(
+            "restoreCompositionState with unchanged input must still trigger candidate refresh",
+            coordinator.requests.value.revision > revBeforeRestore,
+        )
+
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("きょう"), false)
+        isHenkanRef.set(true)
+        val revBeforeCancel = coordinator.requests.value.revision
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "cancelFloatingCandidateConversion",
+            ClassParameter.from(String::class.java, "きょう"),
+        )
+        assertTrue(
+            "cancelFloatingCandidateConversion with unchanged input must still trigger candidate refresh",
+            coordinator.requests.value.revision > revBeforeCancel,
+        )
+    }
 }
