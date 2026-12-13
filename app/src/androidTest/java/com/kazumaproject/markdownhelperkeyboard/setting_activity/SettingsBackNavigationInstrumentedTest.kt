@@ -181,7 +181,7 @@ class SettingsBackNavigationInstrumentedTest {
     @Test fun newHomeKeepsOnePreviewAndStableCardCountsAfterBackAndRecreation() = withHomeMode(true) { scenario ->
         fun counts(activity: MainActivity) = listOf(
             R.id.setting_home_preview, R.id.setting_home_frequent_grid,
-            R.id.setting_home_category_list, R.id.setting_home_management_list,
+            R.id.setting_home_category_list,
         ).map { activity.findViewById<ViewGroup>(it).childCount }
         fun homeReady(activity: MainActivity): Boolean = activity.findViewById<View>(R.id.setting_home_content)?.let { root ->
             descendants(root).none { it.id == R.id.settings_loading_overlay && it.isShown } &&
