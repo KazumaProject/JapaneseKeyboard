@@ -2373,6 +2373,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var pendingPhysicalCandidatePreviewGeneration: Long? = null
     private var functionKeyConversionSource: String? = null
     private var suppressedSelectionCleanupCount = 0
+    private var pendingOrphanFinishEcho: Pair<Int, Int>? = null
     private var preservePreEditOnNextSelectionUpdate: String? = null
     private val _dakutenPressed = MutableStateFlow(false)
     private val candidateRefreshCoordinator = CandidateRefreshCoordinator()
@@ -4947,6 +4948,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        val hadActiveComposingOnRestart = restarting && hasAnyActiveEditorComposing()
         beginKeyboardTrial(attribute)
         clearEnglishCorrection()
         backspaceHistoryCoordinator.cancel()
@@ -4966,6 +4968,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         zenzFloatingWindow?.clear()
         composingGuide?.stop()
         super.onStartInput(attribute, restarting)
+        if (hadActiveComposingOnRestart) {
+            finishComposingText()
+        }
+        anchorPos = -1
+        suppressedSelectionCleanupCount = 0
+        pendingOrphanFinishEcho = null
         resetCustomToggleState()
         deferredLiveComposingInput = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -7750,6 +7758,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInput() {
+        val hadActiveComposing = hasAnyActiveEditorComposing()
         aiVoiceInputController?.cancel()
         beginZenzRerankRequest()
         clearEnglishCorrection()
@@ -7779,12 +7788,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             inlineAutofillController?.clear()
         }
         clearPhysicalCandidateCompositionSession("finish input")
+        if (hadActiveComposing) {
+            finishComposingText()
+            clearPreeditAndConversionStateAfterFinish()
+        }
+        anchorPos = -1
+        suppressedSelectionCleanupCount = 0
+        pendingOrphanFinishEcho = null
         cancelPrelaunchedCoreQuery()
         replaceKanaKanjiConversionSession(null)
         super.onFinishInput()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        val hadActiveComposing = hasAnyActiveEditorComposing()
         lastAppliedUpdatingLayoutKey = null
         captureKeyboardPreviewSelection()
         beginZenzRerankRequest()
@@ -7815,7 +7832,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             inlineAutofillController?.clear()
         }
         clearPhysicalCandidateCompositionSession("finish input view")
-        flickInputPreviewCoordinator.cancel(restore = false)
+        flickInputPreviewCoordinator.cancel(restore = hadActiveComposing)
+        if (hadActiveComposing) {
+            finishComposingText()
+            clearPreeditAndConversionStateAfterFinish()
+            clearSuggestionStateAfterEditorSelectionChange()
+        }
+        anchorPos = -1
+        suppressedSelectionCleanupCount = 0
+        pendingOrphanFinishEcho = null
         aiVoiceInputController?.cancel()
         gemmaMediaPanelController?.onInputViewHidden()
         gemmaHandwritingController?.onInputViewHidden()
@@ -7854,6 +7879,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onWindowHidden() {
+        val hadActiveComposing = hasAnyActiveEditorComposing()
         captureKeyboardPreviewSelection()
         clearEnglishCorrection()
         cancelMorseInputs(clearPattern = true)
@@ -7875,6 +7901,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             inlineAutofillController?.clear()
         }
         flickInputPreviewCoordinator.cancel(restore = true)
+        if (hadActiveComposing) {
+            finishComposingText()
+            clearPreeditAndConversionStateAfterFinish()
+            clearSuggestionStateAfterEditorSelectionChange()
+        }
+        anchorPos = -1
+        suppressedSelectionCleanupCount = 0
+        pendingOrphanFinishEcho = null
         aiVoiceInputController?.cancel()
         gemmaMediaPanelController?.onInputViewHidden()
         gemmaHandwritingController?.onInputViewHidden()
@@ -10218,10 +10252,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         floatingCursor?.updateSelection(cursorSelectionMode, !hasCursorPreedit())
         if (candidatesStart != -1 || candidatesEnd != -1) {
-            if (selectionChanged && composingRange != null) {
-                if (newSelStart != newSelEnd || newSelStart !in composingRange) {
-                    followPreeditBoundary = false
-                } else {
+            val selectionValid = newSelStart >= 0 && newSelEnd >= 0
+            val selectionOutsideComposing = composingRange == null || (
+                selectionValid && (
+                    newSelStart != newSelEnd ||
+                        newSelStart !in composingRange ||
+                        newSelEnd !in composingRange
+                    )
+                )
+            if (selectionOutsideComposing) {
+                // An editor (e.g. Google Keep on long notes) can move the caret or create a
+                // selection while leaving an orphaned SPAN_COMPOSING behind. If left active,
+                // every subsequent setComposingText() replaces the old span and snaps the cursor
+                // back there until the IME is restarted. Strip the orphaned span and reset local
+                // composing state immediately.
+                flickInputPreviewCoordinator.cancel(restore = false)
+                followPreeditBoundary = false
+                suppressedSelectionCleanupCount = 0
+                preservePreEditOnNextSelectionUpdate = null
+                clearPreeditAndConversionStateAfterFinish()
+                pendingOrphanFinishEcho = if (selectionValid) newSelStart to newSelEnd else null
+                if (!finishComposingText()) {
+                    pendingOrphanFinishEcho = null
+                }
+                applyEditorSelectionUpdate(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
+                return
+            }
+            if (selectionValid) {
+                pendingOrphanFinishEcho = null
+                if (selectionChanged && composingRange != null) {
                     val offset = newSelStart - composingRange.first
                     val written = cursorWrittenComposing
                     val coalescedBoundaryMove = previousComposingRange != null &&
@@ -10234,8 +10293,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         updatePreeditBoundaryFromEditor(composingRange, offset)
                     }
                 }
+            } else {
+                followPreeditBoundary = false
             }
             return
+        }
+
+        val expectedOrphanEcho = pendingOrphanFinishEcho
+        if (expectedOrphanEcho != null) {
+            pendingOrphanFinishEcho = null
+            if (oldSelStart == expectedOrphanEcho.first &&
+                oldSelEnd == expectedOrphanEcho.second &&
+                newSelStart == expectedOrphanEcho.first &&
+                newSelEnd == expectedOrphanEcho.second
+            ) {
+                return
+            }
         }
 
         if (suppressedSelectionCleanupCount > 0) {
@@ -10353,6 +10426,34 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 requestCandidateRefresh(CandidateShowFlag.Updating, prefix)
             }
         }
+    }
+
+    private fun hasAnyActiveEditorComposing(): Boolean =
+        inputString.value.isNotEmpty() ||
+            stringInTail.get().isNotEmpty() ||
+            cursorNativeComposingRange != null ||
+            cursorWrittenComposing != null ||
+            composingTextArbiter.hasCanonicalText() ||
+            composingTextArbiter.isPreviewVisible()
+
+    private fun clearPreeditAndConversionStateAfterFinish() {
+        clearFunctionKeyConversionSource()
+        deferredLiveComposingInput = null
+        clearPhysicalCandidateCompositionSession("composing finished")
+        clearBunsetsuConversionSession()
+        isHenkan.set(false)
+        henkanPressedWithBunsetsuDetect = false
+        bunsetusMultipleDetect = false
+        suggestionClickNum = 0
+        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        suggestionAdapterFull?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        listAdapter.updateHighlightPosition(-1)
+        currentHighlightIndex = -1
+        stringInTail.set("")
+        if (_inputString.value.isNotEmpty()) {
+            _inputString.update { "" }
+        }
+        composingTextArbiter.markCanonicalFinished()
     }
 
     private fun applyEditorSelectionUpdate(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int) {
@@ -19998,10 +20099,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * 文字列先頭または取得失敗時は 0 を返す。
      */
     private fun previousGraphemeOffset(text: String, offset: Int): Int {
-        if (offset <= 0) return 0
+        val clamped = offset.coerceIn(0, text.length)
+        if (clamped <= 0) return 0
         val it = BreakIterator.getCharacterInstance()
         it.setText(text)
-        val pos = it.preceding(offset)
+        val pos = it.preceding(clamped)
         return if (pos == BreakIterator.DONE) 0 else pos
     }
 
@@ -20010,10 +20112,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * 文字列末尾または取得失敗時は text.length を返す。
      */
     private fun nextGraphemeOffset(text: String, offset: Int): Int {
-        if (offset >= text.length) return text.length
+        val clamped = offset.coerceIn(0, text.length)
+        if (clamped >= text.length) return text.length
         val it = BreakIterator.getCharacterInstance()
         it.setText(text)
-        val pos = it.following(offset)
+        val pos = it.following(clamped)
         return if (pos == BreakIterator.DONE) text.length else pos
     }
 
@@ -20023,10 +20126,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * one boundary, which is the boundary required by forward-delete editing.
      */
     private fun nextUnicodeGraphemeOffset(text: String, offset: Int): Int {
-        if (offset >= text.length) return text.length
+        val clamped = offset.coerceIn(0, text.length)
+        if (clamped >= text.length) return text.length
         val iterator = AndroidBreakIterator.getCharacterInstance()
         iterator.setText(text)
-        val boundary = iterator.following(offset)
+        val boundary = iterator.following(clamped)
         return if (boundary == AndroidBreakIterator.DONE) text.length else boundary
     }
 
@@ -20046,8 +20150,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun extendOrShrinkLeftOneChar() {
         val extracted = getExtractedText(ExtractedTextRequest(), 0) ?: return
         val textStr = extracted.text?.toString() ?: return
-        val selStart = extracted.selectionStart
-        val selEnd = extracted.selectionEnd
+        if (extracted.startOffset < 0 || extracted.partialStartOffset >= 0) return
+        val rawStart = extracted.selectionStart
+        val rawEnd = extracted.selectionEnd
+        if (rawStart !in 0..textStr.length || rawEnd !in 0..textStr.length) return
+        val baseOffset = extracted.startOffset
+        val selStart = minOf(rawStart, rawEnd)
+        val selEnd = maxOf(rawStart, rawEnd)
+        val absStart = baseOffset + selStart
+        val absEnd = baseOffset + selEnd
 
         // 0) まだ選択がない（キャレットのみ）
         if (selStart == selEnd) {
@@ -20055,47 +20166,50 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (selStart == 0) return
 
             // アンカーを現在位置に固定
-            anchorPos = selStart
+            anchorPos = absStart
 
             // 前のグラフェムクラスタ開始位置を取得して選択開始
-            val newStart = previousGraphemeOffset(textStr, selStart)
+            val newStart = baseOffset + previousGraphemeOffset(textStr, selStart)
 
             beginBatchEdit()
             finishComposingText()
-            setSelection(newStart, selEnd)
+            setSelection(newStart, absEnd)
             endBatchEdit()
             return
         }
 
         // 1) すでに選択がある
-        val cursorOnLeft = (anchorPos == selEnd)   // カーソルが選択範囲の左端にあるか
-        val cursorOnRight = (anchorPos == selStart) // カーソルが選択範囲の右端にあるか
+        if (anchorPos != absStart && anchorPos != absEnd) {
+            anchorPos = absEnd
+        }
+        val cursorOnLeft = (anchorPos == absEnd)   // カーソルが選択範囲の左端にあるか
+        val cursorOnRight = (anchorPos == absStart) // カーソルが選択範囲の右端にあるか
 
         when {
             // 1-A: カーソルが左端 → さらに左へ1文字（グラフェム）分伸ばす
             cursorOnLeft -> {
                 if (selStart == 0) return
-                val newStart = previousGraphemeOffset(textStr, selStart)
+                val newStart = baseOffset + previousGraphemeOffset(textStr, selStart)
                 beginBatchEdit()
                 finishComposingText()
-                setSelection(newStart, selEnd)
+                setSelection(newStart, absEnd)
                 endBatchEdit()
             }
 
             // 1-B: カーソルが右端 → 右端を1文字（グラフェム）分縮める
             cursorOnRight -> {
-                val newEnd = previousGraphemeOffset(textStr, selEnd)
-                if (newEnd <= selStart) {
+                val newEnd = baseOffset + previousGraphemeOffset(textStr, selEnd)
+                if (newEnd <= absStart) {
                     // 選択範囲がなくなるのでキャレットのみの状態に戻す
                     beginBatchEdit()
                     finishComposingText()
-                    setSelection(selStart, selStart)
+                    setSelection(absStart, absStart)
                     endBatchEdit()
                     anchorPos = -1
                 } else {
                     beginBatchEdit()
                     finishComposingText()
-                    setSelection(selStart, newEnd)
+                    setSelection(absStart, newEnd)
                     endBatchEdit()
                 }
             }
@@ -20113,48 +20227,58 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun extendOrShrinkSelectionRight() {
         val extracted = getExtractedText(ExtractedTextRequest(), 0) ?: return
         val textStr = extracted.text?.toString() ?: return
-        val selStart = extracted.selectionStart
-        val selEnd = extracted.selectionEnd
+        if (extracted.startOffset < 0 || extracted.partialStartOffset >= 0) return
+        val rawStart = extracted.selectionStart
+        val rawEnd = extracted.selectionEnd
         val textLen = textStr.length
+        if (rawStart !in 0..textLen || rawEnd !in 0..textLen) return
+        val baseOffset = extracted.startOffset
+        val selStart = minOf(rawStart, rawEnd)
+        val selEnd = maxOf(rawStart, rawEnd)
+        val absStart = baseOffset + selStart
+        val absEnd = baseOffset + selEnd
 
         // 0) まだ選択がない（キャレットのみ）
         if (selStart == selEnd) {
-            anchorPos = selStart
+            anchorPos = absStart
             if (selEnd < textLen) {
-                val newEnd = nextGraphemeOffset(textStr, selEnd)
+                val newEnd = baseOffset + nextGraphemeOffset(textStr, selEnd)
                 beginBatchEdit()
                 finishComposingText()
-                setSelection(selStart, newEnd)
+                setSelection(absStart, newEnd)
                 endBatchEdit()
             }
             return
         }
 
         // 1) すでに選択がある
-        val cursorIsOnRight = (anchorPos == selStart)
+        if (anchorPos != absStart && anchorPos != absEnd) {
+            anchorPos = absStart
+        }
+        val cursorIsOnRight = (anchorPos == absStart)
         if (cursorIsOnRight) {
             // 1-A: カーソルが右端 → さらに右へ1文字（グラフェム）分伸ばす
             if (selEnd < textLen) {
-                val newEnd = nextGraphemeOffset(textStr, selEnd)
+                val newEnd = baseOffset + nextGraphemeOffset(textStr, selEnd)
                 beginBatchEdit()
                 finishComposingText()
-                setSelection(anchorPos, newEnd)
+                setSelection(absStart, newEnd)
                 endBatchEdit()
             }
         } else {
             // 1-B: カーソルが左端 → 左端を1文字（グラフェム）分縮める
-            val newStart = nextGraphemeOffset(textStr, selStart)
-            if (newStart >= selEnd) {
+            val newStart = baseOffset + nextGraphemeOffset(textStr, selStart)
+            if (newStart >= absEnd) {
                 // 選択範囲がなくなるのでキャレットのみの状態に戻す
                 beginBatchEdit()
                 finishComposingText()
-                setSelection(selEnd, selEnd)
+                setSelection(absEnd, absEnd)
                 endBatchEdit()
                 anchorPos = -1
             } else {
                 beginBatchEdit()
                 finishComposingText()
-                setSelection(newStart, selEnd)
+                setSelection(newStart, absEnd)
                 endBatchEdit()
             }
         }
@@ -20164,20 +20288,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * 入力フィールドの全文を全選択する
      */
     private fun selectAllText() {
-        if (inputString.value.isNotEmpty()) return
-        val request = ExtractedTextRequest()
-        // 必要に応じて request.flags を設定（デフォルトで OK）
-        val extracted: ExtractedText? = getExtractedText(request, 0)
-        val fullText: CharSequence = extracted?.text ?: return
-        // 3. テキスト長を取得
-        val textLen = fullText.length
-        if (textLen == 0) return
-        // 4. 選択開始：先頭(0) → 選択終了：全文長
-        // ※ beginBatchEdit() / endBatchEdit() で一連の編集をまとめると滑らか
+        if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) return
+        val ic = currentInputConnection ?: return
         beginBatchEdit()
-        finishComposingText() // もし変換中の文字列があれば確定しておく
-        setSelection(0, textLen)
-        endBatchEdit()
+        try {
+            finishComposingText() // もし変換中の文字列があれば確定しておく
+            if (ic.performContextMenuAction(android.R.id.selectAll)) {
+                return
+            }
+            val extracted: ExtractedText? = getExtractedText(ExtractedTextRequest(), 0)
+            val fullText: CharSequence = extracted?.text ?: return
+            if (extracted.startOffset < 0 || extracted.partialStartOffset >= 0) return
+            val baseOffset = extracted.startOffset
+            val textLen = fullText.length
+            if (baseOffset == 0 && textLen == 0) return
+            setSelection(0, baseOffset + textLen)
+        } finally {
+            endBatchEdit()
+        }
     }
 
     private fun clearSelection() {
@@ -20190,15 +20318,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // 3. Determine where to collapse the cursor.
         //    If there is a selection, `selectionEnd` is the index after the last selected char.
         //    If there is no selection, selStart == selEnd, so this just keeps the cursor where it is.
-        val collapsePos = extracted.selectionEnd
-
-        if (collapsePos < 0) return
+        val rawEnd = extracted.selectionEnd
+        val textLen = extracted.text?.length ?: return
+        if (extracted.startOffset < 0 || extracted.partialStartOffset >= 0 || rawEnd !in 0..textLen) return
+        val collapsePos = extracted.startOffset + rawEnd
 
         // 4. Do a batch edit: finish any composing text, then collapse
         beginBatchEdit()
         finishComposingText()
         ic.setSelection(collapsePos, collapsePos)
         endBatchEdit()
+        anchorPos = -1
     }
 
     private fun shouldPreserveDeleteHistoryForAction(action: KeyAction): Boolean {
@@ -21678,6 +21808,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         launch {
             selectMode.collectLatest { selectMode ->
+                if (!selectMode) anchorPos = -1
                 mainView.keyboardViewOrNull?.setTextToAllButtonsFromSelectMode(selectMode)
             }
         }
@@ -30826,6 +30957,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         Timber.d("onUpdate resetAllFlags called")
         clearPhysicalCandidateCompositionSession("reset all flags")
         clearZeroQueryAllState(refresh = false)
+        anchorPos = -1
+        suppressedSelectionCleanupCount = 0
+        pendingOrphanFinishEcho = null
         deferredLiveComposingInput = null
         customKeyboardRenderJob?.cancel()
         customKeyboardRenderJob = null
@@ -34065,34 +34199,77 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun setCursorLeftAfterCommitPair(insertString: String) {
+        if (stringInTail.get().isNotEmpty() || inputString.value.isNotEmpty()) return
         if (appPreference.cursor_move_after_commit_target_pairs_preference.contains(insertString)) {
-            moveCursorLeftBySelection()
+            moveCursorLeftBySelection(insertString)
         }
     }
 
-    private fun moveCursorLeftBySelection() {
+    private fun moveCursorLeftBySelection(expectedCommittedText: String = "") {
         val inputConnection = currentInputConnection ?: return
+        val startMutationRev = editorMutationRevision.current()
+        val startSelectionRev = horizontalCursorSelectionRevision.get()
         scope.launch {
-            val start = editorConnectionReadMutex.withLock {
+            val (absStart, textBeforeMatches) = editorConnectionReadMutex.withLock {
                 withContext(Dispatchers.IO) {
                     val req = ExtractedTextRequest().apply {
                         token = 0
                         flags = 0
                     }
                     runCatching {
-                        inputConnection.getExtractedText(req, 0)?.selectionStart
-                    }.getOrNull()
+                        val extracted = inputConnection.getExtractedText(req, 0)
+                        if (extracted != null) {
+                            val relStart = extracted.selectionStart
+                            val relEnd = extracted.selectionEnd
+                            val baseOffset = extracted.startOffset
+                            if (baseOffset >= 0 && extracted.partialStartOffset < 0 && relStart >= 0 && relStart == relEnd) {
+                                val text = extracted.text?.toString().orEmpty()
+                                val matches = expectedCommittedText.isEmpty() || (
+                                    relStart >= expectedCommittedText.length &&
+                                        relStart <= text.length &&
+                                        text.substring(relStart - expectedCommittedText.length, relStart) == expectedCommittedText
+                                    )
+                                (baseOffset + relStart) to matches
+                            } else {
+                                null to false
+                            }
+                        } else {
+                            val matches = expectedCommittedText.isEmpty() ||
+                                inputConnection.getTextBeforeCursor(expectedCommittedText.length, 0)?.toString() == expectedCommittedText
+                            null to matches
+                        }
+                    }.getOrElse { null to false }
                 }
             }
-            if (currentInputConnection !== inputConnection) return@launch
+            val currentSelectionRev = horizontalCursorSelectionRevision.get()
+            val selectionUnchangedOrMatchesCommit =
+                currentSelectionRev == startSelectionRev || (
+                    textBeforeMatches && (
+                        (absStart != null &&
+                            cursorNativeSelectionStart == absStart &&
+                            cursorNativeSelectionEnd == absStart) ||
+                            (absStart == null &&
+                                currentSelectionRev == startSelectionRev + 1L &&
+                                cursorNativeSelectionStart >= 0 &&
+                                cursorNativeSelectionStart == cursorNativeSelectionEnd)
+                        )
+                    )
+            if (currentInputConnection !== inputConnection ||
+                !editorMutationRevision.isCurrent(startMutationRev) ||
+                !selectionUnchangedOrMatchesCommit ||
+                inputString.value.isNotEmpty() ||
+                stringInTail.get().isNotEmpty() ||
+                isHenkan.get() ||
+                bunsetsuConversionSession != null
+            ) return@launch
 
             beginBatchEdit()
             try {
-                if (start != null) {
-                    if (start > 0) {
-                        setSelection(start - 1, start - 1)
+                if (absStart != null) {
+                    if (absStart > 0 && textBeforeMatches) {
+                        setSelection(absStart - 1, absStart - 1)
                     }
-                } else {
+                } else if (textBeforeMatches) {
                     sendDpadLeftIfPossible()
                 }
             } catch (e: Exception) {
@@ -35392,14 +35569,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun setSpaceKeyActionEnglishAndNumberNotEmpty(insertString: String, space: String = " ") {
         Timber.d("setSpaceKeyActionEnglishAndNumberNotEmpty: $insertString ${stringInTail.get()}")
         if (stringInTail.get().isNotEmpty()) {
-            val extractedText = getExtractedText(ExtractedTextRequest(), 0)
-            val currentCursorPosition = extractedText?.selectionEnd ?: 0
-            commitText("$insertString$space$stringInTail", 1)
-            val newCursorPosition =
-                (currentCursorPosition - stringInTail.get().length + 1).coerceAtLeast(0)
+            val tail = stringInTail.get()
             stringInTail.set("")
-            setSelection(newCursorPosition, newCursorPosition)
-            Timber.d("setSpaceKeyActionEnglishAndNumberNotEmpty: $currentCursorPosition ${extractedText?.text}")
+            beginBatchEdit()
+            try {
+                commitText(tail, 0)
+                commitText("$insertString$space", 1)
+            } finally {
+                endBatchEdit()
+            }
+            Timber.d("setSpaceKeyActionEnglishAndNumberNotEmpty: committed with tail=[%s]", tail)
         } else {
             commitText("$insertString$space", 1)
         }
