@@ -2369,11 +2369,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val _inputString = MutableStateFlow("")
     private val inputString = _inputString.asStateFlow()
     private var stringInTail = AtomicReference("")
+    private var suppressEmptyInputTailComposingWrite = false
     private val preeditState = PreeditCompositionState(
         inputFlow = _inputString,
         getTail = { stringInTail.get() },
         setTail = { stringInTail.set(it) },
     )
+
+    private fun clearInputPreservingTailForCommit() {
+        suppressEmptyInputTailComposingWrite = true
+        try {
+            _inputString.update { "" }
+        } finally {
+            suppressEmptyInputTailComposingWrite = false
+        }
+    }
     private var physicalCandidateCompositionSession: PhysicalCandidateCompositionSession? = null
     private var physicalCandidateCompositionGeneration: Long = 0L
     private var pendingPhysicalCandidatePreviewGeneration: Long? = null
@@ -24508,7 +24518,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             deferredLiveComposingInput = null
             if (stringInTail.get().isNotEmpty()) {
-                if (!matchedEditorBoundary) {
+                if (!matchedEditorBoundary && !suppressEmptyInputTailComposingWrite) {
                     setComposingText(stringInTail.get(), 1)
                 }
                 onLeftKeyLongPressUp.set(true)
@@ -25721,6 +25731,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val rawInput = session.rawInput
         val shouldForceRefresh = inputString.value == rawInput
         clearBunsetsuConversionSession()
+        isHenkan.set(false)
+        henkanPressedWithBunsetsuDetect = false
+        suggestionClickNum = 0
+        isFirstClickHasStringTail = false
+        stringInTail.set("")
         val spannableString = SpannableString(rawInput)
         setComposingTextAfterEdit(
             inputString = rawInput,
@@ -25745,7 +25760,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             updateSuggestionsForFloatingCandidate(emptyList())
             currentHighlightIndex = RecyclerView.NO_POSITION
         }
-        _inputString.update { rawInput }
+        preeditState.transition(nextInput = rawInput, nextTail = "")
         if (shouldForceRefresh) {
             // The reading was already restored above. Reprocessing unchanged input clears
             // hasConvertedKatakana and lets live conversion overwrite the cancelled reading.
@@ -30295,7 +30310,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (candidateString.isNotBlank() && stringInTail.get().isEmpty()) {
             rememberZeroQueryKeyAfterCommit(candidateString)
         }
-        _inputString.update { "" }
+        clearInputPreservingTailForCommit()
         commitText(candidateString, 1)
     }
 
@@ -30501,16 +30516,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val candidateLength = candidate.effectiveLength
         val candidateString = candidate.commitText
         if (insertString.length > candidateLength) {
+            val existingTail = stringInTail.get()
             recordCandidateLearning(
                 currentInputMode = currentInputMode,
-                originalReading = insertString,
+                originalReading = insertString + existingTail,
                 segmentReading = insertString.substring(0, candidateLength),
                 output = candidateString,
                 candidate = candidate,
                 candidateIndex = position,
                 complete = false,
             )
-            stringInTail.set(insertString.substring(candidateLength))
+            stringInTail.set(insertString.substring(candidateLength) + existingTail)
         } else if (insertString.length < candidateLength) {
             recordPredictionCandidateLearningIfEligible(
                 insertString = insertString,
@@ -30636,7 +30652,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (candidateString.isNotBlank() && stringInTail.get().isEmpty()) {
             rememberZeroQueryKeyAfterCommit(candidateString)
         }
-        _inputString.update { "" }
+        clearInputPreservingTailForCommit()
         commitText(candidateString, 1)
     }
 
@@ -33183,7 +33199,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         if (insertString.isNotEmpty()) {
             val beforeTail = stringInTail.get()
-            _inputString.update { "" }
+            preeditState.clear()
             setComposingText("", 0)
             finishComposingText()
             if (isConfiguredDeleteUndoAvailable()) {

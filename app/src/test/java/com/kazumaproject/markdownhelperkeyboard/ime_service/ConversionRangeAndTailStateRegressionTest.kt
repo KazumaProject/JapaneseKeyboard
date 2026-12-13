@@ -458,6 +458,7 @@ class ConversionRangeAndTailStateRegressionTest {
         listener.onAction(KeyAction.Text("あいうえお"), false)
         listener.onAction(KeyAction.MoveCursorLeft, false)
         listener.onAction(KeyAction.MoveCursorLeft, false)
+        val historyBeforeCommit = editorState.composingHistory.size
 
         Reflect.callInstanceMethod<Unit>(
             service,
@@ -467,6 +468,8 @@ class ConversionRangeAndTailStateRegressionTest {
         )
         assertEquals("愛飢", editorState.beforeCursor)
         assertEquals("えお", tailRef.get())
+        // Must NOT emit a spurious setComposingText("えお", 1) flicker before commitText("愛飢", 1).
+        assertEquals(historyBeforeCommit, editorState.composingHistory.size)
 
         // Editor reports composing finished -> onUpdateSelection promotes tail "えお" into _inputString
         service.onUpdateSelection(0, 0, 2, 2, -1, -1)
@@ -475,15 +478,21 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals("えお", editorState.composing.toString())
         assertEquals("愛飢えお", editorState.fullText())
 
-        // Partial candidate commit: input "あいうえお", pick candidate "愛" (len=2)
+        // Partial candidate commit WITH existing tail: "あいうえ・お", pick candidate "愛" (len=2)
+        // Must preserve both remaining input ("うえ") AND existing tail ("お") -> "うえお".
         editorState.reset()
         tailRef.set("")
         inputFlow.value = ""
         listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("あいうえ", inputFlow.value)
+        assertEquals("お", tailRef.get())
+        val historyBeforePartialCommit = editorState.composingHistory.size
+
         Reflect.callInstanceMethod<Unit>(
             service,
             "handlePartialOrExcessLength",
-            ClassParameter.from(String::class.java, "あいうえお"),
+            ClassParameter.from(String::class.java, "あいうえ"),
             ClassParameter.from(
                 Candidate::class.java,
                 Candidate(string = "愛", type = 1.toByte(), length = 2.toUByte(), score = 0),
@@ -493,6 +502,7 @@ class ConversionRangeAndTailStateRegressionTest {
         )
         assertEquals("愛", editorState.beforeCursor)
         assertEquals("うえお", tailRef.get())
+        assertEquals(historyBeforePartialCommit, editorState.composingHistory.size)
 
         service.onUpdateSelection(0, 0, 1, 1, -1, -1)
         assertEquals("うえお", inputFlow.value)
@@ -655,12 +665,14 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals("", editorState.composing.toString())
         assertEquals("あいうえお", editorState.fullText())
 
-        // 5. SwitchToNextIme with non-empty tail commits entire composing without losing prefix
+        // 5. SwitchToNextIme with non-empty tail and active henkan clears henkan & commits entire composing
         editorState.reset()
         listener.onAction(KeyAction.Text("あいうえお"), false)
         listener.onAction(KeyAction.MoveCursorLeft, false)
         listener.onAction(KeyAction.MoveCursorLeft, false)
+        isHenkanRef.set(true)
         listener.onAction(KeyAction.SwitchToNextIme, false)
+        assertFalse(isHenkanRef.get())
         assertEquals("", inputFlow.value)
         assertEquals("", tailRef.get())
         assertEquals("", editorState.composing.toString())
