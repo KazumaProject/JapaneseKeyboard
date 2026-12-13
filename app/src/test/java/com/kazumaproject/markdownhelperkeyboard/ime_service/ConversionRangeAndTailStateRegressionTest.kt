@@ -2498,6 +2498,17 @@ class ConversionRangeAndTailStateRegressionTest {
         doReturn(syncEditor).whenever(service).currentInputConnection
 
         // 1. setEnterKeyAction with "あいう・えお" and sync onUpdateSelection inside commitText
+        // Verify conversion flags (isHenkan=false, suggestionClickNum=0) are ALREADY reset during sync promoteTail!
+        var observedHenkanDuringSyncPromote: Boolean? = null
+        var observedClickNumDuringSyncPromote: Int? = null
+        val flagObserverJob = collectorScope.launch(Dispatchers.Main.immediate) {
+            inputFlow.collect { v ->
+                if (v == "えお") {
+                    observedHenkanDuringSyncPromote = isHenkanRef.get()
+                    observedClickNumDuringSyncPromote = Reflect.getField<Int>(service, "suggestionClickNum")
+                }
+            }
+        }
         listener.onAction(KeyAction.Text("あいうえお"), false)
         listener.onAction(KeyAction.MoveCursorLeft, false)
         listener.onAction(KeyAction.MoveCursorLeft, false)
@@ -2511,11 +2522,38 @@ class ConversionRangeAndTailStateRegressionTest {
             ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
             ClassParameter.from(String::class.java, "あいう"),
         )
+        flagObserverJob.cancel()
         assertFalse(isHenkanRef.get())
+        assertEquals(false, observedHenkanDuringSyncPromote)
+        assertEquals(0, observedClickNumDuringSyncPromote)
         assertEquals("愛飢", editorState.beforeCursor)
         assertEquals("えお", inputFlow.value)
         assertEquals("", tailRef.get())
         assertEquals("えお", editorState.composing.toString())
+
+        // 1b. setCandidateClick with pair candidate "()" while tail "えお" exists must NOT move cursor left into "()"
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        lastSetSelection = null
+        listener.onAction(KeyAction.Text("かっこえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        val pairCand = Candidate(string = "()", type = 1.toByte(), length = 3.toUByte(), score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, pairCand),
+            ClassParameter.from(String::class.java, "かっこ"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(pairCand)),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("()", editorState.beforeCursor)
+        assertEquals("えお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertNull("Pair commit with remaining tail must not call setSelection", lastSetSelection)
 
         // 2. setCandidateClick with "あいう・えお" and partial candidate "愛"(len=2) + sync onUpdateSelection
         editorState.reset()

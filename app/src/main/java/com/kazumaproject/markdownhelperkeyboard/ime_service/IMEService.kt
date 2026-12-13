@@ -2428,8 +2428,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun clearInputPreservingTailForCommit() {
-        tailPromotedDuringCommit = false
-        pendingTailPromotionAfterCommit = stringInTail.get().isNotEmpty()
+        val hasTail = stringInTail.get().isNotEmpty()
+        resetPreeditConversionFlags()
+        pendingTailPromotionAfterCommit = hasTail
         suppressEmptyInputTailComposingWrite = true
         try {
             _inputString.update { "" }
@@ -10442,7 +10443,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         editorBoundaryLiveConversionNotBeforeUptimeMs =
             uptimeMillisProvider() + EDITOR_BOUNDARY_LIVE_CONVERSION_SETTLE_DELAY_MS
         pendingEditorBoundaryInputState = prefix to nextTail
-        preeditState.transition(nextInput = prefix, nextTail = nextTail)
+        preeditState.transition(nextInput = prefix, nextTail = nextTail) {
+            pendingTailPromotionAfterCommit = false
+            tailPromotedDuringCommit = false
+        }
         lastCandidate = prefix
         if (prefix.isEmpty()) {
             clearSuggestionStateAfterEditorSelectionChange()
@@ -34145,14 +34149,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (isHenkan.get()) {
                     handleHenkanModeEnterKey(suggestions, inputMode, insertString)
                 } else {
+                    val hadTail = stringInTail.get().isNotEmpty()
                     finishInputEnterKey()
-                    setCursorLeftAfterCommitPair(insertString)
+                    if (!hadTail) setCursorLeftAfterCommitPair(insertString)
                 }
             }
 
             else -> {
+                val hadTail = stringInTail.get().isNotEmpty()
                 finishInputEnterKey()
-                setCursorLeftAfterCommitPair(insertString)
+                if (!hadTail) setCursorLeftAfterCommitPair(insertString)
             }
         }
     }
@@ -34174,20 +34180,25 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     if (isHenkan.get()) {
                         handleHenkanModeEnterKey(suggestions, inputMode, insertString)
                     } else {
+                        val hadTail = stringInTail.get().isNotEmpty()
                         finishInputEnterKey()
-                        setCursorLeftAfterCommitPair(insertString)
+                        if (!hadTail) setCursorLeftAfterCommitPair(insertString)
                     }
                 }
 
                 else -> {
+                    val hadTail = stringInTail.get().isNotEmpty()
                     finishInputEnterKey()
-                    setCursorLeftAfterCommitPair(insertString)
+                    if (!hadTail) setCursorLeftAfterCommitPair(insertString)
                 }
             }
         }
     }
 
     private fun setCursorLeftAfterCommitPair(insertString: String) {
+        if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() || tailPromotedDuringCommit) {
+            return
+        }
         if (appPreference.cursor_move_after_commit_target_pairs_preference.contains(insertString)) {
             moveCursorLeftBySelection()
         }
@@ -34207,7 +34218,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }.getOrNull()
                 }
             }
-            if (currentInputConnection !== inputConnection) return@launch
+            if (currentInputConnection !== inputConnection ||
+                inputString.value.isNotEmpty() ||
+                stringInTail.get().isNotEmpty()
+            ) return@launch
 
             beginBatchEdit()
             try {
