@@ -79,6 +79,7 @@ import com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
 import com.kazumaproject.core.ui.skin.AboveKeyFlickPopup
 import com.kazumaproject.core.ui.input_mode_witch.InputModeSwitch
+import com.kazumaproject.core.ui.input_mode_witch.TenKeySpecialKeyLabelScales
 import com.kazumaproject.core.ui.key_window.KeyWindowLayout
 import com.kazumaproject.tenkey.databinding.KeyboardLayoutBinding
 import com.kazumaproject.tenkey.databinding.PopupLayoutActiveBinding
@@ -271,6 +272,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     private var keySizeDelta = 0
     private var modeLetterSizes: Map<InputMode, Float> = emptyMap()
     private var modeGuideSizes: Map<InputMode, Float> = emptyMap()
+    private var modeSmallKeySizes: Map<InputMode, Float> = emptyMap()
 
     private var isLanguageIconEnabled = true
     private var useThreeStateKeyboard = true
@@ -281,6 +283,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     /** ← REPLACED AtomicReference with StateFlow **/
     private val _currentInputMode = MutableStateFlow<InputMode>(InputMode.ModeJapanese)
     val currentInputMode: StateFlow<InputMode> = _currentInputMode
+    private var lastAppliedInputMode: InputMode? = null
 
     // Popups: active (center) and directional
     private lateinit var popupWindowActive: PopupWindow
@@ -377,11 +380,6 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     private val cachedNumberSmallDrawable: Drawable?
         get() = KeyboardFontGlyphDrawable.create(
             context, com.kazumaproject.core.R.drawable.number_small, keyboardFontSnapshot
-        )
-
-    private val cachedNumberSmallFlickGuideDrawable: Drawable?
-        get() = KeyboardFontGlyphDrawable.create(
-            context, com.kazumaproject.core.R.drawable.number_small_flick_guide, keyboardFontSnapshot
         )
 
     private val cachedKanaDrawable: Drawable?
@@ -513,14 +511,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         scope.launch {
             currentInputMode.collect { inputMode ->
                 Log.d("TenKey", "currentInputMode: $inputMode")
+                if (lastAppliedInputMode == inputMode) return@collect
                 // Whenever inputMode changes, update all keys and switch UI
-                handleCurrentInputModeSwitch(inputMode)
-                binding.keySwitchKeyMode.setInputMode(
-                    inputMode = inputMode,
-                    isGojuon = false,
-                    useThreeStateKeyboard = useThreeStateKeyboard,
-                    twoStateNumberReturnTarget = twoStateNumberReturnTarget
-                )
+                applyInputModePresentation(inputMode)
             }
         }
     }
@@ -922,7 +915,27 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     fun setModeLetterSizes(letterSizes: Map<InputMode, Float>, guideSizes: Map<InputMode, Float>) {
         modeLetterSizes = letterSizes.toMap()
         modeGuideSizes = guideSizes.toMap()
-        handleCurrentInputModeSwitch(currentInputMode.value)
+        refreshCharacterButtonLabelsForCurrentMode()
+        applySmallLetterKeySize()
+    }
+
+    private fun refreshCharacterButtonLabelsForCurrentMode() {
+        if (isCursorMode || binding.key11.visibility != View.VISIBLE) return
+        val mode = currentInputMode.value
+        characterButtons().forEach { button ->
+            when (mode) {
+                InputMode.ModeJapanese -> setJapaneseTextFor(button)
+                InputMode.ModeEnglish -> setEnglishTextFor(button)
+                InputMode.ModeNumber -> setNumberTextFor(button)
+            }
+            button.setCompoundDrawables(null, null, null, null)
+        }
+    }
+
+    /** Applies independent sp text sizes for the small/modifier key (`゛゜小大`, `a/A`, `()[]`). */
+    fun setModeSmallKeySizes(smallKeySizes: Map<InputMode, Float>) {
+        modeSmallKeySizes = smallKeySizes.toMap()
+        applySmallLetterKeySize()
     }
 
     /** Sets the shared size for the main keys (key1 to key12), in sp. */
@@ -1539,6 +1552,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             cancelActiveTouch(KeyTouchCancelReason.PointerInterrupted)
         }
         Log.d("setCurrentMode", "$inputMode")
+        lastAppliedInputMode = null
         _currentInputMode.update { inputMode }
     }
 
@@ -1582,9 +1596,32 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     }
 
     fun setSpecialKeyLabelScalePercent(percent: Int) {
-        val scale = percent.coerceIn(60, 150) / 100f
-        binding.keySwitchKeyMode.labelScale = scale
-        binding.sideKeySymbolModeContainer.setLabelScale(scale)
+        setSpecialKeyLabelScales(TenKeySpecialKeyLabelScales.uniform(percent))
+    }
+
+    fun setSpecialKeyLabelScales(scales: TenKeySpecialKeyLabelScales) {
+        val min = TenKeySpecialKeyLabelScales.MIN_PERCENT
+        val max = TenKeySpecialKeyLabelScales.MAX_PERCENT
+        binding.keySwitchKeyMode.setTenKeyLabelScales(
+            threeStateScale = scales.threeStateModePercent.coerceIn(min, max) / 100f,
+            twoStateScale = scales.twoStateModePercent.coerceIn(min, max) / 100f,
+            twoStateKanaReturnScale = scales.twoStateKanaReturnPercent.coerceIn(min, max) / 100f,
+            twoStateEnglishReturnScale = scales.twoStateEnglishReturnPercent.coerceIn(min, max) / 100f,
+        )
+        binding.sideKeySymbolModeContainer.setLabelScales(
+            numberScale = scales.numberKeyPercent.coerceIn(min, max) / 100f,
+            symbolScale = scales.symbolKeyPercent.coerceIn(min, max) / 100f,
+        )
+    }
+
+    fun setTwoStateNumberReturnTarget(target: TwoStateNumberReturnTarget) {
+        twoStateNumberReturnTarget = target
+        binding.keySwitchKeyMode.setInputMode(
+            inputMode = currentInputMode.value,
+            isGojuon = false,
+            useThreeStateKeyboard = useThreeStateKeyboard,
+            twoStateNumberReturnTarget = target,
+        )
     }
 
     fun setUseThreeStateKeyboard(enabled: Boolean, numberSymbolKeyGapDp: Int = 4) {
@@ -2457,24 +2494,31 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     }
 
     /**
-     * 数字モードの括弧キーを、現在のガイド設定に合わせた既定表示へ戻す。
+     * 数字モードの括弧キーを常にコンパクトな `()[]` 表示へ戻し、現在の文字サイズ設定を適用する。
      *
      * IME 側で候補表示などを更新した後も、旧アイコンを直接設定せずこのメソッドを使う。
      */
     fun setNumberSmallKeyPresentation() {
         KeyboardFontGlyphDrawable.setImageDrawable(
             binding.keySmallLetter,
-            if (isNumberFlickGuideEnabled) {
-                cachedNumberSmallFlickGuideDrawable
-            } else {
-                cachedNumberSmallDrawable
-            },
+            cachedNumberSmallDrawable,
             keyboardFontSnapshot,
         )
-        (binding.keySmallLetter.drawable as? KeyboardFontGlyphDrawable)?.setBracketTextSizes(
-            binding.keySmallLetter, modeLetterSizes[InputMode.ModeNumber],
-            modeGuideSizes[InputMode.ModeNumber].takeIf { isNumberFlickGuideEnabled },
-        )
+        applySmallLetterKeySize()
+    }
+
+    private fun applySmallLetterKeySize() {
+        val glyphDrawable = binding.keySmallLetter.drawable as? KeyboardFontGlyphDrawable ?: return
+        val sizeSp = when (glyphDrawable.resourceId) {
+            com.kazumaproject.core.R.drawable.kana_small,
+            com.kazumaproject.core.R.drawable.kana_small_custom -> modeSmallKeySizes[InputMode.ModeJapanese]
+            com.kazumaproject.core.R.drawable.english_small -> modeSmallKeySizes[InputMode.ModeEnglish]
+            com.kazumaproject.core.R.drawable.number_small,
+            com.kazumaproject.core.R.drawable.open_bracket ->
+                modeSmallKeySizes[InputMode.ModeNumber] ?: modeLetterSizes[InputMode.ModeNumber]
+            else -> return
+        }
+        glyphDrawable.setSmallKeyTextSize(binding.keySmallLetter, sizeSp)
     }
 
     private fun keyForCharacterButton(button: AppCompatButton): Key? {
@@ -2902,6 +2946,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             if (it is AppCompatImageButton && currentInputMode.value == InputMode.ModeNumber && it == binding.keySmallLetter) {
                 it.isPressed = true
                 KeyboardFontGlyphDrawable.setImageDrawable(it, cachedOpenBracketDrawable, keyboardFontSnapshot)
+                applySmallLetterKeySize()
                 if (showLongPressGuide) popTextActive.setTextTapNumber(it.id)
                 if (showLongPressGuide) {
                     popupWindowActive.setPopUpWindowCenter(context, bubbleViewActive, it, popupViewStyle.sizeScalePercent)
@@ -3143,6 +3188,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         drawable: Drawable? = cachedLanguageDrawable
     ) {
         KeyboardFontGlyphDrawable.setImageDrawable(binding.keySmallLetter, drawable, keyboardFontSnapshot)
+        applySmallLetterKeySize()
     }
 
     /** Set default drawable for the small/dakuten key **/
@@ -3159,6 +3205,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 KeyboardFontGlyphDrawable.setImageDrawable(binding.keySmallLetter, cachedKanaDrawable, keyboardFontSnapshot)
             }
         }
+        applySmallLetterKeySize()
     }
 
     /** Set custom drawable on the Enter key **/
@@ -3202,12 +3249,12 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 InputMode.ModeNumber -> twoStateNumberReturnTarget.toInputMode()
             }
         }
-        // ← WRITE to MutableStateFlow:
+        // Apply base mode UI synchronously before notifying IME listeners so that
+        // subsequent IME-specific icon overrides (e.g., 変換 / ゛゜小 / a/A) are not
+        // overwritten on the next main-looper frame by the StateFlow collector.
+        applyInputModePresentation(newInputMode)
         _currentInputMode.update { newInputMode }
         inputModeChangedListener?.invoke(newInputMode)
-        // We don’t need to manually call setKeysInXXX or setInputMode(...) here,
-        // because our collector in init { … } already calls `handleCurrentInputModeSwitch(...)`
-        // and `binding.keySwitchKeyMode.setInputMode(...)`.
     }
 
     private fun switchToNumberMode() {
@@ -3217,8 +3264,24 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             qwertyNumberModeRequestedListener?.invoke()
             return
         }
+        if (currentInputMode.value == InputMode.ModeNumber) {
+            setNumberSmallKeyPresentation()
+            return
+        }
+        applyInputModePresentation(InputMode.ModeNumber)
         _currentInputMode.update { InputMode.ModeNumber }
         inputModeChangedListener?.invoke(InputMode.ModeNumber)
+    }
+
+    private fun applyInputModePresentation(inputMode: InputMode) {
+        lastAppliedInputMode = inputMode
+        handleCurrentInputModeSwitch(inputMode)
+        binding.keySwitchKeyMode.setInputMode(
+            inputMode = inputMode,
+            isGojuon = false,
+            useThreeStateKeyboard = useThreeStateKeyboard,
+            twoStateNumberReturnTarget = twoStateNumberReturnTarget
+        )
     }
 
     private fun rememberTwoStateNumberReturnTargetFromCurrentMode() {
@@ -3367,6 +3430,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 keySmallLetter.setImageDrawable(cachedLanguageDrawable)
             } else {
                 KeyboardFontGlyphDrawable.setImageDrawable(keySmallLetter, cachedKanaDrawable, keyboardFontSnapshot)
+                applySmallLetterKeySize()
             }
             resetFromSelectMode(binding)
             keyMoveCursorRight.setImageDrawable(
@@ -3397,6 +3461,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 keySmallLetter.setImageDrawable(cachedLanguageDrawable)
             } else {
                 KeyboardFontGlyphDrawable.setImageDrawable(keySmallLetter, cachedEnglishDrawable, keyboardFontSnapshot)
+                applySmallLetterKeySize()
             }
             keyDelete.setImageDrawable(cachedBackSpaceDrawable)
         }

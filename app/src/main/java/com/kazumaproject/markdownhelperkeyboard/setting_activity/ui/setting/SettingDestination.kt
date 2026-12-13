@@ -559,6 +559,7 @@ object SettingDestinations {
         "live_conversion_start_length_preference",
         "zero_query_suggestion_preference",
         "zero_query_display_as_normal_candidate_preference",
+        "zero_query_toggle_visibility_preference",
         "enable_typo_correction_japanese_flick_keyboard_preference",
         "enable_typo_correction_qwerty_english_keyboard_preference",
         "omission_search_preference",
@@ -628,7 +629,7 @@ object SettingDestinations {
         "gemma_prompt_template_management_preference",
     )
 
-    fun categories(context: Context): List<SettingDestination> = listOf(
+    fun categories(context: Context): List<SettingDestination> = listOfNotNull(
         destination(
             key = "setting_route_morse",
             title = context.getString(R.string.morse_title),
@@ -691,7 +692,7 @@ object SettingDestinations {
             keywords = listOf("nazuna", "なずな", "ナズナ", "rerank", "リランカー", "文脈変換", "表記スタイル"),
             destinationId = R.id.nazunaPreferenceFragment,
             iconRes = CoreR.drawable.lightbulb_24dp,
-        ),
+        ).takeIf { CandidateRerankerProvider.isSupported },
         destination(
             key = "setting_route_candidate_conversion",
             title = context.getString(R.string.setting_category_candidate_conversion_title),

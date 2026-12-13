@@ -6,6 +6,7 @@ import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.SwitchPreferenceCompat
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -221,6 +222,9 @@ class DictionaryPreferenceFragment : AsyncPreferenceFragment() {
     private fun updateLearningDependentPreferences(enabled: Boolean) {
         findPreference<Preference>("learn_first_candidate_dictionary_preference")?.isEnabled = enabled
         findPreference<Preference>("learn_dictionary_allow_mixed_symbols_numbers_preference")?.isEnabled = enabled
+        SpecialCandidateKind.entries.forEach { kind ->
+            findPreference<Preference>(kind.enabledKey)?.isEnabled = enabled
+        }
     }
 
     private fun refreshDictionarySelections() {

@@ -29,10 +29,11 @@ class LearnBigramRepository @Inject constructor(
     suspend fun recordBigrams(
         transitions: List<Transition>,
         nowMs: Long = System.currentTimeMillis(),
+        allowSpecialTokens: Boolean = false,
     ) {
         val eligible = transitions.mapNotNull { t ->
-            val prev = normalizeToken(t.prevOut, MAX_PREV_LENGTH) ?: return@mapNotNull null
-            val next = normalizeToken(t.nextOut, MAX_NEXT_LENGTH) ?: return@mapNotNull null
+            val prev = normalizeToken(t.prevOut, MAX_PREV_LENGTH, allowSpecialTokens) ?: return@mapNotNull null
+            val next = normalizeToken(t.nextOut, MAX_NEXT_LENGTH, allowSpecialTokens) ?: return@mapNotNull null
             val nextInput = t.nextInput.trim().take(MAX_NEXT_LENGTH)
             LearnBigramEntity(
                 prevOut = prev,
@@ -207,12 +208,16 @@ class LearnBigramRepository @Inject constructor(
         private const val CACHE_FETCH_LIMIT = 32
         private const val MAX_CACHED_KEYS = 256
 
-        fun normalizeToken(raw: String, maxLength: Int): String? {
-            val trimmed = raw.trim().trimEnd('。', '、', '.', ',', '！', '？', '!', '?')
-            if (trimmed.isEmpty() || trimmed.length > maxLength) return null
-            val hasLetterOrDigit = trimmed.any { ch -> Character.isLetterOrDigit(ch.code) }
-            if (!hasLetterOrDigit) return null
-            return trimmed
+        fun normalizeToken(raw: String, maxLength: Int, allowSpecialTokens: Boolean = true): String? {
+            val token = raw.trim()
+            if (token.isEmpty()) return null
+            val normalized = if (token.codePoints().anyMatch(Character::isLetterOrDigit)) {
+                token.trimEnd('。', '、', '.', ',', '！', '？', '!', '?')
+            } else {
+                if (!allowSpecialTokens) return null
+                token
+            }
+            return normalized.takeIf { it.length <= maxLength }
         }
 
         fun isEligibleForZeroQuery(

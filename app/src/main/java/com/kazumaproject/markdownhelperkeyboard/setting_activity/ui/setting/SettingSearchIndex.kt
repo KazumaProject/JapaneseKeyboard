@@ -5,7 +5,9 @@ import android.content.res.Configuration
 import android.content.res.XmlResourceParser
 import androidx.annotation.IdRes
 import androidx.annotation.XmlRes
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
 import org.xmlpull.v1.XmlPullParser
@@ -96,6 +98,10 @@ object SettingSearchIndex {
         "zero_query_display_as_normal_candidate_preference" to listOf(
             "zero query", "next word", "normal candidate", "toggle", "legacy",
             "後続語", "続きの候補", "通常候補", "通常の変換候補", "従来", "トグル", "切り替え",
+        ),
+        "zero_query_toggle_visibility_preference" to listOf(
+            "zero query", "next word", "toggle", "shortcut toolbar", "icon", "hide",
+            "後続語", "続きの候補", "切り替え", "切替", "アイコン", "非表示", "ショートカット", "ツールバー",
         ),
         "learn_dictionary_strength_preference" to listOf(
             "learning", "learn", "strength", "dictionary", "high", "medium", "low", "off",
@@ -460,7 +466,7 @@ object SettingSearchIndex {
         add(PreferenceXmlSource(R.xml.pref_utility_candidate, R.id.utilityCandidatePreferenceFragment, SettingCategory.CONVERSION_ENGINE))
         add(PreferenceXmlSource(R.xml.pref_dictionary, R.id.dictionaryPreferenceFragment, SettingCategory.DICTIONARY))
         add(PreferenceXmlSource(R.xml.pref_ai_conversion, R.id.aiConversionPreferenceFragment, SettingCategory.AI_CONVERSION))
-        if (com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider.isSupported) {
+        if (CandidateRerankerProvider.isSupported) {
             add(PreferenceXmlSource(R.xml.pref_nazuna, R.id.nazunaPreferenceFragment, SettingCategory.NAZUNA))
         }
         if (AppVariantConfig.hasZenz) {
@@ -540,8 +546,15 @@ object SettingSearchIndex {
                             val summary = readSummary(context, parser)
                             val isOfficial = source.xmlRes in setOf(R.xml.pref_common_legacy, R.xml.pref_theme, R.xml.pref_conversion_engine, R.xml.pref_candidate_display)
                             val classified = key.startsWith("optional_bundled_enabled_CLASSIFIED_")
-                            val destinationId = if (classified) R.id.classifiedDictionarySettingsFragment else if (isOfficial) source.destinationId else
-                                SettingDestinations.routeDestinationId(key) ?: source.destinationId
+                            // The common screen starts with direct shortcuts, followed by section headings.
+                            // Only children of those sections should open the section editor.
+                            val commonShortcut = source.xmlRes == R.xml.pref_common_legacy &&
+                                parser.depth == 2 && key.startsWith("setting_route_")
+                            val destinationId = when {
+                                classified -> R.id.classifiedDictionarySettingsFragment
+                                isOfficial && !commonShortcut -> source.destinationId
+                                else -> SettingDestinations.routeDestinationId(key) ?: source.destinationId
+                            }
                             val highlightKey =
                                 key.takeIf {
                                     classified || (destinationId == source.destinationId &&
@@ -649,7 +662,10 @@ object SettingSearchIndex {
             }
             if (key.startsWith("live_conversion_candidate_yomi_")) add("settings_theme_enable_live_conversion_link")
             if (key == "composing_guide_show_live_reading" || key == "composing_guide_text_size_setting") add("settings_theme_enable_composing_guide_link")
-            if (key in setOf("learn_first_candidate_dictionary_preference", "learn_dictionary_allow_mixed_symbols_numbers_preference")) add("learn_dictionary_strength_preference")
+            if (key == "learn_first_candidate_dictionary_preference" ||
+                key == "learn_dictionary_allow_mixed_symbols_numbers_preference" ||
+                SpecialCandidateKind.entries.any { key == it.enabledKey || key == it.standaloneKey }
+            ) add("learn_dictionary_strength_preference")
             if (key in setOf("enable_prediction_search_learn_dictionary_preference", "learn_prediction_preference", "learn_dictionary_prediction_candidate_limit_preference")) add("settings_engine_enable_learning_dictionary_link")
             if (key in setOf("user_dictionary_prefix_match_number", "user_dictionary_prediction_candidate_limit_preference")) add("settings_engine_enable_user_dictionary_link")
             if (key.startsWith("keyboard_touch_effect_") && key != "keyboard_touch_effect_type_preference") {
@@ -693,6 +709,13 @@ object SettingSearchIndex {
 
     private fun isVisibleInCurrentVariant(key: String): Boolean =
         when (key) {
+            "setting_route_nazuna_preferences",
+            "enable_joint_ime_reranker_preference",
+            "joint_ime_reranker_style_preference",
+            "joint_ime_reranker_threads_preference",
+            "joint_ime_reranker_max_candidates_preference" -> CandidateRerankerProvider.isSupported
+            "conversion_key_long_press_ai_conversion_preference" ->
+                CandidateRerankerProvider.isSupported || AppVariantConfig.hasZenz
             "setting_route_zenz_preferences" -> AppVariantConfig.hasZenz
             "setting_route_gemma_preferences" -> AppVariantConfig.hasGemma
             else -> true
@@ -713,6 +736,8 @@ object SettingSearchIndex {
                 .any { it.preferenceKey == key }) return fallback
         // Open the shared screen so replacement/custom-text dependencies also apply to search/favorites.
         if (destinationId == R.id.voiceInputPreferenceFragment) return fallback
+        // Keep the learning strength and parent-switch dependencies in effect when searching.
+        if (SpecialCandidateKind.entries.any { it.enabledKey == key || it.standaloneKey == key }) return fallback
 
         val simpleTagName = parser.name.substringAfterLast('.')
         return when (simpleTagName) {

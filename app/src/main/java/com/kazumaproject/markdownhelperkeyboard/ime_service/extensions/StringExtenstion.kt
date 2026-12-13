@@ -113,7 +113,7 @@ fun String.isAllHiraganaWithSymbols(): Boolean =
     isNotEmpty() && all { it.isHiraganaWithSymbols() }
 
 // 数字かどうか（Nd / Nl / No を含める）
-fun Char.isNumber(): Boolean {
+internal fun Int.isNumber(): Boolean {
     return when (Character.getType(this)) {
         Character.DECIMAL_DIGIT_NUMBER.toInt(), // Nd: 0-9 など
         Character.LETTER_NUMBER.toInt(),        // Nl: ローマ数字(Ⅰ)など
@@ -125,7 +125,7 @@ fun Char.isNumber(): Boolean {
 }
 
 // 句読点や記号（一般的な記号区分）かどうか
-fun Char.isPunctuationOrSymbol(): Boolean {
+internal fun Int.isPunctuationOrSymbol(): Boolean {
     val type = Character.getType(this)  // Int
     return when (type) {
         Character.CONNECTOR_PUNCTUATION.toInt(),
@@ -143,10 +143,6 @@ fun Char.isPunctuationOrSymbol(): Boolean {
         else -> false
     }
 }
-
-// 文字列中に記号・数字・絵文字が含まれているかをまとめて判定
-fun String.containsSymbolNumberOrEmoji(): Boolean =
-    any { it.isNumber() || it.isPunctuationOrSymbol() }
 
 fun String.containsHentaigana(): Boolean {
     return codePoints().anyMatch { codePoint ->

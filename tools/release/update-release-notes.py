@@ -41,6 +41,7 @@ NOISE_PATTERNS = (
     re.compile(r"^docs(\([^)]*\))?:", re.IGNORECASE),
     re.compile(r"^style(\([^)]*\))?:", re.IGNORECASE),
     re.compile(r"^refactor(\([^)]*\))?:", re.IGNORECASE),
+    re.compile(r"adversarial review|敵対的レビュー", re.IGNORECASE),
 )
 
 CONVENTIONAL_PREFIX = re.compile(

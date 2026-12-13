@@ -9,7 +9,9 @@ import androidx.preference.SeekBarPreference
 import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -44,8 +46,16 @@ class SettingReclassificationTest {
         )
         cases.forEach { (xml, expected) ->
             val screen = inflate(xml)
-            assertEquals(expected, (0 until screen.preferenceCount).map { screen.getPreference(it).key })
-            (0 until screen.preferenceCount).forEach { index -> assertTrue((screen.getPreference(index) as CollapsiblePreferenceCategory).isExpanded) }
+            val links = if (xml == R.xml.pref_common_legacy) {
+                listOf("setting_route_optimization", "setting_route_nazuna_preferences")
+            } else {
+                emptyList()
+            }
+            val items = (0 until screen.preferenceCount).map(screen::getPreference)
+            assertEquals(links + expected, items.map { it.key })
+            val headings = items.filterIsInstance<CollapsiblePreferenceCategory>()
+            assertEquals(expected, headings.map { it.key })
+            headings.forEach { assertTrue(it.key, it.isExpanded) }
         }
         val common = inflate(R.xml.pref_common_legacy)
         val theme = inflate(R.xml.pref_theme)
@@ -70,6 +80,44 @@ class SettingReclassificationTest {
         assertNull(theme.findPreference<Preference>("composing_guide_text_size_setting")?.dependency)
         assertNull(candidate.findPreference<Preference>("live_conversion_candidate_yomi_preference")?.dependency)
         assertNull(engine.findPreference<Preference>("delete_long_press_conversion_behavior")?.dependency)
+    }
+
+    @Test fun commonShortcutsOpenTheirOwnScreensAndRespectEditionAvailability() {
+        val optimization = "setting_route_optimization"
+        val nazuna = "setting_route_nazuna_preferences"
+        val index = SettingSearchIndex.searchable(context)
+        val saved = SettingSearchIndex.destinationsForKeys(context, listOf(optimization, nazuna))
+        for (items in listOf(index, saved)) {
+            assertEquals(
+                SettingDestinationType.NavDestination(R.id.optimizationPreferenceFragment),
+                items.single { it.key == optimization }.destination,
+            )
+            assertEquals(CandidateRerankerProvider.isSupported, items.any { it.key == nazuna })
+            if (CandidateRerankerProvider.isSupported) {
+                assertEquals(
+                    SettingDestinationType.NavDestination(R.id.nazunaPreferenceFragment),
+                    items.single { it.key == nazuna }.destination,
+                )
+            }
+        }
+    }
+
+    @Test fun searchOnlyListsRerankerControlsAvailableInThisEdition() {
+        val keys = setOf(
+            "enable_joint_ime_reranker_preference",
+            "joint_ime_reranker_style_preference",
+            "joint_ime_reranker_threads_preference",
+            "joint_ime_reranker_max_candidates_preference",
+        )
+        val expected = if (CandidateRerankerProvider.isSupported) keys else emptySet()
+        for (scope in SettingSearchScope.entries) {
+            val results = SettingSearchIndex.searchable(context, scope)
+            assertEquals(expected, results.map { it.key }.intersect(keys))
+            assertEquals(
+                CandidateRerankerProvider.isSupported || AppVariantConfig.hasZenz,
+                results.any { it.key == "conversion_key_long_press_ai_conversion_preference" },
+            )
+        }
     }
 
     @Test fun sameScreenDependenciesAndSavedValuesSurviveScreenInflation() {
@@ -146,4 +194,21 @@ class SettingReclassificationTest {
         assertFalse(length.isEnabled)
         assertEquals(10, AppPreference.live_conversion_start_length_preference)
     }
+}
+
+// A search opens the owning screen and highlights the row. Tapping a link there opens its editor.
+internal fun assertConversionEngineSearchTarget(context: Context, key: String) {
+    val expected = SettingDestinationType.NavDestination(R.id.conversionEnginePreferenceFragment, key)
+    for (scope in SettingSearchScope.entries) {
+        val result = SettingSearchIndex.searchable(context, scope).single { it.key == key }
+        assertEquals(SettingCategory.CONVERSION_ENGINE, result.category)
+        assertEquals(expected, result.destination)
+        if (scope == SettingSearchScope.LEGACY_TABS) {
+            val target = requireNotNull(result.legacyTarget)
+            assertEquals(SettingTabRegistry.TAB_CONVERSION_ENGINE, target.tabKey)
+            assertEquals(R.id.conversionEnginePreferenceFragment, target.destinationId)
+            assertEquals(key, target.preferenceKey)
+        }
+    }
+    assertEquals(expected, SettingSearchIndex.destinationsForKeys(context, listOf(key)).single().destination)
 }

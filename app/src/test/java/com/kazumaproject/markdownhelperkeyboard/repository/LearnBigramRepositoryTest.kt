@@ -78,6 +78,22 @@ class LearnBigramRepositoryTest {
         )
     }
 
+    @Test
+    fun contextOptInPreservesSpecialTokensInBothDirections() = runBlocking {
+        val repository = LearnBigramRepository(InMemoryLearnBigramDao())
+        for (token in listOf("★", "😀", "(^^)", "！")) {
+            val transitions = listOf(
+                LearnBigramRepository.Transition("今日", "よみ", token),
+                LearnBigramRepository.Transition(token, "です", "です"),
+            )
+            repository.recordBigrams(transitions)
+            assertTrue(repository.lookupZeroQueryNext(token).isEmpty())
+            repository.recordBigrams(transitions, allowSpecialTokens = true)
+            assertEquals("です", repository.lookupZeroQueryNext(token).single().nextOut)
+            assertTrue(repository.lookupZeroQueryNext("今日").any { it.nextOut == token })
+        }
+    }
+
     private class InMemoryLearnBigramDao : LearnBigramDao {
         private val rows = mutableListOf<LearnBigramEntity>()
         private var nextId = 1

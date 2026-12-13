@@ -38,7 +38,15 @@ class PredictionPreferenceTest {
         assertEquals(4, snapshot.nBest)
         assertEquals(4, snapshot.userDictionaryPredictionCandidateLimit)
         assertEquals(4, snapshot.learnDictionaryPredictionCandidateLimit)
-        assertEquals(4, snapshot.learnPredictionPreference)
+        assertEquals(2, snapshot.learnPredictionPreference)
+
+        val engine = PreferenceManager(context).inflateFromResource(context, R.xml.pref_conversion_engine, null)
+        val start = requireNotNull(engine.findPreference<androidx.preference.SeekBarPreference>("learn_prediction_preference"))
+        assertEquals(snapshot.learnPredictionPreference, start.value)
+        start.value = 5
+        val updated = ImePreferencesSnapshot.from(AppPreference)
+        assertEquals(5, updated.learnPredictionPreference)
+        assertEquals(4, updated.learnDictionaryPredictionCandidateLimit)
     }
 
     @Test

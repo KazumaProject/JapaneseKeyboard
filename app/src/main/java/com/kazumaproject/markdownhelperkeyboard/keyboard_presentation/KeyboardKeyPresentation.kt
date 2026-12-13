@@ -1,6 +1,5 @@
 package com.kazumaproject.markdownhelperkeyboard.keyboard_presentation
 
-import androidx.appcompat.content.res.AppCompatResources
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
@@ -16,9 +15,10 @@ internal object KeyboardKeyPresentation {
         view.setUseThreeStateKeyboard(tenkey_use_three_state_keyboard_preference, tenkey_number_symbol_key_gap_preference)
         view.setUseQwertyNumberWhenThreeStateOff(tenkey_switch_number_to_qwerty_number_preference)
         view.setLanguageEnableKeyState(tenkey_show_language_button_preference)
-        view.setBackgroundSmallLetterKey(AppCompatResources.getDrawable(view.context,
-            if (tenkey_show_language_button_preference) com.kazumaproject.core.R.drawable.language_24dp
-            else com.kazumaproject.core.R.drawable.kana_small))
+        view.setBackgroundSmallLetterKey(
+            isLanguageEnable = tenkey_show_language_button_preference,
+            isEnglish = false,
+        )
         view.setFlickGuideEnabled(tenkey_keymap_guide_layout == true, tenkey_keymap_guide_english, tenkey_keymap_guide_number)
     }
 

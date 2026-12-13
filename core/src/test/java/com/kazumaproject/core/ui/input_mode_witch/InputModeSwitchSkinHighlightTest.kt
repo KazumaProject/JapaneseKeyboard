@@ -146,6 +146,87 @@ class InputModeSwitchSkinHighlightTest {
     }
 
     @Test
+    fun tenKeyEnglishReturnLabelMatchesScaledReturnHeightAndPerIconScalesApplyIndependently() {
+        val view = newView().apply { scaleType = ImageView.ScaleType.CENTER_INSIDE }
+        view.setImageResource(R.drawable.input_mode_english_custom)
+        val originalHeight = inkBounds(view).height()
+        view.setInputMode(
+            InputMode.ModeNumber,
+            isGojuon = false,
+            useThreeStateKeyboard = false,
+            twoStateNumberReturnTarget = com.kazumaproject.core.domain.state.TwoStateNumberReturnTarget.English,
+        )
+        val englishReturnHeight = inkBounds(view).height()
+        assertTrue(
+            "English return label ($englishReturnHeight px) should be larger than raw 24dp ($originalHeight px)",
+            englishReturnHeight > originalHeight,
+        )
+
+        view.setTenKeyLabelScales(
+            threeStateScale = 0.8f,
+            twoStateScale = 1.1f,
+            twoStateKanaReturnScale = 1.4f,
+            twoStateEnglishReturnScale = 1.6f,
+        )
+        assertEquals(1.6f, view.labelScale, 0.001f)
+        view.setInputMode(
+            InputMode.ModeNumber,
+            isGojuon = false,
+            useThreeStateKeyboard = false,
+            twoStateNumberReturnTarget = com.kazumaproject.core.domain.state.TwoStateNumberReturnTarget.Japanese,
+        )
+        assertEquals(1.4f, view.labelScale, 0.001f)
+        view.setInputMode(InputMode.ModeJapanese, isGojuon = false, useThreeStateKeyboard = false)
+        assertEquals(1.1f, view.labelScale, 0.001f)
+        view.setInputMode(InputMode.ModeJapanese, isGojuon = false, useThreeStateKeyboard = true)
+        assertEquals(0.8f, view.labelScale, 0.001f)
+    }
+
+    @Test
+    fun tenKeyReturnLabelsScaleUpTo200PercentInsideNarrowKeysForStandardAndCustomFonts() {
+        val targets = listOf(
+            com.kazumaproject.core.domain.state.TwoStateNumberReturnTarget.Japanese,
+            com.kazumaproject.core.domain.state.TwoStateNumberReturnTarget.English,
+        )
+        for (target in targets) {
+            for (typeface in listOf(null, Typeface.MONOSPACE)) {
+                val view = newView().apply {
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    setKeyboardFont(KeyboardFontSnapshot(typeface, 1))
+                    setInputMode(
+                        InputMode.ModeNumber,
+                        isGojuon = false,
+                        useThreeStateKeyboard = false,
+                        twoStateNumberReturnTarget = target,
+                    )
+                    setPadding(2, 2, 2, 2)
+                    measure(
+                        MeasureSpec.makeMeasureSpec(48, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(36, MeasureSpec.EXACTLY),
+                    )
+                    layout(0, 0, 48, 36)
+                }
+                val base = inkBounds(view)
+                view.setTenKeyLabelScales(
+                    threeStateScale = 1f,
+                    twoStateScale = 1f,
+                    twoStateKanaReturnScale = 2.0f,
+                    twoStateEnglishReturnScale = 2.0f,
+                )
+                val scaled = inkBounds(view)
+                assertTrue(
+                    "target=$target typeface=$typeface should grow at 200% ($base -> $scaled)",
+                    scaled.width() > base.width() && scaled.height() > base.height(),
+                )
+                assertTrue(
+                    "target=$target typeface=$typeface ink must remain inside key bounds: $scaled",
+                    Rect(1, 1, 47, 35).contains(scaled),
+                )
+            }
+        }
+    }
+
+    @Test
     fun tenKeyScaleGrowsFittedLabelsAndKeepsTheirInkInsideNarrowKeys() {
         val view = newView().apply {
             scaleType = ImageView.ScaleType.CENTER_INSIDE

@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:tint="@color/keyboard_icon_color"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@color/keyboard_icon_color"
+        android:pathData="M3,3h4v4H3z M10,3h4v4h-4z M17,3h4v4h-4z
+                          M3,10h4v4H3z M10,10h4v4h-4z M17,10h4v4h-4z
+                          M3,17h4v4H3z M10,17h4v4h-4z M17,17h4v4h-4z" />
+</vector>

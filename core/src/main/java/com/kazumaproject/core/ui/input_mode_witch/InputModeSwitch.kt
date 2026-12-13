@@ -14,6 +14,33 @@ import com.kazumaproject.core.ui.font.KeyboardFontAware
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
 
+data class TenKeySpecialKeyLabelScales(
+    val threeStateModePercent: Int = DEFAULT_PERCENT,
+    val twoStateModePercent: Int = DEFAULT_PERCENT,
+    val twoStateKanaReturnPercent: Int = DEFAULT_PERCENT,
+    val twoStateEnglishReturnPercent: Int = DEFAULT_PERCENT,
+    val numberKeyPercent: Int = DEFAULT_PERCENT,
+    val symbolKeyPercent: Int = DEFAULT_PERCENT,
+) {
+    companion object {
+        const val MIN_PERCENT = 60
+        const val MAX_PERCENT = 200
+        const val DEFAULT_PERCENT = 100
+
+        fun uniform(percent: Int): TenKeySpecialKeyLabelScales {
+            val clamped = percent.coerceIn(MIN_PERCENT, MAX_PERCENT)
+            return TenKeySpecialKeyLabelScales(
+                threeStateModePercent = clamped,
+                twoStateModePercent = clamped,
+                twoStateKanaReturnPercent = clamped,
+                twoStateEnglishReturnPercent = clamped,
+                numberKeyPercent = clamped,
+                symbolKeyPercent = clamped,
+            )
+        }
+    }
+}
+
 class InputModeSwitch(context: Context, attrs: AttributeSet) :
     ScalableKeyLabelButton(context, attrs), KeyboardFontAware {
 
@@ -24,6 +51,14 @@ class InputModeSwitch(context: Context, attrs: AttributeSet) :
     private var fontSnapshot = KeyboardFontSnapshot()
     private var skinSelectedLabelColor: Int? = null
     private var skinIdleLabelColor: Int? = null
+    private var tenKeyThreeStateLabelScale: Float? = null
+    private var tenKeyTwoStateLabelScale: Float? = null
+    private var tenKeyKanaReturnLabelScale: Float? = null
+    private var tenKeyEnglishReturnLabelScale: Float? = null
+
+    init {
+        setLabelInkFractions(.85f, .4f)
+    }
 
     fun setInputMode(inputMode: InputMode, isGojuon: Boolean) {
         setInputMode(inputMode, isGojuon, useThreeStateKeyboard = true)
@@ -60,6 +95,43 @@ class InputModeSwitch(context: Context, attrs: AttributeSet) :
         renderModeIcon()
     }
 
+    /** Sets independent TenKey label scales for each mode-switch icon state. */
+    fun setTenKeyLabelScales(
+        threeStateScale: Float,
+        twoStateScale: Float,
+        twoStateKanaReturnScale: Float,
+        twoStateEnglishReturnScale: Float,
+    ) {
+        tenKeyThreeStateLabelScale = threeStateScale
+        tenKeyTwoStateLabelScale = twoStateScale
+        tenKeyKanaReturnLabelScale = twoStateKanaReturnScale
+        tenKeyEnglishReturnLabelScale = twoStateEnglishReturnScale
+        applyResolvedTenKeyLabelScale()
+    }
+
+    private fun applyResolvedTenKeyLabelScale(
+        resId: Int = resolveInputModeSwitchIconResId(
+            inputMode = currentInputMode,
+            isGojuon = isGojuonMode,
+            useThreeStateKeyboard = useThreeStateKeyboard,
+            twoStateNumberReturnTarget = numberReturnTarget,
+        )
+    ) {
+        if (isGojuonMode) {
+            labelScale = 1f
+            return
+        }
+        val resolved = when {
+            useThreeStateKeyboard -> tenKeyThreeStateLabelScale
+            resId == R.drawable.input_mode_japanese_select_custom -> tenKeyKanaReturnLabelScale
+            resId == R.drawable.input_mode_english_custom -> tenKeyEnglishReturnLabelScale
+            else -> tenKeyTwoStateLabelScale
+        }
+        if (resolved != null) {
+            labelScale = resolved
+        }
+    }
+
     private fun renderModeIcon() {
         val resId = resolveInputModeSwitchIconResId(
             inputMode = currentInputMode,
@@ -73,24 +145,27 @@ class InputModeSwitch(context: Context, attrs: AttributeSet) :
             InputModeSwitchIconDrawable(context, resId, fontSnapshot.typeface,
                 skinSelectedLabelColor, skinIdleLabelColor, currentInputMode)
         }
-        val tenKeyKanaReturn = !isGojuonMode && resId == R.drawable.input_mode_japanese_select_custom
+        val tenKeyReturnLabel = !isGojuonMode && (
+            resId == R.drawable.input_mode_japanese_select_custom ||
+                resId == R.drawable.input_mode_english_custom
+            )
         if (!isGojuonMode) {
             // Centered ink bounds for the mode vectors and their font-rendered equivalents.
             when {
-                tenKeyKanaReturn -> setLabelInkFractions(.74f, .76f)
+                tenKeyReturnLabel -> setLabelInkFractions(.74f, .76f)
                 useThreeStateKeyboard -> setLabelInkFractions(.85f, .4f)
-                resId == R.drawable.input_mode_english_custom -> setLabelInkFractions(.74f, .48f)
                 else -> setLabelInkFractions(.96f, .6f)
             }
         }
-        setImageDrawable(if (tenKeyKanaReturn) {
-            TenKeyKanaReturnIcon(icon)
+        applyResolvedTenKeyLabelScale(resId)
+        setImageDrawable(if (tenKeyReturnLabel) {
+            TenKeyReturnLabelIcon(icon)
         } else {
             icon
         })
     }
 
-    private class TenKeyKanaReturnIcon(private val icon: Drawable) : DrawableWrapper(icon) {
+    private class TenKeyReturnLabelIcon(private val icon: Drawable) : DrawableWrapper(icon) {
         // Scale the 24dp artwork to 34dp and trim its vertical margins to a 17dp box.
         override fun getIntrinsicWidth() = icon.intrinsicWidth * 34 / 24
         override fun getIntrinsicHeight() = intrinsicWidth / 2

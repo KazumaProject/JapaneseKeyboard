@@ -45,10 +45,13 @@ internal fun resolveDockedCandidateContainerHeightPx(
     activeCandidateHeightPx: Int,
     candidateTabHeightPx: Int,
     shortcutToolbarHeightPx: Int,
-    bottomInsetPx: Int
+    bottomInsetPx: Int,
+    normalZeroQueryEnabled: Boolean = false,
 ): Int = keyboardBodyHeightPx + bottomInsetPx + maxOf(
     emptyCandidateHeightPx + shortcutToolbarHeightPx,
-    activeCandidateHeightPx + candidateTabHeightPx
+    activeCandidateHeightPx + candidateTabHeightPx,
+    // Next words can occupy the active strip while the independent toolbar is visible.
+    if (normalZeroQueryEnabled) activeCandidateHeightPx + shortcutToolbarHeightPx else 0,
 )
 
 /** Stable insets prevent candidate visibility changes from resizing or panning the editor. */

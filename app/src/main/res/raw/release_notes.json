@@ -1,5 +1,30 @@
 [
   {
+    "versionName": "1.7.183",
+    "versionCode": 942,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.183",
+    "summary": "Symbol/emoji/emoticon learning options and 12-key layout customization",
+    "items": [
+      {
+        "type": "feature",
+        "text": "Added opt-in learning settings for symbols, emoji, and emoticons, including standalone-only reading options."
+      },
+      {
+        "type": "feature",
+        "text": "Added 12-key mode switch previews, per-icon switch scale settings, and modifier key sizing."
+      },
+      {
+        "type": "feature",
+        "text": "Added a visibility option for the next-word prediction toggle icon."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed duplicated text after partial conversion and 123-key behavior in two-state mode."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.182",
     "versionCode": 939,
     "date": "2026-12",
@@ -39,23 +64,6 @@
       {
         "type": "fix",
         "text": "Fixed Live Conversion behavior when typing on custom keyboards."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.180",
-    "versionCode": 933,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.180",
-    "summary": "Immediate typing responsiveness and faster rapid input",
-    "items": [
-      {
-        "type": "performance",
-        "text": "Improved typing responsiveness right after opening the keyboard."
-      },
-      {
-        "type": "performance",
-        "text": "Accelerated candidate generation during rapid typing and deletion."
       }
     ]
   }

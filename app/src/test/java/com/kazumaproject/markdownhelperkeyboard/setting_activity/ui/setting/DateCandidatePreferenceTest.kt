@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
 import android.content.Context
+import androidx.preference.Preference
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -71,24 +72,14 @@ class DateCandidatePreferenceTest {
 
     @Test
     fun dateSettingsAreReachableFromCandidateSettingsAndSearch() {
-        assertEquals(
-            R.id.dateCandidateSettingsFragment,
-            SettingDestinations.routeDestinationId("date_candidate_settings_preference"),
-        )
-        val results = SettingSearchIndex.searchable(context)
-            .filter { it.key == "date_candidate_settings_preference" }
-        assertEquals(
-            setOf(SettingCategory.CANDIDATE_CONVERSION, SettingCategory.CONVERSION_ENGINE),
-            results.map { it.category }.toSet(),
-        )
-        results.forEach { result ->
-            assertEquals(R.id.dateCandidateSettingsFragment, SettingDestinations.destinationId(result.destination))
-        }
-
-        val legacyResult = SettingSearchIndex.legacySearchable(context)
-            .single { it.key == "date_candidate_settings_preference" }
-        assertEquals(SettingCategory.CONVERSION_ENGINE, legacyResult.category)
-        assertEquals(SettingTabRegistry.TAB_CONVERSION_ENGINE, legacyResult.legacyTarget?.tabKey)
-        assertEquals(R.id.conversionEnginePreferenceFragment, SettingDestinations.destinationId(legacyResult.destination))
+        val key = "date_candidate_settings_preference"
+        val manager = PreferenceManager(context)
+        val candidate = manager.inflateFromResource(context, R.xml.pref_candidate_conversion, null)
+        val engine = manager.inflateFromResource(context, R.xml.pref_conversion_engine, null)
+        val parent = requireNotNull(engine.findPreference<Preference>(key)?.parent)
+        assertEquals("settings_engine_candidates", parent.key)
+        assertTrue(candidate.findPreference<Preference>("setting_route_canonical_${parent.key}") != null)
+        assertEquals(R.id.dateCandidateSettingsFragment, SettingDestinations.routeDestinationId(key))
+        assertConversionEngineSearchTarget(context, key)
     }
 }

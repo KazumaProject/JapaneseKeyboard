@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
 import android.content.Context
 import android.content.res.Configuration
+import androidx.preference.Preference
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -21,7 +22,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.xmlpull.v1.XmlPullParser
 import java.util.Locale
 import org.junit.Assert.assertFalse
 
@@ -220,66 +220,13 @@ class UtilityCandidatePreferenceTest {
 
     @Test
     fun bothSettingsExperiencesExposeTheSharedConversionEngineRoute() {
-        val newRoute = SettingSearchIndex.searchable(context, SettingSearchScope.NEW_HOME)
-            .first { it.key == ROUTE_KEY }
-        val legacyTab = SettingTabRegistry.createTabs()
-            .first { it.key == SettingTabRegistry.TAB_CONVERSION_ENGINE }
-
-        assertEquals(
-            R.id.utilityCandidatePreferenceFragment,
-            SettingDestinations.destinationId(newRoute.destination),
-        )
-        assertEquals(R.xml.pref_conversion_engine, legacyTab.xmlRes)
-        assertTrue(conversionEngineXmlContainsRoute())
-        assertTrue(routeIsInPredictionSourceCategory())
-    }
-
-    private fun conversionEngineXmlContainsRoute(): Boolean {
-        val parser = context.resources.getXml(R.xml.pref_conversion_engine)
-        val androidNamespace = "http://schemas.android.com/apk/res/android"
-        return parser.use {
-            while (parser.eventType != XmlPullParser.END_DOCUMENT) {
-                if (
-                    parser.eventType == XmlPullParser.START_TAG &&
-                    parser.getAttributeValue(androidNamespace, "key") == ROUTE_KEY
-                ) return@use true
-                parser.next()
-            }
-            false
-        }
-    }
-
-    private fun routeIsInPredictionSourceCategory(): Boolean {
-        val parser = context.resources.getXml(R.xml.pref_conversion_engine)
-        val androidNamespace = "http://schemas.android.com/apk/res/android"
-        var currentCategoryTitle: String? = null
-        return parser.use {
-            while (parser.eventType != XmlPullParser.END_DOCUMENT) {
-                when (parser.eventType) {
-                    XmlPullParser.START_TAG -> when (parser.name) {
-                        "PreferenceCategory" -> {
-                            val titleRes = parser.getAttributeResourceValue(
-                                androidNamespace,
-                                "title",
-                                0,
-                            )
-                            currentCategoryTitle = titleRes.takeIf { it != 0 }?.let(context::getString)
-                        }
-                        "Preference" -> if (
-                            parser.getAttributeValue(androidNamespace, "key") == ROUTE_KEY
-                        ) {
-                            return@use currentCategoryTitle ==
-                                context.getString(R.string.prediction_source_category_title)
-                        }
-                    }
-                    XmlPullParser.END_TAG -> if (parser.name == "PreferenceCategory") {
-                        currentCategoryTitle = null
-                    }
-                }
-                parser.next()
-            }
-            false
-        }
+        val tab = SettingTabRegistry.createTabs().single { it.key == SettingTabRegistry.TAB_CONVERSION_ENGINE }
+        assertEquals(R.xml.pref_conversion_engine, tab.xmlRes)
+        val screen = PreferenceManager(context).inflateFromResource(context, requireNotNull(tab.xmlRes), null)
+        val entry = requireNotNull(screen.findPreference<Preference>(ROUTE_KEY))
+        assertEquals("settings_engine_candidates", entry.parent?.key)
+        assertEquals(R.id.utilityCandidatePreferenceFragment, SettingDestinations.routeDestinationId(ROUTE_KEY))
+        assertConversionEngineSearchTarget(context, ROUTE_KEY)
     }
 
     private fun localizedContext(locale: Locale): Context {

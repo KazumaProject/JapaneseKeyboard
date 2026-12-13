@@ -421,93 +421,92 @@ class CandidateStripContentResolverTest {
     }
 
     @Test
-    fun zeroQuerySuggestionsShown_whenAllConditionsMatch() {
-        val zeroQueryCandidates = listOf(candidate("おめでとうございます"))
-        val state = baseState(
+    fun zeroQueryToggleRequiresAUsableIntegratedToolbarInBothDirections() {
+        val words = listOf(candidate("おめでとうございます"))
+        for (normal in listOf(false, true)) {
+            val ready = baseState(
+                zeroQueryVisible = true,
+                zeroQueryCandidates = words,
+                includeZeroQuery = true,
+                inputStringEmpty = true,
+                shortcutToolbarVisible = true,
+                shortcutToolbarIntegratedInSuggestion = true,
+                shortcutItems = listOf(ShortcutType.SETTINGS),
+            ).copy(zeroQueryDisplayAsNormalCandidate = normal)
+
+            val shown = CandidateStripContentResolver.resolve(ready) as CandidateStripContent.ZeroQuerySuggestions
+            assertEquals(words, shown.candidates)
+            assertEquals(normal, shown.useNormalCandidateStyle)
+            assertTrue(shown.showToggle)
+            val hidden = CandidateStripContentResolver.resolve(ready.copy(zeroQueryVisible = false)).asEmptyState()
+            assertTrue(hidden.showIntegratedShortcuts)
+            assertTrue(hidden.showZeroQueryToggle)
+            assertEquals(normal, hidden.useNormalZeroQueryToggleIcon)
+
+            for (unavailable in listOf(
+                ready.copy(zeroQueryToggleEnabled = false),
+                ready.copy(shortcutToolbarVisible = false),
+                ready.copy(shortcutToolbarIntegratedInSuggestion = false),
+                ready.copy(shortcutItems = emptyList()),
+            )) {
+                for (visible in listOf(true, false)) {
+                    val restored = CandidateStripContentResolver.resolve(
+                        unavailable.copy(zeroQueryVisible = visible)
+                    ) as CandidateStripContent.ZeroQuerySuggestions
+                    assertFalse(restored.showToggle)
+                    assertEquals(words, restored.candidates)
+                    assertEquals(normal, restored.useNormalCandidateStyle)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun expandedListNeverOffersEitherToggle() {
+        val expanded = baseState(
             zeroQueryVisible = true,
-            zeroQueryCandidates = zeroQueryCandidates,
+            zeroQueryCandidates = listOf(candidate("の")),
             includeZeroQuery = true,
             inputStringEmpty = true,
-            tailEmpty = true
-        )
+            shortcutToolbarVisible = true,
+            shortcutToolbarIntegratedInSuggestion = true,
+            shortcutItems = listOf(ShortcutType.SETTINGS),
+        ).copy(zeroQueryDisplayAsNormalCandidate = true, includeZeroQueryToggle = false)
 
-        val content = CandidateStripContentResolver.resolve(state)
-
-        assertTrue(content is CandidateStripContent.ZeroQuerySuggestions)
-        assertEquals(
-            zeroQueryCandidates,
-            (content as CandidateStripContent.ZeroQuerySuggestions).candidates
-        )
-        assertFalse(content.useNormalCandidateStyle)
-        assertTrue(content.showToggle)
+        val shown = CandidateStripContentResolver.resolve(expanded) as CandidateStripContent.ZeroQuerySuggestions
+        assertTrue(shown.useNormalCandidateStyle)
+        assertFalse(shown.showToggle)
+        val hidden = CandidateStripContentResolver.resolve(expanded.copy(zeroQueryVisible = false)).asEmptyState()
+        assertFalse(hidden.showZeroQueryToggle)
+        assertFalse(hidden.useNormalZeroQueryToggleIcon)
     }
 
     @Test
-    fun zeroQuerySuggestionsPropagateNormalCandidateStyleAndToggleFlag() {
-        val zeroQueryCandidates = listOf(candidate("おめでとうございます"))
-        val stripContent = CandidateStripContentResolver.resolve(
-            baseState(
-                zeroQueryVisible = true,
-                zeroQueryCandidates = zeroQueryCandidates,
-                includeZeroQuery = true,
-                inputStringEmpty = true,
-                tailEmpty = true,
-            ).copy(zeroQueryDisplayAsNormalCandidate = true)
-        ) as CandidateStripContent.ZeroQuerySuggestions
-
-        assertTrue(stripContent.useNormalCandidateStyle)
-        assertTrue(stripContent.showToggle)
-
-        val fullContent = CandidateStripContentResolver.resolve(
-            baseState(
-                zeroQueryVisible = true,
-                zeroQueryCandidates = zeroQueryCandidates,
-                includeZeroQuery = true,
-                inputStringEmpty = true,
-                tailEmpty = true,
-            ).copy(
-                zeroQueryDisplayAsNormalCandidate = true,
-                includeZeroQueryToggle = false,
-            )
-        ) as CandidateStripContent.ZeroQuerySuggestions
-
-        assertTrue(fullContent.useNormalCandidateStyle)
-        assertFalse(fullContent.showToggle)
-    }
-
-    @Test
-    fun hiddenZeroQueryPropagatesNormalToggleIconFlag() {
-        val emptyState = CandidateStripContentResolver.resolve(
-            baseState(
-                zeroQueryVisible = false,
-                zeroQueryCandidates = listOf(candidate("おめでとうございます")),
-                includeZeroQuery = true,
-                inputStringEmpty = true,
-                tailEmpty = true,
-            ).copy(zeroQueryDisplayAsNormalCandidate = true)
-        ).asEmptyState()
-
-        assertTrue(emptyState.showZeroQueryToggle)
-        assertTrue(emptyState.useNormalZeroQueryToggleIcon)
-    }
-
-    @Test
-    fun hiddenZeroQueryShowsReturnToggle_whenCandidatesAreRetained() {
+    fun explicitSwitchShowsShortcutsAndRestoresClipboardAfterZeroQueryEnds() {
         val state = baseState(
             zeroQueryVisible = false,
-            zeroQueryCandidates = listOf(candidate("おめでとうございます")),
+            zeroQueryCandidates = listOf(candidate("の")),
             includeZeroQuery = true,
             inputStringEmpty = true,
-            tailEmpty = true
-        )
+            shortcutToolbarVisible = true,
+            shortcutToolbarIntegratedInSuggestion = true,
+            shortcutItems = listOf(ShortcutType.SETTINGS),
+            clipboardPreviewEnabled = true,
+            clipboardText = "clip",
+            undoEnabled = true,
+        ).copy(zeroQueryDisplayAsNormalCandidate = true)
 
-        val emptyState = CandidateStripContentResolver.resolve(state).asEmptyState()
-
-        assertTrue(emptyState.showZeroQueryToggle)
-        assertFalse(emptyState.showShortcutEntry)
-        assertFalse(emptyState.quickActions.hasAnyAction)
-        assertNull(emptyState.clipboardPreview)
-        assertFalse(emptyState.showIntegratedShortcuts)
+        val toolbar = CandidateStripContentResolver.resolve(state).asEmptyState()
+        assertTrue(toolbar.showIntegratedShortcuts)
+        assertTrue(toolbar.quickActions.undoEnabled)
+        assertTrue(toolbar.showZeroQueryToggle)
+        assertNull(toolbar.clipboardPreview)
+        val idle = CandidateStripContentResolver.resolve(state.copy(zeroQueryCandidates = emptyList())).asEmptyState()
+        assertFalse(idle.showZeroQueryToggle)
+        assertEquals("clip", idle.clipboardPreview?.text)
+        assertTrue(CandidateStripContentResolver.resolve(
+            state.copy(inputStringEmpty = false, candidates = listOf(candidate("今日")))
+        ) is CandidateStripContent.Candidates)
     }
 
     @Test
