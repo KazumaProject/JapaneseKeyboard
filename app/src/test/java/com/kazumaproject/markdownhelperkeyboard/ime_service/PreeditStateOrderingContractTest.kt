@@ -100,5 +100,13 @@ class PreeditStateOrderingContractTest {
             "onUpdateSelection tail promotion must delegate to preeditState.promoteTail",
             source.contains("preeditState.promoteTail()"),
         )
+        assertTrue(
+            "handlePartialOrExcessLength must guard against synthetic partial preview tail duplication",
+            source.contains("val existingTail = if (isSyntheticPartialPreviewTail) \"\" else stringInTail.get()"),
+        )
+        assertTrue(
+            "floatingCandidateEnterPressed must atomically clear tail before promoting remaining reading",
+            source.contains("preeditState.transition(nextInput = subString, nextTail = \"\")"),
+        )
     }
 }

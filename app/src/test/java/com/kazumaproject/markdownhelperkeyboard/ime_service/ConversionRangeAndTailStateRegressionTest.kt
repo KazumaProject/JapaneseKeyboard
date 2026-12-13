@@ -10,16 +10,20 @@ import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import com.kazumaproject.core.data.floating_candidate.CandidateItem
 import com.kazumaproject.core.domain.state.GestureType
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.custom_keyboard.data.KeyAction
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -1141,5 +1145,644 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals("あいう", inputFlow.value)
         assertEquals("えお", tailRef.get())
         assertEquals("あいうえお", editorState.composing.toString())
+    }
+
+    @Test
+    fun spaceCyclingAcrossPartialFullMacroAndOversizedCandidatesNeverCorruptsTail() {
+        startImmediateInputCollector()
+
+        // 1. No initial tail: cycle Partial(type=5, len=2) -> Full(type=1, len=5) -> Oversized(type=5, len=8)
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        val candidates = listOf(
+            Candidate(string = "愛", type = 5.toByte(), length = 2.toUByte(), score = 0),
+            Candidate(string = "愛飢お", type = 1.toByte(), length = 5.toUByte(), score = 0),
+            Candidate(string = "あいうえおかきく", type = 5.toByte(), length = 8.toUByte(), score = 0),
+        )
+        isHenkanRef.set(true)
+        Reflect.setField(service, "isFirstClickHasStringTail", false)
+
+        // Step 1: preview partial candidate -> "愛うえお" (synthetic tail = "うえお")
+        Reflect.setField(service, "suggestionClickNum", 1)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSuggestionComposingText",
+            ClassParameter.from(List::class.java, candidates),
+            ClassParameter.from(String::class.java, "あいうえお"),
+        )
+        assertEquals("愛うえお", editorState.composing.toString())
+        assertEquals("うえお", tailRef.get())
+
+        // Step 2: cycle to full candidate -> synthetic tail MUST be cleared ("愛飢お", NOT "愛飢おうえお")
+        Reflect.setField(service, "suggestionClickNum", 2)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSuggestionComposingText",
+            ClassParameter.from(List::class.java, candidates),
+            ClassParameter.from(String::class.java, "あいうえお"),
+        )
+        assertEquals("愛飢お", editorState.composing.toString())
+        assertEquals("", tailRef.get())
+
+        // Step 3: cycle to oversized type=5 prediction candidate -> MUST NOT throw StringIndexOutOfBoundsException
+        Reflect.setField(service, "suggestionClickNum", 3)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSuggestionComposingText",
+            ClassParameter.from(List::class.java, candidates),
+            ClassParameter.from(String::class.java, "あいうえお"),
+        )
+        assertEquals("あいうえおかきく", editorState.composing.toString())
+        assertEquals("", tailRef.get())
+
+        // 2. Real user tail ("あいう・えお"): cycling past a TEXT_MACRO candidate MUST NOT wipe "えお"
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        isHenkanRef.set(true)
+        Reflect.setField(service, "isFirstClickHasStringTail", true)
+        Reflect.setField(service, "suggestionClickNum", 1)
+        val macroCandidate = Candidate(
+            string = "MACRO",
+            type = CANDIDATE_TYPE_TEXT_MACRO,
+            length = 3.toUByte(),
+            score = 0,
+        )
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSuggestionComposingText",
+            ClassParameter.from(List::class.java, listOf(macroCandidate)),
+            ClassParameter.from(String::class.java, "あいう"),
+        )
+        assertEquals("えお", tailRef.get())
+        assertEquals("あいうえお", editorState.composing.toString())
+
+        // 3. Emoji/Symbol toggle & clipboard paste with non-empty tail clear both input & tail cleanly
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        Reflect.callInstanceMethod<Unit>(service, "toggleEmojiKeyboard")
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あいうえお", editorState.fullText())
+
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "pasteClipboardText",
+            ClassParameter.from(String::class.java, "ZZ"),
+        )
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("", editorState.composing.toString())
+        assertEquals("ZZ", editorState.fullText())
+    }
+
+    @Test
+    fun partialCandidatePreviewAutoCommitAndEnterWithAndWithoutRealTail() {
+        startImmediateInputCollector()
+        val adapter = SuggestionAdapter()
+        Reflect.setField(service, "suggestionAdapter", adapter)
+
+        // Case 1: NO real user tail -> Space onto partial candidate "愛"(type=5, len=2) -> Enter
+        // Previously double-concatenated synthetic tail ("う" + "う" -> "うう")!
+        listener.onAction(KeyAction.Text("あいう"), false)
+        val partialCandidate = Candidate(string = "愛", type = 5.toByte(), length = 2.toUByte(), score = 0)
+        adapter.suggestions = listOf(partialCandidate)
+        isHenkanRef.set(true)
+        Reflect.setField(service, "isFirstClickHasStringTail", false)
+        Reflect.setField(service, "suggestionClickNum", 1)
+
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSuggestionComposingText",
+            ClassParameter.from(List::class.java, listOf(partialCandidate)),
+            ClassParameter.from(String::class.java, "あいう"),
+        )
+        assertEquals("愛う", editorState.composing.toString())
+        assertEquals("う", tailRef.get())
+
+        // Enter commits "愛" and promotes remaining "う" (NOT "うう"!)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setEnterKeyAction",
+            ClassParameter.from(List::class.java, listOf(partialCandidate)),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(String::class.java, "あいう"),
+        )
+        assertEquals("愛", editorState.beforeCursor)
+        assertEquals("う", tailRef.get())
+        service.onUpdateSelection(0, 0, 1, 1, -1, -1)
+        assertEquals("う", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("う", editorState.composing.toString())
+        Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+        assertEquals("愛う", editorState.fullText())
+
+        // Case 2: REAL user tail ("あいう・えお") -> Space onto partial candidate "愛"(type=5, len=2)
+        // Preview and auto-commit MUST preserve BOTH middle suffix "う" AND real tail "えお"!
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        isHenkanRef.set(false)
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("あいう", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+
+        adapter.suggestions = listOf(partialCandidate)
+        isHenkanRef.set(true)
+        Reflect.setField(service, "isFirstClickHasStringTail", true)
+        Reflect.setField(service, "suggestionClickNum", 1)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSuggestionComposingText",
+            ClassParameter.from(List::class.java, listOf(partialCandidate)),
+            ClassParameter.from(String::class.java, "あいう"),
+        )
+        assertEquals("愛うえお", editorState.composing.toString())
+        assertEquals("えお", tailRef.get())
+
+        // Auto-commit text resolution when typing a new character must NOT drop "う"
+        val autoCommitText = Reflect.callInstanceMethod<String>(service, "resolveCurrentHenkanCommitText")
+        assertEquals("愛うえお", autoCommitText)
+
+        // Pressing Enter commits "愛" and promotes "うえお"
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setEnterKeyAction",
+            ClassParameter.from(List::class.java, listOf(partialCandidate)),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(String::class.java, "あいう"),
+        )
+        assertEquals("愛", editorState.beforeCursor)
+        assertEquals("うえお", tailRef.get())
+        service.onUpdateSelection(0, 0, 1, 1, -1, -1)
+        assertEquals("うえお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("うえお", editorState.composing.toString())
+        Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+        assertEquals("愛うえお", editorState.fullText())
+
+        // Case 3: Reading correction candidate (type = 15) with real user tail preserves tail
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        val correctionCandidate = Candidate(string = "愛\tあい", type = 15.toByte(), length = 3.toUByte(), score = 0)
+        isHenkanRef.set(true)
+        Reflect.setField(service, "isFirstClickHasStringTail", true)
+        Reflect.setField(service, "suggestionClickNum", 1)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "setSuggestionComposingText",
+            ClassParameter.from(List::class.java, listOf(correctionCandidate)),
+            ClassParameter.from(String::class.java, "あいう"),
+        )
+        assertEquals("愛えお", editorState.composing.toString())
+        assertEquals("えお", tailRef.get())
+    }
+
+    @Test
+    fun floatingCandidateEnterNeverDuplicatesRemainingTail() {
+        startImmediateInputCollector()
+
+        val partialItem = CandidateItem(
+            word = "愛",
+            length = 2.toUByte(),
+            candidateType = 5.toByte(),
+        )
+        val mockListAdapter = mock<FloatingCandidateListAdapter>()
+        whenever(mockListAdapter.getHighlightedItem()).thenReturn(partialItem)
+        Reflect.setField(service, "listAdapter", mockListAdapter)
+        Reflect.setField(service, "currentHighlightIndex", 0)
+
+        // Simulate legacy non-physical floating candidate path with remaining tail "うえお"
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        tailRef.set("うえお")
+        Reflect.callInstanceMethod<Unit>(service, "floatingCandidateEnterPressed")
+
+        assertEquals("愛", editorState.beforeCursor)
+        assertEquals("うえお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("うえお", editorState.composing.toString())
+
+        // Full candidate commit clears both input and tail cleanly
+        val fullItem = CandidateItem(
+            word = "上尾",
+            length = 3.toUByte(),
+            candidateType = 1.toByte(),
+        )
+        whenever(mockListAdapter.getHighlightedItem()).thenReturn(fullItem)
+        Reflect.setField(service, "currentHighlightIndex", 0)
+        tailRef.set("")
+        Reflect.callInstanceMethod<Unit>(service, "floatingCandidateEnterPressed")
+
+        assertEquals("愛上尾", editorState.beforeCursor)
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("", editorState.composing.toString())
+    }
+
+    @Test
+    fun shortcutsModeSwitchesVoiceAndDirectResetsCleanlyClearPreeditWithoutResurrection() {
+        startImmediateInputCollector()
+
+        // 1. ShortcutType.EMOJI clears BOTH input and tail and resets isHenkan
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleShortcutAction",
+            ClassParameter.from(ShortcutType::class.java, ShortcutType.EMOJI),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+        )
+        assertFalse(isHenkanRef.get())
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あいうえお", editorState.fullText())
+        listener.onAction(KeyAction.Text("か"), false)
+        assertEquals("か", inputFlow.value)
+        assertEquals("あいうえおか", editorState.fullText())
+
+        // 2. ShortcutType.CLIP_BOARD clears BOTH input and tail and resets isHenkan
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleShortcutAction",
+            ClassParameter.from(ShortcutType::class.java, ShortcutType.CLIP_BOARD),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+        )
+        assertFalse(isHenkanRef.get())
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あいうえお", editorState.fullText())
+
+        // 3. Voice commitRecognizedText clears preedit before committing recognized text
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "commitRecognizedText",
+            ClassParameter.from(String::class.java, "音声"),
+        )
+        assertFalse(isHenkanRef.get())
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あいうえお音声", editorState.fullText())
+
+        // 4. clearDirectCommitCompositionState with non-empty tail & henkan emits zero spurious tail composing
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        isHenkanRef.set(true)
+        editorState.composingHistory.clear()
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "clearDirectCommitCompositionState",
+            ClassParameter.from(String::class.java, "test"),
+        )
+        assertFalse(isHenkanRef.get())
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertTrue(
+            "clearDirectCommitCompositionState must not write stale tail as composing text: ${editorState.composingHistory}",
+            editorState.composingHistory.none { it == "えお" },
+        )
+
+        // 5. resetAllFlags with non-empty tail & henkan emits zero spurious tail composing
+        editorState.reset()
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        isHenkanRef.set(true)
+        editorState.composingHistory.clear()
+        Reflect.callInstanceMethod<Unit>(service, "resetAllFlags")
+        assertFalse(isHenkanRef.get())
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertTrue(
+            "resetAllFlags must not write stale tail as composing text: ${editorState.composingHistory}",
+            editorState.composingHistory.none { it == "えお" },
+        )
+    }
+
+    @Test
+    fun editorBoundaryTapCaretTopSelectionRestoreReadingAndQwertyDeletePreserveAllText() {
+        startImmediateInputCollector()
+
+        // 1. Tap inside composing text via updatePreeditBoundaryFromEditor at offset 2, 0, and end
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        // Simulate editor reporting active composing range 0..5 before user taps inside composing
+        service.onUpdateSelection(0, 0, 5, 5, 0, 5)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "updatePreeditBoundaryFromEditor",
+            ClassParameter.from(IntRange::class.java, 0..5),
+            ClassParameter.from(Int::class.javaPrimitiveType, 2),
+        )
+        assertEquals("あい", inputFlow.value)
+        assertEquals("うえお", tailRef.get())
+        assertEquals("あいうえお", editorState.composing.toString())
+
+        listener.onAction(KeyAction.MoveCursorRight, false)
+        assertEquals("あいう", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+        assertEquals("あいうえお", editorState.composing.toString())
+
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "updatePreeditBoundaryFromEditor",
+            ClassParameter.from(IntRange::class.java, 0..5),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+        )
+        assertEquals("", inputFlow.value)
+        assertEquals("あいうえお", tailRef.get())
+        assertEquals("あいうえお", editorState.composing.toString())
+
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "updatePreeditBoundaryFromEditor",
+            ClassParameter.from(IntRange::class.java, 0..5),
+            ClassParameter.from(Int::class.javaPrimitiveType, 4),
+        )
+        assertEquals("あいうえ", inputFlow.value)
+        assertEquals("お", tailRef.get())
+        assertEquals("あいうえお", editorState.composing.toString())
+
+        listener.onAction(KeyAction.MoveCursorRight, false)
+        assertEquals("あいうえお", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あいうえお", editorState.composing.toString())
+
+        // 2. onUpdateSelection with hasTail && caretTop (0, 0) clears both without re-writing tail
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        assertEquals("あいう", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+        editorState.composingHistory.clear()
+        service.onUpdateSelection(3, 3, 0, 0, -1, -1)
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertTrue(
+            "caretTop cleanup must not write tail as composing: ${editorState.composingHistory}",
+            editorState.composingHistory.none { it == "えお" },
+        )
+
+        // 3. restoreReadingToPreEdit with stale tail clears tail atomically before setting reading
+        editorState.reset()
+        tailRef.set("古い末尾")
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "restoreReadingToPreEdit",
+            ClassParameter.from(String::class.java, "さしす"),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+        )
+        assertEquals("さしす", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("さしす", editorState.composing.toString())
+
+        // 4. QWERTY Romaji deleteStringCommon with non-empty tail preserves tail cleanly
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        Reflect.setField(service, "currentQwertyRomajiModeForSession", true)
+        Reflect.setField(service, "qwertyRomajiGlideDeleteByWordPreference", true)
+        listener.onAction(KeyAction.Text("あいうえお"), false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        listener.onAction(KeyAction.MoveCursorLeft, false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "deleteStringCommon",
+            ClassParameter.from(String::class.java, "あいう"),
+        )
+        assertEquals("あい", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+        assertEquals("あいえお", editorState.composing.toString())
+
+        // 5. forceNewLine in TAIL_ONLY state commits tail and resets all conversion flags
+        editorState.reset()
+        tailRef.set("")
+        inputFlow.value = ""
+        listener.onAction(KeyAction.Text("あいう"), false)
+        repeat(3) { listener.onAction(KeyAction.MoveCursorLeft, false) }
+        assertEquals("", inputFlow.value)
+        assertEquals("あいう", tailRef.get())
+        isHenkanRef.set(true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "forceNewLine",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+        )
+        assertFalse(isHenkanRef.get())
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("あいう", editorState.fullText())
+    }
+
+    @Test
+    fun exhaustiveStateByOperationMatrixAcrossAllFourPreeditStates() {
+        startImmediateInputCollector()
+
+        data class PreeditSeed(val name: String, val input: String, val tail: String)
+
+        val seeds = listOf(
+            PreeditSeed("EMPTY", "", ""),
+            PreeditSeed("INPUT_ONLY", "あいう", ""),
+            PreeditSeed("TAIL_ONLY", "", "えお"),
+            PreeditSeed("SPLIT", "あいう", "えお"),
+        )
+
+        fun setupSeed(seed: PreeditSeed) {
+            editorState.reset()
+            tailRef.set("")
+            inputFlow.value = ""
+            isHenkanRef.set(false)
+            Reflect.setField(service, "isFirstClickHasStringTail", false)
+            Reflect.setField(service, "isSyntheticPartialPreviewTail", false)
+            Reflect.setField(service, "suggestionClickNum", 0)
+            val full = seed.input + seed.tail
+            if (full.isNotEmpty()) {
+                listener.onAction(KeyAction.Text(full), false)
+                repeat(seed.tail.length) {
+                    listener.onAction(KeyAction.MoveCursorLeft, false)
+                }
+            }
+            assertEquals("${seed.name} setup input", seed.input, inputFlow.value)
+            assertEquals("${seed.name} setup tail", seed.tail, tailRef.get())
+            assertEquals("${seed.name} setup composing", full, editorState.composing.toString())
+        }
+
+        fun assertValidSpans(label: String) {
+            val len = editorState.composing.length
+            val hl = editorState.highlightBoundary()
+            val ul = editorState.underlineEnd()
+            if (hl != null) assertTrue("$label: highlight $hl out of 0..$len", hl in 0..len)
+            if (ul != null) assertTrue("$label: underline $ul out of 0..$len", ul in 0..len)
+        }
+
+        for (seed in seeds) {
+            val full = seed.input + seed.tail
+
+            // Op 1: MoveCursorLeft
+            setupSeed(seed)
+            listener.onAction(KeyAction.MoveCursorLeft, false)
+            if (seed.input.isNotEmpty()) {
+                assertEquals("${seed.name}+Left input", seed.input.dropLast(1), inputFlow.value)
+                assertEquals("${seed.name}+Left tail", seed.input.last() + seed.tail, tailRef.get())
+            } else {
+                assertEquals("${seed.name}+Left input", "", inputFlow.value)
+                assertEquals("${seed.name}+Left tail", seed.tail, tailRef.get())
+            }
+            assertEquals("${seed.name}+Left composing", full, editorState.composing.toString())
+            assertValidSpans("${seed.name}+Left")
+
+            // Op 2: MoveCursorRight
+            setupSeed(seed)
+            listener.onAction(KeyAction.MoveCursorRight, false)
+            if (seed.tail.isNotEmpty()) {
+                assertEquals("${seed.name}+Right input", seed.input + seed.tail.first(), inputFlow.value)
+                assertEquals("${seed.name}+Right tail", seed.tail.drop(1), tailRef.get())
+            } else {
+                assertEquals("${seed.name}+Right input", seed.input, inputFlow.value)
+                assertEquals("${seed.name}+Right tail", "", tailRef.get())
+            }
+            assertEquals("${seed.name}+Right composing", full, editorState.composing.toString())
+            assertValidSpans("${seed.name}+Right")
+
+            // Op 3: Text("か")
+            setupSeed(seed)
+            listener.onAction(KeyAction.Text("か"), false)
+            assertEquals("${seed.name}+Text input", seed.input + "か", inputFlow.value)
+            assertEquals("${seed.name}+Text tail", seed.tail, tailRef.get())
+            assertEquals("${seed.name}+Text composing", seed.input + "か" + seed.tail, editorState.composing.toString())
+            assertValidSpans("${seed.name}+Text")
+
+            // Op 4: Backspace (Delete)
+            setupSeed(seed)
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "handleDeleteKeyTap",
+                ClassParameter.from(String::class.java, inputFlow.value),
+                ClassParameter.from(List::class.java, emptyList<Candidate>()),
+            )
+            val expectedAfterBsInput = if (seed.input.isNotEmpty()) seed.input.dropLast(1) else ""
+            assertEquals("${seed.name}+BS input", expectedAfterBsInput, inputFlow.value)
+            assertEquals("${seed.name}+BS tail", seed.tail, tailRef.get())
+            assertEquals("${seed.name}+BS composing", expectedAfterBsInput + seed.tail, editorState.composing.toString())
+            assertValidSpans("${seed.name}+BS")
+
+            // Op 5: ForwardDelete
+            setupSeed(seed)
+            Reflect.callInstanceMethod<Unit>(service, "handleDeleteAfterCursor")
+            val expectedAfterFwdTail = if (seed.tail.isNotEmpty()) seed.tail.drop(1) else ""
+            assertEquals("${seed.name}+FwdDel input", seed.input, inputFlow.value)
+            assertEquals("${seed.name}+FwdDel tail", expectedAfterFwdTail, tailRef.get())
+            assertEquals("${seed.name}+FwdDel composing", seed.input + expectedAfterFwdTail, editorState.composing.toString())
+            assertValidSpans("${seed.name}+FwdDel")
+
+            // Op 6: Enter
+            setupSeed(seed)
+            if (seed.input.isNotEmpty()) {
+                Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+            } else {
+                Reflect.callInstanceMethod<Unit>(
+                    service,
+                    "handleEmptyInputEnterKey",
+                    ClassParameter.from(MainLayoutBinding::class.java, binding),
+                )
+            }
+            assertEquals("${seed.name}+Enter input", "", inputFlow.value)
+            assertEquals("${seed.name}+Enter tail", "", tailRef.get())
+            assertEquals("${seed.name}+Enter composing", "", editorState.composing.toString())
+            assertEquals("${seed.name}+Enter fullText", full, editorState.fullText())
+
+            // Op 7: SwitchToNextIme
+            setupSeed(seed)
+            listener.onAction(KeyAction.SwitchToNextIme, false)
+            assertEquals("${seed.name}+NextIme input", "", inputFlow.value)
+            assertEquals("${seed.name}+NextIme tail", "", tailRef.get())
+            assertEquals("${seed.name}+NextIme composing", "", editorState.composing.toString())
+            assertEquals("${seed.name}+NextIme fullText", full, editorState.fullText())
+
+            // Op 8: ToggleEmojiKeyboard
+            setupSeed(seed)
+            Reflect.callInstanceMethod<Unit>(service, "toggleEmojiKeyboard")
+            assertEquals("${seed.name}+Emoji input", "", inputFlow.value)
+            assertEquals("${seed.name}+Emoji tail", "", tailRef.get())
+            assertEquals("${seed.name}+Emoji composing", "", editorState.composing.toString())
+            assertEquals("${seed.name}+Emoji fullText", full, editorState.fullText())
+
+            // Op 9: PasteClipboard
+            setupSeed(seed)
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "pasteClipboardText",
+                ClassParameter.from(String::class.java, "ZZ"),
+            )
+            assertEquals("${seed.name}+Paste input", "", inputFlow.value)
+            assertEquals("${seed.name}+Paste tail", "", tailRef.get())
+            assertEquals("${seed.name}+Paste composing", "", editorState.composing.toString())
+            assertEquals("${seed.name}+Paste fullText", "ZZ", editorState.fullText())
+
+            // Op 10: RestoreCompositionState
+            setupSeed(seed)
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "restoreCompositionState",
+                ClassParameter.from(String::class.java, "さし"),
+                ClassParameter.from(String::class.java, "すせ"),
+            )
+            assertEquals("${seed.name}+Restore input", "さし", inputFlow.value)
+            assertEquals("${seed.name}+Restore tail", "すせ", tailRef.get())
+            assertEquals("${seed.name}+Restore composing", "さしすせ", editorState.composing.toString())
+            assertValidSpans("${seed.name}+Restore")
+
+            // Op 11: ClearDirectCommitCompositionState
+            setupSeed(seed)
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "clearDirectCommitCompositionState",
+                ClassParameter.from(String::class.java, "matrix"),
+            )
+            assertEquals("${seed.name}+ClearDirect input", "", inputFlow.value)
+            assertEquals("${seed.name}+ClearDirect tail", "", tailRef.get())
+
+            // Op 12: ForceNewLine
+            setupSeed(seed)
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "forceNewLine",
+                ClassParameter.from(MainLayoutBinding::class.java, binding),
+            )
+            if (seed.input.isEmpty()) {
+                assertEquals("${seed.name}+ForceNL tail", "", tailRef.get())
+                val expectedText = if (seed.tail.isNotEmpty()) seed.tail else "\n"
+                assertEquals("${seed.name}+ForceNL fullText", expectedText, editorState.fullText())
+            }
+        }
     }
 }

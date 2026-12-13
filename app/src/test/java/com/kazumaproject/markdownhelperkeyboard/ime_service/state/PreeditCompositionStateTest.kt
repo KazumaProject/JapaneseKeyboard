@@ -136,4 +136,97 @@ class PreeditCompositionStateTest {
         assertEquals("き", tailHolder.get())
         assertEquals("あいうか", inputFlow.value)
     }
+
+    @Test
+    fun exhaustiveStateAndOperationMatrixPreservesInvariants() = runTest {
+        val baseStates = listOf(
+            PreeditSnapshot("", ""),
+            PreeditSnapshot("あいう", ""),
+            PreeditSnapshot("", "えお"),
+            PreeditSnapshot("あいう", "えお"),
+            PreeditSnapshot("あ😀", "🍣い"),
+            PreeditSnapshot("", "😀🍣"),
+            PreeditSnapshot("😀", ""),
+        )
+
+        fun assertValidUnicode(snapshot: PreeditSnapshot, label: String) {
+            assertTrue(
+                "$label: lone high surrogate at end of input",
+                snapshot.input.isEmpty() || !Character.isHighSurrogate(snapshot.input.last()),
+            )
+            assertTrue(
+                "$label: lone low surrogate at start of tail",
+                snapshot.tail.isEmpty() || !Character.isLowSurrogate(snapshot.tail.first()),
+            )
+        }
+
+        for (initial in baseStates) {
+            val inputFlow = MutableStateFlow(initial.input)
+            val tailRef = AtomicReference(initial.tail)
+            val flag = AtomicBoolean(false)
+            val controller = PreeditCompositionState(inputFlow, tailRef)
+            val emissions = mutableListOf<Triple<String, String, Boolean>>()
+
+            val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+                inputFlow.collect { current ->
+                    val observedTail = tailRef.get()
+                    emissions.add(Triple(current, observedTail, flag.get()))
+                    assertValidUnicode(PreeditSnapshot(current, observedTail), "collect($initial)")
+                }
+            }
+
+            // 1. shrinkLeft to 0 and extendRight back to fullText
+            var expectedFull = initial.fullText
+            while (controller.snapshot().input.isNotEmpty()) {
+                val next = controller.shrinkLeft()!!
+                assertEquals(expectedFull, next.fullText)
+                assertEquals(next.input, emissions.last().first)
+                assertEquals(next.tail, emissions.last().second)
+                assertValidUnicode(next, "shrink($initial)")
+            }
+            assertNull(controller.shrinkLeft())
+
+            while (controller.snapshot().tail.isNotEmpty()) {
+                val next = controller.extendRight()!!
+                assertEquals(expectedFull, next.fullText)
+                assertEquals(next.input, emissions.last().first)
+                assertEquals(next.tail, emissions.last().second)
+                assertValidUnicode(next, "extend($initial)")
+            }
+            assertNull(controller.extendRight())
+
+            // 2. splitAt every valid interior code-point boundary
+            assertNull(controller.splitAt(expectedFull, 0))
+            assertNull(controller.splitAt(expectedFull, expectedFull.length))
+            var idx = if (expectedFull.isNotEmpty()) Character.charCount(expectedFull.codePointAt(0)) else 0
+            while (idx in 1 until expectedFull.length) {
+                controller.transition(nextInput = expectedFull, nextTail = "") { flag.set(false) }
+                val next = controller.splitAt(expectedFull, idx) { flag.set(true) }!!
+                assertEquals(expectedFull, next.fullText)
+                assertEquals(next.input, inputFlow.value)
+                assertEquals(next.tail, tailRef.get())
+                assertTrue(flag.get())
+                assertValidUnicode(next, "splitAt($initial,$idx)")
+                idx += Character.charCount(expectedFull.codePointAt(idx))
+            }
+
+            // 3. promoteTail when tail non-empty
+            if (initial.tail.isNotEmpty()) {
+                controller.transition(nextInput = "", nextTail = initial.tail) { flag.set(false) }
+                val promoted = controller.promoteTail()
+                assertEquals(PreeditSnapshot(initial.tail, ""), promoted)
+                assertEquals(initial.tail, emissions.last().first)
+                assertEquals("", emissions.last().second)
+            }
+
+            // 4. clear always leaves empty input, empty tail, reset flag
+            controller.clear { flag.set(false) }
+            assertEquals(PreeditSnapshot("", ""), controller.snapshot())
+            assertEquals("", emissions.last().first)
+            assertEquals("", emissions.last().second)
+            assertEquals(false, emissions.last().third)
+
+            job.cancel()
+        }
+    }
 }
