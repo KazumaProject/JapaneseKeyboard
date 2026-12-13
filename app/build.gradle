@@ -1788,6 +1788,10 @@ tasks.named("preBuild").configure {
     dependsOn("verifyMozcSegmenterData")
 }
 
+configurations {
+    robolectricSdk35
+}
+
 dependencies {
     implementation 'org.tukaani:xz:1.12'
     implementation 'androidx.profileinstaller:profileinstaller:1.4.0'
@@ -1861,6 +1865,11 @@ dependencies {
     testImplementation 'androidx.test.ext:junit-ktx:1.3.0'
     testImplementation "androidx.test:core:1.7.0"
     testImplementation "org.robolectric:robolectric:4.17"
+    // Resolve Robolectric's SDK 35 jar via Gradle so tests never rely on Robolectric's
+    // unretried runtime HttpURLConnection fetch from Maven Central.
+    robolectricSdk35("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7") {
+        transitive = false
+    }
 
     implementation 'com.google.code.gson:gson:2.13.1'
     // The API is accessed reflectively. Keep upstream Kotlin 2.4 metadata out of Hilt's
@@ -2174,6 +2183,19 @@ def verifyLearnBackupR8RoundTrip = tasks.register("verifyLearnBackupR8RoundTrip"
 }
 tasks.named("check").configure {
     dependsOn(verifyLearnBackupR8RoundTrip)
+}
+
+def seedRobolectricSdk35 = tasks.register("seedRobolectricSdk35", Copy) {
+    group = "verification"
+    description = "Seed ~/.m2/repository with Robolectric SDK 35 jar resolved by Gradle."
+    from(configurations.named("robolectricSdk35"))
+    into(providers.systemProperty("user.home").map { home ->
+        file("${home}/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-13954326-i7")
+    })
+}
+
+tasks.withType(Test).configureEach {
+    dependsOn(seedRobolectricSdk35)
 }
 
 tasks.register("updateReleaseNotes", Exec) {
