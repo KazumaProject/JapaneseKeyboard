@@ -95,7 +95,7 @@ internal class MorseGlyphView @JvmOverloads constructor(context: Context, glyph:
                 }
                 pen.style = Paint.Style.FILL
                 pen.textAlign = Paint.Align.CENTER
-                pen.typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+                pen.typeface = android.graphics.Typeface.DEFAULT_BOLD
                 pen.textSize = if (text.length == 1) 25f else 15f
                 if (pen.measureText(text) > 42f) pen.textSize *= 42f / pen.measureText(text)
                 canvas.drawText(text, 12f, 12f - (pen.ascent() + pen.descent()) / 2, pen)

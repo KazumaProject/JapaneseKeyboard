@@ -94,7 +94,7 @@ class IMEServiceStartupStagingTest {
             events += "coreLoad"
             mockEngine
         }
-        Reflect.setField(service, "candidateReranker\$delegate", lazyOf(mockReranker))
+        Reflect.setField(service, "candidateRerankerInstance", mockReranker)
         Reflect.setField(service, "enableTypoCorrectionJapaneseFlickKeyboardPreference", false)
         Reflect.setField(service, "isInputViewActive", true)
 
@@ -122,7 +122,7 @@ class IMEServiceStartupStagingTest {
         val mockReranker = mock<CandidateReranker>()
         whenever(mockReranker.isReady).thenReturn(false)
 
-        Reflect.setField(service, "candidateReranker\$delegate", lazyOf(mockReranker))
+        Reflect.setField(service, "candidateRerankerInstance", mockReranker)
         Reflect.setField(service, "enableTypoCorrectionJapaneseFlickKeyboardPreference", true)
 
         // kanaKanjiEngineReady is intentionally incomplete (cold start state).
@@ -157,7 +157,7 @@ class IMEServiceStartupStagingTest {
         Reflect.setField(service, "kanaKanjiEngine", mockEngine)
         Reflect.getField<CompletableDeferred<KanaKanjiEngine>>(service, "kanaKanjiEngineReady")
             .complete(mockEngine)
-        Reflect.setField(service, "candidateReranker\$delegate", lazyOf(mockReranker))
+        Reflect.setField(service, "candidateRerankerInstance", mockReranker)
         Reflect.setField(service, "enableTypoCorrectionJapaneseFlickKeyboardPreference", false)
 
         Reflect.callInstanceMethod<Unit>(service, "cancelIdleMemoryReleaseAndPrewarm")

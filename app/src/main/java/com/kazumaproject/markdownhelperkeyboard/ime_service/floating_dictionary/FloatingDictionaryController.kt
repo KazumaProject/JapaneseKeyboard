@@ -55,11 +55,31 @@ internal class FloatingDictionaryController(
     private val layoutListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
         panels.values.filter { it.visible }.forEach { it.show() }
     }
+    private var observedTree: android.view.ViewTreeObserver? = null
+    private val attachListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+            observeAnchor(v)
+            panels.values.filter { it.visible }.forEach { it.show() }
+        }
+        override fun onViewDetachedFromWindow(v: View) {
+            observeAnchor(null)
+            panels.values.forEach { it.unmount() }
+        }
+    }
+
+    private fun observeAnchor(view: View?) {
+        val next = view?.takeIf { it.isAttachedToWindow }?.viewTreeObserver
+        if (observedTree === next) return
+        observedTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+        observedTree = next
+        next?.addOnGlobalLayoutListener(layoutListener)
+    }
 
     fun attach(host: View) {
         detach()
         anchor = host
-        host.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+        host.addOnAttachStateChangeListener(attachListener)
+        observeAnchor(host)
         host.post { if (anchor === host) panels.values.filter { it.visible }.forEach { it.show() } }
     }
 
@@ -93,6 +113,8 @@ internal class FloatingDictionaryController(
     /** Temporarily release window tokens during configuration changes without losing drafts. */
     fun detach() {
         focus(null)
+        anchor?.removeOnAttachStateChangeListener(attachListener)
+        observeAnchor(null)
         anchor?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
         panels.values.forEach { it.unmount() }
         anchor = null

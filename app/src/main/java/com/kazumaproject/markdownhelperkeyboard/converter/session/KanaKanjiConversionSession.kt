@@ -16,6 +16,8 @@ import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -75,6 +77,10 @@ class KanaKanjiConversionSession(
     val backend: ConversionBackend,
 ) : AutoCloseable {
     private val mutex = Mutex()
+    private val verifierMutex = Mutex()
+    private val verifierStateLock = Any()
+    private var sessionClosed = false
+    private var viterbiVerifierState: KanaKanjiEngine.IncrementalSessionState? = null
     private val incrementalState = if (backend == ConversionBackend.INCREMENTAL_SESSION) {
         engine.createIncrementalSessionState()
     } else {
@@ -83,8 +89,76 @@ class KanaKanjiConversionSession(
 
     private var measureNBestSelection = false
 
+    @Volatile
+    private var closed: Boolean = false
+
+    val isClosed: Boolean
+        get() = closed
+
     override fun close() {
+        closed = true
+        val verifierToClose = synchronized(verifierStateLock) {
+            sessionClosed = true
+            val existing = viterbiVerifierState
+            viterbiVerifierState = null
+            existing
+        }
+        verifierToClose?.close()
         incrementalState?.close()
+    }
+
+    /**
+     * Runs Viterbi N-best verification using an isolated, session-owned [KanaKanjiEngine.IncrementalSessionState]
+     * so Layer B reading candidates reuse C++ resident session prefix state without polluting the main
+     * typing lattice and are deterministically closed with this session (zero native handle leaks).
+     */
+    suspend fun queryViterbiNBestOnly(
+        input: String,
+        n: Int,
+        enabledDictionaryCategories: Set<DictionaryCategory> = emptySet(),
+        userDictionaryRepository: UserDictionaryRepository,
+        learnRepository: LearnRepository?,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
+        isOmissionSearchEnable: Boolean = false,
+        enableTypoCorrectionJapaneseFlick: Boolean = false,
+        typoCorrectionOffsetScore: Int = 3000,
+        omissionSearchOffsetScore: Int = 1900,
+        beamWidth: Int = 20,
+        spatialPriors: List<SpatialCharPrior?>? = null,
+    ): List<Candidate> = verifierMutex.withLock {
+        val state = synchronized(verifierStateLock) {
+            if (sessionClosed) {
+                return@withLock emptyList()
+            } else {
+                viterbiVerifierState ?: engine.createIncrementalSessionState().also {
+                    viterbiVerifierState = it
+                }
+            }
+        }
+        try {
+            return engine.getViterbiNBestOnly(
+                input = input,
+                n = n,
+                enabledDictionaryCategories = enabledDictionaryCategories,
+                userDictionaryRepository = userDictionaryRepository,
+                learnRepository = learnRepository,
+                learningStrength = learningStrength,
+                isOmissionSearchEnable = isOmissionSearchEnable,
+                enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+                typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+                omissionSearchOffsetScore = omissionSearchOffsetScore,
+                beamWidth = beamWidth,
+                spatialPriors = spatialPriors,
+                incrementalSessionState = state,
+            )
+        } finally {
+            // If close() raced while getViterbiNBestOnly created a native resident session inside `state`,
+            // ensure it is closed even on CancellationException/exception so no native handle leaks.
+            val closedDuringCall = synchronized(verifierStateLock) { sessionClosed }
+            if (closedDuringCall && state != null) {
+                state.close()
+            }
+        }
     }
 
     internal fun enablePerformanceProbe() {
@@ -99,6 +173,8 @@ class KanaKanjiConversionSession(
 
     internal fun lastResidentExactHit(): Boolean = engine.lastResidentExactHit
 
+    internal fun lastResidentMemoryBytes(): Long = incrementalState?.residentSession?.lastResidentMemoryBytes ?: 0L
+
     /** Lock-free cooperative cancellation signal into C++ Backward A* (~10 ns). */
     fun setCancelRevision(revision: Long) {
         incrementalState?.setCancelRevision(revision)
@@ -106,6 +182,8 @@ class KanaKanjiConversionSession(
 
     /** Phase 3 timer-free Live Conversion ON Step 1 (~27 us): returns 1-best Candidate + segments. */
     suspend fun queryBest1LivePreview(request: KanaKanjiQueryRequest): Candidate? = mutex.withLock {
+        currentCoroutineContext().ensureActive()
+        if (closed) return@withLock null
         engine.queryBest1LivePreview(
             input = request.input,
             incrementalSessionState = incrementalState,
@@ -115,10 +193,12 @@ class KanaKanjiConversionSession(
             enabledDictionaryCategories = request.enabledDictionaryCategories,
             isOmissionSearchEnable = request.omissionSearchEnabled,
             enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
+            typoCorrectionOffsetScore = request.typoCorrectionOffsetScore,
             omissionSearchOffsetScore = request.omissionSearchOffsetScore,
             beamWidth = request.beamWidth,
             bunsetsuSeparation = request.bunsetsuSeparation,
             predictionConfig = request.predictionConfig,
+            spatialPriors = request.spatialPriors,
             expectedRevision = request.expectedRevision,
         )
     }
@@ -128,6 +208,8 @@ class KanaKanjiConversionSession(
     }
 
     suspend fun query(request: KanaKanjiQueryRequest): KanaKanjiQueryResult = mutex.withLock {
+        currentCoroutineContext().ensureActive()
+        if (closed) return@withLock KanaKanjiQueryResult(candidates = emptyList())
         incrementalState?.beginQueryTransaction()
         try {
             val nBestCollector = NBestCandidateCollector(measureNBestSelection)
@@ -307,6 +389,12 @@ class KanaKanjiConversionSession(
 
     private suspend fun queryConversion(request: KanaKanjiQueryRequest, nBestCollector: NBestCandidateCollector): KanaKanjiQueryResult {
         val segmentCollector = request.newCandidateSegmentCollector()
+        var capturedLattice: ChunkLattice? = null
+        val latticeCollector: ((ChunkLattice) -> Unit)? = if (request.collectChunkLattice) {
+            { capturedLattice = it }
+        } else {
+            null
+        }
         return if (request.bunsetsuSeparation) {
             engine.getCandidatesWithoutPredictionWithBunsetsu(
                 input = request.input,
@@ -325,8 +413,9 @@ class KanaKanjiConversionSession(
                 candidateSegmentCollector = segmentCollector,
                 nBestCandidateCollector = nBestCollector,
                 spatialPriors = request.spatialPriors,
+                chunkLatticeCollector = latticeCollector,
                 expectedRevision = request.expectedRevision,
-            ).asQueryResult(segmentCollector)
+            ).asQueryResult(segmentCollector).copy(chunkLattice = capturedLattice)
         } else {
             KanaKanjiQueryResult(
                 candidates = engine.getCandidatesWithoutPrediction(
@@ -346,9 +435,11 @@ class KanaKanjiConversionSession(
                     candidateSegmentCollector = segmentCollector,
                     nBestCandidateCollector = nBestCollector,
                     spatialPriors = request.spatialPriors,
+                    chunkLatticeCollector = latticeCollector,
                     expectedRevision = request.expectedRevision,
                 ),
                 candidateSegmentsByString = segmentCollector.orEmpty(),
+                chunkLattice = capturedLattice,
             )
         }
     }

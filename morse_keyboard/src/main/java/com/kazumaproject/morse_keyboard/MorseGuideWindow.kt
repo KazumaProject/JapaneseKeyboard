@@ -26,6 +26,7 @@ internal class MorseGuideWindow(private val owner: View, private val anchorProvi
     }
     private var previous = Rect()
     private var observedRoot: View? = null
+    private var observedTree: android.view.ViewTreeObserver? = null
     private val layoutListener = android.view.ViewTreeObserver.OnGlobalLayoutListener { refresh() }
     fun show() {
         val anchor = anchorProvider()
@@ -63,7 +64,11 @@ internal class MorseGuideWindow(private val owner: View, private val anchorProvi
                 popup.showAtLocation(anchor, Gravity.TOP or Gravity.LEFT,
                     if (Build.VERSION.SDK_INT >= 29) x else x - screen[0] + window[0],
                     if (Build.VERSION.SDK_INT >= 29) y else y - screen[1] + window[1])
-                observedRoot = anchor.rootView.also { it.viewTreeObserver.addOnGlobalLayoutListener(layoutListener) }
+                observedTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+                observedRoot = anchor.rootView
+                observedTree = anchor.rootView.viewTreeObserver.also {
+                    it.addOnGlobalLayoutListener(layoutListener)
+                }
             }
         } catch (_: WindowManager.BadTokenException) { dismiss() }
           catch (_: IllegalStateException) { dismiss() }
@@ -72,6 +77,8 @@ internal class MorseGuideWindow(private val owner: View, private val anchorProvi
         viewport.post { if (panel.height > viewport.height) viewport.smoothScrollTo(0, panel.height) }
     }
     fun dismiss() {
+        observedTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+        observedTree = null
         observedRoot?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
         observedRoot = null
         popup.dismiss(); previous = Rect()

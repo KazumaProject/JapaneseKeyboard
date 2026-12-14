@@ -1,5 +1,6 @@
 #include "reranker.hpp"
 
+#include "ggml-cpu.h"
 #include "llama.h"
 
 #include <algorithm>
@@ -14,6 +15,13 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#if defined(__linux__) || defined(__APPLE__)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace ime {
 
@@ -43,10 +51,16 @@ struct DeadlineAbortState {
 };
 
 inline bool is_revision_cancelled(const DeadlineAbortState & state) {
-    if (state.cancel_revision == nullptr || state.expected_revision <= 0) {
+    if (state.cancel_revision == nullptr) {
         return false;
     }
     const int64_t cur = state.cancel_revision->load(std::memory_order_relaxed);
+    if (cur == INT64_MAX) {
+        return true;
+    }
+    if (state.expected_revision <= 0) {
+        return false;
+    }
     return cur > 0 && cur != state.expected_revision;
 }
 
@@ -155,6 +169,33 @@ std::vector<float> make_baseline_fallback_scores(size_t n) {
     return fallback;
 }
 
+// Hints the OS page cache to asynchronously warm compact GGUF weight pages on the background
+// loader thread (Dispatchers.IO), preventing major page-fault stalls on the first keystroke
+// after cold start or 30s idle reload without blocking NazunaInference.
+void prefault_gguf_pages_if_compact(const std::string & gguf_path) {
+#if defined(__linux__) || defined(__APPLE__)
+    static constexpr size_t kMaxPrefaultBytes = 64u * 1024u * 1024u;
+    const int fd = ::open(gguf_path.c_str(), O_RDONLY);
+    if (fd < 0) {
+        return;
+    }
+    struct stat st {};
+    if (::fstat(fd, &st) == 0 && st.st_size > 0) {
+        const size_t len = static_cast<size_t>(st.st_size);
+        if (len <= kMaxPrefaultBytes) {
+            void * mapped = ::mmap(nullptr, len, PROT_READ, MAP_PRIVATE, fd, 0);
+            if (mapped != MAP_FAILED) {
+                (void) ::madvise(mapped, len, MADV_WILLNEED);
+                ::munmap(mapped, len);
+            }
+        }
+    }
+    ::close(fd);
+#else
+    (void) gguf_path;
+#endif
+}
+
 }  // namespace
 
 FimReranker::FimReranker() = default;
@@ -167,6 +208,10 @@ FimReranker::FimReranker(FimReranker && other) noexcept
     : model_(std::exchange(other.model_, nullptr)),
       ctx_(std::exchange(other.ctx_, nullptr)),
       batch_(std::exchange(other.batch_, nullptr)),
+      threadpool_(std::exchange(other.threadpool_, nullptr)),
+      threadpool_n_threads_(std::exchange(other.threadpool_n_threads_, 0)),
+      threadpool_used_in_compute_(std::exchange(other.threadpool_used_in_compute_, false)),
+      retired_threadpools_(std::move(other.retired_threadpools_)),
       options_(other.options_),
       effective_mode_(other.effective_mode_),
       pre_token_id_(other.pre_token_id_),
@@ -182,6 +227,10 @@ FimReranker & FimReranker::operator=(FimReranker && other) noexcept {
         model_ = std::exchange(other.model_, nullptr);
         ctx_ = std::exchange(other.ctx_, nullptr);
         batch_ = std::exchange(other.batch_, nullptr);
+        threadpool_ = std::exchange(other.threadpool_, nullptr);
+        threadpool_n_threads_ = std::exchange(other.threadpool_n_threads_, 0);
+        threadpool_used_in_compute_ = std::exchange(other.threadpool_used_in_compute_, false);
+        retired_threadpools_ = std::move(other.retired_threadpools_);
         options_ = other.options_;
         effective_mode_ = other.effective_mode_;
         pre_token_id_ = other.pre_token_id_;
@@ -194,7 +243,68 @@ FimReranker & FimReranker::operator=(FimReranker && other) noexcept {
     return *this;
 }
 
+void FimReranker::reap_retired_threadpools() {
+    for (ggml_threadpool * tp : retired_threadpools_) {
+        if (tp != nullptr) {
+            ggml_threadpool_free(tp);
+        }
+    }
+    retired_threadpools_.clear();
+}
+
+void FimReranker::retire_threadpool() {
+    if (threadpool_ == nullptr) {
+        return;
+    }
+    ggml_threadpool_pause(threadpool_);
+    if (ctx_ != nullptr) {
+        llama_detach_threadpool(ctx_);
+        if (threadpool_used_in_compute_) {
+            // llama_detach_threadpool() clears ctx_->threadpool but NOT backend_cpu->context->threadpool,
+            // which ggml_backend_cpu_set_threadpool() still calls ggml_threadpool_pause() on during the
+            // next graph_compute(). Keep the paused pool alive until the next decode overwrites it or
+            // unload() destroys ctx_.
+            retired_threadpools_.push_back(threadpool_);
+        } else {
+            ggml_threadpool_free(threadpool_);
+        }
+    } else {
+        ggml_threadpool_free(threadpool_);
+    }
+    threadpool_ = nullptr;
+    threadpool_n_threads_ = 0;
+    threadpool_used_in_compute_ = false;
+}
+
+void FimReranker::ensure_threadpool() {
+    if (ctx_ == nullptr) {
+        return;
+    }
+    const int32_t target = std::max<int32_t>(options_.n_threads, 1);
+    if (target <= 1) {
+        retire_threadpool();
+        return;
+    }
+    if (threadpool_ != nullptr && threadpool_n_threads_ == target) {
+        return;
+    }
+    retire_threadpool();
+    ggml_threadpool_params tpp = ggml_threadpool_params_default(target);
+    tpp.paused = false;
+    threadpool_ = ggml_threadpool_new(&tpp);
+    if (threadpool_ != nullptr) {
+        llama_attach_threadpool(ctx_, threadpool_, threadpool_);
+        threadpool_n_threads_ = target;
+    }
+}
+
 void FimReranker::unload() {
+    if (threadpool_ != nullptr) {
+        ggml_threadpool_pause(threadpool_);
+        if (ctx_ != nullptr) {
+            llama_detach_threadpool(ctx_);
+        }
+    }
     if (batch_ != nullptr) {
         llama_batch_ext_free(batch_);
         batch_ = nullptr;
@@ -203,6 +313,13 @@ void FimReranker::unload() {
         llama_free(ctx_);
         ctx_ = nullptr;
     }
+    if (threadpool_ != nullptr) {
+        ggml_threadpool_free(threadpool_);
+        threadpool_ = nullptr;
+        threadpool_n_threads_ = 0;
+        threadpool_used_in_compute_ = false;
+    }
+    reap_retired_threadpools();
     if (model_ != nullptr) {
         llama_model_free(model_);
         model_ = nullptr;
@@ -248,6 +365,7 @@ bool FimReranker::load(const std::string & gguf_path, const RerankerOptions & op
     if (model_ == nullptr) {
         return false;
     }
+    prefault_gguf_pages_if_compact(gguf_path);
 
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = static_cast<uint32_t>(std::max<int32_t>(options.n_ctx, 256));
@@ -345,6 +463,7 @@ void FimReranker::set_n_threads(int32_t n_threads) {
     if (clamped == options_.n_threads) {
         return;
     }
+    retire_threadpool();
     options_.n_threads = clamped;
     if (ctx_ != nullptr) {
         llama_set_n_threads(ctx_, clamped, clamped);
@@ -713,7 +832,7 @@ ScoreResult FimReranker::score_with_metrics(
     DeadlineAbortState abort_state;
     abort_state.cancel_revision = cancel_revision;
     abort_state.expected_revision = expected_revision;
-    const bool has_cancel_check = (cancel_revision != nullptr && expected_revision > 0);
+    const bool has_cancel_check = (cancel_revision != nullptr);
     if (has_cancel_check && is_revision_cancelled(abort_state)) {
         result.timed_out = true;
         result.scores = make_baseline_fallback_scores(candidates.size());
@@ -737,12 +856,16 @@ ScoreResult FimReranker::score_with_metrics(
         llama_memory_t mem;
         std::vector<int32_t> * cached_tokens;
         std::vector<CachedLogitRow> * cached_rows;
+        ggml_threadpool * * threadpool_ptr;
         bool preserve_kv_cache = false;
         bool kv_dirty = false;
         int32_t safe_seq0_prefix = 0;
         size_t dirty_seq_count = 0;
         ~AbortGuard() {
             llama_set_abort_callback(ctx, nullptr, nullptr);
+            if (threadpool_ptr != nullptr && *threadpool_ptr != nullptr) {
+                ggml_threadpool_pause(*threadpool_ptr);
+            }
             if (!preserve_kv_cache && kv_dirty) {
                 bool rolled_back = false;
                 if (mem != nullptr && safe_seq0_prefix > 0) {
@@ -782,7 +905,7 @@ ScoreResult FimReranker::score_with_metrics(
     };
 
     llama_memory_t mem = llama_get_memory(ctx_);
-    AbortGuard guard{ctx_, mem, &cached_seq0_tokens_, &cached_seq0_rows_, false, false, 0, 0};
+    AbortGuard guard{ctx_, mem, &cached_seq0_tokens_, &cached_seq0_rows_, &threadpool_, false, false, 0, 0};
 
     // 1. Prepare prefix & candidate token sequences matching PyTorchFimScorer (FIM or PROSE).
     const std::string clipped_left = clip_left_utf8(left, options_.max_left_chars);
@@ -1125,8 +1248,27 @@ ScoreResult FimReranker::score_with_metrics(
                 for (auto & n : nodes) n.cached_pos = -1;
                 uncached_cand_nodes = static_cast<int32_t>(nodes.size() - 1);
 
+                // Truncate cached_seq0_tokens_/rows_ to p_lcp upfront so each completed prefill
+                // chunk can advance guard.safe_seq0_prefix incrementally without retaining stale
+                // logits from an earlier sentence.
+                const size_t keep_pref_rows = std::min(
+                    cached_seq0_rows_.size(),
+                    static_cast<size_t>(std::max<int32_t>(0, p_lcp)));
+                cached_seq0_rows_.resize(keep_pref_rows);
+                if (cached_seq0_tokens_.size() > static_cast<size_t>(p_lcp)) {
+                    cached_seq0_tokens_.resize(static_cast<size_t>(p_lcp));
+                }
+
+                ensure_threadpool();
                 int32_t pref_pos = p_lcp;
                 while (pref_pos < p_len) {
+                    if (has_cancel_check && is_revision_cancelled(abort_state)) {
+                        result.timed_out = true;
+                        result.scores = make_baseline_fallback_scores(k_total);
+                        result.elapsed_ms =
+                            std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+                        return result;
+                    }
                     const int32_t chunk = std::min<int32_t>(n_ubatch, p_len - pref_pos);
                     llama_batch pbatch = llama_batch_init(chunk, 0, 1);
                     struct PBatchFreeGuard {
@@ -1142,7 +1284,11 @@ ScoreResult FimReranker::score_with_metrics(
                         pbatch.seq_id[i][0] = 0;
                         pbatch.logits[i] = (pos == p_len - 1) ? 1 : 0;
                     }
+                    threadpool_used_in_compute_ = threadpool_ != nullptr;
                     const int32_t prc = llama_decode(ctx_, pbatch);
+                    if (prc == 0) {
+                        reap_retired_threadpools();
+                    }
                     if (prc == 2 || abort_state.aborted) {
                         result.timed_out = true;
                         result.scores = make_baseline_fallback_scores(k_total);
@@ -1154,7 +1300,14 @@ ScoreResult FimReranker::score_with_metrics(
                         throw std::runtime_error(
                             "llama_decode failed during chunked prefix prefill (rc=" + std::to_string(prc) + ").");
                     }
-                    if (pref_pos + chunk == p_len) {
+                    const int32_t next_pos = pref_pos + chunk;
+                    cached_seq0_tokens_.insert(
+                        cached_seq0_tokens_.end(),
+                        prefix_tokens.begin() + static_cast<std::ptrdiff_t>(pref_pos),
+                        prefix_tokens.begin() + static_cast<std::ptrdiff_t>(next_pos));
+                    cached_seq0_rows_.resize(static_cast<size_t>(next_pos));
+                    guard.safe_seq0_prefix = next_pos;
+                    if (next_pos == p_len) {
                         const float * root_logits = llama_get_logits_ith(ctx_, chunk - 1);
                         if (root_logits == nullptr) {
                             throw std::runtime_error("llama_get_logits_ith returned null after chunked prefix prefill.");
@@ -1163,17 +1316,9 @@ ScoreResult FimReranker::score_with_metrics(
                         prefilled_root_lse = compute_log_sum_exp(root_logits, n_vocab);
                         prefilled_root_logits = true;
                     }
-                    pref_pos += chunk;
+                    pref_pos = next_pos;
                 }
 
-                // Update seq_id=0 cache state to reflect the newly prefilled prefix.
-                // Truncate cached_seq0_rows_ back to p_lcp FIRST so overwritten positions
-                // [p_lcp .. p_len - 2] never retain stale valid logits from an earlier sentence!
-                const size_t keep_pref_rows = std::min(
-                    cached_seq0_rows_.size(),
-                    static_cast<size_t>(std::max<int32_t>(0, p_lcp)));
-                cached_seq0_rows_.resize(keep_pref_rows);
-                cached_seq0_rows_.resize(static_cast<size_t>(p_len));
                 {
                     auto & rrow = cached_seq0_rows_[static_cast<size_t>(p_len - 1)];
                     rrow.logits = std::move(prefilled_root_row);
@@ -1190,8 +1335,6 @@ ScoreResult FimReranker::score_with_metrics(
                         std::vector<float>().swap(stale.logits);
                     }
                 }
-                cached_seq0_tokens_.assign(prefix_tokens.begin(), prefix_tokens.end());
-                guard.safe_seq0_prefix = p_len;
                 p_lcp = p_len;
                 copy_len.assign(k_total, p_len);
                 nodes[0].cached_pos = p_len - 1;
@@ -1305,7 +1448,19 @@ ScoreResult FimReranker::score_with_metrics(
                 tbatch.logits[b_idx] = nodes[u].score_edges.empty() ? 0 : 1;
             }
 
+            if (has_cancel_check && is_revision_cancelled(abort_state)) {
+                result.timed_out = true;
+                result.scores = make_baseline_fallback_scores(k_total);
+                result.elapsed_ms =
+                    std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+                return result;
+            }
+            ensure_threadpool();
+            threadpool_used_in_compute_ = threadpool_ != nullptr;
             const int32_t rc = llama_decode(ctx_, tbatch);
+            if (rc == 0) {
+                reap_retired_threadpools();
+            }
             if (rc == 2 || abort_state.aborted) {
                 result.timed_out = true;
                 result.scores = make_baseline_fallback_scores(k_total);
@@ -1322,6 +1477,13 @@ ScoreResult FimReranker::score_with_metrics(
             // and capture lse per newly decoded node for seq_id=0 spine caching.
             std::vector<double> decoded_node_lse(nodes.size(), 0.0);
             for (size_t u = 0; u < nodes.size(); ++u) {
+                if (has_cancel_check && is_revision_cancelled(abort_state)) {
+                    result.timed_out = true;
+                    result.scores = make_baseline_fallback_scores(k_total);
+                    result.elapsed_ms =
+                        std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+                    return result;
+                }
                 const auto & node = nodes[u];
                 if (node.score_edges.empty()) continue;
                 if (node.cached_pos >= 0) {
@@ -1341,6 +1503,14 @@ ScoreResult FimReranker::score_with_metrics(
                         sum_logp[edge.first] += static_cast<double>(logits[edge.second]) - lse;
                     }
                 }
+            }
+
+            if (has_cancel_check && is_revision_cancelled(abort_state)) {
+                result.timed_out = true;
+                result.scores = make_baseline_fallback_scores(k_total);
+                result.elapsed_ms =
+                    std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+                return result;
             }
 
             // Persist seq_id=0 KV state: prefix_tokens + cand_tokens[0][0 .. L0 - 2].
@@ -1456,6 +1626,8 @@ ScoreResult FimReranker::score_with_metrics(
         llama_batch_ext_set_output_logits(batch_, idx, pos == p_len - 1);
     }
 
+    ensure_threadpool();
+    threadpool_used_in_compute_ = threadpool_ != nullptr;
     int32_t rc = llama_process(ctx_, LLAMA_PROCESS_TYPE_DECODE, batch_);
     if (rc == 2 || abort_state.aborted) {
         result.timed_out = true;
@@ -1466,6 +1638,7 @@ ScoreResult FimReranker::score_with_metrics(
     if (rc != 0) {
         throw std::runtime_error("llama_process failed during prefix prefill (rc=" + std::to_string(rc) + ").");
     }
+    reap_retired_threadpools();
 
     // Score the first token of every candidate directly from the shared <MID> logit row.
     const float * mid_logits = llama_get_logits_ith(ctx_, p_len - 1);
@@ -1537,6 +1710,7 @@ ScoreResult FimReranker::score_with_metrics(
             break;
         }
 
+        threadpool_used_in_compute_ = threadpool_ != nullptr;
         rc = llama_process(ctx_, LLAMA_PROCESS_TYPE_DECODE, batch_);
         if (rc == 2 || abort_state.aborted) {
             result.timed_out = true;
@@ -1549,8 +1723,16 @@ ScoreResult FimReranker::score_with_metrics(
             throw std::runtime_error(
                 "llama_process failed during candidate batch decode (rc=" + std::to_string(rc) + ").");
         }
+        reap_retired_threadpools();
 
         for (const auto & ref : refs) {
+            if (has_cancel_check && is_revision_cancelled(abort_state)) {
+                result.timed_out = true;
+                result.scores = make_baseline_fallback_scores(k_total);
+                result.elapsed_ms =
+                    std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
+                return result;
+            }
             const float * logits = llama_get_logits_ith(ctx_, ref.batch_idx);
             if (logits == nullptr) {
                 throw std::runtime_error("llama_get_logits_ith returned null for candidate tail token.");

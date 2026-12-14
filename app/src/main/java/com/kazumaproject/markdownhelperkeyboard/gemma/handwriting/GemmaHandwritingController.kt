@@ -53,6 +53,11 @@ class GemmaHandwritingController(
         private set
 
     fun bindView(view: GemmaHandwritingKeyboardView) {
+        if (this.view === view) {
+            render()
+            return
+        }
+        detachViewCallbacks(this.view)
         this.view?.isVisible = false
         this.view = view
         view.bindStore(strokeStore)
@@ -74,6 +79,27 @@ class GemmaHandwritingController(
         view.onCursorKey = callbacks::moveCursor
         view.onCandidateSelected = ::commitCandidate
         render()
+    }
+
+    fun unbindView() {
+        if (isActive) close()
+        detachViewCallbacks(view)
+        view = null
+    }
+
+    private fun detachViewCallbacks(target: GemmaHandwritingKeyboardView?) {
+        target ?: return
+        target.onStrokeStarted = null
+        target.onStrokeCommitted = null
+        target.onStrokeCancelled = null
+        target.onUndo = null
+        target.onRedo = null
+        target.onClear = null
+        target.onRecognize = null
+        target.onReturnToKeyboard = null
+        target.onDeleteText = null
+        target.onCursorKey = null
+        target.onCandidateSelected = null
     }
 
     fun open(): Boolean {
@@ -126,6 +152,7 @@ class GemmaHandwritingController(
         deleteTemporaryImage()
         strokeStore.reset()
         strokeInProgress = false
+        detachViewCallbacks(view)
         view = null
         controllerScope.cancel()
     }

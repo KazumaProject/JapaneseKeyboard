@@ -249,4 +249,16 @@ class HorizontalCursorMoveHandlerTest {
         assertEquals(emptyList<Pair<Int, Int>>(), editor.selectionWrites)
         assertEquals(emptyList<HorizontalCursorMoveHandler.Direction>(), editor.dpadEvents)
     }
+
+    @Test fun windowedExtractedTextBoundaryFallsBackToAdjacentTextInsteadOfBlocking() = runTest {
+        val windowedStart = Editor(this, start = 0, end = 0, offset = 200)
+        whenever(windowedStart.connection.getTextBeforeCursor(any(), any())).thenReturn("x")
+        windowedStart.dispatch(this, HorizontalCursorMoveHandler.Direction.Left)
+        assertEquals(listOf(HorizontalCursorMoveHandler.Direction.Left), windowedStart.dpadEvents)
+
+        val windowedEnd = Editor(this, start = 4, end = 4, offset = 200)
+        whenever(windowedEnd.connection.getTextAfterCursor(any(), any())).thenReturn("y")
+        windowedEnd.dispatch(this, HorizontalCursorMoveHandler.Direction.Right)
+        assertEquals(listOf(HorizontalCursorMoveHandler.Direction.Right), windowedEnd.dpadEvents)
+    }
 }

@@ -46,24 +46,17 @@ fun readIntArrayAsBuffer(file: File): IntBuffer {
         "File size ($fileSize) not multiple of 4"
     }
 
-    // Use RandomAccessFile in read-only ("r") mode
-    val raf = RandomAccessFile(file, "r")
-    val channel = raf.channel
-
-    val mappedBuffer: MappedByteBuffer = channel.map(
-        FileChannel.MapMode.READ_ONLY,
-        0,
-        fileSize
-    )
-    mappedBuffer.order(ByteOrder.nativeOrder())
-
-    // Convert to IntBuffer
-    val intBuffer: IntBuffer = mappedBuffer.asIntBuffer()
-
-    // The channel/RAF can be closed now if you want, because
-    // the MappedByteBuffer remains valid as long as it is in scope.
-    channel.close()
-    raf.close()
-
-    return intBuffer
+    // Use RandomAccessFile and FileChannel in read-only ("r") mode with .use so both
+    // are guaranteed closed even if channel.map(...) throws.
+    return RandomAccessFile(file, "r").use { raf ->
+        raf.channel.use { channel ->
+            val mappedBuffer: MappedByteBuffer = channel.map(
+                FileChannel.MapMode.READ_ONLY,
+                0,
+                fileSize
+            )
+            mappedBuffer.order(ByteOrder.nativeOrder())
+            mappedBuffer.asIntBuffer()
+        }
+    }
 }

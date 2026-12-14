@@ -151,6 +151,26 @@ class DictionaryPreferenceFragment : AsyncPreferenceFragment() {
             true
         }
 
+        findPreference<Preference>("setting_management_learn_dictionary")?.setOnPreferenceClickListener {
+            navigateSafely(R.id.navigation_learn_dictionary)
+            true
+        }
+
+        findPreference<Preference>("setting_management_user_dictionary")?.setOnPreferenceClickListener {
+            navigateSafely(R.id.navigation_user_dictionary)
+            true
+        }
+
+        findPreference<Preference>("setting_management_user_template")?.setOnPreferenceClickListener {
+            navigateSafely(R.id.userTemplateFragment)
+            true
+        }
+
+        findPreference<Preference>("setting_management_text_macro")?.setOnPreferenceClickListener {
+            navigateSafely(R.id.textMacroFragment)
+            true
+        }
+
         findPreference<Preference>("external_dictionary_settings_preference")?.setOnPreferenceClickListener {
             navigateSafely(R.id.externalDictionarySettingsFragment)
             true

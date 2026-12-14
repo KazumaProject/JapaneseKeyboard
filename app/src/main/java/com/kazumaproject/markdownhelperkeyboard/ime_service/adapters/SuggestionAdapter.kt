@@ -969,8 +969,18 @@ class SuggestionAdapter internal constructor(
                 currentContent == content &&
                 inlineSuggestionStripState == inlineSuggestionState
             ) return
+            val previousInlineViews = inlineSuggestionStripState.views
             currentContent = content
             inlineSuggestionStripState = inlineSuggestionState
+            if (previousInlineViews.isNotEmpty()) {
+                val activeInlineViews = inlineSuggestionState.views
+                for (oldView in previousInlineViews) {
+                    if (activeInlineViews.none { it === oldView }) {
+                        inlineViewLayoutListeners.remove(oldView)?.let(oldView::removeOnLayoutChangeListener)
+                        oldView.clipBounds = null
+                    }
+                }
+            }
             candidateSuggestions = content.candidatesForClicks()
             updateInlineSuggestionRecyclerViews()
             rebuildDisplayItems(onCommitted, commitInitialCandidates)
@@ -1950,6 +1960,13 @@ class SuggestionAdapter internal constructor(
         super.onViewRecycled(holder)
     }
 
+    override fun onFailedToRecycleView(holder: RecyclerView.ViewHolder): Boolean {
+        if (holder is InlineSuggestionViewHolder) {
+            detachInlineSuggestionView(holder)
+        }
+        return super.onFailedToRecycleView(holder)
+    }
+
     override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
         super.onAttachedToRecyclerView(recyclerView)
         attachedRecyclerViews[recyclerView] = InlineSuggestionItemDecoration(
@@ -2057,6 +2074,9 @@ class SuggestionAdapter internal constructor(
     private fun detachInlineSuggestionView(holder: InlineSuggestionViewHolder) {
         holder.inlineView?.let { view ->
             if (view.parent === holder.container) {
+                inlineViewLayoutListeners.remove(view)?.let(view::removeOnLayoutChangeListener)
+                view.clipBounds = null
+            } else if (view.parent == null) {
                 inlineViewLayoutListeners.remove(view)?.let(view::removeOnLayoutChangeListener)
                 view.clipBounds = null
             }

@@ -58,6 +58,7 @@ class SumireSpecialKeyActionEditorFragment :
     }
 
     override fun onDestroyView() {
+        rows.clear()
         _binding = null
         super.onDestroyView()
     }

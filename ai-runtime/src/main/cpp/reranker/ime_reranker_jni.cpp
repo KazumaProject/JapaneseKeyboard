@@ -149,7 +149,12 @@ Java_com_kazumaproject_ai_ImeRerankerEngine_nativeSetCancelRevision(
     if (!holder) return;
     const int64_t next = static_cast<int64_t>(revision);
     if (next <= 0) {
-        holder->cancel_revision.store(0, std::memory_order_relaxed);
+        // Never overwrite INT64_MAX (the unload/destroy force-cancel sentinel).
+        int64_t cur = holder->cancel_revision.load(std::memory_order_relaxed);
+        while (cur != INT64_MAX &&
+               !holder->cancel_revision.compare_exchange_weak(
+                   cur, 0, std::memory_order_relaxed, std::memory_order_relaxed)) {
+        }
         return;
     }
     int64_t cur = holder->cancel_revision.load(std::memory_order_relaxed);
@@ -183,9 +188,9 @@ Java_com_kazumaproject_ai_ImeRerankerEngine_nativeScore(
     if (!holder || !candidates) return nullptr;
 
     const int64_t exp_rev = static_cast<int64_t>(expected_revision);
-    if (exp_rev > 0) {
+    {
         const int64_t cur_rev = holder->cancel_revision.load(std::memory_order_relaxed);
-        if (cur_rev > 0 && cur_rev != exp_rev) {
+        if (cur_rev == INT64_MAX || (exp_rev > 0 && cur_rev > 0 && cur_rev != exp_rev)) {
             return nullptr;
         }
     }
@@ -210,9 +215,9 @@ Java_com_kazumaproject_ai_ImeRerankerEngine_nativeScore(
     try {
         std::lock_guard<std::mutex> lock(holder->mu);
         if (!holder->reranker.is_loaded()) return nullptr;
-        if (exp_rev > 0) {
+        {
             const int64_t cur_rev = holder->cancel_revision.load(std::memory_order_relaxed);
-            if (cur_rev > 0 && cur_rev != exp_rev) {
+            if (cur_rev == INT64_MAX || (exp_rev > 0 && cur_rev > 0 && cur_rev != exp_rev)) {
                 return nullptr;
             }
         }

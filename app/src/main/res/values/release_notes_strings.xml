@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_notes_title">What\'s new</string>
+    <string name="release_notes_new_badge">NEW</string>
+    <string name="release_notes_latest_badge">Latest</string>
+    <string name="release_notes_read_more">View details</string>
+    <string name="release_notes_dismiss_content_description">Dismiss announcement</string>
+    <string name="release_notes_slim_bar_title">What\'s new in v%1$s</string>
+    <string name="release_notes_version_header">Version %1$s</string>
+    <string name="release_notes_open_setting">Open setting</string>
+    <string name="release_notes_empty">No release notes are available.</string>
+    <string name="release_notes_type_feature">New</string>
+    <string name="release_notes_type_performance">Faster</string>
+    <string name="release_notes_type_improvement">Improved</string>
+    <string name="release_notes_type_fix">Fixed</string>
+    <string name="release_notes_menu_title">Announcements</string>
+    <string name="release_notes_menu_unread_description">Announcements (unread updates available)</string>
+    <string name="release_notes_about_summary">View recent updates and release notes</string>
+
+    <string name="settings_gboard_cat_keyboard">Keyboards</string>
+    <string name="settings_gboard_cat_preferences">Preferences</string>
+    <string name="settings_gboard_cat_theme">Theme</string>
+    <string name="settings_gboard_cat_text_correction">Text correction</string>
+    <string name="settings_gboard_cat_ai">AI conversion</string>
+    <string name="settings_gboard_cat_dictionary">Dictionary</string>
+    <string name="settings_gboard_cat_clipboard">Clipboard</string>
+    <string name="settings_gboard_cat_voice">Voice typing</string>
+    <string name="settings_gboard_cat_external">External &amp; tablet</string>
+    <string name="settings_gboard_cat_advanced">Advanced</string>
+    <string name="settings_gboard_cat_about">About &amp; announcements</string>
+    <string name="settings_home_frequent_add_chip">Add favorite setting</string>
+</resources>

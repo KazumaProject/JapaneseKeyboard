@@ -1232,6 +1232,10 @@ class FindPath(
 
     internal fun currentLexicalEdgeScorer(): LexicalEdgeScorer = lexicalEdgeScorerProvider()
 
+    internal fun currentSystemNgramDictionary(): SystemNgramDictionary = systemNgramDictionaryProvider()
+
+    internal fun currentNgramRuleScorer(): NgramRuleScorer = ngramRuleScorerProvider()
+
     fun backwardAStar(
         graph: MutableMap<Int, MutableList<Node>>,
         length: Int,
@@ -1243,17 +1247,24 @@ class FindPath(
         sessionState: SessionState? = null,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         originalInput: String? = null,
-    ): MutableList<Candidate> = backwardAStar(
-        originalInput = originalInput,
-        graph = graph,
-        length = length,
-        connectionMatrix = ConnectionMatrix.fromShortArray(connectionIds, connectionMatrixSize),
-        n = n,
-        beamWidth = beamWidth,
-        cancellationCheck = cancellationCheck,
-        sessionState = sessionState,
-        candidateSegmentCollector = candidateSegmentCollector,
-    )
+    ): MutableList<Candidate> {
+        val connectionMatrix = ConnectionMatrix.fromShortArray(connectionIds, connectionMatrixSize)
+        return try {
+            backwardAStar(
+                originalInput = originalInput,
+                graph = graph,
+                length = length,
+                connectionMatrix = connectionMatrix,
+                n = n,
+                beamWidth = beamWidth,
+                cancellationCheck = cancellationCheck,
+                sessionState = sessionState,
+                candidateSegmentCollector = candidateSegmentCollector,
+            )
+        } finally {
+            connectionMatrix.releaseNativeHandle()
+        }
+    }
 
     fun backwardAStar(
         graph: MutableMap<Int, MutableList<Node>>,
@@ -1315,11 +1326,9 @@ class FindPath(
         val minRequiredNonPred = if (tailPredActive) minOf(n, if (n >= 8) 5 else 3) else 0
         val maxTailPredKept = maxOf(n, MAX_TAIL_PRED_A_STAR_RESULTS)
 
-        val lexHandle = if (lexicalScorer.isReady) lexicalScorer.nativeHandle else 0L
         if (
             sessionState?.afterForwardDpForTest == null &&
-            forwardDpTraceSink == null &&
-            (!lexicalScorer.isReady || lexHandle != 0L)
+            forwardDpTraceSink == null
         ) {
             val nativeCandidates = ConverterNativeBridge.withNativeReadLock {
                 if (connectionMatrix.isNativeHandleReleased) {
@@ -1328,7 +1337,8 @@ class FindPath(
                     )
                 }
                 val connHandle = connectionMatrix.nativeHandle
-                if (connHandle == 0L) {
+                val lexHandle = if (lexicalScorer.isReady) lexicalScorer.nativeHandle else 0L
+                if (connHandle == 0L || (lexicalScorer.isReady && lexHandle == 0L)) {
                     null
                 } else {
                     trySolveNativeViterbiAStar(
@@ -2509,21 +2519,28 @@ class FindPath(
         sessionState: SessionState? = null,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         originalInput: String? = null,
-    ): BunsetsuCandidateResult = backwardAStarWithBunsetsu(
-        originalInput = originalInput,
-        graph = graph,
-        length = length,
-        connectionMatrix = ConnectionMatrix.fromShortArray(connectionIds, connectionMatrixSize),
-        n = n,
-        beamWidth = beamWidth,
-        penaltyTrace = penaltyTrace,
-        forwardDpTrace = forwardDpTrace,
-        boundaryTrace = boundaryTrace,
-        candidateTrace = candidateTrace,
-        cancellationCheck = cancellationCheck,
-        sessionState = sessionState,
-        candidateSegmentCollector = candidateSegmentCollector,
-    )
+    ): BunsetsuCandidateResult {
+        val connectionMatrix = ConnectionMatrix.fromShortArray(connectionIds, connectionMatrixSize)
+        return try {
+            backwardAStarWithBunsetsu(
+                originalInput = originalInput,
+                graph = graph,
+                length = length,
+                connectionMatrix = connectionMatrix,
+                n = n,
+                beamWidth = beamWidth,
+                penaltyTrace = penaltyTrace,
+                forwardDpTrace = forwardDpTrace,
+                boundaryTrace = boundaryTrace,
+                candidateTrace = candidateTrace,
+                cancellationCheck = cancellationCheck,
+                sessionState = sessionState,
+                candidateSegmentCollector = candidateSegmentCollector,
+            )
+        } finally {
+            connectionMatrix.releaseNativeHandle()
+        }
+    }
 
     fun backwardAStarWithBunsetsu(
         graph: MutableMap<Int, MutableList<Node>>,
@@ -2967,6 +2984,7 @@ class FindPath(
                             dictionary = systemNgramDictionary,
                             candidateSegmentCollector = candidateSegmentCollector,
                             chunkLatticeCollector = chunkLatticeCollector,
+                            splitPatternByCandidateString = splitPatternByCandidateString,
                         )
                         recordBackwardSearchDuration()
                         return BunsetsuCandidateResult(
@@ -3011,6 +3029,7 @@ class FindPath(
                         dictionary = systemNgramDictionary,
                         candidateSegmentCollector = candidateSegmentCollector,
                         chunkLatticeCollector = chunkLatticeCollector,
+                        splitPatternByCandidateString = splitPatternByCandidateString,
                     )
                     recordBackwardSearchDuration()
                     return BunsetsuCandidateResult(
@@ -3106,6 +3125,7 @@ class FindPath(
             dictionary = systemNgramDictionary,
             candidateSegmentCollector = candidateSegmentCollector,
             chunkLatticeCollector = chunkLatticeCollector,
+            splitPatternByCandidateString = splitPatternByCandidateString,
         )
         recordBackwardSearchDuration()
         return BunsetsuCandidateResult(
@@ -3798,6 +3818,7 @@ class FindPath(
                         dictionary = systemNgramDictionary,
                         candidateSegmentCollector = candidateSegmentCollector,
                         chunkLatticeCollector = chunkLatticeCollector,
+                        splitPatternByCandidateString = splitPatternByCandidateString,
                     )
                     return BunsetsuCandidateResult(
                         candidates = ranked,
@@ -3846,6 +3867,7 @@ class FindPath(
             dictionary = systemNgramDictionary,
             candidateSegmentCollector = candidateSegmentCollector,
             chunkLatticeCollector = chunkLatticeCollector,
+            splitPatternByCandidateString = splitPatternByCandidateString,
         )
         return BunsetsuCandidateResult(
             candidates = ranked,
@@ -4421,6 +4443,7 @@ class FindPath(
         dictionary: SystemNgramDictionary,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
+        splitPatternByCandidateString: MutableMap<String, List<Int>>? = null,
     ): List<Candidate> {
         if (seedPaths == null || seedPaths.isEmpty()) return ranked
         if (chunkLatticeCollector != null && length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH) {
@@ -4444,6 +4467,7 @@ class FindPath(
             dictionary = dictionary,
             candidateSegmentCollector = candidateSegmentCollector,
             boundaryChecker = boundaryChecker,
+            splitPatternByCandidateString = splitPatternByCandidateString,
         )
         if (injected.isEmpty()) return ranked
         if (tailPredActive) {
@@ -4486,6 +4510,7 @@ class FindPath(
         dictionary: SystemNgramDictionary,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
         boundaryChecker: MozcBoundaryChecker? = null,
+        splitPatternByCandidateString: MutableMap<String, List<Int>>? = null,
     ): List<Candidate> {
         val eosNode = graph[length + 1]?.firstOrNull() ?: return emptyList()
         data class ScoredSwap(
@@ -4546,17 +4571,28 @@ class FindPath(
             } else {
                 null
             }
+            val bunsetsuPositions = if (splitPatternByCandidateString != null) {
+                ArrayList<Int>()
+            } else {
+                null
+            }
             var pos = 0
             for (node in replacedNodes) {
                 yomi.append(node.yomiUsed)
                 mask = mask or node.correctionMask
                 sourceMask = sourceMask or node.candidateSource.toMask()
                 categories.addAll(node.dictionaryCategories)
-                if (segments != null) {
-                    val nextPos = pos + node.len.toInt()
-                    segments.add(CandidateConversionSegment(pos, nextPos, node.tango))
-                    pos = nextPos
+                if (bunsetsuPositions != null && pos > 0 && isIndependentWord(node.l)) {
+                    bunsetsuPositions.add(pos)
                 }
+                val nextPos = pos + node.len.toInt()
+                if (segments != null) {
+                    segments.add(CandidateConversionSegment(pos, nextPos, node.tango))
+                }
+                pos = nextPos
+            }
+            if (bunsetsuPositions != null && splitPatternByCandidateString != null) {
+                splitPatternByCandidateString.putIfAbsent(outStr, bunsetsuPositions)
             }
             if (segments != null && candidateSegmentCollector != null) {
                 candidateSegmentCollector[outStr] = segments
@@ -4634,8 +4670,10 @@ class FindPath(
                         val isKanaEcho = origIsKanji && isPureKanaString(alt.tango) && alt.yomiUsed == v.yomiUsed
                         val rankKey = (if (isKanaEcho) 1L else 0L).shl(32) or ((delta + 1_000_000L).coerceAtLeast(0L))
                         if (rankKey < bestKey1) {
-                            bestAlt2 = bestAlt1
-                            bestKey2 = bestKey1
+                            if (alt.tango != bestAlt1?.tango) {
+                                bestAlt2 = bestAlt1
+                                bestKey2 = bestKey1
+                            }
                             bestAlt1 = alt
                             bestKey1 = rankKey
                         } else if (rankKey < bestKey2 && alt.tango != bestAlt1?.tango) {

@@ -30,7 +30,10 @@ internal class MushroomTarget private constructor(
         consumed = true
         if (current == null || (current !== connection && !sameEditorAfterRestart)) return false
         val text = current.getExtractedText(ExtractedTextRequest(), 0) ?: return false
-        if (text.text?.toString() != snapshot || text.startOffset != offset ||
+        val isPartialUpdate = text.partialStartOffset >= 0 &&
+            (text.partialStartOffset != 0 || text.partialEndOffset != 0)
+        if (text.startOffset < 0 || isPartialUpdate ||
+            text.text?.toString() != snapshot || text.startOffset != offset ||
             text.selectionStart != selectionStart || text.selectionEnd != selectionEnd) return false
         current.beginBatchEdit()
         return try {
@@ -54,6 +57,9 @@ internal class MushroomTarget private constructor(
                 flags = InputConnection.GET_TEXT_WITH_STYLES
             }, 0) ?: return null
             val styled = extracted.text ?: return null
+            val isPartialUpdate = extracted.partialStartOffset >= 0 &&
+                (extracted.partialStartOffset != 0 || extracted.partialEndOffset != 0)
+            if (extracted.startOffset < 0 || isPartialUpdate) return null
             val text = styled.toString()
             val selStart = extracted.selectionStart
             val selEnd = extracted.selectionEnd

@@ -391,6 +391,7 @@ class CustomZeroQueryDictionaryFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        binding.recyclerViewCustomZeroQueryGroups.adapter = null
         super.onDestroyView()
         _binding = null
     }

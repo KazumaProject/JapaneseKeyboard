@@ -188,16 +188,28 @@ object NumeralCounterOrthography {
         CANDIDATE_TYPE_READING_CORRECTION,
     )
 
+    internal data class NumeralSpan(
+        val start: Int,
+        val end: Int,
+        val arabic: String,
+        val kanji: String,
+    )
+
     internal data class NumeralForms(
         val arabic: String,
         val kanji: String,
         val allDigitsInMatchedCounters: Boolean,
     )
 
+    internal data class NumeralFormsWithSpans(
+        val forms: NumeralForms,
+        val spans: List<NumeralSpan>,
+    )
+
     /**
      * Ultra-fast zero-allocation pre-filter: returns false for 95%+ of non-numeral candidates.
      */
-    private fun mayContainNumeralChar(text: String): Boolean {
+    internal fun mayContainNumeralChar(text: String): Boolean {
         for (i in 0 until text.length) {
             when (text[i]) {
                 in '0'..'9', '零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十' -> return true
@@ -397,7 +409,10 @@ object NumeralCounterOrthography {
      * non-idiomatic numeral+counter/ordinal/time/date span (`1..99` / `一..九十九`).
      * Returns `null` otherwise.
      */
-    internal fun extractNumeralForms(text: String, reading: String = ""): NumeralForms? {
+    internal fun extractNumeralForms(text: String, reading: String = ""): NumeralForms? =
+        extractNumeralFormsWithSpans(text, reading)?.forms
+
+    internal fun extractNumeralFormsWithSpans(text: String, reading: String = ""): NumeralFormsWithSpans? {
         if (text.length < 2) return null
         var hasAsciiDigit = false
         var hasKanjiNumeral = false
@@ -415,9 +430,7 @@ object NumeralCounterOrthography {
         }
         if (!hasAsciiDigit && !hasKanjiNumeral) return null
 
-        data class Span(val start: Int, val end: Int, val arabic: String, val kanji: String)
-
-        val spans = ArrayList<Span>(4)
+        val spans = ArrayList<NumeralSpan>(4)
         val covered = BooleanArray(text.length)
 
         fun tryAddSpan(start: Int, end: Int, arabic: String, kanji: String) {
@@ -428,7 +441,7 @@ object NumeralCounterOrthography {
             for (k in start until end) {
                 covered[k] = true
             }
-            spans.add(Span(start, end, arabic, kanji))
+            spans.add(NumeralSpan(start, end, arabic, kanji))
         }
 
         // 1. Compound clock times (`4時5分`/`四時五分`, `9時20分`/`九時二十分`, `1時半`/`一時半`).
@@ -534,11 +547,104 @@ object NumeralCounterOrthography {
         for (i in 0 until text.length) {
             if (text[i].isDigit()) totalDigits++
         }
-        return NumeralForms(
+        val forms = NumeralForms(
             arabic = arabic,
             kanji = kanji,
             allDigitsInMatchedCounters = totalDigits > 0 && totalDigits == matchedDigitCount,
         )
+        return NumeralFormsWithSpans(forms = forms, spans = spans)
+    }
+
+    /**
+     * Projects [siblingSegments] (whose concatenated outputs equal [siblingSurface]) onto a
+     * synthesized Arabic/Kanji sibling [targetSurface], rewriting only the numeral spans inside
+     * their owning segments (merging adjacent segments only when a single numeral span straddles
+     * a segment boundary, e.g. `二` + `十` + `三` -> `23`). Preserves all reading boundaries
+     * outside numeral spans so bunsetsu segmentation keeps the user's chosen numeral orthography.
+     */
+    internal fun projectSegmentsToSurface(
+        siblingSurface: String,
+        siblingSegments: List<CandidateConversionSegment>,
+        targetSurface: String,
+        reading: String = "",
+    ): List<CandidateConversionSegment>? {
+        if (siblingSegments.isEmpty() || siblingSurface == targetSurface) return null
+        if (siblingSegments.joinToString("") { it.output } != siblingSurface) return null
+        val extracted = extractNumeralFormsWithSpans(siblingSurface, reading) ?: return null
+        val useArabic = when (targetSurface) {
+            extracted.forms.arabic -> true
+            extracted.forms.kanji -> false
+            else -> return null
+        }
+        val spans = extracted.spans
+        if (spans.isEmpty()) return null
+
+        val segCount = siblingSegments.size
+        val segCharStarts = IntArray(segCount)
+        val segCharEnds = IntArray(segCount)
+        var offset = 0
+        for (i in 0 until segCount) {
+            segCharStarts[i] = offset
+            offset += siblingSegments[i].output.length
+            segCharEnds[i] = offset
+        }
+
+        val projected = ArrayList<CandidateConversionSegment>(segCount)
+        var segIdx = 0
+        var spanIdx = 0
+        while (segIdx < segCount) {
+            while (spanIdx < spans.size && spans[spanIdx].end <= segCharStarts[segIdx]) {
+                spanIdx++
+            }
+            if (spanIdx >= spans.size || spans[spanIdx].start >= segCharEnds[segIdx]) {
+                projected.add(siblingSegments[segIdx])
+                segIdx++
+                continue
+            }
+            var groupEndSeg = segIdx
+            var groupEndSpan = spanIdx
+            while (true) {
+                var expanded = false
+                while (groupEndSpan < spans.size && spans[groupEndSpan].start < segCharEnds[groupEndSeg]) {
+                    while (groupEndSeg + 1 < segCount && spans[groupEndSpan].end > segCharEnds[groupEndSeg]) {
+                        groupEndSeg++
+                        expanded = true
+                    }
+                    groupEndSpan++
+                }
+                if (!expanded) break
+            }
+            val groupCharStart = segCharStarts[segIdx]
+            val groupCharEnd = segCharEnds[groupEndSeg]
+            val sb = StringBuilder(groupCharEnd - groupCharStart + 2)
+            var cursor = groupCharStart
+            for (k in spanIdx until groupEndSpan) {
+                val sp = spans[k]
+                if (sp.start < cursor) continue
+                sb.append(siblingSurface, cursor, sp.start)
+                sb.append(if (useArabic) sp.arabic else sp.kanji)
+                cursor = sp.end
+            }
+            sb.append(siblingSurface, cursor, groupCharEnd)
+            projected.add(
+                CandidateConversionSegment(
+                    inputStart = siblingSegments[segIdx].inputStart,
+                    inputEnd = siblingSegments[groupEndSeg].inputEnd,
+                    output = sb.toString(),
+                )
+            )
+            segIdx = groupEndSeg + 1
+            spanIdx = groupEndSpan
+        }
+
+        if (projected.isEmpty() ||
+            projected.first().inputStart != siblingSegments.first().inputStart ||
+            projected.last().inputEnd != siblingSegments.last().inputEnd ||
+            projected.joinToString("") { it.output } != targetSurface
+        ) {
+            return null
+        }
+        return projected
     }
 
     /**
@@ -612,6 +718,16 @@ object NumeralCounterOrthography {
             if (arabicProtected || kanjiProtected) {
                 if (additions.size < maxSynthesized) {
                     if (arabicCand == null && kanjiCand != null) {
+                        val projectedSegments = if (kanjiCand.conversionSegments.isNotEmpty()) {
+                            projectSegmentsToSurface(
+                                siblingSurface = kanjiCand.string,
+                                siblingSegments = kanjiCand.conversionSegments,
+                                targetSurface = forms.arabic,
+                                reading = reading,
+                            ).orEmpty()
+                        } else {
+                            emptyList()
+                        }
                         additions.add(
                             kanjiCand.copy(
                                 string = forms.arabic,
@@ -619,10 +735,21 @@ object NumeralCounterOrthography {
                                 type = CANDIDATE_TYPE_CONVERSION,
                                 score = kanjiCand.score + 1,
                                 standaloneUnigramMatched = false,
+                                conversionSegments = projectedSegments,
                             ),
                         )
                         changed = true
                     } else if (kanjiCand == null && arabicCand != null) {
+                        val projectedSegments = if (arabicCand.conversionSegments.isNotEmpty()) {
+                            projectSegmentsToSurface(
+                                siblingSurface = arabicCand.string,
+                                siblingSegments = arabicCand.conversionSegments,
+                                targetSurface = forms.kanji,
+                                reading = reading,
+                            ).orEmpty()
+                        } else {
+                            emptyList()
+                        }
                         additions.add(
                             arabicCand.copy(
                                 string = forms.kanji,
@@ -630,6 +757,7 @@ object NumeralCounterOrthography {
                                 type = CANDIDATE_TYPE_CONVERSION,
                                 score = arabicCand.score + 1,
                                 standaloneUnigramMatched = false,
+                                conversionSegments = projectedSegments,
                             ),
                         )
                         changed = true
@@ -670,6 +798,16 @@ object NumeralCounterOrthography {
                     changed = true
                 }
             } else if (kanjiCand != null && additions.size < maxSynthesized) {
+                val projectedSegments = if (kanjiCand.conversionSegments.isNotEmpty()) {
+                    projectSegmentsToSurface(
+                        siblingSurface = kanjiCand.string,
+                        siblingSegments = kanjiCand.conversionSegments,
+                        targetSurface = forms.arabic,
+                        reading = reading,
+                    ).orEmpty()
+                } else {
+                    emptyList()
+                }
                 additions.add(
                     kanjiCand.copy(
                         string = forms.arabic,
@@ -677,6 +815,7 @@ object NumeralCounterOrthography {
                         type = CANDIDATE_TYPE_CONVERSION,
                         score = arabicFinalScore,
                         standaloneUnigramMatched = sharedStandalone,
+                        conversionSegments = projectedSegments,
                     ),
                 )
                 changed = true
@@ -691,6 +830,16 @@ object NumeralCounterOrthography {
                     changed = true
                 }
             } else if (arabicCand != null && additions.size < maxSynthesized) {
+                val projectedSegments = if (arabicCand.conversionSegments.isNotEmpty()) {
+                    projectSegmentsToSurface(
+                        siblingSurface = arabicCand.string,
+                        siblingSegments = arabicCand.conversionSegments,
+                        targetSurface = forms.kanji,
+                        reading = reading,
+                    ).orEmpty()
+                } else {
+                    emptyList()
+                }
                 additions.add(
                     arabicCand.copy(
                         string = forms.kanji,
@@ -698,6 +847,7 @@ object NumeralCounterOrthography {
                         type = CANDIDATE_TYPE_CONVERSION,
                         score = kanjiFinalScore,
                         standaloneUnigramMatched = sharedStandalone,
+                        conversionSegments = projectedSegments,
                     ),
                 )
                 changed = true

@@ -63,6 +63,7 @@ class FreeFlickSettingsFragment : AsyncPreferenceFragment(), SharedPreferences.O
         }.getOrElse { getString(R.string.free_flick_layout_storage_error) }
     }
     override fun onDestroyView() {
+        findPreference<FreeFlickPreviewPreference>("sumire_free_flick_preview")?.clearPreview()
         preferenceManager.sharedPreferences?.unregisterOnSharedPreferenceChangeListener(this)
         super.onDestroyView()
     }
@@ -86,6 +87,14 @@ class FreeFlickPreviewPreference @JvmOverloads constructor(context: Context, att
             it.setSpecialKeyOverrides(actions,placements)
             frame.layoutParams.height=it.layoutParams.height
         }
+    }
+    override fun onDetached() {
+        clearPreview()
+        super.onDetached()
+    }
+    fun clearPreview() {
+        preview?.onText = {}
+        preview = null
     }
     fun updateOptions() { preview?.refresh() }
     fun setSpecialKeyOverrides(actionOverrides: List<SumireSpecialKeyActionOverrideEntity>,

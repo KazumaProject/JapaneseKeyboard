@@ -13,6 +13,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -72,9 +73,22 @@ class ZenzRuntimeClient @Inject constructor(
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val connected = IZenzRuntime.Stub.asInterface(service)
-            runtime = connected
-            binding?.complete(connected)
-            binding = null
+            val pendingToCancel: CompletableDeferred<IZenzRuntime>?
+            val pendingToComplete: CompletableDeferred<IZenzRuntime>?
+            synchronized(stateLock) {
+                if (!serviceBound) {
+                    pendingToCancel = binding
+                    pendingToComplete = null
+                    binding = null
+                } else {
+                    runtime = connected
+                    pendingToComplete = binding
+                    pendingToCancel = null
+                    binding = null
+                }
+            }
+            pendingToCancel?.cancel()
+            pendingToComplete?.complete(connected)
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -208,18 +222,21 @@ class ZenzRuntimeClient @Inject constructor(
     fun close() {
         cancelActive()
         runCatching { runtime?.closeEngine() }
-        val shouldUnbind = synchronized(stateLock) {
+        val (shouldUnbind, pendingToCancel, completionToCancel) = synchronized(stateLock) {
             val wasBound = serviceBound
+            val b = binding
+            val c = activeCompletion
             runtime = null
             binding = null
             serviceBound = false
             initializedBinder = null
             initializedConfig = null
             activeRequestId = NO_REQUEST
-            activeCompletion?.cancel()
             activeCompletion = null
-            wasBound
+            Triple(wasBound, b, c)
         }
+        pendingToCancel?.cancel()
+        completionToCancel?.cancel()
         if (shouldUnbind) {
             runCatching { context.unbindService(serviceConnection) }
         }
@@ -304,53 +321,97 @@ class ZenzRuntimeClient @Inject constructor(
 
     private suspend fun connect(): IZenzRuntime {
         runtime?.takeIf { it.asBinder().isBinderAlive }?.let { return it }
-        runtime = null
-        initializedBinder = null
-        initializedConfig = null
 
         if (!AppVariantConfig.hasZenz) {
             throw ZenzProcessException("Zenz is not included in this app edition.")
         }
 
         return connectionMutex.withLock {
-            runtime?.takeIf { it.asBinder().isBinderAlive }?.let { return@withLock it }
-            runtime = null
-            initializedBinder = null
-            initializedConfig = null
-
-            val existing = binding
-            if (existing != null) {
-                return@withLock withTimeout(BIND_TIMEOUT_MS) { existing.await() }
-            }
-
-            val pending = CompletableDeferred<IZenzRuntime>()
-            binding = pending
-            val intent = Intent().apply {
-                component = ComponentName(context.packageName, ZENZ_SERVICE_CLASS_NAME)
-            }
-            val didBind = withContext(Dispatchers.Main.immediate) {
-                context.bindService(
-                    intent,
-                    serviceConnection,
-                    Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
-                )
-            }
-            if (!didBind) {
-                binding = null
-                pending.completeExceptionally(
-                    ZenzProcessException("Could not bind to the Zenz runtime."),
-                )
-            } else {
-                serviceBound = true
+            var initiatedNewBind = false
+            var hadStaleBinding = false
+            val pending = synchronized(stateLock) {
+                runtime?.takeIf { it.asBinder().isBinderAlive }?.let { return@withLock it }
+                runtime = null
+                initializedBinder = null
+                initializedConfig = null
+                val existing = binding
+                if (existing != null && !existing.isCompleted) {
+                    existing
+                } else {
+                    initiatedNewBind = true
+                    hadStaleBinding = serviceBound
+                    if (hadStaleBinding) serviceBound = false
+                    CompletableDeferred<IZenzRuntime>().also { binding = it }
+                }
             }
             try {
+                if (initiatedNewBind) {
+                    if (hadStaleBinding) {
+                        withContext(NonCancellable + Dispatchers.Main.immediate) {
+                            runCatching { context.unbindService(serviceConnection) }
+                        }
+                    }
+                    val intent = Intent().apply {
+                        component = ComponentName(context.packageName, ZENZ_SERVICE_CLASS_NAME)
+                    }
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
+                        val canBind = synchronized(stateLock) {
+                            if (binding !== pending) {
+                                false
+                            } else {
+                                // Mark bound before bindService() so synchronous or immediate
+                                // onServiceConnected callbacks observe serviceBound == true.
+                                serviceBound = true
+                                true
+                            }
+                        }
+                        if (!canBind) return@withContext
+                        val didBind = try {
+                            context.bindService(
+                                intent,
+                                serviceConnection,
+                                Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
+                            )
+                        } catch (t: Throwable) {
+                            synchronized(stateLock) {
+                                serviceBound = false
+                                if (binding === pending) binding = null
+                            }
+                            throw t
+                        }
+                        var unbindImmediately = false
+                        var bindFailed = false
+                        synchronized(stateLock) {
+                            if (didBind) {
+                                if (!serviceBound && runtime == null) {
+                                    unbindImmediately = true
+                                }
+                            } else {
+                                serviceBound = false
+                                if (binding === pending) binding = null
+                                bindFailed = true
+                            }
+                        }
+                        if (bindFailed) {
+                            pending.completeExceptionally(
+                                ZenzProcessException("Could not bind to the Zenz runtime."),
+                            )
+                        }
+                        if (unbindImmediately) {
+                            runCatching { context.unbindService(serviceConnection) }
+                        }
+                    }
+                }
                 withTimeout(BIND_TIMEOUT_MS) { pending.await() }
             } catch (error: Throwable) {
-                if (binding === pending) binding = null
-                val shouldUnbind = serviceBound && runtime == null
+                val shouldUnbind = synchronized(stateLock) {
+                    if (binding === pending) binding = null
+                    val unbind = serviceBound && runtime == null
+                    if (unbind) serviceBound = false
+                    unbind
+                }
                 if (shouldUnbind) {
-                    serviceBound = false
-                    withContext(Dispatchers.Main.immediate) {
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
                         runCatching { context.unbindService(serviceConnection) }
                     }
                 }
@@ -361,17 +422,20 @@ class ZenzRuntimeClient @Inject constructor(
 
     private fun handleRuntimeDisconnected(message: String) {
         val error = ZenzProcessException(message)
-        val shouldUnbind = synchronized(stateLock) {
+        val (shouldUnbind, pendingToFail, completionToFail) = synchronized(stateLock) {
             runtime = null
             initializedBinder = null
             initializedConfig = null
-            binding?.completeExceptionally(error)
+            val b = binding
             binding = null
-            activeCompletion?.completeExceptionally(error)
+            val c = activeCompletion
+            activeCompletion = null
             val wasBound = serviceBound
             serviceBound = false
-            wasBound
+            Triple(wasBound, b, c)
         }
+        pendingToFail?.completeExceptionally(error)
+        completionToFail?.completeExceptionally(error)
         if (shouldUnbind) {
             runCatching { context.unbindService(serviceConnection) }
         }

@@ -225,6 +225,35 @@ struct SearchScratch {
 
     std::vector<uint16_t> tango_tmp;
     std::vector<uint16_t> child_chars_overflow;
+
+    void shrinkIfOversized() {
+        auto shrinkVec = [](auto& v, size_t max_cap) {
+            if (v.capacity() > max_cap) {
+                v.clear();
+                v.shrink_to_fit();
+            }
+        };
+        shrinkVec(typo_cur, 2048u);
+        shrinkVec(typo_next, 2048u);
+        shrinkVec(typo_leaves, 2048u);
+        shrinkVec(typo_hits, 1024u);
+        if (node_to_next_idx.bucket_count() > 2048u) {
+            std::unordered_map<int32_t, int32_t>().swap(node_to_next_idx);
+        } else {
+            node_to_next_idx.clear();
+        }
+        shrinkVec(om_cur, 2048u);
+        shrinkVec(om_next, 2048u);
+        shrinkVec(om_yomi_pool, 16384u);
+        shrinkVec(om_hits, 1024u);
+        if (om_seen_keys.bucket_count() > 2048u) {
+            std::unordered_set<uint64_t>().swap(om_seen_keys);
+        } else {
+            om_seen_keys.clear();
+        }
+        shrinkVec(tango_tmp, 256u);
+        shrinkVec(child_chars_overflow, 256u);
+    }
 };
 
 inline uint64_t hashU16SpanWithFlag(const uint16_t* data, int32_t len, bool flag) {
@@ -880,6 +909,10 @@ void NativeSystemDictionary::searchSystemGraph(
     SystemGraphSearchOutput& out
 ) const {
     thread_local SearchScratch scratch;
+    struct SearchScratchShrinkGuard {
+        SearchScratch& s;
+        ~SearchScratchShrinkGuard() { s.shrinkIfOversized(); }
+    } shrink_guard{scratch};
     out.found_at_start.assign(static_cast<size_t>(in.input_len), 0);
     out.nodes.clear();
     out.utf16_buf.clear();
@@ -926,21 +959,23 @@ void NativeSystemDictionary::searchSystemGraph(
         }
         int32_t tango_off = 0;
         int32_t tango_len = 0;
-        if (token_node_id == -2) {
-            tango_off = yomi_off;
-            tango_len = yomi_len;
-        } else if (token_node_id == -1) {
-            tango_off = static_cast<int32_t>(out.utf16_buf.size());
-            tango_len = yomi_len;
-            out.utf16_buf.reserve(out.utf16_buf.size() + static_cast<size_t>(yomi_len));
-            for (int32_t k = 0; k < yomi_len; ++k) {
-                out.utf16_buf.push_back(hiraCharToKata(yomi_ptr[k]));
+        if (!in.typo_only) {
+            if (token_node_id == -2) {
+                tango_off = yomi_off;
+                tango_len = yomi_len;
+            } else if (token_node_id == -1) {
+                tango_off = static_cast<int32_t>(out.utf16_buf.size());
+                tango_len = yomi_len;
+                out.utf16_buf.reserve(out.utf16_buf.size() + static_cast<size_t>(yomi_len));
+                for (int32_t k = 0; k < yomi_len; ++k) {
+                    out.utf16_buf.push_back(hiraCharToKata(yomi_ptr[k]));
+                }
+            } else {
+                tangoGetLetter(token_node_id, scratch.tango_tmp);
+                tango_off = static_cast<int32_t>(out.utf16_buf.size());
+                tango_len = static_cast<int32_t>(scratch.tango_tmp.size());
+                out.utf16_buf.insert(out.utf16_buf.end(), scratch.tango_tmp.begin(), scratch.tango_tmp.end());
             }
-        } else {
-            tangoGetLetter(token_node_id, scratch.tango_tmp);
-            tango_off = static_cast<int32_t>(out.utf16_buf.size());
-            tango_len = static_cast<int32_t>(scratch.tango_tmp.size());
-            out.utf16_buf.insert(out.utf16_buf.end(), scratch.tango_tmp.begin(), scratch.tango_tmp.end());
         }
         out.nodes.push_back(SystemGraphNodeRecord{
             kind,
@@ -953,6 +988,7 @@ void NativeSystemDictionary::searchSystemGraph(
             tango_len,
             yomi_off,
             yomi_len,
+            token_node_id,
         });
     };
 
@@ -1021,7 +1057,7 @@ void NativeSystemDictionary::searchSystemGraph(
 
     for (int32_t i = 0; i < in.input_len; ++i) {
         // --- 1. Exact System Dictionary Search ---
-        {
+        if (!in.typo_only) {
             int32_t cur_node = 0;
             for (int32_t idx = i; idx < in.input_len; ++idx) {
                 cur_node = yomiTraverse(cur_node, in.input_utf16[idx]);
@@ -1272,7 +1308,7 @@ void NativeSystemDictionary::searchSystemGraph(
         }
 
         // --- 3. Omission Search ---
-        if (in.enable_omission && (!in.omission_skip_flags || in.omission_skip_flags[i] == 0)) {
+        if (!in.typo_only && in.enable_omission && (!in.omission_skip_flags || in.omission_skip_flags[i] == 0)) {
             scratch.om_cur.clear();
             scratch.om_yomi_pool.clear();
             scratch.om_hits.clear();

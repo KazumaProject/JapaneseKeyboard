@@ -129,6 +129,12 @@
         tools:layout="@layout/fragment_setting_main" />
 
     <fragment
+        android:id="@+id/releaseNotesFragment"
+        android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.release_notes.ReleaseNotesFragment"
+        android:label="@string/release_notes_title"
+        tools:layout="@layout/fragment_release_notes" />
+
+    <fragment
         android:id="@+id/commonPreferenceFragment"
         android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CommonPreferenceFragment"
         android:label="@string/category_common" />

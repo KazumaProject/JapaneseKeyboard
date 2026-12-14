@@ -96,7 +96,15 @@ class ClipboardHistoryViewModel @Inject constructor(
                         }
                     }
                 }
-                clipboardItem?.let { repository.insertClipboardItem(it, dto.isPinned) }
+                clipboardItem?.let { item ->
+                    try {
+                        repository.insertClipboardItem(item, dto.isPinned)
+                    } finally {
+                        if (item is ClipboardItem.Image && !item.bitmap.isRecycled) {
+                            item.bitmap.recycle()
+                        }
+                    }
+                }
             }
         }
         return dtoList.size
@@ -109,13 +117,19 @@ class ClipboardHistoryViewModel @Inject constructor(
         val currentList = repository.getHistorySnapshot()
         val dtoList = currentList.map { entity ->
             val fullContent = repository.getFullContent(entity)
-            ClipboardHistoryDto(
-                itemType = entity.itemType,
-                textData = if (fullContent is ClipboardItem.Text) fullContent.text else null,
-                imageDataBase64 = if (fullContent is ClipboardItem.Image) bitmapToBase64(fullContent.bitmap) else null,
-                timestamp = entity.timestamp,
-                isPinned = entity.isPinned
-            )
+            try {
+                ClipboardHistoryDto(
+                    itemType = entity.itemType,
+                    textData = if (fullContent is ClipboardItem.Text) fullContent.text else null,
+                    imageDataBase64 = if (fullContent is ClipboardItem.Image) bitmapToBase64(fullContent.bitmap) else null,
+                    timestamp = entity.timestamp,
+                    isPinned = entity.isPinned
+                )
+            } finally {
+                if (fullContent is ClipboardItem.Image && !fullContent.bitmap.isRecycled) {
+                    fullContent.bitmap.recycle()
+                }
+            }
         }
         Gson().toJson(dtoList)
     }

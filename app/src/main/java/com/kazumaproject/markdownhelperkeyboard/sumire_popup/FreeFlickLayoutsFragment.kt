@@ -32,7 +32,8 @@ class FreeFlickLayoutsViewModel : ViewModel() {
 class FreeFlickLayoutsFragment : Fragment() {
     private val model: FreeFlickLayoutsViewModel by viewModels()
     private lateinit var repository: FreeFlickLayoutRepository
-    private lateinit var content: LinearLayout
+    private var _content: LinearLayout? = null
+    private val content get() = _content!!
     private var exportId: String? = null
     private var importingDialog: androidx.appcompat.app.AlertDialog? = null
     private val exportFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -60,7 +61,7 @@ class FreeFlickLayoutsFragment : Fragment() {
     }
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         repository = FreeFlickLayoutRepository(requireContext())
-        content = column().apply { setPadding(dp(16), dp(8), dp(16), dp(24)) }
+        _content = column().apply { setPadding(dp(16), dp(8), dp(16), dp(24)) }
         return NestedScrollView(requireContext()).apply { isFillViewport = true; addView(content) }
     }
     override fun onResume() {
@@ -70,6 +71,7 @@ class FreeFlickLayoutsFragment : Fragment() {
     }
     override fun onDestroyView() {
         importingDialog?.dismiss(); importingDialog = null
+        _content = null
         super.onDestroyView()
     }
     private fun refresh() {

@@ -1,0 +1,61 @@
+[
+  {
+    "versionName": "1.7.186",
+    "versionCode": 951,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.186",
+    "summary": "Improved live conversion with segmented text and reduced memory use.",
+    "items": [
+      {
+        "type": "fix",
+        "text": "Fixed an issue in the Full edition that could cancel live conversion when splitting text into segments."
+      },
+      {
+        "type": "performance",
+        "text": "Fixed memory leaks in the keyboard and clipboard."
+      }
+    ]
+  },
+  {
+    "versionName": "1.7.185",
+    "versionCode": 948,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.185",
+    "summary": "Improved candidate display and memory management during Japanese conversion.",
+    "items": [
+      {
+        "type": "fix",
+        "text": "Fixed an issue where candidates could disappear when splitting text into segments for conversion."
+      },
+      {
+        "type": "performance",
+        "text": "Fixed a problem that could cause memory use to keep growing during conversion."
+      }
+    ]
+  },
+  {
+    "versionName": "1.7.184",
+    "versionCode": 945,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.184",
+    "summary": "Redesigned settings and fixed cursor jumps in long text.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "You can now read recent release notes offline in Settings."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed cursor jumps in long text and duplicate characters during conversion."
+      },
+      {
+        "type": "performance",
+        "text": "Optimized live conversion to reduce delays when displaying candidates."
+      },
+      {
+        "type": "improvement",
+        "text": "Updated the built-in dictionaries to v1.7.292."
+      }
+    ]
+  }
+]

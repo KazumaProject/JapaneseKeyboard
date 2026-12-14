@@ -33,6 +33,95 @@ class ClipboardUtil(private val context: Context) {
     private var pendingAutoClearRunnable: Runnable? = null
     private var nextClipToken = 0L
 
+    data class PrimaryClipSnapshot(
+        val item: ClipboardItem,
+        val isSensitive: Boolean,
+    )
+
+    /**
+     * クリップボードの主要なコンテンツとセンシティブフラグを同一の [ClipData] から原子的に取得します。
+     * [maxImageDimension] が null の場合、通常画像・機密画像ともに元解像度を保持します（貼り付け用途）。
+     * [sensitiveImageMaxDimension] はプレビュー監視用途など、機密画像の元解像度が不要な場合のみ明示指定します。
+     */
+    fun getPrimaryClipSnapshot(
+        maxImageDimension: Int? = null,
+        sensitiveImageMaxDimension: Int? = null,
+    ): PrimaryClipSnapshot {
+        if (!clipboard.hasPrimaryClip()) {
+            return PrimaryClipSnapshot(ClipboardItem.Empty, isSensitive = false)
+        }
+        val clipData = clipboard.primaryClip
+            ?: return PrimaryClipSnapshot(ClipboardItem.Empty, isSensitive = isPrimaryClipSensitive())
+        return extractPrimaryClipSnapshot(
+            clipData = clipData,
+            maxImageDimension = maxImageDimension,
+            sensitiveImageMaxDimension = sensitiveImageMaxDimension,
+        )
+    }
+
+    fun getPrimaryClipPreviewSnapshot(maxImageDimension: Int = 256): PrimaryClipSnapshot {
+        return getPrimaryClipSnapshot(
+            maxImageDimension = maxImageDimension,
+            sensitiveImageMaxDimension = minOf(maxImageDimension, 64),
+        )
+    }
+
+    internal fun extractPrimaryClipSnapshot(
+        clipData: ClipData,
+        maxImageDimension: Int? = null,
+        sensitiveImageMaxDimension: Int? = null,
+    ): PrimaryClipSnapshot {
+        val isSensitive = isClipDescriptionSensitive(clipData.description)
+        val effectiveMaxDimension = if (isSensitive && sensitiveImageMaxDimension != null) {
+            maxImageDimension?.let { minOf(it, sensitiveImageMaxDimension) } ?: sensitiveImageMaxDimension
+        } else {
+            maxImageDimension
+        }
+
+        // 1. 画像の取得を最優先で試みる
+        decodeImageBitmapFromClipData(clipData, effectiveMaxDimension)?.let { bitmap ->
+            return PrimaryClipSnapshot(
+                item = ClipboardItem.Image(id = 0, bitmap = bitmap),
+                isSensitive = isSensitive,
+            )
+        }
+
+        // 2. 画像が取得できなかった場合、テキストの取得を試みる
+        extractFirstTextFromClipData(clipData)?.let { text ->
+            return PrimaryClipSnapshot(
+                item = ClipboardItem.Text(id = 0, text = text),
+                isSensitive = isSensitive,
+            )
+        }
+
+        // 3. 画像も有効なテキストも見つからなかった場合
+        return PrimaryClipSnapshot(ClipboardItem.Empty, isSensitive = isSensitive)
+    }
+
+    /**
+     * 既に取得済みの [ClipboardItem] から、クリップボードを再読込せずにプレビュー用アイテムを生成します。
+     */
+    fun createPreviewItem(item: ClipboardItem, maxImageDimension: Int = 256): ClipboardItem {
+        if (item !is ClipboardItem.Image || maxImageDimension <= 0) {
+            return item
+        }
+        val source = item.bitmap
+        val width = source.width
+        val height = source.height
+        if (width <= 0 || height <= 0) {
+            return item
+        }
+        val largest = maxOf(width, height)
+        if (largest <= maxImageDimension) {
+            return item
+        }
+        val scale = maxImageDimension.toFloat() / largest.toFloat()
+        val targetWidth = (width * scale).toInt().coerceAtLeast(1)
+        val targetHeight = (height * scale).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(source, targetWidth, targetHeight, true)
+        return item.copy(bitmap = scaled)
+    }
+
     /**
      * クリップボードの主要なコンテンツを取得します。
      * 画像の取得を最優先で試み、失敗した場合にテキストの取得を試みます。
@@ -50,28 +139,11 @@ class ClipboardUtil(private val context: Context) {
      * 候補欄のプレビューなど、元画像の解像度を必要としない用途で使用します。
      */
     fun getPrimaryClipContent(maxImageDimension: Int?): ClipboardItem {
-        if (!clipboard.hasPrimaryClip()) {
-            return ClipboardItem.Empty
-        }
-
-        // 1. 画像の取得を最優先で試みる
-        getClipboardImageBitmap(maxImageDimension)?.let { bitmap ->
-            return ClipboardItem.Image(id = 0, bitmap = bitmap)
-        }
-
-        // 2. 画像が取得できなかった場合、テキストの取得を試みる
-        getFirstClipboardTextOrNull()?.let { text ->
-            if (text.isNotBlank()) {
-                return ClipboardItem.Text(id = 0, text = text)
-            }
-        }
-
-        // 3. 画像も有効なテキストも見つからなかった場合
-        return ClipboardItem.Empty
+        return getPrimaryClipSnapshot(maxImageDimension = maxImageDimension).item
     }
 
     fun getPrimaryClipPreviewContent(maxImageDimension: Int = 256): ClipboardItem {
-        return getPrimaryClipContent(maxImageDimension = maxImageDimension)
+        return getPrimaryClipPreviewSnapshot(maxImageDimension = maxImageDimension).item
     }
 
     /**
@@ -126,6 +198,10 @@ class ClipboardUtil(private val context: Context) {
     fun getFirstClipboardTextOrNull(): String? {
         if (!clipboard.hasPrimaryClip()) return null
         val clipData = clipboard.primaryClip ?: return null
+        return extractFirstTextFromClipData(clipData)
+    }
+
+    private fun extractFirstTextFromClipData(clipData: ClipData): String? {
         for (i in 0 until clipData.itemCount) {
             val text = clipData.getItemAt(i).text?.toString()
             if (!text.isNullOrBlank()) return text
@@ -145,6 +221,13 @@ class ClipboardUtil(private val context: Context) {
             return null
         }
         val clipData = clipboard.primaryClip ?: return null
+        return decodeImageBitmapFromClipData(clipData, maxImageDimension)
+    }
+
+    private fun decodeImageBitmapFromClipData(
+        clipData: ClipData,
+        maxImageDimension: Int? = null,
+    ): Bitmap? {
         if (clipData.itemCount == 0) {
             return null
         }
@@ -194,7 +277,11 @@ class ClipboardUtil(private val context: Context) {
      * 現在のクリップボードがセンシティブ扱いかを返します。
      */
     fun isPrimaryClipSensitive(): Boolean {
-        val extras = clipboard.primaryClipDescription?.extras ?: return false
+        return isClipDescriptionSensitive(clipboard.primaryClipDescription)
+    }
+
+    internal fun isClipDescriptionSensitive(description: ClipDescription?): Boolean {
+        val extras = description?.extras ?: return false
         return extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) ||
             extras.getBoolean(LEGACY_IS_SENSITIVE_KEY, false)
     }

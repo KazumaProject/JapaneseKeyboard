@@ -263,6 +263,7 @@ struct SystemGraphNodeRecord {
     int32_t tango_len;
     int32_t yomi_off;
     int32_t yomi_len;
+    int32_t token_nid;
 };
 
 struct SystemGraphSearchInput {
@@ -271,6 +272,7 @@ struct SystemGraphSearchInput {
     int32_t reusable_prefix_len = -1;
     bool enable_typo = false;
     bool enable_omission = false;
+    bool typo_only = false; // If true, skip exact and omission searches (used by NativeConversionSession)
     bool allow_single_char_grammar = false;
     int32_t typo_offset_score = 3000;
     int32_t omission_offset_score = 1900;

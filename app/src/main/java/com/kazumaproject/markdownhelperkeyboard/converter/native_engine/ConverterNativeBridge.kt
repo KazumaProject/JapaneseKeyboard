@@ -5,6 +5,8 @@ import com.kazumaproject.Louds.with_term_id.LOUDSWithTermId
 import com.kazumaproject.dictionary.TokenArray
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
 import java.io.File
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.WeakHashMap
@@ -48,6 +50,9 @@ object ConverterNativeBridge {
      */
     @Volatile
     var keepJavaCopiesForTest: Boolean = false
+
+    internal val isNativeLibraryLoaded: Boolean
+        get() = loaded
 
     val isAvailable: Boolean
         get() {
@@ -225,6 +230,11 @@ object ConverterNativeBridge {
         beamWidth: Int,
         enableOmission: Boolean,
         omissionOffsetScore: Int,
+        keepAllNodes: Boolean,
+        useCustomNgramRules: Boolean,
+        ngramRulesFlat: IntArray?,
+        ngramWordHashes: LongArray?,
+        ngramWordClasses: IntArray?,
     ): Long
 
     external fun nativeReleaseConversionSession(handle: Long)
@@ -234,6 +244,31 @@ object ConverterNativeBridge {
     external fun nativeSessionSetCancelRevision(handle: Long, revision: Long)
 
     external fun nativeSessionSyncInput(handle: Long, inputUtf16: CharArray): Int
+
+    external fun nativeSessionSyncInputWithFlickTypo(
+        handle: Long,
+        inputUtf16: CharArray,
+        enableTypo: Boolean,
+        typoOffsetScore: Int,
+        typoOffsets: IntArray?,
+        typoCh: CharArray?,
+        typoPacked: IntArray?,
+        extEndPos: IntArray?,
+        extSPos: IntArray?,
+        extLen: ShortArray?,
+        extL: ShortArray?,
+        extR: ShortArray?,
+        extBaseCost: IntArray?,
+        extFlags: IntArray?,
+        extCorrMask: IntArray?,
+        extTangoUtf16: CharArray?,
+        extTangoOffsets: IntArray?,
+        extTangoLens: IntArray?,
+        extYomiUtf16: CharArray?,
+        extYomiOffsets: IntArray?,
+        extYomiLens: IntArray?,
+        extCatIds: ShortArray?,
+    ): Int
 
     external fun nativeSessionInjectExternalNodes(
         handle: Long,
@@ -277,6 +312,8 @@ object ConverterNativeBridge {
         tailPredRequestedN: Int,
         sysNgramHandle: Long,
         sysNgramReturnLimit: Int,
+        homophoneRequestedN: Int,
+        collectChunkLattice: Boolean,
     ): Array<Any>?
 
     external fun nativeSessionSolve(
@@ -293,19 +330,228 @@ object ConverterNativeBridge {
         runCatching { nativeTrimMemory() }
     }
 
+    private class DictHandleRef(
+        key: LOUDSWithTermId,
+        val handle: Long,
+        queue: ReferenceQueue<LOUDSWithTermId>,
+    ) : WeakReference<LOUDSWithTermId>(key, queue) {
+        var released: Boolean = false
+    }
+
+    internal class OwnedNativeHandleRef(
+        owner: Any,
+        val handle: Long,
+        val releaser: (Long) -> Unit,
+        queue: ReferenceQueue<Any>,
+    ) : WeakReference<Any>(owner, queue) {
+        @Volatile
+        var released: Boolean = false
+    }
+
     private class CachedDictHandle(
         val tokenArray: TokenArray,
         val tangoTrie: LOUDS,
         val handle: Long,
+        val handleRef: DictHandleRef?,
     )
 
     private val systemDictLock = ReentrantReadWriteLock()
+    // Inner leaf lock protecting WeakHashMap mutations (including expungeStaleEntries() inside
+    // get()/contains()) when multiple threads hold systemDictLock.read concurrently.
+    // Lock order is strictly: handleLock -> systemDictLock -> systemDictMapLock.
+    private val systemDictMapLock = Any()
     private val systemDictGeneration = java.util.concurrent.atomic.AtomicLong(1L)
     private val systemDictCache = WeakHashMap<LOUDSWithTermId, CachedDictHandle>()
+    private val systemDictRefQueue = ReferenceQueue<LOUDSWithTermId>()
+    private val liveSystemDictRefs = HashSet<DictHandleRef>()
+    // Strict leaf lock protecting liveOwnedHandleRefs/ownedHandleRefQueue.
+    // Never acquires systemDictLock while held, so trackOwnedNativeHandle() can be called safely
+    // from inside withNativeReadLock / systemDictLock.read without read-to-write lock upgrade deadlock.
+    private val ownedHandleLock = Any()
+    private val ownedHandleRefQueue = ReferenceQueue<Any>()
+    private val liveOwnedHandleRefs = HashSet<OwnedNativeHandleRef>()
     private val systemDictMmapOpeners = WeakHashMap<LOUDSWithTermId, () -> Long>()
     private val retiredSystemDicts = java.util.Collections.newSetFromMap(WeakHashMap<LOUDSWithTermId, Boolean>())
     private var cachedSystemNgramDict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary? = null
     private var cachedSystemNgramHandle: Long = 0L
+
+    private fun releaseDictHandleRefLocked(ref: DictHandleRef): Boolean {
+        ref.clear()
+        if (ref.released || ref.handle == 0L) return false
+        ref.released = true
+        if (loaded) {
+            runCatching { nativeReleaseSystemDictionary(ref.handle) }
+        }
+        return true
+    }
+
+    private fun releaseCachedEntryLocked(entry: CachedDictHandle?, bumpGeneration: Boolean): Boolean {
+        if (entry == null) return false
+        val ref = entry.handleRef
+        if (ref != null) {
+            liveSystemDictRefs.remove(ref)
+            val released = releaseDictHandleRefLocked(ref)
+            if (released && bumpGeneration) {
+                systemDictGeneration.incrementAndGet()
+            }
+            return released
+        }
+        if (entry.handle != 0L) {
+            if (bumpGeneration) {
+                systemDictGeneration.incrementAndGet()
+            }
+            if (loaded) {
+                runCatching { nativeReleaseSystemDictionary(entry.handle) }
+            }
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Reclaims native `NativeSystemDictionary*` handles whose `LOUDSWithTermId` keys were GC'd
+     * before an explicit [releaseDictionaryResources] / [releaseAllSystemDictionaries] call.
+     * Must be invoked while holding [systemDictLock.writeLock].
+     */
+    private fun drainExpiredSystemDictHandlesLocked(): Int {
+        var released = 0
+        var bumped = false
+        while (true) {
+            val ref = systemDictRefQueue.poll() as? DictHandleRef ?: break
+            liveSystemDictRefs.remove(ref)
+            if (!ref.released && ref.handle != 0L) {
+                if (!bumped) {
+                    systemDictGeneration.incrementAndGet()
+                    bumped = true
+                }
+                if (releaseDictHandleRefLocked(ref)) {
+                    released++
+                }
+            }
+        }
+        // Also sweep any tracked WeakReferences already cleared by GC before ReferenceHandler
+        // enqueued them onto systemDictRefQueue.
+        val iterator = liveSystemDictRefs.iterator()
+        while (iterator.hasNext()) {
+            val ref = iterator.next()
+            if (ref.get() == null) {
+                iterator.remove()
+                if (!ref.released && ref.handle != 0L) {
+                    if (!bumped) {
+                        systemDictGeneration.incrementAndGet()
+                        bumped = true
+                    }
+                    if (releaseDictHandleRefLocked(ref)) {
+                        released++
+                    }
+                }
+            }
+        }
+        return released
+    }
+
+    private fun releaseOwnedHandleRefLocked(ref: OwnedNativeHandleRef): Boolean {
+        ref.clear()
+        if (ref.released || ref.handle == 0L) return false
+        ref.released = true
+        if (loaded) {
+            runCatching { ref.releaser(ref.handle) }
+        }
+        return true
+    }
+
+    private fun drainExpiredOwnedNativeHandlesLocked(): Int {
+        val expired = synchronized(ownedHandleLock) {
+            val toFree = ArrayList<OwnedNativeHandleRef>()
+            while (true) {
+                val ref = ownedHandleRefQueue.poll() as? OwnedNativeHandleRef ?: break
+                liveOwnedHandleRefs.remove(ref)
+                if (!ref.released && ref.handle != 0L) {
+                    toFree.add(ref)
+                }
+            }
+            val iterator = liveOwnedHandleRefs.iterator()
+            while (iterator.hasNext()) {
+                val ref = iterator.next()
+                if (ref.get() == null) {
+                    iterator.remove()
+                    if (!ref.released && ref.handle != 0L) {
+                        toFree.add(ref)
+                    }
+                }
+            }
+            toFree
+        }
+        if (expired.isEmpty()) return 0
+        var released = 0
+        systemDictGeneration.incrementAndGet()
+        for (ref in expired) {
+            if (releaseOwnedHandleRefLocked(ref)) {
+                released++
+            }
+        }
+        return released
+    }
+
+    internal fun trackOwnedNativeHandle(
+        owner: Any,
+        handle: Long,
+        releaser: (Long) -> Unit,
+    ): OwnedNativeHandleRef? {
+        if (handle == 0L) return null
+        return synchronized(ownedHandleLock) {
+            OwnedNativeHandleRef(owner, handle, releaser, ownedHandleRefQueue).also {
+                liveOwnedHandleRefs.add(it)
+            }
+        }
+    }
+
+    internal fun releaseTrackedNativeHandle(ref: OwnedNativeHandleRef?): Boolean {
+        if (ref == null) return false
+        return systemDictLock.write {
+            synchronized(ownedHandleLock) {
+                liveOwnedHandleRefs.remove(ref)
+            }
+            val released = releaseOwnedHandleRefLocked(ref)
+            if (released) {
+                systemDictGeneration.incrementAndGet()
+            }
+            released
+        }
+    }
+
+    internal fun drainExpiredOwnedNativeHandles(): Int {
+        if (!loaded) return 0
+        return systemDictLock.write {
+            drainExpiredOwnedNativeHandlesLocked()
+        }
+    }
+
+    private fun storeCachedDictHandleLocked(
+        yomiTrie: LOUDSWithTermId,
+        tokenArray: TokenArray,
+        tangoTrie: LOUDS,
+        handle: Long,
+        existing: CachedDictHandle?,
+    ) {
+        if (existing != null) {
+            releaseCachedEntryLocked(existing, bumpGeneration = true)
+        }
+        val ref = if (handle != 0L) {
+            DictHandleRef(yomiTrie, handle, systemDictRefQueue).also { liveSystemDictRefs.add(it) }
+        } else {
+            null
+        }
+        synchronized(systemDictMapLock) {
+            systemDictCache[yomiTrie] = CachedDictHandle(tokenArray, tangoTrie, handle, ref)
+        }
+    }
+
+    internal fun drainExpiredSystemDictHandlesForTest(): Int =
+        systemDictLock.write { drainExpiredSystemDictHandlesLocked() }
+
+    internal fun liveSystemDictHandleCountForTest(): Int =
+        systemDictLock.read { liveSystemDictRefs.size }
 
     @Volatile
     internal var disableNativeSystemNgramForTest: Boolean = false
@@ -349,7 +595,9 @@ object ConverterNativeBridge {
 
     fun registerBundledSystemMmapOpener(yomiTrie: LOUDSWithTermId, opener: () -> Long) {
         systemDictLock.write {
-            systemDictMmapOpeners.putIfAbsent(yomiTrie, opener)
+            synchronized(systemDictMapLock) {
+                systemDictMmapOpeners.putIfAbsent(yomiTrie, opener)
+            }
         }
     }
 
@@ -362,21 +610,24 @@ object ConverterNativeBridge {
         tokenBv: SuccinctBitVector,
         tangoLbs: SuccinctBitVector,
     ): Long {
-        if (yomiTrie in retiredSystemDicts) return 0L
-        val existing = systemDictCache[yomiTrie]
+        drainExpiredSystemDictHandlesLocked()
+        val (retired, existing, mmapOpener) = synchronized(systemDictMapLock) {
+            Triple(
+                yomiTrie in retiredSystemDicts,
+                systemDictCache[yomiTrie],
+                systemDictMmapOpeners[yomiTrie],
+            )
+        }
+        if (retired) return 0L
         if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
             return existing.handle
         }
 
         // Fast zero-copy path: mmap KDS2 directly from disk/APK (0 MiB C++ Private Dirty, <1 ms reload).
-        val mmapOpener = systemDictMmapOpeners[yomiTrie]
         if (mmapOpener != null) {
             val mappedHandle = runCatching { mmapOpener.invoke() }.getOrDefault(0L)
             if (mappedHandle != 0L) {
-                if (existing != null && existing.handle != 0L) {
-                    runCatching { nativeReleaseSystemDictionary(existing.handle) }
-                }
-                systemDictCache[yomiTrie] = CachedDictHandle(tokenArray, tangoTrie, mappedHandle)
+                storeCachedDictHandleLocked(yomiTrie, tokenArray, tangoTrie, mappedHandle, existing)
                 return mappedHandle
             }
         }
@@ -436,10 +687,7 @@ object ConverterNativeBridge {
             )
         }.getOrDefault(0L)
 
-        if (existing != null && existing.handle != 0L) {
-            runCatching { nativeReleaseSystemDictionary(existing.handle) }
-        }
-        systemDictCache[yomiTrie] = CachedDictHandle(tokenArray, tangoTrie, handle)
+        storeCachedDictHandleLocked(yomiTrie, tokenArray, tangoTrie, handle, existing)
         return handle
     }
 
@@ -454,8 +702,10 @@ object ConverterNativeBridge {
     ): Long {
         if (!isAvailable) return 0L
         systemDictLock.read {
-            if (yomiTrie in retiredSystemDicts) return 0L
-            val existing = systemDictCache[yomiTrie]
+            val (retired, existing) = synchronized(systemDictMapLock) {
+                (yomiTrie in retiredSystemDicts) to systemDictCache[yomiTrie]
+            }
+            if (retired) return 0L
             if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
                 return existing.handle
             }
@@ -490,8 +740,10 @@ object ConverterNativeBridge {
         // Fast path: handle already materialized
         var handle = 0L
         systemDictLock.read {
-            if (yomiTrie in retiredSystemDicts) return null
-            val existing = systemDictCache[yomiTrie]
+            val (retired, existing) = synchronized(systemDictMapLock) {
+                (yomiTrie in retiredSystemDicts) to systemDictCache[yomiTrie]
+            }
+            if (retired) return null
             if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
                 handle = existing.handle
                 if (handle != 0L) {
@@ -515,9 +767,11 @@ object ConverterNativeBridge {
             )
         }
         return systemDictLock.read {
-            val h = systemDictCache[yomiTrie]
-                ?.takeIf { it.tokenArray === tokenArray && it.tangoTrie === tangoTrie }
-                ?.handle ?: 0L
+            val h = synchronized(systemDictMapLock) {
+                systemDictCache[yomiTrie]
+                    ?.takeIf { it.tokenArray === tokenArray && it.tangoTrie === tangoTrie }
+                    ?.handle ?: 0L
+            }
             if (h == 0L) return null
             nativeSearchSystemGraph(
                 handle = h,
@@ -544,17 +798,16 @@ object ConverterNativeBridge {
     ) {
         if (yomiTrie == null && connectionMatrix == null) return
         systemDictLock.write {
+            drainExpiredSystemDictHandlesLocked()
             var generationBumped = false
             if (yomiTrie != null) {
-                retiredSystemDicts.add(yomiTrie)
-                val removed = systemDictCache.remove(yomiTrie)
-                systemDictMmapOpeners.remove(yomiTrie)
-                if (removed != null && removed.handle != 0L) {
-                    systemDictGeneration.incrementAndGet()
+                val removed = synchronized(systemDictMapLock) {
+                    retiredSystemDicts.add(yomiTrie)
+                    systemDictMmapOpeners.remove(yomiTrie)
+                    systemDictCache.remove(yomiTrie)
+                }
+                if (releaseCachedEntryLocked(removed, bumpGeneration = true)) {
                     generationBumped = true
-                    if (isAvailable) {
-                        runCatching { nativeReleaseSystemDictionary(removed.handle) }
-                    }
                 }
             }
             if (connectionMatrix != null) {
@@ -571,17 +824,30 @@ object ConverterNativeBridge {
      * Re-materializes automatically (~5 ms) on next keyboard open or conversion.
      */
     fun releaseAllSystemDictionaries(): Int {
-        if (!isAvailable) return 0
+        if (!loaded) return 0
         var released = 0
         systemDictLock.write {
             systemDictGeneration.incrementAndGet()
-            for (entry in systemDictCache.values) {
-                if (entry.handle != 0L) {
-                    runCatching { nativeReleaseSystemDictionary(entry.handle) }
+            released += drainExpiredSystemDictHandlesLocked()
+            released += drainExpiredOwnedNativeHandlesLocked()
+            val entries = synchronized(systemDictMapLock) {
+                val snapshot = systemDictCache.values.toList()
+                systemDictCache.clear()
+                snapshot
+            }
+            for (entry in entries) {
+                if (releaseCachedEntryLocked(entry, bumpGeneration = false)) {
                     released++
                 }
             }
-            systemDictCache.clear()
+            if (liveSystemDictRefs.isNotEmpty()) {
+                for (ref in liveSystemDictRefs) {
+                    if (releaseDictHandleRefLocked(ref)) {
+                        released++
+                    }
+                }
+                liveSystemDictRefs.clear()
+            }
             val ngramHandle = cachedSystemNgramHandle
             cachedSystemNgramDict = null
             cachedSystemNgramHandle = 0L
@@ -605,7 +871,7 @@ object ConverterNativeBridge {
     data class NativeRichSolveResult(
         val surfaces: Array<String>,
         val yomis: Array<String>,
-        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit)
+        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit, bit2=standaloneHit)
         val splitsFlat: IntArray?,
         val segBounds: IntArray?,
         val segTangos: Array<String>?,
@@ -616,6 +882,8 @@ object ConverterNativeBridge {
         val residentMemoryBytes: Long,
         val usedNativeSystemNgram: Boolean = false,
         val uniqueSplitsFlat: IntArray? = null,
+        val candCatsFlat: IntArray? = null,
+        val chunkLatticePack: Array<Any?>? = null,
     )
 
     class NativeResidentSession internal constructor(
@@ -627,6 +895,10 @@ object ConverterNativeBridge {
         val omissionOffsetScore: Int,
         val mozcSegmenterHandle: Long,
         val mozcBoundaryMode: Int,
+        val keepAllNodes: Boolean = false,
+        val lexHandle: Long = 0L,
+        val vocabHandle: Long = 0L,
+        val ngramRuleScorerIdentity: Any? = null,
     ) : AutoCloseable {
         private val handleLock = ReentrantReadWriteLock()
 
@@ -637,13 +909,30 @@ object ConverterNativeBridge {
         internal var lastUserDictRevision: Long = Long.MIN_VALUE
         internal var lastLearnDictRevision: Long = Long.MIN_VALUE
         internal var lastHasLearnRepo: Boolean = false
+        internal var lastTypoEnabled: Boolean = false
+        internal var lastTypoOffsetScore: Int = 3000
+        internal var lastClassifiedGeneration: Long = Long.MIN_VALUE
+        internal var lastClassifiedCategories: Set<com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory> = emptySet()
+        internal var lastEnglishReadingGeneration: Long = Long.MIN_VALUE
+        internal var lastSystemUserDictGeneration: Long = Long.MIN_VALUE
+        internal val lastCancelRevision = java.util.concurrent.atomic.AtomicLong(0L)
+        @Volatile
+        internal var lastSolveWasCancelled: Boolean = false
+        @Volatile
+        internal var lastResidentMemoryBytes: Long = 0L
 
         fun setCancelRevision(revision: Long) {
-            if (handle == 0L || !isAvailable) return
+            if (revision == 0L) return
+            var prev = lastCancelRevision.get()
+            while (prev < revision && !lastCancelRevision.compareAndSet(prev, revision)) {
+                prev = lastCancelRevision.get()
+            }
+            val monotonicRev = maxOf(prev, revision)
+            if (handle == 0L || !loaded) return
             handleLock.read {
                 val h = handle
-                if (h != 0L && isAvailable) {
-                    nativeSessionSetCancelRevision(h, revision)
+                if (h != 0L && loaded) {
+                    nativeSessionSetCancelRevision(h, monotonicRev)
                 }
             }
         }
@@ -659,8 +948,181 @@ object ConverterNativeBridge {
                     nativeSessionSyncInput(h, chars) >= 0
                 }
             }
-            if (ok) committedInput = input
+            if (ok) {
+                committedInput = input
+                lastTypoEnabled = false
+            }
             return ok
+        }
+
+        /**
+         * Syncs input with optional Japanese flick typo correction (including spatial priors)
+         * and optional batch of pre-collected external (User / Learn) nodes across positions.
+         * Returns the actual reused prefix length (>= 0), or -1 on failure.
+         */
+        fun syncInputWithFlickTypo(
+            input: String,
+            enableTypo: Boolean,
+            typoOffsetScore: Int,
+            typoOffsets: IntArray?,
+            typoCh: CharArray?,
+            typoPacked: IntArray?,
+            externalNodesWithEndPos: List<Pair<Int, com.kazumaproject.graph.Node>>? = null,
+            timeNodesWithEndPos: List<Pair<Int, com.kazumaproject.graph.Node>>? = null,
+        ): Int {
+            if (handle == 0L || !isAvailable) return -1
+            val chars = input.toCharArray()
+            val personalCount = externalNodesWithEndPos?.size ?: 0
+            val timeCount = timeNodesWithEndPos?.size ?: 0
+            val count = personalCount + timeCount
+            var extEndPos: IntArray? = null
+            var sPos: IntArray? = null
+            var len: ShortArray? = null
+            var l: ShortArray? = null
+            var r: ShortArray? = null
+            var baseCost: IntArray? = null
+            var flags: IntArray? = null
+            var corrMask: IntArray? = null
+            var tangoUtf16: CharArray? = null
+            var tangoOffsets: IntArray? = null
+            var tangoLens: IntArray? = null
+            var yomiUtf16: CharArray? = null
+            var yomiOffsets: IntArray? = null
+            var yomiLens: IntArray? = null
+            var catIds: ShortArray? = null
+            if (count > 0) {
+                extEndPos = IntArray(count)
+                sPos = IntArray(count)
+                len = ShortArray(count)
+                l = ShortArray(count)
+                r = ShortArray(count)
+                baseCost = IntArray(count)
+                flags = IntArray(count)
+                corrMask = IntArray(count)
+                var totalTango = 0
+                var totalYomi = 0
+                var hasAnyCat = false
+                if (externalNodesWithEndPos != null) {
+                    for (i in 0 until personalCount) {
+                        val n = externalNodesWithEndPos[i].second
+                        totalTango += n.tango.length
+                        totalYomi += n.yomiUsed.length
+                        if (n.dictionaryCategories.isNotEmpty()) hasAnyCat = true
+                    }
+                }
+                if (timeNodesWithEndPos != null) {
+                    for (i in 0 until timeCount) {
+                        val n = timeNodesWithEndPos[i].second
+                        totalTango += n.tango.length
+                        totalYomi += n.yomiUsed.length
+                    }
+                }
+                tangoUtf16 = CharArray(totalTango)
+                tangoOffsets = IntArray(count)
+                tangoLens = IntArray(count)
+                yomiUtf16 = CharArray(totalYomi)
+                yomiOffsets = IntArray(count)
+                yomiLens = IntArray(count)
+                if (hasAnyCat) {
+                    catIds = ShortArray(count) { (-1).toShort() }
+                }
+                var tOff = 0
+                var yOff = 0
+                var dst = 0
+                fun packOne(ep: Int, n: com.kazumaproject.graph.Node, isTimeInject: Boolean) {
+                    val i = dst++
+                    extEndPos[i] = ep
+                    sPos[i] = n.sPos
+                    len[i] = n.len
+                    l[i] = n.l
+                    r[i] = n.r
+                    baseCost[i] = n.score
+                    val srcBit = when (n.candidateSource) {
+                        com.kazumaproject.graph.CandidateSource.SYSTEM -> 1
+                        com.kazumaproject.graph.CandidateSource.UNKNOWN -> 2
+                        com.kazumaproject.graph.CandidateSource.USER_DICTIONARY -> 4
+                        com.kazumaproject.graph.CandidateSource.LEARNED_DICTIONARY -> 8
+                        com.kazumaproject.graph.CandidateSource.WEAK_LEARNED_DICTIONARY -> 16
+                    }
+                    val nt = when (n.mozcNodeType) {
+                        com.kazumaproject.graph.MozcNodeType.BOS -> 1
+                        com.kazumaproject.graph.MozcNodeType.EOS -> 2
+                        com.kazumaproject.graph.MozcNodeType.CON -> 3
+                        else -> 0
+                    }
+                    var fl = (srcBit shl 8) or (nt shl 16)
+                    if ((n.correctionMask and 4) != 0) fl = fl or (1 shl 2)
+                    if (isTimeInject) fl = fl or (1 shl 4)
+                    if (n.yomiUsed.isNotEmpty()) {
+                        val c0 = n.yomiUsed[0]
+                        val c1 = n.yomiUsed[n.yomiUsed.length - 1]
+                        if (c0 in 'a'..'z' || c0 in 'A'..'Z') fl = fl or (1 shl 20)
+                        if (c1 in 'a'..'z' || c1 in 'A'..'Z') fl = fl or (1 shl 21)
+                    }
+                    flags[i] = fl
+                    corrMask[i] = n.correctionMask
+                    tangoOffsets[i] = tOff
+                    tangoLens[i] = n.tango.length
+                    n.tango.toCharArray(tangoUtf16, tOff)
+                    tOff += n.tango.length
+                    yomiOffsets[i] = yOff
+                    yomiLens[i] = n.yomiUsed.length
+                    n.yomiUsed.toCharArray(yomiUtf16, yOff)
+                    yOff += n.yomiUsed.length
+                    if (catIds != null && n.dictionaryCategories.isNotEmpty()) {
+                        catIds[i] = n.dictionaryCategories.first().ordinal.toShort()
+                    }
+                }
+                if (externalNodesWithEndPos != null) {
+                    for (i in 0 until personalCount) {
+                        val (ep, n) = externalNodesWithEndPos[i]
+                        packOne(ep, n, isTimeInject = false)
+                    }
+                }
+                if (timeNodesWithEndPos != null) {
+                    for (i in 0 until timeCount) {
+                        val (ep, n) = timeNodesWithEndPos[i]
+                        packOne(ep, n, isTimeInject = true)
+                    }
+                }
+            }
+            val reused = handleLock.read {
+                val h = handle
+                if (h == 0L || !isAvailable) return@read -1
+                systemDictLock.read {
+                    if (systemDictGeneration.get() != dictGeneration) return@read -1
+                    nativeSessionSyncInputWithFlickTypo(
+                        handle = h,
+                        inputUtf16 = chars,
+                        enableTypo = enableTypo,
+                        typoOffsetScore = typoOffsetScore,
+                        typoOffsets = typoOffsets,
+                        typoCh = typoCh,
+                        typoPacked = typoPacked,
+                        extEndPos = extEndPos,
+                        extSPos = sPos,
+                        extLen = len,
+                        extL = l,
+                        extR = r,
+                        extBaseCost = baseCost,
+                        extFlags = flags,
+                        extCorrMask = corrMask,
+                        extTangoUtf16 = tangoUtf16,
+                        extTangoOffsets = tangoOffsets,
+                        extTangoLens = tangoLens,
+                        extYomiUtf16 = yomiUtf16,
+                        extYomiOffsets = yomiOffsets,
+                        extYomiLens = yomiLens,
+                        extCatIds = catIds,
+                    )
+                }
+            }
+            if (reused >= 0) {
+                committedInput = input
+                lastTypoEnabled = enableTypo
+                lastTypoOffsetScore = typoOffsetScore
+            }
+            return reused
         }
 
         fun nonUnknownTailMask(maxTailLen: Int = 8): Int {
@@ -738,7 +1200,6 @@ object ConverterNativeBridge {
                     com.kazumaproject.graph.CandidateSource.USER_DICTIONARY -> 4
                     com.kazumaproject.graph.CandidateSource.LEARNED_DICTIONARY -> 8
                     com.kazumaproject.graph.CandidateSource.WEAK_LEARNED_DICTIONARY -> 16
-                    else -> 1
                 }
                 val nt = when (n.mozcNodeType) {
                     com.kazumaproject.graph.MozcNodeType.BOS -> 1
@@ -840,6 +1301,8 @@ object ConverterNativeBridge {
             tailPredRequestedN: Int = 0,
             systemNgramDict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary? = null,
             sysNgramReturnLimit: Int = 0,
+            homophoneRequestedN: Int = 0,
+            collectChunkLattice: Boolean = false,
         ): NativeRichSolveResult? {
             if (handle == 0L || !isAvailable) return null
             val useNativeSysNgram = systemNgramDict != null && sysNgramReturnLimit > 0
@@ -848,6 +1311,8 @@ object ConverterNativeBridge {
                 getOrCreateSystemNgramHandle(systemNgramDict!!)
             }
             var usedNativeSysNgram = false
+            var nativeInvoked = false
+            lastSolveWasCancelled = false
             val raw = handleLock.read {
                 val h = handle
                 if (h == 0L || !isAvailable) return@read null
@@ -861,6 +1326,7 @@ object ConverterNativeBridge {
                         0L
                     }
                     usedNativeSysNgram = ngramHandle != 0L && sysNgramReturnLimit > 0
+                    nativeInvoked = true
                     nativeSessionSolveRich(
                         handle = h,
                         expectedRevision = expectedRevision,
@@ -872,9 +1338,17 @@ object ConverterNativeBridge {
                         tailPredRequestedN = tailPredRequestedN,
                         sysNgramHandle = ngramHandle,
                         sysNgramReturnLimit = if (usedNativeSysNgram) sysNgramReturnLimit else 0,
+                        homophoneRequestedN = homophoneRequestedN,
+                        collectChunkLattice = collectChunkLattice,
                     )
                 }
-            } ?: return null
+            } ?: run {
+                val curRev = lastCancelRevision.get()
+                if (nativeInvoked && expectedRevision != 0L && curRev > expectedRevision) {
+                    lastSolveWasCancelled = true
+                }
+                return null
+            }
             val surfaces = raw[0] as Array<String>
             val yomis = raw[1] as Array<String>
             val meta = raw[2] as IntArray
@@ -884,6 +1358,9 @@ object ConverterNativeBridge {
             val segTangos = segsPack?.get(1) as Array<String>?
             val stats = raw[5] as LongArray
             val uniqueSplitsFlat = if (raw.size > 6) raw[6] as IntArray? else null
+            val candCatsFlat = if (raw.size > 7) raw[7] as IntArray? else null
+            val chunkLatticePack = if (raw.size > 8) raw[8] as Array<Any?>? else null
+            lastResidentMemoryBytes = stats[4]
             return NativeRichSolveResult(
                 surfaces = surfaces,
                 yomis = yomis,
@@ -898,6 +1375,8 @@ object ConverterNativeBridge {
                 residentMemoryBytes = stats[4],
                 usedNativeSystemNgram = usedNativeSysNgram,
                 uniqueSplitsFlat = uniqueSplitsFlat,
+                candCatsFlat = candCatsFlat,
+                chunkLatticePack = chunkLatticePack,
             )
         }
 
@@ -926,6 +1405,8 @@ object ConverterNativeBridge {
 
         fun reset() {
             committedInput = ""
+            lastTypoEnabled = false
+            lastTypoOffsetScore = 3000
             if (handle == 0L || !isAvailable) return
             handleLock.read {
                 val h = handle
@@ -941,7 +1422,7 @@ object ConverterNativeBridge {
             handleLock.write {
                 val h = handle
                 handle = 0L
-                if (h != 0L && isAvailable) {
+                if (h != 0L && loaded) {
                     nativeReleaseConversionSession(h)
                 }
             }
@@ -957,13 +1438,17 @@ object ConverterNativeBridge {
         tokenBv: SuccinctBitVector,
         tangoLbs: SuccinctBitVector,
         connectionMatrix: com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix.CostTable,
-        lexHandle: Long,
-        vocabHandle: Long,
+        lexHandle: Long = 0L,
+        vocabHandle: Long = 0L,
         mozcSegmenterHandle: Long = 0L,
         mozcBoundaryMode: Int = 0,
         beamWidth: Int = 20,
         enableOmission: Boolean = false,
         omissionOffsetScore: Int = 1900,
+        keepAllNodes: Boolean = false,
+        ngramRuleScorer: com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.NgramRuleScorer? = null,
+        lexicalScorer: com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.LexicalEdgeScorer? = null,
+        mozcSegmenter: com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter? = null,
     ): NativeResidentSession? {
         if (!isAvailable || connectionMatrix.isNativeHandleReleased) return null
         val dictHandle = getOrCreateSystemDictionaryHandle(
@@ -977,23 +1462,43 @@ object ConverterNativeBridge {
         )
         if (dictHandle == 0L) return null
         var capturedGen = 0L
+        var resolvedLexHandle = lexHandle
+        var resolvedVocabHandle = vocabHandle
+        var resolvedMozcHandle = mozcSegmenterHandle
+        var resolvedMozcMode = mozcBoundaryMode
         val h = systemDictLock.read {
-            val activeDictHandle = systemDictCache[yomiTrie]
-                ?.takeIf { it.tokenArray === tokenArray && it.tangoTrie === tangoTrie }
-                ?.handle ?: return@read 0L
+            val activeDictHandle = synchronized(systemDictMapLock) {
+                systemDictCache[yomiTrie]
+                    ?.takeIf { it.tokenArray === tokenArray && it.tangoTrie === tangoTrie }
+                    ?.handle ?: 0L
+            }
+            if (activeDictHandle == 0L) return@read 0L
             val connHandle = connectionMatrix.nativeHandle
             if (connHandle == 0L) return@read 0L
+            if (lexicalScorer != null) {
+                resolvedLexHandle = lexicalScorer.nativeHandle
+                resolvedVocabHandle = lexicalScorer.nativeVocabHandle
+            }
+            if (mozcSegmenter != null) {
+                resolvedMozcHandle = mozcSegmenter.nativeHandle
+                resolvedMozcMode = if (resolvedMozcHandle != 0L) mozcBoundaryMode else 0
+            }
             capturedGen = systemDictGeneration.get()
             nativeCreateConversionSession(
                 dictHandle = activeDictHandle,
                 connHandle = connHandle,
-                lexHandle = lexHandle,
-                vocabHandle = vocabHandle,
-                mozcSegmenterHandle = mozcSegmenterHandle,
-                mozcBoundaryMode = mozcBoundaryMode,
+                lexHandle = resolvedLexHandle,
+                vocabHandle = resolvedVocabHandle,
+                mozcSegmenterHandle = resolvedMozcHandle,
+                mozcBoundaryMode = resolvedMozcMode,
                 beamWidth = beamWidth,
                 enableOmission = enableOmission,
                 omissionOffsetScore = omissionOffsetScore,
+                keepAllNodes = keepAllNodes,
+                useCustomNgramRules = ngramRuleScorer != null,
+                ngramRulesFlat = ngramRuleScorer?.serializedRulesForNative,
+                ngramWordHashes = ngramRuleScorer?.relevantWordHashesForNative,
+                ngramWordClasses = ngramRuleScorer?.relevantWordClassesForNative,
             )
         }
         return if (h != 0L) {
@@ -1003,8 +1508,12 @@ object ConverterNativeBridge {
                 beamWidth = beamWidth,
                 enableOmission = enableOmission,
                 omissionOffsetScore = omissionOffsetScore,
-                mozcSegmenterHandle = mozcSegmenterHandle,
-                mozcBoundaryMode = mozcBoundaryMode,
+                mozcSegmenterHandle = resolvedMozcHandle,
+                mozcBoundaryMode = resolvedMozcMode,
+                keepAllNodes = keepAllNodes,
+                lexHandle = resolvedLexHandle,
+                vocabHandle = resolvedVocabHandle,
+                ngramRuleScorerIdentity = ngramRuleScorer,
             )
         } else {
             null

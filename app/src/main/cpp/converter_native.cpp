@@ -142,6 +142,23 @@ public:
         return contains_digit_[static_cast<size_t>(path_id)] != 0;
     }
 
+    void shrinkIfOversized() {
+        if (characters_.capacity() > 16384u || table_ids_.capacity() > 16384u) {
+            characters_.clear();
+            characters_.shrink_to_fit();
+            characters_.reserve(1024u);
+            next_ids_.clear();
+            next_ids_.shrink_to_fit();
+            next_ids_.reserve(1024u);
+            contains_digit_.clear();
+            contains_digit_.shrink_to_fit();
+            contains_digit_.reserve(1024u);
+            table_ids_.assign(2048u, 0);
+            table_ids_.shrink_to_fit();
+            reset();
+        }
+    }
+
 private:
     static inline uint32_t hashPair(uint16_t ch, int32_t next_id) {
         uint32_t r = 31u * static_cast<uint32_t>(ch) + static_cast<uint32_t>(next_id);
@@ -273,6 +290,17 @@ public:
                 return e.cost == cost;
             }
             slot = (slot + 1u) & mask;
+        }
+    }
+
+    void shrinkIfOversized() {
+        if (stamps_.capacity() > 16384u || entries_.capacity() > 16384u) {
+            stamps_.assign(2048u, 0);
+            stamps_.shrink_to_fit();
+            entries_.resize(2048u);
+            entries_.shrink_to_fit();
+            generation_ = 1;
+            entry_count_ = 0;
         }
     }
 
@@ -408,6 +436,13 @@ public:
         return result;
     }
 
+    void shrinkIfOversized() {
+        if (heap_.capacity() > 8192u) {
+            heap_.clear();
+            heap_.shrink_to_fit();
+        }
+    }
+
 private:
     std::vector<int32_t> heap_;
 };
@@ -471,6 +506,34 @@ struct SolverScratch {
     std::vector<int32_t> non_pred_tmp;
     std::vector<int32_t> tail_pred_tmp;
     std::unordered_map<int32_t, int32_t> found_path_ids;
+
+    void shrinkIfOversized() {
+        char_arena.shrinkIfOversized();
+        state_table.shrinkIfOversized();
+        heap.shrinkIfOversized();
+        if (pool.capacity() > 8192u) {
+            pool.clear();
+            pool.shrink_to_fit();
+            pool.reserve(2048u);
+        }
+        if (pos_lists.capacity() > 1024u) {
+            pos_lists.clear();
+            pos_lists.shrink_to_fit();
+        }
+        if (non_pred_tmp.capacity() > 1024u) {
+            non_pred_tmp.clear();
+            non_pred_tmp.shrink_to_fit();
+        }
+        if (tail_pred_tmp.capacity() > 1024u) {
+            tail_pred_tmp.clear();
+            tail_pred_tmp.shrink_to_fit();
+        }
+        if (found_path_ids.bucket_count() > 1024u) {
+            std::unordered_map<int32_t, int32_t>().swap(found_path_ids);
+        } else {
+            found_path_ids.clear();
+        }
+    }
 };
 
 } // namespace
@@ -724,6 +787,10 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
     if (!in.conn || in.num_nodes <= 0 || in.length < 0) return false;
 
     thread_local SolverScratch scratch;
+    struct SolverScratchShrinkGuard {
+        SolverScratch& s;
+        ~SolverScratchShrinkGuard() { s.shrinkIfOversized(); }
+    } shrink_guard{scratch};
     const int32_t num_positions = in.length + 2; // 0 .. length + 1
     const bool use_lex = (in.lex != nullptr && in.lex->isReady());
 

@@ -251,6 +251,10 @@ class CustomZeroQueryGroupFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        if (::itemTouchHelper.isInitialized) {
+            itemTouchHelper.attachToRecyclerView(null)
+        }
+        binding.recyclerViewCustomZeroQueryCandidates.adapter = null
         super.onDestroyView()
         _binding = null
     }

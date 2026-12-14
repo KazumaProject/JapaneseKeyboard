@@ -155,6 +155,8 @@ class VariationsPopupView(context: Context) : View(context), KeyboardFontAware {
         }
     }
 
+    private val skinDrawPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (chars.isEmpty()) return
@@ -162,20 +164,21 @@ class VariationsPopupView(context: Context) : View(context), KeyboardFontAware {
             val background = skinBackground ?: skin.variationDrawable(resources).also { skinBackground = it }
             background.setBounds(0, 0, width, height)
             background.draw(canvas)
-            val paint = Paint(flatTextPaint).apply { textAlign = Paint.Align.CENTER }
+            skinDrawPaint.set(flatTextPaint)
+            skinDrawPaint.textAlign = Paint.Align.CENTER
             chars.forEachIndexed { index, char ->
                 val left = (index % maxColumns) * itemWidth
                 val top = (index / maxColumns) * itemHeight
                 if (index == selectedIndex) {
-                    paint.color = skin.palette.selection
+                    skinDrawPaint.color = skin.palette.selection
                     val inset = 3 * resources.displayMetrics.density
                     val radius = 8 * resources.displayMetrics.density
                     canvas.drawRoundRect(left + inset, top + inset, left + itemWidth - inset,
-                        top + itemHeight - inset, radius, radius, paint)
+                        top + itemHeight - inset, radius, radius, skinDrawPaint)
                 }
-                paint.color = if (index == selectedIndex) skin.palette.selectionText else skin.palette.text
+                skinDrawPaint.color = if (index == selectedIndex) skin.palette.selectionText else skin.palette.text
                 canvas.drawText(char.toString(), left + itemWidth / 2,
-                    top + itemHeight / 2 - (paint.ascent() + paint.descent()) / 2, paint)
+                    top + itemHeight / 2 - (skinDrawPaint.ascent() + skinDrawPaint.descent()) / 2, skinDrawPaint)
             }
             return
         }

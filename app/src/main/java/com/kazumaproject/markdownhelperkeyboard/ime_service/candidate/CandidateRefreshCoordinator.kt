@@ -50,6 +50,22 @@ internal class CandidateRefreshCoordinator {
         return next
     }
 
+    /**
+     * Advances the native cancellation revision without emitting [CandidateShowFlag.Idle].
+     * Used when transitioning directly into an active UI state (such as a bunsetsu conversion
+     * session) so in-flight background conversion work cancels promptly without tearing down
+     * the candidate strip.
+     */
+    fun advanceCancelRevision(): Long = synchronized(this) {
+        cancelSequence += 1L
+        cancelSequence
+    }
+
+    /** Returns the latest monotonic cancellation revision, including [advanceCancelRevision] bumps. */
+    fun currentCancelRevision(): Long = synchronized(this) {
+        cancelSequence
+    }
+
     fun request(
         input: String,
         flag: CandidateShowFlag,

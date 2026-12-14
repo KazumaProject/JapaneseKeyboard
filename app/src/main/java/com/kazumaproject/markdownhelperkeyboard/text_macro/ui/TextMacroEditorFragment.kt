@@ -55,6 +55,11 @@ class TextMacroEditorFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        if (::itemTouchHelper.isInitialized) {
+            itemTouchHelper.attachToRecyclerView(null)
+        }
+        binding.textMacroBlocksRecyclerView.adapter = null
+        binding.textMacroVariableRecyclerView.adapter = null
         super.onDestroyView()
         _binding = null
     }
