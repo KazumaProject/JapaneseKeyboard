@@ -66,12 +66,27 @@ internal class ComposingGuideWindow(
     private val extra get() = dp(ComposingGuideView.MOVE_BAND_DP) +
         if (editing) dp(editExtraDp) else 0
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { refresh() }
+    private var observedTree: ViewTreeObserver? = null
+    private val attachListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) { observeAnchor(view); refresh() }
+        override fun onViewDetachedFromWindow(view: View) { observeAnchor(null); dismiss() }
+    }
+
+    private fun observeAnchor(view: View?) {
+        val next = view?.takeIf { it.isAttachedToWindow }?.viewTreeObserver
+        if (observedTree === next) return
+        observedTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+        observedTree = next
+        next?.addOnGlobalLayoutListener(layoutListener)
+    }
+
     fun start(view: View, initialContent: ComposingGuideContent = ComposingGuideContent()) {
         stop()
         content = initialContent
         anchor = view
         active = true
-        view.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+        view.addOnAttachStateChangeListener(attachListener)
+        observeAnchor(view)
         refresh()
     }
 
@@ -87,6 +102,8 @@ internal class ComposingGuideWindow(
         active = false
         content = ComposingGuideContent()
         dismiss()
+        anchor?.removeOnAttachStateChangeListener(attachListener)
+        observeAnchor(null)
         anchor?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
         anchor = null
     }
@@ -134,11 +151,15 @@ internal class ComposingGuideWindow(
                 }
             }
             view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                private var minTree: ViewTreeObserver? = null
                 override fun onViewAttachedToWindow(v: View) {
                     lastMinimumHeight = 0
-                    v.viewTreeObserver.addOnGlobalLayoutListener(minimumLayoutListener)
+                    minTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(minimumLayoutListener)
+                    minTree = v.viewTreeObserver.also { it.addOnGlobalLayoutListener(minimumLayoutListener) }
                 }
                 override fun onViewDetachedFromWindow(v: View) {
+                    minTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(minimumLayoutListener)
+                    minTree = null
                     v.viewTreeObserver.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(minimumLayoutListener)
                 }
             })

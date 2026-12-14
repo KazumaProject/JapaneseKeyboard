@@ -84,6 +84,7 @@ class ClipboardAdapter :
                 }
 
                 is ClipboardItem.Text -> {
+                    imageView.setImageDrawable(null)
                     imageView.visibility = View.GONE
                     textCardView.visibility = View.VISIBLE
                     textView.text = item.text
@@ -91,10 +92,15 @@ class ClipboardAdapter :
                 }
 
                 is ClipboardItem.Empty -> {
+                    imageView.setImageDrawable(null)
                     imageView.visibility = View.GONE
                     textCardView.visibility = View.GONE
                 }
             }
+        }
+
+        fun clearImage() {
+            imageView.setImageDrawable(null)
         }
 
         private fun getContentItem(): ClipboardItem? {
@@ -134,7 +140,21 @@ class ClipboardAdapter :
         }
     }
 
+    override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+        super.onViewRecycled(holder)
+        if (holder is ClipboardViewHolder) {
+            holder.clearImage()
+        }
+    }
+
+    fun dismissActivePopupMenu() {
+        activeClipboardPopupMenu?.dismiss()
+        activeClipboardPopupMenu = null
+        activeClipboardMenuItems.clear()
+    }
+
     private fun showClipboardActionMenu(anchor: View, item: ClipboardItem) {
+        dismissActivePopupMenu()
         val popupMenu = PopupMenu(anchor.context, anchor)
         activeClipboardMenuItems.clear()
         fun addAction(action: ClipboardItemAction, order: Int, titleResource: Int) {

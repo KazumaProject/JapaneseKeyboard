@@ -46,15 +46,31 @@ internal class FloatingClipboardController(
     var visible = false
         private set
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { refresh() }
+    private var observedTree: ViewTreeObserver? = null
+    private val attachListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) { observeAnchor(v); refresh() }
+        override fun onViewDetachedFromWindow(v: View) { observeAnchor(null); unmount() }
+    }
+
+    private fun observeAnchor(view: View?) {
+        val next = view?.takeIf { it.isAttachedToWindow }?.viewTreeObserver
+        if (observedTree === next) return
+        observedTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+        observedTree = next
+        next?.addOnGlobalLayoutListener(layoutListener)
+    }
 
     fun attach(host: View) {
         detach()
         anchor = host
-        host.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+        host.addOnAttachStateChangeListener(attachListener)
+        observeAnchor(host)
         host.post { if (anchor === host) refresh() }
     }
 
     fun detach() {
+        anchor?.removeOnAttachStateChangeListener(attachListener)
+        observeAnchor(null)
         anchor?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
         anchor = null
         gesture = null

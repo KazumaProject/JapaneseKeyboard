@@ -39,17 +39,38 @@ internal class FloatingCursorController(
     private var selected = false
     private var canSelect = true
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { refresh() }
+    private var observedTree: ViewTreeObserver? = null
+    private val attachListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) { observeAnchor(v); refresh() }
+        override fun onViewDetachedFromWindow(v: View) { observeAnchor(null); unmount() }
+    }
+
+    private fun observeAnchor(view: View?) {
+        val next = view?.takeIf { it.isAttachedToWindow }?.viewTreeObserver
+        if (observedTree === next) return
+        observedTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+        observedTree = next
+        next?.addOnGlobalLayoutListener(layoutListener)
+    }
+
     val acceptingInput get() = params != null && root?.isAttachedToWindow == true && !editing && eligible()
 
     fun attach(host: View) {
-        if (anchor === host) { refresh(); return }
+        if (anchor === host) {
+            observeAnchor(host)
+            refresh()
+            return
+        }
         stop()
         anchor = host
-        host.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+        host.addOnAttachStateChangeListener(attachListener)
+        observeAnchor(host)
         host.post { if (anchor === host) refresh() }
     }
 
     fun stop() {
+        anchor?.removeOnAttachStateChangeListener(attachListener)
+        observeAnchor(null)
         anchor?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
         anchor = null
         editing = false

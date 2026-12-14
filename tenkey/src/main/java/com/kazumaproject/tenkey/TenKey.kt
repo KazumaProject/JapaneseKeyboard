@@ -1185,8 +1185,8 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         borderWidth: Int,
         skinId: KeyboardSkinId = KeyboardSkinId.DEFAULT
     ) {
-        // Dismiss held labels before restoring colors, so their cleanup cannot restore skin colors.
-        if (this.keyboardSkinId != skinId && ::popupWindowActive.isInitialized) { hideAllPopWindow() }
+        // Always dismiss active popups before recreating popup instances or restoring colors.
+        if (::popupWindowActive.isInitialized) { hideAllPopWindow() }
         if (pointerPopups.isNotEmpty()) cancelActiveTouch(KeyTouchCancelReason.PointerInterrupted)
         skinColorRestorer.beforeSkinChange(this.keyboardSkinId, skinId)
         this.keyboardSkinId = skinId

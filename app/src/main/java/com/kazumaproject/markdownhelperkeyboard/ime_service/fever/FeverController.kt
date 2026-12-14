@@ -53,6 +53,7 @@ internal class FeverController(private val context: Context, private val vibrati
     private val geometryPoint = IntArray(2)
     private val geometryViews = arrayOfNulls<View>(4)
     private val observedHosts = ArrayList<View>(2)
+    private val observedTrees = ArrayList<android.view.ViewTreeObserver>(2)
     private val globalLayout = android.view.ViewTreeObserver.OnGlobalLayoutListener { geometryDirty = true }
     private val preDraw = android.view.ViewTreeObserver.OnPreDrawListener { position(); true }
     private val layout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -60,18 +61,22 @@ internal class FeverController(private val context: Context, private val vibrati
     }
 
     private fun clearGeometryObservers() {
-        // A ViewTreeObserver can be merged and killed when its view attaches. Resolve the
-        // current observer from the view so teardown also removes migrated listeners.
-        observedHosts.map { it.viewTreeObserver }.distinct().forEach { tree -> if (tree.isAlive) {
+        // Remove from both saved ViewTreeObserver instances (in case hosts already detached)
+        // and current host observers (in case floating observers merged on attach).
+        val trees = (observedTrees + observedHosts.map { it.viewTreeObserver }).distinct()
+        trees.forEach { tree -> if (tree.isAlive) {
             tree.removeOnGlobalLayoutListener(globalLayout); tree.removeOnPreDrawListener(preDraw)
         } }
+        observedTrees.clear()
         observedHosts.clear()
     }
     private fun observeGeometry() {
         clearGeometryObservers()
         listOfNotNull(host, edgeHost).distinctBy { it.viewTreeObserver }.forEach { parent ->
-            parent.viewTreeObserver.addOnGlobalLayoutListener(globalLayout)
-            parent.viewTreeObserver.addOnPreDrawListener(preDraw)
+            val tree = parent.viewTreeObserver
+            tree.addOnGlobalLayoutListener(globalLayout)
+            tree.addOnPreDrawListener(preDraw)
+            observedTrees.add(tree)
             observedHosts.add(parent)
         }
         geometryDirty = true

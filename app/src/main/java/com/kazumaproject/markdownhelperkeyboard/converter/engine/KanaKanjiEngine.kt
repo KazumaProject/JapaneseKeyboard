@@ -332,8 +332,8 @@ class KanaKanjiEngine {
         val scorer = if (::findPath.isInitialized) findPath.currentLexicalEdgeScorer() else activeLexicalScorer
         val ngramScorer = if (::findPath.isInitialized) findPath.currentNgramRuleScorer() else null
         val mozcEnabled = useMozcSegmenter && isMozcParityEnabled()
-        val mozcHandle = if (mozcEnabled) mozcSegmenter?.nativeHandle ?: 0L else 0L
-        val mozcMode = if (mozcEnabled && mozcHandle != 0L) 3 else 0 // ONLY_EDGE = 3
+        val mozcTarget = if (mozcEnabled) mozcSegmenter else null
+        val mozcMode = if (mozcTarget != null) 3 else 0 // ONLY_EDGE = 3
         val keepAllNodes = isMozcParityEnabled()
         return com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.createResidentSession(
             yomiTrie = snapshot.yomiTrie,
@@ -344,15 +344,14 @@ class KanaKanjiEngine {
             tokenBv = snapshot.tokenBv,
             tangoLbs = snapshot.tangoLbs,
             connectionMatrix = snapshot.connectionMatrix,
-            lexHandle = scorer.nativeHandle,
-            vocabHandle = scorer.nativeVocabHandle,
-            mozcSegmenterHandle = mozcHandle,
             mozcBoundaryMode = mozcMode,
             beamWidth = beamWidth,
             enableOmission = enableOmission,
             omissionOffsetScore = omissionOffsetScore,
             keepAllNodes = keepAllNodes,
             ngramRuleScorer = ngramScorer,
+            lexicalScorer = scorer,
+            mozcSegmenter = mozcTarget,
         )
     }
 

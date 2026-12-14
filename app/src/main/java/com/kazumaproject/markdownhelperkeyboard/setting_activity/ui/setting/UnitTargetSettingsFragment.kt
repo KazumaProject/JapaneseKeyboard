@@ -28,7 +28,10 @@ import java.util.Collections
 class UnitTargetSettingsFragment : Fragment() {
     private val registry = UnitRegistry.Default
     private lateinit var category: UnitCategory
-    private lateinit var adapter: TargetAdapter
+    private var recyclerView: RecyclerView? = null
+    private var itemTouchHelper: ItemTouchHelper? = null
+    private var _adapter: TargetAdapter? = null
+    private val adapter get() = _adapter!!
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,7 +54,7 @@ class UnitTargetSettingsFragment : Fragment() {
             text = getString(R.string.utility_drag_hint)
             setPadding(8.dp, 4.dp, 8.dp, 12.dp)
         })
-        val recyclerView = RecyclerView(context).apply {
+        val recycler = RecyclerView(context).apply {
             layoutManager = LinearLayoutManager(context)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -59,7 +62,8 @@ class UnitTargetSettingsFragment : Fragment() {
                 1f,
             )
         }
-        adapter = TargetAdapter(
+        recyclerView = recycler
+        _adapter = TargetAdapter(
             items = AppPreference.utility_candidate_config.unitTargets[category]
                 .orEmpty().toMutableList(),
             onPrecision = ::showPrecisionDialog,
@@ -68,8 +72,8 @@ class UnitTargetSettingsFragment : Fragment() {
                 saveTargets()
             },
         )
-        recyclerView.adapter = adapter
-        ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
+        recycler.adapter = adapter
+        itemTouchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
             ItemTouchHelper.UP or ItemTouchHelper.DOWN,
             0,
         ) {
@@ -84,13 +88,22 @@ class UnitTargetSettingsFragment : Fragment() {
             }
 
             override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) = Unit
-        }).attachToRecyclerView(recyclerView)
-        root.addView(recyclerView)
+        }).also { it.attachToRecyclerView(recycler) }
+        root.addView(recycler)
         root.addView(Button(context).apply {
             text = getString(R.string.utility_add_target)
             setOnClickListener { showAddDialog() }
         })
         return root
+    }
+
+    override fun onDestroyView() {
+        itemTouchHelper?.attachToRecyclerView(null)
+        itemTouchHelper = null
+        recyclerView?.adapter = null
+        recyclerView = null
+        _adapter = null
+        super.onDestroyView()
     }
 
     private fun showAddDialog() {

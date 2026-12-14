@@ -884,53 +884,62 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * クリップボードの内容が変更されたときに呼び出されるリスナー。
      */
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
+        val requestId = clipboardPreviewRequestId.incrementAndGet()
+        clipboardPreviewLoadJob?.cancel()
         ioScope.launch {
-            // 現在クリップボードにあるアイテムを取得 (ClipboardItem.Text or Image)
-            val newItem = clipboardUtil.getPrimaryClipContent()
-            val isSensitive = clipboardUtil.isPrimaryClipSensitive()
-            clipboardMutex.withLock {
-                if (newItem is ClipboardItem.Empty || isSensitive) return@withLock
+            // 同一の ClipData からコンテンツとセンシティブフラグを原子的に取得する
+            // （監視用途では機密画像を履歴保存・画像プレビュー表示しないため、機密画像のみ低解像度に制限する）
+            val snapshot = runCatching {
+                clipboardUtil.getPrimaryClipSnapshot(sensitiveImageMaxDimension = 64)
+            }.getOrDefault(ClipboardUtil.PrimaryClipSnapshot(ClipboardItem.Empty, isSensitive = false))
+            val newItem = snapshot.item
+            val isSensitive = snapshot.isSensitive
+            if (newItem !is ClipboardItem.Empty && !isSensitive) {
+                clipboardMutex.withLock {
+                    // 2. DBに保存されている最新のメタデータを取得
+                    val lastSavedItem = clipboardHistoryRepository.getLatestItem()
 
-                // 2. DBに保存されている最新のメタデータを取得
-                val lastSavedItem = clipboardHistoryRepository.getLatestItem()
+                    // 3. 重複チェック
+                    // 最新の実データを取得して比較 (テキストのみ。画像はパス比較などで代用検討)
+                    val isDuplicate = if (lastSavedItem == null) {
+                        false
+                    } else {
+                        when {
+                            newItem is ClipboardItem.Text && lastSavedItem.itemType == ItemType.TEXT -> {
+                                // DBのpreviewではなくファイルの実体と、現在のクリップボードを比較
+                                val lastFullText = clipboardHistoryRepository.getFullText(lastSavedItem)
+                                newItem.text == lastFullText
+                            }
 
-                // 3. 重複チェック
-                // 最新の実データを取得して比較 (テキストのみ。画像はパス比較などで代用検討)
-                val isDuplicate = if (lastSavedItem == null) {
-                    false
-                } else {
-                    when {
-                        newItem is ClipboardItem.Text && lastSavedItem.itemType == ItemType.TEXT -> {
-                            // DBのpreviewではなくファイルの実体と、現在のクリップボードを比較
-                            val lastFullText = clipboardHistoryRepository.getFullText(lastSavedItem)
-                            newItem.text == lastFullText
+                            else -> false // 画像の厳密な比較はコストが高いため、一旦 false
                         }
-
-                        else -> false // 画像の厳密な比較はコストが高いため、一旦 false
                     }
-                }
 
-                // 4. 重複していなければ保存
-                if (!isDuplicate) {
-                    if (isClipboardHistoryFeatureEnabled) {
-                        Timber.d("Saving new clipboard item to file and DB.")
-                        // ここで Repository の新メソッドを呼ぶ (ファイル保存 + DB挿入)
-                        clipboardHistoryRepository.insertFromClipboard(newItem)
-                        cleanupExpiredClipboardItemsIfNeededNow()
+                    // 4. 重複していなければ保存
+                    if (!isDuplicate) {
+                        if (isClipboardHistoryFeatureEnabled) {
+                            Timber.d("Saving new clipboard item to file and DB.")
+                            // ここで Repository の新メソッドを呼ぶ (ファイル保存 + DB挿入)
+                            clipboardHistoryRepository.insertFromClipboard(newItem)
+                            cleanupExpiredClipboardItemsIfNeededNow()
+                        }
                     }
                 }
             }
+            // 同一スナップショットから縮小プレビューを生成し、ライブのクリップボード再読込による
+            // 機密フラグ不整合 (通常画像Aの isSensitive=false が機密画像Bに適用される競合) を防ぐ。
+            val previewItem = clipboardUtil.createPreviewItem(newItem)
             withContext(Dispatchers.Main.immediate) {
-                cachedClipboardPreviewItem = newItem
+                if (clipboardPreviewRequestId.get() != requestId) return@withContext
+                cachedClipboardPreviewItem = previewItem
                 cachedClipboardPreviewSensitive = isSensitive
-                if (newItem is ClipboardItem.Empty) {
+                if (previewItem is ClipboardItem.Empty) {
                     clearSelectedTextClipboardPreviewRefresh()
                 } else {
                     markClipboardPreviewRefreshAfterPrimaryClipChanged()
                 }
                 updateClipboardPreview()
             }
-            refreshClipboardPreviewSnapshot()
         }
     }
 
@@ -1371,16 +1380,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val requestId = clipboardPreviewRequestId.incrementAndGet()
         clipboardPreviewLoadJob?.cancel()
         clipboardPreviewLoadJob = ioScope.launch {
-            val item = runCatching {
-                clipboardUtil.getPrimaryClipPreviewContent()
-            }.getOrDefault(ClipboardItem.Empty)
-            val isSensitive = runCatching {
-                clipboardUtil.isPrimaryClipSensitive()
-            }.getOrDefault(false)
+            val snapshot = runCatching {
+                clipboardUtil.getPrimaryClipPreviewSnapshot()
+            }.getOrDefault(ClipboardUtil.PrimaryClipSnapshot(ClipboardItem.Empty, isSensitive = false))
             withContext(Dispatchers.Main.immediate) {
                 if (clipboardPreviewRequestId.get() != requestId) return@withContext
-                cachedClipboardPreviewItem = item
-                cachedClipboardPreviewSensitive = isSensitive
+                cachedClipboardPreviewItem = snapshot.item
+                cachedClipboardPreviewSensitive = snapshot.isSensitive
                 updateClipboardPreview()
             }
         }
@@ -1817,7 +1823,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             is ClipboardItem.Text -> {
                 ClipboardPreviewSnapshot(
-                    text = getClipboardPreviewText(item.text),
+                    text = if (cachedClipboardPreviewSensitive) {
+                        getSensitiveClipboardPreviewText()
+                    } else {
+                        getClipboardPreviewText(item.text)
+                    },
                     bitmap = null,
                     textIsLastPasted =
                         appPreference.last_pasted_clipboard_text_preference == item.text
@@ -2203,6 +2213,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         panel.updateHistoryEnabled(isClipboardHistoryFeatureEnabled)
         panel.updateItems(currentClipboardItems)
         panel.toggle()
+        if (panel.visible) {
+            scope.launch {
+                val items = ensureClipboardItemsLoaded()
+                if (clipboardFloat === panel && panel.visible) {
+                    panel.updateItems(items)
+                }
+            }
+        }
     }
 
     private fun performFloatingClipboardAction(
@@ -2240,6 +2258,104 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private var currentClipboardItems: List<ClipboardItem> = emptyList()
+    private var latestVisibleClipboardEntities: List<ClipboardHistoryItem> = emptyList()
+    private var loadedClipboardEntitiesSnapshot: List<ClipboardHistoryItem> = emptyList()
+    private var clipboardItemsLoadJob: Job? = null
+
+    private fun isClipboardUiCurrentlyOpen(): Boolean {
+        val mainSymbolView = mainLayoutBinding?.keyboardSymbolViewOrNull
+        val mainSymbolClipboardOpen =
+            (keyboardSymbolViewState.value.isShown || mainSymbolView?.isVisible == true) &&
+                mainSymbolView?.isClipboardModeActive() == true
+        val floatingSymbolView = floatingKeyboardBinding?.floatingSymbolKeyboard
+        val floatingSymbolClipboardOpen =
+            (keyboardSymbolViewState.value.isShown || floatingSymbolView?.isVisible == true) &&
+                floatingSymbolView?.isClipboardModeActive() == true
+        val splitSymbolClipboardOpen = splitInputs.values.any {
+            (it.symbolState.isShown || it.binding.floatingSymbolKeyboard.isVisible) &&
+                it.binding.floatingSymbolKeyboard.isClipboardModeActive()
+        }
+        return clipboardFloat?.visible == true ||
+            mainSymbolClipboardOpen ||
+            floatingSymbolClipboardOpen ||
+            splitSymbolClipboardOpen
+    }
+
+    private fun requestAsyncClipboardItemsRefresh() {
+        val entities = latestVisibleClipboardEntities
+        if (entities.isEmpty()) {
+            loadedClipboardEntitiesSnapshot = emptyList()
+            currentClipboardItems = emptyList()
+            mainLayoutBinding?.keyboardSymbolViewOrNull?.updateClipboardItems(emptyList())
+            updateFloatingClipboardItems(emptyList())
+            clipboardFloat?.takeIf { it.visible }?.updateItems(emptyList())
+            return
+        }
+        if (currentClipboardItems.isNotEmpty() && loadedClipboardEntitiesSnapshot == entities) {
+            mainLayoutBinding?.keyboardSymbolViewOrNull?.updateClipboardItems(currentClipboardItems)
+            updateFloatingClipboardItems(currentClipboardItems)
+            clipboardFloat?.takeIf { it.visible }?.updateItems(currentClipboardItems)
+            return
+        }
+        if (clipboardItemsLoadJob?.isActive == true) return
+        clipboardItemsLoadJob = scope.launch {
+            val items = ensureClipboardItemsLoaded()
+            if (!isClipboardUiCurrentlyOpen()) return@launch
+            mainLayoutBinding?.keyboardSymbolViewOrNull?.updateClipboardItems(items)
+            updateFloatingClipboardItems(items)
+            clipboardFloat?.takeIf { it.visible }?.updateItems(items)
+        }
+    }
+
+    private suspend fun buildClipboardUiItems(
+        visibleHistoryList: List<ClipboardHistoryItem>,
+    ): List<ClipboardItem> {
+        return visibleHistoryList.map { entity ->
+            when (entity.itemType) {
+                ItemType.TEXT -> {
+                    ClipboardItem.Text(
+                        id = entity.id,
+                        text = entity.preview,
+                        isPinned = entity.isPinned
+                    )
+                }
+
+                ItemType.IMAGE -> {
+                    val content = clipboardHistoryRepository.getThumbnail(entity)
+                    if (content is ClipboardItem.Image) {
+                        content
+                    } else {
+                        ClipboardItem.Text(
+                            id = entity.id,
+                            text = "[画像の読み込み失敗]",
+                            isPinned = entity.isPinned
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun ensureClipboardItemsLoaded(): List<ClipboardItem> {
+        while (true) {
+            val entities = latestVisibleClipboardEntities
+            if (entities.isEmpty()) {
+                loadedClipboardEntitiesSnapshot = emptyList()
+                currentClipboardItems = emptyList()
+                return emptyList()
+            }
+            if (currentClipboardItems.isNotEmpty() && loadedClipboardEntitiesSnapshot == entities) {
+                return currentClipboardItems
+            }
+            val uiItems = buildClipboardUiItems(entities)
+            if (latestVisibleClipboardEntities != entities) {
+                continue
+            }
+            loadedClipboardEntitiesSnapshot = entities
+            currentClipboardItems = uiItems
+            return uiItems
+        }
+    }
     private var sumireSpecialKeyActionOverrides: List<SumireSpecialKeyActionOverrideEntity> =
         emptyList()
     private var sumireSpecialKeyPlacementOverrides: List<SumireSpecialKeyPlacementOverrideEntity> =
@@ -3500,7 +3616,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         fun pushDeletedText(text: String, group: Long?) {
             val previous = undoStack.peekLast() as? EditHistoryEntry.DeleteCommittedText
-            if (group != null && group == deleteGroup && previous?.direction == DeleteDirection.BeforeCursor) {
+            if (group != null && group == deleteGroup && previous?.direction == DeleteDirection.BeforeCursor &&
+                previous.deletedText.length + text.length <= MAX_GROUPED_DELETE_CHARS
+            ) {
                 undoStack.removeLast()
                 undoStack.addLast(previous.copy(deletedText = text + previous.deletedText))
                 redoStack.clear()
@@ -3513,6 +3631,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         fun push(entry: EditHistoryEntry) {
             deleteGroup = null
             undoStack.addLast(entry)
+            while (undoStack.size > MAX_HISTORY_ENTRIES) {
+                undoStack.removeFirst()
+            }
             redoStack.clear()
         }
 
@@ -3527,10 +3648,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         fun pushRedo(entry: EditHistoryEntry) {
             redoStack.addLast(entry)
+            while (redoStack.size > MAX_HISTORY_ENTRIES) {
+                redoStack.removeFirst()
+            }
         }
 
         fun pushUndoFromRedo(entry: EditHistoryEntry) {
             undoStack.addLast(entry)
+            while (undoStack.size > MAX_HISTORY_ENTRIES) {
+                undoStack.removeFirst()
+            }
+        }
+
+        companion object {
+            private const val MAX_HISTORY_ENTRIES = 100
+            private const val MAX_GROUPED_DELETE_CHARS = 16_384
         }
 
         fun clear() {
@@ -4047,6 +4179,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 touchEffectMotionEventListener = null
                 fallbackTouchTargetProvider = null
             }
+            it.binding.keyboardViewFloating.cancelTenKeyScope()
             it.binding.floatingSymbolKeyboard.release()
             it.adapter.release()
         }
@@ -5462,7 +5595,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         var createdNew: KanaKanjiConversionSession? = null
         val session = synchronized(kanaKanjiConversionSessionLock) {
             if (serviceDestroyed) return@synchronized null
-            kanaKanjiConversionSession ?: KanaKanjiConversionSession(
+            kanaKanjiConversionSession?.takeUnless { it.isClosed } ?: KanaKanjiConversionSession(
                 engine = engine,
                 backend = conversionBackend,
             ).also { s ->
@@ -5487,6 +5620,30 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         return session
+    }
+
+    private suspend fun <T> withActiveKanaKanjiConversionSession(
+        engine: KanaKanjiEngine,
+        isClosedResult: (T) -> Boolean,
+        block: suspend (KanaKanjiConversionSession) -> T,
+    ): Pair<KanaKanjiConversionSession, T>? {
+        var attempt = 0
+        while (attempt < 2) {
+            val session = getOrCreateKanaKanjiConversionSession(engine) ?: return null
+            val result = block(session)
+            if (!session.isClosed || !isClosedResult(result) || serviceDestroyed) {
+                return session to result
+            }
+            attempt += 1
+        }
+        return null
+    }
+
+    internal fun canReleaseConversionSessionForIdleMemory(): Boolean {
+        return !isInputViewActive &&
+            !isInputViewShown &&
+            inputString.value.isEmpty() &&
+            stringInTail.get().isEmpty()
     }
 
     private fun startKanaKanjiConversionSession(
@@ -8513,8 +8670,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (AppVariantConfig.hasZenz) {
             runCatching { zenzRuntimeClient.close() }
         }
+        if (AppVariantConfig.hasGemma && ::gemmaTranslationManager.isInitialized) {
+            runCatching { gemmaTranslationManager.releaseIdleRuntime() }
+        }
+        if (::clipboardHistoryRepository.isInitialized) {
+            runCatching { clipboardHistoryRepository.clearThumbnailCache() }
+        }
+        if (!isInputViewActive) {
+            withContext(Dispatchers.Main.immediate) {
+                if (!isInputViewActive && !isClipboardUiCurrentlyOpen()) {
+                    clipboardItemsLoadJob?.cancel()
+                    clipboardItemsLoadJob = null
+                    clipboardPreviewRequestId.incrementAndGet()
+                    clipboardPreviewLoadJob?.cancel()
+                    clipboardPreviewLoadJob = null
+                    loadedClipboardEntitiesSnapshot = emptyList()
+                    currentClipboardItems = emptyList()
+                    cachedClipboardPreviewItem = ClipboardItem.Empty
+                    cachedClipboardPreviewSensitive = false
+                    clipboardFloat?.updateItems(emptyList())
+                    mainLayoutBinding?.keyboardSymbolViewOrNull?.updateClipboardItems(emptyList())
+                    updateFloatingClipboardItems(emptyList())
+                }
+            }
+        }
         com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
             .releaseAllSystemDictionaries()
+        if (canReleaseConversionSessionForIdleMemory()) {
+            replaceKanaKanjiConversionSession(null)
+        }
         com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
             .trimNativeAllocator()
     }
@@ -8631,6 +8815,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (AppVariantConfig.hasZenz) {
             zenzRuntimeClient.close()
+        }
+        if (AppVariantConfig.hasGemma && ::gemmaTranslationManager.isInitialized) {
+            runCatching { gemmaTranslationManager.releaseIdleRuntimeNonBlocking() }
+        }
+        clipboardItemsLoadJob?.cancel()
+        clipboardItemsLoadJob = null
+        clipboardPreviewRequestId.incrementAndGet()
+        clipboardPreviewLoadJob?.cancel()
+        clipboardPreviewLoadJob = null
+        currentClipboardItems = emptyList()
+        latestVisibleClipboardEntities = emptyList()
+        loadedClipboardEntitiesSnapshot = emptyList()
+        cachedClipboardPreviewItem = ClipboardItem.Empty
+        cachedClipboardPreviewSensitive = false
+        if (::clipboardHistoryRepository.isInitialized) {
+            runCatching { clipboardHistoryRepository.clearThumbnailCache() }
         }
         cachedZenzModelSource = null
         cachedZenzModelSelectionVersion = null
@@ -10116,6 +10316,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floating: FloatingKeyboardLayoutBinding?,
     ) {
         if (main == null && floating == null) return
+        clearGemmaFloating()
+        floatingCursor?.stop()
+        gemmaHandwritingController?.unbindView()
         composingGuide?.stop()
         detachGeometryCandidates()
         dockedGeometryCandidateHost = null
@@ -23226,43 +23429,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             clipboardHistoryRepository.allHistory.collectLatest { historyList ->
                 cleanupExpiredClipboardItemsIfNeeded()
                 val visibleHistoryList = filterClipboardHistoryListByRetention(historyList)
-                // 1. DBモデル(軽量メタデータ)のリストからUIモデルのリストに変換する
-                //    CursorWindowクラッシュを避けるため、ここでは実データ(全文/Bitmap)を読み込まず
-                //    プレビュー用のテキストを保持させる、または ID のみの器を作る。
-                val uiItems = visibleHistoryList.map { entity ->
-                    when (entity.itemType) {
-                        ItemType.TEXT -> {
-                            // 一覧表示には DB の preview を使用する
-                            ClipboardItem.Text(
-                                id = entity.id,
-                                text = entity.preview,
-                                isPinned = entity.isPinned
-                            )
-                        }
-
-                        ItemType.IMAGE -> {
-                            // 画像の場合、一覧では Bitmap は null (または読み込み専用の器) にする
-                            // ※ 必要に応じて placeholder 用の空 Bitmap を渡すか、
-                            //    UI 側 (CustomSymbolKeyboardView) で path からロードするように変更します。
-                            val content = clipboardHistoryRepository.getThumbnail(entity)
-                            if (content is ClipboardItem.Image) {
-                                content // 正しい Bitmap が入った ClipboardItem.Image
-                            } else {
-                                ClipboardItem.Text(
-                                    id = entity.id,
-                                    text = "[画像の読み込み失敗]",
-                                    isPinned = entity.isPinned
-                                )
-                            }
-                        }
+                latestVisibleClipboardEntities = visibleHistoryList
+                if (!isClipboardUiCurrentlyOpen()) {
+                    loadedClipboardEntitiesSnapshot = emptyList()
+                    if (currentClipboardItems.isNotEmpty()) {
+                        currentClipboardItems = emptyList()
+                        clipboardFloat?.updateItems(emptyList())
+                        mainView.keyboardSymbolViewOrNull?.updateClipboardItems(emptyList())
+                        updateFloatingClipboardItems(emptyList())
                     }
+                    return@collectLatest
                 }
-
-                // 2. 最新のリストをクラスのプロパティにキャッシュする
+                val uiItems = buildClipboardUiItems(visibleHistoryList)
+                loadedClipboardEntitiesSnapshot = visibleHistoryList
                 currentClipboardItems = uiItems
                 clipboardFloat?.updateItems(uiItems)
-
-                // 3. CustomSymbolKeyboardViewの表示を更新する
                 mainView.keyboardSymbolViewOrNull?.updateClipboardItems(uiItems)
                 updateFloatingClipboardItems(uiItems)
             }
@@ -24469,26 +24650,30 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val inlineBranchCandidates = topK.candidates.take(inlineBranchCap)
         val inlineVerifyBeamWidth = minOf(conversionBeamWidth, 6)
 
-        val session = getOrCreateKanaKanjiConversionSession(engine) ?: return null
         val (originalConverted, evaluatedReadings) = withContext(kanaKanjiConversionDispatcher) {
             if (!shouldApplyCandidateResult(insertString, token)) {
                 return@withContext emptyList<Candidate>() to emptyList<ViterbiCorrectionVerifier.EvaluatedReading>()
             }
             val baseConverted = cachedExactOriginal.ifEmpty {
                 try {
-                    session.queryViterbiNBestOnly(
-                        input = insertString,
-                        n = 1,
-                        enabledDictionaryCategories = enabledDictionaryCategories,
-                        userDictionaryRepository = userDictionaryRepository,
-                        learnRepository = null,
-                        isOmissionSearchEnable = omissionSearchEnabled,
-                        enableTypoCorrectionJapaneseFlick = flickTypoEnabled,
-                        typoCorrectionOffsetScore = flickOffsetScore,
-                        omissionSearchOffsetScore = omissionOffsetScore,
-                        beamWidth = inlineVerifyBeamWidth,
-                        spatialPriors = if (flickTypoEnabled) spatialPriors else null,
-                    )
+                    withActiveKanaKanjiConversionSession(
+                        engine = engine,
+                        isClosedResult = { it.isEmpty() },
+                    ) { session ->
+                        session.queryViterbiNBestOnly(
+                            input = insertString,
+                            n = 1,
+                            enabledDictionaryCategories = enabledDictionaryCategories,
+                            userDictionaryRepository = userDictionaryRepository,
+                            learnRepository = null,
+                            isOmissionSearchEnable = omissionSearchEnabled,
+                            enableTypoCorrectionJapaneseFlick = flickTypoEnabled,
+                            typoCorrectionOffsetScore = flickOffsetScore,
+                            omissionSearchOffsetScore = omissionOffsetScore,
+                            beamWidth = inlineVerifyBeamWidth,
+                            spatialPriors = if (flickTypoEnabled) spatialPriors else null,
+                        )
+                    }?.second ?: emptyList()
                 } catch (c: CancellationException) {
                     throw c
                 } catch (_: Throwable) {
@@ -24502,18 +24687,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     return@withContext emptyList<Candidate>() to emptyList<ViterbiCorrectionVerifier.EvaluatedReading>()
                 }
                 val converted = try {
-                    session.queryViterbiNBestOnly(
-                        input = rc.reading,
-                        n = KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES,
-                        enabledDictionaryCategories = enabledDictionaryCategories,
-                        userDictionaryRepository = userDictionaryRepository,
-                        learnRepository = null,
-                        isOmissionSearchEnable = false,
-                        enableTypoCorrectionJapaneseFlick = false,
-                        typoCorrectionOffsetScore = 3000,
-                        omissionSearchOffsetScore = omissionOffsetScore,
-                        beamWidth = inlineVerifyBeamWidth,
-                    )
+                    withActiveKanaKanjiConversionSession(
+                        engine = engine,
+                        isClosedResult = { it.isEmpty() },
+                    ) { session ->
+                        session.queryViterbiNBestOnly(
+                            input = rc.reading,
+                            n = KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES,
+                            enabledDictionaryCategories = enabledDictionaryCategories,
+                            userDictionaryRepository = userDictionaryRepository,
+                            learnRepository = null,
+                            isOmissionSearchEnable = false,
+                            enableTypoCorrectionJapaneseFlick = false,
+                            typoCorrectionOffsetScore = 3000,
+                            omissionSearchOffsetScore = omissionOffsetScore,
+                            beamWidth = inlineVerifyBeamWidth,
+                        )
+                    }?.second ?: emptyList()
                 } catch (c: CancellationException) {
                     throw c
                 } catch (_: Throwable) {
@@ -24550,19 +24740,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     val list = ArrayList<Pair<String, List<Candidate>>>(shortReadings.size)
                     for (sr in shortReadings) {
                         if (!shouldApplyCandidateResult(insertString, token)) return@withContext emptyList()
-                        val conv = try {
-                            session.queryViterbiNBestOnly(
-                                input = sr,
-                                n = KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES,
-                                enabledDictionaryCategories = enabledDictionaryCategories,
-                                userDictionaryRepository = userDictionaryRepository,
-                                learnRepository = null,
-                                isOmissionSearchEnable = false,
-                                enableTypoCorrectionJapaneseFlick = false,
-                                typoCorrectionOffsetScore = 3000,
-                                omissionSearchOffsetScore = 1900,
-                                beamWidth = inlineVerifyBeamWidth,
-                            )
+                        val conv: List<Candidate> = try {
+                            withActiveKanaKanjiConversionSession(
+                                engine = engine,
+                                isClosedResult = { it.isEmpty() },
+                            ) { session ->
+                                session.queryViterbiNBestOnly(
+                                    input = sr,
+                                    n = KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES,
+                                    enabledDictionaryCategories = enabledDictionaryCategories,
+                                    userDictionaryRepository = userDictionaryRepository,
+                                    learnRepository = null,
+                                    isOmissionSearchEnable = false,
+                                    enableTypoCorrectionJapaneseFlick = false,
+                                    typoCorrectionOffsetScore = 3000,
+                                    omissionSearchOffsetScore = 1900,
+                                    beamWidth = inlineVerifyBeamWidth,
+                                )
+                            }?.second ?: emptyList()
                         } catch (c: CancellationException) {
                             throw c
                         } catch (_: Throwable) {
@@ -29691,7 +29886,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun ensureGemmaHandwritingController(): GemmaHandwritingController {
-        gemmaHandwritingController?.let { return it }
+        gemmaHandwritingController?.let { existing ->
+            mainLayoutBinding?.gemmaHandwritingKeyboardOrNull?.let(existing::bindView)
+            return existing
+        }
         return GemmaHandwritingController(
             context = this,
             gemmaManager = gemmaTranslationManager,
@@ -29969,6 +30167,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         symbolView.apply {
             setLifecycleOwner(this@IMEService)
+            setOnModeSelectedListener { mode ->
+                if (mode == SymbolMode.CLIPBOARD) {
+                    requestAsyncClipboardItemsRefresh()
+                }
+            }
             setOnReturnToTenKeyButtonClickListener(object : ReturnToTenKeyButtonClickListener {
                 override fun onClick() {
                     activateSplitView(symbolView)
@@ -30070,6 +30273,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val floatingSymbol = floatingView.floatingSymbolKeyboard
         floatingSymbol.apply {
             setLifecycleOwner(this@IMEService)
+            setOnModeSelectedListener { mode ->
+                if (mode == SymbolMode.CLIPBOARD) {
+                    requestAsyncClipboardItemsRefresh()
+                }
+            }
             setOnReturnToTenKeyButtonClickListener(object : ReturnToTenKeyButtonClickListener {
                 override fun onClick() {
                     activateSplitView(floatingSymbol)
@@ -31133,16 +31341,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 historyDeferred.await().sortedByDescending { it.timestamp }.distinctBy { it.symbol }
         }
         Timber.d("setSymbols: ${cachedEmoji?.size}")
+        val initialMode = symbolKeyboardFirstItem ?: SymbolMode.EMOJI
         ensureMainSymbolKeyboard(mainView).setSymbolLists(
             emojiList = cachedEmoji ?: emptyList(),
             emoticons = cachedEmoticons ?: emptyList(),
             symbols = cachedSymbols ?: emptyList(),
             clipBoardItems = currentClipboardItems,
             symbolsHistory = cachedClickedSymbolHistory ?: emptyList(),
-            symbolMode = symbolKeyboardFirstItem ?: SymbolMode.EMOJI,
+            symbolMode = initialMode,
             defaultEmojiSkinTone = defaultEmojiSkinTonePreference
-
         )
+        if (initialMode == SymbolMode.CLIPBOARD) {
+            requestAsyncClipboardItemsRefresh()
+        }
     }
 
     private suspend fun setSymbolsClipboard(mainView: MainLayoutBinding) {
@@ -31172,8 +31383,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             symbolsHistory = cachedClickedSymbolHistory ?: emptyList(),
             symbolMode = SymbolMode.CLIPBOARD,
             defaultEmojiSkinTone = defaultEmojiSkinTonePreference
-
         )
+        requestAsyncClipboardItemsRefresh()
     }
 
     private suspend fun setSymbolsFloating(
@@ -31205,8 +31416,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             symbolsHistory = cachedClickedSymbolHistory ?: emptyList(),
             symbolMode = initialMode,
             defaultEmojiSkinTone = defaultEmojiSkinTonePreference
-
         )
+        if (initialMode == SymbolMode.CLIPBOARD) {
+            requestAsyncClipboardItemsRefresh()
+        }
     }
 
     private fun clearSymbols() {
@@ -33635,7 +33848,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ): AppliedLivePreview? {
         if (!canRunBest1LivePreviewFastPath(insertString, mode)) return null
         val engine = awaitKanaKanjiEngineOrNull() ?: return null
-        val session = getOrCreateKanaKanjiConversionSession(engine) ?: return null
         val corrections = CandidateCorrectionPolicy.resolve(
             queryMode = mode,
             keyboardMode = qwertyMode.value,
@@ -33652,31 +33864,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             null
         }
+        val previewRequest = KanaKanjiQueryRequest(
+            input = insertString,
+            mode = mode,
+            bunsetsuSeparation = bunsetsuSeparation == true,
+            n = 1,
+            enabledDictionaryCategories = enabledDictionaryCategories,
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = learnedRepositoryForSuggestion(),
+            learningStrength = learningStrength,
+            omissionSearchEnabled = corrections.omissionEnabled,
+            typoCorrectionJapaneseFlickEnabled = corrections.japaneseFlickEnabled,
+            typoCorrectionQwertyEnglishEnabled = corrections.englishQwertyEnabled,
+            typoCorrectionOffsetScore =
+                enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 3000,
+            omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1900,
+            beamWidth = conversionBeamWidth,
+            predictionConfig = predictionConfig.copy(blockForEnglishGrammar = false),
+            spatialPriors = flickSpatialPriors,
+            expectedRevision = expectedRevision.takeIf { it > 0L }
+                ?: candidateRefreshCoordinator.requests.value.cancelRevision,
+        )
         val preview = withContext(kanaKanjiConversionDispatcher) {
             val t0 = System.nanoTime()
-            val p = session.queryBest1LivePreview(
-                KanaKanjiQueryRequest(
-                    input = insertString,
-                    mode = mode,
-                    bunsetsuSeparation = bunsetsuSeparation == true,
-                    n = 1,
-                    enabledDictionaryCategories = enabledDictionaryCategories,
-                    userDictionaryRepository = userDictionaryRepository,
-                    learnRepository = learnedRepositoryForSuggestion(),
-                    learningStrength = learningStrength,
-                    omissionSearchEnabled = corrections.omissionEnabled,
-                    typoCorrectionJapaneseFlickEnabled = corrections.japaneseFlickEnabled,
-                    typoCorrectionQwertyEnglishEnabled = corrections.englishQwertyEnabled,
-                    typoCorrectionOffsetScore =
-                        enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 3000,
-                    omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1900,
-                    beamWidth = conversionBeamWidth,
-                    predictionConfig = predictionConfig.copy(blockForEnglishGrammar = false),
-                    spatialPriors = flickSpatialPriors,
-                    expectedRevision = expectedRevision.takeIf { it > 0L }
-                        ?: candidateRefreshCoordinator.requests.value.cancelRevision,
-                )
-            )
+            val p = withActiveKanaKanjiConversionSession(
+                engine = engine,
+                isClosedResult = { it == null },
+            ) { session ->
+                session.queryBest1LivePreview(previewRequest)
+            }?.second
             FlickLatencyTelemetry.lastBest1CoreNs = System.nanoTime() - t0
             p
         } ?: return null
@@ -34849,8 +35065,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val engine = awaitKanaKanjiEngineOrNull()
             ?: return KanaKanjiQueryResult(candidates = emptyList())
         awaitSystemUserDictionaryLoad()
-        val session = getOrCreateKanaKanjiConversionSession(engine)
-            ?: return KanaKanjiQueryResult(candidates = emptyList())
         val corrections = CandidateCorrectionPolicy.resolve(
             queryMode = mode,
             keyboardMode = qwertyMode.value,
@@ -34880,35 +35094,39 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         val attachCandidateSegments = shouldCollectCandidateRubySegments() ||
             (currentInputModeForSession == InputMode.ModeJapanese && shouldStartLiveConversion(input))
-        val sessionQueryStartNs = System.nanoTime()
-        val result = session.query(
-            KanaKanjiQueryRequest(
-                input = input,
-                mode = mode,
-                bunsetsuSeparation = bunsetsuSeparation == true,
-                n = effectiveNBest,
-                enabledDictionaryCategories = enabledDictionaryCategories,
-                userDictionaryRepository = userDictionaryRepository,
-                learnRepository = learnRepository,
-                learningStrength = learningStrength,
-                omissionSearchEnabled = corrections.omissionEnabled,
-                typoCorrectionJapaneseFlickEnabled = corrections.japaneseFlickEnabled,
-                typoCorrectionQwertyEnglishEnabled = corrections.englishQwertyEnabled,
-                typoCorrectionOffsetScore =
-                    enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 3000,
-                omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1900,
-                beamWidth = conversionBeamWidth,
-                predictionConfig = predictionConfig.copy(blockForEnglishGrammar = false),
-                collectCandidateSegments =
-                    appPreference.candidate_order_override_enable_preference == true ||
-                        shouldUseBunsetsuCursorMoveSession() || attachCandidateSegments,
-                collectChunkLattice = collectChunkLatticeOverride,
-                dateCandidateConfig = dateCandidateConfig,
-                spatialPriors = flickSpatialPriors,
-                expectedRevision = expectedRevision.takeIf { it > 0L }
-                    ?: candidateRefreshCoordinator.requests.value.cancelRevision,
-            )
+        val queryRequest = KanaKanjiQueryRequest(
+            input = input,
+            mode = mode,
+            bunsetsuSeparation = bunsetsuSeparation == true,
+            n = effectiveNBest,
+            enabledDictionaryCategories = enabledDictionaryCategories,
+            userDictionaryRepository = userDictionaryRepository,
+            learnRepository = learnRepository,
+            learningStrength = learningStrength,
+            omissionSearchEnabled = corrections.omissionEnabled,
+            typoCorrectionJapaneseFlickEnabled = corrections.japaneseFlickEnabled,
+            typoCorrectionQwertyEnglishEnabled = corrections.englishQwertyEnabled,
+            typoCorrectionOffsetScore =
+                enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference ?: 3000,
+            omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1900,
+            beamWidth = conversionBeamWidth,
+            predictionConfig = predictionConfig.copy(blockForEnglishGrammar = false),
+            collectCandidateSegments =
+                appPreference.candidate_order_override_enable_preference == true ||
+                    shouldUseBunsetsuCursorMoveSession() || attachCandidateSegments,
+            collectChunkLattice = collectChunkLatticeOverride,
+            dateCandidateConfig = dateCandidateConfig,
+            spatialPriors = flickSpatialPriors,
+            expectedRevision = expectedRevision.takeIf { it > 0L }
+                ?: candidateRefreshCoordinator.requests.value.cancelRevision,
         )
+        val sessionQueryStartNs = System.nanoTime()
+        val (session, result) = withActiveKanaKanjiConversionSession(
+            engine = engine,
+            isClosedResult = { it.candidates.isEmpty() },
+        ) { activeSession ->
+            activeSession.query(queryRequest)
+        } ?: return KanaKanjiQueryResult(candidates = emptyList())
         val sessionQueryDoneNs = System.nanoTime()
         FlickLatencyTelemetry.lastSessionQueryNs = sessionQueryDoneNs - sessionQueryStartNs
         FlickLatencyTelemetry.lastResidentExactHit = session.lastResidentExactHit()

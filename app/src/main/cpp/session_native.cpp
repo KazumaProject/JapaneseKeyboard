@@ -726,7 +726,28 @@ void NativeConversionSession::reset() {
         std::vector<uint16_t>().swap(input_u16_);
         std::vector<int32_t>().swap(fallback_unknown_nid_);
         std::vector<int32_t>().swap(fallback_unknown_removed_at_pos_);
+        std::vector<int32_t>().swap(pos_node_offsets_);
+        std::vector<int32_t>().swap(beam_pos_offsets_);
+        std::vector<int32_t>().swap(tango_arena_checkpoints_);
+        std::vector<int32_t>().swap(om_yomi_checkpoints_);
+        std::vector<int32_t>().swap(exact_frontier_offsets_);
+        std::vector<int32_t>().swap(om_frontier_offsets_);
+        std::vector<uint8_t>().swap(typo_search_out_.found_at_start);
     }
+    if (dedup_stamps_.capacity() > 4096u) {
+        dedup_stamps_.assign(1024u, 0u);
+        dedup_stamps_.shrink_to_fit();
+        dedup_entries_.assign(1024u, DedupEntry{});
+        dedup_entries_.shrink_to_fit();
+        dedup_gen_ = 1u;
+        dedup_count_ = 0;
+    }
+    if (frozen_prefix_utf16_.capacity() > 1024u) std::vector<uint16_t>().swap(frozen_prefix_utf16_);
+    if (frozen_prefix_utf8_.capacity() > 2048u) std::string().swap(frozen_prefix_utf8_);
+    if (out_utf16_tmp_.capacity() > 1024u) std::vector<uint16_t>().swap(out_utf16_tmp_);
+    if (backtrack_tmp_.capacity() > 1024u) std::vector<int32_t>().swap(backtrack_tmp_);
+    if (beam_sort_tmp_.capacity() > 1024u) std::vector<int32_t>().swap(beam_sort_tmp_);
+    if (tango_tmp_.capacity() > 1024u) std::vector<uint16_t>().swap(tango_tmp_);
     node_l_.clear();
     node_r_.clear();
     node_len_.clear();
@@ -817,6 +838,9 @@ void NativeConversionSession::reset() {
     last_typo_offsets_.clear();
     last_typo_ch_.clear();
     last_typo_packed_.clear();
+    if (last_typo_offsets_.capacity() > 512u) std::vector<int32_t>().swap(last_typo_offsets_);
+    if (last_typo_ch_.capacity() > 2048u) std::vector<uint16_t>().swap(last_typo_ch_);
+    if (last_typo_packed_.capacity() > 2048u) std::vector<int32_t>().swap(last_typo_packed_);
     typo_search_out_.found_at_start.clear();
     typo_search_out_.nodes.clear();
     typo_search_out_.utf16_buf.clear();

@@ -253,6 +253,11 @@ class CandidateOrderOverrideFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        if (::itemTouchHelper.isInitialized) {
+            itemTouchHelper.attachToRecyclerView(null)
+        }
+        binding.recyclerViewCandidateOrder.adapter = null
+        binding.recyclerViewSavedCandidateOrder.adapter = null
         super.onDestroyView()
         _binding = null
     }

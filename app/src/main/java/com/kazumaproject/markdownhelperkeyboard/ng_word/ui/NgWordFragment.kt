@@ -165,7 +165,7 @@ class NgWordFragment : Fragment() {
     private fun importFromUri(uri: Uri) {
         try {
             val json = requireContext().contentResolver.openInputStream(uri)
-                ?.bufferedReader(Charsets.UTF_8)?.readText() ?: return
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return
             val list = NgWordBackup.fromJson(json)
             viewModel.insertAll(list)
             Toast.makeText(

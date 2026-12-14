@@ -313,6 +313,10 @@ class ClipboardHistoryFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        binding.recyclerViewClipboard.adapter = null
+        if (::adapter.isInitialized) {
+            adapter.clearCache()
+        }
         super.onDestroyView()
         _binding = null
     }

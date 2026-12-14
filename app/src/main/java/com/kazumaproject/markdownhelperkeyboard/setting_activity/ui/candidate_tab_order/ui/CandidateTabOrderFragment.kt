@@ -202,6 +202,10 @@ class CandidateTabOrderFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        if (::itemTouchHelper.isInitialized) {
+            itemTouchHelper.attachToRecyclerView(null)
+        }
+        binding.candidateTabOrderView.adapter = null
         super.onDestroyView()
         _binding = null
     }

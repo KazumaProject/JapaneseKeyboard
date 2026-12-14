@@ -385,7 +385,8 @@ class GojuonKeyboardView @JvmOverloads constructor(
     private val _gojuonCapsLockState = MutableStateFlow(GojuonCapsLockState())
     private val gojuonCapsLockState: StateFlow<GojuonCapsLockState> =
         _gojuonCapsLockState.asStateFlow()
-    private val uiScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var uiScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var capsLockCollectJob: Job? = null
 
     private var isDynamicColorsEnable = false
 
@@ -565,7 +566,12 @@ class GojuonKeyboardView @JvmOverloads constructor(
 
         //setMaterialYouTheme()
 
-        uiScope.launch {
+        startCapsLockCollection()
+    }
+
+    private fun startCapsLockCollection() {
+        if (capsLockCollectJob?.isActive == true) return
+        capsLockCollectJob = uiScope.launch {
             gojuonCapsLockState.collectLatest { state ->
                 Log.d("gojuonCapsLockState", "$state")
                 when (currentInputMode.get()) {
@@ -639,7 +645,7 @@ class GojuonKeyboardView @JvmOverloads constructor(
         skinId: KeyboardSkinId = KeyboardSkinId.DEFAULT
     ) {
         // メンバ変数に代入
-        if (this.keyboardSkinId != skinId) { hideAllPopWindow() }
+        hideAllPopWindow()
         if (pointerPopups.isNotEmpty()) cancelActiveTouch(KeyTouchCancelReason.PointerInterrupted)
         skinColorRestorer.beforeSkinChange(this.keyboardSkinId, skinId)
         this.keyboardSkinId = skinId
@@ -1192,7 +1198,8 @@ class GojuonKeyboardView @JvmOverloads constructor(
                         return false
                     }
                     Log.d("ACTION_DOWN: ", "${gojuonCapsLockState.value}")
-                    longPressJob = CoroutineScope(Dispatchers.Main).launch {
+                    longPressJob?.cancel()
+                    longPressJob = uiScope.launch {
                         delay(longPressTimeout)
                         if (pressedKey.key != Key.NotSelected) {
                             longPressListener?.onLongPress(pressedKey.key)
@@ -1458,7 +1465,8 @@ class GojuonKeyboardView @JvmOverloads constructor(
                             },
                         )
                         setKeyPressed()
-                        longPressJob = CoroutineScope(Dispatchers.Main).launch {
+                        longPressJob?.cancel()
+                        longPressJob = uiScope.launch {
                             delay(longPressTimeout)
                             if (pressedKey.key != Key.NotSelected) {
                                 longPressListener?.onLongPress(pressedKey.key)
@@ -1557,9 +1565,19 @@ class GojuonKeyboardView @JvmOverloads constructor(
         return false
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (uiScope.coroutineContext[Job]?.isActive != true) {
+            uiScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+        }
+        startCapsLockCollection()
+    }
+
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         release()
+        capsLockCollectJob?.cancel()
+        capsLockCollectJob = null
         uiScope.cancel()
     }
 
@@ -1743,6 +1761,8 @@ class GojuonKeyboardView @JvmOverloads constructor(
 
         pointerPopups.keys.toList().forEach(::releasePointerPopups)
         resetLongPressAction()
+        skinGuidePopup?.dismiss()
+        clearLongPressPresentation()
         resetAllKeys()
 
         if (::popupWindowActive.isInitialized) {

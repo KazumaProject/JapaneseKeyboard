@@ -1326,11 +1326,9 @@ class FindPath(
         val minRequiredNonPred = if (tailPredActive) minOf(n, if (n >= 8) 5 else 3) else 0
         val maxTailPredKept = maxOf(n, MAX_TAIL_PRED_A_STAR_RESULTS)
 
-        val lexHandle = if (lexicalScorer.isReady) lexicalScorer.nativeHandle else 0L
         if (
             sessionState?.afterForwardDpForTest == null &&
-            forwardDpTraceSink == null &&
-            (!lexicalScorer.isReady || lexHandle != 0L)
+            forwardDpTraceSink == null
         ) {
             val nativeCandidates = ConverterNativeBridge.withNativeReadLock {
                 if (connectionMatrix.isNativeHandleReleased) {
@@ -1339,7 +1337,8 @@ class FindPath(
                     )
                 }
                 val connHandle = connectionMatrix.nativeHandle
-                if (connHandle == 0L) {
+                val lexHandle = if (lexicalScorer.isReady) lexicalScorer.nativeHandle else 0L
+                if (connHandle == 0L || (lexicalScorer.isReady && lexHandle == 0L)) {
                     null
                 } else {
                     trySolveNativeViterbiAStar(

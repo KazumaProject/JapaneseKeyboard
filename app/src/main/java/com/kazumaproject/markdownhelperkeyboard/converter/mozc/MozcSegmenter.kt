@@ -14,13 +14,16 @@ class MozcSegmenter(
     @Volatile
     private var cachedNativeHandle: Long = 0L
 
+    @Volatile
+    private var nativeHandleRef: ConverterNativeBridge.OwnedNativeHandleRef? = null
+
     val nativeHandle: Long
         get() {
             if (!ConverterNativeBridge.isAvailable) return 0L
             if (nativeHandleInitialized) return cachedNativeHandle
             synchronized(this) {
                 if (nativeHandleInitialized) return cachedNativeHandle
-                cachedNativeHandle = runCatching {
+                val handle = runCatching {
                     ConverterNativeBridge.nativeCreateMozcSegmenter(
                         lNumElements = data.lNumElements,
                         lTable = data.lTable,
@@ -29,10 +32,27 @@ class MozcSegmenter(
                         boundaryData = data.boundaryData,
                     )
                 }.getOrDefault(0L)
+                cachedNativeHandle = handle
+                nativeHandleRef = ConverterNativeBridge.trackOwnedNativeHandle(
+                    owner = this,
+                    handle = handle,
+                    releaser = ConverterNativeBridge::nativeReleaseMozcSegmenter,
+                )
                 nativeHandleInitialized = true
                 return cachedNativeHandle
             }
         }
+
+    fun releaseNativeHandle() {
+        val ref = synchronized(this) {
+            val current = nativeHandleRef
+            nativeHandleRef = null
+            cachedNativeHandle = 0L
+            nativeHandleInitialized = true
+            current
+        }
+        ConverterNativeBridge.releaseTrackedNativeHandle(ref)
+    }
     fun isBoundary(
         left: Node,
         right: Node,

@@ -163,6 +163,7 @@ class GemmaImeMediaPanelController(
         if (!state.visible) return
         cancelActiveWork()
         deleteOwnedMedia(state.mediaPath)
+        binding.imagePreview.setImageDrawable(null)
         state = GemmaImeMediaState.Hidden
         binding.root.isVisible = false
         callbacks.onVisibilityChanged(false)
@@ -172,6 +173,7 @@ class GemmaImeMediaPanelController(
     fun destroy() {
         cancelActiveWork()
         deleteOwnedMedia(state.mediaPath)
+        binding.imagePreview.setImageDrawable(null)
         state = GemmaImeMediaState.Hidden
         (binding.root.parent as? ViewGroup)?.removeView(binding.root)
         controllerScope.cancel()
@@ -530,30 +532,35 @@ class GemmaImeMediaPanelController(
             }
             val finalDurationSeconds = elapsedRecordingSeconds()
             rawFile.delete()
-            withContext(Dispatchers.Main.immediate) {
-                if (!state.visible || state.modality != GemmaInputModality.AUDIO) {
-                    wavFile.delete()
-                    return@withContext
+            try {
+                withContext(Dispatchers.Main.immediate) {
+                    if (!state.visible || state.modality != GemmaInputModality.AUDIO) {
+                        wavFile.delete()
+                        return@withContext
+                    }
+                    finalized.onSuccess {
+                        recordedDurationSeconds = finalDurationSeconds
+                        state = state.copy(
+                            phase = GemmaImeMediaPhase.READY,
+                            mediaPath = it.absolutePath,
+                            status = context.getString(
+                                R.string.gemma_audio_recorded,
+                                recordedDurationSeconds,
+                            ),
+                            error = null,
+                        )
+                    }.onFailure {
+                        wavFile.delete()
+                        showRecordingError(
+                            it.localizedMessage
+                                ?: context.getString(R.string.gemma_audio_unavailable),
+                        )
+                    }
+                    render()
                 }
-                finalized.onSuccess {
-                    recordedDurationSeconds = finalDurationSeconds
-                    state = state.copy(
-                        phase = GemmaImeMediaPhase.READY,
-                        mediaPath = it.absolutePath,
-                        status = context.getString(
-                            R.string.gemma_audio_recorded,
-                            recordedDurationSeconds,
-                        ),
-                        error = null,
-                    )
-                }.onFailure {
-                    wavFile.delete()
-                    showRecordingError(
-                        it.localizedMessage
-                            ?: context.getString(R.string.gemma_audio_unavailable),
-                    )
-                }
-                render()
+            } catch (e: CancellationException) {
+                wavFile.delete()
+                throw e
             }
         }
         recordingTickerJob = controllerScope.launch {

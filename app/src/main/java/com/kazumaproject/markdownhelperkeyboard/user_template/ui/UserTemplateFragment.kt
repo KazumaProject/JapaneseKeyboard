@@ -471,6 +471,7 @@ class UserTemplateFragment : Fragment() {
 
     override fun onDestroyView() {
         binding.userTemplateFastScroller.detachFromRecyclerView()
+        binding.recyclerViewUserWords.adapter = null
         super.onDestroyView()
         _binding = null
     }

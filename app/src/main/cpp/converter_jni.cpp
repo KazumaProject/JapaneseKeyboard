@@ -1663,6 +1663,16 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         if (wrapper->session) wrapper->session->reset();
         wrapper->rich_scratch.clear();
         wrapper->rich_scratch.shrinkIfOversized();
+        wrapper->result_scratch.utf16_buf.clear();
+        wrapper->result_scratch.offsets.clear();
+        wrapper->result_scratch.costs.clear();
+        if (wrapper->result_scratch.utf16_buf.capacity() > 16384u) {
+            std::vector<uint16_t>().swap(wrapper->result_scratch.utf16_buf);
+        }
+        if (wrapper->result_scratch.offsets.capacity() > 1024u) {
+            std::vector<int32_t>().swap(wrapper->result_scratch.offsets);
+            std::vector<int32_t>().swap(wrapper->result_scratch.costs);
+        }
     }
 }
 
@@ -1697,46 +1707,80 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
 
     const jsize count = static_cast<jsize>(res.costs.size());
     jclass str_cls = g_string_cls ? g_string_cls : env->FindClass("java/lang/String");
-    jclass obj_cls = g_object_cls ? g_object_cls : env->FindClass("java/lang/Object");
-    if (!str_cls || !obj_cls) return nullptr;
-
-    jobjectArray j_surfaces = env->NewObjectArray(count, str_cls, nullptr);
-    jintArray j_costs = env->NewIntArray(count);
-    jlongArray j_stats = env->NewLongArray(5);
-    if (!j_surfaces || !j_costs || !j_stats) return nullptr;
-
-    for (jsize i = 0; i < count; ++i) {
-        const int32_t s0 = res.offsets[static_cast<size_t>(i)];
-        const int32_t s1 = res.offsets[static_cast<size_t>(i + 1)];
-        jstring s = env->NewString(
-            reinterpret_cast<const jchar*>(res.utf16_buf.data() + s0),
-            static_cast<jsize>(s1 - s0)
-        );
-        env->SetObjectArrayElement(j_surfaces, i, s);
-        env->DeleteLocalRef(s);
+    if (!str_cls || env->ExceptionCheck()) {
+        if (!g_string_cls && str_cls) env->DeleteLocalRef(str_cls);
+        return nullptr;
     }
-    if (count > 0) {
+    jclass obj_cls = g_object_cls ? g_object_cls : env->FindClass("java/lang/Object");
+    if (!obj_cls || env->ExceptionCheck()) {
+        if (!g_string_cls) env->DeleteLocalRef(str_cls);
+        if (!g_object_cls && obj_cls) env->DeleteLocalRef(obj_cls);
+        return nullptr;
+    }
+
+    bool ok = true;
+    jobjectArray j_surfaces = env->NewObjectArray(count, str_cls, nullptr);
+    if (!j_surfaces || env->ExceptionCheck()) ok = false;
+    jintArray j_costs = ok ? env->NewIntArray(count) : nullptr;
+    if (ok && (!j_costs || env->ExceptionCheck())) ok = false;
+    jlongArray j_stats = ok ? env->NewLongArray(5) : nullptr;
+    if (ok && (!j_stats || env->ExceptionCheck())) ok = false;
+
+    if (ok) {
+        for (jsize i = 0; i < count; ++i) {
+            const int32_t s0 = res.offsets[static_cast<size_t>(i)];
+            const int32_t s1 = res.offsets[static_cast<size_t>(i + 1)];
+            jstring s = env->NewString(
+                reinterpret_cast<const jchar*>(res.utf16_buf.data() + s0),
+                static_cast<jsize>(s1 - s0)
+            );
+            if (!s || env->ExceptionCheck()) {
+                if (s) env->DeleteLocalRef(s);
+                ok = false;
+                break;
+            }
+            env->SetObjectArrayElement(j_surfaces, i, s);
+            env->DeleteLocalRef(s);
+        }
+    }
+    if (ok && count > 0) {
         env->SetIntArrayRegion(j_costs, 0, count, reinterpret_cast<const jint*>(res.costs.data()));
     }
-    jlong stats[5] = {
-        static_cast<jlong>(search_ns),
-        static_cast<jlong>(fwd_ns),
-        static_cast<jlong>(res.solve_ns),
-        static_cast<jlong>(res.confluence_pos),
-        static_cast<jlong>(wrapper->session->residentMemoryBytes())
-    };
-    env->SetLongArrayRegion(j_stats, 0, 5, stats);
+    if (ok) {
+        jlong stats[5] = {
+            static_cast<jlong>(search_ns),
+            static_cast<jlong>(fwd_ns),
+            static_cast<jlong>(res.solve_ns),
+            static_cast<jlong>(res.confluence_pos),
+            static_cast<jlong>(wrapper->session->residentMemoryBytes())
+        };
+        env->SetLongArrayRegion(j_stats, 0, 5, stats);
+    }
 
-    jobjectArray ret = env->NewObjectArray(3, obj_cls, nullptr);
-    if (!ret) return nullptr;
-    env->SetObjectArrayElement(ret, 0, j_surfaces);
-    env->SetObjectArrayElement(ret, 1, j_costs);
-    env->SetObjectArrayElement(ret, 2, j_stats);
-    env->DeleteLocalRef(j_surfaces);
-    env->DeleteLocalRef(j_costs);
-    env->DeleteLocalRef(j_stats);
+    jobjectArray ret = nullptr;
+    if (ok) {
+        ret = env->NewObjectArray(3, obj_cls, nullptr);
+        if (!ret || env->ExceptionCheck()) {
+            if (ret) {
+                env->DeleteLocalRef(ret);
+                ret = nullptr;
+            }
+        } else {
+            env->SetObjectArrayElement(ret, 0, j_surfaces);
+            env->SetObjectArrayElement(ret, 1, j_costs);
+            env->SetObjectArrayElement(ret, 2, j_stats);
+        }
+    }
+    if (j_surfaces) env->DeleteLocalRef(j_surfaces);
+    if (j_costs) env->DeleteLocalRef(j_costs);
+    if (j_stats) env->DeleteLocalRef(j_stats);
     if (!g_string_cls) env->DeleteLocalRef(str_cls);
     if (!g_object_cls) env->DeleteLocalRef(obj_cls);
+    if (res.utf16_buf.capacity() > 16384u) {
+        std::vector<uint16_t>().swap(res.utf16_buf);
+        std::vector<int32_t>().swap(res.offsets);
+        std::vector<int32_t>().swap(res.costs);
+    }
     return ret;
 }
 

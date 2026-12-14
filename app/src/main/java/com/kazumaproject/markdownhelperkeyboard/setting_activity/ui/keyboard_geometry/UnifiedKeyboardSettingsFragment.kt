@@ -93,16 +93,26 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
     private var loadJob: Job? = null
     private var size = IndependentKeyboardSize()
     private var geometry = KeyboardGeometryPreference()
-    private lateinit var preview: GeometryPreview
-    private lateinit var handles: SizeHandles
-    private lateinit var previewFrame: FrameLayout
-    private lateinit var previewHolder: HorizontalScrollView
-    private lateinit var body: LinearLayout
-    private lateinit var customBox: LinearLayout
-    private lateinit var warning: TextView
-    private lateinit var effectiveHeight: TextView
-    private lateinit var screen: FrameLayout
-    private lateinit var normalScroll: ScrollView
+    private var _preview: GeometryPreview? = null
+    private var _handles: SizeHandles? = null
+    private var _previewFrame: FrameLayout? = null
+    private var _previewHolder: HorizontalScrollView? = null
+    private var _body: LinearLayout? = null
+    private var _customBox: LinearLayout? = null
+    private var _warning: TextView? = null
+    private var _effectiveHeight: TextView? = null
+    private var _screen: FrameLayout? = null
+    private var _normalScroll: ScrollView? = null
+    private val preview get() = _preview!!
+    private val handles get() = _handles!!
+    private val previewFrame get() = _previewFrame!!
+    private val previewHolder get() = _previewHolder!!
+    private val body get() = _body!!
+    private val customBox get() = _customBox!!
+    private val warning get() = _warning!!
+    private val effectiveHeight get() = _effectiveHeight!!
+    private val screen get() = _screen!!
+    private val normalScroll get() = _normalScroll!!
     private var editLayer: View? = null
     private var editMode: SizeEditMode? = null
     private var pendingEditMode: SizeEditMode? = null
@@ -197,25 +207,25 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
             setText(R.string.keyboard_layout_split_settings)
             setOnClickListener { navigateSafely(R.id.splitKeyboardPreferenceFragment) }
         })
-        customBox = section()
+        _customBox = section()
         customBox.isVisible = type == PreviewKeyboard.CUSTOM
-        previewFrame = UnscaledPreviewFrame(ctx) { previewScreenWidth() }
-        previewHolder = HorizontalScrollView(ctx).apply {
+        _previewFrame = UnscaledPreviewFrame(ctx) { previewScreenWidth() }
+        _previewHolder = HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
             addView(previewFrame, ViewGroup.LayoutParams(previewScreenWidth(), ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         page.addView(previewHolder, LinearLayout.LayoutParams(-1, -2))
         val below = section()
-        effectiveHeight = TextView(ctx).also(below::addView)
+        _effectiveHeight = TextView(ctx).also(below::addView)
         below.addView(TextView(ctx).apply { setText(R.string.keyboard_layout_drag_hint); setPadding(0, dp(4), 0, dp(8)) })
-        body = LinearLayout(ctx).apply { this.orientation = LinearLayout.VERTICAL }
+        _body = LinearLayout(ctx).apply { this.orientation = LinearLayout.VERTICAL }
         below.addView(body)
-        warning = TextView(ctx).apply { setPadding(0, dp(8), 0, dp(8)) }
+        _warning = TextView(ctx).apply { setPadding(0, dp(8), 0, dp(8)) }
         below.addView(warning)
         loadValues(); rebuildPreview(); buildBody()
         initialized = true
-        normalScroll = ScrollView(ctx).apply { isFillViewport = true; addView(page) }
-        screen = FrameLayout(ctx).apply { addView(normalScroll, FrameLayout.LayoutParams(-1, -1)) }
+        _normalScroll = ScrollView(ctx).apply { isFillViewport = true; addView(page) }
+        _screen = FrameLayout(ctx).apply { addView(normalScroll, FrameLayout.LayoutParams(-1, -1)) }
         if (!draftMode) return screen
         return LinearLayout(ctx).apply {
             this.orientation = LinearLayout.VERTICAL
@@ -250,9 +260,12 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
 
     override fun onDestroyView() {
         if (editMode != null && actionBarWasVisible) (activity as? AppCompatActivity)?.supportActionBar?.show()
-        editMode = null; initialized = false; loadJob?.cancel(); backCallback = null
+        editMode = null; editLayer = null; initialized = false; loadJob?.cancel(); backCallback = null
         applyDraftButton = null; discardDraftButton = null
         draftFooter = null
+        _preview = null; _handles = null; _previewFrame = null; _previewHolder = null
+        _body = null; _customBox = null; _warning = null; _effectiveHeight = null
+        _screen = null; _normalScroll = null
         super.onDestroyView()
     }
 
@@ -291,29 +304,29 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         geometry = geometryTarget()?.let { geometries.read(it, landscape) } ?: KeyboardGeometryPreference()
     }
     private fun rebuildPreview() {
-        if (!::previewFrame.isInitialized) return
+        if (_previewFrame == null) return
         (previewFrame.parent as? HorizontalScrollView)?.let {
             previewFrame.layoutParams = previewFrame.layoutParams.apply { width = previewScreenWidth() }
         }
         previewFrame.removeAllViews()
-        preview = GeometryPreview(requireContext(), type).apply { id = R.id.keyboard_layout_preview }
+        _preview = GeometryPreview(requireContext(), type).apply { id = R.id.keyboard_layout_preview }
         val updatedPreview = preview
         preview.onPresentationLayout = {
-            if (updatedPreview === preview && ::effectiveHeight.isInitialized) {
+            if (updatedPreview === _preview && _effectiveHeight != null) {
                 val heightDp = (requireNotNull(preview.bodyHeight()) / resources.displayMetrics.density).roundToInt()
                 effectiveHeight.text = getString(R.string.keyboard_layout_effective_height, heightDp)
                 // Post the layout request: changing another child's size during layout can
                 // otherwise be ignored, leaving a zero-height, untouchable overlay.
                 val expectedHeight = updatedPreview.height
                 updatedPreview.post {
-                    if (updatedPreview === preview && ::handles.isInitialized && handles.layoutParams.height != expectedHeight) {
+                    if (updatedPreview === _preview && _handles != null && handles.layoutParams.height != expectedHeight) {
                         handles.layoutParams = handles.layoutParams.apply { height = expectedHeight }
                     }
                 }
             }
         }
         previewFrame.addView(preview, FrameLayout.LayoutParams(-1, -2))
-        handles = SizeHandles(requireContext(), preview, { size }, { updateSize(it, false) }, { updateSize(it, true) }).apply {
+        _handles = SizeHandles(requireContext(), preview, { size }, { updateSize(it, false) }, { updateSize(it, true) }).apply {
             id = R.id.keyboard_layout_handles
             mode = editMode
             isVisible = editMode != null && (type != PreviewKeyboard.CUSTOM || customLayout != null)
@@ -324,10 +337,10 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         updatePreview()
     }
     private fun updatePreview() {
-        if (!::preview.isInitialized) return
+        if (_preview == null) return
         preview.update(geometry, landscape, size.widthPercent.coerceIn(1, 100), size.positionEnd, size, customLayout)
         handles.invalidate()
-        if (::warning.isInitialized) updateWarning()
+        if (_warning != null) updateWarning()
     }
     private fun updateSize(next: IndependentKeyboardSize, save: Boolean) {
         size = next
@@ -358,7 +371,7 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         loadValues(); rebuildPreview(); buildBody(); updateDraftButtons()
     }
     private fun buildBody() {
-        if (!::body.isInitialized) return
+        if (_body == null) return
         body.removeAllViews()
         buildSizeBody()
         updateWarning()
@@ -461,7 +474,7 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         buildBody(); updatePreview()
     }
     private fun updateWarning() {
-        if (!::warning.isInitialized) return
+        if (_warning == null) return
         val metrics = resources.displayMetrics
         val screen = if (landscape) max(metrics.widthPixels, metrics.heightPixels) else min(metrics.widthPixels, metrics.heightPixels)
         val available = (screen - (size.marginStartDp + size.marginEndDp).coerceAtLeast(0) * metrics.density).coerceAtLeast(1f)
@@ -572,7 +585,7 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         customBox.addView(spinner)
     }
     private fun loadSelectedCustom() {
-        loadJob?.cancel(); customLayout = null; if (::handles.isInitialized) { handles.isVisible = false; updatePreview(); buildBody() }
+        loadJob?.cancel(); customLayout = null; if (_handles != null) { handles.isVisible = false; updatePreview(); buildBody() }
         val selected = layouts.firstOrNull { it.stableId == selectedCustomId } ?: run {
             if (editMode != null) leaveEditor()
             return

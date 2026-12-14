@@ -571,6 +571,7 @@ class UserDictionaryFragment : Fragment() {
 
     override fun onDestroyView() {
         binding.userDictionaryFastScroller.detachFromRecyclerView()
+        binding.recyclerViewUserWords.adapter = null
         super.onDestroyView()
         _binding = null
     }

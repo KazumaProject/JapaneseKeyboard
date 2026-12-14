@@ -36,6 +36,19 @@ internal class GemmaFloatingWindow(
     private data class Content(val input: GemmaFloatingInput, val text: String, val processing: Boolean)
     private var result: Content? = null
     private val layoutListener = ViewTreeObserver.OnPreDrawListener { refresh(); true }
+    private var observedTree: ViewTreeObserver? = null
+    private val attachListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) { observeLayout(view); refresh() }
+        override fun onViewDetachedFromWindow(view: View) { observeLayout(null); dismiss() }
+    }
+
+    private fun observeLayout(view: View?) {
+        val next = view?.takeIf { it.isAttachedToWindow }?.viewTreeObserver
+        if (observedTree === next) return
+        observedTree?.takeIf { it.isAlive }?.removeOnPreDrawListener(layoutListener)
+        observedTree = next
+        next?.addOnPreDrawListener(layoutListener)
+    }
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
 
     fun show(input: GemmaFloatingInput?, text: String?) {
@@ -53,7 +66,8 @@ internal class GemmaFloatingWindow(
         if (host !== next) {
             detach()
             host = next
-            next?.viewTreeObserver?.addOnPreDrawListener(layoutListener)
+            next?.addOnAttachStateChangeListener(attachListener)
+            observeLayout(next)
         }
         refresh()
     }
@@ -64,6 +78,8 @@ internal class GemmaFloatingWindow(
     }
 
     private fun detach() {
+        host?.removeOnAttachStateChangeListener(attachListener)
+        observeLayout(null)
         host?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnPreDrawListener(layoutListener)
         host = null
         dismiss()
@@ -87,7 +103,8 @@ internal class GemmaFloatingWindow(
         if (view !== host) {
             detach()
             host = view
-            view.viewTreeObserver.addOnPreDrawListener(layoutListener)
+            view.addOnAttachStateChangeListener(attachListener)
+            observeLayout(view)
         }
         val area = coordinates.safeArea(view)
         val location = IntArray(2).also(view::getLocationOnScreen)

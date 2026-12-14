@@ -12,6 +12,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -39,12 +40,16 @@ class GemmaRuntimeClient @Inject constructor(
     private val connectionMutex = Mutex()
     private val operationMutex = Mutex()
     private val nextRequestId = AtomicLong(1L)
+    private val stateLock = Any()
 
     @Volatile
     private var runtime: IGemmaRuntime? = null
 
     @Volatile
     private var binding: CompletableDeferred<IGemmaRuntime>? = null
+
+    @Volatile
+    private var serviceBound = false
 
     @Volatile
     private var activeRequestId: Long = NO_REQUEST
@@ -69,19 +74,38 @@ class GemmaRuntimeClient @Inject constructor(
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val connected = IGemmaRuntime.Stub.asInterface(service)
-            runtime = connected
-            binding?.complete(connected)
-            binding = null
+            val pendingToCancel: CompletableDeferred<IGemmaRuntime>?
+            val pendingToComplete: CompletableDeferred<IGemmaRuntime>?
+            synchronized(stateLock) {
+                if (!serviceBound) {
+                    // Stale callback arriving after disconnect/timeout already unbound.
+                    pendingToCancel = binding
+                    pendingToComplete = null
+                    binding = null
+                } else {
+                    runtime = connected
+                    pendingToComplete = binding
+                    pendingToCancel = null
+                    binding = null
+                }
+            }
+            pendingToCancel?.cancel()
+            pendingToComplete?.complete(connected)
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            runtime = null
-            initializedBinder = null
-            binding?.completeExceptionally(GemmaProcessException("AI process disconnected."))
-            binding = null
-            activeCompletion?.completeExceptionally(
-                GemmaProcessException("AI process disconnected."),
-            )
+            val error = GemmaProcessException("AI process disconnected.")
+            val pendingToFail: CompletableDeferred<IGemmaRuntime>?
+            val completionToFail: CompletableDeferred<String>?
+            synchronized(stateLock) {
+                runtime = null
+                initializedBinder = null
+                pendingToFail = binding
+                binding = null
+                completionToFail = activeCompletion
+            }
+            pendingToFail?.completeExceptionally(error)
+            completionToFail?.completeExceptionally(error)
         }
 
         override fun onBindingDied(name: ComponentName?) {
@@ -89,9 +113,15 @@ class GemmaRuntimeClient @Inject constructor(
         }
 
         override fun onNullBinding(name: ComponentName?) {
-            runtime = null
-            binding?.completeExceptionally(GemmaProcessException("AI runtime is unavailable."))
-            binding = null
+            val error = GemmaProcessException("AI runtime is unavailable.")
+            val pendingToFail: CompletableDeferred<IGemmaRuntime>?
+            synchronized(stateLock) {
+                runtime = null
+                initializedBinder = null
+                pendingToFail = binding
+                binding = null
+            }
+            pendingToFail?.completeExceptionally(error)
         }
     }
 
@@ -306,50 +336,186 @@ class GemmaRuntimeClient @Inject constructor(
         }
     }
 
+    /**
+     * Unloads the remote `:gemma` model and unbinds the service when no operation is active,
+     * preserving [initializationConfig], [modalityFlags], and [modelName] so UI capabilities stay
+     * available and the next request transparently reconnects and reloads the model.
+     */
+    suspend fun releaseResidentIfIdle(): Boolean {
+        if (voiceRequest || activeRequestId != NO_REQUEST) return false
+        if (!operationMutex.tryLock()) return false
+        return try {
+            if (voiceRequest || activeRequestId != NO_REQUEST) return false
+            val hasConnection = synchronized(stateLock) {
+                serviceBound || runtime != null || binding != null
+            }
+            if (!hasConnection) return false
+            residentConfig = null
+            initializedBinder = null
+            runCatching { runtime?.closeEngine() }
+            disconnect()
+            true
+        } finally {
+            operationMutex.unlock()
+        }
+    }
+
+    /**
+     * Non-blocking variant for synchronous teardown hooks such as `IMEService.onDestroy()`.
+     * Skips teardown if another caller (e.g., Settings UI or active voice/inference) holds
+     * [operationMutex] or has an active request in flight.
+     */
+    fun releaseResidentIfIdleNonBlocking(): Boolean {
+        if (voiceRequest || activeRequestId != NO_REQUEST) return false
+        if (!operationMutex.tryLock()) return false
+        return try {
+            if (voiceRequest || activeRequestId != NO_REQUEST) return false
+            val (currentRuntime, shouldUnbind, pendingToCancel) = synchronized(stateLock) {
+                val r = runtime
+                val wasBound = serviceBound
+                val b = binding
+                if (!wasBound && r == null && b == null) {
+                    return false
+                }
+                runtime = null
+                binding = null
+                serviceBound = false
+                initializedBinder = null
+                residentConfig = null
+                Triple(r, wasBound, b)
+            }
+            pendingToCancel?.cancel()
+            runCatching { currentRuntime?.closeEngine() }
+            if (shouldUnbind) {
+                runCatching { context.unbindService(serviceConnection) }
+            }
+            true
+        } finally {
+            operationMutex.unlock()
+        }
+    }
+
     private suspend fun connect(): IGemmaRuntime {
         runtime?.takeIf { it.asBinder().isBinderAlive }?.let { return it }
-        runtime = null
-        initializedBinder = null
         if (!AppVariantConfig.hasGemma) {
             throw GemmaProcessException("AI is not included in this app edition.")
         }
         return connectionMutex.withLock {
-            runtime?.takeIf { it.asBinder().isBinderAlive }?.let { return@withLock it }
-            runtime = null
-            initializedBinder = null
-            val pending = binding ?: CompletableDeferred<IGemmaRuntime>().also { binding = it }
-            if (!pending.isCompleted && binding === pending) {
-                val intent = Intent().apply {
-                    component = ComponentName(
-                        context.packageName,
-                        GEMMA_SERVICE_CLASS_NAME,
-                    )
-                }
-                val didBind = withContext(Dispatchers.Main.immediate) {
-                    context.bindService(
-                        intent,
-                        serviceConnection,
-                        Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
-                    )
-                }
-                if (!didBind) {
-                    binding = null
-                    pending.completeExceptionally(
-                        GemmaProcessException("Could not bind to the AI runtime."),
-                    )
+            var initiatedNewBind = false
+            var hadStaleBinding = false
+            val pending = synchronized(stateLock) {
+                runtime?.takeIf { it.asBinder().isBinderAlive }?.let { return@withLock it }
+                runtime = null
+                initializedBinder = null
+                val existing = binding
+                if (existing != null && !existing.isCompleted) {
+                    existing
+                } else {
+                    initiatedNewBind = true
+                    hadStaleBinding = serviceBound
+                    if (hadStaleBinding) serviceBound = false
+                    CompletableDeferred<IGemmaRuntime>().also { binding = it }
                 }
             }
-            withTimeout(BIND_TIMEOUT_MS) { pending.await() }
+            try {
+                if (initiatedNewBind) {
+                    if (hadStaleBinding) {
+                        withContext(NonCancellable + Dispatchers.Main.immediate) {
+                            runCatching { context.unbindService(serviceConnection) }
+                        }
+                    }
+                    val intent = Intent().apply {
+                        component = ComponentName(
+                            context.packageName,
+                            GEMMA_SERVICE_CLASS_NAME,
+                        )
+                    }
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
+                        val canBind = synchronized(stateLock) {
+                            if (binding !== pending) {
+                                false
+                            } else {
+                                // Mark bound before bindService() so synchronous or immediate
+                                // onServiceConnected callbacks observe serviceBound == true.
+                                serviceBound = true
+                                true
+                            }
+                        }
+                        if (!canBind) return@withContext
+                        val didBind = try {
+                            context.bindService(
+                                intent,
+                                serviceConnection,
+                                Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
+                            )
+                        } catch (t: Throwable) {
+                            synchronized(stateLock) {
+                                serviceBound = false
+                                if (binding === pending) binding = null
+                            }
+                            throw t
+                        }
+                        var unbindImmediately = false
+                        var bindFailed = false
+                        synchronized(stateLock) {
+                            if (didBind) {
+                                if (!serviceBound && runtime == null) {
+                                    unbindImmediately = true
+                                }
+                            } else {
+                                serviceBound = false
+                                if (binding === pending) binding = null
+                                bindFailed = true
+                            }
+                        }
+                        if (bindFailed) {
+                            pending.completeExceptionally(
+                                GemmaProcessException("Could not bind to the AI runtime."),
+                            )
+                        }
+                        if (unbindImmediately) {
+                            runCatching { context.unbindService(serviceConnection) }
+                        }
+                    }
+                }
+                withTimeout(BIND_TIMEOUT_MS) { pending.await() }
+            } catch (error: Throwable) {
+                val shouldUnbind = synchronized(stateLock) {
+                    if (binding === pending) binding = null
+                    if (runtime == null && serviceBound) {
+                        serviceBound = false
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldUnbind) {
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
+                        runCatching { context.unbindService(serviceConnection) }
+                    }
+                }
+                throw error
+            }
         }
     }
 
     private suspend fun disconnect() {
-        if (runtime == null && binding == null) return
-        withContext(Dispatchers.Main.immediate) {
-            runCatching { context.unbindService(serviceConnection) }
+        val (shouldUnbind, pendingToCancel) = synchronized(stateLock) {
+            val wasBound = serviceBound
+            val b = binding
+            if (!wasBound && runtime == null && b == null) return
+            runtime = null
+            binding = null
+            serviceBound = false
+            initializedBinder = null
+            wasBound to b
         }
-        runtime = null
-        binding = null
+        pendingToCancel?.cancel()
+        if (shouldUnbind) {
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                runCatching { context.unbindService(serviceConnection) }
+            }
+        }
     }
 
     companion object {

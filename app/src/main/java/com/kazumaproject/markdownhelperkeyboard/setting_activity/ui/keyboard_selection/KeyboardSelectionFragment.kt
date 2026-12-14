@@ -129,7 +129,12 @@ class KeyboardSelectionFragment : Fragment() {
             } else false
         }, viewLifecycleOwner, Lifecycle.State.RESUMED)
     }
-    override fun onDestroyView() { itemTouchHelper.attachToRecyclerView(null); _binding = null; super.onDestroyView() }
+    override fun onDestroyView() {
+        itemTouchHelper.attachToRecyclerView(null)
+        binding.keyboardSelectionView.adapter = null
+        _binding = null
+        super.onDestroyView()
+    }
 }
 
 fun Context.getKeyboardDisplayName(keyboardType: KeyboardType): String = getString(when (keyboardType) {

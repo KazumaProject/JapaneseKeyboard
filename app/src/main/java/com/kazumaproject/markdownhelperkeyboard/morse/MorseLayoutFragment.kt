@@ -20,11 +20,16 @@ import com.kazumaproject.morse_keyboard.MorseKeyboardView
 
 /** Changes are saved immediately and use the same view as the running IME. */
 class MorseLayoutFragment : Fragment() {
-    private lateinit var preview: MorseKeyboardView
-    private lateinit var selectedLabel: TextView
-    private lateinit var remove: MaterialButton
-    private lateinit var reverse: MaterialSwitch
-    private lateinit var placement: MaterialButton
+    private var _preview: MorseKeyboardView? = null
+    private var _selectedLabel: TextView? = null
+    private var _remove: MaterialButton? = null
+    private var _reverse: MaterialSwitch? = null
+    private var _placement: MaterialButton? = null
+    private val preview get() = _preview!!
+    private val selectedLabel get() = _selectedLabel!!
+    private val remove get() = _remove!!
+    private val reverse get() = _reverse!!
+    private val placement get() = _placement!!
     private var selected = MorseControl.BOUNDARY
     private val store get() = MorsePreferences(requireContext())
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -35,7 +40,7 @@ class MorseLayoutFragment : Fragment() {
         val context = requireContext()
         val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(24)) }
         body.addView(TextView(context).apply { setText(R.string.morse_layout_editor_help); textSize = 15f })
-        preview = MorseKeyboardView(context).apply {
+        _preview = MorseKeyboardView(context).apply {
             inputAllowed = { false }
             onControlSelected = { selected = it; render() }
             onControlMove = { source, group ->
@@ -58,9 +63,9 @@ class MorseLayoutFragment : Fragment() {
             }
         }
         body.addView(preview, LinearLayout.LayoutParams(-1, dp(240)).apply { topMargin = dp(12); bottomMargin = dp(12) })
-        selectedLabel = TextView(context).apply { textSize = 19f }
+        _selectedLabel = TextView(context).apply { textSize = 19f }
         body.addView(selectedLabel)
-        remove = MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { setText(R.string.morse_hide_key); setOnClickListener {
+        _remove = MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { setText(R.string.morse_hide_key); setOnClickListener {
             val layout = store.controlLayout()
             save(layout.copy(rows = layout.rows.map { it - selected }.filter { it.isNotEmpty() }))
             selected = MorseControl.BOUNDARY; render()
@@ -78,10 +83,10 @@ class MorseLayoutFragment : Fragment() {
                 save(layout.copy(rows = rows))
             }.show()
         } })
-        reverse = MaterialSwitch(context).apply { setText(R.string.morse_reverse_title); setOnCheckedChangeListener { _, checked ->
+        _reverse = MaterialSwitch(context).apply { setText(R.string.morse_reverse_title); setOnCheckedChangeListener { _, checked ->
             store.saveReverse(checked); render()
         } }
-        placement = MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { isAllCaps = false; setOnClickListener {
+        _placement = MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { isAllCaps = false; setOnClickListener {
             val options = resources.getStringArray(R.array.morse_control_placements)
             AlertDialog.Builder(context).setTitle(R.string.morse_control_placement)
                 .setSingleChoiceItems(options, store.controlLayout().placement.ordinal) { dialog, index ->
@@ -119,5 +124,13 @@ class MorseLayoutFragment : Fragment() {
     }
     private fun full() = Toast.makeText(requireContext(), R.string.morse_layout_full, Toast.LENGTH_SHORT).show()
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putString("selected", selected.name) }
-    override fun onDestroyView() { preview.cancelInput(); super.onDestroyView() }
+    override fun onDestroyView() {
+        _preview?.cancelInput()
+        _preview = null
+        _selectedLabel = null
+        _remove = null
+        _reverse = null
+        _placement = null
+        super.onDestroyView()
+    }
 }

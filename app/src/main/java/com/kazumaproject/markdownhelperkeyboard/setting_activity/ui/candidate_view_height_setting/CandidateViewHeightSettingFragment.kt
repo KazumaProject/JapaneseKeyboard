@@ -71,7 +71,8 @@ class CandidateViewHeightSettingFragment : Fragment() {
     private var isSyncingLetterSizeControls = false
     private var isSyncingColumnControls = false
     private var isSyncingPreviewModeControls = false
-    private lateinit var inspectorBehavior: BottomSheetBehavior<MaterialCardView>
+    private var inspectorBehavior: BottomSheetBehavior<MaterialCardView>? = null
+    private var inspectorBottomSheetCallback: BottomSheetBehavior.BottomSheetCallback? = null
 
     private val minHeightDp = 30
     private val maxHeightDp = 300
@@ -163,6 +164,11 @@ class CandidateViewHeightSettingFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        inspectorBottomSheetCallback?.let { callback ->
+            inspectorBehavior?.removeBottomSheetCallback(callback)
+        }
+        inspectorBottomSheetCallback = null
+        inspectorBehavior = null
         binding.candidateHeightSettingRecyclerview.adapter = null
         suggestionAdapter.release()
         _binding = null
@@ -196,38 +202,39 @@ class CandidateViewHeightSettingFragment : Fragment() {
     }
 
     private fun setupInspectorBottomSheet() {
-        inspectorBehavior = BottomSheetBehavior.from(binding.inspectorBottomSheet)
-        inspectorBehavior.state = BottomSheetBehavior.STATE_COLLAPSED
+        val behavior = BottomSheetBehavior.from(binding.inspectorBottomSheet)
+        inspectorBehavior = behavior
+        behavior.state = BottomSheetBehavior.STATE_COLLAPSED
         binding.toggleInspectorButton.setOnClickListener {
-            inspectorBehavior.state = if (
-                inspectorBehavior.state == BottomSheetBehavior.STATE_COLLAPSED
+            behavior.state = if (
+                behavior.state == BottomSheetBehavior.STATE_COLLAPSED
             ) {
                 BottomSheetBehavior.STATE_HALF_EXPANDED
             } else {
                 BottomSheetBehavior.STATE_COLLAPSED
             }
         }
-        inspectorBehavior.addBottomSheetCallback(
-            object : BottomSheetBehavior.BottomSheetCallback() {
-                override fun onStateChanged(bottomSheet: View, newState: Int) {
-                    updateInspectorToggleLabel(newState)
-                    updatePreviewBottomMargin()
-                }
-
-                override fun onSlide(bottomSheet: View, slideOffset: Float) {
-                    updatePreviewBottomMargin()
-                }
+        val callback = object : BottomSheetBehavior.BottomSheetCallback() {
+            override fun onStateChanged(bottomSheet: View, newState: Int) {
+                updateInspectorToggleLabel(newState)
+                updatePreviewBottomMargin()
             }
-        )
+
+            override fun onSlide(bottomSheet: View, slideOffset: Float) {
+                updatePreviewBottomMargin()
+            }
+        }
+        inspectorBottomSheetCallback = callback
+        behavior.addBottomSheetCallback(callback)
         binding.root.doOnLayout {
             updatePreviewBottomMargin()
         }
-        updateInspectorToggleLabel(inspectorBehavior.state)
+        updateInspectorToggleLabel(behavior.state)
     }
 
     /** Keep the preview above the visible Bottom Sheet instead of underneath it. */
     private fun updatePreviewBottomMargin() {
-        if (!::inspectorBehavior.isInitialized || binding.previewCanvas.height <= 0) return
+        if (inspectorBehavior == null || _binding == null || binding.previewCanvas.height <= 0) return
 
         val bottomMargin = (binding.previewCanvas.bottom - binding.inspectorBottomSheet.top)
             .coerceAtLeast(0)

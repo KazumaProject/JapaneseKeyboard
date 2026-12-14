@@ -38,7 +38,9 @@ class TextMacroFragment : Fragment() {
     private var loadingUi: SettingsLoadingUi? = null
     private var initialLoadJob: kotlinx.coroutines.Job? = null
     private val viewModel: TextMacroViewModel by viewModels()
-    private lateinit var adapter: TextMacroAdapter
+    private var recyclerView: RecyclerView? = null
+    private var _adapter: TextMacroAdapter? = null
+    private val adapter get() = _adapter!!
 
     private val exportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -101,12 +103,13 @@ class TextMacroFragment : Fragment() {
         val recycler = RecyclerView(context).apply {
             layoutManager = LinearLayoutManager(context)
         }
+        recyclerView = recycler
         root.addView(
             recycler,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
 
-        adapter = TextMacroAdapter(
+        _adapter = TextMacroAdapter(
             onEdit = { openEditor(it.id) },
             onEnabledChanged = { macro, enabled ->
                 viewLifecycleOwner.lifecycleScope.launch {
@@ -143,8 +146,12 @@ class TextMacroFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        loadingUi = null
+        initialLoadJob?.cancel()
         initialLoadJob = null
+        recyclerView?.adapter = null
+        recyclerView = null
+        _adapter = null
+        loadingUi = null
         super.onDestroyView()
     }
 

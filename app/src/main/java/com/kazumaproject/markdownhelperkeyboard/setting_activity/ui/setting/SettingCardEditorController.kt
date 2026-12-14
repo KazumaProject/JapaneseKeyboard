@@ -30,6 +30,21 @@ class SettingCardEditorController(
 
     private val preferences: SharedPreferences =
         PreferenceManager.getDefaultSharedPreferences(context)
+    private var activeDialog: androidx.appcompat.app.AlertDialog? = null
+
+    fun dismissActiveDialog() {
+        activeDialog?.dismiss()
+        activeDialog = null
+    }
+
+    private fun showTrackedDialog(dialog: androidx.appcompat.app.AlertDialog) {
+        activeDialog?.dismiss()
+        activeDialog = dialog
+        dialog.setOnDismissListener {
+            if (activeDialog === dialog) activeDialog = null
+        }
+        dialog.show()
+    }
 
     fun handleClick(
         destination: SettingDestination,
@@ -135,7 +150,7 @@ class SettingCardEditorController(
             ?: entryValues.indexOf(target.defaultValue).takeIf { it >= 0 }
             ?: 0
 
-        MaterialAlertDialogBuilder(context)
+        val dialog = MaterialAlertDialogBuilder(context)
             .setTitle(destination.title)
             .setSingleChoiceItems(entries, checkedIndex) { dialog, which ->
                 entryValues.getOrNull(which)?.let { value ->
@@ -145,7 +160,8 @@ class SettingCardEditorController(
                 dialog.dismiss()
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .create()
+        showTrackedDialog(dialog)
     }
 
     private fun showSeekBarPreferenceDialog(
@@ -286,7 +302,7 @@ class SettingCardEditorController(
                 seekBar.progress = defaultIndex
             }
         }
-        dialog.show()
+        showTrackedDialog(dialog)
     }
 
     private fun showEditTextPreferenceDialog(
@@ -317,7 +333,7 @@ class SettingCardEditorController(
             )
         }
 
-        MaterialAlertDialogBuilder(context)
+        val dialog = MaterialAlertDialogBuilder(context)
             .setTitle(destination.title)
             .setView(container)
             .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -325,7 +341,8 @@ class SettingCardEditorController(
                 onChanged()
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .create()
+        showTrackedDialog(dialog)
     }
 
     private fun listPreferenceLabel(target: SettingDestinationType.ListPreference): String {
