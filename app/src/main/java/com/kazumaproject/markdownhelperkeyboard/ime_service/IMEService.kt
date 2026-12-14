@@ -9548,9 +9548,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentInputConnection?.commitText(text, 1)
     }
 
+    private fun createVoiceRecognitionListener(): RecognitionListener =
+        createVoiceRecognitionListener(voiceRecognitionSessionId)
+
     private fun createVoiceRecognitionListener(sessionId: Long): RecognitionListener = object : RecognitionListener {
+        private fun isStaleSession(requireListening: Boolean = false): Boolean =
+            sessionId != voiceRecognitionSessionId ||
+                (sessionId > 0L && (!isInputViewActive || (requireListening && !isListening)))
+
         override fun onReadyForSpeech(params: Bundle?) {
-            if (sessionId != voiceRecognitionSessionId || !isInputViewActive || !isListening) return
+            if (isStaleSession(requireListening = true)) return
             setSuggestionProgressVisible(
                 reason = SuggestionProgressReason.VoiceInput,
                 visible = true
@@ -9564,7 +9571,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {
-            if (sessionId != voiceRecognitionSessionId || !isInputViewActive) return
+            if (isStaleSession()) return
             setSuggestionProgressVisible(
                 reason = SuggestionProgressReason.VoiceInput,
                 visible = false
@@ -9572,7 +9579,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         override fun onError(error: Int) {
-            if (sessionId != voiceRecognitionSessionId || !isInputViewActive) return
+            if (isStaleSession()) return
             isListening = false
             setSuggestionProgressVisible(
                 reason = SuggestionProgressReason.VoiceInput,
@@ -9581,7 +9588,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         override fun onResults(results: Bundle?) {
-            if (sessionId != voiceRecognitionSessionId || !isInputViewActive) return
+            if (isStaleSession()) return
             isListening = false
             setSuggestionProgressVisible(
                 reason = SuggestionProgressReason.VoiceInput,
@@ -9594,7 +9601,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            if (sessionId != voiceRecognitionSessionId || !isInputViewActive || !isListening) return
+            if (isStaleSession(requireListening = true)) return
             val matches =
                 partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             val text = matches?.firstOrNull() ?: return
@@ -21963,7 +21970,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         if (invalidateRequest) {
             zenzLiveRequestToken += 1L
-            if (AppVariantConfig.hasZenz) {
+            if (AppVariantConfig.hasZenz && ::zenzRuntimeClient.isInitialized) {
                 zenzRuntimeClient.cancelActive()
             }
         }
@@ -22772,6 +22779,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 when (currentFlag) {
                     CandidateShowFlag.Idle -> {
+                        if (isBunsetsuCursorMoveSessionActive()) {
+                            return@collectLatest
+                        }
                         lastAppliedUpdatingLayoutKey = null
                         var resetCandidateTabSelection = false
                         clearZenzLiveSlot("suggestion idle")
@@ -26892,8 +26902,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
 
             clearZenzLiveSlot("bunsetsu conversion session activated")
+            cancelPrelaunchedCoreQuery()
             candidateRequestTracker.invalidate()
-            candidateRefreshCoordinator.invalidate { propagateCancelRevision(it.cancelRevision) }
+            propagateCancelRevision(candidateRefreshCoordinator.advanceCancelRevision())
             beginZenzRerankRequest()
             beginHenkan()
             henkanPressedWithBunsetsuDetect = true
@@ -35975,7 +35986,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 suggestionClickNum = 0
                 henkanPressedWithBunsetsuDetect = true
                 bunsetusMultipleDetect = splitPositions.size > 1
-                setSuggestionAdaptersOnMain(emptyList())
                 suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
             }
         } else {
@@ -36041,7 +36051,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 suggestionClickNum = 0
                 henkanPressedWithBunsetsuDetect = true
                 bunsetusMultipleDetect = splitPositions.size > 1
-                setSuggestionAdaptersOnMain(emptyList())
                 suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
             }
         } else {
