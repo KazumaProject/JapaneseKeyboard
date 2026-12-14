@@ -73,16 +73,22 @@ class ZenzRuntimeClient @Inject constructor(
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val connected = IZenzRuntime.Stub.asInterface(service)
+            val pendingToCancel: CompletableDeferred<IZenzRuntime>?
+            val pendingToComplete: CompletableDeferred<IZenzRuntime>?
             synchronized(stateLock) {
                 if (!serviceBound) {
-                    binding?.cancel()
+                    pendingToCancel = binding
+                    pendingToComplete = null
                     binding = null
-                    return
+                } else {
+                    runtime = connected
+                    pendingToComplete = binding
+                    pendingToCancel = null
+                    binding = null
                 }
-                runtime = connected
-                binding?.complete(connected)
-                binding = null
             }
+            pendingToCancel?.cancel()
+            pendingToComplete?.complete(connected)
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -216,19 +222,21 @@ class ZenzRuntimeClient @Inject constructor(
     fun close() {
         cancelActive()
         runCatching { runtime?.closeEngine() }
-        val shouldUnbind = synchronized(stateLock) {
+        val (shouldUnbind, pendingToCancel, completionToCancel) = synchronized(stateLock) {
             val wasBound = serviceBound
+            val b = binding
+            val c = activeCompletion
             runtime = null
-            binding?.cancel()
             binding = null
             serviceBound = false
             initializedBinder = null
             initializedConfig = null
             activeRequestId = NO_REQUEST
-            activeCompletion?.cancel()
             activeCompletion = null
-            wasBound
+            Triple(wasBound, b, c)
         }
+        pendingToCancel?.cancel()
+        completionToCancel?.cancel()
         if (shouldUnbind) {
             runCatching { context.unbindService(serviceConnection) }
         }
@@ -347,29 +355,47 @@ class ZenzRuntimeClient @Inject constructor(
                         component = ComponentName(context.packageName, ZENZ_SERVICE_CLASS_NAME)
                     }
                     withContext(NonCancellable + Dispatchers.Main.immediate) {
-                        val stillActive = synchronized(stateLock) { binding === pending }
-                        if (!stillActive) return@withContext
-                        val didBind = context.bindService(
-                            intent,
-                            serviceConnection,
-                            Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
-                        )
+                        val canBind = synchronized(stateLock) {
+                            if (binding !== pending) {
+                                false
+                            } else {
+                                // Mark bound before bindService() so synchronous or immediate
+                                // onServiceConnected callbacks observe serviceBound == true.
+                                serviceBound = true
+                                true
+                            }
+                        }
+                        if (!canBind) return@withContext
+                        val didBind = try {
+                            context.bindService(
+                                intent,
+                                serviceConnection,
+                                Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
+                            )
+                        } catch (t: Throwable) {
+                            synchronized(stateLock) {
+                                serviceBound = false
+                                if (binding === pending) binding = null
+                            }
+                            throw t
+                        }
                         var unbindImmediately = false
+                        var bindFailed = false
                         synchronized(stateLock) {
                             if (didBind) {
-                                if (binding === pending) {
-                                    // Set synchronously on the Main thread before returning so
-                                    // Main-Looper onServiceConnected cannot observe serviceBound == false.
-                                    serviceBound = true
-                                } else {
+                                if (!serviceBound && runtime == null) {
                                     unbindImmediately = true
                                 }
                             } else {
+                                serviceBound = false
                                 if (binding === pending) binding = null
-                                pending.completeExceptionally(
-                                    ZenzProcessException("Could not bind to the Zenz runtime."),
-                                )
+                                bindFailed = true
                             }
+                        }
+                        if (bindFailed) {
+                            pending.completeExceptionally(
+                                ZenzProcessException("Could not bind to the Zenz runtime."),
+                            )
                         }
                         if (unbindImmediately) {
                             runCatching { context.unbindService(serviceConnection) }
@@ -396,17 +422,20 @@ class ZenzRuntimeClient @Inject constructor(
 
     private fun handleRuntimeDisconnected(message: String) {
         val error = ZenzProcessException(message)
-        val shouldUnbind = synchronized(stateLock) {
+        val (shouldUnbind, pendingToFail, completionToFail) = synchronized(stateLock) {
             runtime = null
             initializedBinder = null
             initializedConfig = null
-            binding?.completeExceptionally(error)
+            val b = binding
             binding = null
-            activeCompletion?.completeExceptionally(error)
+            val c = activeCompletion
+            activeCompletion = null
             val wasBound = serviceBound
             serviceBound = false
-            wasBound
+            Triple(wasBound, b, c)
         }
+        pendingToFail?.completeExceptionally(error)
+        completionToFail?.completeExceptionally(error)
         if (shouldUnbind) {
             runCatching { context.unbindService(serviceConnection) }
         }

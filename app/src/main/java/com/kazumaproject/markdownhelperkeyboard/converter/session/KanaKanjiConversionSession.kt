@@ -92,6 +92,9 @@ class KanaKanjiConversionSession(
     @Volatile
     private var closed: Boolean = false
 
+    val isClosed: Boolean
+        get() = closed
+
     override fun close() {
         closed = true
         val verifierToClose = synchronized(verifierStateLock) {

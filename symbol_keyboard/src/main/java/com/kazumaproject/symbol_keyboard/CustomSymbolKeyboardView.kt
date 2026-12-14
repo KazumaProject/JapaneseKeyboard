@@ -138,6 +138,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     private var clipboardItemLongClickListener: ClipboardItemLongClickListener? = null
     private var clipboardHistoryToggleListener: ClipboardHistoryToggleListener? = null
     private var defaultEmojiSkinToneChangeListener: ((String) -> Unit)? = null
+    private var modeSelectedListener: ((SymbolMode) -> Unit)? = null
     private var isClipboardHistoryEnabled: Boolean = false
     private var onDeleteFingerUpListener: (() -> Unit)? = null
     private val deleteLongPressHandler = Handler(Looper.getMainLooper())
@@ -271,6 +272,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
                 buildCategoryTabs()
                 categoryTab.getTabAt(0)?.select()
                 updateSymbolsForCategory(0)
+                modeSelectedListener?.invoke(currentMode)
             }
 
             override fun onTabUnselected(tab: TabLayout.Tab?) {}
@@ -677,6 +679,12 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     fun setOnDefaultEmojiSkinToneChangeListener(l: (String) -> Unit) {
         defaultEmojiSkinToneChangeListener = l
     }
+
+    fun setOnModeSelectedListener(listener: ((SymbolMode) -> Unit)?) {
+        modeSelectedListener = listener
+    }
+
+    fun isClipboardModeActive(): Boolean = currentMode == SymbolMode.CLIPBOARD
 
     fun setDefaultEmojiSkinTone(skinTone: String) {
         defaultEmojiSkinTone =
@@ -1171,6 +1179,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         clipboardItemLongClickListener = null
         clipboardHistoryToggleListener = null
         defaultEmojiSkinToneChangeListener = null
+        modeSelectedListener = null
     }
 
     private fun dpToPx(dp: Int): Int {
