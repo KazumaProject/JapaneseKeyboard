@@ -1,5 +1,30 @@
 [
   {
+    "versionName": "1.7.184",
+    "versionCode": 945,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.184",
+    "summary": "Redesigned settings and fixed cursor jumps in long text.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "You can now read recent release notes offline in Settings."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed cursor jumps in long text and duplicate characters during conversion."
+      },
+      {
+        "type": "performance",
+        "text": "Optimized live conversion to reduce delays when displaying candidates."
+      },
+      {
+        "type": "improvement",
+        "text": "Updated the built-in dictionaries to v1.7.292."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.183",
     "versionCode": 942,
     "date": "2026-12",
@@ -42,28 +67,6 @@
       {
         "type": "fix",
         "text": "Optimized memory usage and improved stability across keyboard rebuilds."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.181",
-    "versionCode": 936,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.181",
-    "summary": "Fullscreen candidate toggle option and next-word prediction improvements",
-    "items": [
-      {
-        "type": "feature",
-        "text": "Added a setting to show or hide the candidate fullscreen toggle button.",
-        "settingKey": "candidate_fullscreen_button_visibility_preference"
-      },
-      {
-        "type": "feature",
-        "text": "Displayed next-word predictions as normal conversion candidates with a quick toggle icon."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed Live Conversion behavior when typing on custom keyboards."
       }
     ]
   }

@@ -1,5 +1,30 @@
 [
   {
+    "versionName": "1.7.184",
+    "versionCode": 945,
+    "date": "2026年12月",
+    "headline": "v1.7.184 の新機能・変更点",
+    "summary": "設定画面を刷新し、長文の編集中にカーソルが飛ぶ問題を修正しました。",
+    "items": [
+      {
+        "type": "feature",
+        "text": "設定画面の「お知らせ」で、最近の更新内容をオフラインでも確認できるようになりました。"
+      },
+      {
+        "type": "fix",
+        "text": "長文の編集中にカーソルが飛んだり、変換中の文字が重複したりする問題を修正しました。"
+      },
+      {
+        "type": "performance",
+        "text": "ライブ変換中の候補表示を速くするため、変換処理を見直しました。"
+      },
+      {
+        "type": "improvement",
+        "text": "同梱の辞書を v1.7.292 に更新しました。"
+      }
+    ]
+  },
+  {
     "versionName": "1.7.183",
     "versionCode": 942,
     "date": "2026年12月",
@@ -42,28 +67,6 @@
       {
         "type": "fix",
         "text": "メモリ使用量の最適化と安定性を向上しました。"
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.181",
-    "versionCode": 936,
-    "date": "2026年12月",
-    "headline": "v1.7.181 の新機能・変更点",
-    "summary": "全画面切替ボタン設定・後続語候補の改善など",
-    "items": [
-      {
-        "type": "feature",
-        "text": "変換候補の全画面切り替えボタンの表示・非表示設定を追加しました。",
-        "settingKey": "candidate_fullscreen_button_visibility_preference"
-      },
-      {
-        "type": "feature",
-        "text": "後続語を通常の変換候補として表示し、トグルアイコンを追加しました。"
-      },
-      {
-        "type": "fix",
-        "text": "カスタムキーボードでのライブ変換の動作を修正しました。"
       }
     ]
   }
