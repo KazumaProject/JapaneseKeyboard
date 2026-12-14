@@ -119,10 +119,16 @@ class Int8BilinearLexicalEdgeScorer(
     private var cachedNativeHandle: Long = 0L
 
     @Volatile
+    private var nativeHandleRef: ConverterNativeBridge.OwnedNativeHandleRef? = null
+
+    @Volatile
     private var nativeVocabInitialized: Boolean = false
 
     @Volatile
     private var cachedNativeVocabHandle: Long = 0L
+
+    @Volatile
+    private var nativeVocabHandleRef: ConverterNativeBridge.OwnedNativeHandleRef? = null
 
     override val nativeVocabHandle: Long
         get() {
@@ -130,9 +136,15 @@ class Int8BilinearLexicalEdgeScorer(
             if (nativeVocabInitialized) return cachedNativeVocabHandle
             synchronized(this) {
                 if (nativeVocabInitialized) return cachedNativeVocabHandle
-                cachedNativeVocabHandle = runCatching {
+                val handle = runCatching {
                     ConverterNativeBridge.nativeCreateLexicalVocab(hashTable, idTable)
                 }.getOrDefault(0L)
+                cachedNativeVocabHandle = handle
+                nativeVocabHandleRef = ConverterNativeBridge.trackOwnedNativeHandle(
+                    owner = this,
+                    handle = handle,
+                    releaser = ConverterNativeBridge::nativeReleaseLexicalVocab,
+                )
                 nativeVocabInitialized = true
                 return cachedNativeVocabHandle
             }
@@ -164,6 +176,11 @@ class Int8BilinearLexicalEdgeScorer(
                     )
                 }.getOrDefault(0L)
                 cachedNativeHandle = handle
+                nativeHandleRef = ConverterNativeBridge.trackOwnedNativeHandle(
+                    owner = this,
+                    handle = handle,
+                    releaser = ConverterNativeBridge::nativeReleaseLexicalScorer,
+                )
                 nativeHandleInitialized = true
                 if (handle != 0L && !ConverterNativeBridge.keepJavaCopiesForTest) {
                     // Release duplicate Java scoring arrays now that C++ owns them.
@@ -177,6 +194,27 @@ class Int8BilinearLexicalEdgeScorer(
                 return cachedNativeHandle
             }
         }
+
+    @Volatile
+    private var nativeHandlesReleased: Boolean = false
+
+    fun releaseNativeHandles() {
+        val scorerRef: ConverterNativeBridge.OwnedNativeHandleRef?
+        val vocabRef: ConverterNativeBridge.OwnedNativeHandleRef?
+        synchronized(this) {
+            nativeHandlesReleased = true
+            scorerRef = nativeHandleRef
+            nativeHandleRef = null
+            cachedNativeHandle = 0L
+            nativeHandleInitialized = true
+            vocabRef = nativeVocabHandleRef
+            nativeVocabHandleRef = null
+            cachedNativeVocabHandle = 0L
+            nativeVocabInitialized = true
+        }
+        ConverterNativeBridge.releaseTrackedNativeHandle(scorerRef)
+        ConverterNativeBridge.releaseTrackedNativeHandle(vocabRef)
+    }
 
     override fun lookupId(surface: String): Int {
         if (surface.isEmpty() || surface.length > 8) return -1
@@ -210,6 +248,7 @@ class Int8BilinearLexicalEdgeScorer(
         if (prevLexId < 0 || currLexId < 0 || prevLexId >= vocabSize || currLexId >= vocabSize) {
             return 0f
         }
+        if (nativeHandlesReleased) return 0f
         if (exactKeys.isNotEmpty()) {
             val key = (prevLexId shl 15) or currLexId
             val idx = Arrays.binarySearch(exactKeys, key)
@@ -217,17 +256,24 @@ class Int8BilinearLexicalEdgeScorer(
                 return (exactVals[idx].toInt() and 0xFF) * ppmiUnit
             }
         }
+        if (uQuant.isEmpty() || vQuant.isEmpty() || uScale.isEmpty() || vScale.isEmpty()) {
+            return 0f
+        }
         val dot = rawDot(prevLexId, currLexId)
         val svdScore = dot * svdFallbackWeight
         return if (svdScore >= DEFAULT_SVD_MIN_SCORE) svdScore else 0f
     }
 
     override fun edgeCost(prevLexId: Int, currLexId: Int): Int {
-        if (prevLexId < 0 || currLexId < 0) return 0
-        val h = if (nativeHandleInitialized) cachedNativeHandle else 0L
-        if (h != 0L && (!ConverterNativeBridge.forceKotlinFallbackForTest || uQuant.isEmpty())) {
-            return ConverterNativeBridge.nativeLexicalEdgeCost(h, prevLexId, currLexId)
+        if (prevLexId < 0 || currLexId < 0 || nativeHandlesReleased) return 0
+        if (nativeHandleInitialized && (!ConverterNativeBridge.forceKotlinFallbackForTest || uQuant.isEmpty())) {
+            val nativeCost = ConverterNativeBridge.withNativeReadLock {
+                val h = if (!nativeHandlesReleased) cachedNativeHandle else 0L
+                if (h != 0L) ConverterNativeBridge.nativeLexicalEdgeCost(h, prevLexId, currLexId) else null
+            }
+            if (nativeCost != null) return nativeCost
         }
+        if (nativeHandlesReleased) return 0
         val ppmi = scorePpmi(prevLexId, currLexId)
         val shifted = ppmi - neutralBias
         if (shifted <= 0f && maxPenaltyCost <= 0) return 0

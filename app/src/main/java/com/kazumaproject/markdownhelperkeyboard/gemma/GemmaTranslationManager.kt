@@ -328,11 +328,29 @@ class GemmaTranslationManager @Inject constructor(
             }.onFailure { error ->
                 val message = error.rootMessage()
                 Timber.e(error, "Gemma remote initialization failed")
+                runCatching { runtimeClient.releaseResidentIfIdle() }
                 lastErrorMessage = message
                 _loadState.value = GemmaLoadState.Failed(message)
             }
             false
         }
+    }
+
+    /**
+     * Releases the remote `:gemma` process when idle (e.g., `onTrimMemory` or IME idle timeout)
+     * without transitioning [loadState] out of [GemmaLoadState.Ready], so UI affordances remain
+     * available and the next request transparently reconnects and reloads the model.
+     */
+    suspend fun releaseIdleRuntime(): Boolean {
+        return runtimeClient.releaseResidentIfIdle()
+    }
+
+    /**
+     * Non-blocking release for `IMEService.onDestroy()`. Safely no-ops if another caller
+     * (such as Settings UI or an active inference/voice job) is currently using `:gemma`.
+     */
+    fun releaseIdleRuntimeNonBlocking(): Boolean {
+        return runtimeClient.releaseResidentIfIdleNonBlocking()
     }
 
     suspend fun disable() {

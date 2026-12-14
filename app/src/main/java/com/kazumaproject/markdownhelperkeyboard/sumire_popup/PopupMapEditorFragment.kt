@@ -32,16 +32,26 @@ class PopupMapEditorFragment : Fragment() {
     private val model: PopupMapEditorViewModel by viewModels()
     private val customKey get() = arguments?.containsKey(CustomFreeFlickEditorDialog.ARG_CONFIG) == true
     private lateinit var repository: SumirePopupRepository
-    private lateinit var content: LinearLayout
-    private lateinit var properties: LinearLayout
-    private lateinit var canvas: PopupMapEditorCanvas
-    private lateinit var status: TextView
-    private lateinit var output: TextView
-    private lateinit var mapButton: MaterialButton
-    private lateinit var keyPicker: FreeFlickKeyPicker
-    private lateinit var sourceButton: MaterialButton
-    private lateinit var tryButton: MaterialButton
-    private lateinit var layoutHeading: TextView
+    private var _content: LinearLayout? = null
+    private var _properties: LinearLayout? = null
+    private var _canvas: PopupMapEditorCanvas? = null
+    private var _status: TextView? = null
+    private var _output: TextView? = null
+    private var _mapButton: MaterialButton? = null
+    private var _keyPicker: FreeFlickKeyPicker? = null
+    private var _sourceButton: MaterialButton? = null
+    private var _tryButton: MaterialButton? = null
+    private var _layoutHeading: TextView? = null
+    private val content get() = _content!!
+    private val properties get() = _properties!!
+    private val canvas get() = _canvas!!
+    private val status get() = _status!!
+    private val output get() = _output!!
+    private val mapButton get() = _mapButton!!
+    private val keyPicker get() = _keyPicker!!
+    private val sourceButton get() = _sourceButton!!
+    private val tryButton get() = _tryButton!!
+    private val layoutHeading get() = _layoutHeading!!
     private var editorReady = false
     private var result = ""
     private val config get() = requireNotNull(model.config)
@@ -76,28 +86,28 @@ class PopupMapEditorFragment : Fragment() {
             }
             if(model.config==null) model.load(repository.load("は", model.layoutId))
         }
-        content=column().apply {setPadding(dp(16),dp(8),dp(16),dp(24));clipToPadding=false}
+        _content=column().apply {setPadding(dp(16),dp(8),dp(16),dp(24));clipToPadding=false}
         val scroll=NestedScrollView(requireContext()).apply {isFillViewport=true;addView(content)}
         if (customKey) content.addView(button(label(android.R.string.cancel)) { leaveEditor() })
-        layoutHeading = text("")
+        _layoutHeading = text("")
         if (!customKey) content.addView(row().apply {
             item(layoutHeading,1f)
             item(button(label(R.string.free_flick_layout_manage_short)) { guardUnsaved { findNavController().navigate(R.id.freeFlickLayoutsFragment) } })
         })
         if(!customKey && AppPreference.sumire_keyboard_style!=SumirePopupDefaults.STYLE) content.addView(text(label(R.string.popup_inactive)))
-        sourceButton=button(label(R.string.popup_back_editor)) { goSource() }
+        _sourceButton=button(label(R.string.popup_back_editor)) { goSource() }
         if (!customKey) content.addView(text(label(R.string.free_flick_choose_key)))
-        keyPicker=FreeFlickKeyPicker(requireContext())
+        _keyPicker=FreeFlickKeyPicker(requireContext())
         if (!customKey) content.addView(keyPicker,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             setMargins(-dp(16),0,-dp(16),0)
         })
         content.addView(sourceButton)
-        mapButton=button("") {showMapChooser()}.apply {contentDescription=label(R.string.popup_map)}
+        _mapButton=button("") {showMapChooser()}.apply {contentDescription=label(R.string.popup_map)}
         content.addView(row().apply {
             item(mapButton,1f)
             item(button(label(R.string.free_flick_map_manage)) {}.apply {setOnClickListener {showMapMenu(it)}})
         })
-        canvas=PopupMapEditorCanvas(requireContext()).apply { applyFreeFlickTheme();
+        _canvas=PopupMapEditorCanvas(requireContext()).apply { applyFreeFlickTheme();
             inputOptions=FreeFlickPreferences.read(requireContext(), if (customKey) FreeFlickPreferences.Scope.CUSTOM else FreeFlickPreferences.Scope.SUMIRE)
             onSelect={ selected -> model.selectedId=selected;model.assigningMap=false;showProperties() }
             onEdit={properties.doOnLayout {
@@ -118,13 +128,13 @@ class PopupMapEditorFragment : Fragment() {
             item(button(label(R.string.popup_undo)) { model.undo();refresh() },1f)
         })
         content.addView(canvas,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(288)))
-        status=text("").apply {
+        _status=text("").apply {
             visibility=View.GONE
             doAfterTextChanged {visibility=if(it.isNullOrEmpty()) View.GONE else View.VISIBLE}
         };content.addView(status)
-        output=text("");content.addView(output)
-        properties=column();content.addView(properties)
-        tryButton=button(label(R.string.popup_try)) {
+        _output=text("");content.addView(output)
+        _properties=column();content.addView(properties)
+        _tryButton=button(label(R.string.popup_try)) {
             model.trying=!model.trying;model.assigningMap=false
             if(model.trying) model.selectedId=null
             refresh()
@@ -182,6 +192,21 @@ class PopupMapEditorFragment : Fragment() {
             addView(scroll,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
             addView(footer,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
         }
+    }
+
+    override fun onDestroyView() {
+        editorReady = false
+        _content = null
+        _properties = null
+        _canvas = null
+        _status = null
+        _output = null
+        _mapButton = null
+        _keyPicker = null
+        _sourceButton = null
+        _tryButton = null
+        _layoutHeading = null
+        super.onDestroyView()
     }
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         if (!editorReady) return

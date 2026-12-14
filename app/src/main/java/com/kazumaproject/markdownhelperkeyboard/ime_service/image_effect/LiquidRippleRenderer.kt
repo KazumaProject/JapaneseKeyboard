@@ -309,38 +309,43 @@ internal class LiquidRippleRenderer(
         private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
 
         init {
-            display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-            check(display != EGL14.EGL_NO_DISPLAY) { "eglGetDisplay failed" }
+            try {
+                display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+                check(display != EGL14.EGL_NO_DISPLAY) { "eglGetDisplay failed" }
 
-            val version = IntArray(2)
-            check(EGL14.eglInitialize(display, version, 0, version, 1)) {
-                "eglInitialize failed: 0x${EGL14.eglGetError().toString(16)}"
+                val version = IntArray(2)
+                check(EGL14.eglInitialize(display, version, 0, version, 1)) {
+                    "eglInitialize failed: 0x${EGL14.eglGetError().toString(16)}"
+                }
+
+                val config = chooseConfig(display)
+                context = EGL14.eglCreateContext(
+                    display,
+                    config,
+                    EGL14.EGL_NO_CONTEXT,
+                    intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE),
+                    0
+                )
+                check(context != EGL14.EGL_NO_CONTEXT) {
+                    "eglCreateContext failed: 0x${EGL14.eglGetError().toString(16)}"
+                }
+
+                eglSurface = EGL14.eglCreateWindowSurface(
+                    display,
+                    config,
+                    surface,
+                    intArrayOf(EGL14.EGL_NONE),
+                    0
+                )
+                check(eglSurface != EGL14.EGL_NO_SURFACE) {
+                    "eglCreateWindowSurface failed: 0x${EGL14.eglGetError().toString(16)}"
+                }
+
+                makeCurrent()
+            } catch (t: Throwable) {
+                release()
+                throw t
             }
-
-            val config = chooseConfig(display)
-            context = EGL14.eglCreateContext(
-                display,
-                config,
-                EGL14.EGL_NO_CONTEXT,
-                intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE),
-                0
-            )
-            check(context != EGL14.EGL_NO_CONTEXT) {
-                "eglCreateContext failed: 0x${EGL14.eglGetError().toString(16)}"
-            }
-
-            eglSurface = EGL14.eglCreateWindowSurface(
-                display,
-                config,
-                surface,
-                intArrayOf(EGL14.EGL_NONE),
-                0
-            )
-            check(eglSurface != EGL14.EGL_NO_SURFACE) {
-                "eglCreateWindowSurface failed: 0x${EGL14.eglGetError().toString(16)}"
-            }
-
-            makeCurrent()
         }
 
         fun swapBuffers() {

@@ -189,6 +189,7 @@ class CursorMoveTargetPairsFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        binding.cursorMoveTargetPairsRecyclerView.adapter = null
         super.onDestroyView()
         _binding = null
     }

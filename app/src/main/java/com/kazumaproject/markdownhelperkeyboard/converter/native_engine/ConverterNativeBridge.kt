@@ -338,6 +338,16 @@ object ConverterNativeBridge {
         var released: Boolean = false
     }
 
+    internal class OwnedNativeHandleRef(
+        owner: Any,
+        val handle: Long,
+        val releaser: (Long) -> Unit,
+        queue: ReferenceQueue<Any>,
+    ) : WeakReference<Any>(owner, queue) {
+        @Volatile
+        var released: Boolean = false
+    }
+
     private class CachedDictHandle(
         val tokenArray: TokenArray,
         val tangoTrie: LOUDS,
@@ -354,6 +364,12 @@ object ConverterNativeBridge {
     private val systemDictCache = WeakHashMap<LOUDSWithTermId, CachedDictHandle>()
     private val systemDictRefQueue = ReferenceQueue<LOUDSWithTermId>()
     private val liveSystemDictRefs = HashSet<DictHandleRef>()
+    // Strict leaf lock protecting liveOwnedHandleRefs/ownedHandleRefQueue.
+    // Never acquires systemDictLock while held, so trackOwnedNativeHandle() can be called safely
+    // from inside withNativeReadLock / systemDictLock.read without read-to-write lock upgrade deadlock.
+    private val ownedHandleLock = Any()
+    private val ownedHandleRefQueue = ReferenceQueue<Any>()
+    private val liveOwnedHandleRefs = HashSet<OwnedNativeHandleRef>()
     private val systemDictMmapOpeners = WeakHashMap<LOUDSWithTermId, () -> Long>()
     private val retiredSystemDicts = java.util.Collections.newSetFromMap(WeakHashMap<LOUDSWithTermId, Boolean>())
     private var cachedSystemNgramDict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary? = null
@@ -432,6 +448,83 @@ object ConverterNativeBridge {
             }
         }
         return released
+    }
+
+    private fun releaseOwnedHandleRefLocked(ref: OwnedNativeHandleRef): Boolean {
+        ref.clear()
+        if (ref.released || ref.handle == 0L) return false
+        ref.released = true
+        if (loaded) {
+            runCatching { ref.releaser(ref.handle) }
+        }
+        return true
+    }
+
+    private fun drainExpiredOwnedNativeHandlesLocked(): Int {
+        val expired = synchronized(ownedHandleLock) {
+            val toFree = ArrayList<OwnedNativeHandleRef>()
+            while (true) {
+                val ref = ownedHandleRefQueue.poll() as? OwnedNativeHandleRef ?: break
+                liveOwnedHandleRefs.remove(ref)
+                if (!ref.released && ref.handle != 0L) {
+                    toFree.add(ref)
+                }
+            }
+            val iterator = liveOwnedHandleRefs.iterator()
+            while (iterator.hasNext()) {
+                val ref = iterator.next()
+                if (ref.get() == null) {
+                    iterator.remove()
+                    if (!ref.released && ref.handle != 0L) {
+                        toFree.add(ref)
+                    }
+                }
+            }
+            toFree
+        }
+        if (expired.isEmpty()) return 0
+        var released = 0
+        systemDictGeneration.incrementAndGet()
+        for (ref in expired) {
+            if (releaseOwnedHandleRefLocked(ref)) {
+                released++
+            }
+        }
+        return released
+    }
+
+    internal fun trackOwnedNativeHandle(
+        owner: Any,
+        handle: Long,
+        releaser: (Long) -> Unit,
+    ): OwnedNativeHandleRef? {
+        if (handle == 0L) return null
+        return synchronized(ownedHandleLock) {
+            OwnedNativeHandleRef(owner, handle, releaser, ownedHandleRefQueue).also {
+                liveOwnedHandleRefs.add(it)
+            }
+        }
+    }
+
+    internal fun releaseTrackedNativeHandle(ref: OwnedNativeHandleRef?): Boolean {
+        if (ref == null) return false
+        return systemDictLock.write {
+            synchronized(ownedHandleLock) {
+                liveOwnedHandleRefs.remove(ref)
+            }
+            val released = releaseOwnedHandleRefLocked(ref)
+            if (released) {
+                systemDictGeneration.incrementAndGet()
+            }
+            released
+        }
+    }
+
+    internal fun drainExpiredOwnedNativeHandles(): Int {
+        if (!loaded) return 0
+        return systemDictLock.write {
+            drainExpiredOwnedNativeHandlesLocked()
+        }
     }
 
     private fun storeCachedDictHandleLocked(
@@ -736,6 +829,7 @@ object ConverterNativeBridge {
         systemDictLock.write {
             systemDictGeneration.incrementAndGet()
             released += drainExpiredSystemDictHandlesLocked()
+            released += drainExpiredOwnedNativeHandlesLocked()
             val entries = synchronized(systemDictMapLock) {
                 val snapshot = systemDictCache.values.toList()
                 systemDictCache.clear()
@@ -1344,8 +1438,8 @@ object ConverterNativeBridge {
         tokenBv: SuccinctBitVector,
         tangoLbs: SuccinctBitVector,
         connectionMatrix: com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix.CostTable,
-        lexHandle: Long,
-        vocabHandle: Long,
+        lexHandle: Long = 0L,
+        vocabHandle: Long = 0L,
         mozcSegmenterHandle: Long = 0L,
         mozcBoundaryMode: Int = 0,
         beamWidth: Int = 20,
@@ -1353,6 +1447,8 @@ object ConverterNativeBridge {
         omissionOffsetScore: Int = 1900,
         keepAllNodes: Boolean = false,
         ngramRuleScorer: com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.NgramRuleScorer? = null,
+        lexicalScorer: com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.LexicalEdgeScorer? = null,
+        mozcSegmenter: com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter? = null,
     ): NativeResidentSession? {
         if (!isAvailable || connectionMatrix.isNativeHandleReleased) return null
         val dictHandle = getOrCreateSystemDictionaryHandle(
@@ -1366,6 +1462,10 @@ object ConverterNativeBridge {
         )
         if (dictHandle == 0L) return null
         var capturedGen = 0L
+        var resolvedLexHandle = lexHandle
+        var resolvedVocabHandle = vocabHandle
+        var resolvedMozcHandle = mozcSegmenterHandle
+        var resolvedMozcMode = mozcBoundaryMode
         val h = systemDictLock.read {
             val activeDictHandle = synchronized(systemDictMapLock) {
                 systemDictCache[yomiTrie]
@@ -1375,14 +1475,22 @@ object ConverterNativeBridge {
             if (activeDictHandle == 0L) return@read 0L
             val connHandle = connectionMatrix.nativeHandle
             if (connHandle == 0L) return@read 0L
+            if (lexicalScorer != null) {
+                resolvedLexHandle = lexicalScorer.nativeHandle
+                resolvedVocabHandle = lexicalScorer.nativeVocabHandle
+            }
+            if (mozcSegmenter != null) {
+                resolvedMozcHandle = mozcSegmenter.nativeHandle
+                resolvedMozcMode = if (resolvedMozcHandle != 0L) mozcBoundaryMode else 0
+            }
             capturedGen = systemDictGeneration.get()
             nativeCreateConversionSession(
                 dictHandle = activeDictHandle,
                 connHandle = connHandle,
-                lexHandle = lexHandle,
-                vocabHandle = vocabHandle,
-                mozcSegmenterHandle = mozcSegmenterHandle,
-                mozcBoundaryMode = mozcBoundaryMode,
+                lexHandle = resolvedLexHandle,
+                vocabHandle = resolvedVocabHandle,
+                mozcSegmenterHandle = resolvedMozcHandle,
+                mozcBoundaryMode = resolvedMozcMode,
                 beamWidth = beamWidth,
                 enableOmission = enableOmission,
                 omissionOffsetScore = omissionOffsetScore,
@@ -1400,11 +1508,11 @@ object ConverterNativeBridge {
                 beamWidth = beamWidth,
                 enableOmission = enableOmission,
                 omissionOffsetScore = omissionOffsetScore,
-                mozcSegmenterHandle = mozcSegmenterHandle,
-                mozcBoundaryMode = mozcBoundaryMode,
+                mozcSegmenterHandle = resolvedMozcHandle,
+                mozcBoundaryMode = resolvedMozcMode,
                 keepAllNodes = keepAllNodes,
-                lexHandle = lexHandle,
-                vocabHandle = vocabHandle,
+                lexHandle = resolvedLexHandle,
+                vocabHandle = resolvedVocabHandle,
                 ngramRuleScorerIdentity = ngramRuleScorer,
             )
         } else {

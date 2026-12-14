@@ -210,6 +210,7 @@ FimReranker::FimReranker(FimReranker && other) noexcept
       batch_(std::exchange(other.batch_, nullptr)),
       threadpool_(std::exchange(other.threadpool_, nullptr)),
       threadpool_n_threads_(std::exchange(other.threadpool_n_threads_, 0)),
+      threadpool_used_in_compute_(std::exchange(other.threadpool_used_in_compute_, false)),
       retired_threadpools_(std::move(other.retired_threadpools_)),
       options_(other.options_),
       effective_mode_(other.effective_mode_),
@@ -228,6 +229,7 @@ FimReranker & FimReranker::operator=(FimReranker && other) noexcept {
         batch_ = std::exchange(other.batch_, nullptr);
         threadpool_ = std::exchange(other.threadpool_, nullptr);
         threadpool_n_threads_ = std::exchange(other.threadpool_n_threads_, 0);
+        threadpool_used_in_compute_ = std::exchange(other.threadpool_used_in_compute_, false);
         retired_threadpools_ = std::move(other.retired_threadpools_);
         options_ = other.options_;
         effective_mode_ = other.effective_mode_;
@@ -257,16 +259,21 @@ void FimReranker::retire_threadpool() {
     ggml_threadpool_pause(threadpool_);
     if (ctx_ != nullptr) {
         llama_detach_threadpool(ctx_);
-        // llama_detach_threadpool() clears ctx_->threadpool but NOT backend_cpu->context->threadpool,
-        // which ggml_backend_cpu_set_threadpool() still calls ggml_threadpool_pause() on during the
-        // next graph_compute(). Keep the paused pool alive until the next decode overwrites it or
-        // unload() destroys ctx_.
-        retired_threadpools_.push_back(threadpool_);
+        if (threadpool_used_in_compute_) {
+            // llama_detach_threadpool() clears ctx_->threadpool but NOT backend_cpu->context->threadpool,
+            // which ggml_backend_cpu_set_threadpool() still calls ggml_threadpool_pause() on during the
+            // next graph_compute(). Keep the paused pool alive until the next decode overwrites it or
+            // unload() destroys ctx_.
+            retired_threadpools_.push_back(threadpool_);
+        } else {
+            ggml_threadpool_free(threadpool_);
+        }
     } else {
         ggml_threadpool_free(threadpool_);
     }
     threadpool_ = nullptr;
     threadpool_n_threads_ = 0;
+    threadpool_used_in_compute_ = false;
 }
 
 void FimReranker::ensure_threadpool() {
@@ -310,6 +317,7 @@ void FimReranker::unload() {
         ggml_threadpool_free(threadpool_);
         threadpool_ = nullptr;
         threadpool_n_threads_ = 0;
+        threadpool_used_in_compute_ = false;
     }
     reap_retired_threadpools();
     if (model_ != nullptr) {
@@ -1276,6 +1284,7 @@ ScoreResult FimReranker::score_with_metrics(
                         pbatch.seq_id[i][0] = 0;
                         pbatch.logits[i] = (pos == p_len - 1) ? 1 : 0;
                     }
+                    threadpool_used_in_compute_ = threadpool_ != nullptr;
                     const int32_t prc = llama_decode(ctx_, pbatch);
                     if (prc == 0) {
                         reap_retired_threadpools();
@@ -1447,6 +1456,7 @@ ScoreResult FimReranker::score_with_metrics(
                 return result;
             }
             ensure_threadpool();
+            threadpool_used_in_compute_ = threadpool_ != nullptr;
             const int32_t rc = llama_decode(ctx_, tbatch);
             if (rc == 0) {
                 reap_retired_threadpools();
@@ -1617,6 +1627,7 @@ ScoreResult FimReranker::score_with_metrics(
     }
 
     ensure_threadpool();
+    threadpool_used_in_compute_ = threadpool_ != nullptr;
     int32_t rc = llama_process(ctx_, LLAMA_PROCESS_TYPE_DECODE, batch_);
     if (rc == 2 || abort_state.aborted) {
         result.timed_out = true;
@@ -1699,6 +1710,7 @@ ScoreResult FimReranker::score_with_metrics(
             break;
         }
 
+        threadpool_used_in_compute_ = threadpool_ != nullptr;
         rc = llama_process(ctx_, LLAMA_PROCESS_TYPE_DECODE, batch_);
         if (rc == 2 || abort_state.aborted) {
             result.timed_out = true;

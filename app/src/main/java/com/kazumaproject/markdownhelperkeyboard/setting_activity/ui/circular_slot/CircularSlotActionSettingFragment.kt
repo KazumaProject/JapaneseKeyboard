@@ -68,12 +68,18 @@ class CircularSlotActionSettingFragment : Fragment() {
         CircularSlotActionType.SWITCH_TO_NUMBER_LAYOUT to "数字配列へ切り替え"
     )
 
-    private lateinit var modeSpinner: Spinner
-    private lateinit var keySpinner: Spinner
-    private lateinit var slotSpinner: Spinner
-    private lateinit var actionSpinner: Spinner
-    private lateinit var textInput: EditText
-    private lateinit var saveButton: Button
+    private var _modeSpinner: Spinner? = null
+    private var _keySpinner: Spinner? = null
+    private var _slotSpinner: Spinner? = null
+    private var _actionSpinner: Spinner? = null
+    private var _textInput: EditText? = null
+    private var _saveButton: Button? = null
+    private val modeSpinner get() = _modeSpinner!!
+    private val keySpinner get() = _keySpinner!!
+    private val slotSpinner get() = _slotSpinner!!
+    private val actionSpinner get() = _actionSpinner!!
+    private val textInput get() = _textInput!!
+    private val saveButton get() = _saveButton!!
     private var keyItems: List<KeyItem> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,12 +108,12 @@ class CircularSlotActionSettingFragment : Fragment() {
                     requireContext().dpToPx(24f)
                 )
 
-                modeSpinner = addLabeledSpinner("モード")
-                keySpinner = addLabeledSpinner("キー")
-                slotSpinner = addLabeledSpinner("SLOT")
-                actionSpinner = addLabeledSpinner("アクション")
-                textInput = addTextInput("入力する文字")
-                saveButton = Button(requireContext()).apply {
+                _modeSpinner = addLabeledSpinner("モード")
+                _keySpinner = addLabeledSpinner("キー")
+                _slotSpinner = addLabeledSpinner("SLOT")
+                _actionSpinner = addLabeledSpinner("アクション")
+                _textInput = addTextInput("入力する文字")
+                _saveButton = Button(requireContext()).apply {
                     text = "保存"
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -127,6 +133,16 @@ class CircularSlotActionSettingFragment : Fragment() {
         setupStaticAdapters()
         setupListeners()
         rebuildKeysForSelectedMode()
+    }
+
+    override fun onDestroyView() {
+        _modeSpinner = null
+        _keySpinner = null
+        _slotSpinner = null
+        _actionSpinner = null
+        _textInput = null
+        _saveButton = null
+        super.onDestroyView()
     }
 
     private fun setupMenu() {

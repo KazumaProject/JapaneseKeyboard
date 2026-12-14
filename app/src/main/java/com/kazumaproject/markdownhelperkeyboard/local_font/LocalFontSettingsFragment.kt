@@ -164,5 +164,17 @@ class LocalFontSettingsFragment : Fragment() {
         LocalFontUiError.RESTORE_FAILED -> R.string.local_font_restore_warning
     }
 
+    override fun onDestroyView() {
+        currentView = null
+        previewNameView = null
+        sampleView = null
+        statusView = null
+        chooseButton = null
+        applyButton = null
+        cancelButton = null
+        standardButton = null
+        super.onDestroyView()
+    }
+
     private fun matchWrap() = LinearLayout.LayoutParams(-1, -2)
 }

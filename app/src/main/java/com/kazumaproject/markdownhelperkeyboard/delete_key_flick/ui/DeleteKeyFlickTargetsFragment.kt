@@ -196,6 +196,7 @@ class DeleteKeyFlickTargetsFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        binding.deleteKeyFlickTargetsRecyclerView.adapter = null
         super.onDestroyView()
         _binding = null
     }

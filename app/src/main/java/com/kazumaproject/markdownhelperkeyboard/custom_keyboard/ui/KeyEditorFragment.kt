@@ -144,12 +144,18 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
 
     private lateinit var keyActionOptions: List<SpecialKeyActionOption>
     private lateinit var specialFlickActionOptions: List<SpecialKeyActionOption>
-    private lateinit var customKeyboardTargetAdapter: ArrayAdapter<String>
-    private lateinit var mixedFlickTargetAdapter: ArrayAdapter<String>
-    private lateinit var doubleTapTargetAdapter: ArrayAdapter<String>
-    private lateinit var longPressTargetAdapter: ArrayAdapter<String>
-    private lateinit var circularFlickAdapter: CircularFlickMappingAdapter
-    private lateinit var circularMapAdapter: ArrayAdapter<String>
+    private var _customKeyboardTargetAdapter: ArrayAdapter<String>? = null
+    private var _mixedFlickTargetAdapter: ArrayAdapter<String>? = null
+    private var _doubleTapTargetAdapter: ArrayAdapter<String>? = null
+    private var _longPressTargetAdapter: ArrayAdapter<String>? = null
+    private var _circularFlickAdapter: CircularFlickMappingAdapter? = null
+    private var _circularMapAdapter: ArrayAdapter<String>? = null
+    private val customKeyboardTargetAdapter get() = _customKeyboardTargetAdapter!!
+    private val mixedFlickTargetAdapter get() = _mixedFlickTargetAdapter!!
+    private val doubleTapTargetAdapter get() = _doubleTapTargetAdapter!!
+    private val longPressTargetAdapter get() = _longPressTargetAdapter!!
+    private val circularFlickAdapter get() = _circularFlickAdapter!!
+    private val circularMapAdapter get() = _circularMapAdapter!!
 
     // NEW: UI-friendly display actions (avoids depending on unknown internal display type)
     private lateinit var displayActions: List<DisplayActionUi>
@@ -262,25 +268,25 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
             SpecialKeyActionDropdownAdapter(requireContext(), specialFlickActionOptions)
         )
 
-        customKeyboardTargetAdapter = ArrayAdapter(
+        _customKeyboardTargetAdapter = ArrayAdapter(
             requireContext(),
             android.R.layout.simple_spinner_dropdown_item,
             mutableListOf<String>()
         )
         binding.customKeyboardTargetSpinner.setAdapter(customKeyboardTargetAdapter)
-        mixedFlickTargetAdapter = ArrayAdapter(
+        _mixedFlickTargetAdapter = ArrayAdapter(
             requireContext(),
             android.R.layout.simple_spinner_dropdown_item,
             mutableListOf<String>()
         )
         binding.mixedFlickTargetSpinner.setAdapter(mixedFlickTargetAdapter)
-        doubleTapTargetAdapter = ArrayAdapter(
+        _doubleTapTargetAdapter = ArrayAdapter(
             requireContext(),
             android.R.layout.simple_spinner_dropdown_item,
             mutableListOf<String>()
         )
         binding.doubleTapTargetSpinner.setAdapter(doubleTapTargetAdapter)
-        longPressTargetAdapter = ArrayAdapter(
+        _longPressTargetAdapter = ArrayAdapter(
             requireContext(),
             android.R.layout.simple_spinner_dropdown_item,
             mutableListOf<String>()
@@ -292,7 +298,7 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
             }
         }
 
-        circularFlickAdapter = CircularFlickMappingAdapter { updated ->
+        _circularFlickAdapter = CircularFlickMappingAdapter { updated ->
             val currentMap = currentCircularFlickMaps.getOrNull(currentCircularMapIndex)
                 ?: return@CircularFlickMappingAdapter
             val idx = currentMap.indexOfFirst { it.direction == updated.direction }
@@ -305,7 +311,7 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
             layoutManager = LinearLayoutManager(requireContext())
             adapter = circularFlickAdapter
         }
-        circularMapAdapter = ArrayAdapter(
+        _circularMapAdapter = ArrayAdapter(
             requireContext(),
             android.R.layout.simple_spinner_dropdown_item,
             mutableListOf<String>()
@@ -2529,6 +2535,20 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
     }
 
     override fun onDestroyView() {
+        _binding?.apply {
+            circularFlickMappingsRecyclerView.adapter = null
+            spinnerCircularMap.adapter = null
+            customKeyboardTargetSpinner.setAdapter(null)
+            mixedFlickTargetSpinner.setAdapter(null)
+            doubleTapTargetSpinner.setAdapter(null)
+            longPressTargetSpinner.setAdapter(null)
+        }
+        _customKeyboardTargetAdapter = null
+        _mixedFlickTargetAdapter = null
+        _doubleTapTargetAdapter = null
+        _longPressTargetAdapter = null
+        _circularFlickAdapter = null
+        _circularMapAdapter = null
         super.onDestroyView()
         if (!didSaveKey) {
             pendingUserIconPaths.forEach { deleteUserIconFile(it) }

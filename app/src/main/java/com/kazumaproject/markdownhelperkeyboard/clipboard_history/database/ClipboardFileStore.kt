@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.clipboard_history.database
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.util.UUID
@@ -14,6 +15,12 @@ class ClipboardFileStore @Inject constructor(@ApplicationContext private val con
     private val rootDir = File(context.filesDir, "clipboard_history")
     private val textDir = File(rootDir, "text")
     private val imageDir = File(rootDir, "image")
+
+    private val thumbnailCache = object : LruCache<String, Bitmap>(MAX_THUMBNAIL_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int {
+            return value.allocationByteCount.coerceAtLeast(1)
+        }
+    }
 
     init {
         if (!textDir.exists()) textDir.mkdirs()
@@ -48,15 +55,31 @@ class ClipboardFileStore @Inject constructor(@ApplicationContext private val con
 
     fun deleteFile(path: String?) {
         if (path == null) return
+        evictThumbnailsForPath(path)
         val file = File(path)
         if (file.exists()) file.delete()
     }
 
     fun deleteAllFiles() {
+        clearThumbnailCache()
         textDir.deleteRecursively()
         imageDir.deleteRecursively()
         textDir.mkdirs()
         imageDir.mkdirs()
+    }
+
+    fun clearThumbnailCache() {
+        thumbnailCache.evictAll()
+    }
+
+    private fun evictThumbnailsForPath(path: String) {
+        val prefix = "$path:"
+        val snapshot = thumbnailCache.snapshot()
+        for (key in snapshot.keys) {
+            if (key.startsWith(prefix)) {
+                thumbnailCache.remove(key)
+            }
+        }
     }
 
 
@@ -64,47 +87,52 @@ class ClipboardFileStore @Inject constructor(@ApplicationContext private val con
      * 【新規】指定したサイズに収まるように縮小して読み込む (一覧表示用)
      */
     fun readImageThumbnail(path: String, reqWidth: Int, reqHeight: Int): Bitmap? {
-        val file = File(path)
-        if (!file.exists()) return null
-
-        return try {
-            // 1. サイズだけを読み込む (inJustDecodeBounds = true)
-            val options = BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-            BitmapFactory.decodeFile(path, options)
-
-            // 2. 縮小率 (Sample Size) を計算する
-            options.inSampleSize = calculateInSampleSize(options, reqWidth, reqHeight)
-
-            // 3. 実際にデコードする
-            options.inJustDecodeBounds = false
-            BitmapFactory.decodeFile(path, options)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        }
+        val cacheKey = "$path:${reqWidth}x$reqHeight"
+        thumbnailCache.get(cacheKey)?.takeUnless { it.isRecycled }?.let { return it }
+        val decoded = decodeImageThumbnail(path, reqWidth, reqHeight) ?: return null
+        thumbnailCache.put(cacheKey, decoded)
+        return decoded
     }
 
-    /**
-     * 適切な縮小率を計算するロジック
-     */
-    private fun calculateInSampleSize(
-        options: BitmapFactory.Options,
-        reqWidth: Int,
-        reqHeight: Int
-    ): Int {
-        val (height: Int, width: Int) = options.outHeight to options.outWidth
-        var inSampleSize = 1
+    companion object {
+        private const val MAX_THUMBNAIL_CACHE_BYTES = 8 * 1024 * 1024 // 8 MiB
 
-        if (height > reqHeight || width > reqWidth) {
-            val halfHeight: Int = height / 2
-            val halfWidth: Int = width / 2
+        fun decodeImageThumbnail(path: String, reqWidth: Int, reqHeight: Int): Bitmap? {
+            val file = File(path)
+            if (!file.exists()) return null
 
-            while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
-                inSampleSize *= 2
+            return try {
+                val options = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                BitmapFactory.decodeFile(path, options)
+                if (options.outWidth <= 0 || options.outHeight <= 0) return null
+
+                options.inSampleSize = calculateInSampleSize(options, reqWidth, reqHeight)
+                options.inJustDecodeBounds = false
+                BitmapFactory.decodeFile(path, options)
+            } catch (e: Exception) {
+                e.printStackTrace()
+                null
             }
         }
-        return inSampleSize
+
+        /**
+         * 縦長・横長画像でも指定バウンディングボックス内に収まる縮小率を計算する。
+         */
+        internal fun calculateInSampleSize(
+            options: BitmapFactory.Options,
+            reqWidth: Int,
+            reqHeight: Int
+        ): Int {
+            val height = options.outHeight
+            val width = options.outWidth
+            if (reqWidth <= 0 || reqHeight <= 0) return 1
+            var inSampleSize = 1
+            while (height / inSampleSize > reqHeight || width / inSampleSize > reqWidth) {
+                inSampleSize = inSampleSize shl 1
+            }
+            return inSampleSize
+        }
     }
 }

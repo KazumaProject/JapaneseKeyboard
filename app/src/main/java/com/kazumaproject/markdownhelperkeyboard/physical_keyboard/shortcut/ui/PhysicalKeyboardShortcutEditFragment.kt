@@ -45,20 +45,32 @@ class PhysicalKeyboardShortcutEditFragment : Fragment() {
 
     private var currentItem: PhysicalKeyboardShortcutItem? = null
 
-    private lateinit var rootContainer: FrameLayout
-    private lateinit var rootScrollView: ScrollView
+    private var _rootContainer: FrameLayout? = null
+    private var _rootScrollView: ScrollView? = null
 
-    private lateinit var contextSpinner: Spinner
-    private lateinit var keySpinner: Spinner
-    private lateinit var actionSpinner: Spinner
+    private var _contextSpinner: Spinner? = null
+    private var _keySpinner: Spinner? = null
+    private var _actionSpinner: Spinner? = null
 
-    private lateinit var ctrlCheck: CheckBox
-    private lateinit var shiftCheck: CheckBox
-    private lateinit var altCheck: CheckBox
-    private lateinit var metaCheck: CheckBox
+    private var _ctrlCheck: CheckBox? = null
+    private var _shiftCheck: CheckBox? = null
+    private var _altCheck: CheckBox? = null
+    private var _metaCheck: CheckBox? = null
 
-    private lateinit var enabledSwitch: Switch
-    private lateinit var deleteButton: Button
+    private var _enabledSwitch: Switch? = null
+    private var _deleteButton: Button? = null
+
+    private val rootContainer get() = _rootContainer!!
+    private val rootScrollView get() = _rootScrollView!!
+    private val contextSpinner get() = _contextSpinner!!
+    private val keySpinner get() = _keySpinner!!
+    private val actionSpinner get() = _actionSpinner!!
+    private val ctrlCheck get() = _ctrlCheck!!
+    private val shiftCheck get() = _shiftCheck!!
+    private val altCheck get() = _altCheck!!
+    private val metaCheck get() = _metaCheck!!
+    private val enabledSwitch get() = _enabledSwitch!!
+    private val deleteButton get() = _deleteButton!!
 
     private var actions: List<PhysicalKeyboardShortcutAction> = emptyList()
 
@@ -90,27 +102,27 @@ class PhysicalKeyboardShortcutEditFragment : Fragment() {
             )
         }
 
-        contextSpinner = Spinner(context)
-        keySpinner = Spinner(context)
-        actionSpinner = Spinner(context)
+        _contextSpinner = Spinner(context)
+        _keySpinner = Spinner(context)
+        _actionSpinner = Spinner(context)
 
-        ctrlCheck = CheckBox(context).apply {
+        _ctrlCheck = CheckBox(context).apply {
             text = getString(R.string.physical_keyboard_shortcut_ctrl)
         }
 
-        shiftCheck = CheckBox(context).apply {
+        _shiftCheck = CheckBox(context).apply {
             text = getString(R.string.physical_keyboard_shortcut_shift)
         }
 
-        altCheck = CheckBox(context).apply {
+        _altCheck = CheckBox(context).apply {
             text = getString(R.string.physical_keyboard_shortcut_alt)
         }
 
-        metaCheck = CheckBox(context).apply {
+        _metaCheck = CheckBox(context).apply {
             text = getString(R.string.physical_keyboard_shortcut_meta)
         }
 
-        enabledSwitch = Switch(context).apply {
+        _enabledSwitch = Switch(context).apply {
             text = getString(R.string.physical_keyboard_shortcut_enabled)
             isChecked = true
         }
@@ -153,7 +165,7 @@ class PhysicalKeyboardShortcutEditFragment : Fragment() {
             }
         )
 
-        deleteButton = Button(context).apply {
+        _deleteButton = Button(context).apply {
             text = getString(R.string.delete_string)
             visibility = View.GONE
             setOnClickListener { confirmDelete() }
@@ -161,7 +173,7 @@ class PhysicalKeyboardShortcutEditFragment : Fragment() {
 
         content.addView(deleteButton)
 
-        rootScrollView = ScrollView(context).apply {
+        _rootScrollView = ScrollView(context).apply {
             clipToPadding = false
             isFillViewport = true
 
@@ -174,7 +186,7 @@ class PhysicalKeyboardShortcutEditFragment : Fragment() {
             )
         }
 
-        rootContainer = FrameLayout(context).apply {
+        _rootContainer = FrameLayout(context).apply {
             addView(
                 rootScrollView,
                 FrameLayout.LayoutParams(
@@ -221,6 +233,17 @@ class PhysicalKeyboardShortcutEditFragment : Fragment() {
         }
 
         navigationContainerLayoutChangeListener = null
+        _rootContainer = null
+        _rootScrollView = null
+        _contextSpinner = null
+        _keySpinner = null
+        _actionSpinner = null
+        _ctrlCheck = null
+        _shiftCheck = null
+        _altCheck = null
+        _metaCheck = null
+        _enabledSwitch = null
+        _deleteButton = null
 
         super.onDestroyView()
     }
@@ -304,6 +327,7 @@ class PhysicalKeyboardShortcutEditFragment : Fragment() {
         val navigationContainer = activity?.findViewById<View>(R.id.nav_view_container)
 
         fun updateBottomMargin() {
+            val scrollView = _rootScrollView ?: return
             val bottomMargin = if (
                 navigationContainer != null &&
                 navigationContainer.isVisible &&
@@ -314,11 +338,11 @@ class PhysicalKeyboardShortcutEditFragment : Fragment() {
                 0
             }
 
-            val params = rootScrollView.layoutParams as FrameLayout.LayoutParams
+            val params = scrollView.layoutParams as FrameLayout.LayoutParams
 
             if (params.bottomMargin != bottomMargin) {
                 params.bottomMargin = bottomMargin
-                rootScrollView.layoutParams = params
+                scrollView.layoutParams = params
             }
         }
 

@@ -29,6 +29,10 @@ class ZenzRuntimeService : Service() {
     private val actorScope = CoroutineScope(SupervisorJob() + actorDispatcher)
     private val latestRequestId = AtomicLong(NO_REQUEST)
     private val activeRequestId = AtomicLong(NO_REQUEST)
+    private val instanceEpoch = serviceEpoch.incrementAndGet()
+
+    @Volatile
+    private var destroyed = false
 
     @Volatile
     private var initialized = false
@@ -45,16 +49,24 @@ class ZenzRuntimeService : Service() {
             callback: IZenzRuntimeCallback,
         ) {
             submit(requestId, callback) {
+                if (destroyed || serviceEpoch.get() != instanceEpoch) return@submit
                 if (!initialized || initializedModelPath != modelPath) {
                     initialized = false
                     initializedModelPath = null
                     val loaded = ZenzEngine.initModel(modelPath)
+                    if (destroyed || serviceEpoch.get() != instanceEpoch) {
+                        if (loaded && serviceEpoch.get() == instanceEpoch) {
+                            closeNativeRuntime()
+                        }
+                        return@submit
+                    }
                     if (!loaded) {
                         callback.safeError(requestId, "Could not load the Zenz model.")
                         return@submit
                     }
                     initializedModelPath = modelPath
                 }
+                if (destroyed || serviceEpoch.get() != instanceEpoch) return@submit
                 ZenzEngine.setRuntimeConfig(nCtx, nThreads)
                 initialized = true
                 callback.safeReady(requestId, android.os.Process.myPid())
@@ -169,9 +181,12 @@ class ZenzRuntimeService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
+        destroyed = true
         latestRequestId.set(NO_REQUEST)
         ZenzEngine.cancelCurrent()
-        closeNativeRuntime()
+        if (serviceEpoch.get() == instanceEpoch) {
+            closeNativeRuntime()
+        }
         actorScope.cancel()
         actorDispatcher.closeIfPossible()
         actorExecutor.shutdownNow()
@@ -220,7 +235,8 @@ class ZenzRuntimeService : Service() {
         }
     }
 
-    private fun isLatest(requestId: Long): Boolean = latestRequestId.get() == requestId
+    private fun isLatest(requestId: Long): Boolean =
+        !destroyed && latestRequestId.get() == requestId
 
     private fun closeNativeRuntime() {
         runCatching { ZenzEngine.closeModel() }
@@ -254,5 +270,6 @@ class ZenzRuntimeService : Service() {
 
     companion object {
         private const val NO_REQUEST = -1L
+        private val serviceEpoch = AtomicLong(0L)
     }
 }

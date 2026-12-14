@@ -126,6 +126,10 @@ class ClipboardHistoryRepository @Inject constructor(
         return@withContext getFullContent(item)
     }
 
+    fun clearThumbnailCache() {
+        fileStore.clearThumbnailCache()
+    }
+
     /**
      * 一覧表示用の縮小された画像（サムネイル）を取得します。
      */

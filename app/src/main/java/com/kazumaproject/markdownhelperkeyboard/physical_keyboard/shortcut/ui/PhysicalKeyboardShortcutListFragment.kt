@@ -37,9 +37,12 @@ class PhysicalKeyboardShortcutListFragment : Fragment() {
 
     private val viewModel: PhysicalKeyboardShortcutViewModel by viewModels()
 
-    private lateinit var adapter: PhysicalKeyboardShortcutAdapter
-    private lateinit var emptyText: TextView
-    private lateinit var recyclerView: RecyclerView
+    private var _adapter: PhysicalKeyboardShortcutAdapter? = null
+    private var _emptyText: TextView? = null
+    private var _recyclerView: RecyclerView? = null
+    private val adapter get() = _adapter!!
+    private val emptyText get() = _emptyText!!
+    private val recyclerView get() = _recyclerView!!
 
     private var systemBottomInset: Int = 0
     private var navigationContainerLayoutChangeListener: View.OnLayoutChangeListener? = null
@@ -79,7 +82,7 @@ class PhysicalKeyboardShortcutListFragment : Fragment() {
             }
         }
 
-        emptyText = TextView(context).apply {
+        _emptyText = TextView(context).apply {
             text = getString(R.string.physical_keyboard_shortcut_empty)
             visibility = View.GONE
             setPadding(
@@ -90,7 +93,7 @@ class PhysicalKeyboardShortcutListFragment : Fragment() {
             )
         }
 
-        recyclerView = RecyclerView(context).apply {
+        _recyclerView = RecyclerView(context).apply {
             layoutManager = LinearLayoutManager(context)
             addItemDecoration(
                 DividerItemDecoration(
@@ -103,7 +106,7 @@ class PhysicalKeyboardShortcutListFragment : Fragment() {
             overScrollMode = RecyclerView.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
 
-        adapter = PhysicalKeyboardShortcutAdapter(
+        _adapter = PhysicalKeyboardShortcutAdapter(
             onClick = { item ->
                 findNavController().navigate(
                     R.id.physicalKeyboardShortcutEditFragment,
@@ -157,8 +160,8 @@ class PhysicalKeyboardShortcutListFragment : Fragment() {
                         View.GONE
                     }
 
-                    recyclerView.post {
-                        updateRecyclerViewBottomPadding()
+                    _recyclerView?.post {
+                        if (_recyclerView != null) updateRecyclerViewBottomPadding()
                     }
                 }
             }
@@ -174,6 +177,10 @@ class PhysicalKeyboardShortcutListFragment : Fragment() {
         }
 
         navigationContainerLayoutChangeListener = null
+        _recyclerView?.adapter = null
+        _recyclerView = null
+        _emptyText = null
+        _adapter = null
 
         super.onDestroyView()
     }
@@ -213,7 +220,7 @@ class PhysicalKeyboardShortcutListFragment : Fragment() {
     }
 
     private fun updateRecyclerViewBottomPadding() {
-        if (!::recyclerView.isInitialized) {
+        if (_recyclerView == null) {
             return
         }
 

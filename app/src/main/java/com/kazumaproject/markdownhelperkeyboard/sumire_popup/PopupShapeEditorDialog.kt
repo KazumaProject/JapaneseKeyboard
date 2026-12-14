@@ -17,7 +17,7 @@ import com.kazumaproject.markdownhelperkeyboard.R
 
 class PopupShapeEditorDialog : DialogFragment() {
     private val gson = Gson()
-    private lateinit var editor: PopupShapeEditorView
+    private var editor: PopupShapeEditorView? = null
     private val undo = arrayListOf<String>()
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -33,23 +33,24 @@ class PopupShapeEditorDialog : DialogFragment() {
         lateinit var add: MaterialButton
         lateinit var remove: MaterialButton
         lateinit var undoButton: MaterialButton
-        fun refresh() {
-            count.text = when {
-                editor.region.outline == null -> getString(R.string.free_flick_shape_rectangle)
-                editor.vertices.isEmpty() -> getString(R.string.free_flick_shape_circle)
-                else -> getString(R.string.free_flick_shape_polygon, editor.vertices.size)
-            }
-            add.isEnabled = editor.vertices.size < PopupOutline.MAX_VERTICES
-            remove.isEnabled = editor.vertices.isNotEmpty()
-            undoButton.isEnabled = undo.isNotEmpty()
-        }
-        editor = PopupShapeEditorView(context).apply {
+        val shapeEditor = PopupShapeEditorView(context).apply {
             region = original
             sourceAspect = requireArguments().getFloat("aspect", 1f)
             maximumCanvasHeight = minOf(dp(320), (resources.displayMetrics.heightPixels * .40f).toInt())
             contentDescription = getString(R.string.free_flick_shape_canvas)
         }
-        content.addView(editor, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        editor = shapeEditor
+        fun refresh() {
+            count.text = when {
+                shapeEditor.region.outline == null -> getString(R.string.free_flick_shape_rectangle)
+                shapeEditor.vertices.isEmpty() -> getString(R.string.free_flick_shape_circle)
+                else -> getString(R.string.free_flick_shape_polygon, shapeEditor.vertices.size)
+            }
+            add.isEnabled = shapeEditor.vertices.size < PopupOutline.MAX_VERTICES
+            remove.isEnabled = shapeEditor.vertices.isNotEmpty()
+            undoButton.isEnabled = undo.isNotEmpty()
+        }
+        content.addView(shapeEditor, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         fun row(vararg buttons: MaterialButton) {
             content.addView(LinearLayout(context).apply {
                 buttons.forEach { addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
@@ -58,26 +59,26 @@ class PopupShapeEditorDialog : DialogFragment() {
         fun button(resource: Int, action: () -> Unit) = MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             setText(resource); setOnClickListener { status.text = ""; action(); refresh() }
         }
-        add = button(R.string.free_flick_shape_add) { editor.addVertex() }
-        remove = button(R.string.free_flick_shape_remove) { editor.removeVertex() }
+        add = button(R.string.free_flick_shape_add) { shapeEditor.addVertex() }
+        remove = button(R.string.free_flick_shape_remove) { shapeEditor.removeVertex() }
         row(add, remove)
-        val reset = button(R.string.free_flick_shape_reset) { editor.resetRectangle() }
+        val reset = button(R.string.free_flick_shape_reset) { shapeEditor.resetRectangle() }
         undoButton = button(R.string.popup_undo) {
-            undo.removeLastOrNull()?.let { editor.showOutline(gson.fromJson(it, PopupOutline::class.java)) }
+            undo.removeLastOrNull()?.let { shapeEditor.showOutline(gson.fromJson(it, PopupOutline::class.java)) }
         }
         row(reset, undoButton)
         content.addView(status)
         text(R.string.free_flick_shape_bounds_hint)
         undo.addAll(savedInstanceState?.getStringArrayList("undo").orEmpty())
-        editor.onChanged = { refresh() }
-        editor.onUndoPoint = { before ->
+        shapeEditor.onChanged = { refresh() }
+        shapeEditor.onUndoPoint = { before ->
             undo += gson.toJson(before)
             if (undo.size > 50) undo.removeAt(0)
             undoButton.isEnabled = true
         }
-        editor.onInvalid = { status.setText(R.string.free_flick_shape_invalid) }
-        savedInstanceState?.getString("outline")?.let { editor.showOutline(gson.fromJson(it, PopupOutline::class.java)) }
-        editor.selectVertex(savedInstanceState?.getInt("selected") ?: 0)
+        shapeEditor.onInvalid = { status.setText(R.string.free_flick_shape_invalid) }
+        savedInstanceState?.getString("outline")?.let { shapeEditor.showOutline(gson.fromJson(it, PopupOutline::class.java)) }
+        shapeEditor.selectVertex(savedInstanceState?.getInt("selected") ?: 0)
         refresh()
         return MaterialAlertDialogBuilder(context)
             .setTitle(R.string.free_flick_shape_customize)
@@ -85,15 +86,25 @@ class PopupShapeEditorDialog : DialogFragment() {
             .setNegativeButton(R.string.popup_cancel, null)
             .setPositiveButton(R.string.popup_apply) { _, _ ->
                 parentFragmentManager.setFragmentResult(RESULT, bundleOf("map" to requireArguments().getString("map"),
-                    "region" to original.id, "outline" to gson.toJson(editor.region.outline)))
+                    "region" to original.id, "outline" to gson.toJson(shapeEditor.region.outline)))
             }.create()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString("outline", gson.toJson(editor.region.outline))
+        editor?.let {
+            outState.putString("outline", gson.toJson(it.region.outline))
+            outState.putInt("selected", it.selectedVertex)
+        }
         outState.putStringArrayList("undo", ArrayList(undo))
-        outState.putInt("selected", editor.selectedVertex)
+    }
+
+    override fun onDestroyView() {
+        editor?.onChanged = {}
+        editor?.onUndoPoint = {}
+        editor?.onInvalid = {}
+        editor = null
+        super.onDestroyView()
     }
 
     companion object {

@@ -920,10 +920,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
             }
+            val previewItem = if (newItem is ClipboardItem.Image) {
+                clipboardUtil.getPrimaryClipPreviewContent()
+            } else {
+                newItem
+            }
             withContext(Dispatchers.Main.immediate) {
-                cachedClipboardPreviewItem = newItem
+                cachedClipboardPreviewItem = previewItem
                 cachedClipboardPreviewSensitive = isSensitive
-                if (newItem is ClipboardItem.Empty) {
+                if (previewItem is ClipboardItem.Empty) {
                     clearSelectedTextClipboardPreviewRefresh()
                 } else {
                     markClipboardPreviewRefreshAfterPrimaryClipChanged()
@@ -2203,6 +2208,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         panel.updateHistoryEnabled(isClipboardHistoryFeatureEnabled)
         panel.updateItems(currentClipboardItems)
         panel.toggle()
+        if (panel.visible) {
+            scope.launch {
+                val items = ensureClipboardItemsLoaded()
+                if (clipboardFloat === panel && panel.visible) {
+                    panel.updateItems(items)
+                }
+            }
+        }
     }
 
     private fun performFloatingClipboardAction(
@@ -2240,6 +2253,64 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private var currentClipboardItems: List<ClipboardItem> = emptyList()
+    private var latestVisibleClipboardEntities: List<ClipboardHistoryItem> = emptyList()
+    private var loadedClipboardEntitiesSnapshot: List<ClipboardHistoryItem> = emptyList()
+
+    private fun isClipboardUiCurrentlyOpen(): Boolean {
+        return keyboardSymbolViewState.value.isShown ||
+            clipboardFloat?.visible == true ||
+            splitInputs.values.any { it.symbolState.isShown }
+    }
+
+    private suspend fun buildClipboardUiItems(
+        visibleHistoryList: List<ClipboardHistoryItem>,
+    ): List<ClipboardItem> {
+        return visibleHistoryList.map { entity ->
+            when (entity.itemType) {
+                ItemType.TEXT -> {
+                    ClipboardItem.Text(
+                        id = entity.id,
+                        text = entity.preview,
+                        isPinned = entity.isPinned
+                    )
+                }
+
+                ItemType.IMAGE -> {
+                    val content = clipboardHistoryRepository.getThumbnail(entity)
+                    if (content is ClipboardItem.Image) {
+                        content
+                    } else {
+                        ClipboardItem.Text(
+                            id = entity.id,
+                            text = "[画像の読み込み失敗]",
+                            isPinned = entity.isPinned
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun ensureClipboardItemsLoaded(): List<ClipboardItem> {
+        while (true) {
+            val entities = latestVisibleClipboardEntities
+            if (entities.isEmpty()) {
+                loadedClipboardEntitiesSnapshot = emptyList()
+                currentClipboardItems = emptyList()
+                return emptyList()
+            }
+            if (currentClipboardItems.isNotEmpty() && loadedClipboardEntitiesSnapshot == entities) {
+                return currentClipboardItems
+            }
+            val uiItems = buildClipboardUiItems(entities)
+            if (latestVisibleClipboardEntities != entities) {
+                continue
+            }
+            loadedClipboardEntitiesSnapshot = entities
+            currentClipboardItems = uiItems
+            return uiItems
+        }
+    }
     private var sumireSpecialKeyActionOverrides: List<SumireSpecialKeyActionOverrideEntity> =
         emptyList()
     private var sumireSpecialKeyPlacementOverrides: List<SumireSpecialKeyPlacementOverrideEntity> =
@@ -3500,7 +3571,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         fun pushDeletedText(text: String, group: Long?) {
             val previous = undoStack.peekLast() as? EditHistoryEntry.DeleteCommittedText
-            if (group != null && group == deleteGroup && previous?.direction == DeleteDirection.BeforeCursor) {
+            if (group != null && group == deleteGroup && previous?.direction == DeleteDirection.BeforeCursor &&
+                previous.deletedText.length + text.length <= MAX_GROUPED_DELETE_CHARS
+            ) {
                 undoStack.removeLast()
                 undoStack.addLast(previous.copy(deletedText = text + previous.deletedText))
                 redoStack.clear()
@@ -3513,6 +3586,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         fun push(entry: EditHistoryEntry) {
             deleteGroup = null
             undoStack.addLast(entry)
+            while (undoStack.size > MAX_HISTORY_ENTRIES) {
+                undoStack.removeFirst()
+            }
             redoStack.clear()
         }
 
@@ -3527,10 +3603,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         fun pushRedo(entry: EditHistoryEntry) {
             redoStack.addLast(entry)
+            while (redoStack.size > MAX_HISTORY_ENTRIES) {
+                redoStack.removeFirst()
+            }
         }
 
         fun pushUndoFromRedo(entry: EditHistoryEntry) {
             undoStack.addLast(entry)
+            while (undoStack.size > MAX_HISTORY_ENTRIES) {
+                undoStack.removeFirst()
+            }
+        }
+
+        companion object {
+            private const val MAX_HISTORY_ENTRIES = 100
+            private const val MAX_GROUPED_DELETE_CHARS = 16_384
         }
 
         fun clear() {
@@ -4047,6 +4134,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 touchEffectMotionEventListener = null
                 fallbackTouchTargetProvider = null
             }
+            it.binding.keyboardViewFloating.cancelTenKeyScope()
             it.binding.floatingSymbolKeyboard.release()
             it.adapter.release()
         }
@@ -8513,8 +8601,27 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (AppVariantConfig.hasZenz) {
             runCatching { zenzRuntimeClient.close() }
         }
+        if (AppVariantConfig.hasGemma && ::gemmaTranslationManager.isInitialized) {
+            runCatching { gemmaTranslationManager.releaseIdleRuntime() }
+        }
+        if (::clipboardHistoryRepository.isInitialized) {
+            runCatching { clipboardHistoryRepository.clearThumbnailCache() }
+        }
+        if (!isInputViewActive) {
+            withContext(Dispatchers.Main.immediate) {
+                if (!isInputViewActive && !isClipboardUiCurrentlyOpen()) {
+                    loadedClipboardEntitiesSnapshot = emptyList()
+                    currentClipboardItems = emptyList()
+                    cachedClipboardPreviewItem = ClipboardItem.Empty
+                    clipboardFloat?.updateItems(emptyList())
+                    mainLayoutBinding?.keyboardSymbolViewOrNull?.updateClipboardItems(emptyList())
+                    updateFloatingClipboardItems(emptyList())
+                }
+            }
+        }
         com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
             .releaseAllSystemDictionaries()
+        replaceKanaKanjiConversionSession(null)
         com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
             .trimNativeAllocator()
     }
@@ -8631,6 +8738,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (AppVariantConfig.hasZenz) {
             zenzRuntimeClient.close()
+        }
+        if (AppVariantConfig.hasGemma && ::gemmaTranslationManager.isInitialized) {
+            runCatching { gemmaTranslationManager.releaseIdleRuntimeNonBlocking() }
+        }
+        currentClipboardItems = emptyList()
+        latestVisibleClipboardEntities = emptyList()
+        loadedClipboardEntitiesSnapshot = emptyList()
+        cachedClipboardPreviewItem = ClipboardItem.Empty
+        if (::clipboardHistoryRepository.isInitialized) {
+            runCatching { clipboardHistoryRepository.clearThumbnailCache() }
         }
         cachedZenzModelSource = null
         cachedZenzModelSelectionVersion = null
@@ -10116,6 +10233,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floating: FloatingKeyboardLayoutBinding?,
     ) {
         if (main == null && floating == null) return
+        clearGemmaFloating()
+        floatingCursor?.stop()
+        gemmaHandwritingController?.unbindView()
         composingGuide?.stop()
         detachGeometryCandidates()
         dockedGeometryCandidateHost = null
@@ -23226,43 +23346,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             clipboardHistoryRepository.allHistory.collectLatest { historyList ->
                 cleanupExpiredClipboardItemsIfNeeded()
                 val visibleHistoryList = filterClipboardHistoryListByRetention(historyList)
-                // 1. DBモデル(軽量メタデータ)のリストからUIモデルのリストに変換する
-                //    CursorWindowクラッシュを避けるため、ここでは実データ(全文/Bitmap)を読み込まず
-                //    プレビュー用のテキストを保持させる、または ID のみの器を作る。
-                val uiItems = visibleHistoryList.map { entity ->
-                    when (entity.itemType) {
-                        ItemType.TEXT -> {
-                            // 一覧表示には DB の preview を使用する
-                            ClipboardItem.Text(
-                                id = entity.id,
-                                text = entity.preview,
-                                isPinned = entity.isPinned
-                            )
-                        }
-
-                        ItemType.IMAGE -> {
-                            // 画像の場合、一覧では Bitmap は null (または読み込み専用の器) にする
-                            // ※ 必要に応じて placeholder 用の空 Bitmap を渡すか、
-                            //    UI 側 (CustomSymbolKeyboardView) で path からロードするように変更します。
-                            val content = clipboardHistoryRepository.getThumbnail(entity)
-                            if (content is ClipboardItem.Image) {
-                                content // 正しい Bitmap が入った ClipboardItem.Image
-                            } else {
-                                ClipboardItem.Text(
-                                    id = entity.id,
-                                    text = "[画像の読み込み失敗]",
-                                    isPinned = entity.isPinned
-                                )
-                            }
-                        }
+                latestVisibleClipboardEntities = visibleHistoryList
+                if (!isClipboardUiCurrentlyOpen()) {
+                    loadedClipboardEntitiesSnapshot = emptyList()
+                    if (currentClipboardItems.isNotEmpty()) {
+                        currentClipboardItems = emptyList()
+                        clipboardFloat?.updateItems(emptyList())
+                        mainView.keyboardSymbolViewOrNull?.updateClipboardItems(emptyList())
+                        updateFloatingClipboardItems(emptyList())
                     }
+                    return@collectLatest
                 }
-
-                // 2. 最新のリストをクラスのプロパティにキャッシュする
+                val uiItems = buildClipboardUiItems(visibleHistoryList)
+                loadedClipboardEntitiesSnapshot = visibleHistoryList
                 currentClipboardItems = uiItems
                 clipboardFloat?.updateItems(uiItems)
-
-                // 3. CustomSymbolKeyboardViewの表示を更新する
                 mainView.keyboardSymbolViewOrNull?.updateClipboardItems(uiItems)
                 updateFloatingClipboardItems(uiItems)
             }
@@ -29691,7 +29789,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun ensureGemmaHandwritingController(): GemmaHandwritingController {
-        gemmaHandwritingController?.let { return it }
+        gemmaHandwritingController?.let { existing ->
+            mainLayoutBinding?.gemmaHandwritingKeyboardOrNull?.let(existing::bindView)
+            return existing
+        }
         return GemmaHandwritingController(
             context = this,
             gemmaManager = gemmaTranslationManager,
@@ -31133,11 +31234,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 historyDeferred.await().sortedByDescending { it.timestamp }.distinctBy { it.symbol }
         }
         Timber.d("setSymbols: ${cachedEmoji?.size}")
+        val clipboardItems = ensureClipboardItemsLoaded()
         ensureMainSymbolKeyboard(mainView).setSymbolLists(
             emojiList = cachedEmoji ?: emptyList(),
             emoticons = cachedEmoticons ?: emptyList(),
             symbols = cachedSymbols ?: emptyList(),
-            clipBoardItems = currentClipboardItems,
+            clipBoardItems = clipboardItems,
             symbolsHistory = cachedClickedSymbolHistory ?: emptyList(),
             symbolMode = symbolKeyboardFirstItem ?: SymbolMode.EMOJI,
             defaultEmojiSkinTone = defaultEmojiSkinTonePreference
@@ -31164,11 +31266,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 historyDeferred.await().sortedByDescending { it.timestamp }.distinctBy { it.symbol }
         }
         Timber.d("setSymbols: ${cachedEmoji?.size}")
+        val clipboardItems = ensureClipboardItemsLoaded()
         ensureMainSymbolKeyboard(mainView).setSymbolLists(
             emojiList = cachedEmoji ?: emptyList(),
             emoticons = cachedEmoticons ?: emptyList(),
             symbols = cachedSymbols ?: emptyList(),
-            clipBoardItems = currentClipboardItems,
+            clipBoardItems = clipboardItems,
             symbolsHistory = cachedClickedSymbolHistory ?: emptyList(),
             symbolMode = SymbolMode.CLIPBOARD,
             defaultEmojiSkinTone = defaultEmojiSkinTonePreference
@@ -31197,11 +31300,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             cachedClickedSymbolHistory =
                 historyDeferred.await().sortedByDescending { it.timestamp }.distinctBy { it.symbol }
         }
+        val clipboardItems = ensureClipboardItemsLoaded()
         floatingKeyboardLayoutBinding.floatingSymbolKeyboard.setSymbolLists(
             emojiList = cachedEmoji ?: emptyList(),
             emoticons = cachedEmoticons ?: emptyList(),
             symbols = cachedSymbols ?: emptyList(),
-            clipBoardItems = currentClipboardItems,
+            clipBoardItems = clipboardItems,
             symbolsHistory = cachedClickedSymbolHistory ?: emptyList(),
             symbolMode = initialMode,
             defaultEmojiSkinTone = defaultEmojiSkinTonePreference
