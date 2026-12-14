@@ -99,6 +99,8 @@ class KanaKanjiConversionSession(
 
     internal fun lastResidentExactHit(): Boolean = engine.lastResidentExactHit
 
+    internal fun lastResidentMemoryBytes(): Long = incrementalState?.residentSession?.lastResidentMemoryBytes ?: 0L
+
     /** Lock-free cooperative cancellation signal into C++ Backward A* (~10 ns). */
     fun setCancelRevision(revision: Long) {
         incrementalState?.setCancelRevision(revision)
@@ -115,10 +117,12 @@ class KanaKanjiConversionSession(
             enabledDictionaryCategories = request.enabledDictionaryCategories,
             isOmissionSearchEnable = request.omissionSearchEnabled,
             enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
+            typoCorrectionOffsetScore = request.typoCorrectionOffsetScore,
             omissionSearchOffsetScore = request.omissionSearchOffsetScore,
             beamWidth = request.beamWidth,
             bunsetsuSeparation = request.bunsetsuSeparation,
             predictionConfig = request.predictionConfig,
+            spatialPriors = request.spatialPriors,
             expectedRevision = request.expectedRevision,
         )
     }

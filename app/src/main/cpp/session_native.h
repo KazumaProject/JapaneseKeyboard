@@ -188,6 +188,7 @@ public:
     void setBeamWidth(int32_t beam_width) { beam_width_ = (beam_width > 0) ? beam_width : 20; }
     void setEnableOmission(bool enable) { enable_omission_ = enable; }
     void setOmissionOffsetScore(int32_t score) { omission_offset_score_ = score; }
+    void setKeepAllNodes(bool keep_all) { keep_all_nodes_ = keep_all; }
     void setMozcSegmenter(const NativeMozcSegmenter* seg, int32_t boundary_mode) {
         mozc_seg_ = seg;
         mozc_boundary_mode_ = boundary_mode;
@@ -241,7 +242,8 @@ public:
         bool collect_segments,
         SessionSolveRichResult& out,
         int32_t tail_pred_requested_n = 0,
-        int32_t sys_ngram_return_limit = 0
+        int32_t sys_ngram_return_limit = 0,
+        int32_t homophone_requested_n = 0
     );
 
     void reset();
@@ -255,8 +257,45 @@ public:
      */
     void appendChar(uint16_t ch, int64_t* out_search_ns = nullptr, int64_t* out_fwd_ns = nullptr);
 
+    /** Batch of pre-collected external (User / Learn) nodes for multiple end positions in one JNI call. */
+    struct ExternalNodeBatch {
+        int32_t count = 0;
+        const int32_t* end_pos = nullptr;
+        const int32_t* s_pos = nullptr;
+        const int16_t* len = nullptr;
+        const int16_t* l = nullptr;
+        const int16_t* r = nullptr;
+        const int32_t* base_cost = nullptr;
+        const int32_t* flags = nullptr;
+        const int32_t* correction_mask = nullptr;
+        const uint16_t* tango_u16 = nullptr;
+        const int32_t* tango_offsets = nullptr;
+        const int32_t* tango_lens = nullptr;
+        const uint16_t* yomi_u16 = nullptr;
+        const int32_t* yomi_offsets = nullptr;
+        const int32_t* yomi_lens = nullptr;
+    };
+
     /** Convenience for cold or multi-char input: reuses common prefix automatically. */
     void setInput(const uint16_t* utf16, int32_t len, int64_t* out_search_ns = nullptr, int64_t* out_fwd_ns = nullptr);
+
+    /**
+     * Full incremental sync with optional Japanese flick typo correction (with or without spatial priors)
+     * and optional pre-collected external (User / Learn) nodes across positions (reused+1..len).
+     * Returns the actual reused prefix length (>= 0) so Kotlin can verify personal dict coverage.
+     */
+    int32_t setInputWithFlickTypo(
+        const uint16_t* utf16,
+        int32_t len,
+        bool enable_typo,
+        int32_t typo_offset_score,
+        const int32_t* typo_cand_offsets,
+        const uint16_t* typo_cand_ch,
+        const int32_t* typo_cand_packed,
+        const ExternalNodeBatch* ext_nodes = nullptr,
+        int64_t* out_search_ns = nullptr,
+        int64_t* out_fwd_ns = nullptr
+    );
 
     int32_t inputLength() const { return static_cast<int32_t>(input_u16_.size()); }
 
@@ -289,6 +328,7 @@ private:
     static constexpr int32_t kFlagEos = 1 << 1;
     static constexpr int32_t kFlagTailPred = 1 << 2;
     static constexpr int32_t kFlagIsBridge = 1 << 3;
+    static constexpr int32_t kFlagTimeInject = 1 << 4;
 
     struct ExactFrontier {
         int32_t s_pos;
@@ -322,7 +362,32 @@ private:
         int32_t yomi_off,
         int16_t yomi_len,
         bool yomi_in_input,
-        bool is_omission
+        int32_t corr_mask
+    );
+    bool addExternalNodeAtPos(
+        int32_t pos_node_start,
+        int32_t s_pos,
+        int16_t len,
+        int16_t l,
+        int16_t r,
+        int32_t base_cost,
+        int32_t flags,
+        int32_t correction_mask,
+        const uint16_t* tptr,
+        int32_t tlen,
+        const uint16_t* yptr,
+        int32_t ylen,
+        bool keep_all
+    );
+    void appendCharInternal(
+        uint16_t ch,
+        const int32_t* typo_rec_indices,
+        int32_t typo_rec_count,
+        const int32_t* ext_indices,
+        int32_t ext_count,
+        const ExternalNodeBatch* ext_batch,
+        int64_t* out_search_ns,
+        int64_t* out_fwd_ns
     );
     void runForwardDpAtPosition(int32_t pos);
     void recomputeForwardDpAtTail(int32_t pos);
@@ -352,6 +417,20 @@ private:
     int32_t beam_width_ = 20;
     bool enable_omission_ = false;
     int32_t omission_offset_score_ = 1900;
+    bool keep_all_nodes_ = false;
+    int32_t last_omission_skip_until_ = -1;
+
+    // Flick typo incremental state & reusable scratch
+    bool last_typo_enabled_ = false;
+    int32_t last_typo_offset_score_ = 3000;
+    std::vector<int32_t> last_typo_offsets_;
+    std::vector<uint16_t> last_typo_ch_;
+    std::vector<int32_t> last_typo_packed_;
+    SystemGraphSearchOutput typo_search_out_;
+    std::vector<int32_t> typo_bucket_offsets_;
+    std::vector<int32_t> typo_bucket_indices_;
+    std::vector<int32_t> ext_bucket_offsets_;
+    std::vector<int32_t> ext_bucket_indices_;
 
     std::vector<uint16_t> input_u16_;
 

@@ -7,6 +7,8 @@ import androidx.core.text.isDigitsOnly
 import com.kazumaproject.Louds.LOUDS
 import com.kazumaproject.Louds.with_term_id.LOUDSWithTermId
 import com.kazumaproject.convertFullWidthToHalfWidth
+import com.kazumaproject.core.domain.extensions.isAllFullWidthNumericSymbol
+import com.kazumaproject.core.domain.extensions.isAllHalfWidthNumericSymbol
 import com.kazumaproject.core.domain.extensions.toHankakuAlphabet
 import com.kazumaproject.core.domain.extensions.toHankakuKatakana
 import com.kazumaproject.data.emoji.Emoji
@@ -312,6 +314,7 @@ class KanaKanjiEngine {
         val mozcEnabled = useMozcSegmenter && isMozcParityEnabled()
         val mozcHandle = if (mozcEnabled) mozcSegmenter?.nativeHandle ?: 0L else 0L
         val mozcMode = if (mozcEnabled && mozcHandle != 0L) 3 else 0 // ONLY_EDGE = 3
+        val keepAllNodes = isMozcParityEnabled()
         return com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.createResidentSession(
             yomiTrie = snapshot.yomiTrie,
             tangoTrie = snapshot.tangoTrie,
@@ -328,6 +331,7 @@ class KanaKanjiEngine {
             beamWidth = beamWidth,
             enableOmission = enableOmission,
             omissionOffsetScore = omissionOffsetScore,
+            keepAllNodes = keepAllNodes,
         )
     }
 
@@ -342,6 +346,7 @@ class KanaKanjiEngine {
         val mozcEnabled = useMozcSegmenter && isMozcParityEnabled()
         val mozcHandle = if (mozcEnabled) mozcSegmenter?.nativeHandle ?: 0L else 0L
         val mozcMode = if (mozcEnabled && mozcHandle != 0L) 3 else 0
+        val keepAllNodes = isMozcParityEnabled()
         val existing = state.residentSession
         if (
             existing != null &&
@@ -350,7 +355,8 @@ class KanaKanjiEngine {
             existing.enableOmission == enableOmission &&
             existing.omissionOffsetScore == omissionOffsetScore &&
             existing.mozcSegmenterHandle == mozcHandle &&
-            existing.mozcBoundaryMode == mozcMode
+            existing.mozcBoundaryMode == mozcMode &&
+            existing.keepAllNodes == keepAllNodes
         ) {
             return existing
         }
@@ -394,10 +400,12 @@ class KanaKanjiEngine {
         enabledDictionaryCategories: Set<DictionaryCategory>,
         isOmissionSearchEnable: Boolean,
         enableTypoCorrectionJapaneseFlick: Boolean,
+        typoCorrectionOffsetScore: Int = 3000,
         omissionSearchOffsetScore: Int,
         beamWidth: Int,
         bunsetsuSeparation: Boolean = false,
         predictionConfig: PredictionConfig = PredictionConfig(),
+        spatialPriors: List<SpatialCharPrior?>? = null,
         expectedRevision: Long = 0L,
         learningStrength: LearningStrength = LearningStrength.HIGH,
     ): Candidate? {
@@ -405,10 +413,15 @@ class KanaKanjiEngine {
         if (bridge.disableResidentSessionForTest || !bridge.isAvailable) return null
         if (incrementalSessionState == null) return null
         if (systemUserPredictionDictionary != null) return null
-        if (enableTypoCorrectionJapaneseFlick || enabledDictionaryCategories.isNotEmpty()) return null
+        if (enabledDictionaryCategories.isNotEmpty()) return null
         // Strict zero-rewrite single-paint guarantee: never emit unverified Best1 when SystemNgram
         // or TailPredictionPromotionPolicy could promote a different candidate to rank 1.
-        if (com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime.current().ruleCount != 0) return null
+        val activeSysNgram = if (::findPath.isInitialized) {
+            findPath.currentSystemNgramDictionary()
+        } else {
+            com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime.current()
+        }
+        if (activeSysNgram.ruleCount != 0) return null
         if (predictionConfig.japanesePredictionEnabled && input.length >= 3) return null
         if (!isPureJapaneseForResidentSession(input)) return null
         val userEmpty = runCatching { userDictionaryRepository.isEmptyForConversionOrNull() }.getOrNull() ?: return null
@@ -428,6 +441,10 @@ class KanaKanjiEngine {
                 userEmpty = userEmpty,
                 learnRepository = learnRepository,
                 learningStrength = learningStrength,
+                isOmissionSearchEnable = isOmissionSearchEnable,
+                enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+                typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+                spatialPriors = spatialPriors,
             )
         ) return null
         session.clearEphemeralTail()
@@ -447,6 +464,7 @@ class KanaKanjiEngine {
         val lr = rich.meta[1]
         val leftId = (lr shr 16).toShort()
         val rightId = (lr and 0xFFFF).toShort()
+        val srcMask = rich.meta[2]
         val corrMask = rich.meta[3]
         val tailInc = (rich.meta[4] and 1) != 0
 
@@ -465,7 +483,7 @@ class KanaKanjiEngine {
         }
         val base = Candidate(
             string = surface,
-            type = 1.toByte(),
+            type = resolveResidentCandidateType(surface, srcMask),
             length = input.length.toUByte(),
             score = cost,
             yomi = yomi,
@@ -473,10 +491,46 @@ class KanaKanjiEngine {
             tailIncompleteSignal = tailInc,
             leftId = leftId,
             rightId = rightId,
+            dictionaryOrigins = resolveResidentDictionaryOrigins(srcMask),
             conversionSegments = segs,
             fullLength = input.length,
         )
         return NumeralCounterOrthography.normalize(input, listOf(base)).firstOrNull() ?: base
+    }
+
+    private fun resolveResidentCandidateType(surface: String, srcMask: Int): Byte = when {
+        (srcMask and 8) != 0 -> com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
+        (srcMask and 4) != 0 -> com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
+        surface.isAllFullWidthNumericSymbol() -> 30.toByte()
+        surface.isAllHalfWidthNumericSymbol() -> 31.toByte()
+        else -> 1.toByte()
+    }
+
+    private fun resolveResidentDictionaryOrigins(srcMask: Int): Set<com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin> {
+        val hasLearned = (srcMask and 8) != 0
+        val hasUser = (srcMask and 4) != 0
+        return when {
+            hasLearned && hasUser -> setOf(
+                com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin.LEARNED_DICTIONARY,
+                com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin.USER_DICTIONARY,
+            )
+            hasLearned -> setOf(com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin.LEARNED_DICTIONARY)
+            hasUser -> setOf(com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin.USER_DICTIONARY)
+            else -> emptySet()
+        }
+    }
+
+    // Matches String.hasNConsecutiveChars(4) which uses Regex("(.)\\1{4,}") -> 5+ identical chars.
+    private fun hasOmissionSkipRun(s: String): Boolean {
+        var run = 1
+        for (i in 1 until s.length) {
+            if (s[i] == s[i - 1]) {
+                if (++run >= 5) return true
+            } else {
+                run = 1
+            }
+        }
+        return false
     }
 
     private suspend fun syncResidentSessionWithPersonalDictionaries(
@@ -486,6 +540,10 @@ class KanaKanjiEngine {
         userEmpty: Boolean,
         learnRepository: LearnRepository?,
         learningStrength: LearningStrength = LearningStrength.HIGH,
+        isOmissionSearchEnable: Boolean = false,
+        enableTypoCorrectionJapaneseFlick: Boolean = false,
+        typoCorrectionOffsetScore: Int = 3000,
+        spatialPriors: List<SpatialCharPrior?>? = null,
     ): Boolean {
         val userRev = userDictionaryRepository.conversionRevision
         val hasLearn = learnRepository != null && learningStrength.isEnabled
@@ -505,8 +563,30 @@ class KanaKanjiEngine {
             session.lastHasLearnRepo = hasLearn
         }
 
-        if (userEmpty && !hasLearn) {
-            return session.syncInputOnly(input)
+        val typoPacked = if (enableTypoCorrectionJapaneseFlick && input.length >= 2) {
+            systemYomiTrie.packEffectiveTypoCandidatesForNative(
+                str = input,
+                allowOmissionCombo = isOmissionSearchEnable,
+                spatialPriors = spatialPriors,
+            )
+        } else {
+            null
+        }
+
+        val hasTimeHint = com.kazumaproject.markdownhelperkeyboard.converter.graph.JapaneseTimeNodeInjector.mayHaveTimeHint(input)
+        if (userEmpty && !hasLearn && !hasTimeHint) {
+            return if (!enableTypoCorrectionJapaneseFlick && !session.lastTypoEnabled) {
+                session.syncInputOnly(input)
+            } else {
+                session.syncInputWithFlickTypo(
+                    input = input,
+                    enableTypo = enableTypoCorrectionJapaneseFlick,
+                    typoOffsetScore = typoCorrectionOffsetScore,
+                    typoOffsets = typoPacked?.first,
+                    typoCh = typoPacked?.second,
+                    typoPacked = typoPacked?.third,
+                ) >= 0
+            }
         }
 
         val prev = session.committedInput
@@ -515,33 +595,57 @@ class KanaKanjiEngine {
         while (common < minLen && prev[common] == input[common]) {
             common++
         }
-        if (common == input.length && prev.length == input.length) {
-            return true
-        }
-        if (common < prev.length) {
-            if (!session.syncInputOnly(input.substring(0, common))) return false
+        val omissionRunChanged = isOmissionSearchEnable && (
+            hasOmissionSkipRun(prev) || hasOmissionSkipRun(input)
+        )
+        val expectedReused = if (omissionRunChanged) {
+            0
+        } else if (!enableTypoCorrectionJapaneseFlick && !session.lastTypoEnabled) {
+            common
+        } else if (
+            enableTypoCorrectionJapaneseFlick &&
+            session.lastTypoEnabled &&
+            session.lastTypoOffsetScore == typoCorrectionOffsetScore
+        ) {
+            val exactHit = prev.length == input.length && common == input.length
+            val sameGe5 = prev.length >= 5 && input.length >= 5
+            val trunc23 = prev.length in 2..3 && input.length in 2..3 && common == input.length
+            if (exactHit || sameGe5 || trunc23) common else 0
+        } else {
+            0
         }
 
-        val learningNowMs = if (hasLearn) System.currentTimeMillis() else 0L
-        val attrTable = mozcNodeAttributeTableForCurrentDictionary()
-        for (endPos in (common + 1)..input.length) {
-            val userMatches = if (!userEmpty) {
-                runCatching { userDictionaryRepository.exactSuffixMatchesForConversion(input, endPos) }.getOrNull().orEmpty()
-            } else {
-                emptyList()
-            }
-            val learnMatches = if (hasLearn) {
-                runCatching { learnRepository!!.findSuffixMatchesForConversion(input, endPos) }.getOrNull().orEmpty()
-            } else {
-                emptyList()
-            }
-            if (userMatches.isNotEmpty() || learnMatches.isNotEmpty()) {
-                if (!session.syncInputOnly(input.substring(0, endPos))) return false
-                val extNodes = ArrayList<com.kazumaproject.graph.Node>(userMatches.size + learnMatches.size)
+        if (!omissionRunChanged && !enableTypoCorrectionJapaneseFlick && !session.lastTypoEnabled &&
+            expectedReused == input.length && prev.length == input.length
+        ) {
+            return true
+        }
+
+        suspend fun collectPersonalNodesFrom(startEndPos: Int): List<Pair<Int, com.kazumaproject.graph.Node>>? {
+            if (startEndPos > input.length) return null
+            val learningNowMs = if (hasLearn) System.currentTimeMillis() else 0L
+            val learningEventSeq = if (hasLearn) learnRepository?.currentEventSeq ?: 0L else 0L
+            val attrTable = mozcNodeAttributeTableForCurrentDictionary()
+            var collected: ArrayList<Pair<Int, com.kazumaproject.graph.Node>>? = null
+            for (endPos in startEndPos..input.length) {
+                val userMatches = if (!userEmpty) {
+                    runCatching { userDictionaryRepository.exactSuffixMatchesForConversion(input, endPos) }.getOrNull().orEmpty()
+                } else {
+                    emptyList()
+                }
+                val learnMatches = if (hasLearn) {
+                    runCatching { learnRepository!!.findSuffixMatchesForConversion(input, endPos) }.getOrNull().orEmpty()
+                } else {
+                    emptyList()
+                }
+                if (userMatches.isEmpty() && learnMatches.isEmpty()) continue
+                val list = collected ?: ArrayList<Pair<Int, com.kazumaproject.graph.Node>>(userMatches.size + learnMatches.size).also {
+                    collected = it
+                }
                 for ((sPos, userWord) in userMatches) {
                     val contextId = com.kazumaproject.markdownhelperkeyboard.user_dictionary.PosMapper.getContextIdForPos(userWord.posIndex)
-                    extNodes.add(
-                        com.kazumaproject.graph.Node(
+                    list.add(
+                        endPos to com.kazumaproject.graph.Node(
                             l = contextId,
                             r = contextId,
                             score = userWord.posScore,
@@ -557,7 +661,6 @@ class KanaKanjiEngine {
                         )
                     )
                 }
-                val learningEventSeq = learnRepository?.currentEventSeq ?: 0L
                 for ((sPos, learnedWord) in learnMatches) {
                     val dynamicScore = com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy.effectiveCost(learnedWord, learningNowMs, learningStrength, learningEventSeq)
                     val source = if (com.kazumaproject.markdownhelperkeyboard.learning.database.LearningScorePolicy.isStrongLearned(learnedWord, learningStrength)) {
@@ -567,8 +670,8 @@ class KanaKanjiEngine {
                     }
                     val lid = learnedWord.leftId ?: 1851.toShort()
                     val rid = learnedWord.rightId ?: 1851.toShort()
-                    extNodes.add(
-                        com.kazumaproject.graph.Node(
+                    list.add(
+                        endPos to com.kazumaproject.graph.Node(
                             l = lid,
                             r = rid,
                             score = dynamicScore,
@@ -584,11 +687,51 @@ class KanaKanjiEngine {
                         )
                     )
                 }
-                session.injectExternalNodes(endPos = endPos, nodes = extNodes, ephemeral = false)
             }
+            return collected
         }
-        if (session.committedInput != input) {
-            if (!session.syncInputOnly(input)) return false
+
+        val attrTable = mozcNodeAttributeTableForCurrentDictionary()
+        fun collectTimeNodes(reusablePrefix: Int): List<Pair<Int, com.kazumaproject.graph.Node>>? {
+            if (!hasTimeHint) return null
+            return com.kazumaproject.markdownhelperkeyboard.converter.graph.JapaneseTimeNodeInjector.collectNodesForResident(
+                str = input,
+                reusablePrefixLength = reusablePrefix,
+                mozcAttributesFor = { lid ->
+                    attrTable?.attributesFor(lid.toInt()) ?: com.kazumaproject.graph.MozcNodeAttributes.NONE
+                },
+            )
+        }
+
+        val personalNodes = if (!userEmpty || hasLearn) collectPersonalNodesFrom(expectedReused + 1) else null
+        val timeNodes = collectTimeNodes(expectedReused)
+        val actualReused = session.syncInputWithFlickTypo(
+            input = input,
+            enableTypo = enableTypoCorrectionJapaneseFlick,
+            typoOffsetScore = typoCorrectionOffsetScore,
+            typoOffsets = typoPacked?.first,
+            typoCh = typoPacked?.second,
+            typoPacked = typoPacked?.third,
+            externalNodesWithEndPos = personalNodes,
+            timeNodesWithEndPos = timeNodes,
+        )
+        if (actualReused < 0) return false
+        if (actualReused < expectedReused) {
+            // Spatial priors changed inside 0 until expectedReused: re-sync cleanly with personal
+            // & time nodes covering 1..input.length so no user/learned/time node is ever dropped.
+            session.reset()
+            val fullPersonalNodes = if (!userEmpty || hasLearn) collectPersonalNodesFrom(1) else null
+            val fullTimeNodes = collectTimeNodes(0)
+            return session.syncInputWithFlickTypo(
+                input = input,
+                enableTypo = enableTypoCorrectionJapaneseFlick,
+                typoOffsetScore = typoCorrectionOffsetScore,
+                typoOffsets = typoPacked?.first,
+                typoCh = typoPacked?.second,
+                typoPacked = typoPacked?.third,
+                externalNodesWithEndPos = fullPersonalNodes,
+                timeNodesWithEndPos = fullTimeNodes,
+            ) >= 0
         }
         return true
     }
@@ -660,6 +803,7 @@ class KanaKanjiEngine {
         learnRepository: LearnRepository?,
         isOmissionSearchEnable: Boolean,
         enableTypoCorrectionJapaneseFlick: Boolean,
+        typoCorrectionOffsetScore: Int = 3000,
         omissionSearchOffsetScore: Int,
         predictionConfig: PredictionConfig,
         incrementalSessionState: IncrementalSessionState?,
@@ -674,13 +818,24 @@ class KanaKanjiEngine {
         val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
         if (bridge.disableResidentSessionForTest || !bridge.isAvailable) return null
         if (incrementalSessionState == null || incrementalSessionState.pathState.afterForwardDpForTest != null) return null
-        if (chunkLatticeCollector != null || spatialPriors != null) return null
+        if (chunkLatticeCollector != null) return null
         if (systemUserPredictionDictionary != null) return null
-        if (enableTypoCorrectionJapaneseFlick || enabledDictionaryCategories.isNotEmpty()) return null
+        if (enabledDictionaryCategories.isNotEmpty()) return null
         if (!isPureJapaneseForResidentSession(input)) return null
-        if (n >= 8 && input.length >= 4) return null // Keep exact homophone alternative injection parity for n>=8
         val userEmpty = runCatching { userDictionaryRepository.isEmptyForConversionOrNull() }.getOrNull() ?: return null
         if (learnRepository != null && runCatching { learnRepository.isSupportedForResidentSuffix() }.getOrNull() != true) return null
+
+        // Resolve SystemNgram handle BEFORE getOrCreateResidentSession: swapping a SystemNgram
+        // dictionary increments systemDictGeneration, which would otherwise invalidate a session
+        // created earlier in this call.
+        val sysNgram = if (::findPath.isInitialized) {
+            findPath.currentSystemNgramDictionary()
+        } else {
+            com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime.current()
+        }
+        val hasSysNgram = sysNgram.ruleCount != 0
+        val nativeSysNgramReady = hasSysNgram && bridge.getOrCreateSystemNgramHandle(sysNgram) != 0L
+        if (hasSysNgram && !nativeSysNgramReady && n >= 8 && input.length >= 4) return null
 
         val session = getOrCreateResidentSession(
             state = incrementalSessionState,
@@ -697,6 +852,10 @@ class KanaKanjiEngine {
                 userEmpty = userEmpty,
                 learnRepository = learnRepository,
                 learningStrength = learningStrength,
+                isOmissionSearchEnable = isOmissionSearchEnable,
+                enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+                typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+                spatialPriors = spatialPriors,
             )
         ) return null
 
@@ -716,11 +875,11 @@ class KanaKanjiEngine {
                 connectionMatrix = connectionMatrixSnapshot().costTable,
                 predictionConfig = predictionConfig,
                 isOmissionSearchEnable = isOmissionSearchEnable,
-                enableTypoCorrectionJapaneseFlick = false,
-                typoCorrectionOffsetScore = 3000,
+                enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+                typoCorrectionOffsetScore = typoCorrectionOffsetScore,
                 omissionSearchOffsetScore = omissionSearchOffsetScore,
                 mozcNodeAttributeTable = mozcNodeAttributeTableForCurrentDictionary(),
-                spatialPriors = null,
+                spatialPriors = spatialPriors,
                 hasValidPredecessor = { pos ->
                     val d = input.length - pos
                     pos == 0 || (d in 1..16 && ((nonUnknownMask ushr (d - 1)) and 1) != 0)
@@ -736,14 +895,12 @@ class KanaKanjiEngine {
             session.clearEphemeralTail()
         }
 
-        val sysNgram = com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime.current()
-        val hasSysNgram = sysNgram.ruleCount != 0
         val effectiveReturnLimit = if (tailPredActive) maxOf(n + 8, 16) else n
-        val nativeSysNgramReady = hasSysNgram && bridge.getOrCreateSystemNgramHandle(sysNgram) != 0L
         val baseSearchK = if (!hasSysNgram) n else maxOf(n * 4, 32).coerceAtMost(64)
         val searchK = if (tailPredActive) maxOf(baseSearchK, n + 8, 16) else baseSearchK
 
         val wantSegments = candidateSegmentCollector != null
+        val nativeHomophoneN = if (n >= 8 && input.length >= 4) n else 0
         val rich = session.solveRichAlreadySynced(
             expectedRevision = expectedRevision,
             mode = 1, // EXACT_KBEST
@@ -754,6 +911,7 @@ class KanaKanjiEngine {
             tailPredRequestedN = if (tailPredActive) n else 0,
             systemNgramDict = if (nativeSysNgramReady) sysNgram else null,
             sysNgramReturnLimit = if (nativeSysNgramReady) effectiveReturnLimit else 0,
+            homophoneRequestedN = nativeHomophoneN,
         ) ?: return null
 
         val count = rich.surfaces.size
@@ -791,11 +949,13 @@ class KanaKanjiEngine {
             val lr = rich.meta[i * 5 + 1]
             val leftId = (lr shr 16).toShort()
             val rightId = (lr and 0xFFFF).toShort()
+            val srcMask = rich.meta[i * 5 + 2]
             val corrMask = rich.meta[i * 5 + 3]
             val metaFlags = rich.meta[i * 5 + 4]
             val tailInc = (metaFlags and 1) != 0
 
             var sysHit = usedNativeSysNgram && (metaFlags and 2) != 0
+            val nativeStandaloneHit = usedNativeSysNgram && (metaFlags and 4) != 0
             if (sysHit) {
                 (systemNgramMatched as MutableSet<String>).add(surface)
             }
@@ -890,7 +1050,7 @@ class KanaKanjiEngine {
             candidates.add(
                 Candidate(
                     string = surface,
-                    type = 1.toByte(),
+                    type = resolveResidentCandidateType(surface, srcMask),
                     length = input.length.toUByte(),
                     score = cost,
                     yomi = yomi,
@@ -898,7 +1058,8 @@ class KanaKanjiEngine {
                     tailIncompleteSignal = tailInc,
                     leftId = leftId,
                     rightId = rightId,
-                    standaloneUnigramMatched = !bunsetsuSeparation && sysHit,
+                    dictionaryOrigins = resolveResidentDictionaryOrigins(srcMask),
+                    standaloneUnigramMatched = if (usedNativeSysNgram) nativeStandaloneHit else (!bunsetsuSeparation && sysHit),
                     fullLength = input.length,
                 )
             )
@@ -932,6 +1093,10 @@ class KanaKanjiEngine {
             candidates.sortedWith(
                 compareByDescending<Candidate> { it.string in systemNgramMatched }.thenBy { it.score }
             ).take(returnLimit)
+        } else if (usedNativeSysNgram || nativeHomophoneN > 0) {
+            // C++ solveRich already enforced effectiveReturnLimit on base paths and appended
+            // homophone alternatives (exact parity with FindPath.kt:2028-2048).
+            candidates
         } else {
             candidates.take(returnLimit)
         }
@@ -1850,6 +2015,7 @@ class KanaKanjiEngine {
             learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            typoCorrectionOffsetScore = typoCorrectionOffsetScore,
             omissionSearchOffsetScore = omissionSearchOffsetScore,
             predictionConfig = predictionConfig,
             incrementalSessionState = incrementalSessionState,
@@ -2375,6 +2541,7 @@ class KanaKanjiEngine {
             learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            typoCorrectionOffsetScore = typoCorrectionOffsetScore,
             omissionSearchOffsetScore = omissionSearchOffsetScore,
             predictionConfig = predictionConfig,
             incrementalSessionState = incrementalSessionState,
@@ -2935,6 +3102,7 @@ class KanaKanjiEngine {
             learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            typoCorrectionOffsetScore = typoCorrectionOffsetScore,
             omissionSearchOffsetScore = omissionSearchOffsetScore,
             predictionConfig = predictionConfig,
             incrementalSessionState = incrementalSessionState,
@@ -3476,6 +3644,7 @@ class KanaKanjiEngine {
             learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            typoCorrectionOffsetScore = typoCorrectionOffsetScore,
             omissionSearchOffsetScore = omissionSearchOffsetScore,
             predictionConfig = predictionConfig,
             incrementalSessionState = incrementalSessionState,
@@ -4140,6 +4309,7 @@ class KanaKanjiEngine {
             learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            typoCorrectionOffsetScore = typoCorrectionOffsetScore,
             omissionSearchOffsetScore = omissionSearchOffsetScore,
             predictionConfig = predictionConfig,
             incrementalSessionState = incrementalSessionState,
@@ -4631,6 +4801,7 @@ class KanaKanjiEngine {
             learningStrength = learningStrength,
             isOmissionSearchEnable = isOmissionSearchEnable,
             enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+            typoCorrectionOffsetScore = typoCorrectionOffsetScore,
             omissionSearchOffsetScore = omissionSearchOffsetScore,
             predictionConfig = predictionConfig,
             incrementalSessionState = incrementalSessionState,

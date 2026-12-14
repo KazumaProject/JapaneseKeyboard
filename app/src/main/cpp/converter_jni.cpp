@@ -846,7 +846,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jint mozc_boundary_mode,
     jint beam_width,
     jboolean enable_omission,
-    jint omission_offset_score
+    jint omission_offset_score,
+    jboolean keep_all_nodes
 ) {
     auto* dict = reinterpret_cast<const NativeSystemDictionary*>(dict_handle);
     auto* conn = reinterpret_cast<const NativeConnectionMatrix*>(conn_handle);
@@ -866,6 +867,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     wrapper->session->setBeamWidth(static_cast<int32_t>(beam_width));
     wrapper->session->setEnableOmission(enable_omission == JNI_TRUE);
     wrapper->session->setOmissionOffsetScore(static_cast<int32_t>(omission_offset_score));
+    wrapper->session->setKeepAllNodes(keep_all_nodes == JNI_TRUE);
     return reinterpret_cast<jlong>(wrapper);
 }
 
@@ -901,6 +903,152 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     wrapper->last_search_ns = s_ns;
     wrapper->last_fwd_ns = f_ns;
     return static_cast<jint>(wrapper->session->inputLength());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeSessionSyncInputWithFlickTypo(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jlong handle,
+    jcharArray j_input_utf16,
+    jboolean j_enable_typo,
+    jint j_typo_offset_score,
+    jintArray j_typo_offsets,
+    jcharArray j_typo_ch,
+    jintArray j_typo_packed,
+    jintArray j_ext_end_pos,
+    jintArray j_ext_spos,
+    jshortArray j_ext_len,
+    jshortArray j_ext_l,
+    jshortArray j_ext_r,
+    jintArray j_ext_base_cost,
+    jintArray j_ext_flags,
+    jintArray j_ext_corr_mask,
+    jcharArray j_ext_tango_u16,
+    jintArray j_ext_tango_off,
+    jintArray j_ext_tango_len,
+    jcharArray j_ext_yomi_u16,
+    jintArray j_ext_yomi_off,
+    jintArray j_ext_yomi_len
+) {
+    auto* wrapper = reinterpret_cast<JniResidentSession*>(handle);
+    if (!wrapper || !wrapper->session || !j_input_utf16) return -1;
+    const jsize len = env->GetArrayLength(j_input_utf16);
+    std::vector<uint16_t> input_u16(static_cast<size_t>(len));
+    if (len > 0) {
+        env->GetCharArrayRegion(j_input_utf16, 0, len, reinterpret_cast<jchar*>(input_u16.data()));
+    }
+
+    bool ok = true;
+    jint* typo_offsets = nullptr;
+    jchar* typo_ch = nullptr;
+    jint* typo_packed = nullptr;
+    if (ok && j_typo_offsets) {
+        typo_offsets = env->GetIntArrayElements(j_typo_offsets, nullptr);
+        if (!typo_offsets) ok = false;
+    }
+    if (ok && j_typo_ch) {
+        typo_ch = env->GetCharArrayElements(j_typo_ch, nullptr);
+        if (!typo_ch) ok = false;
+    }
+    if (ok && j_typo_packed) {
+        typo_packed = env->GetIntArrayElements(j_typo_packed, nullptr);
+        if (!typo_packed) ok = false;
+    }
+
+    const bool has_ext = ok && (j_ext_end_pos != nullptr) && (env->GetArrayLength(j_ext_end_pos) > 0);
+    jint* ext_end_pos = nullptr;
+    jint* ext_spos = nullptr;
+    jshort* ext_len = nullptr;
+    jshort* ext_l = nullptr;
+    jshort* ext_r = nullptr;
+    jint* ext_base_cost = nullptr;
+    jint* ext_flags = nullptr;
+    jint* ext_corr_mask = nullptr;
+    jchar* ext_tango_u16 = nullptr;
+    jint* ext_tango_off = nullptr;
+    jint* ext_tango_len = nullptr;
+    jchar* ext_yomi_u16 = nullptr;
+    jint* ext_yomi_off = nullptr;
+    jint* ext_yomi_len = nullptr;
+    NativeConversionSession::ExternalNodeBatch ext_batch{};
+    bool ext_valid = false;
+    if (has_ext) {
+        if (j_ext_spos && j_ext_len && j_ext_l && j_ext_r && j_ext_base_cost &&
+            j_ext_flags && j_ext_corr_mask && j_ext_tango_u16 && j_ext_tango_off &&
+            j_ext_tango_len && j_ext_yomi_u16 && j_ext_yomi_off && j_ext_yomi_len) {
+            ext_batch.count = static_cast<int32_t>(env->GetArrayLength(j_ext_end_pos));
+            if (ok) { ext_end_pos = env->GetIntArrayElements(j_ext_end_pos, nullptr); if (!ext_end_pos) ok = false; }
+            if (ok) { ext_spos = env->GetIntArrayElements(j_ext_spos, nullptr); if (!ext_spos) ok = false; }
+            if (ok) { ext_len = env->GetShortArrayElements(j_ext_len, nullptr); if (!ext_len) ok = false; }
+            if (ok) { ext_l = env->GetShortArrayElements(j_ext_l, nullptr); if (!ext_l) ok = false; }
+            if (ok) { ext_r = env->GetShortArrayElements(j_ext_r, nullptr); if (!ext_r) ok = false; }
+            if (ok) { ext_base_cost = env->GetIntArrayElements(j_ext_base_cost, nullptr); if (!ext_base_cost) ok = false; }
+            if (ok) { ext_flags = env->GetIntArrayElements(j_ext_flags, nullptr); if (!ext_flags) ok = false; }
+            if (ok) { ext_corr_mask = env->GetIntArrayElements(j_ext_corr_mask, nullptr); if (!ext_corr_mask) ok = false; }
+            if (ok) { ext_tango_u16 = env->GetCharArrayElements(j_ext_tango_u16, nullptr); if (!ext_tango_u16) ok = false; }
+            if (ok) { ext_tango_off = env->GetIntArrayElements(j_ext_tango_off, nullptr); if (!ext_tango_off) ok = false; }
+            if (ok) { ext_tango_len = env->GetIntArrayElements(j_ext_tango_len, nullptr); if (!ext_tango_len) ok = false; }
+            if (ok) { ext_yomi_u16 = env->GetCharArrayElements(j_ext_yomi_u16, nullptr); if (!ext_yomi_u16) ok = false; }
+            if (ok) { ext_yomi_off = env->GetIntArrayElements(j_ext_yomi_off, nullptr); if (!ext_yomi_off) ok = false; }
+            if (ok) { ext_yomi_len = env->GetIntArrayElements(j_ext_yomi_len, nullptr); if (!ext_yomi_len) ok = false; }
+
+            ext_valid = ok;
+            if (ext_valid) {
+                ext_batch.end_pos = reinterpret_cast<const int32_t*>(ext_end_pos);
+                ext_batch.s_pos = reinterpret_cast<const int32_t*>(ext_spos);
+                ext_batch.len = reinterpret_cast<const int16_t*>(ext_len);
+                ext_batch.l = reinterpret_cast<const int16_t*>(ext_l);
+                ext_batch.r = reinterpret_cast<const int16_t*>(ext_r);
+                ext_batch.base_cost = reinterpret_cast<const int32_t*>(ext_base_cost);
+                ext_batch.flags = reinterpret_cast<const int32_t*>(ext_flags);
+                ext_batch.correction_mask = reinterpret_cast<const int32_t*>(ext_corr_mask);
+                ext_batch.tango_u16 = reinterpret_cast<const uint16_t*>(ext_tango_u16);
+                ext_batch.tango_offsets = reinterpret_cast<const int32_t*>(ext_tango_off);
+                ext_batch.tango_lens = reinterpret_cast<const int32_t*>(ext_tango_len);
+                ext_batch.yomi_u16 = reinterpret_cast<const uint16_t*>(ext_yomi_u16);
+                ext_batch.yomi_offsets = reinterpret_cast<const int32_t*>(ext_yomi_off);
+                ext_batch.yomi_lens = reinterpret_cast<const int32_t*>(ext_yomi_len);
+            }
+        } else {
+            ok = false;
+        }
+    }
+
+    int64_t s_ns = 0, f_ns = 0;
+    const int32_t reused = !ok ? -1 : wrapper->session->setInputWithFlickTypo(
+        input_u16.data(),
+        static_cast<int32_t>(len),
+        j_enable_typo == JNI_TRUE,
+        static_cast<int32_t>(j_typo_offset_score),
+        reinterpret_cast<const int32_t*>(typo_offsets),
+        reinterpret_cast<const uint16_t*>(typo_ch),
+        reinterpret_cast<const int32_t*>(typo_packed),
+        ext_valid ? &ext_batch : nullptr,
+        &s_ns,
+        &f_ns
+    );
+    wrapper->last_search_ns = s_ns;
+    wrapper->last_fwd_ns = f_ns;
+
+    if (ext_end_pos) env->ReleaseIntArrayElements(j_ext_end_pos, ext_end_pos, JNI_ABORT);
+    if (ext_spos) env->ReleaseIntArrayElements(j_ext_spos, ext_spos, JNI_ABORT);
+    if (ext_len) env->ReleaseShortArrayElements(j_ext_len, ext_len, JNI_ABORT);
+    if (ext_l) env->ReleaseShortArrayElements(j_ext_l, ext_l, JNI_ABORT);
+    if (ext_r) env->ReleaseShortArrayElements(j_ext_r, ext_r, JNI_ABORT);
+    if (ext_base_cost) env->ReleaseIntArrayElements(j_ext_base_cost, ext_base_cost, JNI_ABORT);
+    if (ext_flags) env->ReleaseIntArrayElements(j_ext_flags, ext_flags, JNI_ABORT);
+    if (ext_corr_mask) env->ReleaseIntArrayElements(j_ext_corr_mask, ext_corr_mask, JNI_ABORT);
+    if (ext_tango_u16) env->ReleaseCharArrayElements(j_ext_tango_u16, ext_tango_u16, JNI_ABORT);
+    if (ext_tango_off) env->ReleaseIntArrayElements(j_ext_tango_off, ext_tango_off, JNI_ABORT);
+    if (ext_tango_len) env->ReleaseIntArrayElements(j_ext_tango_len, ext_tango_len, JNI_ABORT);
+    if (ext_yomi_u16) env->ReleaseCharArrayElements(j_ext_yomi_u16, ext_yomi_u16, JNI_ABORT);
+    if (ext_yomi_off) env->ReleaseIntArrayElements(j_ext_yomi_off, ext_yomi_off, JNI_ABORT);
+    if (ext_yomi_len) env->ReleaseIntArrayElements(j_ext_yomi_len, ext_yomi_len, JNI_ABORT);
+    if (typo_offsets) env->ReleaseIntArrayElements(j_typo_offsets, typo_offsets, JNI_ABORT);
+    if (typo_ch) env->ReleaseCharArrayElements(j_typo_ch, typo_ch, JNI_ABORT);
+    if (typo_packed) env->ReleaseIntArrayElements(j_typo_packed, typo_packed, JNI_ABORT);
+    return static_cast<jint>(reused);
 }
 
 JNIEXPORT void JNICALL
@@ -1056,7 +1204,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jboolean collect_segments,
     jint tail_pred_requested_n,
     jlong sys_ngram_handle,
-    jint sys_ngram_return_limit
+    jint sys_ngram_return_limit,
+    jint homophone_requested_n
 ) {
     auto* wrapper = reinterpret_cast<JniResidentSession*>(handle);
     if (!wrapper || !wrapper->session) return nullptr;
@@ -1074,7 +1223,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         collect_segments == JNI_TRUE,
         res,
         static_cast<int32_t>(tail_pred_requested_n),
-        static_cast<int32_t>(sys_ngram_return_limit)
+        static_cast<int32_t>(sys_ngram_return_limit),
+        static_cast<int32_t>(homophone_requested_n)
     );
     if (res.cancelled) return nullptr;
 
@@ -1109,9 +1259,12 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         meta[static_cast<size_t>(i) * 5u + 2u] = static_cast<jint>(res.source_masks[static_cast<size_t>(i)]);
         meta[static_cast<size_t>(i) * 5u + 3u] = static_cast<jint>(res.correction_masks[static_cast<size_t>(i)]);
         const jint tail_inc_bit = res.tail_incomplete[static_cast<size_t>(i)] ? 1 : 0;
-        const jint sys_hit_bit = (i < static_cast<jsize>(res.sys_ngram_matched.size()) &&
-            res.sys_ngram_matched[static_cast<size_t>(i)]) ? 2 : 0;
-        meta[static_cast<size_t>(i) * 5u + 4u] = tail_inc_bit | sys_hit_bit;
+        const uint8_t sys_flags = (i < static_cast<jsize>(res.sys_ngram_matched.size()))
+            ? res.sys_ngram_matched[static_cast<size_t>(i)]
+            : 0;
+        // Bit 0: tailIncomplete, Bit 1: systemNgramMatched (bit 0 of sys_flags), Bit 2: standaloneUnigramMatched (bit 1 of sys_flags)
+        const jint sys_hit_bits = (static_cast<jint>(sys_flags & 3u) << 1);
+        meta[static_cast<size_t>(i) * 5u + 4u] = tail_inc_bit | sys_hit_bits;
     }
     if (count > 0) {
         env->SetIntArrayRegion(j_meta, 0, count * 5, meta.data());

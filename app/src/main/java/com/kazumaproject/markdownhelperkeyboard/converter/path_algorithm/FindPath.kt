@@ -1232,6 +1232,8 @@ class FindPath(
 
     internal fun currentLexicalEdgeScorer(): LexicalEdgeScorer = lexicalEdgeScorerProvider()
 
+    internal fun currentSystemNgramDictionary(): SystemNgramDictionary = systemNgramDictionaryProvider()
+
     fun backwardAStar(
         graph: MutableMap<Int, MutableList<Node>>,
         length: Int,

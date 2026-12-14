@@ -926,21 +926,23 @@ void NativeSystemDictionary::searchSystemGraph(
         }
         int32_t tango_off = 0;
         int32_t tango_len = 0;
-        if (token_node_id == -2) {
-            tango_off = yomi_off;
-            tango_len = yomi_len;
-        } else if (token_node_id == -1) {
-            tango_off = static_cast<int32_t>(out.utf16_buf.size());
-            tango_len = yomi_len;
-            out.utf16_buf.reserve(out.utf16_buf.size() + static_cast<size_t>(yomi_len));
-            for (int32_t k = 0; k < yomi_len; ++k) {
-                out.utf16_buf.push_back(hiraCharToKata(yomi_ptr[k]));
+        if (!in.typo_only) {
+            if (token_node_id == -2) {
+                tango_off = yomi_off;
+                tango_len = yomi_len;
+            } else if (token_node_id == -1) {
+                tango_off = static_cast<int32_t>(out.utf16_buf.size());
+                tango_len = yomi_len;
+                out.utf16_buf.reserve(out.utf16_buf.size() + static_cast<size_t>(yomi_len));
+                for (int32_t k = 0; k < yomi_len; ++k) {
+                    out.utf16_buf.push_back(hiraCharToKata(yomi_ptr[k]));
+                }
+            } else {
+                tangoGetLetter(token_node_id, scratch.tango_tmp);
+                tango_off = static_cast<int32_t>(out.utf16_buf.size());
+                tango_len = static_cast<int32_t>(scratch.tango_tmp.size());
+                out.utf16_buf.insert(out.utf16_buf.end(), scratch.tango_tmp.begin(), scratch.tango_tmp.end());
             }
-        } else {
-            tangoGetLetter(token_node_id, scratch.tango_tmp);
-            tango_off = static_cast<int32_t>(out.utf16_buf.size());
-            tango_len = static_cast<int32_t>(scratch.tango_tmp.size());
-            out.utf16_buf.insert(out.utf16_buf.end(), scratch.tango_tmp.begin(), scratch.tango_tmp.end());
         }
         out.nodes.push_back(SystemGraphNodeRecord{
             kind,
@@ -953,6 +955,7 @@ void NativeSystemDictionary::searchSystemGraph(
             tango_len,
             yomi_off,
             yomi_len,
+            token_node_id,
         });
     };
 
@@ -1021,7 +1024,7 @@ void NativeSystemDictionary::searchSystemGraph(
 
     for (int32_t i = 0; i < in.input_len; ++i) {
         // --- 1. Exact System Dictionary Search ---
-        {
+        if (!in.typo_only) {
             int32_t cur_node = 0;
             for (int32_t idx = i; idx < in.input_len; ++idx) {
                 cur_node = yomiTraverse(cur_node, in.input_utf16[idx]);
@@ -1272,7 +1275,7 @@ void NativeSystemDictionary::searchSystemGraph(
         }
 
         // --- 3. Omission Search ---
-        if (in.enable_omission && (!in.omission_skip_flags || in.omission_skip_flags[i] == 0)) {
+        if (!in.typo_only && in.enable_omission && (!in.omission_skip_flags || in.omission_skip_flags[i] == 0)) {
             scratch.om_cur.clear();
             scratch.om_yomi_pool.clear();
             scratch.om_hits.clear();
