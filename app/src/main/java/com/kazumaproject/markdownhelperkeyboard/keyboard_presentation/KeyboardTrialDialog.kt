@@ -29,6 +29,7 @@ internal class KeyboardTrialDialog : BottomSheetDialogFragment() {
     private var note: TextView? = null
     private var choose: MaterialButton? = null
     private var focusListener: android.view.ViewTreeObserver.OnWindowFocusChangeListener? = null
+    private var observedFocusTree: android.view.ViewTreeObserver? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val args = requireArguments()
@@ -86,9 +87,14 @@ internal class KeyboardTrialDialog : BottomSheetDialogFragment() {
     override fun onResume() {
         super.onResume()
         updateKeyboardOwnership()
+        focusListener?.let { previous ->
+            observedFocusTree?.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(previous)
+        }
         val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { focused -> if (focused) updateKeyboardOwnership() }
         focusListener = listener
-        dialog?.window?.decorView?.viewTreeObserver?.addOnWindowFocusChangeListener(listener)
+        observedFocusTree = dialog?.window?.decorView?.viewTreeObserver?.also {
+            it.addOnWindowFocusChangeListener(listener)
+        }
     }
     private fun updateKeyboardOwnership() {
         val selected = Settings.Secure.getString(requireContext().contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
@@ -102,9 +108,19 @@ internal class KeyboardTrialDialog : BottomSheetDialogFragment() {
         }
     }
     override fun onPause() {
-        focusListener?.let { listener -> dialog?.window?.decorView?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(listener) }
+        focusListener?.let { listener ->
+            observedFocusTree?.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(listener)
+            dialog?.window?.decorView?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(listener)
+        }
+        observedFocusTree = null
         focusListener = null
         super.onPause()
+    }
+    override fun onDestroyView() {
+        editor = null
+        note = null
+        choose = null
+        super.onDestroyView()
     }
     override fun onDismiss(dialog: DialogInterface) {
         editor?.let { context?.getSystemService<InputMethodManager>()?.hideSoftInputFromWindow(it.windowToken, 0) }

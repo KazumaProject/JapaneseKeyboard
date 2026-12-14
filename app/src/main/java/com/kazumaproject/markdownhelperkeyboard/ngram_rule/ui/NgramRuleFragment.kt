@@ -250,7 +250,8 @@ class NgramRuleFragment : Fragment() {
 
     private fun importFromUri(uri: Uri) {
         runCatching {
-            val json = requireContext().contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.readText()
+            val json = requireContext().contentResolver.openInputStream(uri)
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                 ?: error("Cannot read N-gram backup")
             viewModel.replaceAll(NgramRuleBackupCodec.decode(json))
         }.onSuccess {
@@ -273,6 +274,7 @@ class NgramRuleFragment : Fragment() {
         "word=${word ?: "*"}, L=${leftId ?: "*"}, R=${rightId ?: "*"}"
 
     override fun onDestroyView() {
+        binding.recyclerViewRules.adapter = null
         super.onDestroyView()
         _binding = null
     }

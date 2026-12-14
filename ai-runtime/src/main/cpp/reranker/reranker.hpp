@@ -117,6 +117,7 @@ private:
     llama_batch_ext * batch_ = nullptr;
     ggml_threadpool * threadpool_ = nullptr;
     int32_t threadpool_n_threads_ = 0;
+    bool threadpool_used_in_compute_ = false;
     // Detached pools whose pointer may still be cached in backend_cpu->context->threadpool
     // until the next llama_decode/llama_process overwrites it or llama_free(ctx_) destroys it.
     std::vector<ggml_threadpool *> retired_threadpools_;

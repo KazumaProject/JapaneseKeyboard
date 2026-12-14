@@ -184,6 +184,7 @@ class RomajiMapDetailFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        binding.romajiPairRecyclerView.adapter = null
         super.onDestroyView()
         _binding = null
     }

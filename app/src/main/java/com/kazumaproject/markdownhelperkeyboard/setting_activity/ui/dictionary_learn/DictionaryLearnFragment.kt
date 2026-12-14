@@ -563,6 +563,7 @@ class DictionaryLearnFragment : Fragment() {
 
     override fun onDestroyView() {
         binding.learnDictionaryFastScroller.detachFromRecyclerView()
+        binding.learnDictionaryRecyclerView.adapter = null
         super.onDestroyView()
         _binding = null
     }

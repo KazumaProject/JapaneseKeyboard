@@ -139,9 +139,24 @@ internal class SplitKeyboardController(
         panes[slot] = pane
     }
 
+    private var observedTree: android.view.ViewTreeObserver? = null
+    private val attachListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) { observeAnchor(v); refresh() }
+        override fun onViewDetachedFromWindow(v: View) { observeAnchor(null) }
+    }
+
+    private fun observeAnchor(view: View?) {
+        val next = view?.takeIf { it.isAttachedToWindow }?.viewTreeObserver
+        if (observedTree === next) return
+        observedTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+        observedTree = next
+        next?.addOnGlobalLayoutListener(layoutListener)
+    }
+
     fun start() {
         preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
-        anchor.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+        anchor.addOnAttachStateChangeListener(attachListener)
+        observeAnchor(anchor)
         refresh()
     }
 
@@ -273,6 +288,8 @@ internal class SplitKeyboardController(
         if (disposed) return
         disposed = true
         preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        anchor.removeOnAttachStateChangeListener(attachListener)
+        observeAnchor(null)
         anchor.viewTreeObserver.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
         panes.values.forEach { pane ->
             pane.gesture = null

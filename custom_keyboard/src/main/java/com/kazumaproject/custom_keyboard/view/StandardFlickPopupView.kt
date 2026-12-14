@@ -264,30 +264,46 @@ class StandardFlickPopupView(context: Context) : AppCompatTextView(context), Key
         invalidate()
     }
 
+    private var cachedSkinId: KeyboardSkinId? = null
+    private var cachedNormalCellDrawable: android.graphics.drawable.Drawable? = null
+    private var cachedSelectedCellDrawable: android.graphics.drawable.Drawable? = null
+    private val skinLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val skinCellPositions = mapOf(
+        FlickDirection.TAP to (1 to 1),
+        FlickDirection.UP to (1 to 0),
+        FlickDirection.DOWN to (1 to 2),
+        FlickDirection.UP_LEFT_FAR to (0 to 1),
+        FlickDirection.UP_RIGHT_FAR to (2 to 1),
+    )
+
     override fun onDraw(canvas: Canvas) {
-        // These cells draw temporary drawables directly, so no Drawable.Callback owns their frames.
+        // These cells draw cached drawables directly, so no Drawable.Callback owns their frames.
         if (skinId == KeyboardSkinId.FEVER && com.kazumaproject.core.ui.skin.FeverKeyPulse.hasMotionSession && isShown) postInvalidateOnAnimation()
         val skin = KeyboardSkinRegistry.find(skinId)
         val characters = skinCharacters
         if (skin == null || characters == null) { super.onDraw(canvas); return }
-        val positions = mapOf(FlickDirection.TAP to (1 to 1), FlickDirection.UP to (1 to 0),
-            FlickDirection.DOWN to (1 to 2), FlickDirection.UP_LEFT_FAR to (0 to 1),
-            FlickDirection.UP_RIGHT_FAR to (2 to 1))
+        if (cachedSkinId != skinId) {
+            cachedSkinId = skinId
+            cachedNormalCellDrawable = skin.popupDrawable(resources, com.kazumaproject.core.ui.skin.PopupDirection.CENTER, false)
+            cachedSelectedCellDrawable = skin.popupDrawable(resources, com.kazumaproject.core.ui.skin.PopupDirection.CENTER, true)
+        }
         val cellWidth = width / 3f
         val cellHeight = height / 3f
-        val labelPaint = Paint(paint).apply { textAlign = Paint.Align.CENTER }
+        skinLabelPaint.set(paint)
+        skinLabelPaint.textAlign = Paint.Align.CENTER
         characters.forEach { (direction, label) ->
-            val (column, row) = positions[direction] ?: return@forEach
+            val (column, row) = skinCellPositions[direction] ?: return@forEach
             val selected = direction == FlickDirection.TAP
-            skin.popupDrawable(resources, com.kazumaproject.core.ui.skin.PopupDirection.CENTER, selected).apply {
+            val drawable = if (selected) cachedSelectedCellDrawable else cachedNormalCellDrawable
+            drawable?.apply {
                 setBounds((column * cellWidth).toInt(), (row * cellHeight).toInt(),
                     ((column + 1) * cellWidth).toInt(), ((row + 1) * cellHeight).toInt())
                 draw(canvas)
             }
-            labelPaint.color = if (selected) skin.palette.selectionText else skin.palette.text
-            labelPaint.textSize = minOf(spToPx(popupTextSizeSp).toFloat(), cellHeight * .55f)
+            skinLabelPaint.color = if (selected) skin.palette.selectionText else skin.palette.text
+            skinLabelPaint.textSize = minOf(spToPx(popupTextSizeSp).toFloat(), cellHeight * .55f)
             canvas.drawText(inputTextTransform(label), (column + .5f) * cellWidth,
-                (row + .5f) * cellHeight - (labelPaint.ascent() + labelPaint.descent()) / 2, labelPaint)
+                (row + .5f) * cellHeight - (skinLabelPaint.ascent() + skinLabelPaint.descent()) / 2, skinLabelPaint)
         }
     }
 

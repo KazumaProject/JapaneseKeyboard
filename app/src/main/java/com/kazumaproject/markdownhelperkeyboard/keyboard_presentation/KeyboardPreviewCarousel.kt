@@ -88,7 +88,11 @@ internal class KeyboardPreviewCarousel(
         playbackObserver = owner.lifecycleScope.launch { KeyboardTrialSession.active.collect { updatePlayback() } }
         selectionObserver = owner.lifecycleScope.launch { KeyboardPreviewSelection.current.collect { reload() } }
     }
+    private var activeDialog: BottomSheetDialog? = null
+
     override fun onDetachedFromWindow() {
+        activeDialog?.dismiss()
+        activeDialog = null
         playbackObserver?.cancel()
         selectionObserver?.cancel()
         job?.cancel()
@@ -206,9 +210,14 @@ internal class KeyboardPreviewCarousel(
         })
     }
     private fun showDetails(target: KeyboardPreviewTarget, name: String, source: KeyboardPreviewView) {
+        activeDialog?.dismiss()
         source.setPlaybackActive(false)
         val dialog = BottomSheetDialog(context)
-        dialog.setOnDismissListener { if (source.isAttachedToWindow) source.setPlaybackActive(true) }
+        activeDialog = dialog
+        dialog.setOnDismissListener {
+            if (activeDialog === dialog) activeDialog = null
+            if (source.isAttachedToWindow) source.setPlaybackActive(true)
+        }
         val content = LinearLayout(context).apply {
             orientation = VERTICAL; setPadding(dp(24), dp(20), dp(24), dp(24))
             addView(MaterialTextView(context).apply { text = name; textSize = 22f })
@@ -241,9 +250,14 @@ internal class KeyboardPreviewCarousel(
         dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
     }
     private fun showExpanded(target: KeyboardPreviewTarget, name: String, source: KeyboardPreviewView) {
+        activeDialog?.dismiss()
         source.setPlaybackActive(false)
         val dialog = BottomSheetDialog(context)
-        dialog.setOnDismissListener { if (source.isAttachedToWindow) source.setPlaybackActive(true) }
+        activeDialog = dialog
+        dialog.setOnDismissListener {
+            if (activeDialog === dialog) activeDialog = null
+            if (source.isAttachedToWindow) source.setPlaybackActive(true)
+        }
         val height = (resources.displayMetrics.heightPixels * .9f).toInt()
         val content = LinearLayout(context).apply {
             orientation = VERTICAL; setPadding(dp(16), dp(20), dp(16), dp(16))

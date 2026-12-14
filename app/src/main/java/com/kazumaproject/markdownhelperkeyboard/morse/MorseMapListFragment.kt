@@ -27,10 +27,13 @@ import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.morse_keyboard.MorseMap
 
 class MorseMapListFragment : Fragment() {
-    private lateinit var list: RecyclerView
+    private var _list: RecyclerView? = null
+    private val list get() = _list!!
     private val maps = mutableListOf<MorseMap>()
-    private lateinit var mapAdapter: MapAdapter
-    private lateinit var drag: ItemTouchHelper
+    private var _mapAdapter: MapAdapter? = null
+    private val mapAdapter get() = _mapAdapter!!
+    private var _drag: ItemTouchHelper? = null
+    private val drag get() = _drag!!
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private val store get() = MorsePreferences(requireContext())
     private var exportJson: String? = null
@@ -92,9 +95,9 @@ class MorseMapListFragment : Fragment() {
             exportJson = MorseMapCodec.encode(store.allMaps()); exportFile.launch("morse-maps.json")
         }
         body.addView(files)
-        mapAdapter = MapAdapter()
-        list = RecyclerView(context).apply { layoutManager = LinearLayoutManager(context); adapter = mapAdapter }
-        drag = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN, 0) {
+        _mapAdapter = MapAdapter()
+        _list = RecyclerView(context).apply { layoutManager = LinearLayoutManager(context); adapter = mapAdapter }
+        _drag = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN, 0) {
             override fun onMove(view: RecyclerView, source: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean {
                 val from = source.bindingAdapterPosition
                 val to = target.bindingAdapterPosition
@@ -113,7 +116,7 @@ class MorseMapListFragment : Fragment() {
         body.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         return body
     }
-    override fun onResume() { super.onResume(); if (::mapAdapter.isInitialized) render() }
+    override fun onResume() { super.onResume(); if (_mapAdapter != null) render() }
     private fun edit(id: String?, base: String? = null) {
         findNavController().navigate(R.id.morseMapEditorFragment, bundleOf("mapId" to id.orEmpty(), "baseId" to base.orEmpty()))
     }
@@ -204,7 +207,11 @@ class MorseMapListFragment : Fragment() {
         }
     }
     override fun onDestroyView() {
-        drag.attachToRecyclerView(null); list.adapter = null
+        _drag?.attachToRecyclerView(null)
+        _list?.adapter = null
+        _drag = null
+        _mapAdapter = null
+        _list = null
         super.onDestroyView()
     }
     private fun message(text: Int) = Toast.makeText(requireContext(), text, Toast.LENGTH_LONG).show()

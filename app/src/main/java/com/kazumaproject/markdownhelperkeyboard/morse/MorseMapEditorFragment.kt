@@ -23,14 +23,22 @@ class MorseMapEditorFragment : Fragment() {
     @Inject lateinit var romajiRepository: RomajiMapRepository
     private lateinit var map: MorseMap
     private val entries = mutableListOf<MorseEntry>()
-    private lateinit var name: EditText
-    private lateinit var signal: EditText
-    private lateinit var value: EditText
-    private lateinit var type: Spinner
-    private lateinit var command: Spinner
-    private lateinit var assignments: LinearLayout
-    private lateinit var preview: MorseKeyboardView
-    private lateinit var previewText: TextView
+    private var _name: EditText? = null
+    private var _signal: EditText? = null
+    private var _value: EditText? = null
+    private var _type: Spinner? = null
+    private var _command: Spinner? = null
+    private var _assignments: LinearLayout? = null
+    private var _preview: MorseKeyboardView? = null
+    private var _previewText: TextView? = null
+    private val name get() = _name!!
+    private val signal get() = _signal!!
+    private val value get() = _value!!
+    private val type get() = _type!!
+    private val command get() = _command!!
+    private val assignments get() = _assignments!!
+    private val preview get() = _preview!!
+    private val previewText get() = _previewText!!
     private var editingSignal: String? = null
     private var converter: RomajiKanaConverter? = null
     private val commandLabels = listOf(
@@ -59,12 +67,12 @@ class MorseMapEditorFragment : Fragment() {
         val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 12, 16, 16) }
         fun edit(title: Int) = EditText(context).apply { hint = getString(title); body.addView(this, LinearLayout.LayoutParams(-1, -2)) }
         fun button(title: Int, action: () -> Unit) = body.addView(Button(context).apply { setText(title); setOnClickListener { action() } })
-        name = edit(R.string.morse_name).apply { setText(savedInstanceState?.getString("name") ?: map.name) }
+        _name = edit(R.string.morse_name).apply { setText(savedInstanceState?.getString("name") ?: map.name) }
         button(R.string.morse_save) {
             runCatching { MorsePreferences(context).saveMap(draft()); findNavController().popBackStack() }
                 .onFailure { message(R.string.morse_invalid) }
         }
-        signal = edit(R.string.morse_signal).apply { inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS }
+        _signal = edit(R.string.morse_signal).apply { inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS }
         val input = LinearLayout(context)
         listOf("・" to ".", "－" to "-", "⌫" to "").forEach { (label, symbol) ->
             input.addView(Button(context).apply { text = label; setOnClickListener {
@@ -72,13 +80,13 @@ class MorseMapEditorFragment : Fragment() {
             } }, LinearLayout.LayoutParams(0, -2, 1f))
         }
         body.addView(input)
-        type = Spinner(context).apply {
+        _type = Spinner(context).apply {
             adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item,
                 listOf(R.string.morse_reading, R.string.morse_romaji, R.string.morse_text, R.string.morse_command).map(::getString))
         }
         body.addView(type)
-        value = edit(R.string.morse_value)
-        command = Spinner(context).apply { adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, commandLabels.map(::getString)) }
+        _value = edit(R.string.morse_value)
+        _command = Spinner(context).apply { adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, commandLabels.map(::getString)) }
         body.addView(command)
         type.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
@@ -103,9 +111,9 @@ class MorseMapEditorFragment : Fragment() {
             }.onFailure { message(R.string.morse_invalid) }
         }
         body.addView(TextView(context).apply { setText(R.string.morse_preview_title); textSize = 19f })
-        previewText = TextView(context).apply { textSize = 22f; setPadding(8, 8, 8, 8); minHeight = 56 }
+        _previewText = TextView(context).apply { textSize = 22f; setPadding(8, 8, 8, 8); minHeight = 56 }
         body.addView(previewText)
-        preview = MorseKeyboardView(context)
+        _preview = MorseKeyboardView(context)
         preview.onOutput = { output ->
             when (output) {
                 is MorseOutput.Reading -> previewText.append(output.text)
@@ -120,7 +128,7 @@ class MorseMapEditorFragment : Fragment() {
         }
         preview.onCommand = ::previewCommand
         body.addView(preview, LinearLayout.LayoutParams(-1, (290 * resources.displayMetrics.density).toInt()))
-        assignments = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        _assignments = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         body.addView(assignments)
         renderEntries(); updatePreview()
         savedInstanceState?.let {
@@ -130,7 +138,7 @@ class MorseMapEditorFragment : Fragment() {
         }
         return ScrollView(context).apply { addView(body) }
     }
-    private fun draft() = map.copy(name = if (::name.isInitialized) name.text.toString() else map.name, entries = entries.toList(), builtIn = false)
+    private fun draft() = map.copy(name = _name?.text?.toString() ?: map.name, entries = entries.toList(), builtIn = false)
     private fun updatePreview() {
         val config = MorsePreferences(requireContext()).settings().copy(sound = false, vibration = false)
         preview.configure(config, listOf(map.copy(name = name.text.toString().ifBlank { getString(R.string.morse_preview_title) }, entries = entries.toList())), map.id)
@@ -176,12 +184,29 @@ class MorseMapEditorFragment : Fragment() {
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString("draft", MorseMapCodec.encode(listOf(draft().copy(name = name.text.toString().ifBlank { getString(R.string.morse_new_map) }))))
-        outState.putString("name", name.text.toString())
-        outState.putString("signal", signal.text.toString()); outState.putString("value", value.text.toString())
-        outState.putInt("type", type.selectedItemPosition); outState.putInt("command", command.selectedItemPosition)
-        outState.putString("editing", editingSignal); outState.putString("preview", previewText.text.toString())
+        val currentName = _name?.text?.toString() ?: map.name
+        outState.putString("draft", MorseMapCodec.encode(listOf(draft().copy(name = currentName.ifBlank { getString(R.string.morse_new_map) }))))
+        outState.putString("name", currentName)
+        _signal?.let { outState.putString("signal", it.text.toString()) }
+        _value?.let { outState.putString("value", it.text.toString()) }
+        _type?.let { outState.putInt("type", it.selectedItemPosition) }
+        _command?.let { outState.putInt("command", it.selectedItemPosition) }
+        outState.putString("editing", editingSignal)
+        _previewText?.let { outState.putString("preview", it.text.toString()) }
     }
-    override fun onDestroyView() { preview.cancelInput(); super.onDestroyView() }
+    override fun onDestroyView() {
+        _preview?.cancelInput()
+        _preview?.onOutput = { false }
+        _preview?.onCommand = {}
+        _name = null
+        _signal = null
+        _value = null
+        _type = null
+        _command = null
+        _assignments = null
+        _preview = null
+        _previewText = null
+        super.onDestroyView()
+    }
     private fun message(text: Int) = Toast.makeText(requireContext(), text, Toast.LENGTH_LONG).show()
 }

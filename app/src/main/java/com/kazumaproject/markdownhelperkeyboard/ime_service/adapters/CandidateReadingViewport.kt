@@ -31,7 +31,7 @@ internal object CandidateReadingViewport {
 
     fun headroom(candidate: CandidateReadingLayout): Int {
         val recycler = candidate.parent as? RecyclerView ?: return 0
-        if (!isHorizontal(recycler)) {
+        if (!recycler.isAttachedToWindow || !isHorizontal(recycler)) {
             release(recycler)
             return 0
         }

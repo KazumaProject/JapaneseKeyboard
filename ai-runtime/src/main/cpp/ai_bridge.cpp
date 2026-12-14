@@ -21,8 +21,13 @@ std::string utf8(JNIEnv * env, jstring value) {
     if (!value) return {};
     const auto * chars = env->GetStringChars(value, nullptr);
     if (!chars) throw std::runtime_error("Could not read AI input.");
+    struct ScopedStringChars {
+        JNIEnv * env;
+        jstring value;
+        const jchar * chars;
+        ~ScopedStringChars() { env->ReleaseStringChars(value, chars); }
+    } guard{env, value, chars};
     std::u16string text(reinterpret_cast<const char16_t *>(chars), env->GetStringLength(value));
-    env->ReleaseStringChars(value, chars);
     return std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t>().to_bytes(text);
 }
 jstring java_string(JNIEnv * env, const std::string & value) {

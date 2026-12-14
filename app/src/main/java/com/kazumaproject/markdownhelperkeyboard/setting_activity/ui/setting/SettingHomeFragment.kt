@@ -46,7 +46,7 @@ class SettingHomeFragment : Fragment() {
     @Inject
     lateinit var settingDataInitializer: SettingDataInitializer
 
-    private lateinit var settingCardEditorController: SettingCardEditorController
+    private var settingCardEditorController: SettingCardEditorController? = null
     private var frequentCandidates: List<SettingDestination>? = null
     private var frequentCandidatesJob: Job? = null
     private var releaseNotesJob: Job? = null
@@ -127,6 +127,8 @@ class SettingHomeFragment : Fragment() {
         releaseNotesJob = null
         initialDataJob?.cancel()
         initialDataJob = null
+        settingCardEditorController?.dismissActiveDialog()
+        settingCardEditorController = null
         keyboardPreview = null
         loadingUi = null
         super.onDestroyView()
@@ -263,7 +265,7 @@ class SettingHomeFragment : Fragment() {
         val ctx = requireContext()
         val title = destination.title
         val switchTarget = destination.destination as? SettingDestinationType.SwitchPreference
-        val switchValue = switchTarget?.let { settingCardEditorController.readSwitchPreference(it) }
+        val switchValue = switchTarget?.let { settingCardEditorController?.readSwitchPreference(it) }
         val compactValue = compactValueLabel(destination, switchValue)
         val label = if (compactValue != null) "$title $compactValue" else title
         val isActive = switchValue == true
@@ -342,7 +344,7 @@ class SettingHomeFragment : Fragment() {
         return when (destination.key) {
             "keyboard_screen_preference" -> "${appPreference.keyboard_height ?: 220}dp"
             "keyboard_screen_landscape_preference" -> "${appPreference.keyboard_height_landscape ?: 220}dp"
-            else -> settingCardEditorController.currentValueLabel(destination)
+            else -> settingCardEditorController?.currentValueLabel(destination)
         }
     }
 
@@ -405,9 +407,9 @@ class SettingHomeFragment : Fragment() {
     }
 
     private fun handleFrequentCardClick(destination: SettingDestination) {
-        val handled = settingCardEditorController.handleClick(destination) {
+        val handled = settingCardEditorController?.handleClick(destination) {
             frequentCandidates?.let(::renderFrequentChips)
-        }
+        } == true
         if (!handled) {
             navigateTo(destination)
         }

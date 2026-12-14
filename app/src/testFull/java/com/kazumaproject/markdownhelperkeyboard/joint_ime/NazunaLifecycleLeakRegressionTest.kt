@@ -308,7 +308,16 @@ class NazunaLifecycleLeakRegressionTest {
 
     @Test
     fun lazyRerankerSyncEnabledReturnsFalseWhenUnloadDetachesImmediatelyAfterLoad() = runBlocking {
-        val bridge = FakeNativeBridge()
+        val callerSuspendedInEnsure = CountDownLatch(1)
+        val callerSuspendedInLoad = CountDownLatch(1)
+        val bridge = FakeNativeBridge(
+            onLoadStart = {
+                // Wait until the caller coroutine has suspended at withContext(Dispatchers.IO)
+                // so completion is guaranteed to dispatch back through interceptingDispatcher
+                // (never taking the undispatched fast-path return on fast/contended runners).
+                assertTrue(callerSuspendedInLoad.await(5, TimeUnit.SECONDS))
+            },
+        )
         val scorer = AiRuntimeProseLmScorer(
             defaultThreads = 2,
             nativeBridge = bridge,
@@ -319,40 +328,64 @@ class NazunaLifecycleLeakRegressionTest {
             context = Mockito.mock(Context::class.java),
             scorer = scorer,
             findModel = { virtualFile },
-            ensureModel = { virtualFile },
+            ensureModel = {
+                assertTrue(callerSuspendedInEnsure.await(5, TimeUnit.SECONDS))
+                virtualFile
+            },
         )
 
         // Intercept the exact resume dispatch from withContext(Dispatchers.IO) after scorer.load()
         // succeeds (ok == true) and trigger reranker.unload() so staleHandle == 0L while
         // invalidated == true on the post-load check.
         val unloadTriggered = AtomicInteger(0)
-        val interceptingDispatcher = object : CoroutineDispatcher() {
-            override fun dispatch(context: CoroutineContext, block: Runnable) {
-                if (bridge.loadCalls.get() == 1 &&
-                    scorer.isLoaded &&
-                    unloadTriggered.compareAndSet(0, 1)
-                ) {
-                    reranker.unload()
+        val dispatchCount = AtomicInteger(0)
+        val singleThread = Executors.newSingleThreadExecutor()
+        try {
+            val interceptingDispatcher = object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    val callIndex = dispatchCount.incrementAndGet()
+                    if (bridge.loadCalls.get() == 1 &&
+                        scorer.isLoaded &&
+                        unloadTriggered.compareAndSet(0, 1)
+                    ) {
+                        reranker.unload()
+                    }
+                    singleThread.execute {
+                        try {
+                            block.run()
+                        } finally {
+                            // Dispatch #1 enters syncEnabled() and suspends at ensureModelReadyFile;
+                            // Dispatch #2 resumes after ensureModelReadyFile and suspends at scorer.load().
+                            if (callIndex == 1) {
+                                callerSuspendedInEnsure.countDown()
+                            } else if (callIndex == 2) {
+                                callerSuspendedInLoad.countDown()
+                            }
+                        }
+                    }
                 }
-                Dispatchers.Default.dispatch(context, block)
             }
-        }
 
-        val result = withContext(interceptingDispatcher) {
-            reranker.syncEnabled(true)
+            val result = withContext(interceptingDispatcher) {
+                reranker.syncEnabled(true)
+            }
+            assertFalse("syncEnabled(true) must return false when invalidated by unload()", result)
+            assertEquals("scorer.load() must have executed", 1, bridge.loadCalls.get())
+            assertEquals("unload() must have been triggered on resume after load", 1, unloadTriggered.get())
+            assertEquals("handle must have been unloaded exactly once", 1, bridge.unloadedHandles.size)
+            assertEquals(
+                "must not log effectiveMode() after post-load invalidation",
+                0,
+                bridge.effectiveModeCalls.get(),
+            )
+            assertFalse(scorer.isLoaded)
+            assertTrue(bridge.liveHandles.isEmpty())
+            assertEquals(0, bridge.duplicateUnloads.get())
+        } finally {
+            callerSuspendedInEnsure.countDown()
+            callerSuspendedInLoad.countDown()
+            singleThread.shutdownNow()
+            reranker.close()
         }
-        assertFalse("syncEnabled(true) must return false when invalidated by unload()", result)
-        assertEquals("scorer.load() must have executed", 1, bridge.loadCalls.get())
-        assertEquals("unload() must have been triggered on resume after load", 1, unloadTriggered.get())
-        assertEquals("handle must have been unloaded exactly once", 1, bridge.unloadedHandles.size)
-        assertEquals(
-            "must not log effectiveMode() after post-load invalidation",
-            0,
-            bridge.effectiveModeCalls.get(),
-        )
-        assertFalse(scorer.isLoaded)
-        assertTrue(bridge.liveHandles.isEmpty())
-        assertEquals(0, bridge.duplicateUnloads.get())
-        reranker.close()
     }
 }
