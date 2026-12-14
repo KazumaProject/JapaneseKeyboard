@@ -1,5 +1,22 @@
 [
   {
+    "versionName": "1.7.186",
+    "versionCode": 951,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.186",
+    "summary": "Improved live conversion with segmented text and reduced memory use.",
+    "items": [
+      {
+        "type": "fix",
+        "text": "Fixed an issue in the Full edition that could cancel live conversion when splitting text into segments."
+      },
+      {
+        "type": "performance",
+        "text": "Fixed memory leaks in the keyboard and clipboard."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.185",
     "versionCode": 948,
     "date": "2026-12",
@@ -38,31 +55,6 @@
       {
         "type": "improvement",
         "text": "Updated the built-in dictionaries to v1.7.292."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.183",
-    "versionCode": 942,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.183",
-    "summary": "Symbol/emoji/emoticon learning options and 12-key layout customization",
-    "items": [
-      {
-        "type": "feature",
-        "text": "Added opt-in learning settings for symbols, emoji, and emoticons, including standalone-only reading options."
-      },
-      {
-        "type": "feature",
-        "text": "Added 12-key mode switch previews, per-icon switch scale settings, and modifier key sizing."
-      },
-      {
-        "type": "feature",
-        "text": "Added a visibility option for the next-word prediction toggle icon."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed duplicated text after partial conversion and 123-key behavior in two-state mode."
       }
     ]
   }
