@@ -113,7 +113,8 @@ internal class ForwardDeleteCoordinator(
                 connection.getExtractedText(ExtractedTextRequest(), 0)
             }.getOrNull() ?: return@withContext null
             val text = extracted.text?.toString() ?: return@withContext null
-            if (extracted.partialStartOffset >= 0 || extracted.selectionStart !in 0..text.length ||
+            if (extracted.startOffset < 0 || extracted.partialStartOffset >= 0 ||
+                extracted.selectionStart !in 0..text.length ||
                 extracted.selectionEnd !in 0..text.length
             ) return@withContext null
             Snapshot(

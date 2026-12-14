@@ -5248,4 +5248,143 @@ class ConversionRangeAndTailStateRegressionTest {
             ),
         )
     }
+
+    @Test
+    fun fullAuditRegressionsRemainFixed() {
+        startImmediateInputCollector()
+        val inputFlow = Reflect.getField<MutableStateFlow<String>>(service, "_inputString")
+        val tailRef = Reflect.getField<AtomicReference<String>>(service, "stringInTail")
+
+        // 1. currentConversionCancelRevision reflects advanceCancelRevision() (prevents C++ self-cancellation)
+        val coordinator = Reflect.getField<com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator>(
+            service,
+            "candidateRefreshCoordinator",
+        )
+        coordinator.request(
+            "きょうはいいてんきです",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag.Updating,
+        )
+        val bumped = coordinator.advanceCancelRevision()
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "propagateCancelRevision",
+            ClassParameter.from(Long::class.javaPrimitiveType, bumped),
+        )
+        val resolvedRev = Reflect.callInstanceMethod<Long>(service, "currentConversionCancelRevision")
+        assertEquals(bumped, resolvedRev)
+
+        // 2. shouldUseBunsetsuCursorMoveSession is disabled in password fields and when suppressSuggestions is true
+        Reflect.setField(service, "bunsetsuSeparation", true)
+        Reflect.setField(service, "bunsetsuCursorMove", true)
+        Reflect.setField(service, "suppressSuggestions", true)
+        Reflect.setField(service, "currentInputType", com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME.Text)
+        assertFalse(Reflect.callInstanceMethod<Boolean>(service, "shouldUseBunsetsuCursorMoveSession"))
+        Reflect.setField(service, "suppressSuggestions", false)
+        Reflect.setField(service, "currentInputType", com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME.TextPassword)
+        assertFalse(Reflect.callInstanceMethod<Boolean>(service, "shouldUseBunsetsuCursorMoveSession"))
+        Reflect.setField(service, "currentInputType", com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME.Text)
+        assertTrue(Reflect.callInstanceMethod<Boolean>(service, "shouldUseBunsetsuCursorMoveSession"))
+
+        // 3. onWindowHidden preserves deferredLiveComposingInput and clears suppressStaleCommitSelectionOnce
+        editorState.reset()
+        inputFlow.value = "あいう"
+        tailRef.set("")
+        Reflect.setField(service, "deferredLiveComposingInput", "あいう")
+        Reflect.setField(service, "suppressStaleCommitSelectionOnce", true)
+        service.onWindowHidden()
+        assertEquals("あいう", editorState.fullText())
+        assertFalse(Reflect.getField<Boolean>(service, "suppressStaleCommitSelectionOnce"))
+
+        // 4. onUpdateSelection orphaned-composing cleanup clears suppressStaleCommitSelectionOnce
+        editorState.reset()
+        Reflect.setField(service, "suppressStaleCommitSelectionOnce", true)
+        Reflect.setField(service, "staleCommitMinPostComposingStart", 50)
+        service.onUpdateSelection(0, 0, 10, 10, 0, 3)
+        assertFalse(Reflect.getField<Boolean>(service, "suppressStaleCommitSelectionOnce"))
+
+        // 5. resolveEmptySpaceForCurrentMode does not leak isCustomLayoutDirectMode onto TenKey
+        Reflect.setField(service, "isCustomLayoutDirectMode", true)
+        Reflect.setField(service, "customDirectModeSpaceHankakuPreference", false)
+        val modeFlow = Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode")
+        modeFlow.value = TenKeyQWERTYMode.Default
+        val tenkeySpace = Reflect.callInstanceMethod<String>(
+            service,
+            "resolveEmptySpaceForCurrentMode",
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeEnglish),
+        )
+        assertEquals(" ", tenkeySpace)
+
+        modeFlow.value = TenKeyQWERTYMode.Custom
+        val customDirectSpace = Reflect.callInstanceMethod<String>(
+            service,
+            "resolveEmptySpaceForCurrentMode",
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeEnglish),
+        )
+        assertEquals("　", customDirectSpace)
+    }
+
+    @Test
+    fun deferredSpaceConversionAfterFlushWaitsWhenCandidateStripInputIsNullAndConvertsOnPublish() {
+        startImmediateInputCollector()
+        val inputFlow = Reflect.getField<MutableStateFlow<String>>(service, "_inputString")
+        val tailRef = Reflect.getField<AtomicReference<String>>(service, "stringInTail")
+        val isHenkanRef = Reflect.getField<AtomicBoolean>(service, "isHenkan")
+        val adapter = SuggestionAdapter()
+        Reflect.setField(service, "suggestionAdapter", adapter)
+        val customResultFlow = Reflect.getField<MutableStateFlow<Pair<String, List<Candidate>>?>>(
+            service,
+            "customScreenCandidateResult",
+        )
+
+        editorState.reset()
+        Reflect.setField(service, "isLiveConversionEnable", false)
+        Reflect.setField(service, "bunsetsuSeparation", false)
+        Reflect.setField(service, "bunsetsuCursorMove", false)
+        Reflect.setField(service, "suppressSuggestions", false)
+        Reflect.setField(service, "currentInputModeForSession", InputMode.ModeJapanese)
+        Reflect.setField(service, "currentCandidateStripInput", null)
+        Reflect.setField(service, "currentCandidateStripCandidates", emptyList<Candidate>())
+        adapter.suggestions = emptyList()
+        customResultFlow.value = null
+        isHenkanRef.set(false)
+        tailRef.set("")
+        inputFlow.value = "ん"
+
+        val priorPublishVersion = Reflect.getField<Long>(service, "candidatePublishVersion")
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "launchDeferredSpaceConversionAfterFlush",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(String::class.java, "ん"),
+            ClassParameter.from(Long::class.javaPrimitiveType, priorPublishVersion),
+        )
+
+        // Advance Robolectric main looper by 64ms while candidates are still unpublished (strip=null, items=0).
+        // Previously isDisplayedCandidateStaleForInput("ん") returned false when strip==null, exiting at 0ms
+        // and silently dropping the Space press!
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(64))
+        assertFalse(
+            "Deferred space conversion must still be waiting while candidates are unpublished (strip=null)",
+            isHenkanRef.get(),
+        )
+
+        // Now publish candidates for "ん" (as CandidateRefreshCoordinator finishes ~100ms later).
+        val published = listOf(
+            Candidate("ん", 1.toByte(), 1.toUByte(), 0),
+            Candidate("ン", 1.toByte(), 1.toUByte(), 100),
+        )
+        Reflect.setField(service, "currentCandidateStripInput", "ん")
+        Reflect.setField(service, "currentCandidateStripCandidates", published)
+        adapter.suggestions = published
+        customResultFlow.value = "ん" to published
+        Reflect.setField(service, "candidatePublishVersion", priorPublishVersion + 1L)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(64))
+        assertTrue(
+            "Deferred space conversion must enter henkan as soon as candidates for flushed 'ん' publish",
+            isHenkanRef.get(),
+        )
+    }
 }

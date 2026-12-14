@@ -263,5 +263,52 @@ class ImeServiceInvariantContractTest {
             source.contains("pointerId != cursorPointerId") &&
                 source.contains("event.getPointerId(event.actionIndex) != cursorPointerId"),
         )
+        val cancelTrackedBody = extractFunctionBody(source, "private fun cancelTrackedTouchState()")
+        assertTrue(
+            "cancelTrackedTouchState must reset isCursorMode and cursorPointerId on hide/detach",
+            cancelTrackedBody.contains("isCursorMode = false") &&
+                cancelTrackedBody.contains("cursorPointerId = null"),
+        )
+    }
+
+    @Test
+    fun bunsetsuAndNativeCancelRevisionAndPasswordInvariantsHold() {
+        val source = resolveFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt",
+        ).readText()
+
+        val queryCoreBody = extractFunctionBody(source, "private suspend fun queryKanaKanjiCore(")
+        assertTrue(
+            "queryKanaKanjiCore must use currentConversionCancelRevision() so advanceCancelRevision() never causes self-cancellation",
+            queryCoreBody.contains("currentConversionCancelRevision()") &&
+                !queryCoreBody.contains("candidateRefreshCoordinator.requests.value.cancelRevision"),
+        )
+
+        val livePreviewBody = extractFunctionBody(source, "private suspend fun tryApplyInstantLiveConversionPreview(")
+        assertTrue(
+            "tryApplyInstantLiveConversionPreview must use currentConversionCancelRevision()",
+            livePreviewBody.contains("currentConversionCancelRevision()") &&
+                !livePreviewBody.contains("candidateRefreshCoordinator.requests.value.cancelRevision"),
+        )
+
+        val shouldUseBunsetsuBody = extractFunctionBody(source, "private fun shouldUseBunsetsuCursorMoveSession()")
+        assertTrue(
+            "shouldUseBunsetsuCursorMoveSession must respect suppressSuggestions and passwordTypes",
+            shouldUseBunsetsuBody.contains("!suppressSuggestions") &&
+                shouldUseBunsetsuBody.contains("currentInputType !in passwordTypes"),
+        )
+
+        val onWindowHiddenBody = extractFunctionBody(source, "override fun onWindowHidden()")
+        assertTrue(
+            "onWindowHidden must use finishActiveComposingAndClearPreedit to preserve deferred live text and unwritten tail",
+            onWindowHiddenBody.contains("finishActiveComposingAndClearPreedit(") &&
+                onWindowHiddenBody.contains("clearStaleCommitSelectionSuppression()"),
+        )
+
+        val setSuggestionComposingBody = extractFunctionBody(source, "private fun setSuggestionComposingText(")
+        assertFalse(
+            "setSuggestionComposingText must never commit or clear preedit/tail via finishInputEnterKey()",
+            setSuggestionComposingBody.contains("finishInputEnterKey("),
+        )
     }
 }

@@ -95,7 +95,10 @@ internal class HorizontalCursorMoveHandler(
             }
             if (start == end) {
                 val atBoundary = if (direction == Direction.Left) start == 0 else end == textLength
-                return if (atBoundary) Decision.NoOp else Decision.SendDpad
+                if (!atBoundary) return Decision.SendDpad
+                // Windowed ExtractedText (e.g. Google Keep long notes) can report start == 0
+                // even when startOffset > 0, or end == textLength before true document end.
+                // Fall through to getTextBeforeCursor/getTextAfterCursor to verify true boundary.
             }
         }
 

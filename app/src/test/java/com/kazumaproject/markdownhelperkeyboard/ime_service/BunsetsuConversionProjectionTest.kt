@@ -114,4 +114,41 @@ class BunsetsuConversionProjectionTest {
         val segments = buildConvertedBunsetsuSegments(reading, listOf(10, -1, 4, 4, 99), snapshot())
         assertEquals(listOf("明日は", "東京に", "行きます"), segments.map { it.displayText })
     }
+
+    @Test
+    fun tailPredictionPathIsExcludedFromMultiSegmentProjection() {
+        val tailPredCandidate = Candidate(
+            string = "明日は東京に行きますね",
+            type = 1,
+            length = reading.length.toUByte(),
+            score = 500,
+            correctionMask = com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection.TAIL_PREDICTION,
+            fullLength = reading.length,
+        )
+        val tailPredPath = listOf(
+            CandidateConversionSegment(0, 3, "明日"),
+            CandidateConversionSegment(3, 4, "は"),
+            CandidateConversionSegment(4, 9, "東京"),
+            CandidateConversionSegment(9, 10, "に"),
+            CandidateConversionSegment(10, 14, "行きますね"),
+        )
+        val snap = BunsetsuConversionSnapshot(
+            input = reading,
+            candidates = listOf(tailPredCandidate, candidate("明日は東京に行きます", reading.length)),
+            paths = mapOf(
+                tailPredCandidate.string to tailPredPath,
+                "明日は東京に行きます" to path,
+            ),
+        )
+        val segments = buildConvertedBunsetsuSegments(reading, listOf(4, 10), snap)
+        assertEquals(listOf("明日は", "東京に", "行きます"), segments.map { it.displayText })
+    }
+
+    @Test
+    fun mergeBunsetsuCandidatesPreservesFullLengthAbove255() {
+        val longReading = "あ".repeat(300)
+        val segment = BunsetsuSegmentState(reading = longReading, displayText = longReading)
+        val merged = mergeBunsetsuCandidates(segment, emptyList())
+        assertEquals(300, merged.candidates.single().effectiveLength)
+    }
 }
