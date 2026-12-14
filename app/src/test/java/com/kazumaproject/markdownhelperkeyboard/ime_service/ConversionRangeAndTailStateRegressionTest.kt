@@ -5248,4 +5248,80 @@ class ConversionRangeAndTailStateRegressionTest {
             ),
         )
     }
+
+    @Test
+    fun fullAuditRegressionsRemainFixed() {
+        startImmediateInputCollector()
+        val inputFlow = Reflect.getField<MutableStateFlow<String>>(service, "_inputString")
+        val tailRef = Reflect.getField<AtomicReference<String>>(service, "stringInTail")
+
+        // 1. currentConversionCancelRevision reflects advanceCancelRevision() (prevents C++ self-cancellation)
+        val coordinator = Reflect.getField<com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator>(
+            service,
+            "candidateRefreshCoordinator",
+        )
+        coordinator.request(
+            "きょうはいいてんきです",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag.Updating,
+        )
+        val bumped = coordinator.advanceCancelRevision()
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "propagateCancelRevision",
+            ClassParameter.from(Long::class.javaPrimitiveType, bumped),
+        )
+        val resolvedRev = Reflect.callInstanceMethod<Long>(service, "currentConversionCancelRevision")
+        assertEquals(bumped, resolvedRev)
+
+        // 2. shouldUseBunsetsuCursorMoveSession is disabled in password fields and when suppressSuggestions is true
+        Reflect.setField(service, "bunsetsuSeparation", true)
+        Reflect.setField(service, "bunsetsuCursorMove", true)
+        Reflect.setField(service, "suppressSuggestions", true)
+        Reflect.setField(service, "currentInputType", com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME.Text)
+        assertFalse(Reflect.callInstanceMethod<Boolean>(service, "shouldUseBunsetsuCursorMoveSession"))
+        Reflect.setField(service, "suppressSuggestions", false)
+        Reflect.setField(service, "currentInputType", com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME.TextPassword)
+        assertFalse(Reflect.callInstanceMethod<Boolean>(service, "shouldUseBunsetsuCursorMoveSession"))
+        Reflect.setField(service, "currentInputType", com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME.Text)
+        assertTrue(Reflect.callInstanceMethod<Boolean>(service, "shouldUseBunsetsuCursorMoveSession"))
+
+        // 3. onWindowHidden preserves deferredLiveComposingInput and clears suppressStaleCommitSelectionOnce
+        editorState.reset()
+        inputFlow.value = "あいう"
+        tailRef.set("")
+        Reflect.setField(service, "deferredLiveComposingInput", "あいう")
+        Reflect.setField(service, "suppressStaleCommitSelectionOnce", true)
+        service.onWindowHidden()
+        assertEquals("あいう", editorState.fullText())
+        assertFalse(Reflect.getField<Boolean>(service, "suppressStaleCommitSelectionOnce"))
+
+        // 4. onUpdateSelection orphaned-composing cleanup clears suppressStaleCommitSelectionOnce
+        editorState.reset()
+        Reflect.setField(service, "suppressStaleCommitSelectionOnce", true)
+        Reflect.setField(service, "staleCommitMinPostComposingStart", 50)
+        service.onUpdateSelection(0, 0, 10, 10, 0, 3)
+        assertFalse(Reflect.getField<Boolean>(service, "suppressStaleCommitSelectionOnce"))
+
+        // 5. resolveEmptySpaceForCurrentMode does not leak isCustomLayoutDirectMode onto TenKey
+        Reflect.setField(service, "isCustomLayoutDirectMode", true)
+        Reflect.setField(service, "customDirectModeSpaceHankakuPreference", false)
+        val modeFlow = Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode")
+        modeFlow.value = TenKeyQWERTYMode.Default
+        val tenkeySpace = Reflect.callInstanceMethod<String>(
+            service,
+            "resolveEmptySpaceForCurrentMode",
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeEnglish),
+        )
+        assertEquals(" ", tenkeySpace)
+
+        modeFlow.value = TenKeyQWERTYMode.Custom
+        val customDirectSpace = Reflect.callInstanceMethod<String>(
+            service,
+            "resolveEmptySpaceForCurrentMode",
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeEnglish),
+        )
+        assertEquals("　", customDirectSpace)
+    }
 }

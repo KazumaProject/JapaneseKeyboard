@@ -118,5 +118,23 @@ class CandidateRefreshCoordinatorTest {
         assertEquals(1L, r3.revision)
         assertEquals(2L, r4.revision)
         assertEquals(1L, r5.revision)
+        assertEquals(r5.cancelRevision, coordinator.currentCancelRevision())
+    }
+
+    @Test
+    fun advanceCancelRevisionUpdatesCurrentCancelRevisionWithoutEmittingIdle() {
+        val coordinator = CandidateRefreshCoordinator()
+        val active = coordinator.request("きょうはいいてんきです", CandidateShowFlag.Updating)
+        assertEquals(active.cancelRevision, coordinator.currentCancelRevision())
+
+        val advanced = coordinator.advanceCancelRevision()
+
+        assertTrue(advanced > active.cancelRevision)
+        assertEquals(advanced, coordinator.currentCancelRevision())
+        assertEquals(CandidateShowFlag.Updating, coordinator.requests.value.flag)
+        assertEquals("きょうはいいてんきです", coordinator.requests.value.input)
+        val next = coordinator.request("つぎ", CandidateShowFlag.Updating)
+        assertTrue(next.cancelRevision > advanced)
+        assertEquals(next.cancelRevision, coordinator.currentCancelRevision())
     }
 }
