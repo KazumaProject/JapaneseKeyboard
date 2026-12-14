@@ -442,13 +442,6 @@ public:
         return result;
     }
 
-    void shrinkIfOversized() {
-        if (heap_.capacity() > 8192u) {
-            heap_.clear();
-            heap_.shrink_to_fit();
-        }
-    }
-
     size_t memoryBytes() const { return heap_.capacity() * 4; }
 
 private:
