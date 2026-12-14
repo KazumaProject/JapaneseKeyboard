@@ -8,6 +8,7 @@
 struct llama_model;
 struct llama_context;
 struct llama_batch_ext;
+struct ggml_threadpool;
 
 namespace ime {
 
@@ -22,7 +23,7 @@ struct RerankerOptions {
     int32_t n_gpu_layers = 0;
     int32_t n_ctx = 384;
     int32_t n_batch = 192;
-    int32_t n_seq_max = 8;
+    int32_t n_seq_max = 12;
     int32_t max_seq_len = 192;
     int32_t max_left_chars = 64;
     int32_t max_right_chars = 32;
@@ -107,9 +108,18 @@ public:
     static std::string clip_right_utf8(const std::string & utf8_text, int32_t max_chars);
 
 private:
+    void ensure_threadpool();
+    void retire_threadpool();
+    void reap_retired_threadpools();
+
     llama_model * model_ = nullptr;
     llama_context * ctx_ = nullptr;
     llama_batch_ext * batch_ = nullptr;
+    ggml_threadpool * threadpool_ = nullptr;
+    int32_t threadpool_n_threads_ = 0;
+    // Detached pools whose pointer may still be cached in backend_cpu->context->threadpool
+    // until the next llama_decode/llama_process overwrites it or llama_free(ctx_) destroys it.
+    std::vector<ggml_threadpool *> retired_threadpools_;
     RerankerOptions options_{};
     RerankMode effective_mode_ = RerankMode::FIM;
     int32_t pre_token_id_ = -1;
