@@ -5,6 +5,7 @@
 #include <climits>
 #include <cstring>
 #include <fstream>
+#include <queue>
 #include <unordered_map>
 
 namespace converter_native {
@@ -19,6 +20,10 @@ inline uint16_t hiraToKataChar(uint16_t ch) {
     if (ch == 0x3091) return 0x30F1;
     if (ch >= 0x3041 && ch <= 0x3093) return static_cast<uint16_t>(ch + 0x60);
     return ch;
+}
+
+inline bool isAsciiAlphaU16(uint16_t ch) {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
 }
 
 // Exact match of String.hasNConsecutiveChars(4) which uses Regex("(.)\\1{4,}") -> 5+ identical chars.
@@ -388,6 +393,11 @@ class SessionMinHeap {
 public:
     void clear() { heap_.clear(); }
     bool empty() const { return heap_.empty(); }
+    void shrinkIfOversized() {
+        if (heap_.capacity() > 8192u) {
+            std::vector<int32_t>().swap(heap_);
+        }
+    }
 
     void push(int32_t elem_idx, const std::vector<AStarElem>& pool) {
         size_t idx = heap_.size();
@@ -535,6 +545,41 @@ void NativeNgramRuleSet::setRules(const FlatNgramRule* rules, int32_t count) {
     }
 }
 
+void NativeNgramRuleSet::setRulesWithWords(
+    const int32_t* flat_rules,
+    int32_t rule_count,
+    const uint64_t* word_hashes,
+    const int32_t* word_classes,
+    int32_t word_count
+) {
+    rules_.clear();
+    word_class_by_hash_.clear();
+    has_wildcard_curr_ = false;
+    is_custom_ = true;
+    if (word_hashes && word_classes && word_count > 0) {
+        word_class_by_hash_.reserve(static_cast<size_t>(word_count) * 2u);
+        for (int32_t i = 0; i < word_count; ++i) {
+            word_class_by_hash_[word_hashes[i]] = word_classes[i];
+        }
+    }
+    if (flat_rules && rule_count > 0) {
+        rules_.reserve(static_cast<size_t>(rule_count));
+        for (int32_t r = 0; r < rule_count; ++r) {
+            const int32_t base = r * 17;
+            FlatNgramRule fr{};
+            fr.order = flat_rules[base + 0];
+            fr.adjustment = flat_rules[base + 1];
+            for (int k = 0; k < 5; ++k) {
+                fr.word_class[k] = flat_rules[base + 2 + k * 3];
+                fr.left_id[k] = flat_rules[base + 3 + k * 3];
+                fr.right_id[k] = flat_rules[base + 4 + k * 3];
+            }
+            if (fr.word_class[1] == 0) has_wildcard_curr_ = true;
+            rules_.push_back(fr);
+        }
+    }
+}
+
 void NativeNgramRuleSet::initDefaultSumireRules() {
     rules_.clear();
     word_class_by_hash_.clear();
@@ -562,6 +607,7 @@ void NativeNgramRuleSet::initDefaultSumireRules() {
     { auto r = makeRule(3, -2000); r.word_class[0] = reg("衛星"); r.word_class[1] = reg("は"); r.word_class[2] = reg("分離"); rules_.push_back(r); }
     { auto r = makeRule(3, -2000); r.word_class[0] = reg("衛星"); r.word_class[1] = reg("が"); r.word_class[2] = reg("分離"); rules_.push_back(r); }
     has_wildcard_curr_ = false;
+    is_custom_ = false;
 }
 
 int32_t NativeNgramRuleSet::scoreSlow(
@@ -660,6 +706,27 @@ NativeConversionSession::~NativeConversionSession() {
 
 void NativeConversionSession::reset() {
     input_u16_.clear();
+    fallback_unknown_nid_.clear();
+    fallback_unknown_removed_at_pos_.clear();
+    // Shrink oversized lattice SoA / arena capacities after extreme-length (e.g., 4095-char) spikes.
+    if (node_l_.capacity() > 8192u) {
+        auto dropVec = [](auto& v) { std::decay_t<decltype(v)>().swap(v); };
+        dropVec(node_l_); dropVec(node_r_); dropVec(node_len_); dropVec(node_base_cost_);
+        dropVec(node_cost_); dropVec(node_corr_mask_); dropVec(node_f_); dropVec(node_prev_);
+        dropVec(node_spos_); dropVec(node_flags_); dropVec(node_lex_id_); dropVec(node_last_lex_);
+        dropVec(node_word_class_); dropVec(node_token_nid_); dropVec(node_tango_off_);
+        dropVec(node_tango_len_); dropVec(node_yomi_off_); dropVec(node_yomi_len_);
+        dropVec(node_yomi_in_input_); dropVec(node_sysngram_single_);
+        dropVec(node_cat_head_); dropVec(cat_links_); dropVec(cat_links_checkpoints_);
+        dropVec(beam_nodes_); dropVec(exact_frontier_pool_); dropVec(om_frontier_pool_);
+    }
+    if (tango_arena_.capacity() > 65536u) std::vector<uint16_t>().swap(tango_arena_);
+    if (om_yomi_arena_.capacity() > 32768u) std::vector<uint16_t>().swap(om_yomi_arena_);
+    if (input_u16_.capacity() > 512u) {
+        std::vector<uint16_t>().swap(input_u16_);
+        std::vector<int32_t>().swap(fallback_unknown_nid_);
+        std::vector<int32_t>().swap(fallback_unknown_removed_at_pos_);
+    }
     node_l_.clear();
     node_r_.clear();
     node_len_.clear();
@@ -705,6 +772,10 @@ void NativeConversionSession::reset() {
     node_yomi_len_.push_back(0);
     node_yomi_in_input_.push_back(1);
     node_sysngram_single_.push_back(1);
+    node_cat_head_.clear();
+    cat_links_.clear();
+    cat_links_checkpoints_.clear();
+    cat_links_checkpoints_.push_back(0);
 
     pos_node_offsets_.clear();
     pos_node_offsets_.push_back(0);
@@ -767,6 +838,12 @@ void NativeConversionSession::truncateTo(int32_t new_len) {
     if (new_len >= cur_len) return;
 
     input_u16_.resize(static_cast<size_t>(new_len));
+    if (fallback_unknown_nid_.size() > static_cast<size_t>(new_len)) {
+        fallback_unknown_nid_.resize(static_cast<size_t>(new_len));
+    }
+    if (fallback_unknown_removed_at_pos_.size() > static_cast<size_t>(new_len)) {
+        fallback_unknown_removed_at_pos_.resize(static_cast<size_t>(new_len));
+    }
     const int32_t keep_nodes = pos_node_offsets_[static_cast<size_t>(new_len + 1)];
     pos_node_offsets_.resize(static_cast<size_t>(new_len + 2));
 
@@ -790,6 +867,14 @@ void NativeConversionSession::truncateTo(int32_t new_len) {
     node_yomi_len_.resize(static_cast<size_t>(keep_nodes));
     node_yomi_in_input_.resize(static_cast<size_t>(keep_nodes));
     node_sysngram_single_.resize(static_cast<size_t>(keep_nodes));
+    if (!node_cat_head_.empty() && node_cat_head_.size() > static_cast<size_t>(keep_nodes)) {
+        node_cat_head_.resize(static_cast<size_t>(keep_nodes));
+    }
+    if (cat_links_checkpoints_.size() > static_cast<size_t>(new_len)) {
+        const int32_t keep_cats = cat_links_checkpoints_[static_cast<size_t>(new_len)];
+        cat_links_.resize(static_cast<size_t>(keep_cats));
+        cat_links_checkpoints_.resize(static_cast<size_t>(new_len + 1));
+    }
 
     const int32_t keep_beam = beam_pos_offsets_[static_cast<size_t>(new_len + 1)];
     beam_pos_offsets_.resize(static_cast<size_t>(new_len + 2));
@@ -798,9 +883,10 @@ void NativeConversionSession::truncateTo(int32_t new_len) {
     const int32_t keep_tango = tango_arena_checkpoints_[static_cast<size_t>(new_len)];
     tango_arena_.resize(static_cast<size_t>(keep_tango));
     tango_arena_checkpoints_.resize(static_cast<size_t>(new_len + 1));
-    // Invalidate any surviving node whose surface was lazily decoded after checkpoint `new_len`
-    for (int32_t i = 0; i < keep_nodes; ++i) {
-        if (node_tango_off_[static_cast<size_t>(i)] >= keep_tango) {
+    // Invalidate any surviving non-external node whose surface was lazily decoded after checkpoint `new_len`
+    for (int32_t i = 1; i < keep_nodes; ++i) {
+        if (node_token_nid_[static_cast<size_t>(i)] >= -3 &&
+            node_tango_off_[static_cast<size_t>(i)] >= keep_tango) {
             node_tango_off_[static_cast<size_t>(i)] = -1;
             node_tango_len_[static_cast<size_t>(i)] = 0;
         }
@@ -838,6 +924,40 @@ void NativeConversionSession::truncateTo(int32_t new_len) {
     if (dedup_gen_ == 0) {
         std::fill(dedup_stamps_.begin(), dedup_stamps_.end(), 0);
         dedup_gen_ = 1;
+    }
+    // If truncation removed a multi-char match that previously suppressed a 1-char UNKNOWN
+    // fallback at s < new_len, restore that UNKNOWN node and refresh Forward DP from s+1..new_len.
+    int32_t earliest_unk_restored = new_len + 1;
+    const int32_t check_limit = std::min(new_len, static_cast<int32_t>(fallback_unknown_removed_at_pos_.size()));
+    for (int32_t s = 0; s < check_limit; ++s) {
+        if (fallback_unknown_removed_at_pos_[static_cast<size_t>(s)] > new_len) {
+            fallback_unknown_removed_at_pos_[static_cast<size_t>(s)] = 0;
+            const int32_t u_pos = s + 1;
+            const int32_t n0 = pos_node_offsets_[static_cast<size_t>(u_pos)];
+            const int32_t n1 = pos_node_offsets_[static_cast<size_t>(u_pos + 1)];
+            for (int32_t nid = n0; nid < n1; ++nid) {
+                if ((node_flags_[static_cast<size_t>(nid)] & kFlagRemoved) != 0 &&
+                    node_token_nid_[static_cast<size_t>(nid)] == -3 &&
+                    node_spos_[static_cast<size_t>(nid)] == s &&
+                    node_len_[static_cast<size_t>(nid)] == 1) {
+                    node_flags_[static_cast<size_t>(nid)] &= ~kFlagRemoved;
+                    fallback_unknown_nid_[static_cast<size_t>(s)] = nid;
+                    if (u_pos < earliest_unk_restored) earliest_unk_restored = u_pos;
+                    break;
+                }
+            }
+        }
+    }
+    if (earliest_unk_restored <= new_len) {
+        const int32_t keep_b = beam_pos_offsets_[static_cast<size_t>(earliest_unk_restored)];
+        beam_nodes_.resize(static_cast<size_t>(keep_b));
+        beam_pos_offsets_.resize(static_cast<size_t>(earliest_unk_restored + 1));
+        for (int32_t rp = earliest_unk_restored; rp <= new_len; ++rp) {
+            runForwardDpAtPosition(rp);
+        }
+        frozen_prefix_nid_ = -1;
+        frozen_prefix_utf16_.clear();
+        frozen_prefix_utf8_.clear();
     }
 }
 
@@ -922,10 +1042,11 @@ int32_t NativeConversionSession::addNodeAtPos(
     int32_t yomi_off,
     int16_t yomi_len,
     bool yomi_in_input,
-    int32_t corr_mask
+    int32_t corr_mask,
+    bool force_keep
 ) {
     const bool use_lex = (lex_ != nullptr && lex_->isReady() && vocab_ != nullptr && vocab_->isReady());
-    const bool keep_all = keep_all_nodes_ || (mozc_seg_ != nullptr && mozc_seg_->isReady());
+    const bool keep_all = force_keep || keep_all_nodes_ || (mozc_seg_ != nullptr && mozc_seg_->isReady());
 
     // Compute dedup key: for non-omission exact system tokens, (token_nid, l, r, yomi_len)
     // uniquely determines (tango, l, r) when token_nid >= 0 (because tango LOUDS node_id is canonical!).
@@ -979,7 +1100,7 @@ int32_t NativeConversionSession::addNodeAtPos(
                     ce.token_nid = token_nid;
                     ce.lex_id = cached_lex_id;
                     ce.is_bridge = cached_is_bridge ? 1 : 0;
-                    ce.word_class = static_cast<uint8_t>(cached_wc);
+                    ce.word_class = cached_wc;
                     ce.len = static_cast<uint16_t>(tlen);
                     std::memcpy(ce.chars, tptr, static_cast<size_t>(tlen) * 2u);
                 }
@@ -1134,6 +1255,19 @@ int32_t NativeConversionSession::addNodeAtPos(
     return nid;
 }
 
+void NativeConversionSession::attachCategoryToNode(int32_t nid, int16_t cat_id) {
+    if (cat_id < 0 || nid < 0) return;
+    if (node_cat_head_.size() < node_l_.size()) {
+        node_cat_head_.resize(node_l_.size(), -1);
+    }
+    for (int32_t cur = node_cat_head_[static_cast<size_t>(nid)]; cur >= 0; cur = cat_links_[static_cast<size_t>(cur)].next) {
+        if (cat_links_[static_cast<size_t>(cur)].cat_id == cat_id) return;
+    }
+    const int32_t link_idx = static_cast<int32_t>(cat_links_.size());
+    cat_links_.push_back(CatLink{cat_id, node_cat_head_[static_cast<size_t>(nid)]});
+    node_cat_head_[static_cast<size_t>(nid)] = link_idx;
+}
+
 bool NativeConversionSession::addExternalNodeAtPos(
     int32_t pos_node_start,
     int32_t s_pos,
@@ -1147,9 +1281,30 @@ bool NativeConversionSession::addExternalNodeAtPos(
     int32_t tlen,
     const uint16_t* yptr,
     int32_t ylen,
-    bool keep_all
+    bool keep_all,
+    int16_t cat_id
 ) {
     const bool use_lex = (lex_ != nullptr && lex_->isReady() && vocab_ != nullptr && vocab_->isReady());
+    if (cat_id >= 0) {
+        // Exact match of GraphBuilder.kt:317-326, 1552: attach classified category labels onto
+        // matching USER/LEARN personal nodes at this position without altering cost/POS/source.
+        const int32_t cur_nodes = static_cast<int32_t>(node_l_.size());
+        for (int32_t ex = pos_node_start; ex < cur_nodes; ++ex) {
+            const int32_t ex_src = (node_flags_[ex] >> 8) & 0xFF;
+            if ((ex_src & (4 | 8 | 16)) == 0) continue;
+            if (node_spos_[ex] != s_pos || node_len_[ex] != len || node_yomi_len_[ex] != ylen) continue;
+            const uint16_t* ex_yptr = node_yomi_in_input_[ex]
+                ? (input_u16_.data() + node_yomi_off_[ex])
+                : (om_yomi_arena_.data() + node_yomi_off_[ex]);
+            if (ylen > 0 && std::memcmp(ex_yptr, yptr, static_cast<size_t>(ylen) * 2u) != 0) continue;
+            const uint16_t* ex_tptr = nullptr;
+            int32_t ex_tlen = 0;
+            getTangoSpan(ex, ex_tptr, ex_tlen);
+            if (ex_tlen == tlen && (tlen == 0 || std::memcmp(ex_tptr, tptr, static_cast<size_t>(tlen) * 2u) == 0)) {
+                attachCategoryToNode(ex, cat_id);
+            }
+        }
+    }
     if ((flags & kFlagTimeInject) != 0) {
         // Exact match of JapaneseTimeNodeInjector.addIfAbsent: dedup by (sPos, tango) even in MOZC_KEEP_ALL.
         const int32_t cur_nodes = static_cast<int32_t>(node_l_.size());
@@ -1173,18 +1328,50 @@ bool NativeConversionSession::addExternalNodeAtPos(
             }
         }
         keep_all = true;
+    } else if (cat_id >= 0 || !cat_links_.empty()) {
+        // Exact match of GraphBuilder.kt:273-290: merge categories onto an identical existing node
+        // (tango, yomi, l, r, score, sPos, len, candidateSource) in BOTH MOZC_KEEP_ALL and EXISTING_BY_TANGO_L_R.
+        const int32_t cur_nodes = static_cast<int32_t>(node_l_.size());
+        const int32_t new_src = (flags >> 8) & 0xFF;
+        for (int32_t ex = pos_node_start; ex < cur_nodes; ++ex) {
+            if ((node_flags_[ex] & kFlagRemoved) != 0) continue;
+            const bool ex_has_cat = (static_cast<size_t>(ex) < node_cat_head_.size() && node_cat_head_[static_cast<size_t>(ex)] >= 0);
+            if (cat_id < 0 && !ex_has_cat) continue;
+            if (node_spos_[ex] != s_pos || node_len_[ex] != len ||
+                node_l_[ex] != l || node_r_[ex] != r ||
+                node_base_cost_[ex] != base_cost ||
+                ((node_flags_[ex] >> 8) & 0xFF) != new_src ||
+                node_yomi_len_[ex] != ylen) {
+                continue;
+            }
+            const uint16_t* ex_yptr = node_yomi_in_input_[ex]
+                ? (input_u16_.data() + node_yomi_off_[ex])
+                : (om_yomi_arena_.data() + node_yomi_off_[ex]);
+            if (ylen > 0 && std::memcmp(ex_yptr, yptr, static_cast<size_t>(ylen) * 2u) != 0) continue;
+            const uint16_t* ex_tptr = nullptr;
+            int32_t ex_tlen = 0;
+            getTangoSpan(ex, ex_tptr, ex_tlen);
+            if (ex_tlen == tlen && (tlen == 0 || std::memcmp(ex_tptr, tptr, static_cast<size_t>(tlen) * 2u) == 0)) {
+                if (cat_id >= 0) attachCategoryToNode(ex, cat_id);
+                return false;
+            }
+        }
     }
     if (!keep_all) {
         // Exact (tango, l, r) dedup across BOTH System and External nodes at this end_pos
-        // (matching GraphBuilder.kt:EXISTING_BY_TANGO_L_R even when System nodes use token_nid keys).
+        // (matching GraphBuilder.kt:EXISTING_BY_TANGO_L_R where User/Learn precede System on ties).
         const int32_t cur_nodes = static_cast<int32_t>(node_l_.size());
+        const bool incoming_is_personal = (((flags >> 8) & (4 | 8 | 16)) != 0);
         for (int32_t ex = pos_node_start; ex < cur_nodes; ++ex) {
+            if ((node_flags_[ex] & kFlagRemoved) != 0) continue;
             if (node_l_[ex] != l || node_r_[ex] != r) continue;
             const uint16_t* ex_tptr = nullptr;
             int32_t ex_tlen = 0;
             getTangoSpan(ex, ex_tptr, ex_tlen);
             if (ex_tlen == tlen && (tlen == 0 || std::memcmp(ex_tptr, tptr, static_cast<size_t>(tlen) * 2u) == 0)) {
-                if (base_cost < node_base_cost_[ex]) {
+                const bool ex_is_system = (((node_flags_[ex] >> 8) & 1) != 0);
+                if (base_cost < node_base_cost_[ex] ||
+                    (base_cost == node_base_cost_[ex] && incoming_is_personal && ex_is_system)) {
                     const int32_t nt = (flags >> 16) & 7;
                     const int32_t pref = (nt == NativeMozcSegmenter::kNodeTypeNor && s_pos == 0 && mozc_seg_ && mozc_seg_->isReady())
                         ? mozc_seg_->prefixPenalty(static_cast<int32_t>(l))
@@ -1209,6 +1396,10 @@ bool NativeConversionSession::addExternalNodeAtPos(
                     int32_t new_flags = (node_flags_[ex] & ~(0x003FFF00 | kFlagTailPred)) | ((flags & ~kFlagTimeInject) & 0x003FFF00);
                     if ((correction_mask & 4) != 0) new_flags |= kFlagTailPred;
                     node_flags_[ex] = new_flags;
+                    if (static_cast<size_t>(ex) < node_cat_head_.size()) {
+                        node_cat_head_[static_cast<size_t>(ex)] = -1;
+                    }
+                    if (cat_id >= 0) attachCategoryToNode(ex, cat_id);
                     return true;
                 }
                 return false;
@@ -1256,11 +1447,23 @@ bool NativeConversionSession::addExternalNodeAtPos(
     node_yomi_len_.push_back(static_cast<int16_t>(ylen));
     node_yomi_in_input_.push_back(0);
     node_sysngram_single_.push_back(0);
+    if (cat_id >= 0) {
+        attachCategoryToNode(static_cast<int32_t>(node_l_.size()) - 1, cat_id);
+    }
     return true;
 }
 
 void NativeConversionSession::appendChar(uint16_t ch, int64_t* out_search_ns, int64_t* out_fwd_ns) {
-    appendCharInternal(ch, nullptr, 0, nullptr, 0, nullptr, out_search_ns, out_fwd_ns);
+    // If appending an ASCII letter extends an existing ASCII run, roll back to run start so
+    // maximal-run UNKNOWN nodes match setInput() / GraphBuilder.kt:1601-1642.
+    if (isAsciiAlphaU16(ch) && !input_u16_.empty() && isAsciiAlphaU16(input_u16_.back())) {
+        std::vector<uint16_t> next = input_u16_;
+        next.push_back(ch);
+        setInput(next.data(), static_cast<int32_t>(next.size()), out_search_ns, out_fwd_ns);
+        return;
+    }
+    const int32_t cidx = static_cast<int32_t>(input_u16_.size());
+    appendCharInternal(ch, nullptr, 0, nullptr, 0, nullptr, cidx, isAsciiAlphaU16(ch), out_search_ns, out_fwd_ns);
 }
 
 void NativeConversionSession::appendCharInternal(
@@ -1270,6 +1473,8 @@ void NativeConversionSession::appendCharInternal(
     const int32_t* ext_indices,
     int32_t ext_count,
     const ExternalNodeBatch* ext_batch,
+    int32_t ascii_run_start,
+    bool is_ascii_run_end,
     int64_t* out_search_ns,
     int64_t* out_fwd_ns
 ) {
@@ -1278,6 +1483,8 @@ void NativeConversionSession::appendCharInternal(
     clearSuffixPenaltyIfApplied();
     const int32_t cidx = static_cast<int32_t>(input_u16_.size());
     input_u16_.push_back(ch);
+    fallback_unknown_nid_.push_back(-1);
+    fallback_unknown_removed_at_pos_.push_back(0);
     const int32_t pos = cidx + 1; // 1-based end_pos
 
     // Advance dedup generation (O(1) clear)
@@ -1290,6 +1497,22 @@ void NativeConversionSession::appendCharInternal(
 
     last_decoded_count_ = 0;
     bool found_at_cidx = false;
+    int32_t earliest_unk_invalidated = pos;
+    auto noteDictMatchAtStart = [&](int32_t s_pos) {
+        if (s_pos == cidx) {
+            found_at_cidx = true;
+        } else if (s_pos >= 0 && s_pos < cidx) {
+            const int32_t unk_nid = fallback_unknown_nid_[static_cast<size_t>(s_pos)];
+            if (unk_nid >= 0) {
+                node_flags_[static_cast<size_t>(unk_nid)] |= kFlagRemoved;
+                fallback_unknown_nid_[static_cast<size_t>(s_pos)] = -1;
+                fallback_unknown_removed_at_pos_[static_cast<size_t>(s_pos)] = pos;
+                if (s_pos + 1 < earliest_unk_invalidated) {
+                    earliest_unk_invalidated = s_pos + 1;
+                }
+            }
+        }
+    };
 
     // 1. Advance Exact LOUDS frontiers (O(1) active frontiers!)
     const int32_t ef_begin = exact_frontier_offsets_[static_cast<size_t>(pos - 1)];
@@ -1297,7 +1520,7 @@ void NativeConversionSession::appendCharInternal(
 
     auto emitExactTerm = [&](int32_t s_pos, int32_t node_index) {
         if (!dict_->yomi_is_leaf.getBit(node_index)) return;
-        if (s_pos == cidx) found_at_cidx = true;
+        noteDictMatchAtStart(s_pos);
         const int32_t term_id = dict_->yomiGetTermId(node_index);
         int32_t sr = 0, er = 0;
         if (!dict_->getTokenRange(term_id, sr, er)) return;
@@ -1342,7 +1565,7 @@ void NativeConversionSession::appendCharInternal(
         int32_t cached_arena_yoff = -1;
         for (int32_t ti = 0; ti < typo_rec_count; ++ti) {
             const SystemGraphNodeRecord& rec = recs[static_cast<size_t>(typo_rec_indices[ti])];
-            if (rec.s_pos == cidx) found_at_cidx = true;
+            noteDictMatchAtStart(rec.s_pos);
             int32_t arena_yoff;
             if (rec.yomi_off == prev_src_yoff && rec.yomi_len == prev_src_ylen && cached_arena_yoff >= 0) {
                 arena_yoff = cached_arena_yoff;
@@ -1378,7 +1601,7 @@ void NativeConversionSession::appendCharInternal(
 
         auto emitOmissionTerm = [&](const OmFrontier& of) {
             if (!of.omitted || !dict_->yomi_is_leaf.getBit(of.node_index)) return;
-            if (of.s_pos == cidx) found_at_cidx = true;
+            noteDictMatchAtStart(of.s_pos);
             const int32_t term_id = dict_->yomiGetTermId(of.node_index);
             int32_t sr = 0, er = 0;
             if (!dict_->getTokenRange(term_id, sr, er)) return;
@@ -1471,8 +1694,9 @@ void NativeConversionSession::appendCharInternal(
         const int32_t pos_node_start = pos_node_offsets_[static_cast<size_t>(pos)];
         for (int32_t ei = 0; ei < ext_count; ++ei) {
             const int32_t idx = ext_indices[ei];
-            if ((ext_batch->flags[idx] & kFlagTimeInject) == 0 && ext_batch->s_pos[idx] == cidx) {
-                found_at_cidx = true;
+            if ((ext_batch->flags[idx] & kFlagTimeInject) == 0 &&
+                (((ext_batch->flags[idx] >> 8) & 2) == 0)) {
+                noteDictMatchAtStart(ext_batch->s_pos[idx]);
             }
             addExternalNodeAtPos(
                 pos_node_start,
@@ -1487,24 +1711,51 @@ void NativeConversionSession::appendCharInternal(
                 ext_batch->tango_lens[idx],
                 ext_batch->yomi_u16 + ext_batch->yomi_offsets[idx],
                 ext_batch->yomi_lens[idx],
-                keep_all
+                keep_all,
+                ext_batch->cat_ids ? ext_batch->cat_ids[idx] : static_cast<int16_t>(-1)
             );
         }
     }
 
-    // 3. Unknown 1-char fallback if no dictionary entry matched at cidx
-    if (!found_at_cidx) {
-        addNodeAtPos(pos, cidx, 1, 0, 0, 10000, -3, cidx, 1, true, 0);
+    // 3. Mozc-style ASCII alphabet maximal-run UNKNOWN nodes / 1-char UNKNOWN fallback
+    if (isAsciiAlphaU16(ch)) {
+        // Exact match of GraphBuilder.kt:1601-1642: emit maximal-run UNKNOWN nodes [s, pos)
+        // for every s in [ascii_run_start, pos) at the end of a contiguous ASCII alphabet run.
+        if (is_ascii_run_end) {
+            for (int32_t s = ascii_run_start; s < pos; ++s) {
+                const int16_t rlen = static_cast<int16_t>(pos - s);
+                const int32_t rcost = (rlen > 1) ? (32767 / 2) : 32767;
+                addNodeAtPos(pos, s, rlen, 1841, 1841, rcost, -3, s, rlen, true, 0, /*force_keep=*/true);
+            }
+        }
+    } else if (!found_at_cidx) {
+        const int32_t unk_nid = addNodeAtPos(pos, cidx, 1, 0, 0, 10000, -3, cidx, 1, true, 0, /*force_keep=*/true);
+        if (unk_nid >= 0) {
+            fallback_unknown_nid_[static_cast<size_t>(cidx)] = unk_nid;
+        }
     }
 
     pos_node_offsets_.push_back(static_cast<int32_t>(node_l_.size()));
     tango_arena_checkpoints_.push_back(static_cast<int32_t>(tango_arena_.size()));
     om_yomi_checkpoints_.push_back(static_cast<int32_t>(om_yomi_arena_.size()));
+    cat_links_checkpoints_.push_back(static_cast<int32_t>(cat_links_.size()));
 
     const auto t1 = Clock::now();
     if (out_search_ns) *out_search_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
 
-    // 4. Incremental Forward DP for position `pos` ONLY!
+    // 4. Incremental Forward DP: if a multi-char dictionary match invalidated an earlier 1-char
+    // UNKNOWN node (matching GraphBuilder.kt:1580-1599), refresh Forward DP from that position.
+    if (earliest_unk_invalidated < pos) {
+        const int32_t keep_beam = beam_pos_offsets_[static_cast<size_t>(earliest_unk_invalidated)];
+        beam_nodes_.resize(static_cast<size_t>(keep_beam));
+        beam_pos_offsets_.resize(static_cast<size_t>(earliest_unk_invalidated + 1));
+        for (int32_t rp = earliest_unk_invalidated; rp < pos; ++rp) {
+            runForwardDpAtPosition(rp);
+        }
+        frozen_prefix_nid_ = -1;
+        frozen_prefix_utf16_.clear();
+        frozen_prefix_utf8_.clear();
+    }
     runForwardDpAtPosition(pos);
 
     const auto t2 = Clock::now();
@@ -1594,6 +1845,28 @@ int32_t NativeConversionSession::setInputWithFlickTypo(
     const int32_t new_om_skip = enable_omission_ ? lastConsecutiveRun5Start(utf16, len) : -1;
     if (enable_omission_ && new_om_skip != last_omission_skip_until_) {
         common = 0;
+    }
+    // Never split a maximal ASCII alphabet run across an append or truncate boundary
+    // (exact match of GraphBuilder.kt:428-430, 454).
+    if (common > 0) {
+        const bool append_splits_alpha = (common < len && isAsciiAlphaU16(utf16[common - 1]) && isAsciiAlphaU16(utf16[common]));
+        const bool truncate_splits_alpha = (common < cur_len && isAsciiAlphaU16(input_u16_[static_cast<size_t>(common - 1)]) && isAsciiAlphaU16(input_u16_[static_cast<size_t>(common)]));
+        if (append_splits_alpha || truncate_splits_alpha) {
+            while (common > 0 && isAsciiAlphaU16(utf16[common - 1])) {
+                --common;
+            }
+        }
+    }
+    // If truncation removes a multi-char dictionary word that previously suppressed an earlier
+    // 1-char UNKNOWN fallback at index s, roll back to s so the fallback is cleanly re-emitted.
+    if (common > 0 && common < cur_len) {
+        const int32_t check_limit = std::min(common, static_cast<int32_t>(fallback_unknown_removed_at_pos_.size()));
+        for (int32_t s = 0; s < check_limit; ++s) {
+            if (fallback_unknown_removed_at_pos_[static_cast<size_t>(s)] > common) {
+                common = s;
+                break;
+            }
+        }
     }
 
     if (common == cur_len && cur_len == len) {
@@ -1722,11 +1995,21 @@ int32_t NativeConversionSession::setInputWithFlickTypo(
             }
         }
 
+        int32_t ascii_run_start = i;
+        bool is_ascii_run_end = false;
+        if (isAsciiAlphaU16(utf16[i])) {
+            while (ascii_run_start > 0 && isAsciiAlphaU16(utf16[ascii_run_start - 1])) {
+                --ascii_run_start;
+            }
+            is_ascii_run_end = (i + 1 == len || !isAsciiAlphaU16(utf16[i + 1]));
+        }
+
         int64_t s_ns = 0, f_ns = 0;
         appendCharInternal(
             utf16[i],
             typo_ptr, typo_cnt,
             ext_ptr, ext_cnt, ext_nodes,
+            ascii_run_start, is_ascii_run_end,
             &s_ns, &f_ns
         );
         s_sum += s_ns;
@@ -1757,6 +2040,11 @@ void NativeConversionSession::runForwardDpAtPosition(int32_t pos) {
     uint64_t* lcache = local_lex_cache_.data();
 
     for (int32_t nid = n_start; nid < n_end; ++nid) {
+        if ((node_flags_[nid] & kFlagRemoved) != 0) {
+            node_prev_[nid] = -1;
+            node_f_[nid] = INT32_MAX;
+            continue;
+        }
         const int32_t node_score = node_cost_[nid];
         const int32_t node_l = static_cast<int32_t>(node_l_[nid]);
         const int32_t curr_lex = use_lex ? node_lex_id_[nid] : -1;
@@ -1828,9 +2116,11 @@ void NativeConversionSession::runForwardDpAtPosition(int32_t pos) {
             const int32_t fb = node_f_[b];
             return (fa != fb) ? (fa < fb) : (a < b);
         };
-        const int32_t reg_count = ephemeral_tail_node_start_ - n_start;
-        beam_sort_tmp_.resize(static_cast<size_t>(reg_count));
-        for (int32_t k = 0; k < reg_count; ++k) beam_sort_tmp_[static_cast<size_t>(k)] = n_start + k;
+        beam_sort_tmp_.clear();
+        for (int32_t nid = n_start; nid < ephemeral_tail_node_start_; ++nid) {
+            if ((node_flags_[nid] & kFlagRemoved) == 0) beam_sort_tmp_.push_back(nid);
+        }
+        const int32_t reg_count = static_cast<int32_t>(beam_sort_tmp_.size());
         const int32_t reg_keep = std::min(reg_count, beam_width_);
         if (reg_keep < reg_count) {
             std::nth_element(beam_sort_tmp_.begin(), beam_sort_tmp_.begin() + reg_keep, beam_sort_tmp_.end(), cmp);
@@ -1838,9 +2128,11 @@ void NativeConversionSession::runForwardDpAtPosition(int32_t pos) {
         std::sort(beam_sort_tmp_.begin(), beam_sort_tmp_.begin() + reg_keep, cmp);
         for (int32_t k = 0; k < reg_keep; ++k) beam_nodes_.push_back(beam_sort_tmp_[static_cast<size_t>(k)]);
 
-        const int32_t tail_count = n_end - ephemeral_tail_node_start_;
-        beam_sort_tmp_.resize(static_cast<size_t>(tail_count));
-        for (int32_t k = 0; k < tail_count; ++k) beam_sort_tmp_[static_cast<size_t>(k)] = ephemeral_tail_node_start_ + k;
+        beam_sort_tmp_.clear();
+        for (int32_t nid = ephemeral_tail_node_start_; nid < n_end; ++nid) {
+            if ((node_flags_[nid] & kFlagRemoved) == 0) beam_sort_tmp_.push_back(nid);
+        }
+        const int32_t tail_count = static_cast<int32_t>(beam_sort_tmp_.size());
         const int32_t tail_keep = std::min(tail_count, std::min(beam_width_, 12));
         if (tail_keep < tail_count) {
             std::nth_element(beam_sort_tmp_.begin(), beam_sort_tmp_.begin() + tail_keep, beam_sort_tmp_.end(), cmp);
@@ -1849,11 +2141,15 @@ void NativeConversionSession::runForwardDpAtPosition(int32_t pos) {
         for (int32_t k = 0; k < tail_keep; ++k) beam_nodes_.push_back(beam_sort_tmp_[static_cast<size_t>(k)]);
     } else if (n_count <= beam_width_) {
         const size_t base_idx = beam_nodes_.size();
+        int32_t kept = 0;
         for (int32_t nid = n_start; nid < n_end; ++nid) {
-            beam_nodes_.push_back(nid);
+            if ((node_flags_[nid] & kFlagRemoved) == 0) {
+                beam_nodes_.push_back(nid);
+                ++kept;
+            }
         }
-        // Tiny insertion sort (n_count <= 20)
-        for (int32_t i = 1; i < n_count; ++i) {
+        // Tiny insertion sort (kept <= 20)
+        for (int32_t i = 1; i < kept; ++i) {
             const int32_t key = beam_nodes_[base_idx + static_cast<size_t>(i)];
             const int32_t kf = node_f_[key];
             int32_t j = i - 1;
@@ -1867,20 +2163,29 @@ void NativeConversionSession::runForwardDpAtPosition(int32_t pos) {
             beam_nodes_[base_idx + static_cast<size_t>(j + 1)] = key;
         }
     } else {
-        beam_sort_tmp_.resize(static_cast<size_t>(n_count));
-        for (int32_t k = 0; k < n_count; ++k) beam_sort_tmp_[static_cast<size_t>(k)] = n_start + k;
+        beam_sort_tmp_.clear();
+        beam_sort_tmp_.reserve(static_cast<size_t>(n_count));
+        for (int32_t nid = n_start; nid < n_end; ++nid) {
+            if ((node_flags_[nid] & kFlagRemoved) == 0) beam_sort_tmp_.push_back(nid);
+        }
+        const int32_t alive = static_cast<int32_t>(beam_sort_tmp_.size());
+        const int32_t keep = std::min(alive, beam_width_);
         auto cmp = [&](int32_t a, int32_t b) {
             const int32_t fa = node_f_[a];
             const int32_t fb = node_f_[b];
             return (fa != fb) ? (fa < fb) : (a < b);
         };
-        std::partial_sort(
-            beam_sort_tmp_.begin(),
-            beam_sort_tmp_.begin() + beam_width_,
-            beam_sort_tmp_.end(),
-            cmp
-        );
-        for (int32_t k = 0; k < beam_width_; ++k) {
+        if (keep < alive) {
+            std::partial_sort(
+                beam_sort_tmp_.begin(),
+                beam_sort_tmp_.begin() + keep,
+                beam_sort_tmp_.end(),
+                cmp
+            );
+        } else {
+            std::sort(beam_sort_tmp_.begin(), beam_sort_tmp_.end(), cmp);
+        }
+        for (int32_t k = 0; k < keep; ++k) {
             beam_nodes_.push_back(beam_sort_tmp_[static_cast<size_t>(k)]);
         }
     }
@@ -2029,22 +2334,44 @@ void NativeConversionSession::solveBest1(SessionSolveResult& out) {
     }
     out.confluence_pos = (frozen_prefix_nid_ > 0) ? (node_spos_[frozen_prefix_nid_] + node_len_[frozen_prefix_nid_]) : 0;
 
+    // Any active N-gram rule set can contain negative bonuses off the Viterbi 1-best path or
+    // wildcard rules, so delegate to exact K=1 A* (window=0) whenever ngram_rules_ is non-empty.
+    if (ngram_rules_ && !ngram_rules_->empty()) {
+        solveKBest(1, 0, out);
+        out.solve_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
+        return;
+    }
+
     // Fast incremental UTF-8 assembly: reuse frozen_prefix_utf8_ and only encode tail!
     backtrack_tmp_.clear();
     int32_t cur = best_prev;
     bool hit_frozen = false;
-    bool tail_has_rule_node = false;
+    bool has_digit = false;
     while (cur > 0) {
         if (cur == frozen_prefix_nid_) { hit_frozen = true; break; }
-        if (ngram_rules_ && !ngram_rules_->empty() && node_tango_off_[cur] < 0) ensureTangoDecoded(cur);
-        if (node_word_class_[cur] != 0) tail_has_rule_node = true;
+        const uint16_t* tptr = nullptr;
+        int32_t tlen = 0;
+        getTangoSpan(cur, tptr, tlen);
+        for (int32_t ti = 0; ti < tlen; ++ti) {
+            const uint16_t ch = tptr[ti];
+            if ((ch >= 0x0030u && ch <= 0x0039u) || (ch >= 0xFF10u && ch <= 0xFF19u)) {
+                has_digit = true;
+                break;
+            }
+        }
         backtrack_tmp_.push_back(cur);
         cur = node_prev_[cur];
     }
-    if (tail_has_rule_node && ngram_rules_ && !ngram_rules_->empty()) {
-        // Rare (~0.5% of inputs): an N-gram rule trigger word appeared on the 1-best path;
-        // run tiny windowed K=1 A* so 3/4/5-gram rules remain 100% exact!
-        solveKBest(1, 12, out);
+    if (!has_digit && hit_frozen) {
+        for (uint16_t ch : frozen_prefix_utf16_) {
+            if ((ch >= 0x0030u && ch <= 0x0039u) || (ch >= 0xFF10u && ch <= 0xFF19u)) {
+                has_digit = true;
+                break;
+            }
+        }
+    }
+    if (has_digit) {
+        solveKBest(1, 0, out);
         out.solve_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
         return;
     }
@@ -2270,19 +2597,41 @@ void NativeConversionSession::solveBest1Utf16(SessionSolveUtf16Result& out) {
     }
     out.confluence_pos = (frozen_prefix_nid_ > 0) ? (node_spos_[frozen_prefix_nid_] + node_len_[frozen_prefix_nid_]) : 0;
 
+    if (ngram_rules_ && !ngram_rules_->empty()) {
+        solveKBestUtf16(1, 0, out);
+        out.solve_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
+        return;
+    }
+
     backtrack_tmp_.clear();
     int32_t cur = best_prev;
     bool hit_frozen = false;
-    bool tail_has_rule_node = false;
+    bool has_digit = false;
     while (cur > 0) {
         if (cur == frozen_prefix_nid_) { hit_frozen = true; break; }
-        if (ngram_rules_ && !ngram_rules_->empty() && node_tango_off_[cur] < 0) ensureTangoDecoded(cur);
-        if (node_word_class_[cur] != 0) tail_has_rule_node = true;
+        const uint16_t* tptr = nullptr;
+        int32_t tlen = 0;
+        getTangoSpan(cur, tptr, tlen);
+        for (int32_t ti = 0; ti < tlen; ++ti) {
+            const uint16_t ch = tptr[ti];
+            if ((ch >= 0x0030u && ch <= 0x0039u) || (ch >= 0xFF10u && ch <= 0xFF19u)) {
+                has_digit = true;
+                break;
+            }
+        }
         backtrack_tmp_.push_back(cur);
         cur = node_prev_[cur];
     }
-    if (tail_has_rule_node && ngram_rules_ && !ngram_rules_->empty()) {
-        solveKBestUtf16(1, 12, out);
+    if (!has_digit && hit_frozen) {
+        for (uint16_t ch : frozen_prefix_utf16_) {
+            if ((ch >= 0x0030u && ch <= 0x0039u) || (ch >= 0xFF10u && ch <= 0xFF19u)) {
+                has_digit = true;
+                break;
+            }
+        }
+    }
+    if (has_digit) {
+        solveKBestUtf16(1, 0, out);
         out.solve_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
         return;
     }
@@ -2506,11 +2855,15 @@ void NativeConversionSession::clearEphemeralTailIfPresent() {
     node_yomi_len_.resize(static_cast<size_t>(keep_nodes));
     node_yomi_in_input_.resize(static_cast<size_t>(keep_nodes));
     node_sysngram_single_.resize(static_cast<size_t>(keep_nodes));
+    if (!node_cat_head_.empty() && node_cat_head_.size() > static_cast<size_t>(keep_nodes)) {
+        node_cat_head_.resize(static_cast<size_t>(keep_nodes));
+    }
 
     tango_arena_.resize(static_cast<size_t>(ephemeral_tail_tango_start_));
     om_yomi_arena_.resize(static_cast<size_t>(ephemeral_tail_yomi_start_));
-    for (int32_t i = 0; i < keep_nodes; ++i) {
-        if (node_tango_off_[static_cast<size_t>(i)] >= ephemeral_tail_tango_start_) {
+    for (int32_t i = 1; i < keep_nodes; ++i) {
+        if (node_token_nid_[static_cast<size_t>(i)] >= -3 &&
+            node_tango_off_[static_cast<size_t>(i)] >= ephemeral_tail_tango_start_) {
             node_tango_off_[static_cast<size_t>(i)] = -1;
             node_tango_len_[static_cast<size_t>(i)] = 0;
         }
@@ -2541,6 +2894,7 @@ int32_t NativeConversionSession::nonUnknownTailMask(int32_t max_tail_len) const 
         const int32_t n0 = pos_node_offsets_[static_cast<size_t>(pos)];
         const int32_t n1 = pos_node_offsets_[static_cast<size_t>(pos + 1)];
         for (int32_t nid = n0; nid < n1; ++nid) {
+            if ((node_flags_[static_cast<size_t>(nid)] & kFlagRemoved) != 0) continue;
             if (((node_flags_[static_cast<size_t>(nid)] >> 8) & 2) == 0) {
                 mask |= (1 << k);
                 break;
@@ -2608,10 +2962,32 @@ void NativeConversionSession::shrinkAStarIfOversized() {
     if (!astar_) return;
     astar_->char_arena.shrinkIfOversized();
     astar_->state_table.shrinkIfOversized();
+    astar_->heap.shrinkIfOversized();
     if (astar_->pool.capacity() > 8192u) {
         astar_->pool.clear();
         astar_->pool.shrink_to_fit();
         astar_->pool.reserve(2048u);
+    }
+    if (astar_->pending_paths.capacity() > 128u) {
+        std::vector<AStarScratch::PendingPath>().swap(astar_->pending_paths);
+    } else {
+        for (auto& pp : astar_->pending_paths) {
+            if (pp.nodes.capacity() > 64u) {
+                std::vector<int32_t>().swap(pp.nodes);
+            }
+        }
+    }
+    if (astar_->sys_pair_cache.bucket_count() > 2048u) {
+        std::unordered_map<uint64_t, uint8_t>().swap(astar_->sys_pair_cache);
+    }
+    if (astar_->found_path_ids.bucket_count() > 1024u) {
+        std::unordered_set<int32_t>().swap(astar_->found_path_ids);
+    }
+    if (typo_bucket_indices_.capacity() > 4096u) {
+        std::vector<int32_t>().swap(typo_bucket_indices_);
+    }
+    if (ext_bucket_indices_.capacity() > 2048u) {
+        std::vector<int32_t>().swap(ext_bucket_indices_);
     }
 }
 
@@ -2672,6 +3048,7 @@ void NativeConversionSession::injectExternalNodes(
         pos_node_offsets_[static_cast<size_t>(L + 1)] = static_cast<int32_t>(node_l_.size());
         tango_arena_checkpoints_[static_cast<size_t>(L)] = static_cast<int32_t>(tango_arena_.size());
         om_yomi_checkpoints_[static_cast<size_t>(L)] = static_cast<int32_t>(om_yomi_arena_.size());
+        cat_links_checkpoints_[static_cast<size_t>(L)] = static_cast<int32_t>(cat_links_.size());
         recomputeForwardDpAtTail(L);
     } else if (ephemeral) {
         ephemeral_tail_len_ = -1;
@@ -2688,7 +3065,8 @@ void NativeConversionSession::solveRich(
     SessionSolveRichResult& out,
     int32_t tail_pred_requested_n,
     int32_t sys_ngram_return_limit,
-    int32_t homophone_requested_n
+    int32_t homophone_requested_n,
+    bool collect_chunk_lattice
 ) {
     const auto t0 = Clock::now();
     out.cancelled = false;
@@ -2705,6 +3083,12 @@ void NativeConversionSession::solveRich(
     out.correction_masks.clear();
     out.tail_incomplete.clear();
     out.sys_ngram_matched.clear();
+    out.cand_cat_offsets.clear();
+    out.cand_cat_ids.clear();
+    const bool track_cats = !cat_links_.empty();
+    if (track_cats) {
+        out.cand_cat_offsets.push_back(0);
+    }
     out.split_positions.clear();
     out.split_offsets.clear();
     out.split_offsets.push_back(0);
@@ -2719,6 +3103,16 @@ void NativeConversionSession::solveRich(
     out.seg_tango_offsets.push_back(0);
     out.cand_seg_offsets.clear();
     out.cand_seg_offsets.push_back(0);
+    out.chunk_lattice.valid = false;
+    out.chunk_lattice.tail_pred_active = false;
+    out.chunk_lattice.chunk_cand_offsets.clear();
+    out.chunk_lattice.surface_u16.clear();
+    out.chunk_lattice.surface_offsets.clear();
+    out.chunk_lattice.yomi_u16.clear();
+    out.chunk_lattice.yomi_offsets.clear();
+    out.chunk_lattice.cand_meta.clear();
+    out.chunk_lattice.cand_cat_offsets.clear();
+    out.chunk_lattice.cand_cat_ids.clear();
     out.confluence_pos = 0;
 
     const int32_t L = static_cast<int32_t>(input_u16_.size());
@@ -2792,7 +3186,25 @@ void NativeConversionSession::solveRich(
         }
         out.tail_incomplete.push_back(tail_inc);
         out.sys_ngram_matched.push_back(sys_hit);
+        if (track_cats) {
+            const size_t cat_start = out.cand_cat_ids.size();
+            for (int32_t nid : path_nodes) {
+                if (nid < 0 || static_cast<size_t>(nid) >= node_cat_head_.size()) continue;
+                for (int32_t cur = node_cat_head_[static_cast<size_t>(nid)]; cur >= 0; cur = cat_links_[static_cast<size_t>(cur)].next) {
+                    const int32_t cid = static_cast<int32_t>(cat_links_[static_cast<size_t>(cur)].cat_id);
+                    bool dup = false;
+                    for (size_t k = cat_start; k < out.cand_cat_ids.size(); ++k) {
+                        if (out.cand_cat_ids[k] == cid) { dup = true; break; }
+                    }
+                    if (!dup) out.cand_cat_ids.push_back(cid);
+                }
+            }
+            out.cand_cat_offsets.push_back(static_cast<int32_t>(out.cand_cat_ids.size()));
+        }
     };
+
+    constexpr int32_t kVirtualEosId = -100;
+    constexpr int32_t kVirtualEosFlags = (1 << 1) | (NativeMozcSegmenter::kNodeTypeEos << 16);
 
     // Mode 0: Ultra-fast Best-1 (A* bypass, ~1-2 us, 100% Top-1 exact!)
     if (mode == 0) {
@@ -2804,22 +3216,51 @@ void NativeConversionSession::solveRich(
         }
         backtrack_tmp_.clear();
         int32_t cur = best_prev;
-        bool has_rule_node = false;
-        while (cur > 0) {
-            if (ngram_rules_ && !ngram_rules_->empty() && node_tango_off_[cur] < 0) ensureTangoDecoded(cur);
-            if (node_word_class_[cur] != 0) has_rule_node = true;
+        bool need_exact_astar = (ngram_rules_ && !ngram_rules_->empty());
+        int32_t next_id_for_mozc = kVirtualEosId;
+        while (cur > 0 && !need_exact_astar) {
+            if (mozc_seg_ != nullptr && mozc_boundary_mode_ != 0) {
+                const int32_t rf = (next_id_for_mozc == kVirtualEosId) ? kVirtualEosFlags : node_flags_[next_id_for_mozc];
+                const int32_t rl = (next_id_for_mozc == kVirtualEosId) ? 0 : static_cast<int32_t>(node_l_[next_id_for_mozc]);
+                if (!mozc_seg_->isEdgeAllowed(node_flags_[cur], static_cast<int32_t>(node_r_[cur]), rf, rl, mozc_boundary_mode_)) {
+                    need_exact_astar = true;
+                    break;
+                }
+            }
+            if (node_tango_off_[cur] < 0) ensureTangoDecoded(cur);
+            const uint16_t* tptr = nullptr;
+            int32_t tlen = 0;
+            getTangoSpan(cur, tptr, tlen);
+            for (int32_t ti = 0; ti < tlen; ++ti) {
+                const uint16_t ch = tptr[ti];
+                if ((ch >= 0x0030u && ch <= 0x0039u) || (ch >= 0xFF10u && ch <= 0xFF19u)) {
+                    need_exact_astar = true;
+                    break;
+                }
+            }
             backtrack_tmp_.push_back(cur);
+            next_id_for_mozc = cur;
             cur = node_prev_[cur];
         }
-        if (!has_rule_node || !ngram_rules_ || ngram_rules_->empty()) {
+        if (!need_exact_astar && !backtrack_tmp_.empty() && mozc_seg_ != nullptr && mozc_boundary_mode_ != 0) {
+            const int32_t first_nid = backtrack_tmp_.back();
+            if (!mozc_seg_->isEdgeAllowed(
+                    node_flags_[0], static_cast<int32_t>(node_r_[0]),
+                    node_flags_[first_nid], static_cast<int32_t>(node_l_[first_nid]),
+                    mozc_boundary_mode_)) {
+                need_exact_astar = true;
+            }
+        }
+        if (!need_exact_astar) {
             std::reverse(backtrack_tmp_.begin(), backtrack_tmp_.end());
             emitPathNodes(backtrack_tmp_, eos_cost, 0);
             out.solve_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
             return;
         }
-        // Rare (~0.5%): N-gram rule trigger word present -> fall through to exact K=1 A*
+        // Exact K=1 A* with window=0 (never freezes early-sentence rules, applies +2000 digit
+        // penalty and Mozc boundary rules identically to Mode 1!).
         n_best = 1;
-        confluence_window_chars = 12;
+        confluence_window_chars = 0;
     }
 
     // Mode 1 (Exact K-Best: window=0) or Mode 2 (Windowed K-Best: window>0)
@@ -2850,8 +3291,6 @@ void NativeConversionSession::solveRich(
     const bool use_lex = (lex_ != nullptr && lex_->isReady());
     uint64_t* ccache = local_conn_cache_.data();
     uint64_t* lcache = local_lex_cache_.data();
-    constexpr int32_t kVirtualEosId = -100;
-    constexpr int32_t kVirtualEosFlags = (1 << 1) | (NativeMozcSegmenter::kNodeTypeEos << 16);
 
     uint32_t ins_seq = 0;
     sc.pool.push_back(AStarElem{kVirtualEosId, 0, 0, -1, 0, ins_seq++, L + 1, 0});
@@ -3030,10 +3469,12 @@ void NativeConversionSession::solveRich(
 
     uint32_t pop_counter = 0;
     bool exited_early_for_splits = false;
+    std::vector<int32_t> chunk_top_path;
     while (!sc.heap.empty()) {
         // Lock-free cooperative cancellation every 64 pops (never corrupts resident lattice!)
         if ((++pop_counter & 63u) == 0u && expected_rev != 0ull) {
-            if (cancel_revision_.load(std::memory_order_relaxed) != expected_rev) {
+            const uint64_t cur_rev = cancel_revision_.load(std::memory_order_relaxed);
+            if (cur_rev > expected_rev) {
                 out.cancelled = true;
                 break;
             }
@@ -3072,6 +3513,9 @@ void NativeConversionSession::solveRich(
                 }
                 const bool should_keep = !tail_pred_active || !is_tail_pred || (tail_pred_count < max_tail_pred_kept);
                 if (should_keep) {
+                    if (collect_chunk_lattice && chunk_top_path.empty() && sc.path_tmp.size() >= 2) {
+                        chunk_top_path = sc.path_tmp;
+                    }
                     if (buffer_paths) {
                         if (pending_count >= static_cast<int32_t>(sc.pending_paths.size())) {
                             sc.pending_paths.resize(static_cast<size_t>(pending_count + 16));
@@ -3315,12 +3759,12 @@ void NativeConversionSession::solveRich(
         }
         sc.pending_order.resize(static_cast<size_t>(pending_count));
         for (int32_t i = 0; i < pending_count; ++i) sc.pending_order[static_cast<size_t>(i)] = i;
-        if (sys_ngram_active && sys_hit_count > 0) {
+        if (collect_splits || sys_ngram_active) {
             std::stable_sort(sc.pending_order.begin(), sc.pending_order.end(), [&](int32_t a, int32_t b) {
                 const auto& pa = sc.pending_paths[static_cast<size_t>(a)];
                 const auto& pb = sc.pending_paths[static_cast<size_t>(b)];
-                const uint8_t ha = pa.sys_hit & 1u;
-                const uint8_t hb = pb.sys_hit & 1u;
+                const uint8_t ha = sys_ngram_active ? (pa.sys_hit & 1u) : 0u;
+                const uint8_t hb = sys_ngram_active ? (pb.sys_hit & 1u) : 0u;
                 if (ha != hb) return ha > hb;
                 return pa.cost < pb.cost;
             });
@@ -3454,9 +3898,12 @@ void NativeConversionSession::solveRich(
             };
 
             for (int32_t seed_slot : homophone_seed_indices) {
-                if (expected_rev != 0ull && cancel_revision_.load(std::memory_order_relaxed) != expected_rev) {
-                    out.cancelled = true;
-                    break;
+                if (expected_rev != 0ull) {
+                    const uint64_t cur_rev = cancel_revision_.load(std::memory_order_relaxed);
+                    if (cur_rev > expected_rev) {
+                        out.cancelled = true;
+                        break;
+                    }
                 }
                 const auto& nodes = sc.pending_paths[static_cast<size_t>(seed_slot)].nodes;
                 const size_t m = nodes.size();
@@ -3527,8 +3974,13 @@ void NativeConversionSession::solveRich(
                             const int64_t rank_key = ((is_kana_echo ? 1LL : 0LL) << 32) | clamped_delta;
 
                             if (rank_key < best_key1) {
-                                best_alt2 = best_alt1;
-                                best_key2 = best_key1;
+                                if (best_alt1 < 0 || !spanEquals(
+                                        alt_tptr, alt_tlen,
+                                        reinterpret_cast<const uint16_t*>(best_alt1_tango.data()),
+                                        static_cast<int32_t>(best_alt1_tango.size()))) {
+                                    best_alt2 = best_alt1;
+                                    best_key2 = best_key1;
+                                }
                                 best_alt1 = alt;
                                 best_key1 = rank_key;
                                 best_alt1_tango.assign(reinterpret_cast<const char16_t*>(alt_tptr), static_cast<size_t>(alt_tlen));
@@ -3835,7 +4287,8 @@ void NativeConversionSession::solveRich(
                    examined.size() < 4 &&
                    !(split_res.size() >= 3 && hasEmpty(split_res))) {
                 if ((++s_pop & 63u) == 0u && expected_rev != 0ull) {
-                    if (cancel_revision_.load(std::memory_order_relaxed) != expected_rev) {
+                    const uint64_t cur_rev = cancel_revision_.load(std::memory_order_relaxed);
+                    if (cur_rev > expected_rev) {
                         out.cancelled = true;
                         break;
                     }
@@ -3944,14 +4397,405 @@ void NativeConversionSession::solveRich(
         }
     }
 
+    if (collect_chunk_lattice && !out.cancelled && L >= 8 && chunk_top_path.size() >= 2) {
+        extractChunkLattice(chunk_top_path, tail_pred_active, out.chunk_lattice);
+    }
+
     shrinkAStarIfOversized();
     out.solve_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
+}
+
+void NativeConversionSession::extractChunkLattice(
+    const std::vector<int32_t>& top_path_nodes,
+    bool tail_pred_active,
+    SessionChunkLatticeResult& out
+) {
+    out.valid = false;
+    out.tail_pred_active = tail_pred_active;
+    const int32_t L = static_cast<int32_t>(input_u16_.size());
+    if (L < 8 || top_path_nodes.size() < 2) return;
+
+    auto isBoundaryParticle = [](const uint16_t* s, int32_t len) -> bool {
+        if (len == 1) {
+            switch (s[0]) {
+                case 0x306F: case 0x304C: case 0x3092: case 0x306B: // は が を に
+                case 0x3067: case 0x306E: case 0x3068: case 0x3066: // で の と て
+                case 0x3078: case 0x3082: case 0x304B: case 0x3084: // へ も か や
+                    return true;
+                default: return false;
+            }
+        }
+        if (len == 2) {
+            const uint32_t k = (static_cast<uint32_t>(s[0]) << 16) | static_cast<uint32_t>(s[1]);
+            switch (k) {
+                case 0x307E3067u: // まで
+                case 0x304B3089u: // から
+                case 0x306E3067u: // ので
+                case 0x306E306Bu: // のに
+                case 0x306B306Fu: // には
+                case 0x3067306Fu: // では
+                case 0x30783068u: // へと
+                case 0x3088308Au: // より
+                    return true;
+                default: return false;
+            }
+        }
+        if (len == 3) {
+            return s[0] == 0x306A && s[1] == 0x304C && s[2] == 0x3089; // ながら
+        }
+        return false;
+    };
+
+    // 1. computeChunkBoundaries (exact match of ChunkLattice.kt:206-267)
+    const int32_t max_chunk_len = std::max(4, (L + 2) / 3);
+    std::vector<int32_t> cuts;
+    cuts.reserve(6);
+    cuts.push_back(0);
+    int32_t current_start = 0;
+    for (int32_t nid : top_path_nodes) {
+        const int32_t end_pos = std::min(L, node_spos_[nid] + static_cast<int32_t>(node_len_[nid]));
+        if (end_pos <= current_start) continue;
+        const int32_t span_len = end_pos - current_start;
+        const int32_t remaining = L - end_pos;
+        const uint16_t* tptr = nullptr;
+        int32_t tlen = 0;
+        getTangoSpan(nid, tptr, tlen);
+        const bool is_part = (node_len_[nid] == 1 && isBoundaryParticle(tptr, tlen)) ||
+            (tlen >= 2 && isBoundaryParticle(tptr, tlen));
+        const bool should_split = (remaining >= 2) && ((is_part && span_len >= 3) || span_len >= max_chunk_len);
+        if (should_split) {
+            cuts.push_back(end_pos);
+            current_start = end_pos;
+        }
+    }
+    if (cuts.back() != L) cuts.push_back(L);
+    while (static_cast<int32_t>(cuts.size()) - 1 > 3) {
+        size_t best_idx = 1;
+        int32_t best_comb = INT32_MAX;
+        for (size_t i = 1; i + 1 < cuts.size(); ++i) {
+            const int32_t comb = cuts[i + 1] - cuts[i - 1];
+            if (comb < best_comb) {
+                best_comb = comb;
+                best_idx = i;
+            }
+        }
+        cuts.erase(cuts.begin() + static_cast<std::ptrdiff_t>(best_idx));
+    }
+    if (cuts.size() < 3 && top_path_nodes.size() >= 2) {
+        const int32_t target_mid = L / 2;
+        int32_t best_pos = -1;
+        int32_t best_dist = INT32_MAX;
+        for (int32_t nid : top_path_nodes) {
+            const int32_t end_pos = node_spos_[nid] + static_cast<int32_t>(node_len_[nid]);
+            if (end_pos >= 2 && end_pos <= L - 2) {
+                const int32_t dist = std::abs(end_pos - target_mid);
+                if (dist < best_dist) {
+                    best_dist = dist;
+                    best_pos = end_pos;
+                }
+            }
+        }
+        if (best_pos > 0) {
+            cuts = {0, best_pos, L};
+        }
+    }
+    if (cuts.size() < 3) return;
+
+    struct ChunkCandTmp {
+        std::u16string surface;
+        std::u16string yomi;
+        int32_t internal_cost = 0;
+        int16_t left_id = 0;
+        int16_t right_id = 0;
+        int32_t corr_mask = 0;
+        int32_t src_mask = 0;
+        bool tail_incomplete = false;
+        bool is_tail_pred = false;
+        std::vector<int32_t> cats;
+    };
+
+    struct LocalState {
+        int32_t nid = 0;
+        int32_t f = 0;
+        int32_t g = 0;
+        int32_t next_idx = -1;
+        uint32_t seq = 0;
+    };
+    struct LocalHeapItem {
+        int32_t total = 0;
+        uint32_t seq = 0;
+        int32_t pool_idx = 0;
+        bool operator>(const LocalHeapItem& o) const {
+            return (total != o.total) ? (total > o.total) : (seq > o.seq);
+        }
+    };
+
+    uint64_t* ccache = local_conn_cache_.data();
+    const bool has_cats = !cat_links_.empty();
+    const size_t chunk_count = cuts.size() - 1;
+    std::vector<std::vector<ChunkCandTmp>> chunks(chunk_count);
+
+    auto selectDiverse = [](const std::vector<ChunkCandTmp>& list, size_t cap) -> std::vector<ChunkCandTmp> {
+        if (list.size() <= cap) return list;
+        std::vector<ChunkCandTmp> res;
+        res.reserve(cap);
+        std::unordered_set<std::u16string> seen_yomi;
+        std::vector<size_t> overflow;
+        const size_t direct_keep = std::min<size_t>(2, cap);
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (res.size() < direct_keep) {
+                res.push_back(list[i]);
+                seen_yomi.insert(list[i].yomi);
+            } else if (res.size() < cap && seen_yomi.insert(list[i].yomi).second) {
+                res.push_back(list[i]);
+            } else {
+                overflow.push_back(i);
+            }
+        }
+        for (size_t idx : overflow) {
+            if (res.size() >= cap) break;
+            res.push_back(list[idx]);
+        }
+        return res;
+    };
+
+    for (size_t t = 0; t < chunk_count; ++t) {
+        const int32_t span_start = cuts[t];
+        const int32_t span_end = cuts[t + 1];
+        const int32_t span_len = span_end - span_start;
+        if (span_len <= 0) return;
+        const bool is_final = (t + 1 == chunk_count);
+        const bool allow_tail = is_final && tail_pred_active;
+
+        std::vector<std::vector<int32_t>> local_nodes(static_cast<size_t>(span_len + 1));
+        std::unordered_map<int32_t, int32_t> local_f;
+        local_f.reserve(64);
+
+        for (int32_t rel_end = 1; rel_end <= span_len; ++rel_end) {
+            const int32_t abs_end = span_start + rel_end;
+            const int32_t b0 = beam_pos_offsets_[static_cast<size_t>(abs_end)];
+            const int32_t b1 = beam_pos_offsets_[static_cast<size_t>(abs_end + 1)];
+            auto& valid_list = local_nodes[static_cast<size_t>(rel_end)];
+            valid_list.reserve(static_cast<size_t>(b1 - b0));
+            for (int32_t bi = b0; bi < b1; ++bi) {
+                const int32_t nid = beam_nodes_[static_cast<size_t>(bi)];
+                if (nid <= 0 || node_spos_[nid] < span_start) continue;
+                const bool is_tail = (node_corr_mask_[nid] & 4) != 0;
+                if (is_tail && !allow_tail) continue;
+                const int32_t rel_start = node_spos_[nid] - span_start;
+                int32_t f_cost = INT32_MAX;
+                if (rel_start == 0) {
+                    const int32_t bos_add = (span_start == 0)
+                        ? conn_->costFast(0, static_cast<int32_t>(node_l_[nid]), ccache, kConnCacheMask)
+                        : 0;
+                    f_cost = bos_add + node_cost_[nid];
+                } else {
+                    const auto& prevs = local_nodes[static_cast<size_t>(rel_start)];
+                    if (prevs.empty()) continue;
+                    int32_t best = INT32_MAX;
+                    for (int32_t pid : prevs) {
+                        auto it = local_f.find(pid);
+                        if (it == local_f.end()) continue;
+                        const int32_t c = it->second +
+                            conn_->costFast(static_cast<int32_t>(node_r_[pid]), static_cast<int32_t>(node_l_[nid]), ccache, kConnCacheMask) +
+                            node_cost_[nid];
+                        if (c < best) best = c;
+                    }
+                    if (best == INT32_MAX) continue;
+                    f_cost = best;
+                }
+                local_f[nid] = f_cost;
+                valid_list.push_back(nid);
+            }
+        }
+
+        const auto& end_nodes = local_nodes[static_cast<size_t>(span_len)];
+        if (end_nodes.empty()) return;
+        const bool is_final_span = (span_end == L);
+
+        std::vector<LocalState> pool;
+        pool.reserve(256);
+        std::priority_queue<LocalHeapItem, std::vector<LocalHeapItem>, std::greater<LocalHeapItem>> pq;
+        uint32_t seq = 0;
+        for (int32_t enid : end_nodes) {
+            auto it = local_f.find(enid);
+            if (it == local_f.end()) continue;
+            const int32_t eos_add = is_final_span
+                ? conn_->costFast(static_cast<int32_t>(node_r_[enid]), 0, ccache, kConnCacheMask)
+                : 0;
+            const int32_t idx = static_cast<int32_t>(pool.size());
+            pool.push_back(LocalState{enid, it->second, eos_add, -1, seq});
+            pq.push(LocalHeapItem{it->second + eos_add, seq++, idx});
+        }
+
+        const size_t target_limit = allow_tail ? 8u : 6u;
+        std::vector<ChunkCandTmp> raw_non_pred;
+        std::vector<ChunkCandTmp> raw_tail_pred;
+        std::unordered_set<std::u16string> seen_surfaces;
+        int32_t pops = 0;
+
+        while (!pq.empty() && pops < 72) {
+            const LocalHeapItem top = pq.top();
+            pq.pop();
+            ++pops;
+            const LocalState cur = pool[static_cast<size_t>(top.pool_idx)];
+            const int32_t nid = cur.nid;
+            if (node_spos_[nid] == span_start) {
+                ChunkCandTmp cand;
+                int32_t prev_nid = -1;
+                int32_t last_nid = nid;
+                int32_t walk = top.pool_idx;
+                while (walk >= 0) {
+                    const int32_t wn = pool[static_cast<size_t>(walk)].nid;
+                    if (prev_nid >= 0) {
+                        cand.internal_cost += conn_->costFast(
+                            static_cast<int32_t>(node_r_[prev_nid]),
+                            static_cast<int32_t>(node_l_[wn]),
+                            ccache, kConnCacheMask
+                        );
+                    }
+                    cand.internal_cost += node_cost_[wn];
+                    const uint16_t* tptr = nullptr;
+                    int32_t tlen = 0;
+                    getTangoSpan(wn, tptr, tlen);
+                    cand.surface.append(reinterpret_cast<const char16_t*>(tptr), static_cast<size_t>(tlen));
+                    const uint16_t* yptr = node_yomi_in_input_[wn]
+                        ? (input_u16_.data() + node_yomi_off_[wn])
+                        : (om_yomi_arena_.data() + node_yomi_off_[wn]);
+                    cand.yomi.append(reinterpret_cast<const char16_t*>(yptr), static_cast<size_t>(node_yomi_len_[wn]));
+                    cand.corr_mask |= node_corr_mask_[wn];
+                    const int32_t nsrc = (node_flags_[wn] >> 8) & 0xFF;
+                    if ((nsrc & 8) != 0) cand.src_mask |= 1; // LEARNED
+                    if ((nsrc & 4) != 0) cand.src_mask |= 2; // USER
+                    if (has_cats && static_cast<size_t>(wn) < node_cat_head_.size()) {
+                        for (int32_t cl = node_cat_head_[static_cast<size_t>(wn)]; cl >= 0; cl = cat_links_[static_cast<size_t>(cl)].next) {
+                            const int32_t cid = static_cast<int32_t>(cat_links_[static_cast<size_t>(cl)].cat_id);
+                            if (std::find(cand.cats.begin(), cand.cats.end(), cid) == cand.cats.end()) {
+                                cand.cats.push_back(cid);
+                            }
+                        }
+                    }
+                    prev_nid = wn;
+                    last_nid = wn;
+                    walk = pool[static_cast<size_t>(walk)].next_idx;
+                }
+                cand.left_id = node_l_[nid];
+                cand.right_id = node_r_[last_nid];
+                cand.is_tail_pred = (cand.corr_mask & 4) != 0;
+                const int32_t last_src = (node_flags_[last_nid] >> 8) & 0xFF;
+                const int32_t eos_c = conn_->costFast(static_cast<int32_t>(node_r_[last_nid]), 0, ccache, kConnCacheMask);
+                cand.tail_incomplete = !cand.is_tail_pred && (
+                    (last_src & 2) != 0 ||
+                    (node_corr_mask_[last_nid] & (1 | 2)) != 0 ||
+                    eos_c >= 1200 ||
+                    (node_len_[last_nid] == 1 && eos_c >= 350) ||
+                    (node_len_[last_nid] <= 2 && node_base_cost_[last_nid] >= 6500)
+                );
+                if (seen_surfaces.insert(cand.surface).second) {
+                    if (cand.is_tail_pred) raw_tail_pred.push_back(std::move(cand));
+                    else raw_non_pred.push_back(std::move(cand));
+                }
+                bool has_distinct_yomi = false;
+                if (raw_non_pred.size() >= 2) {
+                    for (size_t k = 1; k < raw_non_pred.size(); ++k) {
+                        if (raw_non_pred[k].yomi != raw_non_pred[0].yomi) {
+                            has_distinct_yomi = true;
+                            break;
+                        }
+                    }
+                }
+                const bool done = allow_tail
+                    ? (raw_non_pred.size() >= 4u && raw_tail_pred.size() >= 6u)
+                    : (raw_non_pred.size() >= target_limit && (has_distinct_yomi || raw_non_pred.size() >= target_limit + 6u));
+                if (done) break;
+            } else {
+                const int32_t rel_start = node_spos_[nid] - span_start;
+                const auto& prevs = local_nodes[static_cast<size_t>(rel_start)];
+                for (int32_t pid : prevs) {
+                    auto it = local_f.find(pid);
+                    if (it == local_f.end()) continue;
+                    const int32_t step = conn_->costFast(
+                        static_cast<int32_t>(node_r_[pid]),
+                        static_cast<int32_t>(node_l_[nid]),
+                        ccache, kConnCacheMask
+                    ) + node_cost_[nid];
+                    const int32_t new_g = cur.g + step;
+                    const int32_t nidx = static_cast<int32_t>(pool.size());
+                    pool.push_back(LocalState{pid, it->second, new_g, top.pool_idx, seq});
+                    pq.push(LocalHeapItem{it->second + new_g, seq++, nidx});
+                }
+            }
+        }
+
+        if (!allow_tail) {
+            chunks[t] = selectDiverse(raw_non_pred, target_limit);
+        } else {
+            const size_t tail_cap = std::min<size_t>(5u, target_limit - 2u);
+            const size_t non_pred_cap = !raw_tail_pred.empty()
+                ? std::min<size_t>(3u, target_limit - std::min(tail_cap, raw_tail_pred.size()))
+                : target_limit;
+            auto merged = selectDiverse(raw_non_pred, non_pred_cap);
+            auto tails = selectDiverse(raw_tail_pred, target_limit - merged.size());
+            merged.insert(merged.end(), std::make_move_iterator(tails.begin()), std::make_move_iterator(tails.end()));
+            if (merged.size() < target_limit) {
+                std::unordered_set<std::u16string> existing;
+                for (const auto& c : merged) existing.insert(c.surface);
+                for (const auto& c : raw_non_pred) {
+                    if (merged.size() >= target_limit) break;
+                    if (existing.insert(c.surface).second) merged.push_back(c);
+                }
+            }
+            chunks[t] = std::move(merged);
+        }
+        if (chunks[t].empty()) return;
+    }
+
+    int32_t ambiguous_chunks = 0;
+    for (const auto& ch : chunks) {
+        if (ch.size() > 1) ++ambiguous_chunks;
+    }
+    if (ambiguous_chunks < 2) return;
+
+    out.valid = true;
+    out.chunk_cand_offsets.push_back(0);
+    out.surface_offsets.push_back(0);
+    out.yomi_offsets.push_back(0);
+    if (has_cats) out.cand_cat_offsets.push_back(0);
+    int32_t total_cands = 0;
+    for (const auto& ch : chunks) {
+        for (const auto& c : ch) {
+            out.surface_u16.insert(
+                out.surface_u16.end(),
+                reinterpret_cast<const uint16_t*>(c.surface.data()),
+                reinterpret_cast<const uint16_t*>(c.surface.data()) + c.surface.size()
+            );
+            out.surface_offsets.push_back(static_cast<int32_t>(out.surface_u16.size()));
+            out.yomi_u16.insert(
+                out.yomi_u16.end(),
+                reinterpret_cast<const uint16_t*>(c.yomi.data()),
+                reinterpret_cast<const uint16_t*>(c.yomi.data()) + c.yomi.size()
+            );
+            out.yomi_offsets.push_back(static_cast<int32_t>(out.yomi_u16.size()));
+            out.cand_meta.push_back(c.internal_cost);
+            out.cand_meta.push_back((static_cast<int32_t>(c.left_id) << 16) | (static_cast<int32_t>(c.right_id) & 0xFFFF));
+            out.cand_meta.push_back(c.corr_mask);
+            out.cand_meta.push_back(c.src_mask);
+            out.cand_meta.push_back((c.tail_incomplete ? 1 : 0) | (c.is_tail_pred ? 2 : 0));
+            if (has_cats) {
+                out.cand_cat_ids.insert(out.cand_cat_ids.end(), c.cats.begin(), c.cats.end());
+                out.cand_cat_offsets.push_back(static_cast<int32_t>(out.cand_cat_ids.size()));
+            }
+            ++total_cands;
+        }
+        out.chunk_cand_offsets.push_back(total_cands);
+    }
 }
 
 size_t NativeConversionSession::residentMemoryBytes() const {
     size_t bytes = 0;
     bytes += input_u16_.capacity() * 2;
     bytes += node_l_.capacity() * (2 + 2 + 2 + 4 * 9 + 2 + 4 + 2 + 1);
+    bytes += node_cat_head_.capacity() * 4 + cat_links_.capacity() * sizeof(CatLink) + cat_links_checkpoints_.capacity() * 4;
     bytes += tango_arena_.capacity() * 2 + om_yomi_arena_.capacity() * 2;
     bytes += pos_node_offsets_.capacity() * 4 + beam_pos_offsets_.capacity() * 4 + beam_nodes_.capacity() * 4;
     bytes += exact_frontier_pool_.capacity() * sizeof(ExactFrontier) + exact_frontier_offsets_.capacity() * 4;

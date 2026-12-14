@@ -226,6 +226,10 @@ object ConverterNativeBridge {
         enableOmission: Boolean,
         omissionOffsetScore: Int,
         keepAllNodes: Boolean,
+        useCustomNgramRules: Boolean,
+        ngramRulesFlat: IntArray?,
+        ngramWordHashes: LongArray?,
+        ngramWordClasses: IntArray?,
     ): Long
 
     external fun nativeReleaseConversionSession(handle: Long)
@@ -258,6 +262,7 @@ object ConverterNativeBridge {
         extYomiUtf16: CharArray?,
         extYomiOffsets: IntArray?,
         extYomiLens: IntArray?,
+        extCatIds: ShortArray?,
     ): Int
 
     external fun nativeSessionInjectExternalNodes(
@@ -303,6 +308,7 @@ object ConverterNativeBridge {
         sysNgramHandle: Long,
         sysNgramReturnLimit: Int,
         homophoneRequestedN: Int,
+        collectChunkLattice: Boolean,
     ): Array<Any>?
 
     external fun nativeSessionSolve(
@@ -578,7 +584,7 @@ object ConverterNativeBridge {
                 if (removed != null && removed.handle != 0L) {
                     systemDictGeneration.incrementAndGet()
                     generationBumped = true
-                    if (isAvailable) {
+                    if (loaded) {
                         runCatching { nativeReleaseSystemDictionary(removed.handle) }
                     }
                 }
@@ -597,7 +603,7 @@ object ConverterNativeBridge {
      * Re-materializes automatically (~5 ms) on next keyboard open or conversion.
      */
     fun releaseAllSystemDictionaries(): Int {
-        if (!isAvailable) return 0
+        if (!loaded) return 0
         var released = 0
         systemDictLock.write {
             systemDictGeneration.incrementAndGet()
@@ -631,7 +637,7 @@ object ConverterNativeBridge {
     data class NativeRichSolveResult(
         val surfaces: Array<String>,
         val yomis: Array<String>,
-        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit)
+        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit, bit2=standaloneHit)
         val splitsFlat: IntArray?,
         val segBounds: IntArray?,
         val segTangos: Array<String>?,
@@ -642,6 +648,8 @@ object ConverterNativeBridge {
         val residentMemoryBytes: Long,
         val usedNativeSystemNgram: Boolean = false,
         val uniqueSplitsFlat: IntArray? = null,
+        val candCatsFlat: IntArray? = null,
+        val chunkLatticePack: Array<Any?>? = null,
     )
 
     class NativeResidentSession internal constructor(
@@ -654,6 +662,9 @@ object ConverterNativeBridge {
         val mozcSegmenterHandle: Long,
         val mozcBoundaryMode: Int,
         val keepAllNodes: Boolean = false,
+        val lexHandle: Long = 0L,
+        val vocabHandle: Long = 0L,
+        val ngramRuleScorerIdentity: Any? = null,
     ) : AutoCloseable {
         private val handleLock = ReentrantReadWriteLock()
 
@@ -666,15 +677,28 @@ object ConverterNativeBridge {
         internal var lastHasLearnRepo: Boolean = false
         internal var lastTypoEnabled: Boolean = false
         internal var lastTypoOffsetScore: Int = 3000
+        internal var lastClassifiedGeneration: Long = Long.MIN_VALUE
+        internal var lastClassifiedCategories: Set<com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory> = emptySet()
+        internal var lastEnglishReadingGeneration: Long = Long.MIN_VALUE
+        internal var lastSystemUserDictGeneration: Long = Long.MIN_VALUE
+        internal val lastCancelRevision = java.util.concurrent.atomic.AtomicLong(0L)
+        @Volatile
+        internal var lastSolveWasCancelled: Boolean = false
         @Volatile
         internal var lastResidentMemoryBytes: Long = 0L
 
         fun setCancelRevision(revision: Long) {
-            if (handle == 0L || !isAvailable) return
+            if (revision == 0L) return
+            var prev = lastCancelRevision.get()
+            while (prev < revision && !lastCancelRevision.compareAndSet(prev, revision)) {
+                prev = lastCancelRevision.get()
+            }
+            val monotonicRev = maxOf(prev, revision)
+            if (handle == 0L || !loaded) return
             handleLock.read {
                 val h = handle
-                if (h != 0L && isAvailable) {
-                    nativeSessionSetCancelRevision(h, revision)
+                if (h != 0L && loaded) {
+                    nativeSessionSetCancelRevision(h, monotonicRev)
                 }
             }
         }
@@ -731,6 +755,7 @@ object ConverterNativeBridge {
             var yomiUtf16: CharArray? = null
             var yomiOffsets: IntArray? = null
             var yomiLens: IntArray? = null
+            var catIds: ShortArray? = null
             if (count > 0) {
                 extEndPos = IntArray(count)
                 sPos = IntArray(count)
@@ -742,11 +767,13 @@ object ConverterNativeBridge {
                 corrMask = IntArray(count)
                 var totalTango = 0
                 var totalYomi = 0
+                var hasAnyCat = false
                 if (externalNodesWithEndPos != null) {
                     for (i in 0 until personalCount) {
                         val n = externalNodesWithEndPos[i].second
                         totalTango += n.tango.length
                         totalYomi += n.yomiUsed.length
+                        if (n.dictionaryCategories.isNotEmpty()) hasAnyCat = true
                     }
                 }
                 if (timeNodesWithEndPos != null) {
@@ -762,6 +789,9 @@ object ConverterNativeBridge {
                 yomiUtf16 = CharArray(totalYomi)
                 yomiOffsets = IntArray(count)
                 yomiLens = IntArray(count)
+                if (hasAnyCat) {
+                    catIds = ShortArray(count) { (-1).toShort() }
+                }
                 var tOff = 0
                 var yOff = 0
                 var dst = 0
@@ -805,6 +835,9 @@ object ConverterNativeBridge {
                     yomiLens[i] = n.yomiUsed.length
                     n.yomiUsed.toCharArray(yomiUtf16, yOff)
                     yOff += n.yomiUsed.length
+                    if (catIds != null && n.dictionaryCategories.isNotEmpty()) {
+                        catIds[i] = n.dictionaryCategories.first().ordinal.toShort()
+                    }
                 }
                 if (externalNodesWithEndPos != null) {
                     for (i in 0 until personalCount) {
@@ -846,6 +879,7 @@ object ConverterNativeBridge {
                         extYomiUtf16 = yomiUtf16,
                         extYomiOffsets = yomiOffsets,
                         extYomiLens = yomiLens,
+                        extCatIds = catIds,
                     )
                 }
             }
@@ -1034,6 +1068,7 @@ object ConverterNativeBridge {
             systemNgramDict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary? = null,
             sysNgramReturnLimit: Int = 0,
             homophoneRequestedN: Int = 0,
+            collectChunkLattice: Boolean = false,
         ): NativeRichSolveResult? {
             if (handle == 0L || !isAvailable) return null
             val useNativeSysNgram = systemNgramDict != null && sysNgramReturnLimit > 0
@@ -1042,6 +1077,8 @@ object ConverterNativeBridge {
                 getOrCreateSystemNgramHandle(systemNgramDict!!)
             }
             var usedNativeSysNgram = false
+            var nativeInvoked = false
+            lastSolveWasCancelled = false
             val raw = handleLock.read {
                 val h = handle
                 if (h == 0L || !isAvailable) return@read null
@@ -1055,6 +1092,7 @@ object ConverterNativeBridge {
                         0L
                     }
                     usedNativeSysNgram = ngramHandle != 0L && sysNgramReturnLimit > 0
+                    nativeInvoked = true
                     nativeSessionSolveRich(
                         handle = h,
                         expectedRevision = expectedRevision,
@@ -1067,9 +1105,16 @@ object ConverterNativeBridge {
                         sysNgramHandle = ngramHandle,
                         sysNgramReturnLimit = if (usedNativeSysNgram) sysNgramReturnLimit else 0,
                         homophoneRequestedN = homophoneRequestedN,
+                        collectChunkLattice = collectChunkLattice,
                     )
                 }
-            } ?: return null
+            } ?: run {
+                val curRev = lastCancelRevision.get()
+                if (nativeInvoked && expectedRevision != 0L && curRev > expectedRevision) {
+                    lastSolveWasCancelled = true
+                }
+                return null
+            }
             val surfaces = raw[0] as Array<String>
             val yomis = raw[1] as Array<String>
             val meta = raw[2] as IntArray
@@ -1079,6 +1124,8 @@ object ConverterNativeBridge {
             val segTangos = segsPack?.get(1) as Array<String>?
             val stats = raw[5] as LongArray
             val uniqueSplitsFlat = if (raw.size > 6) raw[6] as IntArray? else null
+            val candCatsFlat = if (raw.size > 7) raw[7] as IntArray? else null
+            val chunkLatticePack = if (raw.size > 8) raw[8] as Array<Any?>? else null
             lastResidentMemoryBytes = stats[4]
             return NativeRichSolveResult(
                 surfaces = surfaces,
@@ -1094,6 +1141,8 @@ object ConverterNativeBridge {
                 residentMemoryBytes = stats[4],
                 usedNativeSystemNgram = usedNativeSysNgram,
                 uniqueSplitsFlat = uniqueSplitsFlat,
+                candCatsFlat = candCatsFlat,
+                chunkLatticePack = chunkLatticePack,
             )
         }
 
@@ -1139,7 +1188,7 @@ object ConverterNativeBridge {
             handleLock.write {
                 val h = handle
                 handle = 0L
-                if (h != 0L && isAvailable) {
+                if (h != 0L && loaded) {
                     nativeReleaseConversionSession(h)
                 }
             }
@@ -1163,6 +1212,7 @@ object ConverterNativeBridge {
         enableOmission: Boolean = false,
         omissionOffsetScore: Int = 1900,
         keepAllNodes: Boolean = false,
+        ngramRuleScorer: com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.NgramRuleScorer? = null,
     ): NativeResidentSession? {
         if (!isAvailable || connectionMatrix.isNativeHandleReleased) return null
         val dictHandle = getOrCreateSystemDictionaryHandle(
@@ -1194,6 +1244,10 @@ object ConverterNativeBridge {
                 enableOmission = enableOmission,
                 omissionOffsetScore = omissionOffsetScore,
                 keepAllNodes = keepAllNodes,
+                useCustomNgramRules = ngramRuleScorer != null,
+                ngramRulesFlat = ngramRuleScorer?.serializedRulesForNative,
+                ngramWordHashes = ngramRuleScorer?.relevantWordHashesForNative,
+                ngramWordClasses = ngramRuleScorer?.relevantWordClassesForNative,
             )
         }
         return if (h != 0L) {
@@ -1206,6 +1260,9 @@ object ConverterNativeBridge {
                 mozcSegmenterHandle = mozcSegmenterHandle,
                 mozcBoundaryMode = mozcBoundaryMode,
                 keepAllNodes = keepAllNodes,
+                lexHandle = lexHandle,
+                vocabHandle = vocabHandle,
+                ngramRuleScorerIdentity = ngramRuleScorer,
             )
         } else {
             null

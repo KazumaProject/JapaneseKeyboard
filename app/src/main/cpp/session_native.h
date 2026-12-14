@@ -64,10 +64,18 @@ private:
 class NativeNgramRuleSet {
 public:
     void setRules(const FlatNgramRule* rules, int32_t count);
+    void setRulesWithWords(
+        const int32_t* flat_rules,
+        int32_t rule_count,
+        const uint64_t* word_hashes,
+        const int32_t* word_classes,
+        int32_t word_count
+    );
     void initDefaultSumireRules();
 
     inline bool empty() const { return rules_.empty(); }
     inline bool hasWildcardCurrRules() const { return has_wildcard_curr_; }
+    inline bool isCustom() const { return is_custom_; }
 
     inline int32_t wordClass(const uint16_t* s, int32_t len) const {
         if (len <= 0 || word_class_by_hash_.empty()) return 0;
@@ -110,6 +118,37 @@ private:
     std::vector<FlatNgramRule> rules_;
     std::unordered_map<uint64_t, int32_t> word_class_by_hash_;
     bool has_wildcard_curr_ = false;
+    bool is_custom_ = false;
+};
+
+struct SessionChunkLatticeResult {
+    bool valid = false;
+    bool tail_pred_active = false;
+    // Per-chunk candidate slice offsets (size = chunk_count + 1)
+    std::vector<int32_t> chunk_cand_offsets;
+    // Per-chunk-candidate packed data (size = total_cands)
+    std::vector<uint16_t> surface_u16;
+    std::vector<int32_t> surface_offsets; // size = total_cands + 1
+    std::vector<uint16_t> yomi_u16;
+    std::vector<int32_t> yomi_offsets;    // size = total_cands + 1
+    // 5 ints per chunk candidate: [internalCost, (leftId << 16) | (rightId & 0xFFFF), corrMask, sourceMask, flags(bit0=tailInc, bit1=isTailPred)]
+    std::vector<int32_t> cand_meta;
+    // Flat dictionary category ordinals per chunk candidate (size = total_cands + 1 if non-empty)
+    std::vector<int32_t> cand_cat_offsets;
+    std::vector<int32_t> cand_cat_ids;
+
+    void clear() {
+        valid = false;
+        tail_pred_active = false;
+        chunk_cand_offsets.clear();
+        surface_u16.clear();
+        surface_offsets.clear();
+        yomi_u16.clear();
+        yomi_offsets.clear();
+        cand_meta.clear();
+        cand_cat_offsets.clear();
+        cand_cat_ids.clear();
+    }
 };
 
 struct SessionSolveRichResult {
@@ -126,6 +165,9 @@ struct SessionSolveRichResult {
     std::vector<int32_t> correction_masks;
     std::vector<uint8_t> tail_incomplete;
     std::vector<uint8_t> sys_ngram_matched;
+    // Per-candidate dictionary category ordinals (flat; empty when no classified dict active)
+    std::vector<int32_t> cand_cat_offsets; // size = count + 1 (or empty if no categories)
+    std::vector<int32_t> cand_cat_ids;
     // Per-candidate bunsetsu split positions (flat)
     std::vector<int32_t> split_positions;
     std::vector<int32_t> split_offsets;   // size = count + 1
@@ -139,11 +181,67 @@ struct SessionSolveRichResult {
     std::vector<uint16_t> seg_tango_u16;
     std::vector<int32_t> seg_tango_offsets; // size = total_segs + 1
     std::vector<int32_t> cand_seg_offsets;  // size = count + 1
+    // Optional extracted ChunkLattice for Nazuna deep beam decoding
+    SessionChunkLatticeResult chunk_lattice;
 
     int64_t search_ns = 0;
     int64_t fwd_dp_ns = 0;
     int64_t solve_ns = 0;
     int32_t confluence_pos = 0;
+
+    void clear() {
+        cancelled = false;
+        surface_u16.clear();
+        surface_offsets.clear();
+        yomi_u16.clear();
+        yomi_offsets.clear();
+        costs.clear();
+        left_ids.clear();
+        right_ids.clear();
+        source_masks.clear();
+        correction_masks.clear();
+        tail_incomplete.clear();
+        sys_ngram_matched.clear();
+        cand_cat_offsets.clear();
+        cand_cat_ids.clear();
+        split_positions.clear();
+        split_offsets.clear();
+        unique_split_positions.clear();
+        unique_split_offsets.clear();
+        seg_spos.clear();
+        seg_epos.clear();
+        seg_lr.clear();
+        seg_tango_u16.clear();
+        seg_tango_offsets.clear();
+        cand_seg_offsets.clear();
+        chunk_lattice.clear();
+        search_ns = 0;
+        fwd_dp_ns = 0;
+        solve_ns = 0;
+        confluence_pos = 0;
+    }
+
+    void shrinkIfOversized() {
+        auto shrinkVec = [](auto& v, size_t max_cap) {
+            if (v.capacity() > max_cap) {
+                std::decay_t<decltype(v)>().swap(v);
+            }
+        };
+        shrinkVec(surface_u16, 16384u);
+        shrinkVec(yomi_u16, 16384u);
+        shrinkVec(split_positions, 4096u);
+        shrinkVec(unique_split_positions, 1024u);
+        shrinkVec(seg_spos, 4096u);
+        shrinkVec(seg_epos, 4096u);
+        shrinkVec(seg_lr, 4096u);
+        shrinkVec(seg_tango_offsets, 4096u);
+        shrinkVec(seg_tango_u16, 16384u);
+        shrinkVec(cand_cat_ids, 2048u);
+        shrinkVec(chunk_lattice.surface_u16, 8192u);
+        shrinkVec(chunk_lattice.yomi_u16, 8192u);
+        shrinkVec(chunk_lattice.cand_meta, 4096u);
+        shrinkVec(chunk_lattice.cand_cat_ids, 1024u);
+    }
 };
 
 struct SessionSolveUtf16Result {
@@ -200,7 +298,10 @@ public:
         }
     }
     void setCancelRevision(uint64_t rev) {
-        cancel_revision_.store(rev, std::memory_order_relaxed);
+        if (rev == 0ull) return;
+        uint64_t prev = cancel_revision_.load(std::memory_order_relaxed);
+        while (prev < rev && !cancel_revision_.compare_exchange_weak(prev, rev, std::memory_order_relaxed)) {
+        }
     }
 
     /** Injects external (User / Learn / Classified / TailPred) nodes ending at `end_pos` (must equal inputLength()). */
@@ -243,7 +344,8 @@ public:
         SessionSolveRichResult& out,
         int32_t tail_pred_requested_n = 0,
         int32_t sys_ngram_return_limit = 0,
-        int32_t homophone_requested_n = 0
+        int32_t homophone_requested_n = 0,
+        bool collect_chunk_lattice = false
     );
 
     void reset();
@@ -274,6 +376,7 @@ public:
         const uint16_t* yomi_u16 = nullptr;
         const int32_t* yomi_offsets = nullptr;
         const int32_t* yomi_lens = nullptr;
+        const int16_t* cat_ids = nullptr; // optional: -1 if none, else DictionaryCategory.ordinal
     };
 
     /** Convenience for cold or multi-char input: reuses common prefix automatically. */
@@ -329,6 +432,7 @@ private:
     static constexpr int32_t kFlagTailPred = 1 << 2;
     static constexpr int32_t kFlagIsBridge = 1 << 3;
     static constexpr int32_t kFlagTimeInject = 1 << 4;
+    static constexpr int32_t kFlagRemoved = 1 << 5;
 
     struct ExactFrontier {
         int32_t s_pos;
@@ -362,7 +466,8 @@ private:
         int32_t yomi_off,
         int16_t yomi_len,
         bool yomi_in_input,
-        int32_t corr_mask
+        int32_t corr_mask,
+        bool force_keep = false
     );
     bool addExternalNodeAtPos(
         int32_t pos_node_start,
@@ -377,8 +482,10 @@ private:
         int32_t tlen,
         const uint16_t* yptr,
         int32_t ylen,
-        bool keep_all
+        bool keep_all,
+        int16_t cat_id = -1
     );
+    void attachCategoryToNode(int32_t nid, int16_t cat_id);
     void appendCharInternal(
         uint16_t ch,
         const int32_t* typo_rec_indices,
@@ -386,8 +493,15 @@ private:
         const int32_t* ext_indices,
         int32_t ext_count,
         const ExternalNodeBatch* ext_batch,
+        int32_t ascii_run_start,
+        bool is_ascii_run_end,
         int64_t* out_search_ns,
         int64_t* out_fwd_ns
+    );
+    void extractChunkLattice(
+        const std::vector<int32_t>& top_path_nodes,
+        bool tail_pred_active,
+        SessionChunkLatticeResult& out
     );
     void runForwardDpAtPosition(int32_t pos);
     void recomputeForwardDpAtTail(int32_t pos);
@@ -433,6 +547,10 @@ private:
     std::vector<int32_t> ext_bucket_indices_;
 
     std::vector<uint16_t> input_u16_;
+    // Tracks 1-char non-ASCII UNKNOWN node per start index s (-1 if none/removed)
+    // and the 1-based end_pos that removed it (for exact rollback on backspace).
+    std::vector<int32_t> fallback_unknown_nid_;
+    std::vector<int32_t> fallback_unknown_removed_at_pos_;
 
     // SoA Lattice nodes (node 0 is always BOS)
     std::vector<int16_t> node_l_;
@@ -455,6 +573,14 @@ private:
     std::vector<int16_t> node_yomi_len_;
     std::vector<uint8_t> node_yomi_in_input_;
     std::vector<uint8_t> node_sysngram_single_; // 0=unchecked, 1=no, 2=single_hit
+    // Lazy per-node DictionaryCategory ordinal linked list (empty when no classified dict active)
+    struct CatLink {
+        int16_t cat_id;
+        int32_t next;
+    };
+    std::vector<int32_t> node_cat_head_; // -1 if none (resized lazily when cat_links_ non-empty)
+    std::vector<CatLink> cat_links_;
+    std::vector<int32_t> cat_links_checkpoints_;
 
     std::vector<uint16_t> tango_arena_;
     std::vector<uint16_t> om_yomi_arena_;
@@ -491,8 +617,8 @@ private:
     struct TangoCacheEntry {
         int32_t token_nid = -1;
         int32_t lex_id = -1;
+        int32_t word_class = 0;
         uint8_t is_bridge = 0;
-        uint8_t word_class = 0;
         uint16_t len = 0;
         uint16_t chars[12] = {};
     };
