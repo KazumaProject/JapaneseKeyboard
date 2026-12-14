@@ -154,6 +154,41 @@ internal object JapaneseTimeNodeInjector {
         return sb.toString()
     }
 
+    /** Fast zero-allocation pre-filter: all clock-time readings contain 'じ' or 'ん'. */
+    fun mayHaveTimeHint(str: CharSequence): Boolean {
+        val len = str.length
+        if (len < 2) return false
+        for (i in 0 until len) {
+            val ch = str[i]
+            if (ch == 'じ' || ch == 'ん') return true
+        }
+        return false
+    }
+
+    /** Collects (endPos, Node) pairs for NativeConversionSession single-JNI injection. */
+    fun collectNodesForResident(
+        str: String,
+        reusablePrefixLength: Int,
+        mozcAttributesFor: (Short) -> Int,
+    ): List<Pair<Int, Node>>? {
+        if (!mayHaveTimeHint(str)) return null
+        val tmp = LinkedHashMap<Int, MutableList<Node>>(4)
+        inject(
+            str = str,
+            reusablePrefixLength = reusablePrefixLength,
+            graph = tmp,
+            mozcAttributesFor = mozcAttributesFor,
+        )
+        if (tmp.isEmpty()) return null
+        val out = ArrayList<Pair<Int, Node>>(tmp.size * 2)
+        for ((endPos, list) in tmp) {
+            for (node in list) {
+                out.add(endPos to node)
+            }
+        }
+        return out
+    }
+
     fun inject(
         str: String,
         reusablePrefixLength: Int,
@@ -161,17 +196,7 @@ internal object JapaneseTimeNodeInjector {
         mozcAttributesFor: (Short) -> Int,
     ) {
         val len = str.length
-        if (len < 2) return
-        // Fast zero-allocation pre-filter: all clock-time readings contain 'じ' or 'ん'.
-        var hasTimeHint = false
-        for (i in 0 until len) {
-            val ch = str[i]
-            if (ch == 'じ' || ch == 'ん') {
-                hasTimeHint = true
-                break
-            }
-        }
-        if (!hasTimeHint) return
+        if (!mayHaveTimeHint(str)) return
 
         val hourAttr = mozcAttributesFor(POS_TIME_HOUR_LEFT)
         val compoundAttr = mozcAttributesFor(POS_TIME_COMPOUND_LEFT)

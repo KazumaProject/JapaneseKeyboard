@@ -414,6 +414,7 @@ class GraphBuilder {
                 // starts at len >= 2 for suffixes). Once the cached prefix already has length >= 5,
                 // every prefix position has valid TypoSearchProgress and advances identically char-by-char.
                 (!enableTypoCorrectionJapaneseFlick || candidate.input.length >= 5) &&
+                (!isOmissionSearchEnable || !str.hasNConsecutiveChars(4)) &&
                 candidate.signature == signature &&
                 spatialPriorsPrefixMatches(candidate.spatialPriors, spatialPriors, candidate.input.length) &&
                 (

@@ -225,6 +225,7 @@ object ConverterNativeBridge {
         beamWidth: Int,
         enableOmission: Boolean,
         omissionOffsetScore: Int,
+        keepAllNodes: Boolean,
     ): Long
 
     external fun nativeReleaseConversionSession(handle: Long)
@@ -234,6 +235,30 @@ object ConverterNativeBridge {
     external fun nativeSessionSetCancelRevision(handle: Long, revision: Long)
 
     external fun nativeSessionSyncInput(handle: Long, inputUtf16: CharArray): Int
+
+    external fun nativeSessionSyncInputWithFlickTypo(
+        handle: Long,
+        inputUtf16: CharArray,
+        enableTypo: Boolean,
+        typoOffsetScore: Int,
+        typoOffsets: IntArray?,
+        typoCh: CharArray?,
+        typoPacked: IntArray?,
+        extEndPos: IntArray?,
+        extSPos: IntArray?,
+        extLen: ShortArray?,
+        extL: ShortArray?,
+        extR: ShortArray?,
+        extBaseCost: IntArray?,
+        extFlags: IntArray?,
+        extCorrMask: IntArray?,
+        extTangoUtf16: CharArray?,
+        extTangoOffsets: IntArray?,
+        extTangoLens: IntArray?,
+        extYomiUtf16: CharArray?,
+        extYomiOffsets: IntArray?,
+        extYomiLens: IntArray?,
+    ): Int
 
     external fun nativeSessionInjectExternalNodes(
         handle: Long,
@@ -277,6 +302,7 @@ object ConverterNativeBridge {
         tailPredRequestedN: Int,
         sysNgramHandle: Long,
         sysNgramReturnLimit: Int,
+        homophoneRequestedN: Int,
     ): Array<Any>?
 
     external fun nativeSessionSolve(
@@ -627,6 +653,7 @@ object ConverterNativeBridge {
         val omissionOffsetScore: Int,
         val mozcSegmenterHandle: Long,
         val mozcBoundaryMode: Int,
+        val keepAllNodes: Boolean = false,
     ) : AutoCloseable {
         private val handleLock = ReentrantReadWriteLock()
 
@@ -637,6 +664,10 @@ object ConverterNativeBridge {
         internal var lastUserDictRevision: Long = Long.MIN_VALUE
         internal var lastLearnDictRevision: Long = Long.MIN_VALUE
         internal var lastHasLearnRepo: Boolean = false
+        internal var lastTypoEnabled: Boolean = false
+        internal var lastTypoOffsetScore: Int = 3000
+        @Volatile
+        internal var lastResidentMemoryBytes: Long = 0L
 
         fun setCancelRevision(revision: Long) {
             if (handle == 0L || !isAvailable) return
@@ -659,8 +690,171 @@ object ConverterNativeBridge {
                     nativeSessionSyncInput(h, chars) >= 0
                 }
             }
-            if (ok) committedInput = input
+            if (ok) {
+                committedInput = input
+                lastTypoEnabled = false
+            }
             return ok
+        }
+
+        /**
+         * Syncs input with optional Japanese flick typo correction (including spatial priors)
+         * and optional batch of pre-collected external (User / Learn) nodes across positions.
+         * Returns the actual reused prefix length (>= 0), or -1 on failure.
+         */
+        fun syncInputWithFlickTypo(
+            input: String,
+            enableTypo: Boolean,
+            typoOffsetScore: Int,
+            typoOffsets: IntArray?,
+            typoCh: CharArray?,
+            typoPacked: IntArray?,
+            externalNodesWithEndPos: List<Pair<Int, com.kazumaproject.graph.Node>>? = null,
+            timeNodesWithEndPos: List<Pair<Int, com.kazumaproject.graph.Node>>? = null,
+        ): Int {
+            if (handle == 0L || !isAvailable) return -1
+            val chars = input.toCharArray()
+            val personalCount = externalNodesWithEndPos?.size ?: 0
+            val timeCount = timeNodesWithEndPos?.size ?: 0
+            val count = personalCount + timeCount
+            var extEndPos: IntArray? = null
+            var sPos: IntArray? = null
+            var len: ShortArray? = null
+            var l: ShortArray? = null
+            var r: ShortArray? = null
+            var baseCost: IntArray? = null
+            var flags: IntArray? = null
+            var corrMask: IntArray? = null
+            var tangoUtf16: CharArray? = null
+            var tangoOffsets: IntArray? = null
+            var tangoLens: IntArray? = null
+            var yomiUtf16: CharArray? = null
+            var yomiOffsets: IntArray? = null
+            var yomiLens: IntArray? = null
+            if (count > 0) {
+                extEndPos = IntArray(count)
+                sPos = IntArray(count)
+                len = ShortArray(count)
+                l = ShortArray(count)
+                r = ShortArray(count)
+                baseCost = IntArray(count)
+                flags = IntArray(count)
+                corrMask = IntArray(count)
+                var totalTango = 0
+                var totalYomi = 0
+                if (externalNodesWithEndPos != null) {
+                    for (i in 0 until personalCount) {
+                        val n = externalNodesWithEndPos[i].second
+                        totalTango += n.tango.length
+                        totalYomi += n.yomiUsed.length
+                    }
+                }
+                if (timeNodesWithEndPos != null) {
+                    for (i in 0 until timeCount) {
+                        val n = timeNodesWithEndPos[i].second
+                        totalTango += n.tango.length
+                        totalYomi += n.yomiUsed.length
+                    }
+                }
+                tangoUtf16 = CharArray(totalTango)
+                tangoOffsets = IntArray(count)
+                tangoLens = IntArray(count)
+                yomiUtf16 = CharArray(totalYomi)
+                yomiOffsets = IntArray(count)
+                yomiLens = IntArray(count)
+                var tOff = 0
+                var yOff = 0
+                var dst = 0
+                fun packOne(ep: Int, n: com.kazumaproject.graph.Node, isTimeInject: Boolean) {
+                    val i = dst++
+                    extEndPos[i] = ep
+                    sPos[i] = n.sPos
+                    len[i] = n.len
+                    l[i] = n.l
+                    r[i] = n.r
+                    baseCost[i] = n.score
+                    val srcBit = when (n.candidateSource) {
+                        com.kazumaproject.graph.CandidateSource.SYSTEM -> 1
+                        com.kazumaproject.graph.CandidateSource.UNKNOWN -> 2
+                        com.kazumaproject.graph.CandidateSource.USER_DICTIONARY -> 4
+                        com.kazumaproject.graph.CandidateSource.LEARNED_DICTIONARY -> 8
+                        com.kazumaproject.graph.CandidateSource.WEAK_LEARNED_DICTIONARY -> 16
+                    }
+                    val nt = when (n.mozcNodeType) {
+                        com.kazumaproject.graph.MozcNodeType.BOS -> 1
+                        com.kazumaproject.graph.MozcNodeType.EOS -> 2
+                        com.kazumaproject.graph.MozcNodeType.CON -> 3
+                        else -> 0
+                    }
+                    var fl = (srcBit shl 8) or (nt shl 16)
+                    if ((n.correctionMask and 4) != 0) fl = fl or (1 shl 2)
+                    if (isTimeInject) fl = fl or (1 shl 4)
+                    if (n.yomiUsed.isNotEmpty()) {
+                        val c0 = n.yomiUsed[0]
+                        val c1 = n.yomiUsed[n.yomiUsed.length - 1]
+                        if (c0 in 'a'..'z' || c0 in 'A'..'Z') fl = fl or (1 shl 20)
+                        if (c1 in 'a'..'z' || c1 in 'A'..'Z') fl = fl or (1 shl 21)
+                    }
+                    flags[i] = fl
+                    corrMask[i] = n.correctionMask
+                    tangoOffsets[i] = tOff
+                    tangoLens[i] = n.tango.length
+                    n.tango.toCharArray(tangoUtf16, tOff)
+                    tOff += n.tango.length
+                    yomiOffsets[i] = yOff
+                    yomiLens[i] = n.yomiUsed.length
+                    n.yomiUsed.toCharArray(yomiUtf16, yOff)
+                    yOff += n.yomiUsed.length
+                }
+                if (externalNodesWithEndPos != null) {
+                    for (i in 0 until personalCount) {
+                        val (ep, n) = externalNodesWithEndPos[i]
+                        packOne(ep, n, isTimeInject = false)
+                    }
+                }
+                if (timeNodesWithEndPos != null) {
+                    for (i in 0 until timeCount) {
+                        val (ep, n) = timeNodesWithEndPos[i]
+                        packOne(ep, n, isTimeInject = true)
+                    }
+                }
+            }
+            val reused = handleLock.read {
+                val h = handle
+                if (h == 0L || !isAvailable) return@read -1
+                systemDictLock.read {
+                    if (systemDictGeneration.get() != dictGeneration) return@read -1
+                    nativeSessionSyncInputWithFlickTypo(
+                        handle = h,
+                        inputUtf16 = chars,
+                        enableTypo = enableTypo,
+                        typoOffsetScore = typoOffsetScore,
+                        typoOffsets = typoOffsets,
+                        typoCh = typoCh,
+                        typoPacked = typoPacked,
+                        extEndPos = extEndPos,
+                        extSPos = sPos,
+                        extLen = len,
+                        extL = l,
+                        extR = r,
+                        extBaseCost = baseCost,
+                        extFlags = flags,
+                        extCorrMask = corrMask,
+                        extTangoUtf16 = tangoUtf16,
+                        extTangoOffsets = tangoOffsets,
+                        extTangoLens = tangoLens,
+                        extYomiUtf16 = yomiUtf16,
+                        extYomiOffsets = yomiOffsets,
+                        extYomiLens = yomiLens,
+                    )
+                }
+            }
+            if (reused >= 0) {
+                committedInput = input
+                lastTypoEnabled = enableTypo
+                lastTypoOffsetScore = typoOffsetScore
+            }
+            return reused
         }
 
         fun nonUnknownTailMask(maxTailLen: Int = 8): Int {
@@ -738,7 +932,6 @@ object ConverterNativeBridge {
                     com.kazumaproject.graph.CandidateSource.USER_DICTIONARY -> 4
                     com.kazumaproject.graph.CandidateSource.LEARNED_DICTIONARY -> 8
                     com.kazumaproject.graph.CandidateSource.WEAK_LEARNED_DICTIONARY -> 16
-                    else -> 1
                 }
                 val nt = when (n.mozcNodeType) {
                     com.kazumaproject.graph.MozcNodeType.BOS -> 1
@@ -840,6 +1033,7 @@ object ConverterNativeBridge {
             tailPredRequestedN: Int = 0,
             systemNgramDict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary? = null,
             sysNgramReturnLimit: Int = 0,
+            homophoneRequestedN: Int = 0,
         ): NativeRichSolveResult? {
             if (handle == 0L || !isAvailable) return null
             val useNativeSysNgram = systemNgramDict != null && sysNgramReturnLimit > 0
@@ -872,6 +1066,7 @@ object ConverterNativeBridge {
                         tailPredRequestedN = tailPredRequestedN,
                         sysNgramHandle = ngramHandle,
                         sysNgramReturnLimit = if (usedNativeSysNgram) sysNgramReturnLimit else 0,
+                        homophoneRequestedN = homophoneRequestedN,
                     )
                 }
             } ?: return null
@@ -884,6 +1079,7 @@ object ConverterNativeBridge {
             val segTangos = segsPack?.get(1) as Array<String>?
             val stats = raw[5] as LongArray
             val uniqueSplitsFlat = if (raw.size > 6) raw[6] as IntArray? else null
+            lastResidentMemoryBytes = stats[4]
             return NativeRichSolveResult(
                 surfaces = surfaces,
                 yomis = yomis,
@@ -926,6 +1122,8 @@ object ConverterNativeBridge {
 
         fun reset() {
             committedInput = ""
+            lastTypoEnabled = false
+            lastTypoOffsetScore = 3000
             if (handle == 0L || !isAvailable) return
             handleLock.read {
                 val h = handle
@@ -964,6 +1162,7 @@ object ConverterNativeBridge {
         beamWidth: Int = 20,
         enableOmission: Boolean = false,
         omissionOffsetScore: Int = 1900,
+        keepAllNodes: Boolean = false,
     ): NativeResidentSession? {
         if (!isAvailable || connectionMatrix.isNativeHandleReleased) return null
         val dictHandle = getOrCreateSystemDictionaryHandle(
@@ -994,6 +1193,7 @@ object ConverterNativeBridge {
                 beamWidth = beamWidth,
                 enableOmission = enableOmission,
                 omissionOffsetScore = omissionOffsetScore,
+                keepAllNodes = keepAllNodes,
             )
         }
         return if (h != 0L) {
@@ -1005,6 +1205,7 @@ object ConverterNativeBridge {
                 omissionOffsetScore = omissionOffsetScore,
                 mozcSegmenterHandle = mozcSegmenterHandle,
                 mozcBoundaryMode = mozcBoundaryMode,
+                keepAllNodes = keepAllNodes,
             )
         } else {
             null
