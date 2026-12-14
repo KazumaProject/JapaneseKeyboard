@@ -7,6 +7,7 @@ import com.kazumaproject.qwerty_keyboard.glide.QwertyInputPointers
 import com.kazumaproject.qwerty_keyboard.glide.QwertyKeyboardProximityInfo
 import timber.log.Timber
 import java.util.Arrays
+import java.util.concurrent.locks.ReentrantLock
 
 data class RomajiGlideReadingCandidate(
     val hiragana: String,
@@ -23,10 +24,12 @@ data class EnglishGlideWordCandidate(
 class RomajiGlideNativeEngine(
     private val appContext: Context,
     private val isBundledEnglishDictionaryActive: () -> Boolean = { true },
-) : QwertyGlideCandidateProvider {
+) : QwertyGlideCandidateProvider, AutoCloseable {
 
-    private val nativeLock = Any()
+    private val nativeLock = ReentrantLock()
     private val caseExpander = QwertyGlideCandidateCaseExpander()
+    @Volatile
+    private var closed: Boolean = false
     @Volatile
     private var nativeHandle: Long = 0L
     @Volatile
@@ -38,6 +41,38 @@ class RomajiGlideNativeEngine(
     private var lastLayoutFingerprint: Int = 0
     private var hasAppliedLayout: Boolean = false
 
+    internal val isClosed: Boolean
+        get() = closed
+
+    private fun unlockAndCloseIfClosed() {
+        var handleToDestroy = 0L
+        if (closed) {
+            handleToDestroy = nativeHandle
+            nativeHandle = 0L
+            englishLoaded = false
+            hasAppliedLayout = false
+        }
+        nativeLock.unlock()
+        // Dekker post-unlock re-check: closes the narrow window where close() set closed=true
+        // and observed tryLock()==false between our pre-unlock read of closed and unlock().
+        if (handleToDestroy == 0L && closed && nativeHandle != 0L) {
+            nativeLock.lock()
+            try {
+                if (closed) {
+                    handleToDestroy = nativeHandle
+                    nativeHandle = 0L
+                    englishLoaded = false
+                    hasAppliedLayout = false
+                }
+            } finally {
+                nativeLock.unlock()
+            }
+        }
+        if (handleToDestroy != 0L) {
+            nativeDestroy(handleToDestroy)
+        }
+    }
+
     private data class NormalizedSwipe(
         val coords: FloatArray,
         val mask: ByteArray,
@@ -46,8 +81,11 @@ class RomajiGlideNativeEngine(
     )
 
     fun ensureLoaded(): Boolean {
+        if (closed) return false
         if (nativeHandle != 0L) return true
-        synchronized(nativeLock) {
+        nativeLock.lock()
+        try {
+            if (closed) return false
             if (nativeHandle != 0L) return true
             if (loadAttempted) return false
             loadAttempted = true
@@ -59,6 +97,7 @@ class RomajiGlideNativeEngine(
                 val assets = appContext.assets
                 val sgmBytes = assets.open(ASSET_SGM_PATH).use { it.readBytes() }
                 val slmBytes = assets.open(ASSET_SLM_PATH).use { it.readBytes() }
+                if (closed) return false
                 val handle = nativeCreate(sgmBytes, slmBytes)
                 if (handle == 0L) {
                     Timber.e("RomajiGlideNativeEngine: nativeCreate returned 0.")
@@ -71,20 +110,24 @@ class RomajiGlideNativeEngine(
                         sgmBytes.size,
                         slmBytes.size,
                     )
-                    true
+                    !closed
                 }
             } catch (error: Throwable) {
                 Timber.e(error, "RomajiGlideNativeEngine failed to load assets.")
                 false
             }
+        } finally {
+            unlockAndCloseIfClosed()
         }
     }
 
     fun ensureEnglishLoaded(): Boolean {
-        if (!isBundledEnglishDictionaryActive()) return false
+        if (closed || !isBundledEnglishDictionaryActive()) return false
         if (englishLoaded && nativeHandle != 0L) return true
         if (!ensureLoaded()) return false
-        synchronized(nativeLock) {
+        nativeLock.lock()
+        try {
+            if (closed) return false
             if (englishLoaded && nativeHandle != 0L) return true
             if (englishLoadAttempted) return false
             englishLoadAttempted = true
@@ -92,6 +135,7 @@ class RomajiGlideNativeEngine(
             if (handle == 0L) return false
             return try {
                 val qgixBytes = appContext.assets.open(ASSET_ENGLISH_QGIX_PATH).use { it.readBytes() }
+                if (closed) return false
                 val ok = nativeLoadEnglishDictionary(handle, qgixBytes)
                 englishLoaded = ok
                 if (ok) {
@@ -99,11 +143,13 @@ class RomajiGlideNativeEngine(
                 } else {
                     Timber.e("RomajiGlideNativeEngine: nativeLoadEnglishDictionary failed.")
                 }
-                ok
+                ok && !closed
             } catch (error: Throwable) {
                 Timber.e(error, "RomajiGlideNativeEngine failed to load English QGIX asset.")
                 false
             }
+        } finally {
+            unlockAndCloseIfClosed()
         }
     }
 
@@ -166,20 +212,26 @@ class RomajiGlideNativeEngine(
         }
         val norm = normalizeSwipe(inputPointers, proximityInfo) ?: return emptyList()
 
-        val rows: Array<String> = synchronized(nativeLock) {
-            val handle = nativeHandle
-            if (handle == 0L) return emptyList()
-            if (!hasAppliedLayout || norm.layoutFingerprint != lastLayoutFingerprint) {
-                nativeSetLayout(handle, norm.coords, norm.mask)
-                lastLayoutFingerprint = norm.layoutFingerprint
-                hasAppliedLayout = true
+        val rows: Array<String> = run {
+            nativeLock.lock()
+            try {
+                if (closed) return emptyList()
+                val handle = nativeHandle
+                if (handle == 0L) return emptyList()
+                if (!hasAppliedLayout || norm.layoutFingerprint != lastLayoutFingerprint) {
+                    nativeSetLayout(handle, norm.coords, norm.mask)
+                    lastLayoutFingerprint = norm.layoutFingerprint
+                    hasAppliedLayout = true
+                }
+                nativeDecodeSwipe(
+                    handle,
+                    norm.packedPoints,
+                    topK.coerceIn(1, 16),
+                    allowBundledEnglish && englishLoaded,
+                )
+            } finally {
+                unlockAndCloseIfClosed()
             }
-            nativeDecodeSwipe(
-                handle,
-                norm.packedPoints,
-                topK.coerceIn(1, 16),
-                allowBundledEnglish && englishLoaded,
-            )
         }
 
         val results = ArrayList<RomajiGlideReadingCandidate>(rows.size)
@@ -210,15 +262,21 @@ class RomajiGlideNativeEngine(
         if (!ensureEnglishLoaded()) return emptyList()
         val norm = normalizeSwipe(inputPointers, proximityInfo) ?: return emptyList()
 
-        val rows: Array<String> = synchronized(nativeLock) {
-            val handle = nativeHandle
-            if (handle == 0L || !englishLoaded) return emptyList()
-            if (!hasAppliedLayout || norm.layoutFingerprint != lastLayoutFingerprint) {
-                nativeSetLayout(handle, norm.coords, norm.mask)
-                lastLayoutFingerprint = norm.layoutFingerprint
-                hasAppliedLayout = true
+        val rows: Array<String> = run {
+            nativeLock.lock()
+            try {
+                if (closed) return emptyList()
+                val handle = nativeHandle
+                if (handle == 0L || !englishLoaded) return emptyList()
+                if (!hasAppliedLayout || norm.layoutFingerprint != lastLayoutFingerprint) {
+                    nativeSetLayout(handle, norm.coords, norm.mask)
+                    lastLayoutFingerprint = norm.layoutFingerprint
+                    hasAppliedLayout = true
+                }
+                nativeDecodeEnglishSwipe(handle, norm.packedPoints, topK.coerceIn(1, 16))
+            } finally {
+                unlockAndCloseIfClosed()
             }
-            nativeDecodeEnglishSwipe(handle, norm.packedPoints, topK.coerceIn(1, 16))
         }
 
         val results = ArrayList<EnglishGlideWordCandidate>(rows.size)
@@ -286,16 +344,27 @@ class RomajiGlideNativeEngine(
         return caseExpander.expand(baseCandidates, limit)
     }
 
-    fun close() {
-        synchronized(nativeLock) {
-            val handle = nativeHandle
-            nativeHandle = 0L
-            englishLoaded = false
-            hasAppliedLayout = false
-            if (handle != 0L) {
-                nativeDestroy(handle)
+    override fun close() {
+        closed = true
+        loadAttempted = true
+        englishLoadAttempted = true
+        if (nativeLock.tryLock()) {
+            val handleToDestroy: Long
+            try {
+                handleToDestroy = nativeHandle
+                nativeHandle = 0L
+                englishLoaded = false
+                hasAppliedLayout = false
+            } finally {
+                nativeLock.unlock()
+            }
+            if (handleToDestroy != 0L) {
+                nativeDestroy(handleToDestroy)
             }
         }
+        // If tryLock() returned false, the worker thread holding nativeLock will observe
+        // closed == true in unlockAndCloseIfClosed() (with Dekker post-unlock re-check) and
+        // immediately call nativeDestroy() off the main thread without blocking close().
     }
 
     private external fun nativeCreate(sgmBytes: ByteArray, slmBytes: ByteArray?): Long

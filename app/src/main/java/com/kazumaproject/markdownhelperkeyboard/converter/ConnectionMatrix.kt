@@ -84,7 +84,7 @@ object ConnectionMatrix {
                 cachedNativeHandle = 0L
                 h
             }
-            if (handleToRelease != 0L && ConverterNativeBridge.isAvailable) {
+            if (handleToRelease != 0L && ConverterNativeBridge.isNativeLibraryLoaded) {
                 runCatching { ConverterNativeBridge.nativeReleaseConnectionMatrix(handleToRelease) }
             }
         }
@@ -183,7 +183,7 @@ object ConnectionMatrix {
                 cachedNativeHandle = 0L
                 h
             }
-            if (handleToRelease != 0L && ConverterNativeBridge.isAvailable) {
+            if (handleToRelease != 0L && ConverterNativeBridge.isNativeLibraryLoaded) {
                 runCatching { ConverterNativeBridge.nativeReleaseConnectionMatrix(handleToRelease) }
             }
         }

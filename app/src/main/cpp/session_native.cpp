@@ -186,7 +186,7 @@ public:
     }
 
     void shrinkIfOversized() {
-        if (characters_.capacity() > 16384u) {
+        if (characters_.capacity() > 16384u || table_ids_.capacity() > 16384u) {
             characters_.clear(); characters_.shrink_to_fit(); characters_.reserve(2048);
             next_ids_.clear(); next_ids_.shrink_to_fit(); next_ids_.reserve(2048);
             contains_digit_.clear(); contains_digit_.shrink_to_fit(); contains_digit_.reserve(2048);
@@ -440,6 +440,13 @@ public:
             heap_[idx] = last_idx;
         }
         return result;
+    }
+
+    void shrinkIfOversized() {
+        if (heap_.capacity() > 8192u) {
+            heap_.clear();
+            heap_.shrink_to_fit();
+        }
     }
 
     size_t memoryBytes() const { return heap_.capacity() * 4; }
@@ -826,6 +833,23 @@ void NativeConversionSession::reset() {
     if (typo_search_out_.utf16_buf.capacity() > 32768u) {
         typo_search_out_.utf16_buf.shrink_to_fit();
     }
+    typo_bucket_offsets_.clear();
+    typo_bucket_indices_.clear();
+    if (typo_bucket_offsets_.capacity() > 1024u) {
+        typo_bucket_offsets_.shrink_to_fit();
+    }
+    if (typo_bucket_indices_.capacity() > 4096u) {
+        typo_bucket_indices_.shrink_to_fit();
+    }
+    ext_bucket_offsets_.clear();
+    ext_bucket_indices_.clear();
+    if (ext_bucket_offsets_.capacity() > 1024u) {
+        ext_bucket_offsets_.shrink_to_fit();
+    }
+    if (ext_bucket_indices_.capacity() > 4096u) {
+        ext_bucket_indices_.shrink_to_fit();
+    }
+    shrinkAStarIfOversized();
 }
 
 void NativeConversionSession::truncateTo(int32_t new_len) {
@@ -2427,6 +2451,10 @@ void NativeConversionSession::solveKBest(int32_t n_best, int32_t confluence_wind
     out.confluence_pos = stop_end_pos;
 
     auto& sc = *astar_;
+    struct SessionAStarShrinkGuard {
+        NativeConversionSession* self;
+        ~SessionAStarShrinkGuard() { self->shrinkAStarIfOversized(); }
+    } shrink_guard{this};
     sc.char_arena.reset();
     sc.state_table.clear();
     sc.heap.clear();
@@ -2677,6 +2705,10 @@ void NativeConversionSession::solveKBestUtf16(int32_t n_best, int32_t confluence
     out.confluence_pos = stop_end_pos;
 
     auto& sc = *astar_;
+    struct SessionAStarShrinkGuard {
+        NativeConversionSession* self;
+        ~SessionAStarShrinkGuard() { self->shrinkAStarIfOversized(); }
+    } shrink_guard{this};
     sc.char_arena.reset();
     sc.state_table.clear();
     sc.heap.clear();
@@ -2968,6 +3000,16 @@ void NativeConversionSession::shrinkAStarIfOversized() {
         astar_->pool.shrink_to_fit();
         astar_->pool.reserve(2048u);
     }
+    if (astar_->found_path_ids.bucket_count() > 1024u) {
+        std::unordered_set<int32_t>().swap(astar_->found_path_ids);
+    } else {
+        astar_->found_path_ids.clear();
+    }
+    if (astar_->path_tmp.capacity() > 1024u) {
+        astar_->path_tmp.clear();
+        astar_->path_tmp.shrink_to_fit();
+        astar_->path_tmp.reserve(160u);
+    }
     if (astar_->pending_paths.capacity() > 128u) {
         std::vector<AStarScratch::PendingPath>().swap(astar_->pending_paths);
     } else {
@@ -2977,11 +3019,26 @@ void NativeConversionSession::shrinkAStarIfOversized() {
             }
         }
     }
-    if (astar_->sys_pair_cache.bucket_count() > 2048u) {
-        std::unordered_map<uint64_t, uint8_t>().swap(astar_->sys_pair_cache);
+    if (astar_->pending_order.capacity() > 256u) {
+        astar_->pending_order.clear();
+        astar_->pending_order.shrink_to_fit();
     }
-    if (astar_->found_path_ids.bucket_count() > 1024u) {
-        std::unordered_set<int32_t>().swap(astar_->found_path_ids);
+    if (astar_->sys_ngram_views.capacity() > 256u) {
+        astar_->sys_ngram_views.clear();
+        astar_->sys_ngram_views.shrink_to_fit();
+    }
+    if (astar_->sys_query_buf.capacity() > 4096u) {
+        astar_->sys_query_buf.clear();
+        astar_->sys_query_buf.shrink_to_fit();
+    }
+    if (astar_->sys_record_buf.capacity() > 4096u) {
+        astar_->sys_record_buf.clear();
+        astar_->sys_record_buf.shrink_to_fit();
+    }
+    if (astar_->sys_pair_cache.bucket_count() > 1024u) {
+        std::unordered_map<uint64_t, uint8_t>().swap(astar_->sys_pair_cache);
+    } else {
+        astar_->sys_pair_cache.clear();
     }
     if (typo_bucket_indices_.capacity() > 4096u) {
         std::vector<int32_t>().swap(typo_bucket_indices_);
@@ -3282,6 +3339,10 @@ void NativeConversionSession::solveRich(
     out.confluence_pos = stop_end_pos;
 
     auto& sc = *astar_;
+    struct SessionAStarShrinkGuard {
+        NativeConversionSession* self;
+        ~SessionAStarShrinkGuard() { self->shrinkAStarIfOversized(); }
+    } shrink_guard{this};
     sc.char_arena.reset();
     sc.state_table.clear();
     sc.heap.clear();
@@ -4401,7 +4462,6 @@ void NativeConversionSession::solveRich(
         extractChunkLattice(chunk_top_path, tail_pred_active, out.chunk_lattice);
     }
 
-    shrinkAStarIfOversized();
     out.solve_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
 }
 

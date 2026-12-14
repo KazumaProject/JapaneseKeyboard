@@ -16,6 +16,8 @@ import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -87,7 +89,11 @@ class KanaKanjiConversionSession(
 
     private var measureNBestSelection = false
 
+    @Volatile
+    private var closed: Boolean = false
+
     override fun close() {
+        closed = true
         val verifierToClose = synchronized(verifierStateLock) {
             sessionClosed = true
             val existing = viterbiVerifierState
@@ -173,6 +179,8 @@ class KanaKanjiConversionSession(
 
     /** Phase 3 timer-free Live Conversion ON Step 1 (~27 us): returns 1-best Candidate + segments. */
     suspend fun queryBest1LivePreview(request: KanaKanjiQueryRequest): Candidate? = mutex.withLock {
+        currentCoroutineContext().ensureActive()
+        if (closed) return@withLock null
         engine.queryBest1LivePreview(
             input = request.input,
             incrementalSessionState = incrementalState,
@@ -197,6 +205,8 @@ class KanaKanjiConversionSession(
     }
 
     suspend fun query(request: KanaKanjiQueryRequest): KanaKanjiQueryResult = mutex.withLock {
+        currentCoroutineContext().ensureActive()
+        if (closed) return@withLock KanaKanjiQueryResult(candidates = emptyList())
         incrementalState?.beginQueryTransaction()
         try {
             val nBestCollector = NBestCandidateCollector(measureNBestSelection)

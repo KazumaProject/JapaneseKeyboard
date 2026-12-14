@@ -1247,17 +1247,24 @@ class FindPath(
         sessionState: SessionState? = null,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         originalInput: String? = null,
-    ): MutableList<Candidate> = backwardAStar(
-        originalInput = originalInput,
-        graph = graph,
-        length = length,
-        connectionMatrix = ConnectionMatrix.fromShortArray(connectionIds, connectionMatrixSize),
-        n = n,
-        beamWidth = beamWidth,
-        cancellationCheck = cancellationCheck,
-        sessionState = sessionState,
-        candidateSegmentCollector = candidateSegmentCollector,
-    )
+    ): MutableList<Candidate> {
+        val connectionMatrix = ConnectionMatrix.fromShortArray(connectionIds, connectionMatrixSize)
+        return try {
+            backwardAStar(
+                originalInput = originalInput,
+                graph = graph,
+                length = length,
+                connectionMatrix = connectionMatrix,
+                n = n,
+                beamWidth = beamWidth,
+                cancellationCheck = cancellationCheck,
+                sessionState = sessionState,
+                candidateSegmentCollector = candidateSegmentCollector,
+            )
+        } finally {
+            connectionMatrix.releaseNativeHandle()
+        }
+    }
 
     fun backwardAStar(
         graph: MutableMap<Int, MutableList<Node>>,
@@ -2513,21 +2520,28 @@ class FindPath(
         sessionState: SessionState? = null,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         originalInput: String? = null,
-    ): BunsetsuCandidateResult = backwardAStarWithBunsetsu(
-        originalInput = originalInput,
-        graph = graph,
-        length = length,
-        connectionMatrix = ConnectionMatrix.fromShortArray(connectionIds, connectionMatrixSize),
-        n = n,
-        beamWidth = beamWidth,
-        penaltyTrace = penaltyTrace,
-        forwardDpTrace = forwardDpTrace,
-        boundaryTrace = boundaryTrace,
-        candidateTrace = candidateTrace,
-        cancellationCheck = cancellationCheck,
-        sessionState = sessionState,
-        candidateSegmentCollector = candidateSegmentCollector,
-    )
+    ): BunsetsuCandidateResult {
+        val connectionMatrix = ConnectionMatrix.fromShortArray(connectionIds, connectionMatrixSize)
+        return try {
+            backwardAStarWithBunsetsu(
+                originalInput = originalInput,
+                graph = graph,
+                length = length,
+                connectionMatrix = connectionMatrix,
+                n = n,
+                beamWidth = beamWidth,
+                penaltyTrace = penaltyTrace,
+                forwardDpTrace = forwardDpTrace,
+                boundaryTrace = boundaryTrace,
+                candidateTrace = candidateTrace,
+                cancellationCheck = cancellationCheck,
+                sessionState = sessionState,
+                candidateSegmentCollector = candidateSegmentCollector,
+            )
+        } finally {
+            connectionMatrix.releaseNativeHandle()
+        }
+    }
 
     fun backwardAStarWithBunsetsu(
         graph: MutableMap<Int, MutableList<Node>>,

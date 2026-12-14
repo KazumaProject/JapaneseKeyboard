@@ -51,10 +51,16 @@ struct DeadlineAbortState {
 };
 
 inline bool is_revision_cancelled(const DeadlineAbortState & state) {
-    if (state.cancel_revision == nullptr || state.expected_revision <= 0) {
+    if (state.cancel_revision == nullptr) {
         return false;
     }
     const int64_t cur = state.cancel_revision->load(std::memory_order_relaxed);
+    if (cur == INT64_MAX) {
+        return true;
+    }
+    if (state.expected_revision <= 0) {
+        return false;
+    }
     return cur > 0 && cur != state.expected_revision;
 }
 
@@ -818,7 +824,7 @@ ScoreResult FimReranker::score_with_metrics(
     DeadlineAbortState abort_state;
     abort_state.cancel_revision = cancel_revision;
     abort_state.expected_revision = expected_revision;
-    const bool has_cancel_check = (cancel_revision != nullptr && expected_revision > 0);
+    const bool has_cancel_check = (cancel_revision != nullptr);
     if (has_cancel_check && is_revision_cancelled(abort_state)) {
         result.timed_out = true;
         result.scores = make_baseline_fallback_scores(candidates.size());

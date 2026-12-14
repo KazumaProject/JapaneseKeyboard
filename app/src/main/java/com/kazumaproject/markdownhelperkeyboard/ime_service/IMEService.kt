@@ -2259,13 +2259,26 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val textMacroExecutionRequestId = AtomicLong(0L)
     private var selectionActionSession: SelectionActionSession? = null
     @Volatile
-    private var flickTypoCorrectorInstance: KanaTypoCorrector? = null
+    private var serviceDestroyed: Boolean = false
     @Volatile
-    private var candidateRerankerInitialized: Boolean = false
-    private val candidateReranker: CandidateReranker by lazy {
-        candidateRerankerInitialized = true
-        CandidateRerankerProvider.create(applicationContext)
-    }
+    private var flickTypoCorrectorInstance: KanaTypoCorrector? = null
+    private val candidateRerankerLock = Any()
+    @Volatile
+    private var candidateRerankerInstance: CandidateReranker? = null
+    private val candidateReranker: CandidateReranker
+        get() {
+            candidateRerankerInstance?.let { return it }
+            if (serviceDestroyed) return CandidateReranker.NO_OP
+            return synchronized(candidateRerankerLock) {
+                candidateRerankerInstance ?: if (serviceDestroyed) {
+                    CandidateReranker.NO_OP
+                } else {
+                    CandidateRerankerProvider.create(applicationContext).also {
+                        candidateRerankerInstance = it
+                    }
+                }
+            }
+        }
     @Volatile
     private var latestChunkLatticeInput: String = ""
     @Volatile
@@ -2977,6 +2990,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var qwertySwitchNumberKeyWithoutNumberPreference: Boolean? = false
     private var qwertyGlideInputCoordinator: QwertyGlideInputCoordinator? = null
     private var activeGlideQwertyView: QWERTYKeyboardView? = null
+    private val romajiGlideLock = Any()
+    @Volatile
     private var romajiGlideNativeEngine: RomajiGlideNativeEngine? = null
     private val romajiGlideSegmentTracker = RomajiGlideSegmentTracker()
     private var suppressNextQwertyGlideSuggestionRefresh: Boolean = false
@@ -4058,7 +4073,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     )
 
     private fun startKanaKanjiEngineLoad() {
-        if (kanaKanjiEngineReady.isCompleted || kanaKanjiEngineLoadJob?.isActive == true) return
+        if (serviceDestroyed || kanaKanjiEngineReady.isCompleted || kanaKanjiEngineLoadJob?.isActive == true) return
         kanaKanjiEngineLoadJob = ioScope.launch {
             val startedAt = System.nanoTime()
             try {
@@ -4135,7 +4150,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                     }
                 }
+                if (serviceDestroyed) return@launch
                 withContext(Dispatchers.Main.immediate) {
+                    if (serviceDestroyed) return@withContext
                     kanaKanjiEngine = engine
                     if (shouldMarkRevisionSynced &&
                         dictionaryOverrideStore.currentRevision == syncedRevision &&
@@ -4147,13 +4164,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         lastAppliedEnglishReadingEnabled = syncedEnglishReadingEnabled
                     }
                 }
+                if (serviceDestroyed) return@launch
                 kanaKanjiEngineReady.complete(engine)
                 Timber.d(
                     "KanaKanjiEngine core dictionary load complete: " +
                         "elapsed_ms=${(System.nanoTime() - startedAt) / 1_000_000.0} " +
                         "thread=${Thread.currentThread().name}"
                 )
-                runPostCoreStartupWarmup(engine)
+                if (!serviceDestroyed) {
+                    runPostCoreStartupWarmup(engine)
+                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (throwable: Throwable) {
@@ -4168,12 +4188,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * auxiliary models (KanaTypo, Nazuna GGUF copy/load) never contend with first-candidate I/O.
      */
     private suspend fun runPostCoreStartupWarmup(engine: KanaKanjiEngine) {
+        if (serviceDestroyed) return
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         runCatching { engine.prewarmNativeEngine() }
+        if (serviceDestroyed) {
+            com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+                .releaseAllSystemDictionaries()
+            return
+        }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         runCatching { LexicalEdgeScorerProvider.get(applicationContext).nativeHandle }
+        if (serviceDestroyed) return
         runCatching { userDictionaryRepository.warmConversionSnapshot() }
         runCatching { userTemplateRepository.warmSnapshot() }
         runCatching { textMacroRepository.warmEnabledByReadingSnapshot() }
         runCatching { learnRepository.warmAllBucketsSnapshot() }
+        if (serviceDestroyed) return
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (::dictionaryBinaryReader.isInitialized &&
             ::dictionaryOverrideStore.isInitialized &&
             ::dictionarySourceResolver.isInitialized &&
@@ -4181,22 +4212,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             dictionaryBinaryReader.hasEnabledOptionalBundledCategories()
         ) {
             withContext(Dispatchers.Main.immediate) {
-                applyDictionaryOverrideRevisionIfNeeded()
+                if (!serviceDestroyed) {
+                    applyDictionaryOverrideRevisionIfNeeded()
+                }
             }
         }
+        if (serviceDestroyed) return
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         prepareEnglishDictionaryCacheInBackground()
+        if (serviceDestroyed) return
         if (CandidateRerankerProvider.isSupported && enableTypoCorrectionJapaneseFlickKeyboardPreference == true) {
             try {
-                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm()
+                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK)?.prewarm()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
             }
         }
+        if (serviceDestroyed) return
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (CandidateRerankerProvider.isSupported && appPreference.enable_joint_ime_reranker_preference) {
             runCatching { candidateReranker.syncEnabled(true) }
         }
-        if (!isInputViewActive && !isInputViewShown) {
+        if (!serviceDestroyed && !isInputViewActive && !isInputViewShown) {
             scheduleIdleMemoryRelease()
         }
     }
@@ -4211,7 +4249,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun prepareEnglishDictionaryCacheInBackground() {
-        if (englishDictionaryCachePrepared ||
+        if (serviceDestroyed ||
+            englishDictionaryCachePrepared ||
             englishDictionaryCacheJob?.isActive == true ||
             !::dictionaryBinaryReader.isInitialized ||
             appPreference.english_prediction_enable_preference == false
@@ -5397,21 +5436,32 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun replaceKanaKanjiConversionSession(next: KanaKanjiConversionSession?) {
+        var rejectedNext: KanaKanjiConversionSession? = null
         val previous = synchronized(kanaKanjiConversionSessionLock) {
-            val old = kanaKanjiConversionSession
-            kanaKanjiConversionSession = next
-            old
+            if (next != null && serviceDestroyed) {
+                rejectedNext = next
+                val old = kanaKanjiConversionSession
+                kanaKanjiConversionSession = null
+                old
+            } else {
+                val old = kanaKanjiConversionSession
+                kanaKanjiConversionSession = next
+                old
+            }
         }
-        if (previous !== next) {
+        rejectedNext?.close()
+        if (previous !== next && previous !== rejectedNext) {
             previous?.close()
         }
     }
 
     private fun getOrCreateKanaKanjiConversionSession(
         engine: KanaKanjiEngine,
-    ): KanaKanjiConversionSession {
+    ): KanaKanjiConversionSession? {
+        if (serviceDestroyed) return null
         var createdNew: KanaKanjiConversionSession? = null
         val session = synchronized(kanaKanjiConversionSessionLock) {
+            if (serviceDestroyed) return@synchronized null
             kanaKanjiConversionSession ?: KanaKanjiConversionSession(
                 engine = engine,
                 backend = conversionBackend,
@@ -5443,6 +5493,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         backend: ConversionBackend,
         preserveActiveInput: Boolean = false,
     ) {
+        if (serviceDestroyed) return
         conversionBackend = backend
         val nextSession = KanaKanjiConversionSession(
             engine = kanaKanjiEngine,
@@ -5881,11 +5932,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentQwertyGlideCompositionText = null
             romajiGlideSegmentTracker.clear()
         }
-        if (qwertyRomajiGlideInputPreference || qwertyGlideInputPreference) {
+        if (!serviceDestroyed && (qwertyRomajiGlideInputPreference || qwertyGlideInputPreference)) {
             val engine = getOrCreateRomajiGlideEngine()
-            scope.launch(Dispatchers.IO) {
-                engine.ensureLoaded()
-                engine.ensureEnglishLoaded()
+            if (engine != null) {
+                scope.launch(Dispatchers.IO) {
+                    engine.ensureLoaded()
+                    engine.ensureEnglishLoaded()
+                }
             }
         }
         val dictionaryReloadWillConfigureGlide =
@@ -8344,17 +8397,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun scheduleIdleMemoryRelease() {
+        if (serviceDestroyed) return
         idleMemoryReleaseJob?.cancel()
         idleMemoryReleaseJob = ioScope.launch {
             delay(IDLE_MEMORY_RELEASE_DELAY_MS)
-            if (!isInputViewActive && !isInputViewShown) {
+            if (!serviceDestroyed && !isInputViewActive && !isInputViewShown) {
                 releaseIdleMemoryNow("idle_timeout")
             }
         }
     }
 
     private fun ensureFlickTypoCorrectorPrewarmedAsync() {
-        if (!CandidateRerankerProvider.isSupported ||
+        if (serviceDestroyed ||
+            !CandidateRerankerProvider.isSupported ||
             enableTypoCorrectionJapaneseFlickKeyboardPreference != true
         ) {
             return
@@ -8366,7 +8421,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         flickTypoPrewarmJob = ioScope.launch {
             try {
-                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm()
+                if (serviceDestroyed) return@launch
+                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK)?.prewarm()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -8377,6 +8433,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun cancelIdleMemoryReleaseAndPrewarm() {
         idleMemoryReleaseJob?.cancel()
         idleMemoryReleaseJob = null
+        if (serviceDestroyed) return
         // During cold start, Stage 2 warmup runs in startKanaKanjiEngineLoad() strictly after
         // kanaKanjiEngineReady completes so auxiliary models never contend with core startup.
         if (!kanaKanjiEngineReady.isCompleted ||
@@ -8391,11 +8448,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         idlePrewarmJob = ioScope.launch {
+            if (serviceDestroyed) return@launch
             try {
                 kanaKanjiEngine.prewarmNativeEngine()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
+            }
+            if (serviceDestroyed) {
+                com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+                    .releaseAllSystemDictionaries()
+                return@launch
             }
             ensureActive()
             if (CandidateRerankerProvider.isSupported &&
@@ -8403,12 +8466,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 flickTypoCorrectorInstance?.isInitialized != true
             ) {
                 try {
-                    getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).prewarm()
+                    getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK)?.prewarm()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
                 }
             }
+            if (serviceDestroyed) return@launch
             ensureActive()
             if (CandidateRerankerProvider.isSupported &&
                 appPreference.enable_joint_ime_reranker_preference &&
@@ -8434,8 +8498,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             flickTypoPrewarmJob = null
             job.cancelAndJoin()
         }
-        if (CandidateRerankerProvider.isSupported && candidateReranker.isReady) {
-            runCatching { candidateReranker.syncEnabled(false) }
+        if (CandidateRerankerProvider.isSupported) {
+            candidateRerankerInstance?.let { reranker ->
+                runCatching { reranker.syncEnabled(false) }
+            }
         }
         synchronized(kanaTypoCorrectorLock) {
             flickTypoCorrectorInstance?.close()
@@ -8454,19 +8520,40 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onDestroy() {
+        // Flip serviceDestroyed atomically under candidateRerankerLock and cancel background
+        // scopes/jobs BEFORE releasing native engines so in-flight startup warmup coroutines
+        // cannot lazily construct or re-create CandidateReranker, KanaTypoCorrector,
+        // RomajiGlideNativeEngine, or NativeSystemDictionary handles after teardown.
+        val rerankerToClose = synchronized(candidateRerankerLock) {
+            serviceDestroyed = true
+            val current = candidateRerankerInstance
+            candidateRerankerInstance = CandidateReranker.NO_OP
+            current
+        }
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewSelection.publish(null)
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardLayoutInflation.clear(this)
+        kanaKanjiEngineLoadJob?.cancel()
+        kanaKanjiEngineLoadJob = null
+        kanaKanjiEngineActivationJob?.cancel()
+        kanaKanjiEngineActivationJob = null
+        dictionaryOverrideApplyJob?.cancel()
+        dictionaryOverrideApplyJob = null
+        englishDictionaryCacheJob?.cancel()
+        englishDictionaryCacheJob = null
         idleMemoryReleaseJob?.cancel()
         idleMemoryReleaseJob = null
         idlePrewarmJob?.cancel()
         idlePrewarmJob = null
         flickTypoPrewarmJob?.cancel()
         flickTypoPrewarmJob = null
+        scope.cancel()
+        ioScope.cancel()
         if (::englishEngine.isInitialized) {
             englishEngine.setInteractiveGrammarWarmupListener(null)
         }
         beginZenzRerankRequest()
-        candidateReranker.unload()
+        rerankerToClose?.close()
+        replaceKanaKanjiConversionSession(null)
         com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
             .releaseAllSystemDictionaries()
         clearEnglishCorrection()
@@ -8622,8 +8709,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyGlideTrailFadeMsPreference = 280
         qwertyGlideTrailWidthDpPreference = 7.5f
         romajiGlideSegmentTracker.clear()
-        romajiGlideNativeEngine?.close()
-        romajiGlideNativeEngine = null
+        synchronized(romajiGlideLock) {
+            romajiGlideNativeEngine?.close()
+            romajiGlideNativeEngine = null
+        }
         qwertyRomajiShiftConversionPreference = null
         qwertyShowPopupWindowPreference = null
         qwertyEnableFlickUpPreference = null
@@ -24142,10 +24231,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         refreshReconversionUi()
     }
 
-    private fun getOrCreateKanaTypoCorrector(mode: KanaTypoMode): KanaTypoCorrector {
+    private fun getOrCreateKanaTypoCorrector(mode: KanaTypoMode): KanaTypoCorrector? {
         check(mode == KanaTypoMode.FLICK) { "Only FLICK mode is enabled in pure-C++ v4 runtime" }
+        if (serviceDestroyed) return null
         flickTypoCorrectorInstance?.let { return it }
         return synchronized(kanaTypoCorrectorLock) {
+            if (serviceDestroyed) return@synchronized null
             flickTypoCorrectorInstance ?: KanaTypoCorrector.fromContext(
                 context = applicationContext,
                 assetDir = KanaTypoCorrector.FLICK_V4_ASSET_DIR,
@@ -24333,7 +24424,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         } else {
             try {
-                getOrCreateKanaTypoCorrector(mode).correctTopK(
+                getOrCreateKanaTypoCorrector(mode)?.correctTopK(
                     rawReading = insertString,
                     mode = mode,
                     spatialPriors = spatialPriors,
@@ -24378,7 +24469,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val inlineBranchCandidates = topK.candidates.take(inlineBranchCap)
         val inlineVerifyBeamWidth = minOf(conversionBeamWidth, 6)
 
-        val session = getOrCreateKanaKanjiConversionSession(engine)
+        val session = getOrCreateKanaKanjiConversionSession(engine) ?: return null
         val (originalConverted, evaluatedReadings) = withContext(kanaKanjiConversionDispatcher) {
             if (!shouldApplyCandidateResult(insertString, token)) {
                 return@withContext emptyList<Candidate>() to emptyList<ViterbiCorrectionVerifier.EvaluatedReading>()
@@ -26268,9 +26359,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // Lock-free cooperative cancellation into C++ Backward A*, Layer B, and Nazuna (~10 ns each)
         kanaKanjiConversionSession?.setCancelRevision(cancelRevision)
         flickTypoCorrectorInstance?.setCancelRevision(cancelRevision)
-        if (candidateRerankerInitialized) {
-            candidateReranker.setCancelRevision(cancelRevision)
-        }
+        candidateRerankerInstance?.setCancelRevision(cancelRevision)
     }
 
     private fun requestCandidateRefresh(
@@ -30117,23 +30206,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             limit: Int
                         ): List<Candidate> {
                             return if (currentQwertyRomajiModeForSession) {
-                                getOrCreateRomajiGlideEngine().getGlideCandidates(
+                                getOrCreateRomajiGlideEngine()?.getGlideCandidates(
                                     inputPointers = inputPointers,
                                     proximityInfo = proximityInfo,
                                     previousText = previousText,
                                     limit = limit
-                                )
+                                ).orEmpty()
                             } else {
                                 val useBundledEnglishGlide =
                                     !dictionarySourceResolver.shouldUseOverrideCategory(
                                         DictionaryCategory.ENGLISH
                                     )
                                 val neuralEnglish = if (useBundledEnglishGlide) {
-                                    getOrCreateRomajiGlideEngine().getEnglishGlideCandidates(
+                                    getOrCreateRomajiGlideEngine()?.getEnglishGlideCandidates(
                                         inputPointers = inputPointers,
                                         proximityInfo = proximityInfo,
                                         limit = limit
-                                    )
+                                    ).orEmpty()
                                 } else {
                                     emptyList()
                                 }
@@ -30820,8 +30909,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun getOrCreateRomajiGlideEngine(): RomajiGlideNativeEngine {
-        return romajiGlideNativeEngine ?: synchronized(this) {
+    private fun getOrCreateRomajiGlideEngine(): RomajiGlideNativeEngine? {
+        if (serviceDestroyed) return null
+        return romajiGlideNativeEngine ?: synchronized(romajiGlideLock) {
+            if (serviceDestroyed) return@synchronized null
             romajiGlideNativeEngine ?: RomajiGlideNativeEngine(
                 appContext = applicationContext,
                 isBundledEnglishDictionaryActive = {
@@ -33544,7 +33635,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ): AppliedLivePreview? {
         if (!canRunBest1LivePreviewFastPath(insertString, mode)) return null
         val engine = awaitKanaKanjiEngineOrNull() ?: return null
-        val session = getOrCreateKanaKanjiConversionSession(engine)
+        val session = getOrCreateKanaKanjiConversionSession(engine) ?: return null
         val corrections = CandidateCorrectionPolicy.resolve(
             queryMode = mode,
             keyboardMode = qwertyMode.value,
@@ -33645,7 +33736,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         return async(kanaTypoDispatcher) {
             try {
-                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK).correctTopK(
+                getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK)?.correctTopK(
                     rawReading = insertString,
                     mode = KanaTypoMode.FLICK,
                     spatialPriors = priors,
@@ -34759,6 +34850,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ?: return KanaKanjiQueryResult(candidates = emptyList())
         awaitSystemUserDictionaryLoad()
         val session = getOrCreateKanaKanjiConversionSession(engine)
+            ?: return KanaKanjiQueryResult(candidates = emptyList())
         val corrections = CandidateCorrectionPolicy.resolve(
             queryMode = mode,
             keyboardMode = qwertyMode.value,
