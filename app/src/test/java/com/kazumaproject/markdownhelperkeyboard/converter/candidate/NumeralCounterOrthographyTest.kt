@@ -485,4 +485,174 @@ class NumeralCounterOrthographyTest {
         println(report.toString())
         assertTrue("Numeral production mismatches:\n${failures.joinToString("\n")}", failures.isEmpty())
     }
+
+    @Test
+    fun projectSegmentsToSurfacePreservesMultiSegmentNumeralOrthographyAndBoundaries() {
+        // 1. Multi-segment clock time sentence: "四時五分に起きる" -> "4時5分に起きる"
+        val timeSegments = listOf(
+            CandidateConversionSegment(0, 2, "四時"),
+            CandidateConversionSegment(2, 5, "五分"),
+            CandidateConversionSegment(5, 6, "に"),
+            CandidateConversionSegment(6, 9, "起きる"),
+        )
+        val projectedTime = NumeralCounterOrthography.projectSegmentsToSurface(
+            siblingSurface = "四時五分に起きる",
+            siblingSegments = timeSegments,
+            targetSurface = "4時5分に起きる",
+            reading = "よじごふんにおきる",
+        )
+        assertEquals(
+            listOf(
+                CandidateConversionSegment(0, 2, "4時"),
+                CandidateConversionSegment(2, 5, "5分"),
+                CandidateConversionSegment(5, 6, "に"),
+                CandidateConversionSegment(6, 9, "起きる"),
+            ),
+            projectedTime,
+        )
+
+        // 2. Multi-segment numeral span straddling segment boundaries: 二 + 十 + 三 + 週間 -> 23 + 週間
+        val straddledSegments = listOf(
+            CandidateConversionSegment(0, 1, "二"),
+            CandidateConversionSegment(1, 4, "十"),
+            CandidateConversionSegment(4, 6, "三"),
+            CandidateConversionSegment(6, 11, "週間"),
+        )
+        val projectedStraddled = NumeralCounterOrthography.projectSegmentsToSurface(
+            siblingSurface = "二十三週間",
+            siblingSegments = straddledSegments,
+            targetSurface = "23週間",
+            reading = "にじゅうさんしゅうかん",
+        )
+        assertEquals(
+            listOf(
+                CandidateConversionSegment(0, 6, "23"),
+                CandidateConversionSegment(6, 11, "週間"),
+            ),
+            projectedStraddled,
+        )
+
+        // 3. Reverse projection Arabic -> Kanji
+        val reversed = NumeralCounterOrthography.projectSegmentsToSurface(
+            siblingSurface = "4時5分に起きる",
+            siblingSegments = projectedTime!!,
+            targetSurface = "四時五分に起きる",
+            reading = "よじごふんにおきる",
+        )
+        assertEquals(timeSegments, reversed)
+
+        // 4. normalize() projects Candidate.conversionSegments onto synthesized sibling
+        val kanjiWithSegs = cand("四時五分に起きる", score = 5000, yomi = "よじごふんにおきる", length = 9)
+            .copy(conversionSegments = timeSegments)
+        val normalized = NumeralCounterOrthography.normalize("よじごふんにおきる", listOf(kanjiWithSegs))
+        assertEquals("4時5分に起きる", normalized[0].string)
+        assertEquals(projectedTime, normalized[0].conversionSegments)
+        assertEquals("四時五分に起きる", normalized[1].string)
+        assertEquals(timeSegments, normalized[1].conversionSegments)
+    }
+
+    @Test
+    fun productionBunsetsuCollectorPreservesArabicNumeralSegmentsForMultiSegmentSentences() = runBlocking {
+        val engine = TestEngineFactory.create()
+        val userRepo = Mockito.mock(UserDictionaryRepository::class.java)
+        val config = PredictionConfig()
+
+        val cases = listOf(
+            "よじごふんにおきる" to "4時5分に起きる",
+            "よじにいきます" to "4時に行きます",
+            "いっしゅうかんまえ" to "1週間前",
+            "にしゅうかんかかります" to "2週間かかります",
+            "じゅうにねんまえ" to "12年前",
+            "くじにじゅっぷんにおきる" to "9時20分に起きる",
+        )
+        for ((reading, expectedArabic) in cases) {
+            val segmentCollector = LinkedHashMap<String, List<CandidateConversionSegment>>()
+            val result = engine.getCandidatesWithBunsetsuSeparation(
+                input = reading,
+                n = 16,
+                enabledDictionaryCategories = emptySet(),
+                userDictionaryRepository = userRepo,
+                learnRepository = null,
+                isOmissionSearchEnable = true,
+                enableTypoCorrectionJapaneseFlick = false,
+                typoCorrectionOffsetScore = 2500,
+                omissionSearchOffsetScore = 2000,
+                predictionConfig = config,
+                candidateSegmentCollector = segmentCollector,
+            )
+            assertEquals("Top candidate for $reading", expectedArabic, result.candidates.firstOrNull()?.string)
+            val projectedPath = segmentCollector[expectedArabic]
+            assertTrue(
+                "Missing conversion segment path for $expectedArabic ($reading); keys=${segmentCollector.keys}",
+                projectedPath != null && projectedPath.joinToString("") { it.output } == expectedArabic,
+            )
+            val splitPositions = result.splitPatternByCandidateString[expectedArabic]
+                ?: result.splitPatterns.firstOrNull().orEmpty()
+            val validEnds = projectedPath!!.mapTo(HashSet()) { it.inputEnd }
+            assertTrue(
+                "Split positions $splitPositions for $expectedArabic must align with projected segment ends $validEnds",
+                splitPositions.all { it in validEnds },
+            )
+            val snapshot = com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuConversionSnapshot(
+                input = reading,
+                candidates = result.candidates,
+                paths = segmentCollector,
+            )
+            val bunsetsuSegments = com.kazumaproject.markdownhelperkeyboard.ime_service.buildConvertedBunsetsuSegments(
+                input = reading,
+                splitPositions = splitPositions,
+                snapshot = snapshot,
+            )
+            assertEquals(
+                "Bunsetsu segments for $reading must preserve Arabic numeral surface $expectedArabic (splits=$splitPositions, path=$projectedPath)",
+                expectedArabic,
+                bunsetsuSegments.joinToString("") { it.displayText },
+            )
+        }
+
+        // Verify directly that normalizeNumeralBunsetsuCandidates filters stale internal split boundaries
+        // (e.g., [1, 4] inside 二+十+三) when multi-node Kanji numerals merge into a single Arabic segment ("23").
+        val kanjiSegments = listOf(
+            CandidateConversionSegment(0, 1, "二"),
+            CandidateConversionSegment(1, 4, "十"),
+            CandidateConversionSegment(4, 6, "三"),
+            CandidateConversionSegment(6, 11, "週間"),
+            CandidateConversionSegment(11, 13, "前"),
+        )
+        val collector = LinkedHashMap<String, List<CandidateConversionSegment>>().apply {
+            put("二十三週間前", kanjiSegments)
+        }
+        val normalizeMethod = engine.javaClass.getDeclaredMethod(
+            "normalizeNumeralBunsetsuCandidates",
+            String::class.java,
+            List::class.java,
+            Map::class.java,
+            MutableMap::class.java,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val normalizedPair = normalizeMethod.invoke(
+            engine,
+            "にじゅうさんしゅうかんまえ",
+            listOf(cand("二十三週間前", score = 5000, yomi = "にじゅうさんしゅうかんまえ", length = 13)),
+            mapOf("二十三週間前" to listOf(1, 4, 6, 11)),
+            collector,
+            true,
+        ) as Pair<List<Candidate>, Map<String, List<Int>>>
+        val normalizedCands = normalizedPair.first
+        val normalizedSplits = normalizedPair.second
+        assertEquals("23週間前", normalizedCands.first().string)
+        assertEquals(listOf(6, 11), normalizedSplits["23週間前"])
+        val snapshot23 = com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuConversionSnapshot(
+            input = "にじゅうさんしゅうかんまえ",
+            candidates = normalizedCands,
+            paths = collector,
+        )
+        val built23 = com.kazumaproject.markdownhelperkeyboard.ime_service.buildConvertedBunsetsuSegments(
+            input = "にじゅうさんしゅうかんまえ",
+            splitPositions = normalizedSplits["23週間前"]!!,
+            snapshot = snapshot23,
+        )
+        assertEquals(listOf("23", "週間", "前"), built23.map { it.displayText })
+    }
 }

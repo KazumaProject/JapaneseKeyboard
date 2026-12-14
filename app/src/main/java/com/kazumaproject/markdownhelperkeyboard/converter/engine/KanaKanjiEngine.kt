@@ -1633,15 +1633,16 @@ class KanaKanjiEngine {
             return candidates to splitPatternByCandidateString
         }
         val normalized = NumeralCounterOrthography.normalize(input, candidates)
-        if (normalized === candidates) {
+        if (normalized === candidates && splitPatternByCandidateString.isEmpty() && candidateSegmentCollector.isNullOrEmpty()) {
             return normalized to splitPatternByCandidateString
         }
         var updatedSplits: MutableMap<String, List<Int>>? = null
         for (cand in normalized) {
             val surface = cand.string
-            val needsSplit = surface !in splitPatternByCandidateString
+            val needsSplit = splitPatternByCandidateString.isNotEmpty() && surface !in splitPatternByCandidateString
             val needsSegs = candidateSegmentCollector != null && surface !in candidateSegmentCollector
             if (!needsSplit && !needsSegs) continue
+            if (!NumeralCounterOrthography.mayContainNumeralChar(surface)) continue
             val forms = NumeralCounterOrthography.extractNumeralForms(
                 text = surface,
                 reading = cand.yomi?.takeIf { it.isNotEmpty() } ?: input,
@@ -1651,17 +1652,34 @@ class KanaKanjiEngine {
                 forms.kanji -> forms.arabic
                 else -> continue
             }
+            var projectedSegs: List<CandidateConversionSegment>? = null
+            if (needsSegs && candidateSegmentCollector != null) {
+                val siblingSegs = candidateSegmentCollector[sibling]
+                if (siblingSegs != null) {
+                    val projected = NumeralCounterOrthography.projectSegmentsToSurface(
+                        siblingSurface = sibling,
+                        siblingSegments = siblingSegs,
+                        targetSurface = surface,
+                        reading = cand.yomi?.takeIf { it.isNotEmpty() } ?: input,
+                    )
+                    if (projected != null) {
+                        candidateSegmentCollector[surface] = projected
+                        projectedSegs = projected
+                    }
+                }
+            }
             if (needsSplit) {
                 val siblingSplits = splitPatternByCandidateString[sibling]
                 if (siblingSplits != null) {
+                    val targetSegs = projectedSegs ?: candidateSegmentCollector?.get(surface)
+                    val filteredSplits = if (targetSegs != null) {
+                        val validEnds = targetSegs.mapTo(HashSet(targetSegs.size * 2)) { it.inputEnd }
+                        siblingSplits.filter { it in validEnds }
+                    } else {
+                        siblingSplits
+                    }
                     val map = updatedSplits ?: LinkedHashMap(splitPatternByCandidateString).also { updatedSplits = it }
-                    map.putIfAbsent(surface, siblingSplits)
-                }
-            }
-            if (needsSegs && candidateSegmentCollector != null) {
-                val siblingSegs = candidateSegmentCollector[sibling]
-                if (siblingSegs != null && siblingSegs.size == 1) {
-                    candidateSegmentCollector[surface] = listOf(siblingSegs[0].copy(output = surface))
+                    map.putIfAbsent(surface, filteredSplits)
                 }
             }
         }
@@ -2636,7 +2654,12 @@ class KanaKanjiEngine {
             } else {
                 rawNBest
             }
-            NumeralCounterOrthography.normalize(input, promotedNBest)
+            normalizeNumeralBunsetsuCandidates(
+                input = input,
+                candidates = promotedNBest,
+                splitPatternByCandidateString = emptyMap(),
+                candidateSegmentCollector = candidateSegmentCollector,
+            ).first
         }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)
@@ -4279,7 +4302,12 @@ class KanaKanjiEngine {
             } else {
                 rawNBest
             }
-            NumeralCounterOrthography.normalize(input, promotedNBest)
+            normalizeNumeralBunsetsuCandidates(
+                input = input,
+                candidates = promotedNBest,
+                splitPatternByCandidateString = emptyMap(),
+                candidateSegmentCollector = candidateSegmentCollector,
+            ).first
         }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)
@@ -4972,7 +5000,12 @@ class KanaKanjiEngine {
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
             )
-            NumeralCounterOrthography.normalize(input, rawNBest)
+            normalizeNumeralBunsetsuCandidates(
+                input = input,
+                candidates = rawNBest,
+                splitPatternByCandidateString = emptyMap(),
+                candidateSegmentCollector = candidateSegmentCollector,
+            ).first
         }
         }
         nBestCandidateCollector?.collect(resultNBestFinalDeferred)

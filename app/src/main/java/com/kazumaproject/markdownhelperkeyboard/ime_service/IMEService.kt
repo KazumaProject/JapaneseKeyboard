@@ -943,6 +943,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var currentCandidateStripCandidates: List<Candidate> = emptyList()
     private var currentCandidateStripFullCandidates: List<Candidate> = emptyList()
     private var currentCandidateStripInput: String? = null
+    private var candidatePublishVersion: Long = 0L
     private var currentFloatingSuggestionsInput: String? = null
     private var staleCandidatesAwaitingEditorBoundaryRefresh = false
     private var staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
@@ -1515,6 +1516,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             commitInitialCandidates = commitInitialCandidates,
         )
         customScreenCandidateResult.value = input to candidates
+        candidatePublishVersion++
     }
 
     private fun refreshCandidateStripContent(
@@ -14910,14 +14912,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun dispatchMorseCommand(view: MorseKeyboardView, command: MorseCommand) {
         val main = mainLayoutBinding ?: return
         val beforeFlush = inputString.value
+        val priorPublishVersion = candidatePublishVersion
         if (command in setOf(MorseCommand.CONVERT, MorseCommand.COMMIT, MorseCommand.SPACE, MorseCommand.ENTER)) flushMorseRomaji()
         val text = inputString.value
         val candidates = suggestionAdapter?.suggestions ?: emptyList()
         when (command) {
             MorseCommand.DELETE -> handleDeleteKeyTap(text, candidates)
             MorseCommand.CONVERT -> {
-                if (text != beforeFlush && text.isNotBlank() && isDisplayedCandidateStaleForInput(text)) {
-                    launchDeferredSpaceConversionAfterFlush(main, text)
+                if (text != beforeFlush &&
+                    text.isNotBlank() &&
+                    (isDisplayedCandidateStaleForInput(text) || currentCandidateStripInput != text)
+                ) {
+                    launchDeferredSpaceConversionAfterFlush(main, text, priorPublishVersion)
                 } else {
                     handleSpaceKeyClick(false, text, candidates, main)
                 }
@@ -36117,9 +36123,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 }
                             }
                         } else {
+                            val priorPublishVersion = candidatePublishVersion
                             romajiConverter?.clear()
                             _inputString.update { insertStringEndWithN }
-                            launchDeferredSpaceConversionAfterFlush(mainView, insertStringEndWithN)
+                            launchDeferredSpaceConversionAfterFlush(
+                                mainView = mainView,
+                                flushedInput = insertStringEndWithN,
+                                priorPublishVersion = priorPublishVersion,
+                            )
                         }
                     }
 
@@ -36148,16 +36159,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun launchDeferredSpaceConversionAfterFlush(
         mainView: MainLayoutBinding,
         flushedInput: String,
+        priorPublishVersion: Long = candidatePublishVersion,
     ) {
+        if (suppressSuggestions && !shouldUseBunsetsuCursorMoveSession()) return
         val connection = currentInputConnection
         val rev = editorMutationRevision.current()
         scope.launch {
-            withTimeoutOrNull(500L) {
+            withTimeoutOrNull(1_000L) {
                 while (currentInputConnection === connection &&
                     editorMutationRevision.isCurrent(rev) &&
+                    currentInputModeForSession == InputMode.ModeJapanese &&
                     inputString.value == flushedInput &&
                     !isHenkan.get() &&
-                    isDisplayedCandidateStaleForInput(flushedInput)
+                    (isDisplayedCandidateStaleForInput(flushedInput) ||
+                        (currentCandidateStripInput != flushedInput &&
+                            !(candidatePublishVersion != priorPublishVersion &&
+                                customScreenCandidateResult.value?.first == flushedInput)))
                 ) {
                     delay(16)
                 }

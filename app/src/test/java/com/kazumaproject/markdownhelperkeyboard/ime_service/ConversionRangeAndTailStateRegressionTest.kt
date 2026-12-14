@@ -5324,4 +5324,67 @@ class ConversionRangeAndTailStateRegressionTest {
         )
         assertEquals("　", customDirectSpace)
     }
+
+    @Test
+    fun deferredSpaceConversionAfterFlushWaitsWhenCandidateStripInputIsNullAndConvertsOnPublish() {
+        startImmediateInputCollector()
+        val inputFlow = Reflect.getField<MutableStateFlow<String>>(service, "_inputString")
+        val tailRef = Reflect.getField<AtomicReference<String>>(service, "stringInTail")
+        val isHenkanRef = Reflect.getField<AtomicBoolean>(service, "isHenkan")
+        val adapter = SuggestionAdapter()
+        Reflect.setField(service, "suggestionAdapter", adapter)
+        val customResultFlow = Reflect.getField<MutableStateFlow<Pair<String, List<Candidate>>?>>(
+            service,
+            "customScreenCandidateResult",
+        )
+
+        editorState.reset()
+        Reflect.setField(service, "isLiveConversionEnable", false)
+        Reflect.setField(service, "bunsetsuSeparation", false)
+        Reflect.setField(service, "bunsetsuCursorMove", false)
+        Reflect.setField(service, "suppressSuggestions", false)
+        Reflect.setField(service, "currentInputModeForSession", InputMode.ModeJapanese)
+        Reflect.setField(service, "currentCandidateStripInput", null)
+        Reflect.setField(service, "currentCandidateStripCandidates", emptyList<Candidate>())
+        adapter.suggestions = emptyList()
+        customResultFlow.value = null
+        isHenkanRef.set(false)
+        tailRef.set("")
+        inputFlow.value = "ん"
+
+        val priorPublishVersion = Reflect.getField<Long>(service, "candidatePublishVersion")
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "launchDeferredSpaceConversionAfterFlush",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(String::class.java, "ん"),
+            ClassParameter.from(Long::class.javaPrimitiveType, priorPublishVersion),
+        )
+
+        // Advance Robolectric main looper by 64ms while candidates are still unpublished (strip=null, items=0).
+        // Previously isDisplayedCandidateStaleForInput("ん") returned false when strip==null, exiting at 0ms
+        // and silently dropping the Space press!
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(64))
+        assertFalse(
+            "Deferred space conversion must still be waiting while candidates are unpublished (strip=null)",
+            isHenkanRef.get(),
+        )
+
+        // Now publish candidates for "ん" (as CandidateRefreshCoordinator finishes ~100ms later).
+        val published = listOf(
+            Candidate("ん", 1.toByte(), 1.toUByte(), 0),
+            Candidate("ン", 1.toByte(), 1.toUByte(), 100),
+        )
+        Reflect.setField(service, "currentCandidateStripInput", "ん")
+        Reflect.setField(service, "currentCandidateStripCandidates", published)
+        adapter.suggestions = published
+        customResultFlow.value = "ん" to published
+        Reflect.setField(service, "candidatePublishVersion", priorPublishVersion + 1L)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(64))
+        assertTrue(
+            "Deferred space conversion must enter henkan as soon as candidates for flushed 'ん' publish",
+            isHenkanRef.get(),
+        )
+    }
 }
