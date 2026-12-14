@@ -836,7 +836,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
 
 JNIEXPORT jlong JNICALL
 Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeCreateConversionSession(
-    JNIEnv* /* env */,
+    JNIEnv* env,
     jobject /* thiz */,
     jlong dict_handle,
     jlong conn_handle,
@@ -847,7 +847,11 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jint beam_width,
     jboolean enable_omission,
     jint omission_offset_score,
-    jboolean keep_all_nodes
+    jboolean keep_all_nodes,
+    jboolean use_custom_ngram_rules,
+    jintArray j_ngram_rules_flat,
+    jlongArray j_ngram_word_hashes,
+    jintArray j_ngram_word_classes
 ) {
     auto* dict = reinterpret_cast<const NativeSystemDictionary*>(dict_handle);
     auto* conn = reinterpret_cast<const NativeConnectionMatrix*>(conn_handle);
@@ -857,7 +861,53 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     auto* mozc = reinterpret_cast<const NativeMozcSegmenter*>(mozc_segmenter_handle);
 
     auto* wrapper = new JniResidentSession();
-    wrapper->rules.initDefaultSumireRules();
+    if (use_custom_ngram_rules == JNI_TRUE) {
+        bool ok = true;
+        jint* flat = nullptr;
+        jlong* hashes = nullptr;
+        jint* classes = nullptr;
+        int32_t rule_count = 0;
+        int32_t word_count = 0;
+        if (j_ngram_rules_flat) {
+            const jsize flen = env->GetArrayLength(j_ngram_rules_flat);
+            if (flen >= 17) {
+                rule_count = static_cast<int32_t>(flen / 17);
+                flat = env->GetIntArrayElements(j_ngram_rules_flat, nullptr);
+                if (!flat) ok = false;
+            }
+        }
+        if (ok && j_ngram_word_hashes && j_ngram_word_classes) {
+            const jsize hlen = env->GetArrayLength(j_ngram_word_hashes);
+            const jsize clen = env->GetArrayLength(j_ngram_word_classes);
+            word_count = static_cast<int32_t>(std::min(hlen, clen));
+            if (word_count > 0) {
+                hashes = env->GetLongArrayElements(j_ngram_word_hashes, nullptr);
+                if (!hashes) ok = false;
+                if (ok) {
+                    classes = env->GetIntArrayElements(j_ngram_word_classes, nullptr);
+                    if (!classes) ok = false;
+                }
+            }
+        }
+        if (ok) {
+            wrapper->rules.setRulesWithWords(
+                reinterpret_cast<const int32_t*>(flat),
+                rule_count,
+                reinterpret_cast<const uint64_t*>(hashes),
+                reinterpret_cast<const int32_t*>(classes),
+                word_count
+            );
+        }
+        if (classes) env->ReleaseIntArrayElements(j_ngram_word_classes, classes, JNI_ABORT);
+        if (hashes) env->ReleaseLongArrayElements(j_ngram_word_hashes, hashes, JNI_ABORT);
+        if (flat) env->ReleaseIntArrayElements(j_ngram_rules_flat, flat, JNI_ABORT);
+        if (!ok) {
+            delete wrapper;
+            return 0L;
+        }
+    } else {
+        wrapper->rules.initDefaultSumireRules();
+    }
     wrapper->session = std::make_unique<NativeConversionSession>(
         dict, conn, lex, vocab, &wrapper->rules
     );
@@ -929,7 +979,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jintArray j_ext_tango_len,
     jcharArray j_ext_yomi_u16,
     jintArray j_ext_yomi_off,
-    jintArray j_ext_yomi_len
+    jintArray j_ext_yomi_len,
+    jshortArray j_ext_cat_ids
 ) {
     auto* wrapper = reinterpret_cast<JniResidentSession*>(handle);
     if (!wrapper || !wrapper->session || !j_input_utf16) return -1;
@@ -943,9 +994,16 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jint* typo_offsets = nullptr;
     jchar* typo_ch = nullptr;
     jint* typo_packed = nullptr;
+    const jsize typo_offsets_len = j_typo_offsets ? env->GetArrayLength(j_typo_offsets) : 0;
+    const jsize typo_ch_len = j_typo_ch ? env->GetArrayLength(j_typo_ch) : 0;
+    const jsize typo_packed_len = j_typo_packed ? env->GetArrayLength(j_typo_packed) : 0;
     if (ok && j_typo_offsets) {
-        typo_offsets = env->GetIntArrayElements(j_typo_offsets, nullptr);
-        if (!typo_offsets) ok = false;
+        if (j_enable_typo == JNI_TRUE && len >= 2 && typo_offsets_len < len + 1) {
+            ok = false;
+        } else {
+            typo_offsets = env->GetIntArrayElements(j_typo_offsets, nullptr);
+            if (!typo_offsets) ok = false;
+        }
     }
     if (ok && j_typo_ch) {
         typo_ch = env->GetCharArrayElements(j_typo_ch, nullptr);
@@ -954,6 +1012,15 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     if (ok && j_typo_packed) {
         typo_packed = env->GetIntArrayElements(j_typo_packed, nullptr);
         if (!typo_packed) ok = false;
+    }
+    if (ok && j_enable_typo == JNI_TRUE && len >= 2 && typo_offsets && typo_ch && typo_packed) {
+        const jint total_typo = typo_offsets[len];
+        if (total_typo < 0 || total_typo > typo_ch_len || total_typo > typo_packed_len) {
+            ok = false;
+        }
+        for (jsize p = 0; ok && p < len; ++p) {
+            if (typo_offsets[p] < 0 || typo_offsets[p] > typo_offsets[p + 1]) ok = false;
+        }
     }
 
     const bool has_ext = ok && (j_ext_end_pos != nullptr) && (env->GetArrayLength(j_ext_end_pos) > 0);
@@ -971,13 +1038,31 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jchar* ext_yomi_u16 = nullptr;
     jint* ext_yomi_off = nullptr;
     jint* ext_yomi_len = nullptr;
+    jshort* ext_cat_ids = nullptr;
     NativeConversionSession::ExternalNodeBatch ext_batch{};
     bool ext_valid = false;
     if (has_ext) {
         if (j_ext_spos && j_ext_len && j_ext_l && j_ext_r && j_ext_base_cost &&
             j_ext_flags && j_ext_corr_mask && j_ext_tango_u16 && j_ext_tango_off &&
             j_ext_tango_len && j_ext_yomi_u16 && j_ext_yomi_off && j_ext_yomi_len) {
-            ext_batch.count = static_cast<int32_t>(env->GetArrayLength(j_ext_end_pos));
+            const jsize ext_cnt = env->GetArrayLength(j_ext_end_pos);
+            const jsize tango_buf_len = env->GetArrayLength(j_ext_tango_u16);
+            const jsize yomi_buf_len = env->GetArrayLength(j_ext_yomi_u16);
+            if (env->GetArrayLength(j_ext_spos) < ext_cnt ||
+                env->GetArrayLength(j_ext_len) < ext_cnt ||
+                env->GetArrayLength(j_ext_l) < ext_cnt ||
+                env->GetArrayLength(j_ext_r) < ext_cnt ||
+                env->GetArrayLength(j_ext_base_cost) < ext_cnt ||
+                env->GetArrayLength(j_ext_flags) < ext_cnt ||
+                env->GetArrayLength(j_ext_corr_mask) < ext_cnt ||
+                env->GetArrayLength(j_ext_tango_off) < ext_cnt ||
+                env->GetArrayLength(j_ext_tango_len) < ext_cnt ||
+                env->GetArrayLength(j_ext_yomi_off) < ext_cnt ||
+                env->GetArrayLength(j_ext_yomi_len) < ext_cnt ||
+                (j_ext_cat_ids && env->GetArrayLength(j_ext_cat_ids) < ext_cnt)) {
+                ok = false;
+            }
+            ext_batch.count = static_cast<int32_t>(ext_cnt);
             if (ok) { ext_end_pos = env->GetIntArrayElements(j_ext_end_pos, nullptr); if (!ext_end_pos) ok = false; }
             if (ok) { ext_spos = env->GetIntArrayElements(j_ext_spos, nullptr); if (!ext_spos) ok = false; }
             if (ok) { ext_len = env->GetShortArrayElements(j_ext_len, nullptr); if (!ext_len) ok = false; }
@@ -992,6 +1077,19 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
             if (ok) { ext_yomi_u16 = env->GetCharArrayElements(j_ext_yomi_u16, nullptr); if (!ext_yomi_u16) ok = false; }
             if (ok) { ext_yomi_off = env->GetIntArrayElements(j_ext_yomi_off, nullptr); if (!ext_yomi_off) ok = false; }
             if (ok) { ext_yomi_len = env->GetIntArrayElements(j_ext_yomi_len, nullptr); if (!ext_yomi_len) ok = false; }
+            if (ok && j_ext_cat_ids) { ext_cat_ids = env->GetShortArrayElements(j_ext_cat_ids, nullptr); if (!ext_cat_ids) ok = false; }
+
+            if (ok) {
+                for (jsize ei = 0; ei < ext_cnt; ++ei) {
+                    if (ext_tango_off[ei] < 0 || ext_tango_len[ei] < 0 ||
+                        ext_tango_off[ei] > tango_buf_len - ext_tango_len[ei] ||
+                        ext_yomi_off[ei] < 0 || ext_yomi_len[ei] < 0 ||
+                        ext_yomi_off[ei] > yomi_buf_len - ext_yomi_len[ei]) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
 
             ext_valid = ok;
             if (ext_valid) {
@@ -1009,6 +1107,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
                 ext_batch.yomi_u16 = reinterpret_cast<const uint16_t*>(ext_yomi_u16);
                 ext_batch.yomi_offsets = reinterpret_cast<const int32_t*>(ext_yomi_off);
                 ext_batch.yomi_lens = reinterpret_cast<const int32_t*>(ext_yomi_len);
+                ext_batch.cat_ids = reinterpret_cast<const int16_t*>(ext_cat_ids);
             }
         } else {
             ok = false;
@@ -1045,6 +1144,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     if (ext_yomi_u16) env->ReleaseCharArrayElements(j_ext_yomi_u16, ext_yomi_u16, JNI_ABORT);
     if (ext_yomi_off) env->ReleaseIntArrayElements(j_ext_yomi_off, ext_yomi_off, JNI_ABORT);
     if (ext_yomi_len) env->ReleaseIntArrayElements(j_ext_yomi_len, ext_yomi_len, JNI_ABORT);
+    if (ext_cat_ids) env->ReleaseShortArrayElements(j_ext_cat_ids, ext_cat_ids, JNI_ABORT);
     if (typo_offsets) env->ReleaseIntArrayElements(j_typo_offsets, typo_offsets, JNI_ABORT);
     if (typo_ch) env->ReleaseCharArrayElements(j_typo_ch, typo_ch, JNI_ABORT);
     if (typo_packed) env->ReleaseIntArrayElements(j_typo_packed, typo_packed, JNI_ABORT);
@@ -1205,7 +1305,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jint tail_pred_requested_n,
     jlong sys_ngram_handle,
     jint sys_ngram_return_limit,
-    jint homophone_requested_n
+    jint homophone_requested_n,
+    jboolean collect_chunk_lattice
 ) {
     auto* wrapper = reinterpret_cast<JniResidentSession*>(handle);
     if (!wrapper || !wrapper->session) return nullptr;
@@ -1224,57 +1325,102 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         res,
         static_cast<int32_t>(tail_pred_requested_n),
         static_cast<int32_t>(sys_ngram_return_limit),
-        static_cast<int32_t>(homophone_requested_n)
+        static_cast<int32_t>(homophone_requested_n),
+        collect_chunk_lattice == JNI_TRUE
     );
-    if (res.cancelled) return nullptr;
+    if (res.cancelled) {
+        res.shrinkIfOversized();
+        return nullptr;
+    }
 
     const jsize count = static_cast<jsize>(res.costs.size());
     jclass str_cls = g_string_cls ? g_string_cls : env->FindClass("java/lang/String");
+    if (!str_cls || env->ExceptionCheck()) {
+        if (!g_string_cls && str_cls) env->DeleteLocalRef(str_cls);
+        res.shrinkIfOversized();
+        return nullptr;
+    }
     jclass obj_cls = g_object_cls ? g_object_cls : env->FindClass("java/lang/Object");
-    if (!str_cls || !obj_cls) return nullptr;
-
-    jobjectArray j_surfaces = env->NewObjectArray(count, str_cls, nullptr);
-    jobjectArray j_yomis = env->NewObjectArray(count, str_cls, nullptr);
-    jintArray j_meta = env->NewIntArray(count * 5);
-    if (!j_surfaces || !j_yomis || !j_meta) return nullptr;
-
-    std::vector<jint> meta(static_cast<size_t>(count) * 5u);
-    for (jsize i = 0; i < count; ++i) {
-        const int32_t s0 = res.surface_offsets[static_cast<size_t>(i)];
-        const int32_t s1 = res.surface_offsets[static_cast<size_t>(i + 1)];
-        jstring s = env->NewString(reinterpret_cast<const jchar*>(res.surface_u16.data() + s0), static_cast<jsize>(s1 - s0));
-        env->SetObjectArrayElement(j_surfaces, i, s);
-        env->DeleteLocalRef(s);
-
-        const int32_t y0 = res.yomi_offsets[static_cast<size_t>(i)];
-        const int32_t y1 = res.yomi_offsets[static_cast<size_t>(i + 1)];
-        jstring y = env->NewString(reinterpret_cast<const jchar*>(res.yomi_u16.data() + y0), static_cast<jsize>(y1 - y0));
-        env->SetObjectArrayElement(j_yomis, i, y);
-        env->DeleteLocalRef(y);
-
-        meta[static_cast<size_t>(i) * 5u + 0u] = static_cast<jint>(res.costs[static_cast<size_t>(i)]);
-        meta[static_cast<size_t>(i) * 5u + 1u] =
-            (static_cast<jint>(res.left_ids[static_cast<size_t>(i)]) << 16) |
-            (static_cast<jint>(res.right_ids[static_cast<size_t>(i)]) & 0xFFFF);
-        meta[static_cast<size_t>(i) * 5u + 2u] = static_cast<jint>(res.source_masks[static_cast<size_t>(i)]);
-        meta[static_cast<size_t>(i) * 5u + 3u] = static_cast<jint>(res.correction_masks[static_cast<size_t>(i)]);
-        const jint tail_inc_bit = res.tail_incomplete[static_cast<size_t>(i)] ? 1 : 0;
-        const uint8_t sys_flags = (i < static_cast<jsize>(res.sys_ngram_matched.size()))
-            ? res.sys_ngram_matched[static_cast<size_t>(i)]
-            : 0;
-        // Bit 0: tailIncomplete, Bit 1: systemNgramMatched (bit 0 of sys_flags), Bit 2: standaloneUnigramMatched (bit 1 of sys_flags)
-        const jint sys_hit_bits = (static_cast<jint>(sys_flags & 3u) << 1);
-        meta[static_cast<size_t>(i) * 5u + 4u] = tail_inc_bit | sys_hit_bits;
-    }
-    if (count > 0) {
-        env->SetIntArrayRegion(j_meta, 0, count * 5, meta.data());
+    if (!obj_cls || env->ExceptionCheck()) {
+        if (!g_string_cls) env->DeleteLocalRef(str_cls);
+        if (!g_object_cls && obj_cls) env->DeleteLocalRef(obj_cls);
+        res.shrinkIfOversized();
+        return nullptr;
     }
 
+    bool ok = true;
+    jobjectArray j_surfaces = nullptr;
+    jobjectArray j_yomis = nullptr;
+    jintArray j_meta = nullptr;
     jintArray j_splits = nullptr;
-    if (collect_splits == JNI_TRUE) {
+    jobjectArray j_segs_pack = nullptr;
+    jlongArray j_stats = nullptr;
+    jintArray j_unique_splits = nullptr;
+    jintArray j_cand_cats = nullptr;
+    jobjectArray j_chunk_lattice = nullptr;
+    jobjectArray ret = nullptr;
+
+    j_surfaces = env->NewObjectArray(count, str_cls, nullptr);
+    if (!j_surfaces || env->ExceptionCheck()) ok = false;
+    if (ok) {
+        j_yomis = env->NewObjectArray(count, str_cls, nullptr);
+        if (!j_yomis || env->ExceptionCheck()) ok = false;
+    }
+    if (ok) {
+        j_meta = env->NewIntArray(count * 5);
+        if (!j_meta || env->ExceptionCheck()) ok = false;
+    }
+
+    if (ok) {
+        std::vector<jint> meta(static_cast<size_t>(count) * 5u);
+        for (jsize i = 0; i < count; ++i) {
+            const int32_t s0 = res.surface_offsets[static_cast<size_t>(i)];
+            const int32_t s1 = res.surface_offsets[static_cast<size_t>(i + 1)];
+            jstring s = env->NewString(reinterpret_cast<const jchar*>(res.surface_u16.data() + s0), static_cast<jsize>(s1 - s0));
+            if (!s || env->ExceptionCheck()) {
+                if (s) env->DeleteLocalRef(s);
+                ok = false;
+                break;
+            }
+            env->SetObjectArrayElement(j_surfaces, i, s);
+            env->DeleteLocalRef(s);
+
+            const int32_t y0 = res.yomi_offsets[static_cast<size_t>(i)];
+            const int32_t y1 = res.yomi_offsets[static_cast<size_t>(i + 1)];
+            jstring y = env->NewString(reinterpret_cast<const jchar*>(res.yomi_u16.data() + y0), static_cast<jsize>(y1 - y0));
+            if (!y || env->ExceptionCheck()) {
+                if (y) env->DeleteLocalRef(y);
+                ok = false;
+                break;
+            }
+            env->SetObjectArrayElement(j_yomis, i, y);
+            env->DeleteLocalRef(y);
+
+            meta[static_cast<size_t>(i) * 5u + 0u] = static_cast<jint>(res.costs[static_cast<size_t>(i)]);
+            meta[static_cast<size_t>(i) * 5u + 1u] =
+                (static_cast<jint>(res.left_ids[static_cast<size_t>(i)]) << 16) |
+                (static_cast<jint>(res.right_ids[static_cast<size_t>(i)]) & 0xFFFF);
+            meta[static_cast<size_t>(i) * 5u + 2u] = static_cast<jint>(res.source_masks[static_cast<size_t>(i)]);
+            meta[static_cast<size_t>(i) * 5u + 3u] = static_cast<jint>(res.correction_masks[static_cast<size_t>(i)]);
+            const jint tail_inc_bit = res.tail_incomplete[static_cast<size_t>(i)] ? 1 : 0;
+            const uint8_t sys_flags = (i < static_cast<jsize>(res.sys_ngram_matched.size()))
+                ? res.sys_ngram_matched[static_cast<size_t>(i)]
+                : 0;
+            // Bit 0: tailIncomplete, Bit 1: systemNgramMatched (bit 0 of sys_flags), Bit 2: standaloneUnigramMatched (bit 1 of sys_flags)
+            const jint sys_hit_bits = (static_cast<jint>(sys_flags & 3u) << 1);
+            meta[static_cast<size_t>(i) * 5u + 4u] = tail_inc_bit | sys_hit_bits;
+        }
+        if (ok && count > 0) {
+            env->SetIntArrayRegion(j_meta, 0, count * 5, meta.data());
+        }
+    }
+
+    if (ok && collect_splits == JNI_TRUE) {
         const jsize split_flat_len = static_cast<jsize>(res.split_offsets.size() + res.split_positions.size());
         j_splits = env->NewIntArray(split_flat_len);
-        if (j_splits && split_flat_len > 0) {
+        if (!j_splits || env->ExceptionCheck()) {
+            ok = false;
+        } else if (split_flat_len > 0) {
             env->SetIntArrayRegion(j_splits, 0, static_cast<jsize>(res.split_offsets.size()),
                                    reinterpret_cast<const jint*>(res.split_offsets.data()));
             if (!res.split_positions.empty()) {
@@ -1285,13 +1431,18 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         }
     }
 
-    jobjectArray j_segs_pack = nullptr;
-    if (collect_segments == JNI_TRUE) {
+    if (ok && collect_segments == JNI_TRUE) {
         const jsize total_segs = static_cast<jsize>(res.seg_spos.size());
         const jsize bounds_len = static_cast<jsize>(res.cand_seg_offsets.size()) + total_segs * 3;
         jintArray j_bounds = env->NewIntArray(bounds_len);
-        jobjectArray j_seg_strs = env->NewObjectArray(total_segs, str_cls, nullptr);
-        if (j_bounds && j_seg_strs) {
+        jobjectArray j_seg_strs = nullptr;
+        if (!j_bounds || env->ExceptionCheck()) {
+            ok = false;
+        } else {
+            j_seg_strs = env->NewObjectArray(total_segs, str_cls, nullptr);
+            if (!j_seg_strs || env->ExceptionCheck()) ok = false;
+        }
+        if (ok) {
             env->SetIntArrayRegion(j_bounds, 0, static_cast<jsize>(res.cand_seg_offsets.size()),
                                    reinterpret_cast<const jint*>(res.cand_seg_offsets.data()));
             if (total_segs > 0) {
@@ -1303,12 +1454,21 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
                     const int32_t t0 = res.seg_tango_offsets[static_cast<size_t>(si)];
                     const int32_t t1 = res.seg_tango_offsets[static_cast<size_t>(si + 1)];
                     jstring ts = env->NewString(reinterpret_cast<const jchar*>(res.seg_tango_u16.data() + t0), static_cast<jsize>(t1 - t0));
+                    if (!ts || env->ExceptionCheck()) {
+                        if (ts) env->DeleteLocalRef(ts);
+                        ok = false;
+                        break;
+                    }
                     env->SetObjectArrayElement(j_seg_strs, si, ts);
                     env->DeleteLocalRef(ts);
                 }
             }
+        }
+        if (ok) {
             j_segs_pack = env->NewObjectArray(2, obj_cls, nullptr);
-            if (j_segs_pack) {
+            if (!j_segs_pack || env->ExceptionCheck()) {
+                ok = false;
+            } else {
                 env->SetObjectArrayElement(j_segs_pack, 0, j_bounds);
                 env->SetObjectArrayElement(j_segs_pack, 1, j_seg_strs);
             }
@@ -1317,24 +1477,29 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         if (j_seg_strs) env->DeleteLocalRef(j_seg_strs);
     }
 
-    jlongArray j_stats = env->NewLongArray(5);
-    if (j_stats) {
-        jlong stats[5] = {
-            static_cast<jlong>(wrapper->last_search_ns),
-            static_cast<jlong>(wrapper->last_fwd_ns),
-            static_cast<jlong>(res.solve_ns),
-            static_cast<jlong>(res.confluence_pos),
-            static_cast<jlong>(wrapper->session->residentMemoryBytes())
-        };
-        env->SetLongArrayRegion(j_stats, 0, 5, stats);
+    if (ok) {
+        j_stats = env->NewLongArray(5);
+        if (!j_stats || env->ExceptionCheck()) {
+            ok = false;
+        } else {
+            jlong stats[5] = {
+                static_cast<jlong>(wrapper->last_search_ns),
+                static_cast<jlong>(wrapper->last_fwd_ns),
+                static_cast<jlong>(res.solve_ns),
+                static_cast<jlong>(res.confluence_pos),
+                static_cast<jlong>(wrapper->session->residentMemoryBytes())
+            };
+            env->SetLongArrayRegion(j_stats, 0, 5, stats);
+        }
     }
 
-    jintArray j_unique_splits = nullptr;
-    if (collect_splits == JNI_TRUE && res.unique_split_offsets.size() > 1) {
+    if (ok && collect_splits == JNI_TRUE && res.unique_split_offsets.size() > 1) {
         const jsize u_count = static_cast<jsize>(res.unique_split_offsets.size() - 1);
         const jsize u_flat_len = 1 + static_cast<jsize>(res.unique_split_offsets.size()) + static_cast<jsize>(res.unique_split_positions.size());
         j_unique_splits = env->NewIntArray(u_flat_len);
-        if (j_unique_splits) {
+        if (!j_unique_splits || env->ExceptionCheck()) {
+            ok = false;
+        } else {
             env->SetIntArrayRegion(j_unique_splits, 0, 1, &u_count);
             env->SetIntArrayRegion(j_unique_splits, 1, static_cast<jsize>(res.unique_split_offsets.size()),
                                    reinterpret_cast<const jint*>(res.unique_split_offsets.data()));
@@ -1346,25 +1511,135 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         }
     }
 
-    jobjectArray ret = env->NewObjectArray(7, obj_cls, nullptr);
-    if (ret) {
-        env->SetObjectArrayElement(ret, 0, j_surfaces);
-        env->SetObjectArrayElement(ret, 1, j_yomis);
-        env->SetObjectArrayElement(ret, 2, j_meta);
-        env->SetObjectArrayElement(ret, 3, j_splits);
-        env->SetObjectArrayElement(ret, 4, j_segs_pack);
-        env->SetObjectArrayElement(ret, 5, j_stats);
-        env->SetObjectArrayElement(ret, 6, j_unique_splits);
+    if (ok && !res.cand_cat_ids.empty() && res.cand_cat_offsets.size() == static_cast<size_t>(count + 1)) {
+        const jsize cat_flat_len = static_cast<jsize>(res.cand_cat_offsets.size() + res.cand_cat_ids.size());
+        j_cand_cats = env->NewIntArray(cat_flat_len);
+        if (!j_cand_cats || env->ExceptionCheck()) {
+            ok = false;
+        } else {
+            env->SetIntArrayRegion(j_cand_cats, 0, static_cast<jsize>(res.cand_cat_offsets.size()),
+                                   reinterpret_cast<const jint*>(res.cand_cat_offsets.data()));
+            env->SetIntArrayRegion(j_cand_cats, static_cast<jsize>(res.cand_cat_offsets.size()),
+                                   static_cast<jsize>(res.cand_cat_ids.size()),
+                                   reinterpret_cast<const jint*>(res.cand_cat_ids.data()));
+        }
     }
-    env->DeleteLocalRef(j_surfaces);
-    env->DeleteLocalRef(j_yomis);
-    env->DeleteLocalRef(j_meta);
+
+    if (ok && collect_chunk_lattice == JNI_TRUE && res.chunk_lattice.valid && !res.chunk_lattice.chunk_cand_offsets.empty()) {
+        const auto& cl = res.chunk_lattice;
+        const jsize cl_total = static_cast<jsize>(cl.chunk_cand_offsets.back());
+        jintArray j_cl_offsets = env->NewIntArray(static_cast<jsize>(cl.chunk_cand_offsets.size()));
+        jobjectArray j_cl_surfs = nullptr;
+        jobjectArray j_cl_yomis = nullptr;
+        jintArray j_cl_meta = nullptr;
+        jintArray j_cl_cats = nullptr;
+        if (!j_cl_offsets || env->ExceptionCheck()) ok = false;
+        if (ok) {
+            j_cl_surfs = env->NewObjectArray(cl_total, str_cls, nullptr);
+            if (!j_cl_surfs || env->ExceptionCheck()) ok = false;
+        }
+        if (ok) {
+            j_cl_yomis = env->NewObjectArray(cl_total, str_cls, nullptr);
+            if (!j_cl_yomis || env->ExceptionCheck()) ok = false;
+        }
+        if (ok) {
+            j_cl_meta = env->NewIntArray(static_cast<jsize>(cl.cand_meta.size()));
+            if (!j_cl_meta || env->ExceptionCheck()) ok = false;
+        }
+        if (ok && !cl.cand_cat_ids.empty() && cl.cand_cat_offsets.size() == static_cast<size_t>(cl_total + 1)) {
+            const jsize cl_cat_len = static_cast<jsize>(cl.cand_cat_offsets.size() + cl.cand_cat_ids.size());
+            j_cl_cats = env->NewIntArray(cl_cat_len);
+            if (!j_cl_cats || env->ExceptionCheck()) {
+                ok = false;
+            } else {
+                env->SetIntArrayRegion(j_cl_cats, 0, static_cast<jsize>(cl.cand_cat_offsets.size()),
+                                       reinterpret_cast<const jint*>(cl.cand_cat_offsets.data()));
+                env->SetIntArrayRegion(j_cl_cats, static_cast<jsize>(cl.cand_cat_offsets.size()),
+                                       static_cast<jsize>(cl.cand_cat_ids.size()),
+                                       reinterpret_cast<const jint*>(cl.cand_cat_ids.data()));
+            }
+        }
+        if (ok) {
+            env->SetIntArrayRegion(j_cl_offsets, 0, static_cast<jsize>(cl.chunk_cand_offsets.size()),
+                                   reinterpret_cast<const jint*>(cl.chunk_cand_offsets.data()));
+            if (!cl.cand_meta.empty()) {
+                env->SetIntArrayRegion(j_cl_meta, 0, static_cast<jsize>(cl.cand_meta.size()),
+                                       reinterpret_cast<const jint*>(cl.cand_meta.data()));
+            }
+            for (jsize ci = 0; ci < cl_total; ++ci) {
+                const int32_t s0 = cl.surface_offsets[static_cast<size_t>(ci)];
+                const int32_t s1 = cl.surface_offsets[static_cast<size_t>(ci + 1)];
+                jstring cs = env->NewString(reinterpret_cast<const jchar*>(cl.surface_u16.data() + s0), static_cast<jsize>(s1 - s0));
+                if (!cs || env->ExceptionCheck()) {
+                    if (cs) env->DeleteLocalRef(cs);
+                    ok = false;
+                    break;
+                }
+                env->SetObjectArrayElement(j_cl_surfs, ci, cs);
+                env->DeleteLocalRef(cs);
+
+                const int32_t y0 = cl.yomi_offsets[static_cast<size_t>(ci)];
+                const int32_t y1 = cl.yomi_offsets[static_cast<size_t>(ci + 1)];
+                jstring cy = env->NewString(reinterpret_cast<const jchar*>(cl.yomi_u16.data() + y0), static_cast<jsize>(y1 - y0));
+                if (!cy || env->ExceptionCheck()) {
+                    if (cy) env->DeleteLocalRef(cy);
+                    ok = false;
+                    break;
+                }
+                env->SetObjectArrayElement(j_cl_yomis, ci, cy);
+                env->DeleteLocalRef(cy);
+            }
+        }
+        if (ok) {
+            j_chunk_lattice = env->NewObjectArray(5, obj_cls, nullptr);
+            if (!j_chunk_lattice || env->ExceptionCheck()) {
+                ok = false;
+            } else {
+                env->SetObjectArrayElement(j_chunk_lattice, 0, j_cl_offsets);
+                env->SetObjectArrayElement(j_chunk_lattice, 1, j_cl_surfs);
+                env->SetObjectArrayElement(j_chunk_lattice, 2, j_cl_yomis);
+                env->SetObjectArrayElement(j_chunk_lattice, 3, j_cl_meta);
+                env->SetObjectArrayElement(j_chunk_lattice, 4, j_cl_cats);
+            }
+        }
+        if (j_cl_offsets) env->DeleteLocalRef(j_cl_offsets);
+        if (j_cl_surfs) env->DeleteLocalRef(j_cl_surfs);
+        if (j_cl_yomis) env->DeleteLocalRef(j_cl_yomis);
+        if (j_cl_meta) env->DeleteLocalRef(j_cl_meta);
+        if (j_cl_cats) env->DeleteLocalRef(j_cl_cats);
+    }
+
+    if (ok) {
+        ret = env->NewObjectArray(9, obj_cls, nullptr);
+        if (!ret || env->ExceptionCheck()) {
+            if (ret) {
+                env->DeleteLocalRef(ret);
+                ret = nullptr;
+            }
+        } else {
+            env->SetObjectArrayElement(ret, 0, j_surfaces);
+            env->SetObjectArrayElement(ret, 1, j_yomis);
+            env->SetObjectArrayElement(ret, 2, j_meta);
+            env->SetObjectArrayElement(ret, 3, j_splits);
+            env->SetObjectArrayElement(ret, 4, j_segs_pack);
+            env->SetObjectArrayElement(ret, 5, j_stats);
+            env->SetObjectArrayElement(ret, 6, j_unique_splits);
+            env->SetObjectArrayElement(ret, 7, j_cand_cats);
+            env->SetObjectArrayElement(ret, 8, j_chunk_lattice);
+        }
+    }
+    if (j_surfaces) env->DeleteLocalRef(j_surfaces);
+    if (j_yomis) env->DeleteLocalRef(j_yomis);
+    if (j_meta) env->DeleteLocalRef(j_meta);
     if (j_splits) env->DeleteLocalRef(j_splits);
     if (j_segs_pack) env->DeleteLocalRef(j_segs_pack);
     if (j_stats) env->DeleteLocalRef(j_stats);
     if (j_unique_splits) env->DeleteLocalRef(j_unique_splits);
+    if (j_cand_cats) env->DeleteLocalRef(j_cand_cats);
+    if (j_chunk_lattice) env->DeleteLocalRef(j_chunk_lattice);
     if (!g_string_cls) env->DeleteLocalRef(str_cls);
     if (!g_object_cls) env->DeleteLocalRef(obj_cls);
+    res.shrinkIfOversized();
     return ret;
 }
 
@@ -1384,7 +1659,11 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jlong handle
 ) {
     auto* wrapper = reinterpret_cast<JniResidentSession*>(handle);
-    if (wrapper && wrapper->session) wrapper->session->reset();
+    if (wrapper) {
+        if (wrapper->session) wrapper->session->reset();
+        wrapper->rich_scratch.clear();
+        wrapper->rich_scratch.shrinkIfOversized();
+    }
 }
 
 JNIEXPORT jobjectArray JNICALL

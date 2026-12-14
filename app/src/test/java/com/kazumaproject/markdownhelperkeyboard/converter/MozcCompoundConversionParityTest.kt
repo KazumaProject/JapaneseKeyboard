@@ -155,6 +155,7 @@ internal object TestEngineFactory {
         systemNgramDictionaryProvider: () -> com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary = {
             com.kazumaproject.markdownhelperkeyboard.converter.ngram.EmptySystemNgramDictionary
         },
+        ngramRuleScorerProvider: (() -> com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.NgramRuleScorer)? = null,
     ): KanaKanjiEngine {
         val englishEngine = mock<EnglishEngine>()
         whenever(englishEngine.getCandidates(any(), any())).thenReturn(emptyList<Candidate>())
@@ -202,7 +203,14 @@ internal object TestEngineFactory {
         return KanaKanjiEngine().also {
             it.buildEngine(
                 graphBuilder = GraphBuilder(),
-                findPath = FindPath(systemNgramDictionaryProvider = systemNgramDictionaryProvider),
+                findPath = if (ngramRuleScorerProvider != null) {
+                    FindPath(
+                        ngramRuleScorerProvider = ngramRuleScorerProvider,
+                        systemNgramDictionaryProvider = systemNgramDictionaryProvider,
+                    )
+                } else {
+                    FindPath(systemNgramDictionaryProvider = systemNgramDictionaryProvider)
+                },
                 connectionMatrix = connectionMatrix,
                 systemTangoTrie = system.tangoTrie,
                 systemYomiTrie = system.yomiTrie,

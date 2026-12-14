@@ -5410,17 +5410,33 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun getOrCreateKanaKanjiConversionSession(
         engine: KanaKanjiEngine,
     ): KanaKanjiConversionSession {
-        return synchronized(kanaKanjiConversionSessionLock) {
+        var createdNew: KanaKanjiConversionSession? = null
+        val session = synchronized(kanaKanjiConversionSessionLock) {
             kanaKanjiConversionSession ?: KanaKanjiConversionSession(
                 engine = engine,
                 backend = conversionBackend,
-            ).also { session ->
+            ).also { s ->
                 if (BuildConfig.DEBUG && conversionBackend == ConversionBackend.INCREMENTAL_SESSION) {
-                    session.enablePerformanceProbe()
+                    s.enablePerformanceProbe()
                 }
-                kanaKanjiConversionSession = session
+                val seedRev = maxOf(
+                    latestPropagatedCancelRevision.get(),
+                    candidateRefreshCoordinator.requests.value.cancelRevision,
+                )
+                if (seedRev != 0L) {
+                    s.setCancelRevision(seedRev)
+                }
+                kanaKanjiConversionSession = s
+                createdNew = s
             }
         }
+        if (createdNew != null) {
+            val postRev = latestPropagatedCancelRevision.get()
+            if (postRev != 0L) {
+                createdNew!!.setCancelRevision(postRev)
+            }
+        }
+        return session
     }
 
     private fun startKanaKanjiConversionSession(
@@ -5435,8 +5451,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (BuildConfig.DEBUG && backend == ConversionBackend.INCREMENTAL_SESSION) {
                 session.enablePerformanceProbe()
             }
+            val seedRev = maxOf(
+                latestPropagatedCancelRevision.get(),
+                candidateRefreshCoordinator.requests.value.cancelRevision,
+            )
+            if (seedRev != 0L) {
+                session.setCancelRevision(seedRev)
+            }
         }
         replaceKanaKanjiConversionSession(nextSession)
+        val postRev = latestPropagatedCancelRevision.get()
+        if (postRev != 0L) {
+            nextSession.setCancelRevision(postRev)
+        }
         val hasActiveInputOrRefresh = preserveActiveInput && (
             inputString.value.isNotEmpty() ||
                 candidateRefreshCoordinator.requests.value.flag != CandidateShowFlag.Idle
@@ -24341,13 +24368,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val inlineBranchCandidates = topK.candidates.take(inlineBranchCap)
         val inlineVerifyBeamWidth = minOf(conversionBeamWidth, 6)
 
+        val session = getOrCreateKanaKanjiConversionSession(engine)
         val (originalConverted, evaluatedReadings) = withContext(kanaKanjiConversionDispatcher) {
             if (!shouldApplyCandidateResult(insertString, token)) {
                 return@withContext emptyList<Candidate>() to emptyList<ViterbiCorrectionVerifier.EvaluatedReading>()
             }
             val baseConverted = cachedExactOriginal.ifEmpty {
-                runCatching {
-                    engine.getViterbiNBestOnly(
+                try {
+                    session.queryViterbiNBestOnly(
                         input = insertString,
                         n = 1,
                         enabledDictionaryCategories = enabledDictionaryCategories,
@@ -24360,7 +24388,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         beamWidth = inlineVerifyBeamWidth,
                         spatialPriors = if (flickTypoEnabled) spatialPriors else null,
                     )
-                }.getOrDefault(emptyList())
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Throwable) {
+                    emptyList()
+                }
             }
 
             val evaluated = ArrayList<ViterbiCorrectionVerifier.EvaluatedReading>(inlineBranchCandidates.size)
@@ -24368,8 +24400,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (!shouldApplyCandidateResult(insertString, token)) {
                     return@withContext emptyList<Candidate>() to emptyList<ViterbiCorrectionVerifier.EvaluatedReading>()
                 }
-                val converted = runCatching {
-                    engine.getViterbiNBestOnly(
+                val converted = try {
+                    session.queryViterbiNBestOnly(
                         input = rc.reading,
                         n = KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES,
                         enabledDictionaryCategories = enabledDictionaryCategories,
@@ -24381,7 +24413,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         omissionSearchOffsetScore = omissionOffsetScore,
                         beamWidth = inlineVerifyBeamWidth,
                     )
-                }.getOrDefault(emptyList())
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Throwable) {
+                    emptyList()
+                }
                 evaluated.add(
                     ViterbiCorrectionVerifier.EvaluatedReading(
                         readingCandidate = rc,
@@ -24413,8 +24449,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     val list = ArrayList<Pair<String, List<Candidate>>>(shortReadings.size)
                     for (sr in shortReadings) {
                         if (!shouldApplyCandidateResult(insertString, token)) return@withContext emptyList()
-                        val conv = runCatching {
-                            engine.getViterbiNBestOnly(
+                        val conv = try {
+                            session.queryViterbiNBestOnly(
                                 input = sr,
                                 n = KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES,
                                 enabledDictionaryCategories = enabledDictionaryCategories,
@@ -24426,7 +24462,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 omissionSearchOffsetScore = 1900,
                                 beamWidth = inlineVerifyBeamWidth,
                             )
-                        }.getOrDefault(emptyList())
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
                         list.add(sr to conv)
                     }
                     list
@@ -26205,7 +26245,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         var lastRequestInput: String = ""
     }
 
+    private val latestPropagatedCancelRevision = java.util.concurrent.atomic.AtomicLong(0L)
+
     private fun propagateCancelRevision(cancelRevision: Long) {
+        if (cancelRevision != 0L) {
+            var prev = latestPropagatedCancelRevision.get()
+            while (prev < cancelRevision && !latestPropagatedCancelRevision.compareAndSet(prev, cancelRevision)) {
+                prev = latestPropagatedCancelRevision.get()
+            }
+        }
         cancelPrelaunchedCoreQuery()
         // Lock-free cooperative cancellation into C++ Backward A*, Layer B, and Nazuna (~10 ns each)
         kanaKanjiConversionSession?.setCancelRevision(cancelRevision)
@@ -33460,10 +33508,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (liveConversionApplyDelayMillis() != 0L) return false
         val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
         if (bridge.disableResidentSessionForTest || !bridge.isAvailable) return false
-        if (enableTypoCorrectionJapaneseFlickKeyboardPreference == true || enabledDictionaryCategories.isNotEmpty()) return false
+        if (enabledDictionaryCategories.isNotEmpty()) return false
         if (SystemNgramRuntime.current().ruleCount != 0) return false
         if (appPreference.candidate_order_override_enable_preference == true) return false
-        if (predictionConfig.japanesePredictionEnabled && insertString.length >= 3) return false
+        if (predictionConfig.japanesePredictionEnabled && insertString.length >= 2) return false
         val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
             appPreference.enable_joint_ime_reranker_preference &&
             candidateReranker.isReady &&
@@ -33494,6 +33542,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             englishQwertyEnabled = enableTypoCorrectionQwertyEnglishKeyboardPreference == true,
             qwertyRomajiMode = currentQwertyRomajiModeForSession,
         )
+        val flickSpatialPriors = if (corrections.japaneseFlickEnabled) {
+            spatialTouchBuffer.buildPriorsForReading(
+                normalizedReading = insertString,
+                mode = KanaTypoMode.FLICK,
+            )
+        } else {
+            null
+        }
         val preview = withContext(kanaKanjiConversionDispatcher) {
             val t0 = System.nanoTime()
             val p = session.queryBest1LivePreview(
@@ -33514,6 +33570,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1900,
                     beamWidth = conversionBeamWidth,
                     predictionConfig = predictionConfig.copy(blockForEnglishGrammar = false),
+                    spatialPriors = flickSpatialPriors,
                     expectedRevision = expectedRevision.takeIf { it > 0L }
                         ?: candidateRefreshCoordinator.requests.value.cancelRevision,
                 )
