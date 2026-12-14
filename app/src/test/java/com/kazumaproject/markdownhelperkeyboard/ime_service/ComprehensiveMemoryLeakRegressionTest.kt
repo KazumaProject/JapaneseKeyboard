@@ -11,15 +11,24 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.net.Uri
+import android.os.Looper
 import android.os.PersistableBundle
 import android.view.ContextThemeWrapper
 import android.view.View
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import com.google.android.material.tabs.TabLayout
 import com.kazumaproject.core.data.clipboard.ClipboardItem
 import com.kazumaproject.core.data.clicked_symbol.SymbolMode
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardFileStore
+import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryItem
+import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ItemType
+import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
+import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
 import com.kazumaproject.markdownhelperkeyboard.converter.session.ConversionBackend
@@ -28,6 +37,7 @@ import com.kazumaproject.markdownhelperkeyboard.gemma.runtime.GemmaRuntimeClient
 import com.kazumaproject.markdownhelperkeyboard.gemma.runtime.IGemmaRuntime
 import com.kazumaproject.markdownhelperkeyboard.gemma.runtime.IGemmaRuntimeCallback
 import com.kazumaproject.markdownhelperkeyboard.ime_service.clipboard.ClipboardUtil
+import com.kazumaproject.markdownhelperkeyboard.ime_service.models.SymbolKeyboardState
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
 import com.kazumaproject.markdownhelperkeyboard.zenz.runtime.IZenzRuntime
@@ -60,6 +70,8 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.io.File
+import java.io.FileOutputStream
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -268,6 +280,122 @@ class ComprehensiveMemoryLeakRegressionTest {
         assertTrue(previewA.bitmap.width <= 256)
         assertTrue(previewA.bitmap.height <= 256)
         assertEquals(Color.BLUE, previewA.bitmap.getPixel(0, 0))
+    }
+
+    @Test
+    fun clipboardUtilGetPrimaryClipContentPreservesFullResolutionForSensitiveImage() {
+        val context = RuntimeEnvironment.getApplication()
+        val clipboardUtil = ClipboardUtil(context)
+        val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val imageFile = File(context.cacheDir, "sensitive_1024x512_${System.nanoTime()}.png")
+        try {
+            val source = Bitmap.createBitmap(1024, 512, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.GREEN)
+            }
+            FileOutputStream(imageFile).use { out ->
+                assertTrue(source.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+            val uri = Uri.fromFile(imageFile)
+            val sensitiveImageClip = ClipData.newUri(context.contentResolver, "SensitiveImage", uri).apply {
+                description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            clipboardManager.setPrimaryClip(sensitiveImageClip)
+            assertTrue(clipboardUtil.isPrimaryClipSensitive())
+
+            // Pasting path calls getPrimaryClipContent() and MUST preserve full 1024x512 resolution.
+            val pastedItem = clipboardUtil.getPrimaryClipContent() as ClipboardItem.Image
+            assertEquals(1024, pastedItem.bitmap.width)
+            assertEquals(512, pastedItem.bitmap.height)
+
+            // Preview snapshot path bounds sensitive image decoding while retaining isSensitive = true.
+            val previewSnapshot = clipboardUtil.getPrimaryClipPreviewSnapshot()
+            assertTrue(previewSnapshot.isSensitive)
+            val previewImage = previewSnapshot.item as ClipboardItem.Image
+            assertTrue(previewImage.bitmap.width <= 64)
+            assertTrue(previewImage.bitmap.height <= 64)
+        } finally {
+            imageFile.delete()
+        }
+    }
+
+    @Test
+    fun floatingSymbolKeyboardEmojiToClipboardTabLoadsHistoryItems() {
+        val service = newMinimalImeService()
+        try {
+            ReflectionHelpers.setField(
+                service,
+                "lifecycleRegistry",
+                LifecycleRegistry(service).apply { currentState = Lifecycle.State.RESUMED },
+            )
+            val themedContext = ContextThemeWrapper(
+                RuntimeEnvironment.getApplication(),
+                com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar,
+            )
+            val floatingSymbolView = CustomSymbolKeyboardView(themedContext)
+            val floatingBinding = mock<FloatingKeyboardLayoutBinding>()
+            ReflectionHelpers.setField(floatingBinding, "floatingSymbolKeyboard", floatingSymbolView)
+            val mainBinding = mock<MainLayoutBinding>()
+            ReflectionHelpers.setField(service, "floatingKeyboardBinding", floatingBinding)
+
+            // Configure floating symbol keyboard via IMEService.configureFloatingSymbolKeyboardView().
+            val configureMethod = IMEService::class.java.getDeclaredMethod(
+                "configureFloatingSymbolKeyboardView",
+                FloatingKeyboardLayoutBinding::class.java,
+                MainLayoutBinding::class.java,
+            ).apply { isAccessible = true }
+            configureMethod.invoke(service, floatingBinding, mainBinding)
+
+            // Seed 1 clipboard history item while currentClipboardItems cache is empty (post-idle state).
+            val historyItem = ClipboardHistoryItem(
+                id = 1L,
+                itemType = ItemType.TEXT,
+                preview = "floating-history-item",
+                contentPath = "",
+            )
+            ReflectionHelpers.setField(service, "latestVisibleClipboardEntities", listOf(historyItem))
+            ReflectionHelpers.setField(service, "currentClipboardItems", emptyList<ClipboardItem>())
+            ReflectionHelpers.setField(service, "loadedClipboardEntitiesSnapshot", emptyList<ClipboardHistoryItem>())
+
+            // Open floating symbol keyboard on EMOJI tab with empty clipboard cache.
+            val stateFlow = ReflectionHelpers.getField<MutableStateFlow<SymbolKeyboardState>>(
+                service,
+                "_keyboardSymbolViewState",
+            )
+            stateFlow.value = SymbolKeyboardState(isShown = true, mode = SymbolMode.EMOJI)
+
+            floatingSymbolView.setSymbolLists(
+                emojiList = emptyList(),
+                emoticons = emptyList(),
+                symbols = emptyList(),
+                clipBoardItems = emptyList(),
+                symbolsHistory = emptyList(),
+                symbolMode = SymbolMode.EMOJI,
+            )
+
+            // Switch tab: EMOJI -> CLIPBOARD on the floating symbol keyboard.
+            val modeTab = ReflectionHelpers.getField<TabLayout>(floatingSymbolView, "modeTab")
+            modeTab.getTabAt(SymbolMode.CLIPBOARD.ordinal)?.select()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            val loadedItems = ReflectionHelpers.getField<List<ClipboardItem>>(
+                floatingSymbolView,
+                "clipBoardItems",
+            )
+            assertEquals(1, loadedItems.size)
+            assertEquals("floating-history-item", (loadedItems.single() as ClipboardItem.Text).text)
+
+            val recycler = ReflectionHelpers.getField<RecyclerView>(floatingSymbolView, "recycler")
+            assertTrue(
+                "Switching from EMOJI to CLIPBOARD on floating symbol keyboard must populate RecyclerView (header + 1 item)",
+                (recycler.adapter?.itemCount ?: 0) >= 1,
+            )
+        } finally {
+            listOf("scope", "ioScope", "localFontScope").forEach {
+                ReflectionHelpers.getField<CoroutineScope>(service, it).cancel()
+            }
+        }
     }
 
     @Test

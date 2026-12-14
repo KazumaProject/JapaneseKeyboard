@@ -40,27 +40,40 @@ class ClipboardUtil(private val context: Context) {
 
     /**
      * クリップボードの主要なコンテンツとセンシティブフラグを同一の [ClipData] から原子的に取得します。
+     * [maxImageDimension] が null の場合、通常画像・機密画像ともに元解像度を保持します（貼り付け用途）。
+     * [sensitiveImageMaxDimension] はプレビュー監視用途など、機密画像の元解像度が不要な場合のみ明示指定します。
      */
-    fun getPrimaryClipSnapshot(maxImageDimension: Int? = null): PrimaryClipSnapshot {
+    fun getPrimaryClipSnapshot(
+        maxImageDimension: Int? = null,
+        sensitiveImageMaxDimension: Int? = null,
+    ): PrimaryClipSnapshot {
         if (!clipboard.hasPrimaryClip()) {
             return PrimaryClipSnapshot(ClipboardItem.Empty, isSensitive = false)
         }
         val clipData = clipboard.primaryClip
             ?: return PrimaryClipSnapshot(ClipboardItem.Empty, isSensitive = isPrimaryClipSensitive())
-        return extractPrimaryClipSnapshot(clipData, maxImageDimension)
+        return extractPrimaryClipSnapshot(
+            clipData = clipData,
+            maxImageDimension = maxImageDimension,
+            sensitiveImageMaxDimension = sensitiveImageMaxDimension,
+        )
     }
 
     fun getPrimaryClipPreviewSnapshot(maxImageDimension: Int = 256): PrimaryClipSnapshot {
-        return getPrimaryClipSnapshot(maxImageDimension = maxImageDimension)
+        return getPrimaryClipSnapshot(
+            maxImageDimension = maxImageDimension,
+            sensitiveImageMaxDimension = minOf(maxImageDimension, 64),
+        )
     }
 
     internal fun extractPrimaryClipSnapshot(
         clipData: ClipData,
         maxImageDimension: Int? = null,
+        sensitiveImageMaxDimension: Int? = null,
     ): PrimaryClipSnapshot {
         val isSensitive = isClipDescriptionSensitive(clipData.description)
-        val effectiveMaxDimension = if (isSensitive) {
-            minOf(maxImageDimension ?: 64, 64)
+        val effectiveMaxDimension = if (isSensitive && sensitiveImageMaxDimension != null) {
+            maxImageDimension?.let { minOf(it, sensitiveImageMaxDimension) } ?: sensitiveImageMaxDimension
         } else {
             maxImageDimension
         }

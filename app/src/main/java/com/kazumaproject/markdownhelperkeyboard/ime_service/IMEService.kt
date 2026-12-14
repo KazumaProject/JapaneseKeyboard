@@ -888,8 +888,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clipboardPreviewLoadJob?.cancel()
         ioScope.launch {
             // 同一の ClipData からコンテンツとセンシティブフラグを原子的に取得する
+            // （監視用途では機密画像を履歴保存・画像プレビュー表示しないため、機密画像のみ低解像度に制限する）
             val snapshot = runCatching {
-                clipboardUtil.getPrimaryClipSnapshot()
+                clipboardUtil.getPrimaryClipSnapshot(sensitiveImageMaxDimension = 64)
             }.getOrDefault(ClipboardUtil.PrimaryClipSnapshot(ClipboardItem.Empty, isSensitive = false))
             val newItem = snapshot.item
             val isSensitive = snapshot.isSensitive
@@ -2262,12 +2263,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var clipboardItemsLoadJob: Job? = null
 
     private fun isClipboardUiCurrentlyOpen(): Boolean {
-        val mainSymbolClipboardOpen = keyboardSymbolViewState.value.isShown &&
-            mainLayoutBinding?.keyboardSymbolViewOrNull?.isClipboardModeActive() == true
-        val floatingSymbolClipboardOpen = keyboardSymbolViewState.value.isShown &&
-            floatingKeyboardBinding?.floatingSymbolKeyboard?.isClipboardModeActive() == true
+        val mainSymbolView = mainLayoutBinding?.keyboardSymbolViewOrNull
+        val mainSymbolClipboardOpen =
+            (keyboardSymbolViewState.value.isShown || mainSymbolView?.isVisible == true) &&
+                mainSymbolView?.isClipboardModeActive() == true
+        val floatingSymbolView = floatingKeyboardBinding?.floatingSymbolKeyboard
+        val floatingSymbolClipboardOpen =
+            (keyboardSymbolViewState.value.isShown || floatingSymbolView?.isVisible == true) &&
+                floatingSymbolView?.isClipboardModeActive() == true
         val splitSymbolClipboardOpen = splitInputs.values.any {
-            it.symbolState.isShown && it.binding.floatingSymbolKeyboard.isClipboardModeActive()
+            (it.symbolState.isShown || it.binding.floatingSymbolKeyboard.isVisible) &&
+                it.binding.floatingSymbolKeyboard.isClipboardModeActive()
         }
         return clipboardFloat?.visible == true ||
             mainSymbolClipboardOpen ||
@@ -30267,6 +30273,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val floatingSymbol = floatingView.floatingSymbolKeyboard
         floatingSymbol.apply {
             setLifecycleOwner(this@IMEService)
+            setOnModeSelectedListener { mode ->
+                if (mode == SymbolMode.CLIPBOARD) {
+                    requestAsyncClipboardItemsRefresh()
+                }
+            }
             setOnReturnToTenKeyButtonClickListener(object : ReturnToTenKeyButtonClickListener {
                 override fun onClick() {
                     activateSplitView(floatingSymbol)
