@@ -5173,4 +5173,79 @@ class ConversionRangeAndTailStateRegressionTest {
         val nextExpected = Reflect.getField<InputMode>(service, "currentInputModeForSession")
         assertEquals(InputMode.ModeJapanese, nextExpected)
     }
+
+    @Test
+    fun bunsetsuActivationNeverEmitsIdleToWipeCandidateStripAndSplitPreservesStripUntilRefresh() {
+        val coordinator = Reflect.getField<com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator>(
+            service,
+            "candidateRefreshCoordinator",
+        )
+        coordinator.request(
+            input = "きょうはいいてんき",
+            flag = com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag.Updating,
+        )
+        val beforeCancelRev = coordinator.requests.value.cancelRevision
+        val nextCancelRev = coordinator.advanceCancelRevision()
+        assertTrue("advanceCancelRevision must monotonically advance cancelRevision", nextCancelRev > beforeCancelRev)
+        assertEquals(
+            "advanceCancelRevision must NOT emit CandidateShowFlag.Idle",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag.Updating,
+            coordinator.requests.value.flag,
+        )
+        assertEquals(
+            "advanceCancelRevision must keep active input in coordinator state",
+            "きょうはいいてんき",
+            coordinator.requests.value.input,
+        )
+
+        // Verify bunsetsuSeparation=true, bunsetsuCursorMove=false split keeps stale input tag
+        // instead of clearing candidate strip to emptyList (avoiding strip collapse/flash).
+        val inputFlow = Reflect.getField<MutableStateFlow<String>>(service, "_inputString")
+        val tailRef = Reflect.getField<AtomicReference<String>>(service, "stringInTail")
+        val adapter = Reflect.getField<SuggestionAdapter?>(service, "suggestionAdapter")
+        val existingCands = listOf(Candidate("今日はいい天気", 1.toByte(), 9.toUByte(), 0))
+        Reflect.setField(service, "bunsetsuSeparation", true)
+        Reflect.setField(service, "bunsetsuCursorMove", false)
+        Reflect.setField(service, "bunsetsuPositionList", listOf(4, 6))
+        Reflect.setField(service, "latestBunsetsuConversionSnapshot", null)
+        Reflect.setField(service, "currentCandidateStripCandidates", existingCands)
+        Reflect.setField(service, "currentCandidateStripInput", "きょうはいいてんき")
+        adapter?.suggestions = existingCands
+        inputFlow.value = "きょうはいいてんき"
+        tailRef.set("")
+
+        val mainLayoutBinding = Reflect.getField<MainLayoutBinding?>(service, "mainLayoutBinding")
+            ?: mock<MainLayoutBinding>()
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleJapaneseModeSpaceKeyWithBunsetsu",
+            ClassParameter.from(MainLayoutBinding::class.java, mainLayoutBinding),
+            ClassParameter.from(List::class.java, existingCands),
+            ClassParameter.from(String::class.java, "きょうはいいてんき"),
+        )
+
+        assertEquals("きょうは", inputFlow.value)
+        assertEquals("いいてんき", tailRef.get())
+        assertTrue(Reflect.getField<AtomicBoolean>(service, "isHenkan").get())
+        assertTrue(Reflect.getField<Boolean>(service, "henkanPressedWithBunsetsuDetect"))
+        assertTrue(Reflect.getField<Boolean>(service, "bunsetusMultipleDetect"))
+        assertEquals(
+            "Split must keep previous strip input marker so isDisplayedCandidateStaleForInput detects staleness without flashing empty strip",
+            "きょうはいいてんき",
+            Reflect.getField<String?>(service, "currentCandidateStripInput"),
+        )
+        assertTrue(
+            "isDisplayedCandidateStaleForInput must reject old full-sentence candidates for split head",
+            Reflect.callInstanceMethod<Boolean>(
+                service,
+                "isDisplayedCandidateStaleForInput",
+                ClassParameter.from(String::class.java, "きょうは"),
+                ClassParameter.from(Candidate::class.java, null),
+                ClassParameter.from(String::class.java, Reflect.getField<String?>(service, "currentCandidateStripInput")),
+                ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+                ClassParameter.from(List::class.java, null),
+                ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            ),
+        )
+    }
 }
