@@ -34,6 +34,8 @@ class NgramRuleScorer(
     private val maxOrderWithRules: Int
     internal val requiredSuffixNodeCount: Int
     internal val serializedRulesForNative: IntArray
+    internal val relevantWordHashesForNative: LongArray
+    internal val relevantWordClassesForNative: IntArray
 
     init {
         for (order in NgramRule.MIN_NODE_COUNT..NgramRule.MAX_NODE_COUNT) {
@@ -59,6 +61,18 @@ class NgramRuleScorer(
                     flat[base + 4 + k * 3] = f?.rightId?.toInt() ?: -1
                 }
             }
+        }
+        relevantWordHashesForNative = LongArray(relevantWordClasses.size)
+        relevantWordClassesForNative = IntArray(relevantWordClasses.size)
+        var wi = 0
+        for ((word, cls) in relevantWordClasses) {
+            var h = 0xCBF29CE484222325UL.toLong()
+            for (ci in 0 until word.length) {
+                h = (h xor word[ci].code.toLong()) * 0x100000001B3L
+            }
+            relevantWordHashesForNative[wi] = if (h == 0L) 1L else h
+            relevantWordClassesForNative[wi] = cls
+            wi++
         }
     }
 

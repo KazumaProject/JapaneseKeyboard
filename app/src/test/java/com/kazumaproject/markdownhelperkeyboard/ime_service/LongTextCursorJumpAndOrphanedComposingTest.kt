@@ -131,6 +131,9 @@ class LongTextCursorJumpAndOrphanedComposingTest {
             )
             ReflectionHelpers.setField(svc, "scope", testScope)
             svc.appPreference = org.mockito.Mockito.mock(AppPreference::class.java)
+            svc.zenzRuntimeClient = org.mockito.Mockito.mock(
+                com.kazumaproject.markdownhelperkeyboard.zenz.runtime.ZenzRuntimeClient::class.java,
+            )
             ReflectionHelpers.setField(svc, "cursorInputTracking", false)
         }
     }

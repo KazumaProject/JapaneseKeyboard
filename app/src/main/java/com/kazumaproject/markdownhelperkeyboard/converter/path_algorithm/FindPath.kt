@@ -1234,6 +1234,8 @@ class FindPath(
 
     internal fun currentSystemNgramDictionary(): SystemNgramDictionary = systemNgramDictionaryProvider()
 
+    internal fun currentNgramRuleScorer(): NgramRuleScorer = ngramRuleScorerProvider()
+
     fun backwardAStar(
         graph: MutableMap<Int, MutableList<Node>>,
         length: Int,
@@ -4650,8 +4652,10 @@ class FindPath(
                         val isKanaEcho = origIsKanji && isPureKanaString(alt.tango) && alt.yomiUsed == v.yomiUsed
                         val rankKey = (if (isKanaEcho) 1L else 0L).shl(32) or ((delta + 1_000_000L).coerceAtLeast(0L))
                         if (rankKey < bestKey1) {
-                            bestAlt2 = bestAlt1
-                            bestKey2 = bestKey1
+                            if (alt.tango != bestAlt1?.tango) {
+                                bestAlt2 = bestAlt1
+                                bestKey2 = bestKey1
+                            }
                             bestAlt1 = alt
                             bestKey1 = rankKey
                         } else if (rankKey < bestKey2 && alt.tango != bestAlt1?.tango) {
