@@ -1807,7 +1807,7 @@ class GraphBuilder {
         return true
     }
 
-    private fun computeScaledTypoPenalty(
+    internal fun computeScaledTypoPenalty(
         typoCorrectionOffsetScore: Int,
         omissionSearchOffsetScore: Int,
         omissionCount: Int,
