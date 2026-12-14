@@ -8,6 +8,8 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -257,6 +259,22 @@ object CandidateRerankerProvider {
     fun create(context: Context): CandidateReranker =
         LazyAiRuntimeCandidateReranker(context.applicationContext)
 
+    internal fun createForTest(
+        context: Context,
+        scorer: AiRuntimeProseLmScorer,
+        cpuSupported: () -> Boolean = { true },
+        readThreads: () -> Int = { 2 },
+        findModel: () -> File?,
+        ensureModel: (checkCancelled: () -> Unit) -> File?,
+    ): CandidateReranker = LazyAiRuntimeCandidateReranker(
+        appContext = context,
+        scorerOverride = scorer,
+        cpuSupportedProvider = cpuSupported,
+        configuredThreadsProvider = readThreads,
+        installedModelFinder = findModel,
+        ensureModelReadyProvider = ensureModel,
+    )
+
     /**
      * Explicit factory for Full Edition benchmark / instrumentation evaluation.
      * Returns `null` if [ggufFile] does not exist or fails to load.
@@ -373,6 +391,11 @@ private class LazyAiRuntimeCandidateReranker(
     @Volatile
     private var threads: Int = defaultNazunaThreads(),
     private val fusionConfig: JointCandidateFusion.Config = JointCandidateFusion.Config(),
+    scorerOverride: AiRuntimeProseLmScorer? = null,
+    private val cpuSupportedProvider: () -> Boolean = { CandidateRerankerProvider.isCpuSupported() },
+    private val configuredThreadsProvider: (() -> Int)? = null,
+    private val installedModelFinder: (() -> File?)? = null,
+    private val ensureModelReadyProvider: ((checkCancelled: () -> Unit) -> File?)? = null,
 ) : CandidateReranker {
 
     private companion object {
@@ -383,6 +406,7 @@ private class LazyAiRuntimeCandidateReranker(
     }
 
     private fun readConfiguredThreads(): Int {
+        configuredThreadsProvider?.let { return it().coerceIn(1, 4) }
         val prefs = PreferenceManager.getDefaultSharedPreferences(appContext)
         val defaultThreads = defaultNazunaThreads()
         val raw = runCatching { prefs.getString(PREF_THREADS, null)?.toIntOrNull() }.getOrNull()
@@ -390,6 +414,13 @@ private class LazyAiRuntimeCandidateReranker(
             ?: defaultThreads
         return raw.coerceIn(1, 4)
     }
+
+    private fun findInstalledModelFile(): File? =
+        installedModelFinder?.invoke() ?: CandidateRerankerProvider.findInstalledModel(appContext)
+
+    private fun ensureModelReadyFile(checkCancelled: () -> Unit): File? =
+        ensureModelReadyProvider?.invoke(checkCancelled)
+            ?: CandidateRerankerProvider.ensureModelReady(appContext, checkCancelled = checkCancelled)
 
     override fun setThreads(threads: Int) {
         val clamped = threads.coerceIn(1, 4)
@@ -403,7 +434,18 @@ private class LazyAiRuntimeCandidateReranker(
     }
 
     private val lifecycleMutex = Mutex()
-    private val scorer = AiRuntimeProseLmScorer(defaultThreads = threads)
+    // Leaf lock synchronizing stateSeq/disableGeneration transitions with scorer.detachForUnload()
+    // (strict lock order: stateLock -> scorer.lifecycleLock; never held across I/O or JNI).
+    private val stateLock = Any()
+    // Incremented on every state transition (enable/disable/unload/close) so a stale
+    // syncEnabled(false) queued behind lifecycleMutex cannot tear down a newer syncEnabled(true).
+    private val stateSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    // Incremented only on disable/unload/close so concurrent duplicate syncEnabled(true) calls
+    // do not invalidate each other, while any disable/unload/close invalidates in-flight loads.
+    private val disableGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var closed: Boolean = false
+    private val scorer = scorerOverride ?: AiRuntimeProseLmScorer(defaultThreads = threads)
     private val delegate = ProseBayesianCandidateReranker(scorer, fusionConfig)
     private val cacheLock = Any()
     private val rerankCache = object : LinkedHashMap<String, List<CandidateRerankerProvider.CachedRerankSelection>>(64, 0.75f, true) {
@@ -415,9 +457,11 @@ private class LazyAiRuntimeCandidateReranker(
     @Volatile
     private var missingModelLogged: Boolean = false
 
+    private class LoadInvalidatedException : CancellationException("Nazuna load invalidated")
+
     override val isReady: Boolean
         get() {
-            if (!scorer.isLoaded) return false
+            if (closed || !scorer.isLoaded) return false
             val expected = CandidateRerankerProvider.expectedModelPath(appContext) ?: return true
             return scorer.loadedModelPath == expected
         }
@@ -451,36 +495,85 @@ private class LazyAiRuntimeCandidateReranker(
 
     override suspend fun syncEnabled(enabled: Boolean): Boolean {
         if (!enabled) {
-            if (scorer.isLoaded) {
-                lifecycleMutex.withLock {
-                    if (scorer.isLoaded) {
-                        Timber.i("JointReranker: unloading %s", scorer.loadedModelPath)
-                        scorer.unload()
-                        synchronized(cacheLock) { rerankCache.clear() }
+            val (mySeq, prevHandle) = synchronized(stateLock) {
+                val seq = stateSeq.incrementAndGet()
+                disableGeneration.incrementAndGet()
+                seq to scorer.detachForUnload(markClosed = false)
+            }
+            synchronized(cacheLock) { rerankCache.clear() }
+            if (prevHandle != 0L) {
+                Timber.i("JointReranker: unloading model")
+                scorer.finishUnload(prevHandle, offloadIfMainThread = true)
+            }
+            lifecycleMutex.withLock {
+                val residual = synchronized(stateLock) {
+                    if (stateSeq.get() == mySeq) {
+                        scorer.detachForUnload(markClosed = false)
+                    } else {
+                        0L
                     }
+                }
+                if (residual != 0L) {
+                    Timber.i("JointReranker: unloading residual model")
+                    scorer.finishUnload(residual, offloadIfMainThread = true)
+                }
+                if (stateSeq.get() == mySeq) {
+                    synchronized(cacheLock) { rerankCache.clear() }
                 }
             }
             missingModelLogged = false
             return false
         }
 
-        if (!CandidateRerankerProvider.isCpuSupported()) {
+        if (closed || !cpuSupportedProvider()) {
             return false
+        }
+
+        // Capture startDisableGen atomically with stateSeq++ BEFORE any disk I/O so a
+        // concurrent syncEnabled(false)/unload() always advances disableGeneration past it.
+        val startDisableGen = synchronized(stateLock) {
+            if (closed) return false
+            stateSeq.incrementAndGet()
+            disableGeneration.get()
         }
 
         val configuredThreads = readConfiguredThreads()
         setThreads(configuredThreads)
 
-        val quickTarget = CandidateRerankerProvider.findInstalledModel(appContext)
-        if (scorer.isLoaded && quickTarget != null && scorer.loadedModelPath == quickTarget.absolutePath) {
+        val quickTarget = findInstalledModelFile()
+        if (!closed &&
+            disableGeneration.get() == startDisableGen &&
+            scorer.isLoaded &&
+            quickTarget != null &&
+            scorer.loadedModelPath == quickTarget.absolutePath
+        ) {
             return true
         }
 
         return lifecycleMutex.withLock {
+            currentCoroutineContext().ensureActive()
+            if (closed || disableGeneration.get() != startDisableGen) {
+                return@withLock false
+            }
             val activeThreads = readConfiguredThreads()
             setThreads(activeThreads)
-            val modelFile = withContext(Dispatchers.IO) {
-                CandidateRerankerProvider.ensureModelReady(appContext)
+            val callerContext = currentCoroutineContext()
+            val modelFile = try {
+                withContext(Dispatchers.IO) {
+                    callerContext.ensureActive()
+                    ensureModelReadyFile {
+                        callerContext.ensureActive()
+                        if (closed || disableGeneration.get() != startDisableGen) {
+                            throw LoadInvalidatedException()
+                        }
+                    }
+                }
+            } catch (_: LoadInvalidatedException) {
+                return@withLock false
+            }
+            currentCoroutineContext().ensureActive()
+            if (closed || disableGeneration.get() != startDisableGen) {
+                return@withLock false
             }
             if (modelFile == null) {
                 if (!missingModelLogged) {
@@ -499,10 +592,46 @@ private class LazyAiRuntimeCandidateReranker(
             synchronized(cacheLock) { rerankCache.clear() }
             val t0 = System.nanoTime()
             val ok = withContext(Dispatchers.IO) {
-                scorer.load(modelFile.absolutePath, threads = activeThreads)
+                callerContext.ensureActive()
+                if (closed || disableGeneration.get() != startDisableGen) {
+                    false
+                } else {
+                    val loaded = scorer.load(modelFile.absolutePath, threads = activeThreads)
+                    // Check invalidation synchronously inside the IO block BEFORE withContext
+                    // resumes on the caller dispatcher, so coroutine cancellation on resume
+                    // can never skip unloading a stale handle.
+                    if (loaded) {
+                        val (invalidated, staleHandle) = synchronized(stateLock) {
+                            if (closed || disableGeneration.get() != startDisableGen) {
+                                true to scorer.detachForUnload(markClosed = false)
+                            } else {
+                                false to 0L
+                            }
+                        }
+                        if (staleHandle != 0L) {
+                            scorer.finishUnload(staleHandle, offloadIfMainThread = false)
+                        }
+                        !invalidated
+                    } else {
+                        false
+                    }
+                }
             }
             val loadMs = (System.nanoTime() - t0) / 1e6
             if (ok) {
+                val (invalidated, staleHandle) = synchronized(stateLock) {
+                    if (closed || disableGeneration.get() != startDisableGen) {
+                        true to scorer.detachForUnload(markClosed = false)
+                    } else {
+                        false to 0L
+                    }
+                }
+                if (staleHandle != 0L) {
+                    scorer.finishUnload(staleHandle, offloadIfMainThread = true)
+                }
+                if (invalidated) {
+                    return@withLock false
+                }
                 Timber.i(
                     "JointReranker: loaded %s (%.1f MiB) in %.1f ms (threads=%d, mode=%d)",
                     modelFile.name,
@@ -511,7 +640,7 @@ private class LazyAiRuntimeCandidateReranker(
                     activeThreads,
                     scorer.effectiveMode(),
                 )
-            } else {
+            } else if (!closed && disableGeneration.get() == startDisableGen) {
                 Timber.e("JointReranker: failed to load %s", modelFile.absolutePath)
             }
             ok
@@ -519,10 +648,29 @@ private class LazyAiRuntimeCandidateReranker(
     }
 
     override fun unload() {
+        val prevHandle = synchronized(stateLock) {
+            stateSeq.incrementAndGet()
+            disableGeneration.incrementAndGet()
+            scorer.detachForUnload(markClosed = false)
+        }
         synchronized(cacheLock) { rerankCache.clear() }
-        if (scorer.isLoaded) {
-            Timber.i("JointReranker: unloading %s", scorer.loadedModelPath)
-            scorer.unload()
+        if (prevHandle != 0L) {
+            Timber.i("JointReranker: unloading model")
+            scorer.finishUnload(prevHandle, offloadIfMainThread = true)
+        }
+    }
+
+    override fun close() {
+        val prevHandle = synchronized(stateLock) {
+            closed = true
+            stateSeq.incrementAndGet()
+            disableGeneration.incrementAndGet()
+            scorer.detachForUnload(markClosed = true)
+        }
+        synchronized(cacheLock) { rerankCache.clear() }
+        if (prevHandle != 0L) {
+            Timber.i("JointReranker: closing model")
+            scorer.finishUnload(prevHandle, offloadIfMainThread = true)
         }
     }
 

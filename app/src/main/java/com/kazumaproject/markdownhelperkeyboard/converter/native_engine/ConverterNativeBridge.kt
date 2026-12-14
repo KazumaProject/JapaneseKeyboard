@@ -5,6 +5,8 @@ import com.kazumaproject.Louds.with_term_id.LOUDSWithTermId
 import com.kazumaproject.dictionary.TokenArray
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
 import java.io.File
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.WeakHashMap
@@ -48,6 +50,9 @@ object ConverterNativeBridge {
      */
     @Volatile
     var keepJavaCopiesForTest: Boolean = false
+
+    internal val isNativeLibraryLoaded: Boolean
+        get() = loaded
 
     val isAvailable: Boolean
         get() {
@@ -319,19 +324,135 @@ object ConverterNativeBridge {
         runCatching { nativeTrimMemory() }
     }
 
+    private class DictHandleRef(
+        key: LOUDSWithTermId,
+        val handle: Long,
+        queue: ReferenceQueue<LOUDSWithTermId>,
+    ) : WeakReference<LOUDSWithTermId>(key, queue) {
+        var released: Boolean = false
+    }
+
     private class CachedDictHandle(
         val tokenArray: TokenArray,
         val tangoTrie: LOUDS,
         val handle: Long,
+        val handleRef: DictHandleRef?,
     )
 
     private val systemDictLock = ReentrantReadWriteLock()
+    // Inner leaf lock protecting WeakHashMap mutations (including expungeStaleEntries() inside
+    // get()/contains()) when multiple threads hold systemDictLock.read concurrently.
+    // Lock order is strictly: handleLock -> systemDictLock -> systemDictMapLock.
+    private val systemDictMapLock = Any()
     private val systemDictGeneration = java.util.concurrent.atomic.AtomicLong(1L)
     private val systemDictCache = WeakHashMap<LOUDSWithTermId, CachedDictHandle>()
+    private val systemDictRefQueue = ReferenceQueue<LOUDSWithTermId>()
+    private val liveSystemDictRefs = HashSet<DictHandleRef>()
     private val systemDictMmapOpeners = WeakHashMap<LOUDSWithTermId, () -> Long>()
     private val retiredSystemDicts = java.util.Collections.newSetFromMap(WeakHashMap<LOUDSWithTermId, Boolean>())
     private var cachedSystemNgramDict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary? = null
     private var cachedSystemNgramHandle: Long = 0L
+
+    private fun releaseDictHandleRefLocked(ref: DictHandleRef): Boolean {
+        ref.clear()
+        if (ref.released || ref.handle == 0L) return false
+        ref.released = true
+        if (loaded) {
+            runCatching { nativeReleaseSystemDictionary(ref.handle) }
+        }
+        return true
+    }
+
+    private fun releaseCachedEntryLocked(entry: CachedDictHandle?, bumpGeneration: Boolean): Boolean {
+        if (entry == null) return false
+        val ref = entry.handleRef
+        if (ref != null) {
+            liveSystemDictRefs.remove(ref)
+            val released = releaseDictHandleRefLocked(ref)
+            if (released && bumpGeneration) {
+                systemDictGeneration.incrementAndGet()
+            }
+            return released
+        }
+        if (entry.handle != 0L) {
+            if (bumpGeneration) {
+                systemDictGeneration.incrementAndGet()
+            }
+            if (loaded) {
+                runCatching { nativeReleaseSystemDictionary(entry.handle) }
+            }
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Reclaims native `NativeSystemDictionary*` handles whose `LOUDSWithTermId` keys were GC'd
+     * before an explicit [releaseDictionaryResources] / [releaseAllSystemDictionaries] call.
+     * Must be invoked while holding [systemDictLock.writeLock].
+     */
+    private fun drainExpiredSystemDictHandlesLocked(): Int {
+        var released = 0
+        var bumped = false
+        while (true) {
+            val ref = systemDictRefQueue.poll() as? DictHandleRef ?: break
+            liveSystemDictRefs.remove(ref)
+            if (!ref.released && ref.handle != 0L) {
+                if (!bumped) {
+                    systemDictGeneration.incrementAndGet()
+                    bumped = true
+                }
+                if (releaseDictHandleRefLocked(ref)) {
+                    released++
+                }
+            }
+        }
+        // Also sweep any tracked WeakReferences already cleared by GC before ReferenceHandler
+        // enqueued them onto systemDictRefQueue.
+        val iterator = liveSystemDictRefs.iterator()
+        while (iterator.hasNext()) {
+            val ref = iterator.next()
+            if (ref.get() == null) {
+                iterator.remove()
+                if (!ref.released && ref.handle != 0L) {
+                    if (!bumped) {
+                        systemDictGeneration.incrementAndGet()
+                        bumped = true
+                    }
+                    if (releaseDictHandleRefLocked(ref)) {
+                        released++
+                    }
+                }
+            }
+        }
+        return released
+    }
+
+    private fun storeCachedDictHandleLocked(
+        yomiTrie: LOUDSWithTermId,
+        tokenArray: TokenArray,
+        tangoTrie: LOUDS,
+        handle: Long,
+        existing: CachedDictHandle?,
+    ) {
+        if (existing != null) {
+            releaseCachedEntryLocked(existing, bumpGeneration = true)
+        }
+        val ref = if (handle != 0L) {
+            DictHandleRef(yomiTrie, handle, systemDictRefQueue).also { liveSystemDictRefs.add(it) }
+        } else {
+            null
+        }
+        synchronized(systemDictMapLock) {
+            systemDictCache[yomiTrie] = CachedDictHandle(tokenArray, tangoTrie, handle, ref)
+        }
+    }
+
+    internal fun drainExpiredSystemDictHandlesForTest(): Int =
+        systemDictLock.write { drainExpiredSystemDictHandlesLocked() }
+
+    internal fun liveSystemDictHandleCountForTest(): Int =
+        systemDictLock.read { liveSystemDictRefs.size }
 
     @Volatile
     internal var disableNativeSystemNgramForTest: Boolean = false
@@ -375,7 +496,9 @@ object ConverterNativeBridge {
 
     fun registerBundledSystemMmapOpener(yomiTrie: LOUDSWithTermId, opener: () -> Long) {
         systemDictLock.write {
-            systemDictMmapOpeners.putIfAbsent(yomiTrie, opener)
+            synchronized(systemDictMapLock) {
+                systemDictMmapOpeners.putIfAbsent(yomiTrie, opener)
+            }
         }
     }
 
@@ -388,21 +511,24 @@ object ConverterNativeBridge {
         tokenBv: SuccinctBitVector,
         tangoLbs: SuccinctBitVector,
     ): Long {
-        if (yomiTrie in retiredSystemDicts) return 0L
-        val existing = systemDictCache[yomiTrie]
+        drainExpiredSystemDictHandlesLocked()
+        val (retired, existing, mmapOpener) = synchronized(systemDictMapLock) {
+            Triple(
+                yomiTrie in retiredSystemDicts,
+                systemDictCache[yomiTrie],
+                systemDictMmapOpeners[yomiTrie],
+            )
+        }
+        if (retired) return 0L
         if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
             return existing.handle
         }
 
         // Fast zero-copy path: mmap KDS2 directly from disk/APK (0 MiB C++ Private Dirty, <1 ms reload).
-        val mmapOpener = systemDictMmapOpeners[yomiTrie]
         if (mmapOpener != null) {
             val mappedHandle = runCatching { mmapOpener.invoke() }.getOrDefault(0L)
             if (mappedHandle != 0L) {
-                if (existing != null && existing.handle != 0L) {
-                    runCatching { nativeReleaseSystemDictionary(existing.handle) }
-                }
-                systemDictCache[yomiTrie] = CachedDictHandle(tokenArray, tangoTrie, mappedHandle)
+                storeCachedDictHandleLocked(yomiTrie, tokenArray, tangoTrie, mappedHandle, existing)
                 return mappedHandle
             }
         }
@@ -462,10 +588,7 @@ object ConverterNativeBridge {
             )
         }.getOrDefault(0L)
 
-        if (existing != null && existing.handle != 0L) {
-            runCatching { nativeReleaseSystemDictionary(existing.handle) }
-        }
-        systemDictCache[yomiTrie] = CachedDictHandle(tokenArray, tangoTrie, handle)
+        storeCachedDictHandleLocked(yomiTrie, tokenArray, tangoTrie, handle, existing)
         return handle
     }
 
@@ -480,8 +603,10 @@ object ConverterNativeBridge {
     ): Long {
         if (!isAvailable) return 0L
         systemDictLock.read {
-            if (yomiTrie in retiredSystemDicts) return 0L
-            val existing = systemDictCache[yomiTrie]
+            val (retired, existing) = synchronized(systemDictMapLock) {
+                (yomiTrie in retiredSystemDicts) to systemDictCache[yomiTrie]
+            }
+            if (retired) return 0L
             if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
                 return existing.handle
             }
@@ -516,8 +641,10 @@ object ConverterNativeBridge {
         // Fast path: handle already materialized
         var handle = 0L
         systemDictLock.read {
-            if (yomiTrie in retiredSystemDicts) return null
-            val existing = systemDictCache[yomiTrie]
+            val (retired, existing) = synchronized(systemDictMapLock) {
+                (yomiTrie in retiredSystemDicts) to systemDictCache[yomiTrie]
+            }
+            if (retired) return null
             if (existing != null && existing.tokenArray === tokenArray && existing.tangoTrie === tangoTrie) {
                 handle = existing.handle
                 if (handle != 0L) {
@@ -541,9 +668,11 @@ object ConverterNativeBridge {
             )
         }
         return systemDictLock.read {
-            val h = systemDictCache[yomiTrie]
-                ?.takeIf { it.tokenArray === tokenArray && it.tangoTrie === tangoTrie }
-                ?.handle ?: 0L
+            val h = synchronized(systemDictMapLock) {
+                systemDictCache[yomiTrie]
+                    ?.takeIf { it.tokenArray === tokenArray && it.tangoTrie === tangoTrie }
+                    ?.handle ?: 0L
+            }
             if (h == 0L) return null
             nativeSearchSystemGraph(
                 handle = h,
@@ -570,17 +699,16 @@ object ConverterNativeBridge {
     ) {
         if (yomiTrie == null && connectionMatrix == null) return
         systemDictLock.write {
+            drainExpiredSystemDictHandlesLocked()
             var generationBumped = false
             if (yomiTrie != null) {
-                retiredSystemDicts.add(yomiTrie)
-                val removed = systemDictCache.remove(yomiTrie)
-                systemDictMmapOpeners.remove(yomiTrie)
-                if (removed != null && removed.handle != 0L) {
-                    systemDictGeneration.incrementAndGet()
+                val removed = synchronized(systemDictMapLock) {
+                    retiredSystemDicts.add(yomiTrie)
+                    systemDictMmapOpeners.remove(yomiTrie)
+                    systemDictCache.remove(yomiTrie)
+                }
+                if (releaseCachedEntryLocked(removed, bumpGeneration = true)) {
                     generationBumped = true
-                    if (isAvailable) {
-                        runCatching { nativeReleaseSystemDictionary(removed.handle) }
-                    }
                 }
             }
             if (connectionMatrix != null) {
@@ -597,17 +725,29 @@ object ConverterNativeBridge {
      * Re-materializes automatically (~5 ms) on next keyboard open or conversion.
      */
     fun releaseAllSystemDictionaries(): Int {
-        if (!isAvailable) return 0
+        if (!loaded) return 0
         var released = 0
         systemDictLock.write {
             systemDictGeneration.incrementAndGet()
-            for (entry in systemDictCache.values) {
-                if (entry.handle != 0L) {
-                    runCatching { nativeReleaseSystemDictionary(entry.handle) }
+            released += drainExpiredSystemDictHandlesLocked()
+            val entries = synchronized(systemDictMapLock) {
+                val snapshot = systemDictCache.values.toList()
+                systemDictCache.clear()
+                snapshot
+            }
+            for (entry in entries) {
+                if (releaseCachedEntryLocked(entry, bumpGeneration = false)) {
                     released++
                 }
             }
-            systemDictCache.clear()
+            if (liveSystemDictRefs.isNotEmpty()) {
+                for (ref in liveSystemDictRefs) {
+                    if (releaseDictHandleRefLocked(ref)) {
+                        released++
+                    }
+                }
+                liveSystemDictRefs.clear()
+            }
             val ngramHandle = cachedSystemNgramHandle
             cachedSystemNgramDict = null
             cachedSystemNgramHandle = 0L
@@ -1139,7 +1279,7 @@ object ConverterNativeBridge {
             handleLock.write {
                 val h = handle
                 handle = 0L
-                if (h != 0L && isAvailable) {
+                if (h != 0L && loaded) {
                     nativeReleaseConversionSession(h)
                 }
             }
@@ -1177,9 +1317,12 @@ object ConverterNativeBridge {
         if (dictHandle == 0L) return null
         var capturedGen = 0L
         val h = systemDictLock.read {
-            val activeDictHandle = systemDictCache[yomiTrie]
-                ?.takeIf { it.tokenArray === tokenArray && it.tangoTrie === tangoTrie }
-                ?.handle ?: return@read 0L
+            val activeDictHandle = synchronized(systemDictMapLock) {
+                systemDictCache[yomiTrie]
+                    ?.takeIf { it.tokenArray === tokenArray && it.tangoTrie === tangoTrie }
+                    ?.handle ?: 0L
+            }
+            if (activeDictHandle == 0L) return@read 0L
             val connHandle = connectionMatrix.nativeHandle
             if (connHandle == 0L) return@read 0L
             capturedGen = systemDictGeneration.get()

@@ -116,6 +116,12 @@ interface CandidateReranker {
     /** Releases native model/KV memory immediately. */
     fun unload() {}
 
+    /**
+     * Permanently closes this reranker instance on service teardown, releasing any loaded native
+     * weights and preventing concurrent in-flight loads from publishing new native handles.
+     */
+    fun close() = unload()
+
     /** Dynamically updates CPU inference thread count (1..4) without reloading GGUF weights. */
     fun setThreads(threads: Int) {}
 

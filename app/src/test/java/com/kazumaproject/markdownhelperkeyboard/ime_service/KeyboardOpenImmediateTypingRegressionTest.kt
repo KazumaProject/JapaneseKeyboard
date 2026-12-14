@@ -198,7 +198,7 @@ class KeyboardOpenImmediateTypingRegressionTest {
         Reflect.setField(service, "kanaKanjiEngine", mockEngine)
         Reflect.getField<CompletableDeferred<KanaKanjiEngine>>(service, "kanaKanjiEngineReady")
             .complete(mockEngine)
-        Reflect.setField(service, "candidateReranker\$delegate", lazyOf(mockReranker))
+        Reflect.setField(service, "candidateRerankerInstance", mockReranker)
         Reflect.setField(service, "enableTypoCorrectionJapaneseFlickKeyboardPreference", false)
 
         Reflect.callInstanceMethod<Unit>(service, "cancelIdleMemoryReleaseAndPrewarm")
