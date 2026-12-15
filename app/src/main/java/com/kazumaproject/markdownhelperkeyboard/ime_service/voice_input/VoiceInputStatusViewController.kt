@@ -347,7 +347,10 @@ class VoiceInputStatusViewController(
             ),
         )
 
-        val micHolder = FrameLayout(context)
+        val micHolder = FrameLayout(context).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
         val rippleView = View(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -370,9 +373,9 @@ class VoiceInputStatusViewController(
         micHolder.addView(micButton, FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER))
         root.addView(
             micHolder,
-            LinearLayout.LayoutParams(dp(76), dp(76)).apply {
-                topMargin = dp(8)
-                bottomMargin = dp(8)
+            LinearLayout.LayoutParams(dp(96), dp(96)).apply {
+                topMargin = dp(4)
+                bottomMargin = dp(4)
             },
         )
 

@@ -9988,6 +9988,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else {
                 voiceInputStatusViewController?.render(state)
             }
+            if (::appPreference.isInitialized) {
+                mainLayoutBinding?.let { mainView ->
+                    updateCandidateStripPresentation(
+                        mainView = mainView,
+                        candidatesShown = shortcutToolbarHiddenForCandidates ||
+                            currentCandidateStripCandidates.isNotEmpty(),
+                    )
+                }
+            }
             shortcutAdapter?.setVoiceInputActive(state.isActive)
             (floatingPhysicalToolbarWindow?.contentView as? FloatingPhysicalToolbarView)
                 ?.renderVoiceState(state)
@@ -30091,15 +30100,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return this is CandidateStripContent.EmptyState && clipboardPreview != null
     }
 
+    private fun isSystemVoiceBarActive(): Boolean {
+        val state = systemVoiceInputSessionController?.uiState ?: return false
+        return state.isActive && state.uiStyle == com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputUiStyle.BAR
+    }
+
     private fun applyCandidateStripPresentation(presentation: CandidateStripPresentation) {
         val mainView = mainLayoutBinding ?: return
+        val voiceBarActive = isSystemVoiceBarActive()
         applyCandidateStripOffset(mainView, presentation)
-        mainView.candidateTabLayout.isVisible = presentation.showCandidateTab
+        mainView.candidateTabLayout.isVisible = !voiceBarActive && presentation.showCandidateTab
         if (presentation.resetCandidateTabSelection) {
             val tab = mainView.candidateTabLayout.getTabAt(0)
             mainView.candidateTabLayout.selectTab(tab)
         }
-        if (presentation.showIndependentShortcutToolbar) {
+        if (!voiceBarActive && presentation.showIndependentShortcutToolbar) {
             mainView.shortcutToolbarRecyclerview.isVisible = true
         } else {
             mainView.shortcutToolbarRecyclerview.isVisible = false
