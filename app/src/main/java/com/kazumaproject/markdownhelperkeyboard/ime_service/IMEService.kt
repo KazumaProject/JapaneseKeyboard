@@ -464,6 +464,11 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceCan
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputPalette
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputStatusViewController
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceKeyboardReadiness
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceKeyboardReadinessResolver
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceKeyboardRenderState
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceKeyboardView
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoicePermissionBridgeActivity
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_selection.getKeyboardDisplayName
 import com.kazumaproject.markdownhelperkeyboard.ngram_rule.NgramRuleScorerManager
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.MainActivity
@@ -891,6 +896,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var voiceCandidateJob: Job? = null
     private var voiceComposingOwnedByActivePartial = false
     private var voiceSessionMutationDepth = 0
+    private var voiceKeyboardLanguage: String = "ja-JP"
+    private var latestSystemVoiceUiState: SystemVoiceUiState = SystemVoiceUiState()
+    private var aiVoiceRecordingActive: Boolean = false
+    private var aiVoiceTranscribingActive: Boolean = false
+    private var voicePermissionRequestInFlight: Boolean = false
 
     private var enableGemmaTranslationPreference: Boolean? = false
 
@@ -1665,6 +1675,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         val normalKeyboardSurfaceVisible =
                             binding.keyboardViewOrNull?.isVisible == true ||
                                 binding.morseViewOrNull?.isVisible == true ||
+                                binding.voiceViewOrNull?.isVisible == true ||
                                 binding.gojuonViewOrNull?.isVisible == true ||
                                 binding.qwertyViewOrNull?.isVisible == true ||
                                 binding.customLayoutDefaultOrNull?.isVisible == true
@@ -1696,6 +1707,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainLayoutBinding?.let { binding ->
                 if ((binding.keyboardViewOrNull?.visibility ?: View.GONE) != View.GONE ||
                     (binding.morseViewOrNull?.visibility ?: View.GONE) != View.GONE ||
+                    (binding.voiceViewOrNull?.visibility ?: View.GONE) != View.GONE ||
                     (binding.gojuonViewOrNull?.visibility ?: View.GONE) != View.GONE ||
                     (binding.qwertyViewOrNull?.visibility ?: View.GONE) != View.GONE ||
                     (binding.customLayoutDefaultOrNull?.visibility ?: View.GONE) != View.GONE
@@ -3853,6 +3865,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         KeyboardType.ROMAJI -> TenKeyQWERTYMode.TenKeyQWERTYRomaji
         KeyboardType.SUMIRE -> TenKeyQWERTYMode.Sumire
         KeyboardType.CUSTOM -> TenKeyQWERTYMode.Custom
+        KeyboardType.VOICE -> TenKeyQWERTYMode.Voice
     }
 
     private fun saveSplitInput(slot: SplitSlot) {
@@ -4273,6 +4286,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val keyboardView: TenKey?,
         val gojuonView: GojuonKeyboardView?,
         val morseView: MorseKeyboardView?,
+        val voiceView: VoiceKeyboardView?,
         val qwertyView: QWERTYKeyboardView?,
         val customLayout: FlickKeyboardView?,
         val handwritingView: GemmaHandwritingKeyboardView?,
@@ -8055,6 +8069,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         syncRuntimeInputPreferences()
         mainLayoutBinding?.morseViewOrNull?.let(::configureMorseView)
         floatingKeyboardBinding?.morseViewFloating?.let(::configureMorseView)
+        mainLayoutBinding?.voiceViewOrNull?.let(::configureVoiceView)
+        floatingKeyboardBinding?.voiceViewFloating?.let(::configureVoiceView)
         syncCustomKeyboardSuggestionPreference()
         syncQwertyEnglishDirectInputPreference()
         syncNgramDictionaryPreferences()
@@ -10035,14 +10051,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun applyVoiceInputThemeAppearance() {
         val palette = resolveVoiceInputPalette()
         voiceInputStatusViewController?.applyPalette(palette)
+        mainLayoutBinding?.voiceViewOrNull?.applyPalette(palette)
+        floatingKeyboardBinding?.voiceViewFloating?.applyPalette(palette)
         (floatingPhysicalToolbarWindow?.contentView as? FloatingPhysicalToolbarView)
             ?.applyVoicePalette(palette)
     }
 
     private fun onSystemVoiceUiStateChanged(state: SystemVoiceUiState) {
         runOnMainThread {
+            latestSystemVoiceUiState = state
             val palette = resolveVoiceInputPalette()
-            if (state.isActive) {
+            val voiceKeyboardActive = qwertyMode.value == TenKeyQWERTYMode.Voice
+            renderVoiceKeyboardViews(palette)
+            if (voiceKeyboardActive) {
+                voiceInputStatusViewController?.render(SystemVoiceUiState())
+            } else if (state.isActive) {
                 val uiController = ensureVoiceInputStatusViewController()
                 attachVoiceInputStatusHosts(uiController)
                 uiController.applyPalette(palette)
@@ -10355,6 +10378,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 },
                 onBusy = { busy -> setSuggestionProgressVisible(SuggestionProgressReason.VoiceInput, busy) },
                 onMessage = { message -> showToastMessage(message) },
+                onStateChanged = { recording, transcribing ->
+                    runOnMainThread {
+                        aiVoiceRecordingActive = recording
+                        aiVoiceTranscribingActive = transcribing
+                        renderVoiceKeyboardViews()
+                    }
+                },
+                showOverlayPanel = { qwertyMode.value != TenKeyQWERTYMode.Voice },
             ).also { created ->
                 aiVoiceInputController = created
                 keyboardContainer?.let(created::attachTo)
@@ -10402,6 +10433,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun resolveVoiceInputLanguage(mainView: MainLayoutBinding): String = when {
+        qwertyMode.value == TenKeyQWERTYMode.Voice -> voiceKeyboardLanguage
         physicalKeyboardEnable.replayCache.firstOrNull() == true -> {
             if (currentInputModeForSession == InputMode.ModeEnglish) "en-CA" else "ja-JP"
         }
@@ -10443,6 +10475,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             voiceRecognitionSessionId = maxOf(voiceRecognitionSessionId, controller.sessionId)
         }
         voiceInputStatusViewController?.render(SystemVoiceUiState())
+        latestSystemVoiceUiState = SystemVoiceUiState()
+        aiVoiceRecordingActive = false
+        aiVoiceTranscribingActive = false
+        renderVoiceKeyboardViews()
         shortcutAdapter?.setVoiceInputActive(false)
         (floatingPhysicalToolbarWindow?.contentView as? FloatingPhysicalToolbarView)
             ?.renderVoiceState(SystemVoiceUiState())
@@ -11358,6 +11394,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return view
     }
 
+    private fun ensureMainVoiceView(mainView: MainLayoutBinding): VoiceKeyboardView {
+        val alreadyInflated = mainView.voiceViewOrNull != null
+        val view = mainView.inflateVoiceView()
+        configureVoiceView(view)
+        if (!alreadyInflated) {
+            lastKeyboardLayoutRootView = null
+            if (isKeyboardFloatingMode != true) setKeyboardSizeSwitchKeyboard(mainView)
+        }
+        return view
+    }
+
     private fun ensureMainGemmaHandwritingKeyboard(mainView: MainLayoutBinding): GemmaHandwritingKeyboardView {
         val view = mainView.inflateGemmaHandwritingKeyboard()
         val holder = mainView.lazyHolderOrNull()
@@ -11401,6 +11448,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView.customLayoutDefaultOrNull?.let { configureFlickKeyboardView(it, mainView, isFloatingView = false) }
         mainView.qwertyViewOrNull?.let { configureQwertyView(it, mainView) }
         mainView.morseViewOrNull?.let(::configureMorseView)
+        mainView.voiceViewOrNull?.let(::configureVoiceView)
         mainView.gojuonViewOrNull?.let { configureGojuonKeyView(it, mainView, floatingView = null) }
         mainView.keyboardViewOrNull?.let { setTenKeyListeners(mainView, it) }
     }
@@ -13741,6 +13789,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             keyboardView = mainView.keyboardViewOrNull,
             gojuonView = mainView.gojuonViewOrNull,
             morseView = mainView.morseViewOrNull,
+            voiceView = mainView.voiceViewOrNull,
             qwertyView = mainView.qwertyViewOrNull,
             customLayout = mainView.customLayoutDefaultOrNull,
             handwritingView = mainView.gemmaHandwritingKeyboardOrNull,
@@ -13756,6 +13805,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             keyboardView = floatingView.keyboardViewFloating,
             gojuonView = floatingView.gojuonViewFloating,
             morseView = floatingView.morseViewFloating,
+            voiceView = floatingView.voiceViewFloating,
             qwertyView = floatingView.qwertyViewFloating,
             customLayout = floatingView.customLayoutFloating,
             handwritingView = null,
@@ -13780,6 +13830,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         surface.keyboardView?.isVisible = false
         surface.gojuonView?.isVisible = false
         surface.morseView?.isVisible = false
+        surface.voiceView?.isVisible = false
         surface.qwertyView?.isVisible = false
         surface.customLayout?.isVisible = false
         surface.handwritingView?.isVisible = false
@@ -13797,6 +13848,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             when (mode) {
                 TenKeyQWERTYMode.Default -> surface.keyboardView ?: mainView?.let(::ensureMainTenKey)
                 TenKeyQWERTYMode.Morse -> surface.morseView ?: mainView?.let(::ensureMainMorseView)
+                TenKeyQWERTYMode.Voice -> surface.voiceView ?: mainView?.let(::ensureMainVoiceView)
                 TenKeyQWERTYMode.Gojuon -> surface.gojuonView ?: mainView?.let(::ensureMainGojuonView)
                 TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji ->
                     surface.qwertyView ?: mainView?.let(::ensureMainQwertyView)
@@ -13808,6 +13860,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             surface.keyboardView ?: mainView?.keyboardViewOrNull,
             surface.gojuonView ?: mainView?.gojuonViewOrNull,
             surface.morseView ?: mainView?.morseViewOrNull,
+            surface.voiceView ?: mainView?.voiceViewOrNull,
             surface.qwertyView ?: mainView?.qwertyViewOrNull,
             surface.customLayout ?: mainView?.customLayoutDefaultOrNull,
             surface.handwritingView ?: mainView?.gemmaHandwritingKeyboardOrNull,
@@ -13831,6 +13884,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
                 morseTarget?.isVisible = true
+            }
+            TenKeyQWERTYMode.Voice -> {
+                val voiceTarget = target as? VoiceKeyboardView
+                voiceTarget?.let(::configureVoiceView)
+                voiceTarget?.isVisible = true
             }
             TenKeyQWERTYMode.Gojuon -> {
                 (target as? GojuonKeyboardView)?.isVisible = true
@@ -14792,6 +14850,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             TenKeyQWERTYMode.Morse -> { configureMorseView(floatingView.morseViewFloating) }
+            TenKeyQWERTYMode.Voice -> { configureVoiceView(floatingView.voiceViewFloating) }
             TenKeyQWERTYMode.Gojuon -> {
                 configureFloatingGojuonView(floatingView, mainView)
                 floatingView.gojuonViewFloating.currentInputMode.set(currentInputModeForSession)
@@ -15595,10 +15654,318 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun configureVoiceView(view: VoiceKeyboardView) {
+        view.applyPalette(resolveVoiceInputPalette())
+        if (::localFontRepository.isInitialized) {
+            KeyboardFontApplicator.applyToKeyboardViews(view, localFontRepository.state.value.snapshot)
+        }
+        view.listener = object : VoiceKeyboardView.Listener {
+            override fun onMicToggleClick() {
+                if (isKeyboardLayoutEditModeActive()) return
+                mainLayoutBinding?.let(::startVoiceInput)
+            }
+
+            override fun onLanguageToggleClick() {
+                if (isKeyboardLayoutEditModeActive()) return
+                val isJapanese = voiceKeyboardLanguage.substringBefore('-').equals("ja", ignoreCase = true)
+                voiceKeyboardLanguage = if (isJapanese) "en-US" else "ja-JP"
+                val wasSystemListening = systemVoiceInputSessionController?.isActive == true
+                renderVoiceKeyboardViews()
+                if (wasSystemListening) {
+                    cancelVoiceInput(discardActiveSegment = false)
+                    mainLayoutBinding?.let(::startVoiceInput)
+                }
+            }
+
+            override fun onEngineToggleClick() {
+                if (isKeyboardLayoutEditModeActive() || !AppVariantConfig.hasGemma) return
+                val nextEngine = if (AppPreference.voice_input_engine == "ai") "system" else "ai"
+                cancelVoiceInput(discardActiveSegment = false)
+                AppPreference.voice_input_engine = nextEngine
+                renderVoiceKeyboardViews()
+            }
+
+            override fun onSettingsClick() {
+                cancelVoiceInput(discardActiveSegment = false)
+                launchSettingsActivity("voice_input_fragment_request")
+            }
+
+            override fun onUndoClick() {
+                if (isKeyboardLayoutEditModeActive()) return
+                if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
+                    cancelVoiceInput(discardActiveSegment = true)
+                } else {
+                    undoLastHistoryEntry()
+                }
+            }
+
+            override fun onDeleteStep() {
+                if (isKeyboardLayoutEditModeActive()) return
+                val text = inputString.value
+                val candidates = suggestionAdapter?.suggestions ?: emptyList()
+                handleDeleteKeyTap(text, candidates)
+            }
+
+            override fun onCursorLeftStep() {
+                if (isKeyboardLayoutEditModeActive()) return
+                val text = inputString.value
+                val candidates = suggestionAdapter?.suggestions ?: emptyList()
+                if (moveFocusedBunsetsuSegment(delta = -1)) {
+                    // Handled by bunsetsu cursor move session.
+                } else if (isHenkan.get()) {
+                    handleDeleteKeyInHenkan(candidates, text)
+                } else {
+                    handleLeftCursor(GestureType.Tap, text)
+                }
+            }
+
+            override fun onCursorRightStep() {
+                if (isKeyboardLayoutEditModeActive()) return
+                val main = mainLayoutBinding ?: return
+                val text = inputString.value
+                val candidates = suggestionAdapter?.suggestions ?: emptyList()
+                if (moveFocusedBunsetsuSegment(delta = 1)) {
+                    // Handled by bunsetsu cursor move session.
+                } else if (isHenkan.get()) {
+                    handleJapaneseModeSpaceKey(main, candidates, text)
+                } else {
+                    actionInRightKeyPressed(GestureType.Tap, text)
+                }
+            }
+
+            override fun onPunctuationClick(text: String) {
+                if (isKeyboardLayoutEditModeActive()) return
+                commitPendingComposingBeforeVoiceLiteral()
+                if (!dispatchDirectTextIfNeeded(text)) {
+                    commitText(text, 1)
+                }
+            }
+
+            override fun onSpaceClick() {
+                if (isKeyboardLayoutEditModeActive()) return
+                commitPendingComposingBeforeVoiceLiteral()
+                if (inputString.value.isEmpty() && stringInTail.get().isEmpty() && !pendingTailPromotionAfterCommit) {
+                    if (!dispatchDirectSpaceIfNeeded()) {
+                        commitText(" ", 1)
+                    }
+                }
+            }
+
+            override fun onCancelClick() {
+                if (isKeyboardLayoutEditModeActive()) return
+                cancelVoiceInput(discardActiveSegment = true)
+            }
+
+            override fun onEnterClick() {
+                if (isKeyboardLayoutEditModeActive()) return
+                val main = mainLayoutBinding ?: return
+                val text = inputString.value
+                val candidates = suggestionAdapter?.suggestions ?: emptyList()
+                if (text.isNotEmpty()) {
+                    handleNonEmptyInputEnterKey(candidates, main, text)
+                } else if (isKeyboardFloatingMode == true) {
+                    floatingKeyboardBinding?.let(::handleEmptyInputEnterKeyFloating)
+                        ?: handleEmptyInputEnterKey(main)
+                } else {
+                    handleEmptyInputEnterKey(main)
+                }
+            }
+
+            override fun onSwitchKeyboardClick() {
+                if (isKeyboardLayoutEditModeActive()) return
+                cancelVoiceInput(discardActiveSegment = false)
+                if (keyboardOrder.none { it != KeyboardType.VOICE }) {
+                    showResolvedKeyboard(fallbackTextKeyboardType())
+                } else {
+                    switchNextKeyboard()
+                }
+            }
+
+            override fun onSwitchKeyboardLongClick() {
+                if (isKeyboardLayoutEditModeActive()) return
+                cancelVoiceInput(discardActiveSegment = false)
+                showListPopup()
+            }
+
+            override fun onRequestPermissionClick(openSettingsIfDenied: Boolean) {
+                launchVoicePermissionBridge(
+                    openSettingsIfDenied = openSettingsIfDenied,
+                    autoStartOnGrant = true,
+                )
+            }
+
+            override fun onSwitchToSystemEngineClick() {
+                cancelVoiceInput(discardActiveSegment = false)
+                if (::appPreference.isInitialized) {
+                    AppPreference.voice_input_engine = "system"
+                }
+                renderVoiceKeyboardViews()
+                maybeAutoStartVoiceKeyboard()
+            }
+
+            override fun onSwitchToTextKeyboardClick() {
+                cancelVoiceInput(discardActiveSegment = false)
+                val target = fallbackTextKeyboardType()
+                val idx = keyboardOrder.indexOf(target)
+                if (idx >= 0) {
+                    currentKeyboardOrder = idx
+                }
+                showResolvedKeyboard(target)
+                mainLayoutBinding?.let(::setKeyboardSizeSwitchKeyboard)
+            }
+        }
+        renderVoiceKeyboardView(view, resolveVoiceInputPalette())
+    }
+
+    private fun commitPendingComposingBeforeVoiceLiteral() {
+        val main = mainLayoutBinding
+        val text = inputString.value
+        val candidates = suggestionAdapter?.suggestions ?: emptyList()
+        if (text.isNotEmpty() && main != null) {
+            handleNonEmptyInputEnterKey(candidates, main, text)
+        }
+        if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() || pendingTailPromotionAfterCommit) {
+            if (pendingTailPromotionAfterCommit && inputString.value.isEmpty() && stringInTail.get().isNotEmpty()) {
+                val remainingTail = stringInTail.get()
+                clearPreeditAndConversionState()
+                commitText(remainingTail, 1)
+            } else {
+                finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+            }
+        }
+    }
+
+    private fun resolveVoiceKeyboardReadiness(): VoiceKeyboardReadiness {
+        val hasPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        val settings = if (::appPreference.isInitialized) {
+            AppPreference.voice_input_settings
+        } else {
+            VoiceInputSettings()
+        }
+        val requestedOnce = if (::appPreference.isInitialized) {
+            AppPreference.voice_audio_permission_requested_once
+        } else {
+            false
+        }
+        val hasAiModel = settings.modelPath.isNotBlank() && java.io.File(settings.modelPath).isFile
+        val systemAvailable = runCatching { SpeechRecognizer.isRecognitionAvailable(this) }
+            .getOrDefault(false)
+        return VoiceKeyboardReadinessResolver.resolve(
+            hasAudioPermission = hasPermission,
+            permissionRequestedOnce = requestedOnce,
+            engine = settings.engine,
+            hasGemma = AppVariantConfig.hasGemma,
+            hasAiModelConfigured = hasAiModel,
+            isSystemRecognitionAvailable = systemAvailable,
+        )
+    }
+
+    private fun buildVoiceKeyboardRenderState(): VoiceKeyboardRenderState {
+        val settings = if (::appPreference.isInitialized) {
+            AppPreference.voice_input_settings
+        } else {
+            VoiceInputSettings()
+        }
+        val hasAiModel = AppVariantConfig.hasGemma &&
+            settings.modelPath.isNotBlank() &&
+            java.io.File(settings.modelPath).isFile
+        return VoiceKeyboardRenderState(
+            readiness = resolveVoiceKeyboardReadiness(),
+            systemState = latestSystemVoiceUiState,
+            aiRecording = aiVoiceRecordingActive,
+            aiTranscribing = aiVoiceTranscribingActive,
+            recognitionLanguage = voiceKeyboardLanguage,
+            engine = settings.engine,
+            canSwitchEngine = hasAiModel,
+            continuousListeningEnabled = settings.continuousListening,
+        )
+    }
+
+    private fun renderVoiceKeyboardView(
+        view: VoiceKeyboardView,
+        palette: VoiceInputPalette = resolveVoiceInputPalette(),
+    ) {
+        view.applyPalette(palette)
+        view.render(buildVoiceKeyboardRenderState())
+    }
+
+    private fun renderVoiceKeyboardViews(
+        palette: VoiceInputPalette = resolveVoiceInputPalette(),
+    ) {
+        val state = buildVoiceKeyboardRenderState()
+        listOfNotNull(
+            mainLayoutBinding?.voiceViewOrNull,
+            floatingKeyboardBinding?.voiceViewFloating,
+        ).distinct().forEach { view ->
+            view.applyPalette(palette)
+            view.render(state)
+        }
+    }
+
+    private fun fallbackTextKeyboardType(): KeyboardType {
+        val inputType = currentInputEditorInfo?.inputType ?: 0
+        val isPassword = currentInputType in passwordTypesWithOutNumber ||
+            VoiceKeyboardReadinessResolver.shouldFallbackFromVoiceKeyboard(inputType) &&
+            currentInputType.isPassword()
+        if (isPassword && switchQWERTYPassword == true) {
+            return KeyboardType.QWERTY
+        }
+        return keyboardOrder.firstOrNull { it != KeyboardType.VOICE && it != KeyboardType.SPLIT }
+            ?: KeyboardType.TENKEY
+    }
+
+    private fun maybeAutoStartVoiceKeyboard() {
+        if (qwertyMode.value != TenKeyQWERTYMode.Voice) return
+        if (keyboardTrialTarget != null) return
+        if (!::appPreference.isInitialized || !AppPreference.voice_input_keyboard_auto_start) return
+        if (isListening || systemVoiceInputSessionController?.isActive == true || aiVoiceInputController?.isActive == true) return
+        if (resolveVoiceKeyboardReadiness() != VoiceKeyboardReadiness.Ready) return
+        mainLayoutBinding?.let(::startVoiceInput)
+    }
+
+    private fun launchVoicePermissionBridge(
+        openSettingsIfDenied: Boolean,
+        autoStartOnGrant: Boolean,
+    ) {
+        if (voicePermissionRequestInFlight) return
+        voicePermissionRequestInFlight = true
+        val receiver = object : android.os.ResultReceiver(Handler(Looper.getMainLooper())) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                voicePermissionRequestInFlight = false
+                renderVoiceKeyboardViews()
+                if (resultCode == VoicePermissionBridgeActivity.RESULT_GRANTED && autoStartOnGrant) {
+                    if (qwertyMode.value == TenKeyQWERTYMode.Voice &&
+                        !isListening &&
+                        systemVoiceInputSessionController?.isActive != true &&
+                        aiVoiceInputController?.isActive != true
+                    ) {
+                        mainLayoutBinding?.let(::startVoiceInput)
+                    }
+                }
+            }
+        }
+        runCatching {
+            startActivity(
+                VoicePermissionBridgeActivity.createIntent(
+                    context = this,
+                    resultReceiver = receiver,
+                    openSettingsIfDenied = openSettingsIfDenied,
+                ),
+            )
+        }.onFailure {
+            voicePermissionRequestInFlight = false
+            showToastMessage(getString(R.string.physical_toolbar_voice_permission_denied))
+        }
+    }
+
     private fun setGojuonKeyListeners(
         mainView: MainLayoutBinding
     ) {
         mainView.morseViewOrNull?.let(::configureMorseView)
+        mainView.voiceViewOrNull?.let(::configureVoiceView)
         mainView.gojuonViewOrNull?.let { configureGojuonKeyView(it, mainView, floatingView = null) }
     }
 
@@ -17688,11 +18055,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 KeyboardType.ROMAJI -> TenKeyQWERTYMode.TenKeyQWERTYRomaji
                                 KeyboardType.CUSTOM -> TenKeyQWERTYMode.Custom
                                 KeyboardType.SPLIT -> TenKeyQWERTYMode.Default
+                                KeyboardType.VOICE -> TenKeyQWERTYMode.Voice
                             }
                             _tenKeyQWERTYMode.update { targetMode }
                         }
                         when (nextType) {
                             KeyboardType.MORSE,
+                            KeyboardType.VOICE,
                             KeyboardType.TENKEY,
                             KeyboardType.GOJUON -> {
                                 setCurrentInputModeForSession(InputMode.ModeJapanese)
@@ -17719,6 +18088,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
                         showKeyboard(nextType, source = "showListPopup")
                         setKeyboardSizeSwitchKeyboard(mainView)
+                        if (nextType == KeyboardType.VOICE) {
+                            maybeAutoStartVoiceKeyboard()
+                        }
                     }
 
                     is RowItem.External -> {
@@ -18153,6 +18525,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             qwertyViewOrNull?.isVisible = false
             gojuonViewOrNull?.isVisible = false
             morseViewOrNull?.isVisible = false
+            voiceViewOrNull?.isVisible = false
             customLayoutDefaultOrNull?.isVisible = false
             gemmaHandwritingKeyboardOrNull?.isVisible = false
             keyboardSymbolViewOrNull?.isVisible = false
@@ -18245,15 +18618,39 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun showResolvedKeyboard(type: KeyboardType) {
-        if (type != KeyboardType.CUSTOM) customKeyboardRenderJob?.cancel()
-        if (type == KeyboardType.SPLIT) { startSplitKeyboard(); return }
+        val effectiveType = if (
+            type == KeyboardType.VOICE &&
+            VoiceKeyboardReadinessResolver.shouldFallbackFromVoiceKeyboard(
+                currentInputEditorInfo?.inputType ?: 0,
+            )
+        ) {
+            fallbackTextKeyboardType()
+        } else {
+            type
+        }
+        if (qwertyMode.value == TenKeyQWERTYMode.Voice && effectiveType != KeyboardType.VOICE) {
+            cancelVoiceInput(discardActiveSegment = false)
+        }
+        if (effectiveType != KeyboardType.CUSTOM) customKeyboardRenderJob?.cancel()
+        if (effectiveType == KeyboardType.SPLIT) { startSplitKeyboard(); return }
         stopSplitKeyboard(restoreSurface = true)
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) resetCustomToggleState()
         hideAllKeyboards()
-        Timber.d("showKeyboard called: resolved=$type")
+        Timber.d("showKeyboard called: resolved=$effectiveType")
         mainLayoutBinding?.apply {
-            when (type) {
+            when (effectiveType) {
                 KeyboardType.SPLIT -> Unit
+                KeyboardType.VOICE -> {
+                    clearQwertySwitchNumberKeyReturnSource()
+                    _tenKeyQWERTYMode.value = TenKeyQWERTYMode.Voice
+                    setCurrentInputModeForSession(InputMode.ModeJapanese)
+                    val voiceView = ensureMainVoiceView(this)
+                    voiceView.isVisible = true
+                    if (isKeyboardFloatingMode == true && splitController == null) {
+                        floatingKeyboardBinding?.voiceViewFloating?.let(::configureVoiceView)
+                    }
+                    voiceInputStatusViewController?.render(SystemVoiceUiState())
+                }
                 KeyboardType.MORSE -> {
                     clearQwertySwitchNumberKeyReturnSource()
                     _tenKeyQWERTYMode.value = TenKeyQWERTYMode.Morse
@@ -18482,7 +18879,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             syncFloatingKeyboardContentForMode(qwertyMode.value)
             renderCurrentKeyboardStateOnActiveSurface()
             refreshBaselineInputBehaviorForCurrentKeyboard("keyboard layout change")
-            if (type != KeyboardType.CUSTOM) publishKeyboardPreviewSelection(type)
+            if (effectiveType != KeyboardType.CUSTOM) publishKeyboardPreviewSelection(effectiveType)
         }
     }
 
@@ -18512,6 +18909,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             TenKeyQWERTYMode.Default -> {}
             TenKeyQWERTYMode.Morse -> {}
+            TenKeyQWERTYMode.Voice -> {}
             TenKeyQWERTYMode.Gojuon -> {}
             TenKeyQWERTYMode.TenKeyQWERTY -> {}
             TenKeyQWERTYMode.TenKeyQWERTYRomaji -> {}
@@ -18552,6 +18950,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         Timber.d("updateKeyboardLayout: ${qwertyMode.value} $currentEnterKeyIndex")
         when (qwertyMode.value) {
             TenKeyQWERTYMode.Morse -> Unit
+            TenKeyQWERTYMode.Voice -> Unit
             TenKeyQWERTYMode.Gojuon -> Unit
             TenKeyQWERTYMode.Custom -> {
                 when (customKeyboardMode) {
@@ -23573,7 +23972,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
 
                         physicalKeyboardEnable.replayCache.isEmpty() && (mainView.keyboardViewOrNull?.isVisible == true ||
-                                mainView.morseViewOrNull?.isVisible == true || mainView.gojuonViewOrNull?.isVisible == true || mainView.qwertyViewOrNull?.isVisible == true ||
+                                mainView.morseViewOrNull?.isVisible == true || mainView.voiceViewOrNull?.isVisible == true || mainView.gojuonViewOrNull?.isVisible == true || mainView.qwertyViewOrNull?.isVisible == true ||
                                 mainView.customLayoutDefaultOrNull?.isVisible == true) -> {
                             if (!suppressSuggestions) {
                                 animateSuggestionImageViewVisibility(
@@ -23583,7 +23982,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
 
                         (physicalKeyboardEnable.replayCache.isNotEmpty() && !physicalKeyboardEnable.replayCache.first()) &&
-                                (mainView.keyboardViewOrNull?.isVisible == true || mainView.morseViewOrNull?.isVisible == true || mainView.gojuonViewOrNull?.isVisible == true ||
+                                (mainView.keyboardViewOrNull?.isVisible == true || mainView.morseViewOrNull?.isVisible == true || mainView.voiceViewOrNull?.isVisible == true || mainView.gojuonViewOrNull?.isVisible == true ||
                                         mainView.qwertyViewOrNull?.isVisible == true || mainView.customLayoutDefaultOrNull?.isVisible == true) -> {
                             animateSuggestionImageViewVisibility(
                                 mainView.suggestionVisibility, true
@@ -23681,7 +24080,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             physicalKeyboardEnable.replayCache.firstOrNull() != true
                         val normalKeyboardSurfaceVisible =
                             mainView.keyboardViewOrNull?.isVisible == true ||
-                                mainView.morseViewOrNull?.isVisible == true || mainView.gojuonViewOrNull?.isVisible == true ||
+                                mainView.morseViewOrNull?.isVisible == true || mainView.voiceViewOrNull?.isVisible == true || mainView.gojuonViewOrNull?.isVisible == true ||
                                 mainView.qwertyViewOrNull?.isVisible == true ||
                                 mainView.customLayoutDefaultOrNull?.isVisible == true
                         val updatingLayoutKey = if (
@@ -23826,6 +24225,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             morseViewOrNull?.isVisible == true -> {
                                 morseViewOrNull?.visibility = View.INVISIBLE
                             }
+
+                            voiceViewOrNull?.isVisible == true -> {
+                                voiceViewOrNull?.visibility = View.INVISIBLE
+                            }
                         }
                         val symbolView = ensureMainSymbolKeyboard(mainView)
                         animateViewVisibility(symbolView, true)
@@ -23853,6 +24256,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 morseViewOrNull?.isInvisible == true -> {
                                     morseViewOrNull?.isVisible = true
                                 }
+
+                                voiceViewOrNull?.isInvisible == true -> {
+                                    voiceViewOrNull?.isVisible = true
+                                }
                             }
                         } else {
                             when {
@@ -23870,6 +24277,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
                                 morseViewOrNull?.isInvisible == true -> {
                                     morseViewOrNull?.isVisible = true
+                                }
+
+                                voiceViewOrNull?.isInvisible == true -> {
+                                    voiceViewOrNull?.isVisible = true
                                 }
                             }
                         }
@@ -23911,6 +24322,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
 
                     TenKeyQWERTYMode.Morse -> { suggestionAdapter?.updateState(TenKeyQWERTYMode.Morse, emptyList()) }
+                    TenKeyQWERTYMode.Voice -> { suggestionAdapter?.updateState(TenKeyQWERTYMode.Voice, emptyList()) }
                     TenKeyQWERTYMode.Gojuon -> {
                         suggestionAdapter?.updateState(TenKeyQWERTYMode.Gojuon, emptyList())
                     }
@@ -26074,6 +26486,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainView.keyboardViewOrNull,
             mainView.gojuonViewOrNull,
             mainView.morseViewOrNull,
+            mainView.voiceViewOrNull,
             mainView.customLayoutDefaultOrNull,
             mainView.qwertyViewOrNull,
             mainView.gemmaHandwritingKeyboardOrNull,
@@ -26310,6 +26723,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainView.keyboardViewOrNull,
             mainView.gojuonViewOrNull,
             mainView.morseViewOrNull,
+            mainView.voiceViewOrNull,
             mainView.customLayoutDefaultOrNull,
             mainView.qwertyViewOrNull,
             mainView.gemmaHandwritingKeyboardOrNull,
@@ -26424,6 +26838,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
                     TenKeyQWERTYMode.Default -> floatingKeyboardLayoutBinding.keyboardViewFloating
                     TenKeyQWERTYMode.Morse -> floatingKeyboardLayoutBinding.morseViewFloating
+                    TenKeyQWERTYMode.Voice -> floatingKeyboardLayoutBinding.voiceViewFloating
                     TenKeyQWERTYMode.Gojuon -> floatingKeyboardLayoutBinding.gojuonViewFloating
                 }
                 animateViewVisibility(floatingKeyboardLayoutBinding.candidatesRowView, !isVisible)
@@ -26481,6 +26896,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     morseViewOrNull?.isInvisible == true -> {
                         morseViewOrNull?.let { animateViewVisibility(it, isVisible = true, true) }
                     }
+
+                    voiceViewOrNull?.isInvisible == true -> {
+                        voiceViewOrNull?.let { animateViewVisibility(it, isVisible = true, true) }
+                    }
                 }
             }
         } else {
@@ -26491,6 +26910,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     customLayoutDefaultOrNull?.isVisible == true -> customLayoutDefaultOrNull?.visibility = View.INVISIBLE
                     gojuonViewOrNull?.isVisible == true -> gojuonViewOrNull?.visibility = View.INVISIBLE
                     morseViewOrNull?.isVisible == true -> morseViewOrNull?.visibility = View.INVISIBLE
+                    voiceViewOrNull?.isVisible == true -> voiceViewOrNull?.visibility = View.INVISIBLE
                 }
             }
         }
@@ -26624,6 +27044,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainLayoutBinding?.let { binding ->
                 if (binding.keyboardViewOrNull?.isVisible == true ||
                     binding.morseViewOrNull?.isVisible == true ||
+                    binding.voiceViewOrNull?.isVisible == true ||
                     binding.gojuonViewOrNull?.isVisible == true ||
                     binding.qwertyViewOrNull?.isVisible == true ||
                     binding.customLayoutDefaultOrNull?.isVisible == true
@@ -27302,6 +27723,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         return when (qwertyMode.value) {
             TenKeyQWERTYMode.Morse,
+            TenKeyQWERTYMode.Voice,
             TenKeyQWERTYMode.Default,
             TenKeyQWERTYMode.Gojuon,
             TenKeyQWERTYMode.Sumire,
@@ -28916,6 +29338,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             KeyboardType.ROMAJI -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.TenKeyQWERTYRomaji }
             KeyboardType.CUSTOM -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Custom }
             KeyboardType.SPLIT -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Default }
+            KeyboardType.VOICE -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Voice }
         }
     }
 
@@ -29064,7 +29487,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             adapter.setOnPhysicalKeyboardListener {
                 mainView.apply {
-                    if (morseViewOrNull?.isVisible == true || keyboardViewOrNull?.isVisible == true || customLayoutDefaultOrNull?.isVisible == true || qwertyViewOrNull?.isVisible == true || gojuonViewOrNull?.isVisible == true) {
+                    if (morseViewOrNull?.isVisible == true || voiceViewOrNull?.isVisible == true || keyboardViewOrNull?.isVisible == true || customLayoutDefaultOrNull?.isVisible == true || qwertyViewOrNull?.isVisible == true || gojuonViewOrNull?.isVisible == true) {
                         disableKeyboardLayoutEditMode()
                         hideAllKeyboards()
                         val heightPx = dpToPx(40f)
@@ -29722,6 +30145,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 mainView.customLayoutDefaultOrNull,
                 mainView.gojuonViewOrNull,
                 mainView.morseViewOrNull,
+                mainView.voiceViewOrNull,
                 mainView.candidatesRowView,
             ).firstOrNull { it.isVisible } ?: mainView.keyboardViewOrNull
         }
@@ -30214,6 +30638,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun isSystemVoiceBarActive(): Boolean {
+        if (qwertyMode.value == TenKeyQWERTYMode.Voice) return false
         val state = systemVoiceInputSessionController?.uiState ?: return false
         return state.isActive && state.uiStyle == com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputUiStyle.BAR
     }
@@ -38315,12 +38740,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 KeyboardType.ROMAJI -> TenKeyQWERTYMode.TenKeyQWERTYRomaji
                 KeyboardType.CUSTOM -> TenKeyQWERTYMode.Custom
                 KeyboardType.SPLIT -> TenKeyQWERTYMode.Default
+                KeyboardType.VOICE -> TenKeyQWERTYMode.Voice
             }
             _tenKeyQWERTYMode.update { type }
         }
 
         when (nextType) {
             KeyboardType.MORSE,
+            KeyboardType.VOICE,
             KeyboardType.TENKEY,
             KeyboardType.GOJUON -> {
                 setCurrentInputModeForSession(InputMode.ModeJapanese)
@@ -38343,6 +38770,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         // 統一された showKeyboard 関数を呼び出す
         showKeyboard(nextType, source = "switchNextKeyboard.display")
+        if (nextType == KeyboardType.VOICE) {
+            maybeAutoStartVoiceKeyboard()
+        }
 
         currentKeyboardOrder = nextResolution.resolvedIndex ?: 0
         if (keyboardTrialTarget == null && enableShowLastShownKeyboardInRestart == true) {

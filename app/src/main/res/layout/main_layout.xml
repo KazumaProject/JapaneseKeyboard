@@ -159,6 +159,14 @@
         android:layout="@layout/stub_keyboard_morse" />
 
     <ViewStub
+        android:id="@+id/voice_view_stub"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/keyboard_height"
+        android:layout_gravity="bottom"
+        android:inflatedId="@+id/voice_view"
+        android:layout="@layout/stub_keyboard_voice" />
+
+    <ViewStub
         android:id="@+id/gojuon_view_stub"
         android:layout_width="match_parent"
         android:layout_height="@dimen/keyboard_height"

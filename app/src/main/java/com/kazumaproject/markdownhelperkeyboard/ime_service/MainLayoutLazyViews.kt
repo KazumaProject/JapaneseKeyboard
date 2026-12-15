@@ -13,6 +13,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.LiquidR
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.LuminousBlobEffectView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SprayPaintEffectView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SuminagashiInkView
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceKeyboardView
 import com.kazumaproject.morse_keyboard.MorseKeyboardView
 import com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView
 import com.kazumaproject.symbol_keyboard.CustomSymbolKeyboardView
@@ -29,6 +30,7 @@ internal class MainLayoutLazyHolder {
     var qwertyView: QWERTYKeyboardView? = null
     var gojuonView: GojuonKeyboardView? = null
     var morseView: MorseKeyboardView? = null
+    var voiceView: VoiceKeyboardView? = null
     var customLayoutDefault: FlickKeyboardView? = null
     var gemmaHandwritingKeyboard: GemmaHandwritingKeyboardView? = null
     var keyboardSymbolView: CustomSymbolKeyboardView? = null
@@ -110,6 +112,9 @@ internal val MainLayoutBinding.gojuonViewOrNull: GojuonKeyboardView?
 internal val MainLayoutBinding.morseViewOrNull: MorseKeyboardView?
     get() = findInflated(lazyHolderOrNull()?.morseView, R.id.morse_view) { h, v -> h.morseView = v }
 
+internal val MainLayoutBinding.voiceViewOrNull: VoiceKeyboardView?
+    get() = findInflated(lazyHolderOrNull()?.voiceView, R.id.voice_view) { h, v -> h.voiceView = v }
+
 internal val MainLayoutBinding.customLayoutDefaultOrNull: FlickKeyboardView?
     get() = findInflated(lazyHolderOrNull()?.customLayoutDefault, R.id.custom_layout_default) { h, v -> h.customLayoutDefault = v }
 
@@ -150,6 +155,9 @@ internal fun MainLayoutBinding.inflateGojuonView(): GojuonKeyboardView =
 
 internal fun MainLayoutBinding.inflateMorseView(): MorseKeyboardView =
     inflateStub(morseViewStub, lazyHolderOrNull()?.morseView, R.id.morse_view) { h, v -> h.morseView = v }
+
+internal fun MainLayoutBinding.inflateVoiceView(): VoiceKeyboardView =
+    inflateStub(voiceViewStub, lazyHolderOrNull()?.voiceView, R.id.voice_view) { h, v -> h.voiceView = v }
 
 internal fun MainLayoutBinding.inflateCustomLayoutDefault(): FlickKeyboardView =
     inflateStub(customLayoutDefaultStub, lazyHolderOrNull()?.customLayoutDefault, R.id.custom_layout_default) { h, v -> h.customLayoutDefault = v }
