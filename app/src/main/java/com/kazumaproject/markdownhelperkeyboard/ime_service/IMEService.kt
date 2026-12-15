@@ -461,6 +461,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVo
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceUiState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceCandidateCoordinator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceCandidateSession
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputPalette
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputStatusViewController
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_selection.getKeyboardDisplayName
@@ -9979,13 +9980,30 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         controller.attachHosts(barHost = barHost, overlayHost = overlayHost)
     }
 
+    private fun resolveVoiceInputPalette(): VoiceInputPalette {
+        if (!::appPreference.isInitialized) {
+            return VoiceInputPalette.fromContext(mainLayoutBinding?.root?.context ?: this)
+        }
+        return VoiceInputPalette.fromPanelColors(resolveCandidatePanelColors())
+    }
+
+    private fun applyVoiceInputThemeAppearance() {
+        val palette = resolveVoiceInputPalette()
+        voiceInputStatusViewController?.applyPalette(palette)
+        (floatingPhysicalToolbarWindow?.contentView as? FloatingPhysicalToolbarView)
+            ?.applyVoicePalette(palette)
+    }
+
     private fun onSystemVoiceUiStateChanged(state: SystemVoiceUiState) {
         runOnMainThread {
+            val palette = resolveVoiceInputPalette()
             if (state.isActive) {
                 val uiController = ensureVoiceInputStatusViewController()
                 attachVoiceInputStatusHosts(uiController)
+                uiController.applyPalette(palette)
                 uiController.render(state)
             } else {
+                voiceInputStatusViewController?.applyPalette(palette)
                 voiceInputStatusViewController?.render(state)
             }
             if (::appPreference.isInitialized) {
@@ -9998,8 +10016,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
             }
             shortcutAdapter?.setVoiceInputActive(state.isActive)
-            (floatingPhysicalToolbarWindow?.contentView as? FloatingPhysicalToolbarView)
-                ?.renderVoiceState(state)
+            (floatingPhysicalToolbarWindow?.contentView as? FloatingPhysicalToolbarView)?.apply {
+                applyVoicePalette(palette)
+                renderVoiceState(state)
+            }
             // Keep legacy progress bar hidden because the dedicated voice bar / overlay replaces it.
             setSuggestionProgressVisible(
                 reason = SuggestionProgressReason.VoiceInput,
@@ -10459,6 +10479,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     /** Reapply appearance to reused candidate surfaces at every input session, not only inflation. */
     private fun applyCandidateAppearance() {
+        applyVoiceInputThemeAppearance()
         mainLayoutBinding?.let {
             applyCandidateExpandedSurfaceBackground(
                 it.candidatesRowView,

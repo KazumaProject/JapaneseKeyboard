@@ -18,6 +18,7 @@ import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceInputPhase
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceUiState
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputPalette
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceVolumeMeterView
 
 /** A touch slop separates button clicks from dragging the popup. */
@@ -111,12 +112,30 @@ class FloatingPhysicalToolbarView(context: Context) : LinearLayout(context), Key
         modeButton.text = modeText
     }
 
+    private var voicePalette: VoiceInputPalette? = null
+
+    fun applyVoicePalette(palette: VoiceInputPalette) {
+        voicePalette = palette
+        (background as? GradientDrawable)?.setColor(palette.barBackground)
+        modeButton.setTextColor(palette.primaryText)
+        keyboardButton.setColorFilter(palette.secondaryButtonIcon)
+        voiceMeter.setColors(
+            active = palette.activeAccent,
+            paused = palette.pausedAccent,
+            idle = palette.secondaryText,
+        )
+    }
+
     fun renderVoiceState(state: SystemVoiceUiState) {
         val active = state.isActive && voiceButton.visibility == View.VISIBLE
+        val palette = voicePalette
         val iconColor = when {
-            !active -> ContextCompat.getColor(context, CoreR.color.keyboard_icon_color)
-            state.phase == SystemVoiceInputPhase.SEGMENT_PAUSED -> ContextCompat.getColor(context, CoreR.color.sky)
-            else -> ContextCompat.getColor(context, CoreR.color.red)
+            !active -> palette?.secondaryButtonIcon
+                ?: ContextCompat.getColor(context, CoreR.color.keyboard_icon_color)
+            state.phase == SystemVoiceInputPhase.SEGMENT_PAUSED -> palette?.pausedAccent
+                ?: ContextCompat.getColor(context, CoreR.color.sky)
+            else -> palette?.activeAccent
+                ?: ContextCompat.getColor(context, CoreR.color.red)
         }
         voiceButton.setColorFilter(iconColor)
         voiceMeter.visibility = if (active) View.VISIBLE else View.GONE
