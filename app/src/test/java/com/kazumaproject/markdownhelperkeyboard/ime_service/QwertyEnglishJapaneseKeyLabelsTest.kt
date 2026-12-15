@@ -11,7 +11,9 @@ import com.kazumaproject.core.domain.listener.QWERTYKeyListener
 import com.kazumaproject.core.domain.qwerty.QWERTYKey
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
+import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingDestinationType
@@ -20,6 +22,7 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.Sett
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,6 +61,7 @@ class QwertyEnglishJapaneseKeyLabelsTest {
             )
             it.appPreference = AppPreference
             it.englishEngine = mock()
+            Reflect.setField(it, "listAdapter", mock<FloatingCandidateListAdapter>())
             Reflect.setField(it, "runtimeInputSharedPreferences", preferences)
         })
         doReturn(EditorInfo().apply { inputType = 1 }).whenever(service).getCurrentInputEditorInfo()
@@ -191,6 +195,125 @@ class QwertyEnglishJapaneseKeyLabelsTest {
         setJapaneseKeyLabelsEnabled(false)
         assertEquals("space", main.inflateQwertyView().snapshotUiState().spaceKeyText)
         assertEquals("search", main.inflateQwertyView().snapshotUiState().enterKeyText)
+    }
+
+    @Test
+    fun floatingDismissalRecomputesSpaceAndReturnLabelsAfterPreferenceChange() {
+        doReturn(EditorInfo().apply {
+            inputType = 1
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+        }).whenever(service).getCurrentInputEditorInfo()
+
+        setJapaneseKeyLabelsEnabled(false)
+        show(KeyboardType.QWERTY)
+        val mainQwerty = main.inflateQwertyView()
+        assertEquals("space", mainQwerty.snapshotUiState().spaceKeyText)
+        assertEquals("search", mainQwerty.snapshotUiState().enterKeyText)
+
+        val floating = FloatingKeyboardLayoutBinding.inflate(LayoutInflater.from(context))
+        Reflect.setField(service, "floatingKeyboardBinding", floating)
+        Reflect.setField(service, "isKeyboardFloatingMode", true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "mirrorMainQwertyStateToFloating",
+            ClassParameter.from(MainLayoutBinding::class.java, main),
+            ClassParameter.from(FloatingKeyboardLayoutBinding::class.java, floating)
+        )
+        assertEquals("space", floating.qwertyViewFloating.snapshotUiState().spaceKeyText)
+        assertEquals("search", floating.qwertyViewFloating.snapshotUiState().enterKeyText)
+
+        // Change preference while floating is active, then dismiss floating back to main.
+        setJapaneseKeyLabelsEnabled(true)
+        assertEquals("空白", floating.qwertyViewFloating.snapshotUiState().spaceKeyText)
+        assertEquals("検索", floating.qwertyViewFloating.snapshotUiState().enterKeyText)
+
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "mirrorFloatingQwertyStateToMain",
+            ClassParameter.from(MainLayoutBinding::class.java, main),
+            ClassParameter.from(FloatingKeyboardLayoutBinding::class.java, floating)
+        )
+        Reflect.setField(service, "isKeyboardFloatingMode", false)
+        assertEquals("空白", mainQwerty.snapshotUiState().spaceKeyText)
+        assertEquals("検索", mainQwerty.snapshotUiState().enterKeyText)
+
+        // Reverse toggle while floating and verify composing label recalculation too.
+        Reflect.setField(service, "isKeyboardFloatingMode", true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "mirrorMainQwertyStateToFloating",
+            ClassParameter.from(MainLayoutBinding::class.java, main),
+            ClassParameter.from(FloatingKeyboardLayoutBinding::class.java, floating)
+        )
+        setJapaneseKeyLabelsEnabled(false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "mirrorFloatingQwertyStateToMain",
+            ClassParameter.from(MainLayoutBinding::class.java, main),
+            ClassParameter.from(FloatingKeyboardLayoutBinding::class.java, floating)
+        )
+        Reflect.setField(service, "isKeyboardFloatingMode", false)
+        assertEquals("space", mainQwerty.snapshotUiState().spaceKeyText)
+        assertEquals("search", mainQwerty.snapshotUiState().enterKeyText)
+
+        // Composing text while floating + enabling Japanese labels recomputes to 空白 / 確定 on return.
+        Reflect.setField(service, "isKeyboardFloatingMode", true)
+        Reflect.getField<MutableStateFlow<String>>(service, "_inputString").value = "hello"
+        setJapaneseKeyLabelsEnabled(true)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "mirrorFloatingQwertyStateToMain",
+            ClassParameter.from(MainLayoutBinding::class.java, main),
+            ClassParameter.from(FloatingKeyboardLayoutBinding::class.java, floating)
+        )
+        Reflect.setField(service, "isKeyboardFloatingMode", false)
+        assertEquals("空白", mainQwerty.snapshotUiState().spaceKeyText)
+        assertEquals("確定", mainQwerty.snapshotUiState().enterKeyText)
+
+        setJapaneseKeyLabelsEnabled(false)
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "mirrorFloatingQwertyStateToMain",
+            ClassParameter.from(MainLayoutBinding::class.java, main),
+            ClassParameter.from(FloatingKeyboardLayoutBinding::class.java, floating)
+        )
+        assertEquals("space", mainQwerty.snapshotUiState().spaceKeyText)
+        assertEquals("done", mainQwerty.snapshotUiState().enterKeyText)
+        Reflect.getField<MutableStateFlow<String>>(service, "_inputString").value = ""
+    }
+
+    @Test
+    fun romajiEnglishSwitchWithEnglishDirectInputUpdatesReturnLabelAfterBehaviorRefresh() {
+        doReturn(EditorInfo().apply {
+            inputType = 1
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+        }).whenever(service).getCurrentInputEditorInfo()
+        Reflect.setField(service, "qwertyEnglishDirectInputPreference", true)
+
+        val listener = Reflect.getField<QWERTYKeyListener>(main.inflateQwertyView(), "qwertyKeyListener")
+        for (japaneseLabelsInEnglish in listOf(false, true)) {
+            setJapaneseKeyLabelsEnabled(japaneseLabelsInEnglish)
+            show(KeyboardType.ROMAJI)
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "refreshBaselineInputBehaviorForCurrentKeyboard",
+                ClassParameter.from(String::class.java, "test init")
+            )
+            assertEquals("検索", main.inflateQwertyView().snapshotUiState().enterKeyText)
+
+            // Switching to English forces DIRECT_COMMIT, so Enter acts as Enter (not IME_ACTION_SEARCH).
+            listener.onReleasedQWERTYKey(QWERTYKey.QWERTYKeySwitchRomajiEnglish, null, null)
+            assertEquals(InputMode.ModeEnglish, Reflect.getField<InputMode>(service, "currentInputModeForSession"))
+            assertEquals(
+                if (japaneseLabelsInEnglish) "改行" else "return",
+                main.inflateQwertyView().snapshotUiState().enterKeyText
+            )
+
+            // Switching back to Japanese Romaji restores COMPOSING, so Enter returns to IME_ACTION_SEARCH.
+            listener.onReleasedQWERTYKey(QWERTYKey.QWERTYKeySwitchRomajiEnglish, null, null)
+            assertEquals(InputMode.ModeJapanese, Reflect.getField<InputMode>(service, "currentInputModeForSession"))
+            assertEquals("検索", main.inflateQwertyView().snapshotUiState().enterKeyText)
+        }
     }
 
     private fun setJapaneseKeyLabelsEnabled(enabled: Boolean) {

@@ -5739,15 +5739,31 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyEnglishDirectInputPreference = appPreference.qwerty_english_direct_input_preference
     }
 
+    private fun currentQwertySpaceAndEnterLabels(japanese: Boolean): Pair<String, String> {
+        val composing = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get()
+        val spaceLabel = when {
+            japanese -> if (composing) "変換" else "空白"
+            useJapaneseQwertyKeyLabels(japanese = false) -> "空白"
+            else -> "space"
+        }
+        val enterLabel = if (composing) {
+            if (useJapaneseQwertyKeyLabels(japanese)) "確定" else "done"
+        } else {
+            editorEnterLabel(japanese = japanese)
+        }
+        return spaceLabel to enterLabel
+    }
+
     private fun syncQwertyEnglishJapaneseKeyLabelsPreference() {
         val latest = appPreference.qwerty_english_japanese_key_labels_preference
         val changed = qwertyEnglishJapaneseKeyLabelsPreference != latest
         qwertyEnglishJapaneseKeyLabelsPreference = latest
-        buildList {
+        val qwertyViews = buildList {
             mainLayoutBinding?.qwertyViewOrNull?.let(::add)
             floatingKeyboardBinding?.qwertyViewFloating?.let(::add)
             splitInputs.values.forEach { add(it.binding.qwertyViewFloating) }
-        }.distinct().forEach { qwertyView ->
+        }.distinct()
+        qwertyViews.forEach { qwertyView ->
             qwertyView.setUseJapaneseKeyLabelsInEnglish(latest)
         }
         if (!changed) return
@@ -5758,13 +5774,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) &&
             currentInputModeForSession != InputMode.ModeJapanese
         ) {
-            val composing = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get()
-            val returnLabel = if (composing) {
-                if (useJapaneseQwertyKeyLabels(japanese = false)) "確定" else "done"
-            } else {
-                editorEnterLabel(japanese = false)
-            }
-            updateQwertyOnActiveSurface { setReturnKeyText(returnLabel) }
+            val (_, returnLabel) = currentQwertySpaceAndEnterLabels(japanese = false)
+            qwertyViews.forEach { it.setReturnKeyText(returnLabel) }
         }
     }
 
@@ -14540,9 +14551,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * Floating 側の text label を main へ書き戻すと、せっかく main 側に正しく載っていた
      * Return / Space ラベルを破壊してしまう。
      *
-     * そのため text label は main の現在値を維持し、ユーザーが Floating ON 中に
-     * 操作した QWERTYMode / Shift / CapsLock / Romaji / Romaji-English 切替キー可視状態
-     * のみを Floating 側から引き継ぐ。
+     * また enterKeyText / spaceKeyText は、Floating 中のモード切替・未確定文字状態・
+     * 英語キーボードの日本語ラベル設定変更と不整合にならないよう、現在の設定と
+     * 未確定文字状態から再計算して通常 QWERTY 側へ反映する。
      */
     private fun mirrorFloatingQwertyStateToMain(
         mainView: MainLayoutBinding,
@@ -14550,10 +14561,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         val floatingState = floatingView.qwertyViewFloating.snapshotUiState()
         val mainQwerty = ensureMainQwertyView(mainView)
-        val mainState = mainQwerty.snapshotUiState()
+        mainQwerty.setUseJapaneseKeyLabelsInEnglish(qwertyEnglishJapaneseKeyLabelsPreference)
+        val (spaceKeyText, enterKeyText) = currentQwertySpaceAndEnterLabels(
+            japanese = floatingState.romajiMode
+        )
         val merged = floatingState.copy(
-            enterKeyText = mainState.enterKeyText,
-            spaceKeyText = mainState.spaceKeyText
+            enterKeyText = enterKeyText,
+            spaceKeyText = spaceKeyText
         )
         mainQwerty.renderUiState(merged)
     }
@@ -30990,12 +31004,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 if (nextJapaneseMode) InputMode.ModeJapanese else InputMode.ModeEnglish
                             )
                             setQwertyRomajiSwitchTextOnActiveSurface(nextJapaneseMode)
-                            updateQwertyOnActiveSurface {
-                                setReturnKeyText(editorEnterLabel(japanese = nextJapaneseMode))
-                            }
                             refreshBaselineInputBehaviorForCurrentKeyboard(
                                 "qwerty romaji english switch"
                             )
+                            updateQwertyOnActiveSurface {
+                                setReturnKeyText(editorEnterLabel(japanese = nextJapaneseMode))
+                            }
                         }
 
                         QWERTYKey.QWERTYKeySwitchNumberKey -> {
