@@ -80,6 +80,8 @@ class CustomThemeBackupTest {
     fun restoringAnUnsetColorRemovesTheOverrideAndUsesTheThemeFallback() {
         AppPreference.custom_theme_key_text_color = Color.RED
         val json = AppPreference.exportCustomThemeToJson()
+        val exportedPrefs = JsonParser.parseString(json).asJsonObject.getAsJsonObject("preferences")
+        assertFalse(exportedPrefs.has(CustomThemeColorPreferenceKeys.QWERTY_SYMBOL_KEYMAP_TEXT_COLOR))
         AppPreference.custom_theme_key_text_color = Color.WHITE
         AppPreference.custom_theme_candidate_text_color = Color.GREEN
         AppPreference.custom_theme_qwerty_symbol_keymap_text_color = Color.CYAN

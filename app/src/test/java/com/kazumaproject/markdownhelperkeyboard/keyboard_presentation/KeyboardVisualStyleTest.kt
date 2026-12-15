@@ -66,6 +66,17 @@ class KeyboardVisualStyleTest {
         )
         checkStyle(KeyboardSkinId.DEFAULT)
         checkStyle(KeyboardSkinId.CUPERTINO_DARK)
+
+        AppPreference.clearCustomThemeQwertySymbolKeymapTextColor()
+        assertEquals(
+            AppPreference.custom_theme_key_text_color,
+            KeyboardVisualStyle.read(context, KeyboardSkinId.DEFAULT).qwertyGuideText
+        )
+        AppPreference.custom_theme_key_text_color = 0xffabcdef.toInt()
+        assertEquals(
+            0xffabcdef.toInt(),
+            KeyboardVisualStyle.read(context, KeyboardSkinId.DEFAULT).qwertyGuideText
+        )
     }
 
     @Test fun glassOpacityAppliesToTheBackgroundWithoutFadingTheKeysOrLayeringCandidateBackgrounds() {

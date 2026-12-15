@@ -3709,6 +3709,12 @@ object AppPreference {
         return readIntPreference(CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR.first, defaultColor)
     }
 
+    fun clearCustomThemeQwertySymbolKeymapTextColor() {
+        preferences.edit {
+            it.remove(CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR.first)
+        }
+    }
+
     var delete_key_left_flick_preference: Boolean
         get() = preferences.getBoolean(
             DELETE_KEY_LEFT_FLICK_PREFERENCE.first,

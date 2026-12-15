@@ -270,7 +270,8 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         val customQwertySymbolTextPref = createColorPreference(
             context,
             PREF_KEY_CUSTOM_QWERTY_SYMBOL_TEXT,
-            context.getString(R.string.theme_custom_qwerty_symbol_keymap_text_color)
+            context.getString(R.string.theme_custom_qwerty_symbol_keymap_text_color),
+            onReset = { appPreference.clearCustomThemeQwertySymbolKeymapTextColor() },
         ) { appPreference.custom_theme_qwerty_symbol_keymap_text_color }
         customCategory.addPreference(customQwertySymbolTextPref)
 
@@ -609,6 +610,7 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         context: Context,
         key: String,
         titleStr: String,
+        onReset: (() -> Unit)? = null,
         colorProvider: () -> Int
     ): Preference {
         return Preference(context).apply {
@@ -618,6 +620,12 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
             onPreferenceClickListener = Preference.OnPreferenceClickListener {
                 showColorPickerDialog(
                     initialColor = colorProvider(),
+                    onReset = onReset?.let { reset ->
+                        {
+                            reset()
+                            summary = String.format("#%08X", colorProvider())
+                        }
+                    },
                     onColorSelected = { color ->
                         saveCustomColor(key, color)
                         summary = String.format("#%08X", color)
@@ -697,6 +705,9 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         }
     }
 
-    private fun showColorPickerDialog(initialColor: Int, onColorSelected: (Int) -> Unit) =
-        showKeyboardThemeColorPicker(requireContext(), initialColor, onColorSelected)
+    private fun showColorPickerDialog(
+        initialColor: Int,
+        onReset: (() -> Unit)? = null,
+        onColorSelected: (Int) -> Unit,
+    ) = showKeyboardThemeColorPicker(requireContext(), initialColor, onReset, onColorSelected)
 }

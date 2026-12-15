@@ -27,6 +27,7 @@ internal class CustomThemeBackup(
         val theme = JsonObject()
         fields.forEach { (key, defaultValue) ->
             val value = stored[key]
+            if (value == null && key in optionalKeys) return@forEach
             when (defaultValue) {
                 is Boolean -> theme.addProperty(key, value as? Boolean)
                 is Int -> {
