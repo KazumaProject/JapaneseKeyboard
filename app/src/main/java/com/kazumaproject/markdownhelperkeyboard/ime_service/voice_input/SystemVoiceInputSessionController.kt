@@ -44,7 +44,7 @@ class SystemVoiceInputSessionController(
     private val canAutoRestart: () -> Boolean,
     private val onStateChanged: (SystemVoiceUiState) -> Unit,
     private val onPartialText: (text: String) -> Unit,
-    private val onCommitPendingSegment: (textWithSeparator: String) -> Unit,
+    private val onCommitPendingSegment: (expectedText: String, separator: String) -> Unit,
     private val onSegmentFinalized: (primaryText: String, allMatches: List<String>, language: String, settings: VoiceInputSettings) -> Boolean,
     private val onErrorMessage: (errorCode: Int) -> Unit,
     private val onListeningFlagChanged: (Boolean) -> Unit,
@@ -400,6 +400,19 @@ class SystemVoiceInputSessionController(
                 return
             }
 
+            if (transformedMatches.isEmpty()) {
+                val elapsed = clockMsProvider() - lastActivityMs
+                if (consecutiveSilenceRetries < MAX_CONSECUTIVE_SILENCE_RETRIES &&
+                    elapsed < MAX_SILENCE_WINDOW_MS
+                ) {
+                    consecutiveSilenceRetries += 1
+                } else {
+                    pendingFinalizedSegment = null
+                    transitionToIdle()
+                    return
+                }
+            }
+
             // Fallback continuous listening when recognizer returned onResults instead of segmented session.
             updateState(
                 uiState.copy(
@@ -435,7 +448,7 @@ class SystemVoiceInputSessionController(
         pendingFinalizedSegment = null
         if (pending.isEmpty()) return
         val separator = settings.segmentSeparator(language)
-        onCommitPendingSegment(pending + separator)
+        onCommitPendingSegment(pending, separator)
     }
 
     private fun scheduleRestart(

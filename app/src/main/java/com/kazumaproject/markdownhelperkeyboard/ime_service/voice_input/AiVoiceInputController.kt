@@ -39,7 +39,7 @@ class AiVoiceInputController(
     private val scope: CoroutineScope,
     private val manager: AiVoiceInputManager,
     private val sessionId: () -> Long,
-    private val onResult: (String) -> Unit,
+    private val onResult: (text: String, language: String, settings: VoiceInputSettings) -> Unit,
     private val onBusy: (Boolean) -> Unit,
     private val onMessage: (String) -> Unit,
 ) {
@@ -131,7 +131,9 @@ class AiVoiceInputController(
                 stop.isEnabled = false
                 status.setText(R.string.voice_input_transcribing)
                 val result = manager.transcribe(wav.absolutePath, language, settings)
-                if (token == revision && inputSession == sessionId()) onResult(settings.transform(result, language))
+                if (token == revision && inputSession == sessionId()) {
+                    onResult(settings.transform(result, language), language, settings)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

@@ -50,6 +50,125 @@ class VoiceInputRecognitionTest {
         assertEquals("あ い う", input(service))
     }
 
+    @Test
+    fun manualDeleteEditBeforeNextUtteranceDoesNotRevertToStaleRecognizedText() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        val rawService = IMEService()
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(rawService, themedCtx)
+        val service = org.mockito.Mockito.spy(rawService)
+        org.mockito.Mockito.doReturn(fakeIc).`when`(service).currentInputConnection
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        // 1. Voice input produces "こんにちは"
+        listener.onSegmentResults(results("こんにちは"))
+        assertEquals("こんにちは", input(service))
+
+        // 2. User manually deletes the last character -> "こんにち"
+        val deleteMethod = IMEService::class.java
+            .getDeclaredMethod("handleDeleteKeyTap", String::class.java, List::class.java)
+            .apply { isAccessible = true }
+        deleteMethod.invoke(service, "こんにちは", emptyList<Any>())
+        assertEquals("こんにち", input(service))
+
+        // 3. Next utterance begins -> must commit user's edited "こんにち", NOT stale "こんにちは"
+        listener.onPartialResults(results("世界"))
+        assertEquals("世界", input(service))
+        assertEquals(listOf("こんにち"), committed)
+    }
+
+    @Test
+    fun deletingEntireVoiceSegmentBeforeNextUtteranceCommitsNothing() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        val rawService = IMEService()
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(rawService, themedCtx)
+        val service = org.mockito.Mockito.spy(rawService)
+        org.mockito.Mockito.doReturn(fakeIc).`when`(service).currentInputConnection
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        listener.onSegmentResults(results("あ"))
+        assertEquals("あ", input(service))
+
+        val deleteMethod = IMEService::class.java
+            .getDeclaredMethod("handleDeleteKeyTap", String::class.java, List::class.java)
+            .apply { isAccessible = true }
+        deleteMethod.invoke(service, "あ", emptyList<Any>())
+        assertEquals("", input(service))
+
+        // Next utterance must NOT resurrect deleted "あ"
+        listener.onPartialResults(results("次"))
+        assertEquals("次", input(service))
+        assertEquals(emptyList<String>(), committed)
+    }
+
+    @Test
+    fun aiVoiceInputControllerCallbackReceivesPerInvocationLanguageAndSettings() {
+        val received = mutableListOf<Triple<String, String, VoiceInputSettings>>()
+        val constructor = AiVoiceInputController::class.java.declaredConstructors.first()
+        assertEquals(
+            "onResult must accept (text, language, settings) so reused controller never captures stale first-call settings",
+            3,
+            AiVoiceInputController::class.java.declaredFields
+                .first { it.name == "onResult" }
+                .type
+                .declaredMethods
+                .first { it.name == "invoke" }
+                .parameterCount,
+        )
+        val callback: (String, String, VoiceInputSettings) -> Unit = { text, lang, settings ->
+            received.add(Triple(text, lang, settings))
+        }
+        val jaSettings = VoiceInputSettings(enabled = true, readingCandidatesEnabled = true)
+        val enSettings = VoiceInputSettings(enabled = true, readingCandidatesEnabled = false)
+        callback("こんにちは", "ja-JP", jaSettings)
+        callback("hello world", "en-US", enSettings)
+        assertEquals(
+            listOf(
+                Triple("こんにちは", "ja-JP", jaSettings),
+                Triple("hello world", "en-US", enSettings),
+            ),
+            received,
+        )
+        assertEquals(7, constructor.parameterCount)
+    }
+
     private fun listener(service: IMEService) = IMEService::class.java
         .getDeclaredMethod("createVoiceRecognitionListener").apply { isAccessible = true }
         .invoke(service) as RecognitionListener

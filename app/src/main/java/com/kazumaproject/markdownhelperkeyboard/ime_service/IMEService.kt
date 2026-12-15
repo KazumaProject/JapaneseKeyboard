@@ -889,6 +889,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var suppressNextVoiceSuggestionRefresh = false
     private var voiceCandidateRequestToken = 0L
     private var voiceCandidateJob: Job? = null
+    private var voiceComposingOwnedByActivePartial = false
 
     private var enableGemmaTranslationPreference: Boolean? = false
 
@@ -9932,8 +9933,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             onPartialText = { partialText ->
                 updateVoicePartialText(partialText)
             },
-            onCommitPendingSegment = { textWithSeparator ->
-                commitPendingVoiceSegment(textWithSeparator)
+            onCommitPendingSegment = { expectedText, separator ->
+                commitPendingVoiceSegment(expectedText, separator)
             },
             onSegmentFinalized = { primaryText, allMatches, language, settings ->
                 handleFinalizedVoiceSegment(
@@ -10063,7 +10064,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suppressNextVoiceSuggestionRefresh = false
     }
 
+    private fun notifyVoiceSessionOfUserEdit() {
+        voiceComposingOwnedByActivePartial = false
+        systemVoiceInputSessionController?.notifyEditorMutatedByUser()
+    }
+
+    private fun commitLiveVoiceComposingBeforeNextUtteranceIfNeeded() {
+        if (voiceComposingOwnedByActivePartial) return
+        if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) return
+        val liveComposing = inputString.value + stringInTail.get()
+        if (liveComposing.isEmpty()) return
+        clearVoiceCandidateSession()
+        clearInputPreservingTailForCommit()
+        commitTextWithTailPromotionTracking(liveComposing)
+    }
+
     private fun updateVoicePartialText(transformed: String) {
+        commitLiveVoiceComposingBeforeNextUtteranceIfNeeded()
         clearVoiceCandidateSession()
         if (transformed.isNotEmpty()) {
             clearEditHistoryIfPresent()
@@ -10071,6 +10088,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
             return
         }
+        voiceComposingOwnedByActivePartial = transformed.isNotEmpty()
         preeditState.transition(
             nextInput = transformed,
             nextTail = "",
@@ -10079,25 +10097,33 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun commitPendingVoiceSegment(textWithSeparator: String) {
-        if (textWithSeparator.isEmpty()) return
+    private fun commitPendingVoiceSegment(expectedPendingText: String, separator: String) {
         val voiceReading = activeVoiceCandidateSession
             ?.takeIf { it.surfaceText == inputString.value }
             ?.estimatedReading
             ?.takeIf { it.isNotEmpty() }
         clearVoiceCandidateSession()
+        voiceComposingOwnedByActivePartial = false
         if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
-            dispatchDirectTextIfNeeded(textWithSeparator)
+            val directText = expectedPendingText + separator
+            if (directText.isNotEmpty()) {
+                dispatchDirectTextIfNeeded(directText)
+            }
             return
         }
-        if (voiceReading != null) {
+        val liveComposing = inputString.value + stringInTail.get()
+        if (liveComposing.isEmpty()) {
+            return
+        }
+        val textToCommit = liveComposing + separator
+        if (voiceReading != null && liveComposing == expectedPendingText) {
             rememberCommittedTextForReconversion(
                 reading = voiceReading,
-                committedText = textWithSeparator,
+                committedText = textToCommit,
             )
         }
         clearInputPreservingTailForCommit()
-        commitTextWithTailPromotionTracking(textWithSeparator)
+        commitTextWithTailPromotionTracking(textToCommit)
     }
 
     private fun handleFinalizedVoiceSegment(
@@ -10106,7 +10132,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         language: String,
         settings: VoiceInputSettings,
     ): Boolean {
+        commitLiveVoiceComposingBeforeNextUtteranceIfNeeded()
         clearVoiceCandidateSession()
+        voiceComposingOwnedByActivePartial = false
         if (primaryText.isNotEmpty()) {
             clearEditHistoryIfPresent()
         }
@@ -10258,12 +10286,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val controller = aiVoiceInputController ?: com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.AiVoiceInputController(
                 this, scope, aiVoiceInputManager,
                 sessionId = { gemmaInputSessionId },
-                onResult = { text ->
+                onResult = { text, resultLanguage, resultSettings ->
                     handleFinalizedVoiceSegment(
                         primaryText = text,
                         allMatches = listOfNotNull(text.takeIf { it.isNotEmpty() }),
-                        language = languageValue,
-                        settings = settings,
+                        language = resultLanguage,
+                        settings = resultSettings,
                     )
                 },
                 onBusy = { busy -> setSuggestionProgressVisible(SuggestionProgressReason.VoiceInput, busy) },
@@ -10349,6 +10377,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun cancelVoiceInput(discardActiveSegment: Boolean) {
         voiceRecognitionSessionId += 1L
+        voiceComposingOwnedByActivePartial = false
         aiVoiceInputController?.cancel()
         systemVoiceInputSessionController?.let { controller ->
             controller.cancel()
@@ -17780,6 +17809,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun handleDeleteLongPress() {
         if (isKeyboardLayoutEditModeActive()) return
+        notifyVoiceSessionOfUserEdit()
         if (isHenkan.get()) {
             cancelHenkanByLongPressDeleteKey()
             hasConvertedKatakana = isLiveConversionEnable == true
@@ -21848,6 +21878,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun handleLeftCursor(gestureType: GestureType, insertString: String) {
+        notifyVoiceSessionOfUserEdit()
         feverCursor(CursorDirection.LEFT)
         if (selectMode.value && insertString.isEmpty() && stringInTail.get().isEmpty()) {
             extendOrShrinkLeftOneChar()
@@ -32814,6 +32845,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun undoLastHistoryEntry() {
+        notifyVoiceSessionOfUserEdit()
         clearZeroQueryAllState(refresh = false)
         val entry = deletedBuffer.popUndo() ?: return
         if (performUndo(entry)) {
@@ -32912,7 +32944,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ?.takeIf { it.isNotEmpty() }
         val reading = voiceEstimatedReading ?: rawInput
         clearVoiceCandidateSession()
-        systemVoiceInputSessionController?.notifyEditorMutatedByUser()
+        notifyVoiceSessionOfUserEdit()
         if (reading.isNotEmpty() && stringInTail.get().isEmpty()) {
             rememberCommittedTextForReconversion(
                 reading = reading,
@@ -36458,6 +36490,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun handleDeleteKeyTap(insertString: String, suggestions: List<Candidate>) {
+        notifyVoiceSessionOfUserEdit()
         fever.noteCue(FeverCue.DELETE)
         clearZeroQueryAllState(refresh = false)
         if (isConfiguredDeleteUndoAvailable() && !hasCursorPreedit()) {
@@ -37642,6 +37675,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun actionInRightKeyPressed(gestureType: GestureType, insertString: String) {
+        notifyVoiceSessionOfUserEdit()
         feverCursor(CursorDirection.RIGHT)
         clearZeroQueryAllState(refresh = false)
         when {
@@ -37658,6 +37692,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun actionInRightKeyPressed(insertString: String) {
+        notifyVoiceSessionOfUserEdit()
         feverCursor(CursorDirection.RIGHT)
         clearZeroQueryAllState(refresh = false)
         when {

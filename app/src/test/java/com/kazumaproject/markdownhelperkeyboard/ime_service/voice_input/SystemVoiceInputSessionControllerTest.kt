@@ -181,6 +181,33 @@ class SystemVoiceInputSessionControllerTest {
         assertEquals(0.5f, SystemVoiceInputSessionController.normalizeRms(4f), 0.001f)
     }
 
+    @Test
+    fun emptyOnResultsRespectsRetryLimitAndSilenceWindow() {
+        val harness = TestHarness(sdkInt = Build.VERSION_CODES.S_V2)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(harness.controller.start("ja-JP", settings))
+
+        // Repeat empty onResults beyond MAX_CONSECUTIVE_SILENCE_RETRIES -> must stop instead of looping forever.
+        repeat(SystemVoiceInputSessionController.MAX_CONSECUTIVE_SILENCE_RETRIES) {
+            harness.lastListener!!.onResults(Bundle())
+            assertEquals(SystemVoiceInputPhase.SEGMENT_PAUSED, harness.controller.uiState.phase)
+            assertEquals(1, harness.pendingTasks.size)
+            harness.runNextScheduled()
+        }
+        // One more empty result exceeds retry budget -> IDLE with no scheduled restart.
+        harness.lastListener!!.onResults(Bundle())
+        assertEquals(SystemVoiceInputPhase.IDLE, harness.controller.uiState.phase)
+        assertTrue(harness.pendingTasks.isEmpty())
+
+        // Silence window exceeded on empty onResults -> IDLE immediately.
+        val windowHarness = TestHarness(sdkInt = Build.VERSION_CODES.S_V2)
+        assertTrue(windowHarness.controller.start("ja-JP", settings))
+        windowHarness.nowMs += SystemVoiceInputSessionController.MAX_SILENCE_WINDOW_MS + 1_000L
+        windowHarness.lastListener!!.onResults(Bundle())
+        assertEquals(SystemVoiceInputPhase.IDLE, windowHarness.controller.uiState.phase)
+        assertTrue(windowHarness.pendingTasks.isEmpty())
+    }
+
     private fun bundleOf(vararg matches: String): Bundle = Bundle().apply {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, ArrayList(matches.toList()))
     }
@@ -219,7 +246,7 @@ class SystemVoiceInputSessionControllerTest {
             canAutoRestart = { true },
             onStateChanged = {},
             onPartialText = { partials.add(it) },
-            onCommitPendingSegment = { committedPending.add(it) },
+            onCommitPendingSegment = { expectedText, separator -> committedPending.add(expectedText + separator) },
             onSegmentFinalized = { primary, all, _, _ ->
                 finalized.add(primary to all)
                 true
