@@ -43,6 +43,7 @@ class CustomThemeBackupTest {
         AppPreference.custom_theme_special_key_text_color = Color.MAGENTA
         AppPreference.custom_theme_candidate_text_color = Color.GREEN
         AppPreference.custom_theme_shortcut_icon_color = Color.RED
+        AppPreference.custom_theme_qwerty_symbol_keymap_text_color = Color.CYAN
         AppPreference.custom_theme_border_enable = true
         AppPreference.custom_theme_border_color = Color.WHITE
         AppPreference.custom_theme_border_width = 8
@@ -81,11 +82,31 @@ class CustomThemeBackupTest {
         val json = AppPreference.exportCustomThemeToJson()
         AppPreference.custom_theme_key_text_color = Color.WHITE
         AppPreference.custom_theme_candidate_text_color = Color.GREEN
+        AppPreference.custom_theme_qwerty_symbol_keymap_text_color = Color.CYAN
 
         AppPreference.importCustomThemeFromJson(json.byteInputStream())
 
         assertFalse(preferences.contains(CustomThemeColorPreferenceKeys.CANDIDATE_TEXT_COLOR))
+        assertFalse(preferences.contains(CustomThemeColorPreferenceKeys.QWERTY_SYMBOL_KEYMAP_TEXT_COLOR))
         assertEquals(Color.RED, AppPreference.custom_theme_candidate_text_color)
+        assertEquals(Color.RED, AppPreference.custom_theme_qwerty_symbol_keymap_text_color)
+    }
+
+    @Test
+    fun legacyBackupWithoutQwertySymbolKeymapTextColorImportsAndUsesFallback() {
+        AppPreference.theme_mode = "custom"
+        AppPreference.custom_theme_key_text_color = Color.YELLOW
+        val legacyBackup = JsonParser.parseString(AppPreference.exportCustomThemeToJson()).asJsonObject.apply {
+            getAsJsonObject("preferences").remove(CustomThemeColorPreferenceKeys.QWERTY_SYMBOL_KEYMAP_TEXT_COLOR)
+        }.toString()
+
+        AppPreference.custom_theme_key_text_color = Color.WHITE
+        AppPreference.custom_theme_qwerty_symbol_keymap_text_color = Color.CYAN
+
+        AppPreference.importCustomThemeFromJson(legacyBackup.byteInputStream())
+
+        assertFalse(preferences.contains(CustomThemeColorPreferenceKeys.QWERTY_SYMBOL_KEYMAP_TEXT_COLOR))
+        assertEquals(Color.YELLOW, AppPreference.custom_theme_qwerty_symbol_keymap_text_color)
     }
 
     @Test

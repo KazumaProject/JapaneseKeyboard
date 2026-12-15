@@ -29,6 +29,7 @@ internal data class KeyboardVisualStyle(
     val borderColor: Int,
     val keyAlpha: Int,
     val borderWidth: Int,
+    val qwertyGuideText: Int? = null,
 ) {
     fun apply(view: View) {
         when (view) {
@@ -50,15 +51,18 @@ internal data class KeyboardVisualStyle(
                 customBorderColor = borderColor, liquidGlassKeyAlphaEnable = keyAlpha,
                 borderWidth = borderWidth
             )
-            is QWERTYKeyboardView -> view.applyKeyboardTheme(
-                skinId = skin, themeMode = mode, currentNightMode = night,
-                isDynamicColorEnabled = dynamic, customBgColor = background,
-                customKeyColor = key, customSpecialKeyColor = special,
-                customKeyTextColor = text, customSpecialKeyTextColor = specialText,
-                liquidGlassEnable = glass, customBorderEnable = border,
-                customBorderColor = borderColor, liquidGlassKeyAlphaEnable = keyAlpha,
-                borderWidth = borderWidth
-            )
+            is QWERTYKeyboardView -> {
+                view.applyKeyboardTheme(
+                    skinId = skin, themeMode = mode, currentNightMode = night,
+                    isDynamicColorEnabled = dynamic, customBgColor = background,
+                    customKeyColor = key, customSpecialKeyColor = special,
+                    customKeyTextColor = text, customSpecialKeyTextColor = specialText,
+                    liquidGlassEnable = glass, customBorderEnable = border,
+                    customBorderColor = borderColor, liquidGlassKeyAlphaEnable = keyAlpha,
+                    borderWidth = borderWidth
+                )
+                view.setGuideTextColor(qwertyGuideText)
+            }
             is FlickKeyboardView -> view.applyKeyboardTheme(
                 skinId = skin, themeMode = mode, currentNightMode = night,
                 isDynamicColorEnabled = dynamic, customBgColor = background,
@@ -74,8 +78,16 @@ internal data class KeyboardVisualStyle(
     companion object {
         fun read(context: Context, skin: KeyboardSkinId = AppPreference.keyboardSkin): KeyboardVisualStyle {
             val palette = KeyboardSkinRegistry.find(skin)?.palette
+            val mode = if (palette != null) "custom" else AppPreference.theme_mode
+            val qwertyGuideText = when {
+                palette != null -> palette.text
+                mode == "custom" -> AppPreference.getCustomThemeQwertySymbolKeymapTextColor(
+                    AppPreference.custom_theme_key_text_color
+                )
+                else -> null
+            }
             return KeyboardVisualStyle(
-                skin, if (palette != null) "custom" else AppPreference.theme_mode,
+                skin, mode,
                 context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK,
                 DynamicColors.isDynamicColorAvailable(),
                 palette?.background ?: AppPreference.custom_theme_bg_color, palette?.key ?: AppPreference.custom_theme_key_color,
@@ -84,6 +96,7 @@ internal data class KeyboardVisualStyle(
                 palette == null && AppPreference.custom_theme_border_enable == true,
                 AppPreference.custom_theme_border_color ?: Color.BLACK,
                 if (palette != null) 255 else AppPreference.liquid_glass_key_alpha, AppPreference.custom_theme_border_width,
+                qwertyGuideText,
             )
         }
     }

@@ -11,6 +11,7 @@ internal class CustomThemeBackup(
     preferenceDefaults: List<Pair<String, Any>>,
     integerRanges: Map<String, IntRange>,
     stringValues: Map<String, Set<String>>,
+    private val optionalKeys: Set<String> = emptySet(),
 ) {
     private val fields = preferenceDefaults.toMap()
     private val integerRanges = integerRanges
@@ -61,12 +62,14 @@ internal class CustomThemeBackup(
         val version = backup["version"] as? JsonPrimitive
         require(version?.isNumber == true && version.asString.toIntOrNull() == VERSION)
         val theme = requireNotNull(backup["preferences"] as? JsonObject)
-        require(theme.keySet() == fields.keys)
+        val keys = theme.keySet()
+        require(keys.all { it in fields.keys })
+        require(fields.keys.all { it in keys || it in optionalKeys })
 
         // Validate all values before writing. Null restores the preference's normal fallback.
         val values = fields.mapValues { (key, defaultValue) ->
             val value = theme[key]
-            if (value.isJsonNull) return@mapValues null
+            if (value == null || value.isJsonNull) return@mapValues null
             require(value is JsonPrimitive)
             when (defaultValue) {
                 is Boolean -> {

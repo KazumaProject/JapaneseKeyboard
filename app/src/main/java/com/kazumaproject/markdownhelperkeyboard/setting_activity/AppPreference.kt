@@ -59,6 +59,7 @@ internal object CustomThemeColorPreferenceKeys {
     const val CANDIDATE_EMPTY_POPUP_BG_COLOR = "custom_theme_candidate_empty_popup_bg_color"
     const val CANDIDATE_EMPTY_POPUP_TEXT_COLOR = "custom_theme_candidate_empty_popup_text_color"
     const val SHORTCUT_ICON_COLOR = "custom_theme_shortcut_icon_color"
+    const val QWERTY_SYMBOL_KEYMAP_TEXT_COLOR = "custom_theme_qwerty_symbol_keymap_text_color"
 }
 
 object AppPreference {
@@ -637,6 +638,8 @@ object AppPreference {
         Pair(CustomThemeColorPreferenceKeys.CANDIDATE_EMPTY_POPUP_TEXT_COLOR, Color.BLACK)
     private val CUSTOM_THEME_SHORTCUT_ICON_COLOR =
         Pair(CustomThemeColorPreferenceKeys.SHORTCUT_ICON_COLOR, Color.BLACK)
+    private val CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR =
+        Pair(CustomThemeColorPreferenceKeys.QWERTY_SYMBOL_KEYMAP_TEXT_COLOR, Color.BLACK)
 
     // New variables for Custom Border
     private val CUSTOM_THEME_BORDER_ENABLE = Pair("theme_custom_border_enable", false)
@@ -3696,6 +3699,16 @@ object AppPreference {
         return readIntPreference(CUSTOM_THEME_SHORTCUT_ICON_COLOR.first, defaultColor)
     }
 
+    var custom_theme_qwerty_symbol_keymap_text_color: Int
+        get() = getCustomThemeQwertySymbolKeymapTextColor(custom_theme_key_text_color)
+        set(value) = preferences.edit {
+            it.putInt(CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR.first, value)
+        }
+
+    fun getCustomThemeQwertySymbolKeymapTextColor(defaultColor: Int): Int {
+        return readIntPreference(CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR.first, defaultColor)
+    }
+
     var delete_key_left_flick_preference: Boolean
         get() = preferences.getBoolean(
             DELETE_KEY_LEFT_FLICK_PREFERENCE.first,
@@ -5710,6 +5723,7 @@ object AppPreference {
                 CUSTOM_THEME_CANDIDATE_EMPTY_POPUP_BG_COLOR,
                 CUSTOM_THEME_CANDIDATE_EMPTY_POPUP_TEXT_COLOR,
                 CUSTOM_THEME_SHORTCUT_ICON_COLOR,
+                CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR,
                 KEY_POPUP_USE_CUSTOM_COLOR,
                 KEY_POPUP_BACKGROUND_COLOR,
                 KEY_POPUP_TEXT_COLOR,
@@ -5740,6 +5754,9 @@ object AppPreference {
             stringValues = mapOf(
                 KEYBOARD_THEME_MODE.first to setOf("default", "light", "dark", "custom"),
                 KeyboardSkinId.PREFERENCE_KEY to KeyboardSkinId.entries.map { it.preferenceValue }.toSet(),
+            ),
+            optionalKeys = setOf(
+                CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR.first,
             ),
         )
     }
