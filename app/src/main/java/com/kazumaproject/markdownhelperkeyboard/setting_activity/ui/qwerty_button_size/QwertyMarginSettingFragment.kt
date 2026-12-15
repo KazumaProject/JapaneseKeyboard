@@ -40,6 +40,9 @@ class QwertyMarginSettingFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         // キーボードの状態を初期化（表示用）
+        binding.previewQwertyView.setUseJapaneseKeyLabelsInEnglish(
+            appPreference.qwerty_english_japanese_key_labels_preference
+        )
         binding.previewQwertyView.resetQWERTYKeyboard()
 
         setupSeekBars()

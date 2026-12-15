@@ -203,6 +203,8 @@ object AppPreference {
     const val KEY_SOUND_VOLUME_PERCENT_KEY = "key_sound_volume_percent_preference"
     const val ALLOW_FULLSCREEN_MODE_KEY = "allow_fullscreen_mode_preference"
     const val INLINE_SUGGESTION_ENABLED_KEY = "inline_suggestion_enabled_preference"
+    const val QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY =
+        "qwerty_english_japanese_key_labels_preference"
     internal const val CANDIDATE_HEIGHT_DEFAULTS_MIGRATION_VERSION_KEY =
         "candidate_height_defaults_migration_version_preference"
     private const val MIN_CANDIDATE_VISIBLE_HEIGHT_DP = 30
@@ -413,6 +415,9 @@ object AppPreference {
 
     private val QWERTY_ENGLISH_DIRECT_INPUT_PREFERENCE =
         Pair("qwerty_english_direct_input_preference", false)
+
+    private val QWERTY_ENGLISH_JAPANESE_KEY_LABELS_PREFERENCE =
+        Pair(QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY, false)
 
     private val QWERTY_GLIDE_INPUT_PREFERENCE =
         Pair("qwerty_glide_input_preference", true)
@@ -1708,6 +1713,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(QWERTY_ENGLISH_DIRECT_INPUT_PREFERENCE.first, value)
+        }
+
+    var qwerty_english_japanese_key_labels_preference: Boolean
+        get() = preferences.getBoolean(
+            QWERTY_ENGLISH_JAPANESE_KEY_LABELS_PREFERENCE.first,
+            QWERTY_ENGLISH_JAPANESE_KEY_LABELS_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(QWERTY_ENGLISH_JAPANESE_KEY_LABELS_PREFERENCE.first, value)
         }
 
     var qwerty_glide_input_preference: Boolean

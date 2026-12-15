@@ -462,6 +462,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
 
     private var isTablet = false
     private var showPopupView = true
+    private var useJapaneseKeyLabelsInEnglish = false
 
     private var isDynamicColorsEnable = false
 
@@ -765,14 +766,39 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         refreshSpecialKeyIconSizesWhenLaidOut()
     }
 
+    fun setUseJapaneseKeyLabelsInEnglish(enabled: Boolean) {
+        if (useJapaneseKeyLabelsInEnglish == enabled) return
+        useJapaneseKeyLabelsInEnglish = enabled
+        if (!isCursorMode && !romajiModeState.value) {
+            binding.keySpace.text = spaceKeyLabelForMode(romajiMode = false)
+        }
+    }
+
+    private fun spaceKeyLabelForMode(romajiMode: Boolean): String {
+        val resId = if (romajiMode || useJapaneseKeyLabelsInEnglish) {
+            com.kazumaproject.core.R.string.space_japanese
+        } else {
+            com.kazumaproject.core.R.string.space_english
+        }
+        return resources.getString(resId)
+    }
+
+    private fun defaultEnglishReturnKeyLabel(): String {
+        val resId = if (useJapaneseKeyLabelsInEnglish) {
+            com.kazumaproject.core.R.string.return_japanese
+        } else {
+            com.kazumaproject.core.R.string.return_english
+        }
+        return resources.getString(resId)
+    }
+
     private fun applyRomajiModeLabels(romajiMode: Boolean) {
         binding.apply {
+            keySpace.text = spaceKeyLabelForMode(romajiMode)
             if (romajiMode) {
-                keySpace.text = resources.getString(com.kazumaproject.core.R.string.space_japanese)
                 keyKuten.text = "。"
                 keyTouten.text = "、"
             } else {
-                keySpace.text = resources.getString(com.kazumaproject.core.R.string.space_english)
                 keyKuten.text = "."
                 keyTouten.text = ","
             }
@@ -2479,7 +2505,8 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         _qwertyMode.update { QWERTYMode.Default }
         _romajiModeState.update { false }
         binding.apply {
-            keySpace.text = resources.getString(com.kazumaproject.core.R.string.space_english)
+            keySpace.text = spaceKeyLabelForMode(romajiMode = false)
+            keyReturn.text = defaultEnglishReturnKeyLabel()
         }
         refreshSpecialKeyIconSizesWhenLaidOut()
     }
@@ -2491,7 +2518,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         _qwertyMode.update { QWERTYMode.Default }
         _romajiModeState.update { false }
         binding.apply {
-            keySpace.text = resources.getString(com.kazumaproject.core.R.string.space_english)
+            keySpace.text = spaceKeyLabelForMode(romajiMode = false)
             keyReturn.text = enterKyeText
         }
         refreshSpecialKeyIconSizesWhenLaidOut()
@@ -2504,7 +2531,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         _qwertyMode.update { QWERTYMode.Number }
         _romajiModeState.update { false }
         binding.apply {
-            keySpace.text = resources.getString(com.kazumaproject.core.R.string.space_english)
+            keySpace.text = spaceKeyLabelForMode(romajiMode = false)
         }
         refreshSpecialKeyIconSizesWhenLaidOut()
     }
@@ -3711,13 +3738,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         } else {
             cursorPointerId = null
             applyContentForMode(qwertyMode.value)
-            if (_romajiModeState.value) {
-                binding.keySpace.text =
-                    resources.getString(com.kazumaproject.core.R.string.space_japanese)
-            } else {
-                binding.keySpace.text =
-                    resources.getString(com.kazumaproject.core.R.string.space_english)
-            }
+            binding.keySpace.text = spaceKeyLabelForMode(_romajiModeState.value)
         }
     }
 
