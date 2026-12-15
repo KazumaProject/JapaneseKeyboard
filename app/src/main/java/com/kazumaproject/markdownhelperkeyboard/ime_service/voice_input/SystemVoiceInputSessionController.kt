@@ -113,6 +113,8 @@ class SystemVoiceInputSessionController(
     private var userRequestedStop: Boolean = false
     private var hasReceivedAnySegmentInSession: Boolean = false
     private var pendingFinalizedSegment: String? = null
+    private var inFlightPartialActive: Boolean = false
+    private var suppressCurrentInFlightUtterance: Boolean = false
     private var consecutiveSilenceRetries: Int = 0
     private var consecutiveNetworkErrors: Int = 0
     private var lastActivityMs: Long = 0L
@@ -133,6 +135,8 @@ class SystemVoiceInputSessionController(
         userRequestedStop = false
         hasReceivedAnySegmentInSession = false
         pendingFinalizedSegment = null
+        inFlightPartialActive = false
+        suppressCurrentInFlightUtterance = false
         consecutiveSilenceRetries = 0
         consecutiveNetworkErrors = 0
         lastActivityMs = clockMsProvider()
@@ -199,6 +203,8 @@ class SystemVoiceInputSessionController(
         sessionId += 1L
         userRequestedStop = true
         pendingFinalizedSegment = null
+        inFlightPartialActive = false
+        suppressCurrentInFlightUtterance = false
         clearTimers()
         val wasActive = isActive
         transitionToIdle()
@@ -209,6 +215,9 @@ class SystemVoiceInputSessionController(
 
     fun notifyEditorMutatedByUser() {
         pendingFinalizedSegment = null
+        if (inFlightPartialActive) {
+            suppressCurrentInFlightUtterance = true
+        }
     }
 
     fun createListener(
@@ -273,6 +282,8 @@ class SystemVoiceInputSessionController(
         override fun onError(error: Int) {
             if (isStale()) return
             clearTimers()
+            inFlightPartialActive = false
+            suppressCurrentInFlightUtterance = false
             if (userRequestedStop || uiState.phase == SystemVoiceInputPhase.STOPPING) {
                 pendingFinalizedSegment = null
                 transitionToIdle()
@@ -320,9 +331,13 @@ class SystemVoiceInputSessionController(
             if (raw.isEmpty()) return
             lastActivityMs = clockMsProvider()
             consecutiveSilenceRetries = 0
+            if (suppressCurrentInFlightUtterance) {
+                return
+            }
             val language = readLanguage()
             val settings = readSettings()
             commitPendingSegmentIfPresent(language, settings)
+            inFlightPartialActive = true
             if (uiState.phase == SystemVoiceInputPhase.SEGMENT_PAUSED) {
                 updateState(uiState.copy(phase = SystemVoiceInputPhase.LISTENING))
             }
@@ -331,6 +346,9 @@ class SystemVoiceInputSessionController(
 
         override fun onSegmentResults(segmentResults: Bundle) {
             if (isStale()) return
+            val wasSuppressed = suppressCurrentInFlightUtterance
+            inFlightPartialActive = false
+            suppressCurrentInFlightUtterance = false
             val language = readLanguage()
             val settings = readSettings()
             val transformedMatches = extractTransformedMatches(segmentResults, language, settings)
@@ -338,10 +356,14 @@ class SystemVoiceInputSessionController(
             lastActivityMs = clockMsProvider()
             consecutiveSilenceRetries = 0
             hasReceivedAnySegmentInSession = true
-            commitPendingSegmentIfPresent(language, settings)
-            val primary = transformedMatches.first()
-            val keptAsComposing = onSegmentFinalized(primary, transformedMatches, language, settings)
-            pendingFinalizedSegment = if (keptAsComposing) primary else null
+            if (!wasSuppressed) {
+                commitPendingSegmentIfPresent(language, settings)
+                val primary = transformedMatches.first()
+                val keptAsComposing = onSegmentFinalized(primary, transformedMatches, language, settings)
+                pendingFinalizedSegment = if (keptAsComposing) primary else null
+            } else {
+                pendingFinalizedSegment = null
+            }
             if (!userRequestedStop && uiState.phase != SystemVoiceInputPhase.STOPPING) {
                 updateState(
                     uiState.copy(
@@ -355,6 +377,8 @@ class SystemVoiceInputSessionController(
         override fun onEndOfSegmentedSession() {
             if (isStale()) return
             clearTimers()
+            inFlightPartialActive = false
+            suppressCurrentInFlightUtterance = false
             val settings = readSettings()
             if (userRequestedStop || uiState.phase == SystemVoiceInputPhase.STOPPING ||
                 !settings.continuousListening || !canAutoRestart()
@@ -379,6 +403,9 @@ class SystemVoiceInputSessionController(
         override fun onResults(results: Bundle?) {
             if (isStale()) return
             clearTimers()
+            val wasSuppressed = suppressCurrentInFlightUtterance
+            inFlightPartialActive = false
+            suppressCurrentInFlightUtterance = false
             val language = readLanguage()
             val settings = readSettings()
             val transformedMatches = extractTransformedMatches(results, language, settings)
@@ -386,10 +413,14 @@ class SystemVoiceInputSessionController(
                 lastActivityMs = clockMsProvider()
                 consecutiveSilenceRetries = 0
                 hasReceivedAnySegmentInSession = true
-                commitPendingSegmentIfPresent(language, settings)
-                val primary = transformedMatches.first()
-                val keptAsComposing = onSegmentFinalized(primary, transformedMatches, language, settings)
-                pendingFinalizedSegment = if (keptAsComposing) primary else null
+                if (!wasSuppressed) {
+                    commitPendingSegmentIfPresent(language, settings)
+                    val primary = transformedMatches.first()
+                    val keptAsComposing = onSegmentFinalized(primary, transformedMatches, language, settings)
+                    pendingFinalizedSegment = if (keptAsComposing) primary else null
+                } else {
+                    pendingFinalizedSegment = null
+                }
             }
 
             if (userRequestedStop || uiState.phase == SystemVoiceInputPhase.STOPPING ||
@@ -483,6 +514,8 @@ class SystemVoiceInputSessionController(
 
     private fun transitionToIdle() {
         clearTimers()
+        inFlightPartialActive = false
+        suppressCurrentInFlightUtterance = false
         onListeningFlagChanged(false)
         updateState(
             SystemVoiceUiState(

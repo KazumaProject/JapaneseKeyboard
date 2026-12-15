@@ -208,6 +208,49 @@ class SystemVoiceInputSessionControllerTest {
         assertTrue(windowHarness.pendingTasks.isEmpty())
     }
 
+    @Test
+    fun userEditDuringInFlightPartialSuppressesRemainderOfSameUtteranceWithoutBlockingNext() {
+        // 1. Segmented session (API 33+)
+        val harness = TestHarness(sdkInt = Build.VERSION_CODES.TIRAMISU)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(harness.controller.start("ja-JP", settings))
+        val listener = harness.lastListener!!
+        listener.onReadyForSpeech(null)
+
+        listener.onPartialResults(bundleOf("こんにちは"))
+        assertEquals(listOf("こんにちは"), harness.partials)
+
+        // User edits in-flight partial -> controller suppresses late partials + segment final for same utterance
+        harness.controller.notifyEditorMutatedByUser()
+        listener.onPartialResults(bundleOf("こんにちは。"))
+        listener.onSegmentResults(bundleOf("こんにちは"))
+        assertEquals(listOf("こんにちは"), harness.partials)
+        assertTrue(harness.finalized.isEmpty())
+        assertEquals(SystemVoiceInputPhase.SEGMENT_PAUSED, harness.controller.uiState.phase)
+
+        // Next utterance resumes normally
+        listener.onPartialResults(bundleOf("世界"))
+        assertEquals(listOf("こんにちは", "世界"), harness.partials)
+        listener.onSegmentResults(bundleOf("世界"))
+        assertEquals(listOf("世界"), harness.finalized.map { it.first })
+
+        // 2. Fallback onResults path (API 32)
+        val fallback = TestHarness(sdkInt = Build.VERSION_CODES.S_V2)
+        assertTrue(fallback.controller.start("ja-JP", settings))
+        fallback.lastListener!!.onReadyForSpeech(null)
+        fallback.lastListener!!.onPartialResults(bundleOf("こんにちは"))
+        fallback.controller.notifyEditorMutatedByUser()
+        fallback.lastListener!!.onResults(bundleOf("こんにちは"))
+        assertTrue(fallback.finalized.isEmpty())
+        assertEquals(SystemVoiceInputPhase.SEGMENT_PAUSED, fallback.controller.uiState.phase)
+        assertEquals(1, fallback.pendingTasks.size)
+
+        fallback.runNextScheduled()
+        fallback.lastListener!!.onReadyForSpeech(null)
+        fallback.lastListener!!.onPartialResults(bundleOf("世界"))
+        assertEquals(listOf("こんにちは", "世界"), fallback.partials)
+    }
+
     private fun bundleOf(vararg matches: String): Bundle = Bundle().apply {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, ArrayList(matches.toList()))
     }
