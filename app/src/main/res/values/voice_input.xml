@@ -87,6 +87,7 @@
     <string name="voice_keyboard_engine_system">System</string>
     <string name="voice_keyboard_engine_ai">AI</string>
     <string name="voice_keyboard_space_slide_label">Space · Slide</string>
+    <string name="voice_keyboard_space_short">Space</string>
     <string name="voice_keyboard_cancel_short">Cancel</string>
     <string name="voice_keyboard_undo_cd">Undo</string>
     <string name="voice_keyboard_cursor_left_cd">Move cursor left</string>

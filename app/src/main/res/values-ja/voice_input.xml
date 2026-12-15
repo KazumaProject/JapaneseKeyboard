@@ -61,6 +61,7 @@
     <string name="voice_keyboard_engine_system">標準</string>
     <string name="voice_keyboard_engine_ai">AI</string>
     <string name="voice_keyboard_space_slide_label">空白 / スライド</string>
+    <string name="voice_keyboard_space_short">空白</string>
     <string name="voice_keyboard_cancel_short">取消</string>
     <string name="voice_keyboard_undo_cd">元に戻す</string>
     <string name="voice_keyboard_cursor_left_cd">カーソルを左へ移動</string>

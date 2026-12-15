@@ -679,13 +679,14 @@ class VoiceKeyboardView @JvmOverloads constructor(
         render(currentState)
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        val nowCompact = w in 1 until dp(300)
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val measuredWidth = MeasureSpec.getSize(widthMeasureSpec)
+        val nowCompact = measuredWidth in 1 until dp(300)
         if (nowCompact != compactWidth) {
             compactWidth = nowCompact
-            updateCompactLayoutMetrics()
+            updateCompactLayoutMetrics(requestRelayout = false)
         }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     override fun onDetachedFromWindow() {
@@ -932,14 +933,21 @@ class VoiceKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun updateCompactLayoutMetrics() {
+    private fun updateCompactLayoutMetrics(requestRelayout: Boolean = true) {
         engineChip.isVisible = currentState.canSwitchEngine && !compactWidth
         continuousBadge.isVisible =
             currentState.continuousListeningEnabled && currentState.engine != "ai" && !compactWidth
         cancelLabel.isVisible = !compactWidth
-        val micSize = if (compactWidth) dp(48) else dp(58)
-        val rippleSize = if (compactWidth) dp(56) else dp(66)
-        val holderSize = if (compactWidth) dp(66) else dp(82)
+        (cancelIcon.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.marginEnd = if (compactWidth) 0 else dp(2)
+            cancelIcon.layoutParams = lp
+        }
+        spaceLabelText.text = context.getString(
+            if (compactWidth) R.string.voice_keyboard_space_short else R.string.voice_keyboard_space_slide_label,
+        )
+        val micSize = if (compactWidth) dp(42) else dp(56)
+        val rippleSize = if (compactWidth) dp(48) else dp(64)
+        val holderSize = if (compactWidth) dp(56) else dp(78)
         micHolder.layoutParams = (micHolder.layoutParams as LayoutParams).apply {
             width = holderSize
             height = holderSize
@@ -952,10 +960,17 @@ class VoiceKeyboardView @JvmOverloads constructor(
             width = micSize
             height = micSize
         }
-        volumeMeter.layoutParams = (volumeMeter.layoutParams as LinearLayout.LayoutParams).apply {
-            width = if (compactWidth) dp(96) else dp(136)
+        micIcon.layoutParams = (micIcon.layoutParams as LayoutParams).apply {
+            val iconSize = if (compactWidth) dp(22) else dp(28)
+            width = iconSize
+            height = iconSize
         }
-        requestLayout()
+        volumeMeter.layoutParams = (volumeMeter.layoutParams as LinearLayout.LayoutParams).apply {
+            width = if (compactWidth) dp(92) else dp(136)
+        }
+        if (requestRelayout) {
+            requestLayout()
+        }
     }
 
     private fun createIconKey(
@@ -994,9 +1009,15 @@ class VoiceKeyboardView @JvmOverloads constructor(
         }
         val main = TextView(context).apply {
             text = primary
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
+            // Fullwidth Japanese punctuation glyphs sit in the bottom-left of their em-box;
+            // nudge visually toward the center of the keycap.
+            if (primary == "、" || primary == "。") {
+                translationX = dpF(4f)
+                translationY = -dpF(4f)
+            }
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER)
         }.also(allTextViews::add)
 
