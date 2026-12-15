@@ -15790,7 +15790,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             override fun onRequestPermissionClick(openSettingsIfDenied: Boolean) {
                 launchVoicePermissionBridge(
                     openSettingsIfDenied = openSettingsIfDenied,
-                    autoStartOnGrant = true,
                 )
             }
 
@@ -15840,13 +15839,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             this,
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
+        if (hasPermission && ::appPreference.isInitialized && AppPreference.voice_audio_permission_permanently_denied) {
+            AppPreference.voice_audio_permission_permanently_denied = false
+        }
         val settings = if (::appPreference.isInitialized) {
             AppPreference.voice_input_settings
         } else {
             VoiceInputSettings()
         }
-        val requestedOnce = if (::appPreference.isInitialized) {
-            AppPreference.voice_audio_permission_requested_once
+        val permanentlyDenied = if (::appPreference.isInitialized) {
+            AppPreference.voice_audio_permission_permanently_denied
         } else {
             false
         }
@@ -15855,7 +15857,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             .getOrDefault(false)
         return VoiceKeyboardReadinessResolver.resolve(
             hasAudioPermission = hasPermission,
-            permissionRequestedOnce = requestedOnce,
+            permissionPermanentlyDenied = permanentlyDenied,
             engine = settings.engine,
             hasGemma = AppVariantConfig.hasGemma,
             hasAiModelConfigured = hasAiModel,
@@ -15917,34 +15919,56 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ?: KeyboardType.TENKEY
     }
 
-    private fun maybeAutoStartVoiceKeyboard() {
-        if (qwertyMode.value != TenKeyQWERTYMode.Voice) return
-        if (keyboardTrialTarget != null) return
-        if (!::appPreference.isInitialized || !AppPreference.voice_input_keyboard_auto_start) return
-        if (isListening || systemVoiceInputSessionController?.isActive == true || aiVoiceInputController?.isActive == true) return
-        if (resolveVoiceKeyboardReadiness() != VoiceKeyboardReadiness.Ready) return
+    private fun maybeAutoStartVoiceKeyboard(requiredInputSessionId: Long? = null) {
+        val shouldStart = VoiceKeyboardReadinessResolver.shouldAutoStartVoiceKeyboard(
+            isVoiceKeyboardMode = qwertyMode.value == TenKeyQWERTYMode.Voice,
+            isInputViewActive = isInputViewActive,
+            isTrialMode = keyboardTrialTarget != null,
+            autoStartPreferenceEnabled = ::appPreference.isInitialized && AppPreference.voice_input_keyboard_auto_start,
+            isAlreadyListening = isListening ||
+                systemVoiceInputSessionController?.isActive == true ||
+                aiVoiceInputController?.isActive == true,
+            readiness = resolveVoiceKeyboardReadiness(),
+            requestInputSessionId = requiredInputSessionId,
+            currentInputSessionId = gemmaInputSessionId,
+        )
+        if (!shouldStart) return
         mainLayoutBinding?.let(::startVoiceInput)
+    }
+
+    private fun handleVoicePermissionBridgeResult(
+        resultCode: Int,
+        requestInputSessionId: Long,
+    ) {
+        voicePermissionRequestInFlight = false
+        if (::appPreference.isInitialized) {
+            when (resultCode) {
+                VoicePermissionBridgeActivity.RESULT_GRANTED,
+                VoicePermissionBridgeActivity.RESULT_DENIED,
+                -> AppPreference.voice_audio_permission_permanently_denied = false
+
+                VoicePermissionBridgeActivity.RESULT_DENIED_PERMANENTLY ->
+                    AppPreference.voice_audio_permission_permanently_denied = true
+            }
+        }
+        renderVoiceKeyboardViews()
+        if (resultCode == VoicePermissionBridgeActivity.RESULT_GRANTED) {
+            maybeAutoStartVoiceKeyboard(requiredInputSessionId = requestInputSessionId)
+        }
     }
 
     private fun launchVoicePermissionBridge(
         openSettingsIfDenied: Boolean,
-        autoStartOnGrant: Boolean,
     ) {
         if (voicePermissionRequestInFlight) return
         voicePermissionRequestInFlight = true
+        val requestInputSessionId = gemmaInputSessionId
         val receiver = object : android.os.ResultReceiver(Handler(Looper.getMainLooper())) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                voicePermissionRequestInFlight = false
-                renderVoiceKeyboardViews()
-                if (resultCode == VoicePermissionBridgeActivity.RESULT_GRANTED && autoStartOnGrant) {
-                    if (qwertyMode.value == TenKeyQWERTYMode.Voice &&
-                        !isListening &&
-                        systemVoiceInputSessionController?.isActive != true &&
-                        aiVoiceInputController?.isActive != true
-                    ) {
-                        mainLayoutBinding?.let(::startVoiceInput)
-                    }
-                }
+                handleVoicePermissionBridgeResult(
+                    resultCode = resultCode,
+                    requestInputSessionId = requestInputSessionId,
+                )
             }
         }
         runCatching {

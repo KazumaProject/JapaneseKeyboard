@@ -17,12 +17,12 @@ sealed class VoiceKeyboardReadiness {
 }
 
 /**
- * Pure policy resolver for [VoiceKeyboardReadiness] and field-type safety fallbacks.
+ * Pure policy resolver for [VoiceKeyboardReadiness], auto-start gating, and field-type fallbacks.
  */
 object VoiceKeyboardReadinessResolver {
     fun resolve(
         hasAudioPermission: Boolean,
-        permissionRequestedOnce: Boolean,
+        permissionPermanentlyDenied: Boolean,
         engine: String,
         hasGemma: Boolean,
         hasAiModelConfigured: Boolean,
@@ -30,7 +30,7 @@ object VoiceKeyboardReadinessResolver {
     ): VoiceKeyboardReadiness {
         if (!hasAudioPermission) {
             return VoiceKeyboardReadiness.PermissionRequired(
-                permanentlyDenied = permissionRequestedOnce,
+                permanentlyDenied = permissionPermanentlyDenied,
             )
         }
         val usesLocalAi = engine == "ai" && hasGemma
@@ -41,6 +41,35 @@ object VoiceKeyboardReadinessResolver {
             return VoiceKeyboardReadiness.SystemRecognizerUnavailable
         }
         return VoiceKeyboardReadiness.Ready
+    }
+
+    /**
+     * Pure gate deciding whether the dedicated Voice Keyboard may auto-start microphone listening.
+     *
+     * Enforces user auto-start preference, active input view visibility, matching input session
+     * (when invoked asynchronously such as after a permission bridge returns), Voice Keyboard mode,
+     * non-trial state, idle recorder state, and [VoiceKeyboardReadiness.Ready].
+     */
+    fun shouldAutoStartVoiceKeyboard(
+        isVoiceKeyboardMode: Boolean,
+        isInputViewActive: Boolean,
+        isTrialMode: Boolean,
+        autoStartPreferenceEnabled: Boolean,
+        isAlreadyListening: Boolean,
+        readiness: VoiceKeyboardReadiness,
+        requestInputSessionId: Long? = null,
+        currentInputSessionId: Long = 0L,
+    ): Boolean {
+        if (!isVoiceKeyboardMode) return false
+        if (!isInputViewActive) return false
+        if (isTrialMode) return false
+        if (!autoStartPreferenceEnabled) return false
+        if (isAlreadyListening) return false
+        if (readiness != VoiceKeyboardReadiness.Ready) return false
+        if (requestInputSessionId != null && requestInputSessionId != currentInputSessionId) {
+            return false
+        }
+        return true
     }
 
     /**

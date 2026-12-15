@@ -27,12 +27,14 @@ class VoicePermissionBridgeActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
+            runCatching { AppPreference.voice_audio_permission_permanently_denied = false }
             finishWithResult(RESULT_GRANTED)
         } else {
             val permanentlyDenied = !ActivityCompat.shouldShowRequestPermissionRationale(
                 this,
                 Manifest.permission.RECORD_AUDIO,
             )
+            runCatching { AppPreference.voice_audio_permission_permanently_denied = permanentlyDenied }
             finishWithResult(
                 if (permanentlyDenied) RESULT_DENIED_PERMANENTLY else RESULT_DENIED,
             )
@@ -43,12 +45,14 @@ class VoicePermissionBridgeActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult(),
     ) {
         val granted = hasAudioPermission()
+        runCatching { AppPreference.voice_audio_permission_permanently_denied = !granted }
         finishWithResult(if (granted) RESULT_GRANTED else RESULT_DENIED_PERMANENTLY)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (hasAudioPermission()) {
+            runCatching { AppPreference.voice_audio_permission_permanently_denied = false }
             finishWithResult(RESULT_GRANTED)
             return
         }
@@ -57,14 +61,15 @@ class VoicePermissionBridgeActivity : ComponentActivity() {
         }
 
         val openSettingsIfDenied = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS_IF_DENIED, true)
-        val requestedOnce = runCatching { AppPreference.voice_audio_permission_requested_once }
-            .getOrDefault(false)
+        val recordedPermanentlyDenied = runCatching {
+            AppPreference.voice_audio_permission_permanently_denied
+        }.getOrDefault(false)
         val shouldShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(
             this,
             Manifest.permission.RECORD_AUDIO,
         )
 
-        if (requestedOnce && !shouldShowRationale && openSettingsIfDenied) {
+        if (recordedPermanentlyDenied && !shouldShowRationale && openSettingsIfDenied) {
             val settingsIntent = Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.fromParts("package", packageName, null),

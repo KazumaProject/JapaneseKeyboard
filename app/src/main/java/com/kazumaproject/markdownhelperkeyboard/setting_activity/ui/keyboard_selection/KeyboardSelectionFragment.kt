@@ -55,6 +55,14 @@ class KeyboardSelectionFragment : Fragment() {
     private val voiceAudioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        runCatching {
+            AppPreference.voice_audio_permission_permanently_denied =
+                if (granted) {
+                    false
+                } else {
+                    !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+                }
+        }
         val ctx = context ?: return@registerForActivityResult
         Toast.makeText(
             ctx,
@@ -168,6 +176,8 @@ class KeyboardSelectionFragment : Fragment() {
         if (!granted) {
             runCatching { AppPreference.voice_audio_permission_requested_once = true }
             voiceAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            runCatching { AppPreference.voice_audio_permission_permanently_denied = false }
         }
     }
 
