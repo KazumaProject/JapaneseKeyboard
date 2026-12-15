@@ -37,6 +37,14 @@ class TokenArray {
     private val tokenCount: Int
         get() = if (mappedPosTableIndices != null) mappedTokenCount else posTableIndexList.size
 
+    fun tokenCountTotal(): Int = tokenCount
+
+    fun tokenPosTableIndexAt(index: Int): Short = posTableIndexAt(index)
+
+    fun tokenWordCostAt(index: Int): Short = wordCostAt(index)
+
+    fun tokenNodeIdAt(index: Int): Int = nodeIdAt(index)
+
     private fun posTableIndexAt(index: Int): Short =
         mappedPosTableIndices?.getShort(index shl 1) ?: posTableIndexList[index]
 

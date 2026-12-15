@@ -47,4 +47,33 @@
     <string name="voice_input_no_audio">No audio was recorded.</string>
     <string-array name="voice_input_engine_entries"><item>@string/voice_input_system</item><item>@string/voice_input_ai_title</item></string-array>
     <string-array name="voice_input_engine_values" translatable="false"><item>system</item><item>ai</item></string-array>
+    <string name="voice_input_ui_style_title">Listening indicator style</string>
+    <string name="voice_input_ui_style_bar">Candidate bar (compact)</string>
+    <string name="voice_input_ui_style_overlay">Overlay panel</string>
+    <string-array name="voice_input_ui_style_entries">
+        <item>@string/voice_input_ui_style_bar</item>
+        <item>@string/voice_input_ui_style_overlay</item>
+    </string-array>
+    <string-array name="voice_input_ui_style_values" translatable="false">
+        <item>bar</item>
+        <item>overlay</item>
+    </string-array>
+    <string name="voice_input_continuous_listening_title">Keep listening across pauses</string>
+    <string name="voice_input_continuous_listening_summary">Use segmented sessions (and automatic continuation) so brief pauses do not stop voice input until you tap Stop.</string>
+    <string name="voice_input_reading_candidates_enabled_title">Show multiple conversion candidates</string>
+    <string name="voice_input_reading_candidates_enabled_summary">Estimate readings from recognized Japanese text and show homophone and N-best conversion candidates.</string>
+    <string name="voice_input_status_preparing">Preparing mic…</string>
+    <string name="voice_input_status_listening">Listening…</string>
+    <string name="voice_input_status_paused">Paused (continuing)</string>
+    <string name="voice_input_status_stopping">Finishing…</string>
+    <string name="voice_input_status_sub_preparing">Connecting to speech service</string>
+    <string name="voice_input_status_sub_listening">Speak now — tap Stop when done</string>
+    <string name="voice_input_status_sub_paused">You can pause and keep speaking</string>
+    <string name="voice_input_continuous_badge">Continuous</string>
+    <string name="voice_input_stop_short">Stop</string>
+    <string name="voice_input_stop_done">Stop &amp; done</string>
+    <string name="voice_input_cancel_content_description">Cancel voice input</string>
+    <string name="voice_input_volume_meter_content_description">Microphone input level</string>
+    <string name="voice_input_error_unavailable">Speech recognition is unavailable.</string>
+    <string name="voice_input_error_network">Speech recognition network error.</string>
 </resources>

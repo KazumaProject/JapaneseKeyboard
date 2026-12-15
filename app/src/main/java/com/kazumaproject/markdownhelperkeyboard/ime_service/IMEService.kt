@@ -457,7 +457,12 @@ import com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro
 import com.kazumaproject.markdownhelperkeyboard.text_macro.TextMacroInputConnectionExecutor
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.ModeKeySizing
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceInputSessionController
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceUiState
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceCandidateCoordinator
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceCandidateSession
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSettings
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputStatusViewController
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_selection.getKeyboardDisplayName
 import com.kazumaproject.markdownhelperkeyboard.ngram_rule.NgramRuleScorerManager
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.MainActivity
@@ -872,11 +877,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var speechRecognizer: SpeechRecognizer? = null
     @Inject lateinit var aiVoiceInputManager: com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.AiVoiceInputManager
     private var aiVoiceInputController: com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.AiVoiceInputController? = null
+    private var systemVoiceInputSessionController: SystemVoiceInputSessionController? = null
+    private var voiceInputStatusViewController: VoiceInputStatusViewController? = null
     private var voiceInputSettings = VoiceInputSettings()
     private var activeVoiceInputSettings = VoiceInputSettings()
     private var activeVoiceInputLanguage = ""
     private var isListening = false
     private var voiceRecognitionSessionId = 0L
+    private var activeVoiceCandidateSession: VoiceCandidateSession? = null
+    private var suppressNextVoiceSuggestionRefresh = false
+    private var voiceCandidateRequestToken = 0L
+    private var voiceCandidateJob: Job? = null
 
     private var enableGemmaTranslationPreference: Boolean? = false
 
@@ -8832,6 +8843,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         updateKeyboardSelectionPopupBackInvokedCallback(registered = false)
         aiVoiceInputController?.destroy()
         aiVoiceInputController = null
+        systemVoiceInputSessionController?.cancel()
+        systemVoiceInputSessionController = null
+        voiceInputStatusViewController?.destroy()
+        voiceInputStatusViewController = null
+        voiceCandidateJob?.cancel()
+        voiceCandidateJob = null
+        activeVoiceCandidateSession = null
         gemmaMediaPanelController?.destroy()
         gemmaMediaPanelController = null
         gemmaHandwritingController?.destroy()
@@ -9888,82 +9906,140 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentInputConnection?.commitText(text, 1)
     }
 
+    private fun ensureSystemVoiceSessionController(): SystemVoiceInputSessionController {
+        systemVoiceInputSessionController?.let { return it }
+        return SystemVoiceInputSessionController(
+            scheduleDelayed = { delayMs, action ->
+                val runnable = Runnable { action() }
+                mainHandler.postDelayed(runnable, delayMs)
+                val cancelAction: () -> Unit = { mainHandler.removeCallbacks(runnable) }
+                cancelAction
+            },
+            startRecognizerListening = { intent, listener ->
+                speechRecognizer?.setRecognitionListener(listener)
+                speechRecognizer?.startListening(intent)
+            },
+            stopRecognizerListening = {
+                speechRecognizer?.stopListening()
+            },
+            cancelRecognizer = {
+                speechRecognizer?.cancel()
+            },
+            isInputViewActive = { isInputViewActive },
+            canAutoRestart = { speechRecognizer != null && isInputViewActive },
+            onStateChanged = ::onSystemVoiceUiStateChanged,
+            onPartialText = { partialText ->
+                updateVoicePartialText(partialText)
+            },
+            onCommitPendingSegment = { textWithSeparator ->
+                commitPendingVoiceSegment(textWithSeparator)
+            },
+            onSegmentFinalized = { primaryText, allMatches, language, settings ->
+                handleFinalizedVoiceSegment(
+                    primaryText = primaryText,
+                    allMatches = allMatches,
+                    language = language,
+                    settings = settings,
+                )
+            },
+            onErrorMessage = ::showVoiceRecognitionError,
+            onListeningFlagChanged = { listening ->
+                isListening = listening
+            },
+        ).also { systemVoiceInputSessionController = it }
+    }
+
+    private fun ensureVoiceInputStatusViewController(): VoiceInputStatusViewController {
+        voiceInputStatusViewController?.let { return it }
+        return VoiceInputStatusViewController(
+            context = this,
+            onStopClick = { stopSystemVoiceInputGracefully() },
+            onCancelClick = { cancelVoiceInput(discardActiveSegment = true) },
+        ).also { controller ->
+            voiceInputStatusViewController = controller
+            attachVoiceInputStatusHosts(controller)
+        }
+    }
+
+    private fun attachVoiceInputStatusHosts(
+        controller: VoiceInputStatusViewController? = voiceInputStatusViewController,
+    ) {
+        if (controller == null) return
+        val floatingActive = isKeyboardFloatingMode == true && floatingKeyboardBinding != null
+        val barHost: ViewGroup? = if (floatingActive) {
+            floatingKeyboardBinding?.voiceInputBarContainer
+        } else {
+            mainLayoutBinding?.voiceInputBarContainer
+        }
+        val overlayHost: ViewGroup? = if (floatingActive) {
+            floatingKeyboardBinding?.floatingKeyboardContainer
+        } else {
+            keyboardContainer
+        }
+        controller.attachHosts(barHost = barHost, overlayHost = overlayHost)
+    }
+
+    private fun onSystemVoiceUiStateChanged(state: SystemVoiceUiState) {
+        runOnMainThread {
+            if (state.isActive) {
+                val uiController = ensureVoiceInputStatusViewController()
+                attachVoiceInputStatusHosts(uiController)
+                uiController.render(state)
+            } else {
+                voiceInputStatusViewController?.render(state)
+            }
+            shortcutAdapter?.setVoiceInputActive(state.isActive)
+            (floatingPhysicalToolbarWindow?.contentView as? FloatingPhysicalToolbarView)
+                ?.renderVoiceState(state)
+            // Keep legacy progress bar hidden because the dedicated voice bar / overlay replaces it.
+            setSuggestionProgressVisible(
+                reason = SuggestionProgressReason.VoiceInput,
+                visible = false,
+            )
+        }
+    }
+
+    private fun showVoiceRecognitionError(errorCode: Int) {
+        runOnMainThread {
+            when (errorCode) {
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                    showToastMessage(getString(R.string.physical_toolbar_voice_permission_denied))
+                SpeechRecognizer.ERROR_NETWORK,
+                SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                -> showToastMessage(getString(R.string.voice_input_error_network))
+                SpeechRecognizer.ERROR_AUDIO,
+                SpeechRecognizer.ERROR_CLIENT,
+                -> showToastMessage(getString(R.string.voice_input_error_unavailable))
+            }
+        }
+    }
+
     private fun createVoiceRecognitionListener(): RecognitionListener =
         createVoiceRecognitionListener(voiceRecognitionSessionId)
 
-    private fun createVoiceRecognitionListener(sessionId: Long): RecognitionListener = object : RecognitionListener {
-        private fun isStaleSession(requireListening: Boolean = false): Boolean =
-            sessionId != voiceRecognitionSessionId ||
-                (sessionId > 0L && (!isInputViewActive || (requireListening && !isListening)))
+    private fun createVoiceRecognitionListener(sessionId: Long): RecognitionListener =
+        ensureSystemVoiceSessionController().createListener(
+            token = sessionId,
+            readSessionId = { voiceRecognitionSessionId },
+            readListeningFlag = { isListening },
+            readLanguage = { activeVoiceInputLanguage },
+            readSettings = { activeVoiceInputSettings },
+        )
 
-        override fun onReadyForSpeech(params: Bundle?) {
-            if (isStaleSession(requireListening = true)) return
-            setSuggestionProgressVisible(
-                reason = SuggestionProgressReason.VoiceInput,
-                visible = true
-            )
-        }
-
-        override fun onBeginningOfSpeech() {
-
-        }
-
-        override fun onRmsChanged(rmsdB: Float) {}
-        override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {
-            if (isStaleSession()) return
-            setSuggestionProgressVisible(
-                reason = SuggestionProgressReason.VoiceInput,
-                visible = false
-            )
-        }
-
-        override fun onError(error: Int) {
-            if (isStaleSession()) return
-            isListening = false
-            setSuggestionProgressVisible(
-                reason = SuggestionProgressReason.VoiceInput,
-                visible = false
-            )
-        }
-
-        override fun onResults(results: Bundle?) {
-            if (isStaleSession()) return
-            isListening = false
-            setSuggestionProgressVisible(
-                reason = SuggestionProgressReason.VoiceInput,
-                visible = false
-            )
-            val matches =
-                results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            val text = matches?.firstOrNull() ?: return
-            updateVoiceInputText(text, isFinal = true)
-        }
-
-        override fun onPartialResults(partialResults: Bundle?) {
-            if (isStaleSession(requireListening = true)) return
-            val matches =
-                partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            val text = matches?.firstOrNull() ?: return
-            updateVoiceInputText(text, isFinal = false)
-        }
-
-        override fun onEvent(eventType: Int, params: Bundle?) {}
+    private fun clearVoiceCandidateSession() {
+        voiceCandidateJob?.cancel()
+        voiceCandidateJob = null
+        voiceCandidateRequestToken += 1L
+        activeVoiceCandidateSession = null
+        suppressNextVoiceSuggestionRefresh = false
     }
 
-    private fun updateVoiceInputText(text: String) {
-        updateVoiceInputText(text, isFinal = true)
-    }
-
-    private fun updateVoiceInputText(text: String, isFinal: Boolean) {
-        val transformed = activeVoiceInputSettings.transform(text, activeVoiceInputLanguage)
+    private fun updateVoicePartialText(transformed: String) {
+        clearVoiceCandidateSession()
         if (transformed.isNotEmpty()) {
             clearEditHistoryIfPresent()
         }
         if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
-            if (isFinal && transformed.isNotEmpty()) {
-                dispatchDirectTextIfNeeded(transformed)
-            }
             return
         }
         preeditState.transition(
@@ -9974,57 +10050,192 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun commitPendingVoiceSegment(textWithSeparator: String) {
+        if (textWithSeparator.isEmpty()) return
+        val voiceReading = activeVoiceCandidateSession
+            ?.takeIf { it.surfaceText == inputString.value }
+            ?.estimatedReading
+            ?.takeIf { it.isNotEmpty() }
+        clearVoiceCandidateSession()
+        if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
+            dispatchDirectTextIfNeeded(textWithSeparator)
+            return
+        }
+        if (voiceReading != null) {
+            rememberCommittedTextForReconversion(
+                reading = voiceReading,
+                committedText = textWithSeparator,
+            )
+        }
+        clearInputPreservingTailForCommit()
+        commitTextWithTailPromotionTracking(textWithSeparator)
+    }
+
+    private fun handleFinalizedVoiceSegment(
+        primaryText: String,
+        allMatches: List<String>,
+        language: String,
+        settings: VoiceInputSettings,
+    ): Boolean {
+        clearVoiceCandidateSession()
+        if (primaryText.isNotEmpty()) {
+            clearEditHistoryIfPresent()
+        }
+        if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
+            if (primaryText.isNotEmpty()) {
+                dispatchDirectTextIfNeeded(primaryText)
+            }
+            return false
+        }
+        if (primaryText.isEmpty()) {
+            return false
+        }
+        val showVoiceCandidates = settings.readingCandidatesEnabled &&
+            (allMatches.size > 1 || settings.isJapanese(language))
+        if (!showVoiceCandidates) {
+            preeditState.transition(
+                nextInput = primaryText,
+                nextTail = "",
+            ) {
+                resetPreeditConversionFlags()
+            }
+            return true
+        }
+
+        val token = ++voiceCandidateRequestToken
+        val session = VoiceCandidateSession(
+            generationToken = token,
+            surfaceText = primaryText,
+            nBestTexts = allMatches,
+            language = language,
+        )
+        activeVoiceCandidateSession = session
+        suppressNextVoiceSuggestionRefresh = true
+        preeditState.transition(
+            nextInput = primaryText,
+            nextTail = "",
+        ) {
+            resetPreeditConversionFlags()
+        }
+        val initialCandidates = VoiceCandidateCoordinator.buildCandidates(
+            primarySurface = primaryText,
+            nBestSurfaces = allMatches,
+        )
+        publishVoiceCandidatesOnMain(primaryText, initialCandidates)
+
+        if (settings.isJapanese(language) && ::userDictionaryRepository.isInitialized) {
+            val mutationRevision = editorMutationRevision.current()
+            voiceCandidateJob = scope.launch(kanaKanjiConversionDispatcher) {
+                val engine = awaitKanaKanjiEngineOrNull() ?: return@launch
+                val estimated = runCatching {
+                    engine.estimateReadingFromSurface(primaryText, userDictionaryRepository)
+                }.getOrNull()
+                val reading = estimated?.reading?.takeIf { it.isNotEmpty() }
+                val converted = if (reading != null) {
+                    runCatching {
+                        awaitSystemUserDictionaryLoad()
+                        engine.getCandidates(
+                            input = reading,
+                            n = nBest ?: 10,
+                            enabledDictionaryCategories = enabledDictionaryCategories,
+                            userDictionaryRepository = userDictionaryRepository,
+                            learnRepository = learnedRepositoryForSuggestion(),
+                            isOmissionSearchEnable = false,
+                            typoCorrectionOffsetScore = enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference
+                                ?: 1000,
+                            omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1000,
+                            beamWidth = conversionBeamWidth,
+                            learningStrength = learningStrength,
+                        )
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                val merged = VoiceCandidateCoordinator.buildCandidates(
+                    primarySurface = primaryText,
+                    nBestSurfaces = allMatches,
+                    estimatedReadingResult = estimated,
+                    convertedFromReading = converted,
+                )
+                withContext(Dispatchers.Main.immediate) {
+                    if (
+                        voiceCandidateRequestToken != token ||
+                        inputString.value != primaryText ||
+                        !editorMutationRevision.isCurrent(mutationRevision)
+                    ) {
+                        return@withContext
+                    }
+                    activeVoiceCandidateSession = session.copy(estimatedReading = reading)
+                    publishVoiceCandidatesOnMain(primaryText, merged)
+                }
+            }
+        }
+        return true
+    }
+
+    private fun publishVoiceCandidatesOnMain(surfaceText: String, candidates: List<Candidate>) {
+        if (candidates.isEmpty()) return
+        if (!::appPreference.isInitialized || (suggestionAdapter == null && suggestionAdapterFull == null)) {
+            return
+        }
+        setSuggestionAdaptersOnMain(
+            candidates = candidates,
+            fullCandidates = candidates,
+            input = surfaceText,
+        )
+        if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
+            updateSuggestionsForFloatingCandidate(
+                candidates.map { candidate ->
+                    candidate.toFloatingCandidateItem(displayTextFromCandidate(candidate))
+                },
+            )
+        }
+    }
+
+    private fun updateVoiceInputText(text: String) {
+        updateVoiceInputText(text, isFinal = true)
+    }
+
+    private fun updateVoiceInputText(text: String, isFinal: Boolean) {
+        val transformed = activeVoiceInputSettings.transform(text, activeVoiceInputLanguage)
+        if (!isFinal) {
+            updateVoicePartialText(transformed)
+        } else {
+            handleFinalizedVoiceSegment(
+                primaryText = transformed,
+                allMatches = listOfNotNull(transformed.takeIf { it.isNotEmpty() }),
+                language = activeVoiceInputLanguage,
+                settings = activeVoiceInputSettings,
+            )
+        }
+    }
+
     private fun startVoiceInput(
         mainView: MainLayoutBinding
     ) {
         Timber.d("startVoiceInput: [$isListening] [$speechRecognizer]")
-        setSuggestionProgressVisible(
-            reason = SuggestionProgressReason.VoiceInput,
-            visible = false
-        )
-        if (isListening) return
-        finishActiveComposingAndClearPreedit()
-
-        val languageValue: String = when {
-            physicalKeyboardEnable.replayCache.firstOrNull() == true -> {
-                if (currentInputModeForSession == InputMode.ModeEnglish) "en-CA" else "ja-JP"
-            }
-            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY -> {
-                "en-CA"
-            }
-
-            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji -> {
-                if (currentQwertyRomajiModeForSession) {
-                    "ja-JP"
-                } else {
-                    "en-CA"
-                }
-            }
-
-            else -> {
-                when (currentTenkeyInputMode(mainView)) {
-                    InputMode.ModeJapanese -> "ja-JP"
-                    InputMode.ModeEnglish -> "en-CA"
-                    InputMode.ModeNumber -> "ja-JP"
-                }
-            }
-        }
-
         val settings = AppPreference.voice_input_settings
         if (settings.engine == "ai" && AppVariantConfig.hasGemma) {
+            setSuggestionProgressVisible(
+                reason = SuggestionProgressReason.VoiceInput,
+                visible = false,
+            )
+            if (isListening) {
+                stopSystemVoiceInputGracefully()
+                return
+            }
+            finishActiveComposingAndClearPreedit()
+            val languageValue = resolveVoiceInputLanguage(mainView)
             val controller = aiVoiceInputController ?: com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.AiVoiceInputController(
                 this, scope, aiVoiceInputManager,
                 sessionId = { gemmaInputSessionId },
                 onResult = { text ->
-                    if (text.isNotEmpty()) {
-                        clearEditHistoryIfPresent()
-                        if (dispatchDirectTextIfNeeded(text)) {
-                            return@AiVoiceInputController
-                        }
-                    }
-                    preeditState.transition(nextInput = text, nextTail = "") {
-                        resetPreeditConversionFlags()
-                    }
+                    handleFinalizedVoiceSegment(
+                        primaryText = text,
+                        allMatches = listOfNotNull(text.takeIf { it.isNotEmpty() }),
+                        language = languageValue,
+                        settings = settings,
+                    )
                 },
                 onBusy = { busy -> setSuggestionProgressVisible(SuggestionProgressReason.VoiceInput, busy) },
                 onMessage = { message -> showToastMessage(message) },
@@ -10036,38 +10247,100 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             controller.start(settings, languageValue)
             return
         }
-        if (speechRecognizer == null) return
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-            // 日本語固定にしたければ "ja-JP"
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageValue)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        // Toggle stop when already listening in system voice mode.
+        val sessionController = ensureSystemVoiceSessionController()
+        if (isListening || sessionController.isActive) {
+            stopSystemVoiceInputGracefully()
+            return
         }
 
-        try {
-            activeVoiceInputLanguage = languageValue
-            activeVoiceInputSettings = voiceInputSettings
-            val sessionId = ++voiceRecognitionSessionId
-            speechRecognizer?.setRecognitionListener(createVoiceRecognitionListener(sessionId))
-            speechRecognizer?.startListening(intent)
-            isListening = true
-        } catch (e: SecurityException) {
-            // RECORD_AUDIO が許可されていないなど
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            showToastMessage(getString(R.string.physical_toolbar_voice_permission_denied))
+            return
+        }
+
+        if (speechRecognizer == null && SpeechRecognizer.isRecognitionAvailable(this)) {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        }
+        if (speechRecognizer == null) {
+            showToastMessage(getString(R.string.voice_input_error_unavailable))
+            return
+        }
+
+        finishActiveComposingAndClearPreedit()
+        val languageValue = resolveVoiceInputLanguage(mainView)
+        voiceInputSettings = settings
+        activeVoiceInputLanguage = languageValue
+        activeVoiceInputSettings = settings
+        val nextSessionId = ++voiceRecognitionSessionId
+        sessionController.sessionId = nextSessionId - 1L
+        if (!sessionController.start(language = languageValue, settings = settings)) {
+            voiceRecognitionSessionId = sessionController.sessionId
             isListening = false
+        } else {
+            voiceRecognitionSessionId = sessionController.sessionId
+        }
+    }
+
+    private fun resolveVoiceInputLanguage(mainView: MainLayoutBinding): String = when {
+        physicalKeyboardEnable.replayCache.firstOrNull() == true -> {
+            if (currentInputModeForSession == InputMode.ModeEnglish) "en-CA" else "ja-JP"
+        }
+        qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY -> {
+            "en-CA"
+        }
+        qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji -> {
+            if (currentQwertyRomajiModeForSession) "ja-JP" else "en-CA"
+        }
+        else -> {
+            when (currentTenkeyInputMode(mainView)) {
+                InputMode.ModeJapanese -> "ja-JP"
+                InputMode.ModeEnglish -> "en-CA"
+                InputMode.ModeNumber -> "ja-JP"
+            }
+        }
+    }
+
+    private fun stopSystemVoiceInputGracefully() {
+        val controller = systemVoiceInputSessionController
+        if (controller != null && controller.isActive) {
+            controller.stop()
+            voiceRecognitionSessionId = controller.sessionId
+        } else if (isListening) {
+            cancelVoiceInput()
         }
     }
 
     private fun cancelVoiceInput() {
+        cancelVoiceInput(discardActiveSegment = false)
+    }
+
+    private fun cancelVoiceInput(discardActiveSegment: Boolean) {
         voiceRecognitionSessionId += 1L
         aiVoiceInputController?.cancel()
+        systemVoiceInputSessionController?.let { controller ->
+            controller.cancel()
+            voiceRecognitionSessionId = maxOf(voiceRecognitionSessionId, controller.sessionId)
+        }
+        voiceInputStatusViewController?.render(SystemVoiceUiState())
+        shortcutAdapter?.setVoiceInputActive(false)
+        (floatingPhysicalToolbarWindow?.contentView as? FloatingPhysicalToolbarView)
+            ?.renderVoiceState(SystemVoiceUiState())
         setSuggestionProgressVisible(
             reason = SuggestionProgressReason.VoiceInput,
             visible = false
         )
+        if (discardActiveSegment) {
+            clearVoiceCandidateSession()
+            if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
+                currentInputConnection?.commitText("", 1)
+                clearPreeditAndConversionStateAfterFinish()
+                setSuggestionAdaptersOnMain(emptyList())
+            }
+        }
         if (!isListening) return
         try {
             speechRecognizer?.cancel()
@@ -10539,6 +10812,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 container.addView(newRootView)
                 gemmaMediaPanelController?.attachTo(container)
                 aiVoiceInputController?.attachTo(container)
+                attachVoiceInputStatusHosts()
                 mainLayoutBinding?.let { mainView ->
                     when (keyboardThemeMode) {
                         "default" -> {
@@ -11411,6 +11685,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (keyCode == KeyEvent.KEYCODE_BACK && aiVoiceInputController?.isActive == true) {
             aiVoiceInputController?.cancel()
+            consumeGemmaBackKeyUp = true
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK &&
+            (systemVoiceInputSessionController?.isActive == true || isListening)
+        ) {
+            cancelVoiceInput(discardActiveSegment = true)
             consumeGemmaBackKeyUp = true
             return true
         }
@@ -26374,6 +26655,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 refreshReconversionUi()
                 return
             }
+            if (suppressNextVoiceSuggestionRefresh) {
+                suppressNextVoiceSuggestionRefresh = false
+                setComposingTextAfterEdit(
+                    inputString = string,
+                    spannableString = createSpannableWithTail(string),
+                    backgroundColor = if (customComposingTextPreference == true) {
+                        inputCompositionAfterBackgroundColor
+                            ?: getColor(com.kazumaproject.core.R.color.blue)
+                    } else {
+                        getColor(com.kazumaproject.core.R.color.blue)
+                    },
+                    textColor = if (customComposingTextPreference == true) {
+                        inputCompositionTextColor
+                    } else {
+                        null
+                    }
+                )
+                refreshReconversionUi()
+                return
+            }
+            if (activeVoiceCandidateSession?.surfaceText != string) {
+                clearVoiceCandidateSession()
+            }
             if (suppressNextQwertyGlideSuggestionRefresh) {
                 suppressNextQwertyGlideSuggestionRefresh = false
                 setComposingTextAfterEdit(
@@ -32565,7 +32869,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun commitAndClearInput(candidateString: String) {
-        val reading = inputString.value
+        val rawInput = inputString.value
+        val voiceEstimatedReading = activeVoiceCandidateSession
+            ?.takeIf { it.surfaceText == rawInput }
+            ?.estimatedReading
+            ?.takeIf { it.isNotEmpty() }
+        val reading = voiceEstimatedReading ?: rawInput
+        clearVoiceCandidateSession()
+        systemVoiceInputSessionController?.notifyEditorMutatedByUser()
         if (reading.isNotEmpty() && stringInTail.get().isEmpty()) {
             rememberCommittedTextForReconversion(
                 reading = reading,

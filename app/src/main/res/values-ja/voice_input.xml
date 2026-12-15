@@ -29,4 +29,25 @@
     <string name="voice_input_recording">録音中… 話し終わったら停止してください（最大30秒）。</string>
     <string name="voice_input_transcribing">文字起こし中…</string>
     <string name="voice_input_no_audio">音声が録音されていません。</string>
+    <string name="voice_input_ui_style_title">聞き取り中の表示スタイル</string>
+    <string name="voice_input_ui_style_bar">候補欄バー（統合）</string>
+    <string name="voice_input_ui_style_overlay">オーバーレイパネル</string>
+    <string name="voice_input_continuous_listening_title">間を置いても聞き取りを続ける</string>
+    <string name="voice_input_continuous_listening_summary">区切りセッション（非対応時は自動継続）を使い、停止をタップするまで間を置きながら話し続けられます。</string>
+    <string name="voice_input_reading_candidates_enabled_title">音声入力の変換候補を複数提示</string>
+    <string name="voice_input_reading_candidates_enabled_summary">認識結果から読みを推定し、同音異義語や認識候補を候補欄に複数表示します。</string>
+    <string name="voice_input_status_preparing">マイク準備中…</string>
+    <string name="voice_input_status_listening">聞き取り中</string>
+    <string name="voice_input_status_paused">ポーズ中（継続）</string>
+    <string name="voice_input_status_stopping">認識を完了中…</string>
+    <string name="voice_input_status_sub_preparing">音声認識サービスに接続しています</string>
+    <string name="voice_input_status_sub_listening">話してください・停止で終了します</string>
+    <string name="voice_input_status_sub_paused">間を置いても続けて話せます</string>
+    <string name="voice_input_continuous_badge">連続</string>
+    <string name="voice_input_stop_short">停止</string>
+    <string name="voice_input_stop_done">停止して完了</string>
+    <string name="voice_input_cancel_content_description">音声入力をキャンセル</string>
+    <string name="voice_input_volume_meter_content_description">マイク音量メーター</string>
+    <string name="voice_input_error_unavailable">音声認識を利用できません。</string>
+    <string name="voice_input_error_network">音声認識の通信エラーが発生しました。</string>
 </resources>

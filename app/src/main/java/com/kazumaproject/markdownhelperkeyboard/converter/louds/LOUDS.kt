@@ -248,6 +248,59 @@ class LOUDS {
         return search(2, s.toCharArray(), 0)
     }
 
+    /**
+     * Walks down the trie from root matching prefixes of `str[startOffset..]` using binary search
+     * over sorted sibling labels (verified for bundled `tangoTrie`).
+     * Invokes [onVisit] for each matched depth with `(endExclusive, nodeRank1)`.
+     */
+    fun commonPrefixSearchBinary(
+        str: String,
+        startOffset: Int,
+        lbsIndex: SuccinctBitVector,
+        maxLength: Int = str.length - startOffset,
+        onVisit: (endExclusive: Int, nodeRank: Int) -> Unit,
+    ) {
+        if (startOffset < 0 || startOffset >= str.length || maxLength <= 0) return
+        val limit = (startOffset + maxLength).coerceAtMost(str.length)
+        val totalLabels = labelCount
+        var nodeRank = 1 // root rank1(0) == 1
+        for (i in startOffset until limit) {
+            val targetChar = str[i]
+            val zeroPos = lbsIndex.select0(nodeRank)
+            if (zeroPos < 0) return
+            val firstChildBit = zeroPos + 1
+            if (firstChildBit >= lbsIndex.size() || !LBS[firstChildBit]) return
+            val endBit = lbsIndex.nextZero(firstChildBit).let { if (it < 0) lbsIndex.size() else it }
+            val childCount = endBit - firstChildBit
+            if (childCount <= 0) return
+
+            val firstChildRank = (firstChildBit + 1) - nodeRank
+            var low = 0
+            var high = childCount - 1
+            var matchedRank = -1
+            while (low <= high) {
+                val mid = (low + high) ushr 1
+                val midRank = firstChildRank + mid
+                if (midRank >= totalLabels) {
+                    high = mid - 1
+                    continue
+                }
+                val midChar = labelAt(midRank)
+                when {
+                    midChar < targetChar -> low = mid + 1
+                    midChar > targetChar -> high = mid - 1
+                    else -> {
+                        matchedRank = midRank
+                        break
+                    }
+                }
+            }
+            if (matchedRank < 0) return
+            nodeRank = matchedRank
+            onVisit(i + 1, nodeRank)
+        }
+    }
+
     private fun search(index: Int, chars: CharArray, wordOffset: Int): Int {
         var index2 = index
         var wordOffset2 = wordOffset

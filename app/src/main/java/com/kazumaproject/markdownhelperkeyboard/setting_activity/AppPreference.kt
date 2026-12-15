@@ -39,6 +39,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSpaceReplacement
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputUiStyle
 import com.kazumaproject.markdownhelperkeyboard.gemma.handwriting.GemmaHandwritingLanguage
 import com.kazumaproject.markdownhelperkeyboard.gemma.handwriting.GemmaHandwritingSettings
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.backup.CustomThemeBackup
@@ -69,6 +70,9 @@ object AppPreference {
     const val VOICE_INPUT_ENGINE_KEY = "voice_input_engine"
     const val VOICE_INPUT_MODEL_KEY = "voice_input_model"
     const val VOICE_INPUT_BACKEND_KEY = "voice_input_backend"
+    const val VOICE_INPUT_UI_STYLE_KEY = "voice_input_ui_style"
+    const val VOICE_INPUT_CONTINUOUS_LISTENING_KEY = "voice_input_continuous_listening"
+    const val VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY = "voice_input_reading_candidates_enabled"
 
     var voice_input_engine: String
         get() = preferences.getString(VOICE_INPUT_ENGINE_KEY, "system") ?: "system"
@@ -79,6 +83,20 @@ object AppPreference {
     var voice_input_backend: String
         get() = preferences.getString(VOICE_INPUT_BACKEND_KEY, "cpu") ?: "cpu"
         set(value) = preferences.edit { it.putString(VOICE_INPUT_BACKEND_KEY, value) }
+    var voice_input_ui_style: String
+        get() = preferences.getString(VOICE_INPUT_UI_STYLE_KEY, VoiceInputUiStyle.BAR.preferenceValue)
+            ?: VoiceInputUiStyle.BAR.preferenceValue
+        set(value) = preferences.edit { it.putString(VOICE_INPUT_UI_STYLE_KEY, value) }
+    var voice_input_continuous_listening: Boolean
+        get() = preferences.getBoolean(VOICE_INPUT_CONTINUOUS_LISTENING_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(VOICE_INPUT_CONTINUOUS_LISTENING_KEY, value)
+        }
+    var voice_input_reading_candidates_enabled: Boolean
+        get() = preferences.getBoolean(VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY, value)
+        }
 
     var voice_input_space_replacement_enabled: Boolean
         get() = preferences.getBoolean(VOICE_INPUT_SPACE_REPLACEMENT_ENABLED_KEY, false)
@@ -106,6 +124,9 @@ object AppPreference {
             engine = voice_input_engine,
             modelPath = voice_input_model,
             backend = voice_input_backend,
+            uiStyle = VoiceInputUiStyle.fromPreference(voice_input_ui_style),
+            continuousListening = voice_input_continuous_listening,
+            readingCandidatesEnabled = voice_input_reading_candidates_enabled,
         )
 
     const val PRESERVE_DICTIONARY_WORD_WHITESPACE_KEY =

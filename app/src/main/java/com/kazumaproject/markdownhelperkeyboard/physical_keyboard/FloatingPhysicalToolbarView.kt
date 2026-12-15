@@ -16,6 +16,9 @@ import com.kazumaproject.core.R as CoreR
 import com.kazumaproject.core.ui.font.KeyboardFontAware
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceInputPhase
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceUiState
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceVolumeMeterView
 
 /** A touch slop separates button clicks from dragging the popup. */
 class FloatingPhysicalToolbarView(context: Context) : LinearLayout(context), KeyboardFontAware {
@@ -52,6 +55,16 @@ class FloatingPhysicalToolbarView(context: Context) : LinearLayout(context), Key
         contentDescription = context.getString(R.string.physical_toolbar_voice_title)
         setOnClickListener { onVoiceClick?.invoke() }
     }
+    private val voiceMeter = VoiceVolumeMeterView(context).apply {
+        barCount = 4
+        visibility = View.GONE
+        setColors(
+            active = ContextCompat.getColor(context, CoreR.color.red),
+            paused = ContextCompat.getColor(context, CoreR.color.sky),
+            idle = ContextCompat.getColor(context, CoreR.color.sub_text_color),
+        )
+        setOnClickListener { onVoiceClick?.invoke() }
+    }
 
     init {
         setKeyboardFont(fontSnapshot)
@@ -72,6 +85,14 @@ class FloatingPhysicalToolbarView(context: Context) : LinearLayout(context), Key
         addView(modeButton, LayoutParams(buttonSize, buttonSize))
         addView(keyboardButton, LayoutParams(buttonSize, buttonSize))
         addView(voiceButton, LayoutParams(buttonSize, buttonSize))
+        val meterWidth = (28 * resources.displayMetrics.density).toInt()
+        val meterHeight = (20 * resources.displayMetrics.density).toInt()
+        addView(
+            voiceMeter,
+            LayoutParams(meterWidth, meterHeight).apply {
+                marginEnd = (10 * resources.displayMetrics.density).toInt()
+            },
+        )
     }
 
     override fun setKeyboardFont(snapshot: KeyboardFontSnapshot) {
@@ -84,7 +105,24 @@ class FloatingPhysicalToolbarView(context: Context) : LinearLayout(context), Key
         modeButton.visibility = if (settings.showMode) View.VISIBLE else View.GONE
         keyboardButton.visibility = if (settings.showKeyboard) View.VISIBLE else View.GONE
         voiceButton.visibility = if (settings.showVoice) View.VISIBLE else View.GONE
+        if (!settings.showVoice) {
+            voiceMeter.visibility = View.GONE
+        }
         modeButton.text = modeText
+    }
+
+    fun renderVoiceState(state: SystemVoiceUiState) {
+        val active = state.isActive && voiceButton.visibility == View.VISIBLE
+        val iconColor = when {
+            !active -> ContextCompat.getColor(context, CoreR.color.keyboard_icon_color)
+            state.phase == SystemVoiceInputPhase.SEGMENT_PAUSED -> ContextCompat.getColor(context, CoreR.color.sky)
+            else -> ContextCompat.getColor(context, CoreR.color.red)
+        }
+        voiceButton.setColorFilter(iconColor)
+        voiceMeter.visibility = if (active) View.VISIBLE else View.GONE
+        if (active) {
+            voiceMeter.update(state.phase, state.rmsNormalized)
+        }
     }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {

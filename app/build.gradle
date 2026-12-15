@@ -191,7 +191,7 @@ android {
     androidResources {
         // Debug assets remain directly mappable. Release assets are already compressed
         // and mapped through verified private copies.
-        noCompress += ['kdict', 'reading.compact', 'word.compact', 'token.compact',
+        noCompress += ['kdict', 'kdr1', 'reading.compact', 'word.compact', 'token.compact',
             'english.lookup.index', 'erol', 'xz', 'zst', 'onnx', 'gguf']
     }
 
@@ -381,7 +381,8 @@ abstract class PackageRuntimeDictionaryAssets extends DefaultTask {
                 new File(packagedAssets.get().asFile, glidePath))
         }
         def records = [:]
-        ['system/system.compact.kdict', 'categories/classified.compact.kdict', 'english/reading.compact',
+        ['system/system.compact.kdict', 'system/system_reverse.kdr1',
+            'categories/classified.compact.kdict', 'english/reading.compact',
             'english/word.compact', 'english/token.compact', 'english/english.lookup.index',
             'english/grammar/categories.erol'].each { path ->
             def source = new File(packagedAssets.get().asFile, path)
@@ -702,6 +703,7 @@ def bundledCoreDictionaryTriples = [
     [id: 7, zipped: true, tango: file("src/main/assets/english_reading/tango.dat.zip"), yomi: file("src/main/assets/english_reading/yomi.dat.zip"), token: file("src/main/assets/english_reading/token.dat.zip")],
 ]
 def compactSystemDictionaryAsset = generatedDictionaryAssets.map { it.file("system/system.compact.kdict") }
+def compactReverseSystemDictionaryAsset = generatedDictionaryAssets.map { it.file("system/system_reverse.kdr1") }
 def compactClassifiedDictionaryAsset = generatedDictionaryAssets.map { it.file("categories/classified.compact.kdict") }
 def bundledCategoriesDir = file("src/main/assets/categories")
 def bundledEnglishReading = file("src/main/assets/english/reading.dat.zip")
@@ -1062,6 +1064,102 @@ tasks.register("generateCompactSystemDictionary") {
             encodedSections.each { sec ->
                 output.write((byte[]) sec.bytes)
             }
+        }
+
+        // Generate zero-copy reverse surface->token index (KDR1) for SYSTEM dictionary (id=0).
+        def sysDict = dictionaries[0]
+        BitSet sysTangoLbs = (BitSet) sysDict.tango[0]
+        int[] sysRawNodeIds = (int[]) sysDict.token[2]
+        def sysTangoSuccinct = buildSuccinctIndex(sysTangoLbs)
+        int sysTangoNodeCount = (int) sysTangoSuccinct.totalOnes
+        long[] sysTangoWords = (long[]) sysTangoSuccinct.words
+        int[] sysTangoBigRanks = (int[]) sysTangoSuccinct.bigBlockRanks
+        def rank1Tango = { int bitIdx ->
+            int big = bitIdx >>> 8
+            int rank = sysTangoBigRanks[big]
+            int startWord = big << 2
+            int targetWord = bitIdx >>> 6
+            for (int w = startWord; w < targetWord; w++) {
+                rank += Long.bitCount(sysTangoWords[w])
+            }
+            int bitInWord = bitIdx & 63
+            long mask = bitInWord == 63 ? -1L : ((1L << (bitInWord + 1)) - 1L)
+            rank + Long.bitCount(sysTangoWords[targetWord] & mask)
+        }
+        int[] bucketCounts = new int[sysTangoNodeCount + 1]
+        int postingCount = 0
+        for (int ti = 0; ti < sysRawNodeIds.length; ti++) {
+            int nodeIdx = sysRawNodeIds[ti]
+            if (nodeIdx >= 0 && nodeIdx < sysTangoWords.length * 64) {
+                int rank = rank1Tango(nodeIdx)
+                if (rank in 1..sysTangoNodeCount) {
+                    bucketCounts[rank]++
+                    postingCount++
+                }
+            }
+        }
+        int uniqueSurfaceCount = 0
+        int[] bucketOffsets = new int[sysTangoNodeCount + 1]
+        int running = 0
+        BitSet hasReverseTokens = new BitSet(sysTangoNodeCount + 1)
+        BitSet postingGroups = new BitSet(postingCount + sysTangoNodeCount + 2)
+        int groupBitPos = 0
+        for (int rank = 1; rank <= sysTangoNodeCount; rank++) {
+            int c = bucketCounts[rank]
+            if (c > 0) {
+                hasReverseTokens.set(rank)
+                uniqueSurfaceCount++
+                bucketOffsets[rank] = running
+                running += c
+                // 0 marks start of group, followed by c ones
+                groupBitPos++
+                for (int k = 0; k < c; k++) {
+                    postingGroups.set(groupBitPos++)
+                }
+            }
+        }
+        int[] postingTokenIndices = new int[postingCount]
+        int[] bucketCursor = Arrays.copyOf(bucketOffsets, bucketOffsets.length)
+        for (int ti = 0; ti < sysRawNodeIds.length; ti++) {
+            int nodeIdx = sysRawNodeIds[ti]
+            if (nodeIdx >= 0 && nodeIdx < sysTangoWords.length * 64) {
+                int rank = rank1Tango(nodeIdx)
+                if (rank in 1..sysTangoNodeCount && bucketCounts[rank] > 0) {
+                    postingTokenIndices[bucketCursor[rank]++] = ti
+                }
+            }
+        }
+        // Fingerprint tying KDR1 strictly to this exact SYSTEM KDS2 section
+        long sysHash = 0xCBF29CE484222325L
+        long[] hashFields = [
+            sysTangoNodeCount as long,
+            (sysDict.termIdCount as long),
+            sysRawNodeIds.length as long,
+            postingCount as long,
+            uniqueSurfaceCount as long,
+            (sysRawNodeIds.length > 0 ? sysRawNodeIds[0] : 0) as long,
+            (sysRawNodeIds.length > 0 ? sysRawNodeIds[sysRawNodeIds.length - 1] : 0) as long,
+        ] as long[]
+        for (long v : hashFields) {
+            sysHash = (sysHash ^ v) * 0x100000001B3L
+        }
+        def revBuf = makeLeBuffer()
+        revBuf.baos.write([(byte) 0x4B, (byte) 0x44, (byte) 0x52, (byte) 0x31] as byte[]) // KDR1
+        revBuf.writeIntLE(1) // version
+        revBuf.writeIntLE((int) (sysHash & 0xFFFFFFFFL))
+        revBuf.writeIntLE((int) (sysHash >>> 32))
+        revBuf.writeIntLE(sysTangoNodeCount)
+        revBuf.writeIntLE(uniqueSurfaceCount)
+        revBuf.writeIntLE(postingCount)
+        revBuf.writeIntLE(0) // reserved (total header = 32 bytes, 8-byte aligned)
+        revBuf.writeSuccinctSection(hasReverseTokens)
+        revBuf.writeSuccinctSection(postingGroups)
+        revBuf.writePackedIntSection(packInts(postingTokenIndices))
+        revBuf.align8()
+        def revDestination = compactReverseSystemDictionaryAsset.get().asFile
+        revDestination.parentFile.mkdirs()
+        new BufferedOutputStream(new FileOutputStream(revDestination)).withCloseable { output ->
+            output.write(revBuf.baos.toByteArray())
         }
         if (destination.length() <= 0L) {
             throw new GradleException("Compact system dictionary was not generated")
