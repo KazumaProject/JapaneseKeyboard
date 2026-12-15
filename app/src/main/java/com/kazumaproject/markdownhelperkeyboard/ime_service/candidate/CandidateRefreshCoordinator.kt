@@ -61,6 +61,11 @@ internal class CandidateRefreshCoordinator {
         cancelSequence
     }
 
+    /** Returns the latest monotonic cancellation revision, including [advanceCancelRevision] bumps. */
+    fun currentCancelRevision(): Long = synchronized(this) {
+        cancelSequence
+    }
+
     fun request(
         input: String,
         flag: CandidateShowFlag,

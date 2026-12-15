@@ -3407,6 +3407,8 @@ class FlickKeyboardView @JvmOverloads constructor(
         aboveKeyFlickPopup.dismissAll()
         independentLastCoordinates.clear()
         independentTextPreviews.clear()
+        isCursorMode = false
+        cursorPointerId = null
         lastNonIndependentPointerId = null
         hasLastNonIndependentTouch = false
         hasCursorInitialPoint = false
@@ -3477,14 +3479,22 @@ class FlickKeyboardView @JvmOverloads constructor(
                 return@Runnable
             }
 
-            motionTargets.remove(pointerId)
-            pointerDownTime.remove(pointerId)
-            independentLastCoordinates.remove(pointerId)
             cancelPointerTarget(target, downTime)
             target.view.isPressed = false
             restorePersistentKeyHighlights()
             independentTextPreviews.remove(keyData)
-            dispatchNonTapAction(action, isFlick = false)
+            val previousLongPressOwner = longPressOwnerKeyData
+            longPressOwnerKeyData = keyData
+            try {
+                dispatchNonTapAction(action, isFlick = false)
+            } finally {
+                if (longPressOwnerKeyData === keyData) {
+                    longPressOwnerKeyData = previousLongPressOwner
+                }
+                motionTargets.remove(pointerId)
+                pointerDownTime.remove(pointerId)
+                independentLastCoordinates.remove(pointerId)
+            }
             restoreIndependentTextPreview()
         }
         target.pendingLongPress = PendingLongPress(displayX, displayY, config, task)
@@ -3935,6 +3945,7 @@ class FlickKeyboardView @JvmOverloads constructor(
                         if (keyInfo.keyData.action == KeyAction.InputText(text = "^_^") ||
                             keyInfo.keyData.keyId == "switch_next_ime"
                         ) {
+                            clearMotionTargets()
                             return true
                         }
                     }

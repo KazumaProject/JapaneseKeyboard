@@ -83,11 +83,37 @@ class BunsetsuAndConversionRangeDeviceTest {
         return null
     }
 
-    private fun keyRect(id: String): Rect? =
-        automation.windows
+    private var activeFloatingMode: Boolean = false
+    private var activeQwertyMode: Boolean = false
+
+    private fun keyRect(id: String): Rect? {
+        val fromWindow = onMain {
+            val resId = context.resources.getIdentifier(id, "id", context.packageName)
+            if (resId == 0) return@onMain null
+            val containerId = when {
+                activeFloatingMode -> R.id.keyboard_view_floating
+                activeQwertyMode -> R.id.qwerty_view
+                else -> R.id.keyboard_view
+            }
+            val views = android.view.inspector.WindowInspector.getGlobalWindowViews()
+            val candidate = views.asReversed().firstNotNullOfOrNull { root ->
+                val container = root.findViewById<android.view.View>(containerId)
+                    ?.takeIf { it.isShown && it.width > 0 && it.height > 0 }
+                    ?: return@firstNotNullOfOrNull null
+                container.findViewById<android.view.View>(resId)
+                    ?.takeIf { it.isShown && it.width > 0 && it.height > 0 }
+            } ?: return@onMain null
+            val loc = IntArray(2)
+            candidate.getLocationOnScreen(loc)
+            Rect(loc[0], loc[1], loc[0] + candidate.width, loc[1] + candidate.height)
+                .takeUnless { it.isEmpty }
+        }
+        return fromWindow ?: automation.windows
             .filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            .asReversed()
             .firstNotNullOfOrNull { findKey(it.root, id) }
-            ?: automation.windows.firstNotNullOfOrNull { findKey(it.root, id) }
+            ?: automation.windows.asReversed().firstNotNullOfOrNull { findKey(it.root, id) }
+    }
 
     private fun tapKey(id: String, settleMs: Long = 220) {
         var rect: Rect? = null
@@ -164,6 +190,16 @@ class BunsetsuAndConversionRangeDeviceTest {
         flickKey("key_1", dy = 1)                // お
     }
 
+    /** Types "てがいたい" (short 1-char first bunsetsu "て" + "がいたい") via TenKey flicks. */
+    private fun typeTeGaItai() {
+        flickKey("key_4", dx = 1)                // て
+        tapKey("key_2", settleMs = 150)          // か
+        tapKey("key_small_letter", settleMs = 150) // が
+        flickKey("key_1", dx = -1)               // い
+        tapKey("key_4", settleMs = 150)          // た
+        flickKey("key_1", dx = -1)               // い
+    }
+
     /** Types "きょうはいいてんきです" (multi-bunsetsu) via TenKey flicks. */
     private fun typeKyouHaIiTenki() {
         flickKey("key_2", dx = -1)               // き
@@ -179,6 +215,79 @@ class BunsetsuAndConversionRangeDeviceTest {
         flickKey("key_4", dx = 1)                // て
         tapKey("key_small_letter", settleMs = 150) // で
         flickKey("key_3", dy = -1)               // す
+    }
+
+    /** Types "よじごふんにおきる" via TenKey flicks. */
+    private fun typeYoJiGoFunNiOkiru() {
+        flickKey("key_8", dy = 1)                // よ
+        flickKey("key_3", dx = -1)               // し
+        tapKey("key_small_letter", settleMs = 150) // じ
+        flickKey("key_2", dy = 1)                // こ
+        tapKey("key_small_letter", settleMs = 150) // ご
+        flickKey("key_6", dy = -1)               // ふ
+        flickKey("key_11", dy = -1)              // ん
+        flickKey("key_5", dx = -1)               // に
+        flickKey("key_1", dy = 1)                // お
+        flickKey("key_2", dx = -1)               // き
+        flickKey("key_9", dy = -1)               // る
+    }
+
+    /** Types "よじにいきます" via TenKey flicks. */
+    private fun typeYoJiNiIkimasu() {
+        flickKey("key_8", dy = 1)                // よ
+        flickKey("key_3", dx = -1)               // し
+        tapKey("key_small_letter", settleMs = 150) // じ
+        flickKey("key_5", dx = -1)               // に
+        flickKey("key_1", dx = -1)               // い
+        flickKey("key_2", dx = -1)               // き
+        tapKey("key_7", settleMs = 150)          // ま
+        flickKey("key_3", dy = -1)               // す
+    }
+
+    /** Types "いっしゅうかんまえ" via TenKey flicks. */
+    private fun typeIsshuukanMae() {
+        flickKey("key_1", dx = -1)               // い
+        flickKey("key_4", dy = -1)               // つ
+        tapKey("key_small_letter", settleMs = 150) // っ
+        flickKey("key_3", dx = -1)               // し
+        flickKey("key_8", dy = -1)               // ゆ
+        tapKey("key_small_letter", settleMs = 150) // ゅ
+        flickKey("key_1", dy = -1)               // う
+        tapKey("key_2", settleMs = 150)          // か
+        flickKey("key_11", dy = -1)              // ん
+        tapKey("key_7", settleMs = 150)          // ま
+        flickKey("key_1", dx = 1)                // え
+    }
+
+    /** Types "にしゅうかんかかります" via TenKey flicks. */
+    private fun typeNishuukanKakarimasu() {
+        flickKey("key_5", dx = -1)               // に
+        flickKey("key_3", dx = -1)               // し
+        flickKey("key_8", dy = -1)               // ゆ
+        tapKey("key_small_letter", settleMs = 150) // ゅ
+        flickKey("key_1", dy = -1)               // う
+        tapKey("key_2", settleMs = 150)          // か
+        flickKey("key_11", dy = -1)              // ん
+        tapKey("key_2", settleMs = 150)          // か
+        tapKey("key_move_cursor_right", settleMs = 150) // commit か before 2nd か in toggle mode
+        tapKey("key_2", settleMs = 150)          // か
+        flickKey("key_9", dx = -1)               // り
+        tapKey("key_7", settleMs = 150)          // ま
+        flickKey("key_3", dy = -1)               // す
+    }
+
+    /** Types "じゅうにねんまえ" (2-digit multi-node numeral -> 12年前) via TenKey flicks. */
+    private fun typeJuuniNenMae() {
+        flickKey("key_3", dx = -1)               // し
+        tapKey("key_small_letter", settleMs = 150) // じ
+        flickKey("key_8", dy = -1)               // ゆ
+        tapKey("key_small_letter", settleMs = 150) // ゅ
+        flickKey("key_1", dy = -1)               // う
+        flickKey("key_5", dx = -1)               // に
+        flickKey("key_5", dx = 1)                // ね
+        flickKey("key_11", dy = -1)              // ん
+        tapKey("key_7", settleMs = 150)          // ま
+        flickKey("key_1", dx = 1)                // え
     }
 
     @Test
@@ -203,10 +312,16 @@ class BunsetsuAndConversionRangeDeviceTest {
             bunsetsuCursorMove: Boolean,
             liveConversion: Boolean,
             floating: Boolean = false,
+            incrementalSession: Boolean = false,
+            qwertyRomaji: Boolean = false,
         ) {
+            activeFloatingMode = floating
+            activeQwertyMode = qwertyRomaji
+            val keyboardOrder = if (qwertyRomaji) "[\"ROMAJI\"]" else "[\"TENKEY\"]"
+            val readyKeyId = if (qwertyRomaji) "key_n" else "key_1"
             check(
                 prefs.edit().clear()
-                    .putString("keyboard_order_preference", "[\"TENKEY\"]")
+                    .putString("keyboard_order_preference", keyboardOrder)
                     .putBoolean("save_last_used_keyboard", false)
                     .putBoolean("keyboard_floating_preference", floating)
                     .putBoolean("landscape_force_qwerty_preference", false)
@@ -215,6 +330,7 @@ class BunsetsuAndConversionRangeDeviceTest {
                     .putBoolean("conversion_bunsetsu_separation_preference", bunsetsuSeparation)
                     .putBoolean("conversion_bunsetsu_cursor_move_preference", bunsetsuCursorMove)
                     .putBoolean("live_conversion_preference", liveConversion)
+                    .putBoolean("incremental_conversion_session_preference", incrementalSession)
                     .putBoolean("learn_dictionary_preference", false)
                     .putBoolean("inline_suggestion_enabled_preference", false)
                     .putBoolean("clipboard_preview_enable_preference", false)
@@ -233,8 +349,8 @@ class BunsetsuAndConversionRangeDeviceTest {
             } else {
                 onMain { host!!.restartEditor() }
             }
-            await("Keyboard not ready (floating=$floating)") {
-                keyRect("key_1") != null && editorText(host!!).isEmpty()
+            await("Keyboard not ready (floating=$floating, qwertyRomaji=$qwertyRomaji)") {
+                keyRect(readyKeyId) != null && editorText(host!!).isEmpty()
             }
             SystemClock.sleep(350)
         }
@@ -246,52 +362,154 @@ class BunsetsuAndConversionRangeDeviceTest {
             shell("ime set $target")
 
             // ============================================================
-            // 1. Bunsetsu separation + cursor move ON (live=false & true)
+            // 1. Bunsetsu separation + cursor move ON:
+            //    - live=false (legacy & incremental)
+            //    - live=true (immediate Convert tap & post-live-delay Convert tap)
             // ============================================================
-            for (live in listOf(false, true)) {
-                resetEditor(bunsetsuSeparation = true, bunsetsuCursorMove = true, liveConversion = live)
+            data class CursorMoveCase(
+                val live: Boolean,
+                val incremental: Boolean,
+                val preConvertWaitMs: Long,
+            )
+            val cursorMoveCases = listOf(
+                CursorMoveCase(live = false, incremental = false, preConvertWaitMs = 0L),
+                CursorMoveCase(live = false, incremental = true, preConvertWaitMs = 0L),
+                CursorMoveCase(live = true, incremental = false, preConvertWaitMs = 0L),
+                CursorMoveCase(live = true, incremental = false, preConvertWaitMs = 1300L),
+            )
+            for (c in cursorMoveCases) {
+                resetEditor(
+                    bunsetsuSeparation = true,
+                    bunsetsuCursorMove = true,
+                    liveConversion = c.live,
+                    incrementalSession = c.incremental,
+                )
                 typeKyouHaIiTenki()
-                await("Initial candidates not shown (cursorMove=true, live=$live)") {
+                await("Initial candidates not shown ($c)") {
                     visibleCandidateTexts().isNotEmpty()
                 }
+                if (c.preConvertWaitMs > 0L) {
+                    SystemClock.sleep(c.preConvertWaitMs)
+                }
+                val candsBeforeActivate = visibleCandidateTexts()
                 // Tap 変換キー to activate bunsetsu conversion session
-                tapKey("key_space", settleMs = 800)
-                // Critical regression check: CandidateShowFlag.Idle MUST NOT wipe candidates after activation!
+                tapKey("key_space", settleMs = 900)
                 val candsAfterActivate = visibleCandidateTexts()
                 val textAfterActivate = editorText(host!!)
+                println("DEBUG $c before=$candsBeforeActivate after=$candsAfterActivate text=$textAfterActivate")
                 assertTrue(
-                    "Bunsetsu cursor-move activation wiped candidate strip (live=$live)! text=$textAfterActivate",
+                    "Bunsetsu cursor-move activation wiped candidate strip ($c)! text=$textAfterActivate",
                     candsAfterActivate.isNotEmpty(),
                 )
                 assertTrue(
-                    "Bunsetsu cursor-move activation must keep composing text (live=$live), got=$textAfterActivate",
+                    "Bunsetsu cursor-move activation did NOT split into segment candidates ($c)! " +
+                        "before=$candsBeforeActivate after=$candsAfterActivate text=$textAfterActivate",
+                    candsAfterActivate.first().length <= 5 && candsAfterActivate != candsBeforeActivate,
+                )
+                assertTrue(
+                    "Bunsetsu cursor-move activation must keep composing text ($c), got=$textAfterActivate",
                     textAfterActivate.isNotEmpty() && composingRange(host!!).first >= 0,
                 )
                 // Press 変換キー again to cycle focused segment candidate
                 tapKey("key_space", settleMs = 400)
                 val candsAfterCycle = visibleCandidateTexts()
                 assertTrue(
-                    "Candidate strip must stay visible when cycling bunsetsu candidate (live=$live)",
+                    "Candidate strip must stay visible when cycling bunsetsu candidate ($c)",
                     candsAfterCycle.isNotEmpty(),
                 )
-                // Move segment focus right then left
-                tapKey("key_move_cursor_right", settleMs = 400)
+                // Move segment focus right then left and verify segment candidates actually change!
+                tapKey("key_move_cursor_right", settleMs = 450)
+                val candsAfterRight = visibleCandidateTexts()
                 assertTrue(
-                    "Candidate strip must show focused segment candidates after moving right (live=$live)",
-                    visibleCandidateTexts().isNotEmpty(),
+                    "Candidate strip must show different 2nd-segment candidates after moving right ($c): " +
+                        "seg0=$candsAfterActivate seg1=$candsAfterRight",
+                    candsAfterRight.isNotEmpty() && candsAfterRight != candsAfterActivate,
                 )
-                tapKey("key_soft_left", settleMs = 400)
+                tapKey("key_soft_left", settleMs = 450)
+                val candsAfterLeft = visibleCandidateTexts()
                 assertTrue(
-                    "Candidate strip must show focused segment candidates after moving left (live=$live)",
-                    visibleCandidateTexts().isNotEmpty(),
+                    "Candidate strip must return to 1st-segment candidates after moving left ($c): " +
+                        "seg0=$candsAfterActivate seg1=$candsAfterRight afterLeft=$candsAfterLeft",
+                    candsAfterLeft.isNotEmpty() &&
+                        candsAfterLeft != candsAfterRight &&
+                        candsAfterLeft.first() == candsAfterActivate.first(),
                 )
                 // Commit with Enter
                 tapKey("key_enter", settleMs = 400)
                 val committed = editorText(host!!)
-                assertTrue("Committed bunsetsu text must not be empty (live=$live)", committed.isNotEmpty())
-                assertEquals("Composing span must clear on Enter (live=$live)", -1 to -1, composingRange(host!!))
-                println("PASS bunsetsuCursorMove=true live=$live committed=$committed")
+                assertTrue("Committed bunsetsu text must not be empty ($c)", committed.isNotEmpty())
+                assertEquals("Composing span must clear on Enter ($c)", -1 to -1, composingRange(host!!))
+                println("PASS bunsetsuCursorMove=true $c committed=$committed")
             }
+
+            // ============================================================
+            // 1b. Delete/Cancel during active bunsetsu cursor-move session + re-convert (live=true)
+            // ============================================================
+            resetEditor(bunsetsuSeparation = true, bunsetsuCursorMove = true, liveConversion = true)
+            typeKyouHaIiTenki()
+            await("Initial candidates not shown (delete/cancel)") { visibleCandidateTexts().isNotEmpty() }
+            tapKey("key_space", settleMs = 700)
+            val segCands1 = visibleCandidateTexts()
+            assertTrue("Expected segment candidates before delete cancel: $segCands1", segCands1.isNotEmpty() && segCands1.first().length <= 5)
+            tapKey("key_delete", settleMs = 500)
+            assertEquals("Delete during bunsetsu session must restore raw reading", "きょうはいいてんきです", editorText(host!!))
+            // Re-converting must split again cleanly
+            tapKey("key_space", settleMs = 700)
+            val segCands2 = visibleCandidateTexts()
+            assertTrue("Re-converting after cancel must split into segment candidates: $segCands2", segCands2.isNotEmpty() && segCands2.first().length <= 5)
+            tapKey("key_enter", settleMs = 400)
+            assertEquals(-1 to -1, composingRange(host!!))
+            println("PASS bunsetsuDeleteCancelReconvert committed=${editorText(host!!)}")
+
+            // ============================================================
+            // 1c. Mode switch (あ -> A) during active bunsetsu cursor-move session
+            // ============================================================
+            resetEditor(bunsetsuSeparation = true, bunsetsuCursorMove = true, liveConversion = true)
+            typeKyouHaIiTenki()
+            await("Initial candidates not shown (mode switch)") { visibleCandidateTexts().isNotEmpty() }
+            tapKey("key_space", settleMs = 700)
+            assertTrue("Expected active bunsetsu candidates before mode switch", visibleCandidateTexts().first().length <= 5)
+            tapKey("key_switch_key_mode", settleMs = 400)
+            assertEquals("Mode switch during bunsetsu session must commit composing span", -1 to -1, composingRange(host!!))
+            val committedBeforeSpace = editorText(host!!)
+            assertTrue("Mode switch must preserve committed bunsetsu text", committedBeforeSpace.isNotEmpty())
+            tapKey("key_space", settleMs = 300)
+            assertEquals(
+                "Space in English mode after mode switch must insert space instead of cycling stale bunsetsu",
+                "$committedBeforeSpace ",
+                editorText(host!!),
+            )
+            println("PASS bunsetsuModeSwitch committed=${editorText(host!!)}")
+
+            // ============================================================
+            // 2b. Short first bunsetsu ("てがいたい" -> head "てが" < liveConversionStartLength=3)
+            //     with cursorMove=OFF + live=ON: must convert IMMEDIATELY without 1s delay or dead-zone
+            // ============================================================
+            resetEditor(bunsetsuSeparation = true, bunsetsuCursorMove = false, liveConversion = true)
+            check(prefs.edit().putInt("live_conversion_start_length_preference", 3).commit())
+            onMain { host!!.restartEditor() }
+            await("Keyboard not ready (short bunsetsu)") { keyRect("key_1") != null && editorText(host!!).isEmpty() }
+            SystemClock.sleep(300)
+            typeTeGaItai()
+            await("Initial candidates not shown (short bunsetsu)") { visibleCandidateTexts().isNotEmpty() }
+            tapKey("key_space", settleMs = 450)
+            val shortBunsetsuText = editorText(host!!)
+            assertTrue(
+                "Short first bunsetsu 'てが' must keep tail 'いたい' after split, got=$shortBunsetsuText",
+                shortBunsetsuText.endsWith("いたい"),
+            )
+            assertNotEquals(
+                "Short first bunsetsu 'てが' must convert immediately instead of staying unconverted raw kana while isHenkan=true",
+                "てがいたい",
+                shortBunsetsuText,
+            )
+            var shortSafety = 0
+            while (composingRange(host!!).first >= 0 && shortSafety < 5) {
+                tapKey("key_enter", settleMs = 500)
+                shortSafety++
+            }
+            assertEquals(-1 to -1, composingRange(host!!))
+            println("PASS shortFirstBunsetsuLiveOn committed=${editorText(host!!)}")
 
             // ============================================================
             // 2. Bunsetsu separation ON + cursor move OFF (live=false & true)
@@ -388,22 +606,143 @@ class BunsetsuAndConversionRangeDeviceTest {
             println("PASS rangeShrinkEnterBothCases")
 
             // ============================================================
-            // 5. Floating keyboard + bunsetsu cursor move ON
+            // 5. Floating keyboard + bunsetsu cursor move ON (live=false & true)
             // ============================================================
-            resetEditor(bunsetsuSeparation = true, bunsetsuCursorMove = true, liveConversion = false, floating = true)
-            typeKyouHaIiTenki()
-            await("Floating initial candidates not shown") { visibleCandidateTexts().isNotEmpty() }
-            tapKey("key_space", settleMs = 800)
-            assertTrue(
-                "Floating bunsetsu activation must keep candidate strip visible",
-                visibleCandidateTexts().isNotEmpty(),
+            for (live in listOf(false, true)) {
+                resetEditor(bunsetsuSeparation = true, bunsetsuCursorMove = true, liveConversion = live, floating = true)
+                typeKyouHaIiTenki()
+                await("Floating initial candidates not shown (live=$live)") { visibleCandidateTexts().isNotEmpty() }
+                val floatBefore = visibleCandidateTexts()
+                tapKey("key_space", settleMs = 900)
+                val floatAfter = visibleCandidateTexts()
+                assertTrue(
+                    "Floating bunsetsu activation must split into segment candidates (live=$live): before=$floatBefore after=$floatAfter",
+                    floatAfter.isNotEmpty() && floatAfter.first().length <= 5 && floatAfter != floatBefore,
+                )
+                val floatingConverted = editorText(host!!)
+                assertNotEquals("Floating bunsetsu conversion must remain in editor (live=$live)", "", floatingConverted)
+                tapKey("key_enter", settleMs = 400)
+                assertEquals(-1 to -1, composingRange(host!!))
+                assertTrue("Floating bunsetsu Enter must commit non-empty text (live=$live)", editorText(host!!).isNotEmpty())
+                println("PASS floating bunsetsuCursorMove=true live=$live committed=${editorText(host!!)}")
+            }
+
+            // ============================================================
+            // 6. Arabic numeral orthography MUST be preserved on bunsetsu Space -> Enter
+            //    (bunsetsuCursorMove=ON, liveConversion=OFF)
+            // ============================================================
+            val numeralCases = listOf(
+                Triple("よじごふんにおきる", "4時5分に起きる") { typeYoJiGoFunNiOkiru() },
+                Triple("よじにいきます", "4時に行きます") { typeYoJiNiIkimasu() },
+                Triple("いっしゅうかんまえ", "1週間前") { typeIsshuukanMae() },
+                Triple("にしゅうかんかかります", "2週間かかります") { typeNishuukanKakarimasu() },
+                Triple("じゅうにねんまえ", "12年前") { typeJuuniNenMae() },
             )
-            val floatingConverted = editorText(host!!)
-            assertNotEquals("Floating bunsetsu conversion must remain in editor", "", floatingConverted)
-            tapKey("key_enter", settleMs = 400)
-            assertEquals(-1 to -1, composingRange(host!!))
-            assertTrue("Floating bunsetsu Enter must commit non-empty text", editorText(host!!).isNotEmpty())
-            println("PASS floating bunsetsuCursorMove=true committed=${editorText(host!!)}")
+            for ((reading, expectedArabic, typer) in numeralCases) {
+                resetEditor(bunsetsuSeparation = true, bunsetsuCursorMove = true, liveConversion = false)
+                typer()
+                await("Expected reading $reading") { editorText(host!!) == reading }
+                await("Expected Arabic top candidate $expectedArabic before Space") {
+                    visibleCandidateTexts().firstOrNull() == expectedArabic
+                }
+                tapKey("key_space", settleMs = 900)
+                val segCandsAfterSpace = visibleCandidateTexts()
+                assertTrue(
+                    "Bunsetsu conversion for $reading must keep active composing span, range=${composingRange(host!!)}",
+                    composingRange(host!!).first >= 0,
+                )
+                assertTrue(
+                    "Bunsetsu conversion for $reading must split into segment candidates, got=$segCandsAfterSpace",
+                    segCandsAfterSpace.isNotEmpty() && segCandsAfterSpace.first().length < expectedArabic.length,
+                )
+                assertEquals(
+                    "Bunsetsu conversion for $reading must keep composing text with Arabic numerals",
+                    expectedArabic,
+                    editorText(host!!),
+                )
+                tapKey("key_enter", settleMs = 400)
+                assertEquals(
+                    "Bunsetsu Space -> Enter must preserve Arabic numeral orthography for $reading",
+                    expectedArabic,
+                    editorText(host!!),
+                )
+                assertEquals(-1 to -1, composingRange(host!!))
+                println("PASS numeralBunsetsu reading=$reading committed=${editorText(host!!)} seg0=${segCandsAfterSpace.first()}")
+            }
+
+            // ============================================================
+            // 7. QWERTY Romaji trailing 'n' -> immediate Space MUST convert on 1st Space
+            //    (liveConversion=OFF, bunsetsuSeparation=OFF)
+            // ============================================================
+            resetEditor(
+                bunsetsuSeparation = false,
+                bunsetsuCursorMove = false,
+                liveConversion = false,
+                qwertyRomaji = true,
+            )
+            for (trial in 1..5) {
+                onMain { host!!.restartEditor() }
+                await("QWERTY Romaji not ready (n trial $trial)") {
+                    keyRect("key_n") != null && editorText(host!!).isEmpty()
+                }
+                SystemClock.sleep(200)
+                // Tap 'n' with ZERO settle delay so candidates are still unpublished (strip=null, items=0),
+                // then IMMEDIATELY tap Space to flush 'ｎ' -> 'ん' and enter conversion on 1st Space!
+                tapKey("key_n", settleMs = 0)
+                tapKey("key_space", settleMs = 600)
+                await("Candidates for flushed 'ん' not visible (trial $trial)") {
+                    visibleCandidateTexts().isNotEmpty()
+                }
+                val afterFirstSpace = editorText(host!!)
+                assertEquals("Trial $trial: 1st Space after 'n' must flush to 'ん'", "ん", afterFirstSpace)
+                // If 1st Space entered henkan (selected index 0 = "ん"), a 2nd Space advances to candidate #1 (!= "ん").
+                // If 1st Space was dropped (henkan=false), 2nd Space would only select candidate #0 ("ん")!
+                tapKey("key_space", settleMs = 350)
+                val afterSecondSpace = editorText(host!!)
+                assertTrue(
+                    "Trial $trial: 2nd Space must keep non-empty active composing text, got='$afterSecondSpace' range=${composingRange(host!!)}",
+                    afterSecondSpace.isNotEmpty() && composingRange(host!!).first >= 0,
+                )
+                assertNotEquals(
+                    "Trial $trial: 1st Space after trailing 'n' was dropped! 2nd Space stayed on 'ん' instead of cycling to candidate #1 (cands=${visibleCandidateTexts()})",
+                    "ん",
+                    afterSecondSpace,
+                )
+                tapKey("key_return", settleMs = 300)
+                assertEquals(-1 to -1, composingRange(host!!))
+                println("PASS qwertyTrailingN trial=$trial secondCandidate=$afterSecondSpace")
+            }
+
+            // Also verify multi-char word ending with trailing 'n' ("kan" -> "かん" -> immediate Space converts on 1st Space)
+            for (trial in 1..3) {
+                onMain { host!!.restartEditor() }
+                await("QWERTY Romaji not ready (kan trial $trial)") {
+                    keyRect("key_k") != null && editorText(host!!).isEmpty()
+                }
+                SystemClock.sleep(200)
+                tapKey("key_k", settleMs = 40)
+                tapKey("key_a", settleMs = 40)
+                tapKey("key_n", settleMs = 0)
+                tapKey("key_space", settleMs = 600)
+                val convertedOnFirstSpace = editorText(host!!)
+                assertTrue(
+                    "Trial $trial: 'kan' + immediate Space must keep non-empty active composing text, got='$convertedOnFirstSpace' range=${composingRange(host!!)}",
+                    convertedOnFirstSpace.isNotEmpty() && composingRange(host!!).first >= 0,
+                )
+                assertNotEquals(
+                    "Trial $trial: 'kan' + immediate Space must convert on 1st Space instead of staying 'かん'",
+                    "かん",
+                    convertedOnFirstSpace,
+                )
+                assertNotEquals(
+                    "Trial $trial: 'kan' + immediate Space must flush trailing 'ｎ'",
+                    "かｎ",
+                    convertedOnFirstSpace,
+                )
+                tapKey("key_return", settleMs = 300)
+                assertEquals(-1 to -1, composingRange(host!!))
+                println("PASS qwertyTrailingKan trial=$trial converted=$convertedOnFirstSpace")
+            }
         } finally {
             onMain { host?.finish() }
             AppPreference.importAllFromJson(backup)

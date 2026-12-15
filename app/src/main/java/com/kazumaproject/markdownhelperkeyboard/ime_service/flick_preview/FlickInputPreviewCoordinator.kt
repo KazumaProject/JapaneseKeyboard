@@ -84,7 +84,7 @@ internal class FlickInputPreviewCoordinator(
     fun cancel(restore: Boolean) {
         cancelPendingRender()
         active?.let { current ->
-            if (current.context.previewDelayMillis > 0 && !isContextCurrent(current.context)) {
+            if (!isContextCurrent(current.context)) {
                 // Never restore text from the previous connection into a replacement editor.
                 composingTextArbiter.resetForEditorSession()
             } else if (restore) {
@@ -202,9 +202,8 @@ internal class FlickInputPreviewCoordinator(
         context: FlickPreviewContext,
     ): ActivePreview? {
         val current = active ?: return null
-        if (current.context.previewDelayMillis > 0 &&
-            (context.inputConnectionToken !== current.context.inputConnectionToken ||
-                    !isContextCurrent(current.context))
+        if (context.inputConnectionToken !== current.context.inputConnectionToken ||
+            !isContextCurrent(current.context)
         ) {
             cancelPendingRender()
             active = null

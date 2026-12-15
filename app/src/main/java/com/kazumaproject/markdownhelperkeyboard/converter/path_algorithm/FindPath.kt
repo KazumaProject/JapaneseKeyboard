@@ -2984,6 +2984,7 @@ class FindPath(
                             dictionary = systemNgramDictionary,
                             candidateSegmentCollector = candidateSegmentCollector,
                             chunkLatticeCollector = chunkLatticeCollector,
+                            splitPatternByCandidateString = splitPatternByCandidateString,
                         )
                         recordBackwardSearchDuration()
                         return BunsetsuCandidateResult(
@@ -3028,6 +3029,7 @@ class FindPath(
                         dictionary = systemNgramDictionary,
                         candidateSegmentCollector = candidateSegmentCollector,
                         chunkLatticeCollector = chunkLatticeCollector,
+                        splitPatternByCandidateString = splitPatternByCandidateString,
                     )
                     recordBackwardSearchDuration()
                     return BunsetsuCandidateResult(
@@ -3123,6 +3125,7 @@ class FindPath(
             dictionary = systemNgramDictionary,
             candidateSegmentCollector = candidateSegmentCollector,
             chunkLatticeCollector = chunkLatticeCollector,
+            splitPatternByCandidateString = splitPatternByCandidateString,
         )
         recordBackwardSearchDuration()
         return BunsetsuCandidateResult(
@@ -3815,6 +3818,7 @@ class FindPath(
                         dictionary = systemNgramDictionary,
                         candidateSegmentCollector = candidateSegmentCollector,
                         chunkLatticeCollector = chunkLatticeCollector,
+                        splitPatternByCandidateString = splitPatternByCandidateString,
                     )
                     return BunsetsuCandidateResult(
                         candidates = ranked,
@@ -3863,6 +3867,7 @@ class FindPath(
             dictionary = systemNgramDictionary,
             candidateSegmentCollector = candidateSegmentCollector,
             chunkLatticeCollector = chunkLatticeCollector,
+            splitPatternByCandidateString = splitPatternByCandidateString,
         )
         return BunsetsuCandidateResult(
             candidates = ranked,
@@ -4438,6 +4443,7 @@ class FindPath(
         dictionary: SystemNgramDictionary,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
+        splitPatternByCandidateString: MutableMap<String, List<Int>>? = null,
     ): List<Candidate> {
         if (seedPaths == null || seedPaths.isEmpty()) return ranked
         if (chunkLatticeCollector != null && length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH) {
@@ -4461,6 +4467,7 @@ class FindPath(
             dictionary = dictionary,
             candidateSegmentCollector = candidateSegmentCollector,
             boundaryChecker = boundaryChecker,
+            splitPatternByCandidateString = splitPatternByCandidateString,
         )
         if (injected.isEmpty()) return ranked
         if (tailPredActive) {
@@ -4503,6 +4510,7 @@ class FindPath(
         dictionary: SystemNgramDictionary,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
         boundaryChecker: MozcBoundaryChecker? = null,
+        splitPatternByCandidateString: MutableMap<String, List<Int>>? = null,
     ): List<Candidate> {
         val eosNode = graph[length + 1]?.firstOrNull() ?: return emptyList()
         data class ScoredSwap(
@@ -4563,17 +4571,28 @@ class FindPath(
             } else {
                 null
             }
+            val bunsetsuPositions = if (splitPatternByCandidateString != null) {
+                ArrayList<Int>()
+            } else {
+                null
+            }
             var pos = 0
             for (node in replacedNodes) {
                 yomi.append(node.yomiUsed)
                 mask = mask or node.correctionMask
                 sourceMask = sourceMask or node.candidateSource.toMask()
                 categories.addAll(node.dictionaryCategories)
-                if (segments != null) {
-                    val nextPos = pos + node.len.toInt()
-                    segments.add(CandidateConversionSegment(pos, nextPos, node.tango))
-                    pos = nextPos
+                if (bunsetsuPositions != null && pos > 0 && isIndependentWord(node.l)) {
+                    bunsetsuPositions.add(pos)
                 }
+                val nextPos = pos + node.len.toInt()
+                if (segments != null) {
+                    segments.add(CandidateConversionSegment(pos, nextPos, node.tango))
+                }
+                pos = nextPos
+            }
+            if (bunsetsuPositions != null && splitPatternByCandidateString != null) {
+                splitPatternByCandidateString.putIfAbsent(outStr, bunsetsuPositions)
             }
             if (segments != null && candidateSegmentCollector != null) {
                 candidateSegmentCollector[outStr] = segments
