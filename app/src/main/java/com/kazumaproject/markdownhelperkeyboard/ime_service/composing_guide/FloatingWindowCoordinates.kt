@@ -55,10 +55,14 @@ internal class FloatingWindowCoordinates(private val manager: WindowManager) {
         params.y = screenY - origin.y
     }
 
-    fun observeLegacyOrigin(view: View, params: () -> WindowManager.LayoutParams?, onChanged: () -> Unit) {
-        if (Build.VERSION.SDK_INT >= 30) return
-        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val requested = params() ?: return@addOnLayoutChangeListener
+    fun observeLegacyOrigin(
+        view: View,
+        params: () -> WindowManager.LayoutParams?,
+        onChanged: () -> Unit,
+    ): View.OnLayoutChangeListener? {
+        if (Build.VERSION.SDK_INT >= 30) return null
+        val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val requested = params() ?: return@OnLayoutChangeListener
             val location = IntArray(2).also(view::getLocationOnScreen)
             val x = location[0] - requested.x
             val y = location[1] - requested.y
@@ -67,5 +71,7 @@ internal class FloatingWindowCoordinates(private val manager: WindowManager) {
                 view.post { if (view.isAttachedToWindow) onChanged() }
             }
         }
+        view.addOnLayoutChangeListener(listener)
+        return listener
     }
 }
