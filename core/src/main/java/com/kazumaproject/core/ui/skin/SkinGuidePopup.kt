@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.widget.PopupWindow
+import com.kazumaproject.core.domain.extensions.disableAnimations
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -97,7 +98,7 @@ class SkinGuidePopup(context: Context) : KeyboardFontAware {
                 isClippingEnabled = false
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 elevation = 0f
-                animationStyle = 0
+                disableAnimations()
                 inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
             }.also { overflowWindow = it }
             popup.width = 3 * width

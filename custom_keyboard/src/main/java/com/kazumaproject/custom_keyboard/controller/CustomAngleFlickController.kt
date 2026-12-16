@@ -10,6 +10,7 @@ import com.kazumaproject.core.ui.skin.AboveKeyFlickPopup
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryMath
 import android.view.ViewConfiguration
 import android.widget.PopupWindow
+import com.kazumaproject.core.domain.extensions.disableAnimations
 import com.kazumaproject.core.domain.flick.FixedGestureSessionConfigSource
 import com.kazumaproject.core.domain.flick.FlickGestureMath
 import com.kazumaproject.core.domain.flick.GestureSessionConfig
@@ -77,6 +78,7 @@ class CustomAngleFlickController(
     ).apply {
         isOutsideTouchable = false
         isTouchable = false
+        disableAnimations()
     }
 
     private var anchorView: View? = null

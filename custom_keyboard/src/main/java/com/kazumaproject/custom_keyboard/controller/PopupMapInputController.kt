@@ -14,6 +14,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.PopupWindow
+import com.kazumaproject.core.domain.extensions.disableAnimations
 import android.widget.TextView
 import com.kazumaproject.custom_keyboard.data.PopupKeyConfig
 import com.kazumaproject.custom_keyboard.data.PopupBounds
@@ -212,6 +213,7 @@ class PopupMapInputController(
         val window = popup ?: PopupWindow(drawing, right-left, bottom-top, false).apply {
             isTouchable = false; isOutsideTouchable = false; isClippingEnabled = false
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            disableAnimations()
         }.also { popup = it }
         val location = getLocationRelativeToWindowAnchor(key, host)
         val x = location[0] + width / 2 + left

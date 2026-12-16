@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.PopupWindow
+import com.kazumaproject.core.domain.extensions.disableAnimations
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.kazumaproject.custom_keyboard.view.PopupMapGuideView
@@ -85,6 +86,7 @@ internal class PopupMapGuideHost(
         val popup=window ?: PopupWindow(view,width,height,false).apply {
             isTouchable=false;isOutsideTouchable=false;isClippingEnabled=false
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            disableAnimations()
         }.also {window=it}
         val next=listOf(x,y,width,height)
         if(popup.isShowing) {

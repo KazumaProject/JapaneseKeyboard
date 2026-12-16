@@ -12,6 +12,7 @@ import androidx.core.graphics.drawable.toDrawable
 import com.google.android.material.R as MaterialR
 import com.google.android.material.color.MaterialColors
 import com.kazumaproject.core.data.popup.PopupViewStyle
+import com.kazumaproject.core.domain.extensions.disableAnimations
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
 import kotlin.math.roundToInt
@@ -59,7 +60,7 @@ class AboveKeyFlickPopup(private val font: () -> KeyboardFontSnapshot) {
                 isTouchable = false
                 isClippingEnabled = false
                 inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
-                animationStyle = 0
+                disableAnimations()
                 setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
                 elevation = 4 * density
             }

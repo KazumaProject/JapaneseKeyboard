@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.PopupWindow
+import com.kazumaproject.core.domain.extensions.disableAnimations
 import androidx.core.graphics.drawable.toDrawable
 import com.kazumaproject.core.data.popup.TfbiFlickStartPositionMode
 import com.kazumaproject.core.data.popup.PopupViewStyle
@@ -356,6 +357,7 @@ class TfbiStickyFlickController(
             isFocusable = false
             setBackgroundDrawable(android.graphics.Color.TRANSPARENT.toDrawable())
             isClippingEnabled = false
+            disableAnimations()
         }.also { popupWindow = it }
         if (window.width != popupWidth) window.width = popupWidth
         if (window.height != popupHeight) window.height = popupHeight

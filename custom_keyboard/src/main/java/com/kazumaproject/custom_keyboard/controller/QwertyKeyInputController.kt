@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.PopupWindow
+import com.kazumaproject.core.domain.extensions.disableAnimations
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
@@ -157,7 +158,7 @@ class QwertyKeyInputController(
             isClippingEnabled = false
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             elevation = 6f
-            animationStyle = 0
+            disableAnimations()
             if (Build.VERSION.SDK_INT >= 29) setIsLaidOutInScreen(true)
         }
         popup = window

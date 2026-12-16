@@ -28,52 +28,51 @@ private fun calculateFlickTopYOffset(anchorHeight: Int): Int {
     return -(anchorHeight * 2) - 16
 }
 
+private fun PopupWindow.showOrUpdateDropDown(
+    anchorView: View,
+    keyWindowLayout: KeyWindowLayout,
+    xOffset: Int,
+    yOffset: Int,
+) {
+    if (isShowing) {
+        update(anchorView, xOffset, yOffset, width, height)
+        keyWindowLayout.requestLayout()
+        keyWindowLayout.invalidate()
+    } else {
+        showAsDropDown(anchorView, xOffset, yOffset, Gravity.CENTER)
+    }
+}
+
 fun PopupWindow.setPopUpWindowFlickRight(
     context: Context,
     keyWindowLayout: KeyWindowLayout,
     anchorView: View,
-    sizeScalePercent: Int = 100
+    sizeScalePercent: Int = 100,
+    tryShowInOverlay: ((width: Int, height: Int, xOffset: Int, yOffset: Int) -> Boolean)? = null,
 ) {
     if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.RIGHT, true)) return
 
     val baseWidth = anchorView.width + (anchorView.width) / 2 + 24
     val baseHeight = anchorView.height
-    this.width = baseWidth.scaledPopupSize(sizeScalePercent)
-    this.height = baseHeight.scaledPopupSize(sizeScalePercent)
-    this.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+    val popupWidth = baseWidth.scaledPopupSize(sizeScalePercent)
+    val popupHeight = baseHeight.scaledPopupSize(sizeScalePercent)
     keyWindowLayout.let { bubble ->
-        if (bubble.arrowDirection != ArrowDirection.LEFT_CENTER) this.dismiss()
         bubble.arrowDirection = ArrowDirection.LEFT_CENTER
         bubble.arrowHeight = anchorView.height.toFloat() - 5
         bubble.arrowWidth = (anchorView.width / 2).toFloat() - 8
         bubble.cornersRadius = 10f
     }
+    val xOffset = anchorView.width - ((popupWidth - anchorView.width) / 2) - 10
+    val yOffset = -(anchorView.height)
     when (context.resources.configuration.orientation) {
-        Configuration.ORIENTATION_PORTRAIT -> {
-            showAsDropDown(
-                anchorView,
-                anchorView.width - ((width - anchorView.width) / 2) - 10,
-                -(anchorView.height),
-                Gravity.CENTER
-            )
-        }
-
-        Configuration.ORIENTATION_LANDSCAPE -> {
-            showAsDropDown(
-                anchorView,
-                anchorView.width - ((width - anchorView.width) / 2) - 10,
-                -(anchorView.height),
-                Gravity.CENTER
-            )
-        }
-
+        Configuration.ORIENTATION_PORTRAIT,
+        Configuration.ORIENTATION_LANDSCAPE,
         Configuration.ORIENTATION_UNDEFINED -> {
-            showAsDropDown(
-                anchorView,
-                anchorView.width - ((width - anchorView.width) / 2) - 10,
-                -(anchorView.height),
-                Gravity.CENTER
-            )
+            if (tryShowInOverlay?.invoke(popupWidth, popupHeight, xOffset, yOffset) == true) return
+            this.width = popupWidth
+            this.height = popupHeight
+            this.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+            showOrUpdateDropDown(anchorView, keyWindowLayout, xOffset, yOffset)
         }
 
         else -> {}
@@ -84,53 +83,35 @@ fun PopupWindow.setPopUpWindowFlickLeft(
     context: Context,
     keyWindowLayout: KeyWindowLayout,
     anchorView: View,
-    sizeScalePercent: Int = 100
+    sizeScalePercent: Int = 100,
+    tryShowInOverlay: ((width: Int, height: Int, xOffset: Int, yOffset: Int) -> Boolean)? = null,
 ) {
     if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.LEFT, true)) return
 
     val baseWidth = anchorView.width + (anchorView.width) / 2 + 24
     val baseHeight = anchorView.height
-    this.width = baseWidth.scaledPopupSize(sizeScalePercent)
-    this.height = baseHeight.scaledPopupSize(sizeScalePercent)
-    this.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+    val popupWidth = baseWidth.scaledPopupSize(sizeScalePercent)
+    val popupHeight = baseHeight.scaledPopupSize(sizeScalePercent)
     keyWindowLayout.let { bubble ->
-        if (bubble.arrowDirection != ArrowDirection.RIGHT_CENTER) this.dismiss()
         bubble.arrowDirection = ArrowDirection.RIGHT_CENTER
         bubble.arrowHeight = anchorView.height.toFloat() - 5
         bubble.arrowWidth = (anchorView.width / 2).toFloat() - 8
         bubble.cornersRadius = 10f
     }
+    val xOffset = -popupWidth + (anchorView.width / 2) - 14
+    val yOffset = -(anchorView.height)
     when (context.resources.configuration.orientation) {
-        Configuration.ORIENTATION_PORTRAIT -> {
-            showAsDropDown(
-                anchorView,
-                -width + (anchorView.width / 2) - 14,
-                -(anchorView.height),
-                Gravity.CENTER
-            )
-        }
-
-        Configuration.ORIENTATION_LANDSCAPE -> {
-            showAsDropDown(
-                anchorView,
-                -width + (anchorView.width / 2) - 14,
-                -(anchorView.height),
-                Gravity.CENTER
-            )
-        }
-
+        Configuration.ORIENTATION_PORTRAIT,
+        Configuration.ORIENTATION_LANDSCAPE,
         Configuration.ORIENTATION_UNDEFINED -> {
-            showAsDropDown(
-                anchorView,
-                -width + (anchorView.width / 2) - 14,
-                -(anchorView.height),
-                Gravity.CENTER
-            )
+            if (tryShowInOverlay?.invoke(popupWidth, popupHeight, xOffset, yOffset) == true) return
+            this.width = popupWidth
+            this.height = popupHeight
+            this.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+            showOrUpdateDropDown(anchorView, keyWindowLayout, xOffset, yOffset)
         }
 
-        else -> {
-
-        }
+        else -> {}
     }
 }
 
@@ -139,73 +120,53 @@ fun PopupWindow.setPopUpWindowFlickBottom(
     context: Context,
     keyWindowLayout: KeyWindowLayout,
     anchorView: View,
-    sizeScalePercent: Int = 100
+    sizeScalePercent: Int = 100,
+    tryShowInOverlay: ((width: Int, height: Int, xOffset: Int, yOffset: Int) -> Boolean)? = null,
 ) {
     if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.BOTTOM, true)) return
 
     val baseWidth = anchorView.width
     val baseHeight = anchorView.height + (anchorView.height / 2) + 24
-    this.width = baseWidth.scaledPopupSize(sizeScalePercent)
-    this.height = baseHeight.scaledPopupSize(sizeScalePercent)
-    this.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+    val popupWidth = baseWidth.scaledPopupSize(sizeScalePercent)
+    val popupHeight = baseHeight.scaledPopupSize(sizeScalePercent)
     keyWindowLayout.let { bubble ->
-        if (bubble.arrowDirection != ArrowDirection.TOP_CENTER) this.dismiss()
         bubble.arrowDirection = ArrowDirection.TOP_CENTER
         bubble.arrowHeight = (anchorView.height / 2).toFloat() - 8
         bubble.arrowWidth = anchorView.width.toFloat() - 10
         bubble.cornersRadius = 20f
     }
+    val xOffset = -((popupWidth - anchorView.width) / 2)
+    val yOffset = -(anchorView.height / 2) - 8
     when (context.resources.configuration.orientation) {
-        Configuration.ORIENTATION_PORTRAIT -> {
-            when (anchorView.id) {
-                R.id.key_small_letter,
-                R.id.key_11,
-                R.id.key_12 -> {
-
-                }
-
-                else -> {
-                    showAsDropDown(
-                        anchorView,
-                        -((width - anchorView.width) / 2),
-                        -(anchorView.height / 2) - 8,
-                        Gravity.CENTER
-                    )
-                }
-            }
-        }
-
-        Configuration.ORIENTATION_LANDSCAPE -> {
-            showAsDropDown(
-                anchorView,
-                -((width - anchorView.width) / 2),
-                -(anchorView.height / 2) - 8,
-                Gravity.CENTER
-            )
-        }
-
+        Configuration.ORIENTATION_PORTRAIT,
         Configuration.ORIENTATION_UNDEFINED -> {
             when (anchorView.id) {
                 R.id.key_small_letter,
                 R.id.key_11,
                 R.id.key_12 -> {
-
+                    tryShowInOverlay?.invoke(0, 0, 0, 0)
+                    if (isShowing) dismiss()
                 }
 
                 else -> {
-                    showAsDropDown(
-                        anchorView,
-                        -((width - anchorView.width) / 2),
-                        -(anchorView.height / 2) - 8,
-                        Gravity.CENTER
-                    )
+                    if (tryShowInOverlay?.invoke(popupWidth, popupHeight, xOffset, yOffset) == true) return
+                    this.width = popupWidth
+                    this.height = popupHeight
+                    this.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+                    showOrUpdateDropDown(anchorView, keyWindowLayout, xOffset, yOffset)
                 }
             }
         }
 
-        else -> {
-
+        Configuration.ORIENTATION_LANDSCAPE -> {
+            if (tryShowInOverlay?.invoke(popupWidth, popupHeight, xOffset, yOffset) == true) return
+            this.width = popupWidth
+            this.height = popupHeight
+            this.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+            showOrUpdateDropDown(anchorView, keyWindowLayout, xOffset, yOffset)
         }
+
+        else -> {}
     }
 }
 
@@ -213,17 +174,16 @@ fun PopupWindow.setPopUpWindowFlickTop(
     context: Context,
     keyWindowLayout: KeyWindowLayout,
     anchorView: View,
-    sizeScalePercent: Int = 100
+    sizeScalePercent: Int = 100,
+    tryShowInOverlay: ((width: Int, height: Int, xOffset: Int, yOffset: Int) -> Boolean)? = null,
 ) {
     if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.TOP, true)) return
 
     val baseWidth = anchorView.width
     val baseHeight = anchorView.height + (anchorView.height / 2) + 24
-    this.width = baseWidth.scaledPopupSize(sizeScalePercent)
-    this.height = baseHeight.scaledPopupSize(sizeScalePercent)
-    this.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+    val popupWidth = baseWidth.scaledPopupSize(sizeScalePercent)
+    val popupHeight = baseHeight.scaledPopupSize(sizeScalePercent)
     keyWindowLayout.let { bubble ->
-        if (bubble.arrowDirection != ArrowDirection.BOTTOM_CENTER) this.dismiss()
         bubble.arrowDirection = ArrowDirection.BOTTOM_CENTER
         bubble.arrowHeight = (anchorView.height / 2).toFloat() - 8
         bubble.arrowWidth = anchorView.width.toFloat() - 10
@@ -231,39 +191,20 @@ fun PopupWindow.setPopUpWindowFlickTop(
     }
     // 上フリック popup の y-offset は popup の拡大後 height に依存させない。
     // sizeScalePercent によって popup サイズだけが変わり、表示基準位置は anchorView 基準で維持する。
-    val xOffset = calculateCenteredXOffset(width, anchorView.width)
+    val xOffset = calculateCenteredXOffset(popupWidth, anchorView.width)
     val yOffset = calculateFlickTopYOffset(anchorView.height)
     when (context.resources.configuration.orientation) {
-        Configuration.ORIENTATION_PORTRAIT -> {
-            showAsDropDown(
-                anchorView,
-                xOffset,
-                yOffset,
-                Gravity.CENTER
-            )
-        }
-
-        Configuration.ORIENTATION_LANDSCAPE -> {
-            showAsDropDown(
-                anchorView,
-                xOffset,
-                yOffset,
-                Gravity.CENTER
-            )
-        }
-
+        Configuration.ORIENTATION_PORTRAIT,
+        Configuration.ORIENTATION_LANDSCAPE,
         Configuration.ORIENTATION_UNDEFINED -> {
-            showAsDropDown(
-                anchorView,
-                xOffset,
-                yOffset,
-                Gravity.CENTER
-            )
+            if (tryShowInOverlay?.invoke(popupWidth, popupHeight, xOffset, yOffset) == true) return
+            this.width = popupWidth
+            this.height = popupHeight
+            this.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+            showOrUpdateDropDown(anchorView, keyWindowLayout, xOffset, yOffset)
         }
 
-        else -> {
-
-        }
+        else -> {}
     }
 }
 
