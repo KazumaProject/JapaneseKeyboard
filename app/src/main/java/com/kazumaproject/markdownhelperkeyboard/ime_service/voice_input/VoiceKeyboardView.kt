@@ -244,7 +244,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
         }
 
         val switchPair = createIconKey(
-            iconRes = CoreR.drawable.keyboard_24px,
+            iconRes = CoreR.drawable.language_24dp,
             contentDescription = context.getString(R.string.voice_keyboard_switch_cd),
             bottomMargin = 0,
         )

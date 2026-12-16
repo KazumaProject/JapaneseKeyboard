@@ -321,7 +321,7 @@ class VoiceKeyboardViewTest {
             org.robolectric.Shadows.shadowOf(deleteIcon.drawable).createdFromResId,
         )
         assertEquals(
-            com.kazumaproject.core.R.drawable.keyboard_24px,
+            com.kazumaproject.core.R.drawable.language_24dp,
             org.robolectric.Shadows.shadowOf(switchIcon.drawable).createdFromResId,
         )
         assertEquals(
