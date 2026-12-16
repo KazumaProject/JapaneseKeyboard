@@ -1089,15 +1089,44 @@ class VoiceKeyboardView @JvmOverloads constructor(
         return Triple(container, main, sub)
     }
 
+    private enum class DeleteFlickDirection {
+        NONE,
+        LEFT,
+        UP,
+        DOWN,
+    }
+
+    private fun resolveDeleteFlickDirection(dx: Float, dy: Float): DeleteFlickDirection {
+        val threshold = deleteFlickThresholdPx
+        if (abs(dx) < threshold && abs(dy) < threshold) return DeleteFlickDirection.NONE
+        return when {
+            abs(dx) >= abs(dy) && dx < 0f && deleteLeftFlickEnabled -> DeleteFlickDirection.LEFT
+            abs(dy) > abs(dx) && dy < 0f && deleteUpFlickEnabled -> DeleteFlickDirection.UP
+            abs(dy) > abs(dx) && dy > 0f && deleteDownFlickEnabled -> DeleteFlickDirection.DOWN
+            else -> DeleteFlickDirection.NONE
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun attachDeleteTouch(view: View) {
         var downX = 0f
         var downY = 0f
-        var flickTriggered = false
+        var pendingFlick = DeleteFlickDirection.NONE
         var repeatStarted = false
 
         fun resetDeleteIcon() {
             deleteIcon.setImageResource(CoreR.drawable.baseline_backspace_24)
+            deleteIcon.setColorFilter(currentPalette.secondaryButtonIcon)
+        }
+
+        fun applyFlickPreviewIcon(direction: DeleteFlickDirection) {
+            val resId = when (direction) {
+                DeleteFlickDirection.LEFT -> CoreR.drawable.backspace_24px_until_symbol
+                DeleteFlickDirection.UP -> CoreR.drawable.backspace_24px_after_cursor
+                DeleteFlickDirection.DOWN -> CoreR.drawable.undo_24px
+                DeleteFlickDirection.NONE -> CoreR.drawable.baseline_backspace_24
+            }
+            deleteIcon.setImageResource(resId)
             deleteIcon.setColorFilter(currentPalette.secondaryButtonIcon)
         }
 
@@ -1107,12 +1136,12 @@ class VoiceKeyboardView @JvmOverloads constructor(
                     v.isPressed = true
                     downX = event.x
                     downY = event.y
-                    flickTriggered = false
+                    pendingFlick = DeleteFlickDirection.NONE
                     repeatStarted = false
                     stopRepeatLoop()
                     val runnable = object : Runnable {
                         override fun run() {
-                            if (!v.isPressed || flickTriggered) return
+                            if (!v.isPressed || pendingFlick != DeleteFlickDirection.NONE) return
                             if (!repeatStarted) {
                                 repeatStarted = true
                                 performKeyHaptic()
@@ -1127,39 +1156,14 @@ class VoiceKeyboardView @JvmOverloads constructor(
                 }
 
                 MotionEvent.ACTION_MOVE -> {
-                    if (!repeatStarted && !flickTriggered) {
-                        val dx = event.x - downX
-                        val dy = event.y - downY
-                        val threshold = deleteFlickThresholdPx
-                        if (abs(dx) >= threshold || abs(dy) >= threshold) {
-                            when {
-                                abs(dx) >= abs(dy) && dx < 0f && deleteLeftFlickEnabled -> {
-                                    flickTriggered = true
-                                    stopRepeatLoop()
-                                    deleteIcon.setImageResource(CoreR.drawable.backspace_24px_until_symbol)
-                                    deleteIcon.setColorFilter(currentPalette.secondaryButtonIcon)
-                                    performKeyHaptic()
-                                    listener?.onDeleteLeftFlick()
-                                }
-
-                                abs(dy) > abs(dx) && dy < 0f && deleteUpFlickEnabled -> {
-                                    flickTriggered = true
-                                    stopRepeatLoop()
-                                    deleteIcon.setImageResource(CoreR.drawable.backspace_24px_after_cursor)
-                                    deleteIcon.setColorFilter(currentPalette.secondaryButtonIcon)
-                                    performKeyHaptic()
-                                    listener?.onDeleteUpFlick()
-                                }
-
-                                abs(dy) > abs(dx) && dy > 0f && deleteDownFlickEnabled -> {
-                                    flickTriggered = true
-                                    stopRepeatLoop()
-                                    deleteIcon.setImageResource(CoreR.drawable.undo_24px)
-                                    deleteIcon.setColorFilter(currentPalette.secondaryButtonIcon)
-                                    performKeyHaptic()
-                                    listener?.onDeleteDownFlick()
-                                }
+                    if (!repeatStarted) {
+                        val nextFlick = resolveDeleteFlickDirection(event.x - downX, event.y - downY)
+                        if (nextFlick != pendingFlick) {
+                            pendingFlick = nextFlick
+                            if (nextFlick != DeleteFlickDirection.NONE) {
+                                stopRepeatLoop()
                             }
+                            applyFlickPreviewIcon(nextFlick)
                         }
                     }
                     true
@@ -1169,11 +1173,17 @@ class VoiceKeyboardView @JvmOverloads constructor(
                     v.isPressed = false
                     stopRepeatLoop()
                     resetDeleteIcon()
-                    if (!repeatStarted && !flickTriggered) {
+                    if (!repeatStarted) {
+                        val finalFlick = resolveDeleteFlickDirection(event.x - downX, event.y - downY)
                         performKeyHaptic()
-                        listener?.onDeleteStep()
+                        when (finalFlick) {
+                            DeleteFlickDirection.LEFT -> listener?.onDeleteLeftFlick()
+                            DeleteFlickDirection.UP -> listener?.onDeleteUpFlick()
+                            DeleteFlickDirection.DOWN -> listener?.onDeleteDownFlick()
+                            DeleteFlickDirection.NONE -> listener?.onDeleteStep()
+                        }
                     }
-                    flickTriggered = false
+                    pendingFlick = DeleteFlickDirection.NONE
                     repeatStarted = false
                     true
                 }
@@ -1182,7 +1192,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
                     v.isPressed = false
                     stopRepeatLoop()
                     resetDeleteIcon()
-                    flickTriggered = false
+                    pendingFlick = DeleteFlickDirection.NONE
                     repeatStarted = false
                     true
                 }
