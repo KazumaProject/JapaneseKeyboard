@@ -1,5 +1,22 @@
 [
   {
+    "versionName": "1.7.191",
+    "versionCode": 966,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.191",
+    "summary": "Choosing Japanese conversion candidates is now easier on the voice keyboard.",
+    "items": [
+      {
+        "type": "improvement",
+        "text": "While composing Japanese text, tap the Space key, now labeled Convert, to cycle through candidates. Press Enter to confirm your choice."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed issues where starting voice input could revert live-converted kanji to hiragana or a new utterance could overwrite the previous one."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.190",
     "versionCode": 963,
     "date": "2026-12",
@@ -30,35 +47,6 @@
       {
         "type": "fix",
         "text": "On Android 10 and earlier, the floating keyboard now stops tracking its position when you close it."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.188",
-    "versionCode": 957,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.188",
-    "summary": "This update adds a dedicated voice keyboard and more QWERTY display options.",
-    "items": [
-      {
-        "type": "feature",
-        "text": "The new five-column voice keyboard includes cursor controls. You can flick the delete key left, up or down. Action keys now use the same icons as other keyboards."
-      },
-      {
-        "type": "feature",
-        "text": "Voice input can recognize speech in segments and suggest conversions based on estimated Japanese readings. A volume meter shows your input level."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed overlapping candidate tabs after voice input. Shortcuts are now hidden while the voice input bar is active."
-      },
-      {
-        "type": "feature",
-        "text": "You can now display Japanese key labels on the English QWERTY keyboard."
-      },
-      {
-        "type": "feature",
-        "text": "Custom themes now let you set a separate text color for QWERTY symbol and number flick guides."
       }
     ]
   }
