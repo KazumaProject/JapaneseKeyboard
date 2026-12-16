@@ -835,10 +835,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         skinColorRestorer.beforeSkinChange(this.keyboardSkinId, skinId)
         this.keyboardSkinId = skinId
         invalidateKeyPreviewPool()
-        val guideTextColor = if (skinId == KeyboardSkinId.FEVER) {
-            KeyboardSkinRegistry.find(skinId)?.palette?.text
-        } else {
-            null
+        val guideTextColor = when {
+            skinId != KeyboardSkinId.DEFAULT -> KeyboardSkinRegistry.find(skinId)?.palette?.text
+            themeMode == "custom" -> customKeyTextColor
+            else -> null
         }
         guideButtons.forEach { it.setGuideTextColor(guideTextColor) }
         this.themeMode = themeMode
@@ -884,6 +884,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 setMaterialYouTheme(this.isNightMode, true)
             }
         }
+    }
+
+    fun setGuideTextColor(color: Int?) {
+        guideButtons.forEach { it.setGuideTextColor(color) }
     }
 
     /**

@@ -51,6 +51,34 @@ class KeyboardVisualStyleTest {
         assertEquals(saved, prefs.all)
     }
 
+    @Test fun customThemeQwertyGuideColorOverridesNormalKeyTextOnlyWhenSet() {
+        AppPreference.theme_mode = "custom"
+        AppPreference.keyboardSkin = KeyboardSkinId.DEFAULT
+        assertEquals(
+            AppPreference.custom_theme_key_text_color,
+            KeyboardVisualStyle.read(context, KeyboardSkinId.DEFAULT).qwertyGuideText
+        )
+
+        AppPreference.custom_theme_qwerty_symbol_keymap_text_color = 0xff00e5ff.toInt()
+        assertEquals(
+            0xff00e5ff.toInt(),
+            KeyboardVisualStyle.read(context, KeyboardSkinId.DEFAULT).qwertyGuideText
+        )
+        checkStyle(KeyboardSkinId.DEFAULT)
+        checkStyle(KeyboardSkinId.CUPERTINO_DARK)
+
+        AppPreference.clearCustomThemeQwertySymbolKeymapTextColor()
+        assertEquals(
+            AppPreference.custom_theme_key_text_color,
+            KeyboardVisualStyle.read(context, KeyboardSkinId.DEFAULT).qwertyGuideText
+        )
+        AppPreference.custom_theme_key_text_color = 0xffabcdef.toInt()
+        assertEquals(
+            0xffabcdef.toInt(),
+            KeyboardVisualStyle.read(context, KeyboardSkinId.DEFAULT).qwertyGuideText
+        )
+    }
+
     @Test fun glassOpacityAppliesToTheBackgroundWithoutFadingTheKeysOrLayeringCandidateBackgrounds() {
         AppPreference.theme_mode = "custom"
         AppPreference.keyboard_corner_round_preference = true
@@ -84,6 +112,11 @@ class KeyboardVisualStyleTest {
         assertEquals("$skin special keys", expected.customThemeSpecialKeyColor, actual.special)
         assertEquals("$skin text", expected.customThemeKeyTextColor, actual.text)
         assertEquals("$skin special text", expected.customThemeSpecialKeyTextColor, actual.specialText)
+        assertEquals(
+            "$skin qwerty guide text",
+            if (expected.keyboardThemeMode == "custom") expected.customThemeQwertySymbolKeymapTextColor else null,
+            actual.qwertyGuideText
+        )
         assertEquals("$skin glass", expected.liquidGlassThemePreference, actual.glass)
         assertEquals("$skin alpha", expected.liquidGlassKeyBlurRadiousPreference, actual.keyAlpha)
         assertEquals("$skin borders", expected.customKeyBorderEnablePreference ?: false, actual.border)

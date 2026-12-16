@@ -34,6 +34,7 @@ data class ImeKeyboardAppearance(
     val customThemeCandidateEmptyPopupBgColor: Int,
     val customThemeCandidateEmptyPopupTextColor: Int,
     val customThemeShortcutIconColor: Int,
+    val customThemeQwertySymbolKeymapTextColor: Int = customThemeKeyTextColor,
     val liquidGlassThemePreference: Boolean,
     val liquidGlassKeyBlurRadiousPreference: Int,
     val keyboardTouchEffectTypePreference: String,
@@ -297,6 +298,7 @@ data class ImePreferencesSnapshot(
     val customThemeCandidateEmptyPopupBgColor get() = appearance.customThemeCandidateEmptyPopupBgColor
     val customThemeCandidateEmptyPopupTextColor get() = appearance.customThemeCandidateEmptyPopupTextColor
     val customThemeShortcutIconColor get() = appearance.customThemeShortcutIconColor
+    val customThemeQwertySymbolKeymapTextColor get() = appearance.customThemeQwertySymbolKeymapTextColor
     val liquidGlassThemePreference get() = appearance.liquidGlassThemePreference
     val liquidGlassKeyBlurRadiousPreference get() = appearance.liquidGlassKeyBlurRadiousPreference
     val keyboardTouchEffectTypePreference get() = appearance.keyboardTouchEffectTypePreference
@@ -344,6 +346,7 @@ data class ImePreferencesSnapshot(
                 customThemeCandidateEmptyPopupBgColor = palette.key,
                 customThemeCandidateEmptyPopupTextColor = palette.text,
                 customThemeShortcutIconColor = palette.text,
+                customThemeQwertySymbolKeymapTextColor = palette.text,
                 liquidGlassThemePreference = false,
                 liquidGlassKeyBlurRadiousPreference = 255,
                 keyboardTouchEffectTypePreference = "none",
@@ -740,6 +743,10 @@ data class ImePreferencesSnapshot(
                     customThemeShortcutIconColor = appPreference.getCustomThemeShortcutIconColor(
                         appPreference.custom_theme_special_key_text_color
                     ),
+                    customThemeQwertySymbolKeymapTextColor =
+                        appPreference.getCustomThemeQwertySymbolKeymapTextColor(
+                            appPreference.custom_theme_key_text_color
+                        ),
                     liquidGlassThemePreference = appPreference.liquid_glass_preference,
                     liquidGlassKeyBlurRadiousPreference = appPreference.liquid_glass_key_alpha,
                     keyboardTouchEffectTypePreference =

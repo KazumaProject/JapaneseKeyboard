@@ -57,6 +57,8 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         private const val PREF_KEY_CUSTOM_SPECIAL_KEY = "theme_custom_special_key_color"
         private const val PREF_KEY_CUSTOM_TEXT = "theme_custom_key_text_color"
         private const val PREF_KEY_CUSTOM_SPECIAL_TEXT = "theme_custom_special_key_text_color"
+        private const val PREF_KEY_CUSTOM_QWERTY_SYMBOL_TEXT =
+            "theme_custom_qwerty_symbol_keymap_text_color"
         private const val PREF_KEY_CUSTOM_SHORTCUT_ICON =
             "theme_custom_shortcut_icon_color"
 
@@ -263,6 +265,15 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
             context.getString(R.string.theme_custom_special_key_text_color)
         ) { appPreference.custom_theme_special_key_text_color }
         customCategory.addPreference(customSpecialTextPref)
+
+        // Custom QWERTY Symbol / Number Flick Guide Text Color
+        val customQwertySymbolTextPref = createColorPreference(
+            context,
+            PREF_KEY_CUSTOM_QWERTY_SYMBOL_TEXT,
+            context.getString(R.string.theme_custom_qwerty_symbol_keymap_text_color),
+            onReset = { appPreference.clearCustomThemeQwertySymbolKeymapTextColor() },
+        ) { appPreference.custom_theme_qwerty_symbol_keymap_text_color }
+        customCategory.addPreference(customQwertySymbolTextPref)
 
         val popupUseCustomColorPref = SwitchPreferenceCompat(context).apply {
             key = PREF_KEY_POPUP_USE_CUSTOM_COLOR
@@ -508,7 +519,8 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         val skinDependent = listOf(PREF_KEY_DEFAULT, PREF_KEY_CUSTOM, PREF_KEY_LIQUID_GLASS,
             PREF_KEY_LIQUID_GLASS_BLUR, PREF_KEY_LIQUID_GLASS_KEY_ALPHA, PREF_KEY_CUSTOM_BG,
             PREF_KEY_CUSTOM_KEY, PREF_KEY_CUSTOM_SPECIAL_KEY, PREF_KEY_CUSTOM_TEXT,
-            PREF_KEY_CUSTOM_SPECIAL_TEXT, PREF_KEY_POPUP_USE_CUSTOM_COLOR, PREF_KEY_POPUP_BACKGROUND_COLOR,
+            PREF_KEY_CUSTOM_SPECIAL_TEXT, PREF_KEY_CUSTOM_QWERTY_SYMBOL_TEXT,
+            PREF_KEY_POPUP_USE_CUSTOM_COLOR, PREF_KEY_POPUP_BACKGROUND_COLOR,
             PREF_KEY_POPUP_TEXT_COLOR, PREF_KEY_CUSTOM_SHORTCUT_ICON,
             PREF_KEY_CUSTOM_BORDER_ENABLE, PREF_KEY_CUSTOM_BORDER_COLOR, PREF_KEY_CUSTOM_BORDER_WIDTH)
         for (key in skinDependent) {
@@ -598,6 +610,7 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         context: Context,
         key: String,
         titleStr: String,
+        onReset: (() -> Unit)? = null,
         colorProvider: () -> Int
     ): Preference {
         return Preference(context).apply {
@@ -607,6 +620,12 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
             onPreferenceClickListener = Preference.OnPreferenceClickListener {
                 showColorPickerDialog(
                     initialColor = colorProvider(),
+                    onReset = onReset?.let { reset ->
+                        {
+                            reset()
+                            summary = String.format("#%08X", colorProvider())
+                        }
+                    },
                     onColorSelected = { color ->
                         saveCustomColor(key, color)
                         summary = String.format("#%08X", color)
@@ -637,6 +656,7 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         findPreference<Preference>(PREF_KEY_CUSTOM_SPECIAL_KEY)?.conditionVisible = isVisible
         findPreference<Preference>(PREF_KEY_CUSTOM_TEXT)?.conditionVisible = isVisible
         findPreference<Preference>(PREF_KEY_CUSTOM_SPECIAL_TEXT)?.conditionVisible = isVisible
+        findPreference<Preference>(PREF_KEY_CUSTOM_QWERTY_SYMBOL_TEXT)?.conditionVisible = isVisible
         findPreference<Preference>(PREF_KEY_POPUP_USE_CUSTOM_COLOR)?.conditionVisible = isVisible
         findPreference<Preference>(PREF_KEY_POPUP_BACKGROUND_COLOR)?.conditionVisible = isVisible
         findPreference<Preference>(PREF_KEY_POPUP_TEXT_COLOR)?.conditionVisible = isVisible
@@ -657,9 +677,15 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
             PREF_KEY_CUSTOM_BG -> appPreference.custom_theme_bg_color = color
             PREF_KEY_CUSTOM_KEY -> appPreference.custom_theme_key_color = color
             PREF_KEY_CUSTOM_SPECIAL_KEY -> appPreference.custom_theme_special_key_color = color
-            PREF_KEY_CUSTOM_TEXT -> appPreference.custom_theme_key_text_color = color
+            PREF_KEY_CUSTOM_TEXT -> {
+                appPreference.custom_theme_key_text_color = color
+                findPreference<Preference>(PREF_KEY_CUSTOM_QWERTY_SYMBOL_TEXT)?.summary =
+                    String.format("#%08X", appPreference.custom_theme_qwerty_symbol_keymap_text_color)
+            }
             PREF_KEY_CUSTOM_SPECIAL_TEXT -> appPreference.custom_theme_special_key_text_color =
                 color
+            PREF_KEY_CUSTOM_QWERTY_SYMBOL_TEXT ->
+                appPreference.custom_theme_qwerty_symbol_keymap_text_color = color
             PREF_KEY_CUSTOM_SHORTCUT_ICON -> appPreference.custom_theme_shortcut_icon_color =
                 color
 
@@ -679,6 +705,9 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         }
     }
 
-    private fun showColorPickerDialog(initialColor: Int, onColorSelected: (Int) -> Unit) =
-        showKeyboardThemeColorPicker(requireContext(), initialColor, onColorSelected)
+    private fun showColorPickerDialog(
+        initialColor: Int,
+        onReset: (() -> Unit)? = null,
+        onColorSelected: (Int) -> Unit,
+    ) = showKeyboardThemeColorPicker(requireContext(), initialColor, onReset, onColorSelected)
 }
