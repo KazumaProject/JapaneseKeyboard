@@ -1,5 +1,22 @@
 [
   {
+    "versionName": "1.7.190",
+    "versionCode": 963,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.190",
+    "summary": "Key previews now respond more quickly as you tap and flick.",
+    "items": [
+      {
+        "type": "performance",
+        "text": "Removed the system fade effect from key previews on the 12-key, QWERTY and Sumire Input β keyboards."
+      },
+      {
+        "type": "improvement",
+        "text": "In the default QWERTY theme, previews for keys at the left and right edges now fit on screen."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.189",
     "versionCode": 960,
     "date": "2026-12",
@@ -42,23 +59,6 @@
       {
         "type": "feature",
         "text": "Custom themes now let you set a separate text color for QWERTY symbol and number flick guides."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.186",
-    "versionCode": 951,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.186",
-    "summary": "Improved live conversion with segmented text and reduced memory use.",
-    "items": [
-      {
-        "type": "fix",
-        "text": "Fixed an issue in the Full edition that could cancel live conversion when splitting text into segments."
-      },
-      {
-        "type": "performance",
-        "text": "Fixed memory leaks in the keyboard and clipboard."
       }
     ]
   }
