@@ -13,6 +13,7 @@ import androidx.core.view.MenuProvider
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentQwertyMarginSettingBinding
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
@@ -40,7 +41,11 @@ class QwertyMarginSettingFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         // キーボードの状態を初期化（表示用）
+        binding.previewQwertyView.setUseJapaneseKeyLabelsInEnglish(
+            appPreference.qwerty_english_japanese_key_labels_preference
+        )
         binding.previewQwertyView.resetQWERTYKeyboard()
+        KeyboardVisualStyle.read(requireContext()).apply(binding.previewQwertyView)
 
         setupSeekBars()
         setupResetButton()

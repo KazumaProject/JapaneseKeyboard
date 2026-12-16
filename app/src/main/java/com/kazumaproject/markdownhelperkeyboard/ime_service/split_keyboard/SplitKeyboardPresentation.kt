@@ -60,6 +60,7 @@ internal fun renderSplitKeyboardPresentation(
     presentation: SplitKeyboardPresentation,
     drawables: SplitKeyboardDrawables,
     enterLabel: String,
+    useJapaneseKeyLabelsInEnglish: Boolean = false,
 ) {
     val p = presentation
     val enter = if (p.composing) drawables.confirm else drawables.enter
@@ -82,8 +83,9 @@ internal fun renderSplitKeyboardPresentation(
             setSideKeyPreviousState(p.smallKey != SplitKeyboardPresentation.SmallKey.NUMBER)
         }
         TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji -> binding.qwertyViewFloating.apply {
-            setSpaceKeyText(if (p.japanese) { if (p.composing) "変換" else "空白" } else "space")
-            setReturnKeyText(if (p.composing) { if (p.japanese) "確定" else "done" } else enterLabel)
+            val useJapaneseLabels = p.japanese || useJapaneseKeyLabelsInEnglish
+            setSpaceKeyText(if (p.japanese) { if (p.composing) "変換" else "空白" } else if (useJapaneseLabels) "空白" else "space")
+            setReturnKeyText(if (p.composing) { if (useJapaneseLabels) "確定" else "done" } else enterLabel)
         }
         else -> binding.customLayoutFloating.apply {
             updateDynamicKey("enter_key", p.enter)

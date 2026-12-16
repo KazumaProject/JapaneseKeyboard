@@ -588,6 +588,7 @@ object SettingDestinations {
         "tenkey_space_flick_preference",
         "qwerty_romaji_space_flick_preference",
         "qwerty_english_space_flick_preference",
+        "qwerty_english_japanese_key_labels_preference",
         "voice_input_engine",
         "voice_input_model",
         "voice_input_backend",

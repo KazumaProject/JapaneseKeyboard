@@ -11,7 +11,12 @@ import com.kazumaproject.markdownhelperkeyboard.R
 
 /** Shared by the theme and candidate appearance editors. */
 @SuppressLint("CheckResult")
-internal fun showKeyboardThemeColorPicker(context: Context, initialColor: Int, onColorSelected: (Int) -> Unit) {
+internal fun showKeyboardThemeColorPicker(
+    context: Context,
+    initialColor: Int,
+    onReset: (() -> Unit)? = null,
+    onColorSelected: (Int) -> Unit,
+) {
     val palette = intArrayOf(
         Color.TRANSPARENT,
         ContextCompat.getColor(context, com.kazumaproject.core.R.color.blue),
@@ -37,5 +42,8 @@ internal fun showKeyboardThemeColorPicker(context: Context, initialColor: Int, o
         colorChooser(colors = palette, initialSelection = initialColor, allowCustomArgb = true) { _, color -> onColorSelected(color) }
         positiveButton(android.R.string.ok)
         negativeButton(android.R.string.cancel)
+        if (onReset != null) {
+            neutralButton(R.string.reset_to_default) { onReset() }
+        }
     }
 }
