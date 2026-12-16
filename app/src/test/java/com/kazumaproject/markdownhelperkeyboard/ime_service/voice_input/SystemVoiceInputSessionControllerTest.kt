@@ -274,6 +274,12 @@ class SystemVoiceInputSessionControllerTest {
         harness.lastListener!!.onPartialResults(bundleOf("途中3"))
         harness.lastListener!!.onResults(Bundle())
         assertEquals(baseline + 3, harness.utteranceBoundaryEndCount)
+
+        harness.runNextScheduled()
+        harness.lastListener!!.onReadyForSpeech(null)
+        harness.lastListener!!.onPartialResults(bundleOf("途中4"))
+        harness.lastListener!!.onSegmentResults(Bundle())
+        assertEquals(baseline + 4, harness.utteranceBoundaryEndCount)
     }
 
     private fun bundleOf(vararg matches: String): Bundle = Bundle().apply {

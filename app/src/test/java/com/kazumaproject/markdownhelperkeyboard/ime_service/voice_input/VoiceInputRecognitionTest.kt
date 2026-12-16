@@ -818,6 +818,82 @@ class VoiceInputRecognitionTest {
         assertFalse((getField(service, "isHenkan") as java.util.concurrent.atomic.AtomicBoolean).get())
     }
 
+    @Test
+    fun emptyOnSegmentResultsAfterPartialCommitsPreviousComposingInsteadOfOverwriting() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val service = createAttachedService(fakeIc)
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        listener.onPartialResults(results("おはよう"))
+        assertEquals("おはよう", input(service))
+
+        // Recognizer emits empty onSegmentResults instead of a finalized transcript
+        listener.onSegmentResults(Bundle())
+        assertEquals("おはよう", input(service))
+
+        // Next utterance arrives -> must commit "おはよう", never overwrite it with "ございます"
+        listener.onPartialResults(results("ございます"))
+        assertEquals(listOf("おはよう"), committed)
+        assertEquals("ございます", input(service))
+    }
+
+    @Test
+    fun commitActiveComposingBeforeVoiceStartPreservesLiveConvertedKanji() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val service = createAttachedService(fakeIc)
+        setField(service, "isLiveConversionEnable", true)
+        setField(service, "currentInputModeForSession", com.kazumaproject.core.domain.state.InputMode.ModeJapanese)
+        @Suppress("UNCHECKED_CAST")
+        val mutableInput = getField(service, "_inputString") as kotlinx.coroutines.flow.MutableStateFlow<String>
+        mutableInput.value = "かがく"
+        // Simulate normal live conversion displaying "科学" while isHenkan remains false.
+        assertFalse((getField(service, "isHenkan") as java.util.concurrent.atomic.AtomicBoolean).get())
+        val applyFirstSuggestion = IMEService::class.java
+            .getDeclaredMethod(
+                "applyFirstSuggestion",
+                com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate::class.java,
+            )
+            .apply { isAccessible = true }
+        val candidate = com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+            string = "科学",
+            type = 1,
+            length = 3u,
+            score = 100,
+            yomi = "かがく",
+            fullLength = 3,
+        )
+        applyFirstSuggestion.invoke(service, candidate)
+
+        val commitBeforeStart = IMEService::class.java
+            .getDeclaredMethod("commitActiveComposingBeforeVoiceStart")
+            .apply { isAccessible = true }
+        commitBeforeStart.invoke(service)
+
+        assertEquals(listOf("科学"), committed)
+        assertEquals("", input(service))
+    }
+
     private fun createAttachedService(fakeIc: android.view.inputmethod.InputConnection): IMEService {
         val themedCtx = android.view.ContextThemeWrapper(
             androidx.test.core.app.ApplicationProvider.getApplicationContext(),

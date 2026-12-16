@@ -10239,6 +10239,30 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun resolveDisplayedLiveConversionTextForCommit(
+        activeInput: String,
+        activeTail: String,
+    ): String? {
+        if (activeInput.isEmpty() || hasConvertedKatakana) return null
+        if (deferredLiveComposingInput == activeInput) return null
+        liveConversionDisplay
+            ?.takeIf { it.reading == activeInput && it.text.isNotEmpty() }
+            ?.let { return it.text + activeTail }
+        if (shouldStartLiveConversion(activeInput)) {
+            val written = cursorWrittenComposing?.text
+                ?.takeIf { it.isNotEmpty() && it.endsWith(activeTail) }
+            if (written != null) {
+                return written
+            }
+            val candidateDisplay = lastCandidate
+                ?.takeIf { it.isNotEmpty() && !isDisplayedCandidateStaleForInput(activeInput) }
+            if (candidateDisplay != null) {
+                return candidateDisplay + activeTail
+            }
+        }
+        return null
+    }
+
     private fun commitActiveVoiceComposing(
         expectedPendingText: String? = null,
         separator: String = "",
@@ -10251,11 +10275,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 ?.estimatedReading
                 ?.takeIf { it.isNotEmpty() }
             val hadHenkan = isHenkan.get() || isBunsetsuCursorMoveSessionActive()
-            val liveComposing = if (hadHenkan) {
-                recordCurrentHenkanLearningForAutoCommit()
-                resolveCurrentHenkanCommitText()
+            val displayedLive = if (hadHenkan) {
+                null
             } else {
-                activeInput + activeTail
+                resolveDisplayedLiveConversionTextForCommit(activeInput, activeTail)
+            }
+            val liveComposing = when {
+                hadHenkan -> {
+                    recordCurrentHenkanLearningForAutoCommit()
+                    resolveCurrentHenkanCommitText()
+                }
+                displayedLive != null -> displayedLive
+                else -> activeInput + activeTail
             }
             clearVoiceCandidateSession()
             voiceComposingOwnedByActivePartial = false
@@ -10271,11 +10302,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 return@withVoiceSessionMutation
             }
             val textToCommit = liveComposing + separator
-            if (voiceReading != null && !hadHenkan &&
+            val reconversionReading = voiceReading
+                ?: activeInput.takeIf { displayedLive != null && activeTail.isEmpty() }
+            if (reconversionReading != null && !hadHenkan &&
                 (expectedPendingText == null || liveComposing == expectedPendingText)
             ) {
                 rememberCommittedTextForReconversion(
-                    reading = voiceReading,
+                    reading = reconversionReading,
                     committedText = textToCommit,
                 )
             }
