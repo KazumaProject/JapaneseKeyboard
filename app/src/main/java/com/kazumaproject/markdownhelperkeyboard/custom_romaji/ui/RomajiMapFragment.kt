@@ -155,7 +155,7 @@ class RomajiMapFragment : Fragment() {
     }
 
     private fun observeMaps() {
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             repository.getAllMaps().collect { maps ->
                 romajiMapAdapter.submitList(maps)
             }

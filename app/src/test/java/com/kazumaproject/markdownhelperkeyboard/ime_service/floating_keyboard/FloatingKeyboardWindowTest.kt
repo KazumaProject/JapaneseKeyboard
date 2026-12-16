@@ -12,6 +12,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [24, 28, 30], qualifiers = "w500dp-h1000dp-mdpi")
@@ -47,6 +48,27 @@ class FloatingKeyboardWindowTest {
         } finally {
             popup.dismiss()
             activity.finish()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29, 35])
+    fun replacingWindowsOnSamePanelDoesNotAccumulateLayoutListeners() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity.setTheme(R.style.Theme_MarkdownKeyboard)
+        val binding = FloatingKeyboardLayoutBinding.inflate(LayoutInflater.from(activity))
+        val panel = FloatingKeyboardPanel(binding, {}, { _, _, _ -> })
+        fun listenerCount(): Int {
+            val info = ReflectionHelpers.callInstanceMethod<Any>(panel, "getListenerInfo")
+            return ReflectionHelpers.getField<List<*>?>(info, "mOnLayoutChangeListeners")?.size ?: 0
+        }
+
+        val baseline = listenerCount()
+        repeat(10) {
+            val popup = FloatingKeyboardWindow(panel, 300)
+            popup.showAtLocation(activity.window.decorView, Gravity.TOP or Gravity.LEFT, 0, 0)
+            popup.dismiss()
+            assertEquals(baseline, listenerCount())
         }
     }
 }
