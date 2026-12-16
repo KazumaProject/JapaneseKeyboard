@@ -457,6 +457,7 @@ import com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro
 import com.kazumaproject.markdownhelperkeyboard.text_macro.TextMacroInputConnectionExecutor
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.ModeKeySizing
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.converter.reverse.JapaneseReadingEstimator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceInputSessionController
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceUiState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceCandidateCoordinator
@@ -895,6 +896,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var suppressNextVoiceSuggestionRefresh = false
     private var voiceCandidateRequestToken = 0L
     private var voiceCandidateJob: Job? = null
+    private var voiceOnDemandConversionSurface: String? = null
     private var voiceComposingOwnedByActivePartial = false
     private var voiceSessionMutationDepth = 0
     private var voiceKeyboardLanguage: String = "ja-JP"
@@ -10174,6 +10176,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun clearVoiceCandidateSession() {
         voiceCandidateJob?.cancel()
         voiceCandidateJob = null
+        voiceOnDemandConversionSurface = null
         voiceCandidateRequestToken += 1L
         activeVoiceCandidateSession = null
         suppressNextVoiceSuggestionRefresh = false
@@ -10375,6 +10378,44 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private suspend fun buildVoiceSurfaceCandidates(
+        surfaceText: String,
+        nBestTexts: List<String>,
+        engine: KanaKanjiEngine,
+    ): Pair<String?, List<Candidate>> {
+        val estimated = runCatching {
+            engine.estimateReadingFromSurface(surfaceText, userDictionaryRepository)
+        }.getOrNull()
+        val reading = estimated?.reading?.takeIf { it.isNotEmpty() }
+        val converted = if (reading != null) {
+            runCatching {
+                awaitSystemUserDictionaryLoad()
+                engine.getCandidates(
+                    input = reading,
+                    n = maxOf(nBest ?: 10, 10),
+                    enabledDictionaryCategories = enabledDictionaryCategories,
+                    userDictionaryRepository = userDictionaryRepository,
+                    learnRepository = learnedRepositoryForSuggestion(),
+                    isOmissionSearchEnable = false,
+                    typoCorrectionOffsetScore = enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference
+                        ?: 1000,
+                    omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1000,
+                    beamWidth = conversionBeamWidth,
+                    learningStrength = learningStrength,
+                )
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val merged = VoiceCandidateCoordinator.buildCandidates(
+            primarySurface = surfaceText,
+            nBestSurfaces = nBestTexts,
+            estimatedReadingResult = estimated,
+            convertedFromReading = converted,
+        )
+        return reading to merged
+    }
+
     private fun handleFinalizedVoiceSegment(
         primaryText: String,
         allMatches: List<String>,
@@ -10404,11 +10445,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         val token = ++voiceCandidateRequestToken
+        val willFetchReadingCandidates =
+            settings.isJapanese(language) && ::userDictionaryRepository.isInitialized
         val session = VoiceCandidateSession(
             generationToken = token,
             surfaceText = primaryText,
             nBestTexts = allMatches,
             language = language,
+            readingConversionCompleted = !willFetchReadingCandidates,
         )
         activeVoiceCandidateSession = session
         applyVoiceComposingTextTransition(primaryText)
@@ -10418,39 +10462,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         publishVoiceCandidatesOnMain(primaryText, initialCandidates)
 
-        if (settings.isJapanese(language) && ::userDictionaryRepository.isInitialized) {
+        if (willFetchReadingCandidates) {
             val mutationRevision = editorMutationRevision.current()
             voiceCandidateJob = scope.launch(kanaKanjiConversionDispatcher) {
                 val engine = awaitKanaKanjiEngineOrNull() ?: return@launch
-                val estimated = runCatching {
-                    engine.estimateReadingFromSurface(primaryText, userDictionaryRepository)
-                }.getOrNull()
-                val reading = estimated?.reading?.takeIf { it.isNotEmpty() }
-                val converted = if (reading != null) {
-                    runCatching {
-                        awaitSystemUserDictionaryLoad()
-                        engine.getCandidates(
-                            input = reading,
-                            n = nBest ?: 10,
-                            enabledDictionaryCategories = enabledDictionaryCategories,
-                            userDictionaryRepository = userDictionaryRepository,
-                            learnRepository = learnedRepositoryForSuggestion(),
-                            isOmissionSearchEnable = false,
-                            typoCorrectionOffsetScore = enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference
-                                ?: 1000,
-                            omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1000,
-                            beamWidth = conversionBeamWidth,
-                            learningStrength = learningStrength,
-                        )
-                    }.getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
-                val merged = VoiceCandidateCoordinator.buildCandidates(
-                    primarySurface = primaryText,
-                    nBestSurfaces = allMatches,
-                    estimatedReadingResult = estimated,
-                    convertedFromReading = converted,
+                val (reading, merged) = buildVoiceSurfaceCandidates(
+                    surfaceText = primaryText,
+                    nBestTexts = allMatches,
+                    engine = engine,
                 )
                 withContext(Dispatchers.Main.immediate) {
                     if (
@@ -10460,8 +10479,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     ) {
                         return@withContext
                     }
-                    activeVoiceCandidateSession = session.copy(estimatedReading = reading)
+                    activeVoiceCandidateSession = session.copy(
+                        estimatedReading = reading,
+                        readingConversionCompleted = true,
+                    )
                     publishVoiceCandidatesOnMain(primaryText, merged)
+                    if (isHenkan.get() && suggestionClickNum > 0 && merged.isNotEmpty()) {
+                        val highlighted = (suggestionClickNum - 1).coerceIn(0, merged.lastIndex)
+                        suggestionAdapter?.updateHighlightPosition(highlighted)
+                    }
                 }
             }
         }
@@ -12747,7 +12773,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                     _inputString.update { normalizedInsertString }
 
-                    if (shouldUseBunsetsuCursorMoveSession()) {
+                    if (shouldUseBunsetsuCursorMoveSession() &&
+                        !shouldBypassBunsetsuForVoiceOrKanjiSurface(normalizedInsertString)
+                    ) {
                         val requestedGeneration = bunsetsuSessionGeneration
                         scope.launch {
                             val activated = activateBunsetsuConversionSession(
@@ -16198,6 +16226,33 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private fun isJapaneseModeForKanjiSurfaceConversion(): Boolean =
+        if (qwertyMode.value == TenKeyQWERTYMode.Voice) {
+            isVoiceKeyboardJapaneseMode()
+        } else {
+            currentInputModeForSession == InputMode.ModeJapanese
+        }
+
+    private fun shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString: String): Boolean =
+        activeVoiceCandidateSession?.surfaceText == insertString ||
+            JapaneseReadingEstimator.containsKanji(insertString)
+
+    private fun needsOnDemandReadingConversionForSurface(
+        suggestions: List<Candidate>,
+        insertString: String,
+    ): Boolean {
+        if (insertString.isEmpty()) return false
+        val hasFreshSuggestions = suggestions.isNotEmpty() && !isDisplayedCandidateStaleForInput(insertString)
+        if (!hasFreshSuggestions) return true
+        val isOnlyLiteralSurface = suggestions.size == 1 && suggestions[0].string == insertString
+        if (!isOnlyLiteralSurface) return false
+        val activeSession = activeVoiceCandidateSession?.takeIf { it.surfaceText == insertString }
+        val readingAlreadyConverted = activeSession != null &&
+            (activeSession.readingConversionCompleted || !activeSession.estimatedReading.isNullOrEmpty())
+        if (readingAlreadyConverted) return false
+        return activeSession != null || JapaneseReadingEstimator.containsKanji(insertString)
+    }
+
     private fun handleVoiceJapaneseSpaceKey(
         mainView: MainLayoutBinding,
         suggestions: List<Candidate>,
@@ -16219,10 +16274,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
 
-        val isVoiceSurfaceSession = activeVoiceCandidateSession?.surfaceText == insertString
-        val hasFreshSuggestions = suggestions.isNotEmpty() && !isDisplayedCandidateStaleForInput(insertString)
-        if (hasFreshSuggestions) {
-            if (isVoiceSurfaceSession) {
+        val bypassBunsetsu = shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)
+        if (!needsOnDemandReadingConversionForSurface(suggestions, insertString)) {
+            if (bypassBunsetsu) {
                 if (floatingBinding != null) {
                     handleJapaneseModeSpaceKeyFloating(floatingBinding, suggestions, insertString)
                 } else {
@@ -16243,14 +16297,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
 
-        // No fresh candidates yet (e.g., mid-partial utterance or readingCandidatesEnabled=false):
+        // No expanded reading candidates yet (e.g., mid-partial utterance, readingCandidatesEnabled=false,
+        // in-flight voiceCandidateJob still showing the 1-item literal surface, or kanji-only edit):
         // protect composing text from being overwritten by the in-flight utterance and fetch
-        // voice conversion candidates on demand, then enter conversion immediately.
+        // reading-estimated conversion candidates on demand, then enter conversion immediately.
         notifyVoiceSessionOfUserEdit()
         launchVoiceOnDemandConversion(
             mainView = mainView,
             floatingBinding = floatingBinding,
             surfaceText = insertString,
+            requireVoiceKeyboardMode = true,
         )
         resetFlagsKeySpace()
     }
@@ -16259,8 +16315,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView: MainLayoutBinding,
         floatingBinding: FloatingKeyboardLayoutBinding?,
         surfaceText: String,
+        requireVoiceKeyboardMode: Boolean = true,
     ) {
         if (surfaceText.isEmpty() || !::userDictionaryRepository.isInitialized) return
+        if (voiceCandidateJob?.isActive == true && voiceOnDemandConversionSurface == surfaceText) {
+            return
+        }
         val existingNBest = activeVoiceCandidateSession
             ?.takeIf { it.surfaceText == surfaceText }
             ?.nBestTexts
@@ -16270,60 +16330,52 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             generationToken = token,
             surfaceText = surfaceText,
             nBestTexts = existingNBest,
-            language = voiceKeyboardLanguage,
+            language = if (requireVoiceKeyboardMode) voiceKeyboardLanguage else "ja-JP",
+            readingConversionCompleted = false,
         )
         activeVoiceCandidateSession = session
+        voiceOnDemandConversionSurface = surfaceText
         val mutationRevision = editorMutationRevision.current()
         voiceCandidateJob?.cancel()
         voiceCandidateJob = scope.launch(kanaKanjiConversionDispatcher) {
-            val engine = awaitKanaKanjiEngineOrNull() ?: return@launch
-            val estimated = runCatching {
-                engine.estimateReadingFromSurface(surfaceText, userDictionaryRepository)
-            }.getOrNull()
-            val reading = estimated?.reading?.takeIf { it.isNotEmpty() }
-            val converted = if (reading != null) {
-                runCatching {
-                    awaitSystemUserDictionaryLoad()
-                    engine.getCandidates(
-                        input = reading,
-                        n = nBest ?: 10,
-                        enabledDictionaryCategories = enabledDictionaryCategories,
-                        userDictionaryRepository = userDictionaryRepository,
-                        learnRepository = learnedRepositoryForSuggestion(),
-                        isOmissionSearchEnable = false,
-                        typoCorrectionOffsetScore = enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference
-                            ?: 1000,
-                        omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1000,
-                        beamWidth = conversionBeamWidth,
-                        learningStrength = learningStrength,
-                    )
-                }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
-            val merged = VoiceCandidateCoordinator.buildCandidates(
-                primarySurface = surfaceText,
-                nBestSurfaces = existingNBest,
-                estimatedReadingResult = estimated,
-                convertedFromReading = converted,
-            )
-            withContext(Dispatchers.Main.immediate) {
-                if (
-                    voiceCandidateRequestToken != token ||
-                    inputString.value != surfaceText ||
-                    !editorMutationRevision.isCurrent(mutationRevision) ||
-                    qwertyMode.value != TenKeyQWERTYMode.Voice ||
-                    !isVoiceKeyboardJapaneseMode()
-                ) {
-                    return@withContext
-                }
-                activeVoiceCandidateSession = session.copy(estimatedReading = reading)
-                publishVoiceCandidatesOnMain(surfaceText, merged)
-                if (merged.isNotEmpty()) {
-                    if (floatingBinding != null && isKeyboardFloatingMode == true) {
-                        handleJapaneseModeSpaceKeyFloating(floatingBinding, merged, surfaceText)
+            try {
+                val engine = awaitKanaKanjiEngineOrNull() ?: return@launch
+                val (reading, merged) = buildVoiceSurfaceCandidates(
+                    surfaceText = surfaceText,
+                    nBestTexts = existingNBest,
+                    engine = engine,
+                )
+                withContext(Dispatchers.Main.immediate) {
+                    val modeStillValid = if (requireVoiceKeyboardMode) {
+                        qwertyMode.value == TenKeyQWERTYMode.Voice && isVoiceKeyboardJapaneseMode()
                     } else {
-                        handleJapaneseModeSpaceKey(mainView, merged, surfaceText)
+                        isJapaneseModeForKanjiSurfaceConversion()
+                    }
+                    if (
+                        voiceCandidateRequestToken != token ||
+                        inputString.value != surfaceText ||
+                        !editorMutationRevision.isCurrent(mutationRevision) ||
+                        !modeStillValid
+                    ) {
+                        return@withContext
+                    }
+                    activeVoiceCandidateSession = session.copy(
+                        estimatedReading = reading,
+                        readingConversionCompleted = true,
+                    )
+                    publishVoiceCandidatesOnMain(surfaceText, merged)
+                    if (merged.isNotEmpty()) {
+                        if (floatingBinding != null && isKeyboardFloatingMode == true) {
+                            handleJapaneseModeSpaceKeyFloating(floatingBinding, merged, surfaceText)
+                        } else {
+                            handleJapaneseModeSpaceKey(mainView, merged, surfaceText)
+                        }
+                    }
+                }
+            } finally {
+                withContext(Dispatchers.Main.immediate) {
+                    if (voiceOnDemandConversionSurface == surfaceText && voiceCandidateRequestToken == token) {
+                        voiceOnDemandConversionSurface = null
                     }
                 }
             }
@@ -27728,7 +27780,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 refreshReconversionUi()
                 return
             }
-            if (suppressNextVoiceSuggestionRefresh) {
+            if (suppressNextVoiceSuggestionRefresh || activeVoiceCandidateSession?.surfaceText == string) {
                 suppressNextVoiceSuggestionRefresh = false
                 setComposingTextAfterEdit(
                     inputString = string,
@@ -28036,6 +28088,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun shouldStartLiveConversion(input: String): Boolean {
         if (isCustomRomajiPendingLatinInput(input)) return false
+        if (JapaneseReadingEstimator.containsKanji(input)) return false
         return isLiveConversionEnable == true && input.length >= liveConversionStartLength
     }
 
@@ -35463,6 +35516,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         token: CandidateRequestToken,
         expectedRevision: Long = 0L,
     ) {
+        if (
+            mode != CandidateQueryMode.EISUKANA &&
+            isJapaneseModeForKanjiSurfaceConversion() &&
+            JapaneseReadingEstimator.containsKanji(input) &&
+            ::userDictionaryRepository.isInitialized
+        ) {
+            setCandidatesForKanjiSurface(input, token, expectedRevision)
+            return
+        }
         val context = zenzCorrectionContextForQuery(mode)
         val pending = context?.takeIf { ZenzInputPolicy.enabledMask(it.options) != 0 }?.let {
             PendingZenzReading(token, it, CompletableDeferred())
@@ -35479,6 +35541,48 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } finally {
             // A cancelled/failed local query must not leave a manual conversion awaiting forever.
             if (pending?.completion?.isCompleted == false) pending.completion.cancel()
+        }
+    }
+
+    private suspend fun setCandidatesForKanjiSurface(
+        insertString: String,
+        token: CandidateRequestToken,
+        expectedRevision: Long = 0L,
+    ) {
+        beginZenzRerankRequest()
+        clearZenzLiveSlot("kanji surface reading estimation")
+        val existingSession = activeVoiceCandidateSession?.takeIf { it.surfaceText == insertString }
+        val existingNBest = existingSession?.nBestTexts ?: listOf(insertString)
+        val (reading, merged) = withContext(kanaKanjiConversionDispatcher) {
+            val engine = awaitKanaKanjiEngineOrNull()
+                ?: return@withContext (null to VoiceCandidateCoordinator.buildCandidates(insertString, existingNBest))
+            buildVoiceSurfaceCandidates(
+                surfaceText = insertString,
+                nBestTexts = existingNBest,
+                engine = engine,
+            )
+        }
+        if (!shouldApplyCandidateResult(insertString, token)) {
+            return
+        }
+        withContext(Dispatchers.Main.immediate) {
+            if (!shouldApplyCandidateResult(insertString, token)) return@withContext
+            val sessionToken = existingSession?.generationToken ?: ++voiceCandidateRequestToken
+            activeVoiceCandidateSession = VoiceCandidateSession(
+                generationToken = sessionToken,
+                surfaceText = insertString,
+                nBestTexts = existingNBest,
+                language = existingSession?.language ?: if (qwertyMode.value == TenKeyQWERTYMode.Voice) {
+                    voiceKeyboardLanguage
+                } else {
+                    "ja-JP"
+                },
+                estimatedReading = reading,
+                readingConversionCompleted = true,
+            )
+            publishVoiceCandidatesOnMain(insertString, merged)
+            customScreenCandidateResult.value = insertString to merged
+            candidatePublishVersion++
         }
     }
 
@@ -37692,8 +37796,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (insertString.isNotBlank()) {
             mainView.apply {
                 when (currentTenkeyInputMode(this)) {
-                    InputMode.ModeJapanese -> if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession()) {
-                        if (bunsetsuSeparation == true) {
+                    InputMode.ModeJapanese -> if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession() || shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
+                        if (shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString) &&
+                            needsOnDemandReadingConversionForSurface(suggestions, insertString)
+                        ) {
+                            notifyVoiceSessionOfUserEdit()
+                            launchVoiceOnDemandConversion(
+                                mainView = this,
+                                floatingBinding = null,
+                                surfaceText = insertString,
+                                requireVoiceKeyboardMode = false,
+                            )
+                        } else if (bunsetsuSeparation == true && !shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
                             handleJapaneseModeSpaceKeyWithBunsetsu(
                                 this, suggestions, insertString
                             )
@@ -37734,8 +37848,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             floatingKeyboardLayoutBinding.let {
                 when (currentFloatingKanaInputMode(it)) {
                     InputMode.ModeJapanese -> {
-                        if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession()) {
-                            if (bunsetsuSeparation == true) {
+                        if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession() || shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
+                            if (shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString) &&
+                                needsOnDemandReadingConversionForSurface(suggestions, insertString) &&
+                                mainLayoutBinding != null
+                            ) {
+                                notifyVoiceSessionOfUserEdit()
+                                launchVoiceOnDemandConversion(
+                                    mainView = mainLayoutBinding!!,
+                                    floatingBinding = floatingKeyboardLayoutBinding,
+                                    surfaceText = insertString,
+                                    requireVoiceKeyboardMode = false,
+                                )
+                            } else if (bunsetsuSeparation == true && !shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
                                 handleJapaneseModeSpaceKeyWithBunsetsuFloating(
                                     floatingKeyboardLayoutBinding, suggestions, insertString
                                 )
@@ -37797,8 +37922,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             if (insertStringEndWithN == null) {
                                 _inputString.update { insertString }
                             }
-                            if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession()) {
-                                if (bunsetsuSeparation == true) {
+                            if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession() || shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
+                                if (shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString) &&
+                                    needsOnDemandReadingConversionForSurface(suggestions, insertString)
+                                ) {
+                                    notifyVoiceSessionOfUserEdit()
+                                    launchVoiceOnDemandConversion(
+                                        mainView = this,
+                                        floatingBinding = null,
+                                        surfaceText = insertString,
+                                        requireVoiceKeyboardMode = false,
+                                    )
+                                } else if (bunsetsuSeparation == true && !shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
                                     handleJapaneseModeSpaceKeyWithBunsetsu(
                                         this, suggestions, insertString
                                     )
@@ -37812,7 +37947,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             // Subsequent Space presses cycle the active candidate selection.
                             // Only the first press should wait for candidates for the reading.
                             if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession()) {
-                                if (bunsetsuSeparation == true) {
+                                if (bunsetsuSeparation == true && !shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
                                     handleJapaneseModeSpaceKeyWithBunsetsu(mainView, suggestions, insertString)
                                 } else {
                                     handleJapaneseModeSpaceKey(mainView, suggestions, insertString)
@@ -37909,7 +38044,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ) return@launch
             val newSuggestionList = suggestionAdapter?.suggestions ?: emptyList()
             if (newSuggestionList.isNotEmpty() || shouldUseBunsetsuCursorMoveSession()) {
-                if (bunsetsuSeparation == true) {
+                if (bunsetsuSeparation == true && !shouldBypassBunsetsuForVoiceOrKanjiSurface(flushedInput)) {
                     handleJapaneseModeSpaceKeyWithBunsetsu(
                         mainView, newSuggestionList, flushedInput
                     )
@@ -37981,8 +38116,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 floatingKeyboardLayoutBinding.let {
                     when (currentFloatingKanaInputMode(it)) {
                         InputMode.ModeJapanese -> {
-                            if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession()) {
-                                if (bunsetsuSeparation == true) {
+                            if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession() || shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
+                                if (shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString) &&
+                                    needsOnDemandReadingConversionForSurface(suggestions, insertString)
+                                ) {
+                                    notifyVoiceSessionOfUserEdit()
+                                    launchVoiceOnDemandConversion(
+                                        mainView = mainView,
+                                        floatingBinding = floatingKeyboardLayoutBinding,
+                                        surfaceText = insertString,
+                                        requireVoiceKeyboardMode = false,
+                                    )
+                                } else if (bunsetsuSeparation == true && !shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
                                     handleJapaneseModeSpaceKeyWithBunsetsuFloating(
                                         floatingKeyboardLayoutBinding, suggestions, insertString
                                     )
@@ -38000,8 +38145,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else {
                 when (currentTenkeyInputMode(mainView)) {
                     InputMode.ModeJapanese -> {
-                        if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession()) {
-                            if (bunsetsuSeparation == true) {
+                        if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession() || shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
+                            if (shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString) &&
+                                needsOnDemandReadingConversionForSurface(suggestions, insertString)
+                            ) {
+                                notifyVoiceSessionOfUserEdit()
+                                launchVoiceOnDemandConversion(
+                                    mainView = mainView,
+                                    floatingBinding = null,
+                                    surfaceText = insertString,
+                                    requireVoiceKeyboardMode = false,
+                                )
+                            } else if (bunsetsuSeparation == true && !shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
                                 handleJapaneseModeSpaceKeyWithBunsetsu(
                                     mainView, suggestions, insertString
                                 )

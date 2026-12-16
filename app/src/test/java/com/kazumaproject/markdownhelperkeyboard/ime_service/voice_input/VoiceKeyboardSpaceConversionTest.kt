@@ -351,6 +351,326 @@ class VoiceKeyboardSpaceConversionTest {
         assertEquals("科学", lastComposing)
     }
 
+    @Test
+    fun kanjiOnlySpaceConversionExpandsWhenOnlyLiteralPlaceholderIsDisplayed() {
+        var lastComposing = ""
+        val fakeIc = object : BaseInputConnection(
+            View(ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+        setField(service, "bunsetsuSeparation", true)
+
+        val engine = mockKanjiEngine(
+            surface = "漢字",
+            reading = "かんじ",
+            converted = listOf(
+                Candidate(string = "漢字", type = 1, length = 3u, score = 100, yomi = "かんじ", fullLength = 3),
+                Candidate(string = "感じ", type = 1, length = 3u, score = 101, yomi = "かんじ", fullLength = 3),
+                Candidate(string = "幹事", type = 1, length = 3u, score = 102, yomi = "かんじ", fullLength = 3),
+            ),
+        )
+        val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .complete(engine)
+        setField(service, "userDictionaryRepository", userDictRepo)
+
+        // Simulate initial 1-item literal placeholder shown before reading conversion completes
+        // (or after editing a kanji-only segment).
+        val adapter = SuggestionAdapter().apply {
+            suggestions = listOf(
+                Candidate(string = "漢字", type = 1, length = 2u, score = 100, fullLength = 2),
+            )
+        }
+        setField(service, "suggestionAdapter", adapter)
+        setField(service, "currentCandidateStripInput", "漢字")
+        setField(
+            service,
+            "activeVoiceCandidateSession",
+            VoiceCandidateSession(
+                generationToken = 1L,
+                surfaceText = "漢字",
+                nBestTexts = listOf("漢字"),
+                language = "ja-JP",
+                estimatedReading = null,
+                readingConversionCompleted = false,
+            ),
+        )
+        @Suppress("UNCHECKED_CAST")
+        val mutableInput = getField(service, "_inputString") as MutableStateFlow<String>
+        mutableInput.value = "漢字"
+
+        val voiceView = VoiceKeyboardView(themedCtx)
+        IMEService::class.java
+            .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, voiceView)
+
+        // First Convert press must expand reading candidates instead of sticking at 1 item.
+        voiceView.listener!!.onSpaceClick()
+        awaitVoiceCandidateJobOnMainLooper(service)
+
+        assertEquals(listOf("漢字", "感じ", "幹事", "かんじ"), adapter.suggestions.map { it.string })
+        assertTrue((getField(service, "isHenkan") as AtomicBoolean).get())
+        assertEquals("漢字", lastComposing)
+
+        // Second Convert press advances to the homophone "感じ".
+        voiceView.listener!!.onSpaceClick()
+        assertEquals("感じ", lastComposing)
+    }
+
+    @Test
+    fun kanjiOnlyCandidateRefreshAndTabSwitchEstimateReadingInsteadOfSingleLiteral() {
+        val fakeIc = object : BaseInputConnection(
+            View(ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+        setField(service, "currentInputModeForSession", InputMode.ModeJapanese)
+
+        val engine = mockKanjiEngine(
+            surface = "科学",
+            reading = "かがく",
+            converted = listOf(
+                Candidate(string = "科学", type = 1, length = 3u, score = 100, yomi = "かがく", fullLength = 3),
+                Candidate(string = "化学", type = 1, length = 3u, score = 101, yomi = "かがく", fullLength = 3),
+                Candidate(string = "価額", type = 1, length = 3u, score = 102, yomi = "かがく", fullLength = 3),
+            ),
+        )
+        val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .complete(engine)
+        setField(service, "userDictionaryRepository", userDictRepo)
+        val adapter = SuggestionAdapter()
+        setField(service, "suggestionAdapter", adapter)
+        @Suppress("UNCHECKED_CAST")
+        val mutableInput = getField(service, "_inputString") as MutableStateFlow<String>
+        mutableInput.value = "科学"
+
+        // Invoke setSuggestionOnView (the normal refresh path used after edits / cursor moves / tab switches).
+        kotlinx.coroutines.runBlocking {
+            val method = IMEService::class.java.getDeclaredMethod(
+                "setSuggestionOnView",
+                String::class.java,
+                MainLayoutBinding::class.java,
+                Long::class.javaPrimitiveType,
+                kotlin.coroutines.Continuation::class.java,
+            ).apply { isAccessible = true }
+            kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { cont ->
+                method.invoke(service, "科学", mainBinding, 0L, cont)
+            }
+        }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+        assertEquals(listOf("科学", "化学", "価額", "かがく"), adapter.suggestions.map { it.string })
+        val session = getField(service, "activeVoiceCandidateSession") as? VoiceCandidateSession
+        assertEquals("科学", session?.surfaceText)
+        assertEquals("かがく", session?.estimatedReading)
+        assertTrue(session?.readingConversionCompleted == true)
+    }
+
+    @Test
+    fun tenkeySpaceKeyWithBunsetsuSeparationExpandsKanjiOnlyVoiceSurface() {
+        var lastComposing = ""
+        val fakeIc = object : BaseInputConnection(
+            View(ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Default
+        setField(service, "currentInputModeForSession", InputMode.ModeJapanese)
+        setField(service, "bunsetsuSeparation", true)
+
+        val engine = mockKanjiEngine(
+            surface = "科学",
+            reading = "かがく",
+            converted = listOf(
+                Candidate(string = "科学", type = 1, length = 3u, score = 100, yomi = "かがく", fullLength = 3),
+                Candidate(string = "化学", type = 1, length = 3u, score = 101, yomi = "かがく", fullLength = 3),
+            ),
+        )
+        val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .complete(engine)
+        setField(service, "userDictionaryRepository", userDictRepo)
+
+        val adapter = SuggestionAdapter().apply {
+            suggestions = listOf(
+                Candidate(string = "科学", type = 1, length = 2u, score = 100, fullLength = 2),
+            )
+        }
+        setField(service, "suggestionAdapter", adapter)
+        setField(service, "currentCandidateStripInput", "科学")
+        @Suppress("UNCHECKED_CAST")
+        val mutableInput = getField(service, "_inputString") as MutableStateFlow<String>
+        mutableInput.value = "科学"
+
+        val handleSpace = IMEService::class.java.getDeclaredMethod(
+            "handleSpaceKeyClick",
+            Boolean::class.javaPrimitiveType,
+            String::class.java,
+            List::class.java,
+            MainLayoutBinding::class.java,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+
+        handleSpace.invoke(service, false, "科学", adapter.suggestions, mainBinding, false)
+        awaitVoiceCandidateJobOnMainLooper(service)
+
+        assertEquals(listOf("科学", "化学", "かがく"), adapter.suggestions.map { it.string })
+        assertTrue((getField(service, "isHenkan") as AtomicBoolean).get())
+        assertEquals("科学", lastComposing)
+
+        // Second press must cycle cleanly without entering bunsetsu session on raw kanji.
+        handleSpace.invoke(service, false, "科学", adapter.suggestions, mainBinding, false)
+        assertEquals("化学", lastComposing)
+    }
+
+    @Test
+    fun completedSingleCandidateVoiceSessionDoesNotRefetchInLoop() {
+        var estimateCount = 0
+        val fakeIc = object : BaseInputConnection(
+            View(ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+
+        val engine = Mockito.mock(
+            com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine::class.java,
+            Mockito.withSettings().defaultAnswer { invocation ->
+                if (invocation.method.name == "estimateReadingFromSurface") {
+                    estimateCount++
+                }
+                Mockito.RETURNS_DEFAULTS.answer(invocation)
+            },
+        )
+        val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .complete(engine)
+        setField(service, "userDictionaryRepository", userDictRepo)
+
+        val adapter = SuggestionAdapter().apply {
+            suggestions = listOf(Candidate(string = "々", type = 1, length = 1u, score = 100, fullLength = 1))
+        }
+        setField(service, "suggestionAdapter", adapter)
+        setField(service, "currentCandidateStripInput", "々")
+        setField(
+            service,
+            "activeVoiceCandidateSession",
+            VoiceCandidateSession(
+                generationToken = 1L,
+                surfaceText = "々",
+                nBestTexts = listOf("々"),
+                language = "ja-JP",
+                estimatedReading = "々",
+                readingConversionCompleted = true,
+            ),
+        )
+        @Suppress("UNCHECKED_CAST")
+        val mutableInput = getField(service, "_inputString") as MutableStateFlow<String>
+        mutableInput.value = "々"
+
+        val voiceView = VoiceKeyboardView(themedCtx)
+        IMEService::class.java
+            .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, voiceView)
+
+        voiceView.listener!!.onSpaceClick()
+        assertEquals(0, estimateCount)
+        assertTrue((getField(service, "isHenkan") as AtomicBoolean).get())
+    }
+
+    private fun mockKanjiEngine(
+        surface: String,
+        reading: String,
+        converted: List<Candidate>,
+    ): com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine =
+        Mockito.mock(
+            com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine::class.java,
+            Mockito.withSettings().defaultAnswer { invocation ->
+                when (invocation.method.name) {
+                    "estimateReadingFromSurface" -> {
+                        if (invocation.arguments.firstOrNull() == surface) {
+                            com.kazumaproject.markdownhelperkeyboard.converter.reverse.EstimatedReadingResult(
+                                reading = reading,
+                                containsEstimatedKanji = true,
+                                hadUnknownKanji = false,
+                            )
+                        } else {
+                            null
+                        }
+                    }
+                    "getCandidates" -> {
+                        if (invocation.arguments.firstOrNull() == reading) converted else emptyList<Candidate>()
+                    }
+                    else -> Mockito.RETURNS_DEFAULTS.answer(invocation)
+                }
+            },
+        )
+
     private fun awaitVoiceCandidateJobOnMainLooper(service: IMEService) {
         val job = getField(service, "voiceCandidateJob") as? kotlinx.coroutines.Job ?: return
         val deadline = System.nanoTime() + 5_000_000_000L
