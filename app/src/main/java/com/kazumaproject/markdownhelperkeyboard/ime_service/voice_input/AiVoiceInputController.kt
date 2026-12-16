@@ -39,9 +39,11 @@ class AiVoiceInputController(
     private val scope: CoroutineScope,
     private val manager: AiVoiceInputManager,
     private val sessionId: () -> Long,
-    private val onResult: (String) -> Unit,
+    private val onResult: (text: String, language: String, settings: VoiceInputSettings) -> Unit,
     private val onBusy: (Boolean) -> Unit,
     private val onMessage: (String) -> Unit,
+    private val onStateChanged: ((recording: Boolean, transcribing: Boolean) -> Unit)? = null,
+    private val showOverlayPanel: () -> Boolean = { true },
 ) {
     private val status = TextView(context).apply {
         gravity = Gravity.CENTER
@@ -94,11 +96,14 @@ class AiVoiceInputController(
         val raw = File(directory, "${UUID.randomUUID()}.pcm")
         val wav = File(directory, "${UUID.randomUUID()}.wav")
         recording = true
-        panel.isVisible = true
-        ViewCompat.requestApplyInsets(panel)
+        panel.isVisible = showOverlayPanel()
+        if (panel.isVisible) {
+            ViewCompat.requestApplyInsets(panel)
+        }
         status.setText(R.string.voice_input_recording)
         stop.isEnabled = true
         onBusy(true)
+        onStateChanged?.invoke(true, false)
         job = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
@@ -130,8 +135,11 @@ class AiVoiceInputController(
                 recording = false
                 stop.isEnabled = false
                 status.setText(R.string.voice_input_transcribing)
+                onStateChanged?.invoke(false, true)
                 val result = manager.transcribe(wav.absolutePath, language, settings)
-                if (token == revision && inputSession == sessionId()) onResult(settings.transform(result, language))
+                if (token == revision && inputSession == sessionId()) {
+                    onResult(settings.transform(result, language), language, settings)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -143,6 +151,7 @@ class AiVoiceInputController(
                     recording = false
                     panel.isVisible = false
                     onBusy(false)
+                    onStateChanged?.invoke(false, false)
                 }
             }
         }
@@ -161,6 +170,7 @@ class AiVoiceInputController(
         job = null
         panel.isVisible = false
         onBusy(false)
+        onStateChanged?.invoke(false, false)
     }
 
     fun destroy() { cancel(); (panel.parent as? ViewGroup)?.removeView(panel) }

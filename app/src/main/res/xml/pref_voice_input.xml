@@ -22,6 +22,28 @@
         <Preference android:key="voice_input_load_model" android:title="@string/voice_input_load_model_title"
             android:summary="@string/voice_input_load_model_summary" />
     </PreferenceCategory>
+    <ListPreference
+        android:key="voice_input_ui_style"
+        android:title="@string/voice_input_ui_style_title"
+        android:entries="@array/voice_input_ui_style_entries"
+        android:entryValues="@array/voice_input_ui_style_values"
+        android:defaultValue="bar"
+        app:useSimpleSummaryProvider="true" />
+    <SwitchPreferenceCompat
+        android:key="voice_input_continuous_listening"
+        android:title="@string/voice_input_continuous_listening_title"
+        android:summary="@string/voice_input_continuous_listening_summary"
+        android:defaultValue="true" />
+    <SwitchPreferenceCompat
+        android:key="voice_input_reading_candidates_enabled"
+        android:title="@string/voice_input_reading_candidates_enabled_title"
+        android:summary="@string/voice_input_reading_candidates_enabled_summary"
+        android:defaultValue="true" />
+    <SwitchPreferenceCompat
+        android:key="voice_input_keyboard_auto_start"
+        android:title="@string/voice_input_keyboard_auto_start_title"
+        android:summary="@string/voice_input_keyboard_auto_start_summary"
+        android:defaultValue="true" />
     <SwitchPreferenceCompat
         android:key="voice_input_space_replacement_enabled"
         android:title="@string/voice_input_space_replacement_enabled_title"

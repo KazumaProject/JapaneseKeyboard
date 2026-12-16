@@ -74,6 +74,7 @@ internal fun keyboardSettingsDestination(type: KeyboardType): Int = when (type) 
     KeyboardType.CUSTOM -> R.id.customKeyboardPreferenceFragment
     KeyboardType.SPLIT -> R.id.splitKeyboardPreferenceFragment
     KeyboardType.MORSE -> R.id.morsePreferenceFragment
+    KeyboardType.VOICE -> R.id.voiceInputPreferenceFragment
 }
 
 internal fun resolveHomeKeyboardPreviewTarget(

@@ -15,6 +15,8 @@ import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactClassif
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactEnglishDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemDictionaryReader
+import com.kazumaproject.markdownhelperkeyboard.converter.reverse.ReverseDictionaryIndex
+import com.kazumaproject.markdownhelperkeyboard.converter.reverse.ReverseDictionaryIndexReader
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTable
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTableReader
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter
@@ -62,6 +64,7 @@ class DictionaryBinaryReader @Inject constructor(
     private val posTableLock = Any()
     private val connectionMatrixLock = Any()
     private val compactSystemLock = Any()
+    private val compactReverseSystemLock = Any()
     private val compactClassifiedLock = Any()
     private val compactEnglishLock = Any()
     private val mozcSegmenterLock = Any()
@@ -78,6 +81,12 @@ class DictionaryBinaryReader @Inject constructor(
 
     @Volatile
     private var compactSystemDictionaryLoadAttempted = false
+
+    @Volatile
+    private var compactReverseSystemIndexCache: ReverseDictionaryIndex? = null
+
+    @Volatile
+    private var compactReverseSystemIndexLoadAttempted = false
 
     @Volatile
     private var compactClassifiedBufferCache: ByteBuffer? = null
@@ -431,6 +440,43 @@ class DictionaryBinaryReader @Inject constructor(
             }.getOrNull()
             compactSystemDictionaryCache = loaded
             compactSystemDictionaryLoadAttempted = true
+            loaded
+        }
+    }
+
+    fun loadCompactBundledSystemTriple(): CompactDictionaryTriple? {
+        if (resolver.shouldUseOverride(DictionaryFileKey.SYSTEM_TANGO) ||
+            resolver.shouldUseOverride(DictionaryFileKey.SYSTEM_YOMI) ||
+            resolver.shouldUseOverride(DictionaryFileKey.SYSTEM_TOKEN)
+        ) {
+            return null
+        }
+        return compactBundledSystemDictionary()?.get(CompactDictionaryKind.SYSTEM)
+    }
+
+    fun loadCompactReverseSystemIndex(): ReverseDictionaryIndex? {
+        if (resolver.shouldUseOverride(DictionaryFileKey.SYSTEM_TANGO) ||
+            resolver.shouldUseOverride(DictionaryFileKey.SYSTEM_YOMI) ||
+            resolver.shouldUseOverride(DictionaryFileKey.SYSTEM_TOKEN)
+        ) {
+            return null
+        }
+        if (compactReverseSystemIndexLoadAttempted) return compactReverseSystemIndexCache
+        return synchronized(compactReverseSystemLock) {
+            if (compactReverseSystemIndexLoadAttempted) return@synchronized compactReverseSystemIndexCache
+            val loaded = runCatching {
+                resolver.readBundledAssetBuffer(
+                    ReverseDictionaryIndex.ASSET_PATH,
+                    ReverseDictionaryIndexReader::read,
+                )
+            }.onFailure { error ->
+                Timber.w(
+                    error,
+                    "Compact reverse system index is unavailable. Falling back to N-best voice candidates.",
+                )
+            }.getOrNull()
+            compactReverseSystemIndexCache = loaded
+            compactReverseSystemIndexLoadAttempted = true
             loaded
         }
     }

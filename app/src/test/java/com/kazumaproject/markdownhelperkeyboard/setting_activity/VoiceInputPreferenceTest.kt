@@ -12,7 +12,11 @@ import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.gemma.GemmaTranslationManager
 import com.kazumaproject.markdownhelperkeyboard.gemma.runtime.GemmaRuntimeClient
 import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferencesSnapshot
+import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSpaceReplacement
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputUiStyle
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.keyboardSettingsDestination
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_selection.getKeyboardDisplayName
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.*
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -36,6 +40,10 @@ class VoiceInputPreferenceTest {
         AppPreference.VOICE_INPUT_ENGINE_KEY,
         AppPreference.VOICE_INPUT_MODEL_KEY,
         AppPreference.VOICE_INPUT_BACKEND_KEY,
+        AppPreference.VOICE_INPUT_UI_STYLE_KEY,
+        AppPreference.VOICE_INPUT_CONTINUOUS_LISTENING_KEY,
+        AppPreference.VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY,
+        AppPreference.VOICE_INPUT_KEYBOARD_AUTO_START_KEY,
     )
 
     @Before
@@ -54,9 +62,17 @@ class VoiceInputPreferenceTest {
     fun defaultsPersistAndSnapshotRestoresFromBackup() {
         assertFalse(AppPreference.voice_input_settings.enabled)
         assertEquals(VoiceInputSpaceReplacement.REMOVE, AppPreference.voice_input_settings.replacement)
+        assertEquals(VoiceInputUiStyle.BAR, AppPreference.voice_input_settings.uiStyle)
+        assertTrue(AppPreference.voice_input_settings.continuousListening)
+        assertTrue(AppPreference.voice_input_settings.readingCandidatesEnabled)
+        assertTrue(AppPreference.voice_input_settings.voiceKeyboardAutoStart)
         AppPreference.voice_input_space_replacement_enabled = true
         AppPreference.voice_input_space_replacement = "custom"
         AppPreference.voice_input_space_custom_text = " ・ "
+        AppPreference.voice_input_ui_style = "overlay"
+        AppPreference.voice_input_continuous_listening = false
+        AppPreference.voice_input_reading_candidates_enabled = false
+        AppPreference.voice_input_keyboard_auto_start = false
         val expected = AppPreference.voice_input_settings
         assertEquals(expected, ImePreferencesSnapshot.from(AppPreference).voiceInputSettings)
         val backup = AppPreference.exportAllToJson()
@@ -128,6 +144,8 @@ class VoiceInputPreferenceTest {
         }
         val candidates = SettingDestinations.frequentCandidates(context)
         assertTrue(candidates.map { it.key }.containsAll(keys))
+        assertEquals(R.id.voiceInputPreferenceFragment, keyboardSettingsDestination(KeyboardType.VOICE))
+        assertTrue(context.getKeyboardDisplayName(KeyboardType.VOICE).isNotBlank())
         assertTrue(FrequentSettingFilters.filters(context, candidates).any { it.category == SettingCategory.VOICE_INPUT })
     }
 

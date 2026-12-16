@@ -46,6 +46,8 @@ import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.Constra
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.FindPath
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.LexicalEdgeScorer
+import com.kazumaproject.markdownhelperkeyboard.converter.reverse.EstimatedReadingResult
+import com.kazumaproject.markdownhelperkeyboard.converter.reverse.JapaneseReadingEstimator
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.BoundaryTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.CandidateTrace
 import com.kazumaproject.markdownhelperkeyboard.converter.trace.ConversionTrace
@@ -1899,6 +1901,38 @@ class KanaKanjiEngine {
 
     fun setDictionaryBinaryReader(reader: DictionaryBinaryReader) {
         dictionaryBinaryReader = reader
+        cachedReadingEstimator = null
+    }
+
+    @Volatile
+    private var cachedReadingEstimator: JapaneseReadingEstimator? = null
+
+    suspend fun estimateReadingFromSurface(
+        text: String,
+        userDictionaryRepository: UserDictionaryRepository? = null,
+    ): EstimatedReadingResult? {
+        if (text.isEmpty()) return null
+        val estimator = cachedReadingEstimator ?: synchronized(this) {
+            cachedReadingEstimator ?: run {
+                val reader = dictionaryBinaryReader ?: return null
+                val sysTriple = reader.loadCompactBundledSystemTriple() ?: return null
+                val reverseIdx = reader.loadCompactReverseSystemIndex()
+                val costTable = if (::connectionMatrix.isInitialized) {
+                    connectionMatrixSnapshot().costTable
+                } else {
+                    null
+                }
+                JapaneseReadingEstimator(
+                    systemDict = sysTriple,
+                    reverseIndex = reverseIdx,
+                    connectionCostTable = costTable,
+                ).also { cachedReadingEstimator = it }
+            }
+        }
+        val userMap = runCatching { userDictionaryRepository?.getSurfaceToReadingsMap() }
+            .getOrNull()
+            .orEmpty()
+        return estimator.estimate(text, userSurfaceToReading = userMap)
     }
 
     private fun dictionaryReader(context: Context): DictionaryBinaryReader {
