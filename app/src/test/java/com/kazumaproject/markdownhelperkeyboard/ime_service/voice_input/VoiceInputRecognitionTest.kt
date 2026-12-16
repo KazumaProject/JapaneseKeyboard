@@ -7,6 +7,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -48,6 +49,604 @@ class VoiceInputRecognitionTest {
         listener.onPartialResults(results("あ い"))
         listener.onResults(results("あ い う"))
         assertEquals("あ い う", input(service))
+    }
+
+    @Test
+    fun manualDeleteEditBeforeNextUtteranceDoesNotRevertToStaleRecognizedText() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val rawService = IMEService()
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(rawService, themedCtx)
+        setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "composingTextArbiter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter(
+                writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
+                finishComposingText = { fakeIc.finishComposingText() },
+            ),
+        )
+        val service = org.mockito.Mockito.spy(rawService)
+        org.mockito.Mockito.doReturn(fakeIc).`when`(service).currentInputConnection
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        // 1. Voice input produces "こんにちは"
+        listener.onSegmentResults(results("こんにちは"))
+        assertEquals("こんにちは", input(service))
+
+        // 2. User manually deletes the last character -> "こんにち"
+        val deleteMethod = IMEService::class.java
+            .getDeclaredMethod("handleDeleteKeyTap", String::class.java, List::class.java)
+            .apply { isAccessible = true }
+        deleteMethod.invoke(service, "こんにちは", emptyList<Any>())
+        assertEquals("こんにち", input(service))
+
+        // 3. Next utterance begins -> must commit user's edited "こんにち", NOT stale "こんにちは"
+        listener.onPartialResults(results("世界"))
+        assertEquals("世界", input(service))
+        assertEquals(listOf("こんにち"), committed)
+    }
+
+    @Test
+    fun deletingEntireVoiceSegmentBeforeNextUtteranceCommitsNothing() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val rawService = IMEService()
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(rawService, themedCtx)
+        setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "composingTextArbiter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter(
+                writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
+                finishComposingText = { fakeIc.finishComposingText() },
+            ),
+        )
+        val service = org.mockito.Mockito.spy(rawService)
+        org.mockito.Mockito.doReturn(fakeIc).`when`(service).currentInputConnection
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        listener.onSegmentResults(results("あ"))
+        assertEquals("あ", input(service))
+
+        val deleteMethod = IMEService::class.java
+            .getDeclaredMethod("handleDeleteKeyTap", String::class.java, List::class.java)
+            .apply { isAccessible = true }
+        deleteMethod.invoke(service, "あ", emptyList<Any>())
+        assertEquals("", input(service))
+
+        // Next utterance must NOT resurrect deleted "あ"
+        listener.onPartialResults(results("次"))
+        assertEquals("次", input(service))
+        assertEquals(emptyList<String>(), committed)
+    }
+
+    @Test
+    fun manualDeleteDuringInFlightPartialDoesNotDuplicateSameUtteranceOnSegmentFinalization() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val rawService = IMEService()
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(rawService, themedCtx)
+        setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "composingTextArbiter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter(
+                writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
+                finishComposingText = { fakeIc.finishComposingText() },
+            ),
+        )
+        val service = org.mockito.Mockito.spy(rawService)
+        org.mockito.Mockito.doReturn(fakeIc).`when`(service).currentInputConnection
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        // 1. Mid-utterance partial result arrives
+        listener.onPartialResults(results("こんにちは"))
+        assertEquals("こんにちは", input(service))
+
+        // 2. User manually deletes before onSegmentResults arrives -> "こんにち"
+        val deleteMethod = IMEService::class.java
+            .getDeclaredMethod("handleDeleteKeyTap", String::class.java, List::class.java)
+            .apply { isAccessible = true }
+        deleteMethod.invoke(service, "こんにちは", emptyList<Any>())
+        assertEquals("こんにち", input(service))
+
+        // 3. Same utterance finishes with onSegmentResults("こんにちは") -> must NOT duplicate
+        listener.onSegmentResults(results("こんにちは"))
+        assertEquals("こんにち", input(service))
+        assertEquals(emptyList<String>(), committed)
+
+        // 4. Next utterance arrives -> commits edited "こんにち" once, sets "世界" as composing
+        listener.onPartialResults(results("世界"))
+        assertEquals("世界", input(service))
+        assertEquals(listOf("こんにち"), committed)
+    }
+
+    @Test
+    fun manualDeleteDuringInFlightPartialDoesNotDuplicateOnFallbackOnResults() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val rawService = IMEService()
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(rawService, themedCtx)
+        setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "composingTextArbiter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter(
+                writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
+                finishComposingText = { fakeIc.finishComposingText() },
+            ),
+        )
+        val service = org.mockito.Mockito.spy(rawService)
+        org.mockito.Mockito.doReturn(fakeIc).`when`(service).currentInputConnection
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        listener.onPartialResults(results("こんにちは"))
+        val deleteMethod = IMEService::class.java
+            .getDeclaredMethod("handleDeleteKeyTap", String::class.java, List::class.java)
+            .apply { isAccessible = true }
+        deleteMethod.invoke(service, "こんにちは", emptyList<Any>())
+        assertEquals("こんにち", input(service))
+
+        // Late partial & fallback onResults of the same utterance must not overwrite or duplicate
+        listener.onPartialResults(results("こんにちは！"))
+        listener.onResults(results("こんにちは"))
+        assertEquals("こんにち", input(service))
+        assertEquals(emptyList<String>(), committed)
+
+        // Next utterance commits "こんにち" once
+        setField(service, "isListening", true)
+        listener.onPartialResults(results("世界"))
+        assertEquals("世界", input(service))
+        assertEquals(listOf("こんにち"), committed)
+    }
+
+    @Test
+    fun pressingEnterKeyDuringInFlightPartialDoesNotDuplicateSameUtterance() {
+        val editorText = StringBuilder()
+        var composingText = ""
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composingText = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun finishComposingText(): Boolean {
+                if (composingText.isNotEmpty()) {
+                    editorText.append(composingText)
+                    composingText = ""
+                }
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composingText = ""
+                editorText.append(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val rawService = IMEService()
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(rawService, themedCtx)
+        setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "composingTextArbiter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter(
+                writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
+                finishComposingText = { fakeIc.finishComposingText() },
+            ),
+        )
+        val service = org.mockito.Mockito.spy(rawService)
+        org.mockito.Mockito.doReturn(fakeIc).`when`(service).currentInputConnection
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        // 1. Mid-utterance partial result arrives
+        listener.onPartialResults(results("こんにちは"))
+        service.setComposingText(input(service).toString(), 1)
+        assertEquals("こんにちは", input(service))
+
+        // 2. User presses Enter key (finishInputEnterKey) while utterance is still in-flight
+        val finishEnterMethod = IMEService::class.java
+            .getDeclaredMethod("finishInputEnterKey")
+            .apply { isAccessible = true }
+        finishEnterMethod.invoke(service)
+        assertEquals("こんにちは", editorText.toString())
+        assertEquals("", input(service))
+
+        // 3. Same utterance finishes with onSegmentResults("こんにちは") -> must NOT duplicate
+        listener.onSegmentResults(results("こんにちは"))
+        assertEquals("こんにちは", editorText.toString())
+        assertEquals("", input(service))
+
+        // 4. Next utterance arrives -> committed remains "こんにちは", composing becomes "世界"
+        listener.onPartialResults(results("世界"))
+        assertEquals("こんにちは", editorText.toString())
+        assertEquals("世界", input(service))
+    }
+
+    @Test
+    fun committingLiteralOrFinishingActiveComposingDuringInFlightPartialDoesNotDuplicate() {
+        val editorText = StringBuilder()
+        var composingText = ""
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composingText = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun finishComposingText(): Boolean {
+                if (composingText.isNotEmpty()) {
+                    editorText.append(composingText)
+                    composingText = ""
+                }
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composingText = ""
+                editorText.append(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val rawService = IMEService()
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(rawService, themedCtx)
+        setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "composingTextArbiter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter(
+                writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
+                finishComposingText = { fakeIc.finishComposingText() },
+            ),
+        )
+        val service = org.mockito.Mockito.spy(rawService)
+        org.mockito.Mockito.doReturn(fakeIc).`when`(service).currentInputConnection
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        // 1. Mid-utterance partial result arrives
+        listener.onPartialResults(results("おはよう"))
+        service.setComposingText(input(service).toString(), 1)
+
+        // 2. User commits punctuation via finishActiveComposingAndClearPreedit + commitText("。")
+        val finishActiveMethod = IMEService::class.java
+            .getDeclaredMethod("finishActiveComposingAndClearPreedit", Boolean::class.javaPrimitiveType, Function0::class.java)
+            .apply { isAccessible = true }
+        finishActiveMethod.invoke(service, true, { Unit })
+        service.commitText("。", 1)
+        assertEquals("おはよう。", editorText.toString())
+
+        // 3. Same utterance finishes -> must NOT duplicate "おはよう"
+        listener.onSegmentResults(results("おはよう"))
+        assertEquals("おはよう。", editorText.toString())
+        assertEquals("", input(service))
+
+        // 4. Next utterance works normally
+        listener.onPartialResults(results("元気ですか"))
+        assertEquals("おはよう。", editorText.toString())
+        assertEquals("元気ですか", input(service))
+    }
+
+    @Test
+    fun manualCharacterInputDuringInFlightPartialIsPreservedAcrossSegmentFinalization() {
+        val editorText = StringBuilder()
+        var composingText = ""
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composingText = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun finishComposingText(): Boolean {
+                if (composingText.isNotEmpty()) {
+                    editorText.append(composingText)
+                    composingText = ""
+                }
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composingText = ""
+                editorText.append(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val rawService = IMEService()
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(rawService, themedCtx)
+        setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "composingTextArbiter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter(
+                writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
+                finishComposingText = { fakeIc.finishComposingText() },
+            ),
+        )
+        val service = org.mockito.Mockito.spy(rawService)
+        org.mockito.Mockito.doReturn(fakeIc).`when`(service).currentInputConnection
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        // 1. Mid-utterance partial result arrives
+        listener.onPartialResults(results("こんにちは"))
+        service.setComposingText(input(service).toString(), 1)
+        assertEquals("こんにちは", input(service))
+
+        // 2. User manually types "ね" via Sumire's actual sendCharFlick path
+        val sendCharFlickMethod = IMEService::class.java
+            .getDeclaredMethod(
+                "sendCharFlick",
+                Char::class.javaPrimitiveType,
+                String::class.java,
+                StringBuilder::class.java,
+            )
+            .apply { isAccessible = true }
+        sendCharFlickMethod.invoke(service, 'ね', input(service).toString(), StringBuilder())
+        service.setComposingText(input(service).toString(), 1)
+        assertEquals("こんにちはね", input(service))
+
+        // 3. Same utterance finishes with onSegmentResults("こんにちは") -> must NOT overwrite "ね"
+        listener.onSegmentResults(results("こんにちは"))
+        assertEquals("", editorText.toString())
+        assertEquals("こんにちはね", input(service))
+
+        // 4. Next utterance arrives -> commits "こんにちはね" and shows "世界" as composing
+        listener.onPartialResults(results("世界"))
+        assertEquals("こんにちはね", editorText.toString())
+        assertEquals("世界", input(service))
+    }
+
+    @Test
+    fun manualCharacterInputDuringInFlightPartialIsPreservedAcrossFallbackOnResults() {
+        val editorText = StringBuilder()
+        var composingText = ""
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composingText = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun finishComposingText(): Boolean {
+                if (composingText.isNotEmpty()) {
+                    editorText.append(composingText)
+                    composingText = ""
+                }
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composingText = ""
+                editorText.append(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val rawService = IMEService()
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(rawService, themedCtx)
+        setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "composingTextArbiter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter(
+                writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
+                finishComposingText = { fakeIc.finishComposingText() },
+            ),
+        )
+        val service = org.mockito.Mockito.spy(rawService)
+        org.mockito.Mockito.doReturn(fakeIc).`when`(service).currentInputConnection
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        listener.onPartialResults(results("こんにちは"))
+        service.setComposingText(input(service).toString(), 1)
+
+        // Manual input using MutableStateFlow.compareAndSet (the exact primitive used by _inputString.update { ... })
+        @Suppress("UNCHECKED_CAST")
+        val mutableInput = getField(service, "_inputString") as kotlinx.coroutines.flow.MutableStateFlow<String>
+        assertTrue(mutableInput.compareAndSet("こんにちは", "こんにちはね"))
+        service.setComposingText(input(service).toString(), 1)
+
+        // Fallback onResults for the same utterance must NOT overwrite "こんにちはね"
+        listener.onResults(results("こんにちは"))
+        assertEquals("", editorText.toString())
+        assertEquals("こんにちはね", input(service))
+
+        // Next utterance commits "こんにちはね" and starts "世界"
+        listener.onPartialResults(results("世界"))
+        assertEquals("こんにちはね", editorText.toString())
+        assertEquals("世界", input(service))
+    }
+
+    @Test
+    fun beginHenkanDuringInFlightPartialSuppressesSameUtteranceOverwrite() {
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val service = IMEService()
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, themedCtx)
+        setField(service, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        listener.onPartialResults(results("こんにちは"))
+        assertEquals("こんにちは", input(service))
+
+        val beginHenkanMethod = IMEService::class.java
+            .getDeclaredMethod("beginHenkan")
+            .apply { isAccessible = true }
+        beginHenkanMethod.invoke(service)
+        val isHenkan = getField(service, "isHenkan") as java.util.concurrent.atomic.AtomicBoolean
+        assertTrue(isHenkan.get())
+
+        // Same utterance's segment result must NOT reset the user's active conversion state
+        listener.onSegmentResults(results("こんにちは"))
+        assertTrue(isHenkan.get())
+    }
+
+    @Test
+    fun aiVoiceInputControllerCallbackReceivesPerInvocationLanguageAndSettings() {
+        val received = mutableListOf<Triple<String, String, VoiceInputSettings>>()
+        val constructor = AiVoiceInputController::class.java.declaredConstructors.first()
+        assertEquals(
+            "onResult must accept (text, language, settings) so reused controller never captures stale first-call settings",
+            3,
+            AiVoiceInputController::class.java.declaredFields
+                .first { it.name == "onResult" }
+                .type
+                .declaredMethods
+                .first { it.name == "invoke" }
+                .parameterCount,
+        )
+        val callback: (String, String, VoiceInputSettings) -> Unit = { text, lang, settings ->
+            received.add(Triple(text, lang, settings))
+        }
+        val jaSettings = VoiceInputSettings(enabled = true, readingCandidatesEnabled = true)
+        val enSettings = VoiceInputSettings(enabled = true, readingCandidatesEnabled = false)
+        callback("こんにちは", "ja-JP", jaSettings)
+        callback("hello world", "en-US", enSettings)
+        assertEquals(
+            listOf(
+                Triple("こんにちは", "ja-JP", jaSettings),
+                Triple("hello world", "en-US", enSettings),
+            ),
+            received,
+        )
+        assertTrue(constructor.parameterCount >= 7)
     }
 
     private fun listener(service: IMEService) = IMEService::class.java

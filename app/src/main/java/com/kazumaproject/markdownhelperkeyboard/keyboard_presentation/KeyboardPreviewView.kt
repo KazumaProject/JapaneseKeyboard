@@ -41,6 +41,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.*
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.*
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.*
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputPalette
 import com.kazumaproject.markdownhelperkeyboard.morse.MorsePreferences
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.*
@@ -245,8 +246,10 @@ internal class KeyboardPreviewView(
             KeyboardType.ROMAJI -> target.inputMode ?: if (AppPreference.qwerty_romaji_initial_input_mode_preference == "english") InputMode.ModeEnglish else InputMode.ModeJapanese
             else -> inputMode
         }
+        val sizeTarget = KeyboardSurfaceSizeTarget.entries.firstOrNull { it.name == bodyType.name }
+            ?: KeyboardSurfaceSizeTarget.TENKEY
         val baseSize = forcedSize ?: sizeOverride ?: KeyboardSurfaceSizePreferences(prefs).read(
-            KeyboardSurfaceSizeTarget.valueOf(bodyType.name), landscape)
+            sizeTarget, landscape)
         val size = baseSize.copy(widthPercent = widthOverride ?: baseSize.widthPercent, positionEnd = alignEndOverride ?: baseSize.positionEnd)
         val geometry = if (forcedSize != null) KeyboardGeometryPreference() else geometryOverride ?: KeyboardGeometryPreferences(prefs).read(when (bodyType) {
             KeyboardType.QWERTY, KeyboardType.ROMAJI -> GeometryKeyboard.QWERTY
@@ -273,8 +276,9 @@ internal class KeyboardPreviewView(
             KeyboardType.QWERTY, KeyboardType.ROMAJI -> binding.inflateQwertyView().apply {
                 style.apply(this); KeyboardKeyPresentation.qwerty(this)
                 val japanese = bodyType == KeyboardType.ROMAJI && previewInputMode != InputMode.ModeEnglish
+                val useJapaneseLabels = japanese || AppPreference.qwerty_english_japanese_key_labels_preference
                 if (japanese) setRomajiKeyboard(EditorEnterPolicy.label(EditorEnterAction.Enter, true))
-                else resetQWERTYKeyboard(EditorEnterPolicy.label(EditorEnterAction.Enter, false))
+                else resetQWERTYKeyboard(EditorEnterPolicy.label(EditorEnterAction.Enter, useJapaneseLabels))
                 if (numberProxy) setNumberView()
                 setSwitchNumberLayoutKeyVisibility(englishProxy || numberProxy)
                 setRomajiEnglishSwitchKeyVisibility(bodyType == KeyboardType.ROMAJI)
@@ -316,6 +320,10 @@ internal class KeyboardPreviewView(
                     if (custom) style.special else if (dark) 0xff192231.toInt() else 0xffe8edf6.toInt(),
                     custom, style.keyAlpha.takeIf { style.glass })
                 inputAllowed = { false }
+            }
+            KeyboardType.VOICE -> binding.inflateVoiceView().apply {
+                applyPalette(VoiceInputPalette.fromContext(ctx))
+                renderPreview()
             }
             KeyboardType.SPLIT -> error("Nested split layout")
         }

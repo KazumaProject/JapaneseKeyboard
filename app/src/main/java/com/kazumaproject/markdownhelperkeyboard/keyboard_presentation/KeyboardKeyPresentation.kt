@@ -25,6 +25,7 @@ internal object KeyboardKeyPresentation {
     fun qwerty(view: QWERTYKeyboardView, showNumberSwitch: Boolean = false) = with(AppPreference) {
         view.setSpecialKeyVisibility(qwerty_show_cursor_buttons == true, qwerty_show_ime_button != false,
             qwerty_show_kutouten_buttons == true, qwerty_show_emoji_button == true)
+        view.setUseJapaneseKeyLabelsInEnglish(qwerty_english_japanese_key_labels_preference)
         view.setRomajiEnglishSwitchKeyTextWithStyle(true)
         view.updateSymbolKeymapState(qwerty_show_keymap_symbols == true)
         view.updateNumberKeyState(qwerty_show_number_buttons == true)

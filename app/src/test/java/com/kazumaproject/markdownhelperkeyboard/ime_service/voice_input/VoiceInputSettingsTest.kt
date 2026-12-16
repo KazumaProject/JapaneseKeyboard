@@ -60,4 +60,23 @@ class VoiceInputSettingsTest {
         assertEquals(VoiceInputSpaceReplacement.REMOVE, VoiceInputSpaceReplacement.fromPreference("unknown"))
         assertEquals(VoiceInputSpaceReplacement.REMOVE, VoiceInputSpaceReplacement.fromPreference(null))
     }
+
+    @Test
+    fun uiStyleAndSegmentSeparatorDefaultsResolveCorrectly() {
+        assertEquals(VoiceInputUiStyle.BAR, VoiceInputUiStyle.fromPreference("bar"))
+        assertEquals(VoiceInputUiStyle.OVERLAY, VoiceInputUiStyle.fromPreference("overlay"))
+        assertEquals(VoiceInputUiStyle.BAR, VoiceInputUiStyle.fromPreference("invalid"))
+        assertEquals(VoiceInputUiStyle.BAR, VoiceInputUiStyle.fromPreference(null))
+
+        val defaultSettings = VoiceInputSettings()
+        assertEquals(VoiceInputUiStyle.BAR, defaultSettings.uiStyle)
+        assertEquals(true, defaultSettings.continuousListening)
+        assertEquals(true, defaultSettings.readingCandidatesEnabled)
+        assertEquals("", defaultSettings.segmentSeparator("ja-JP"))
+        assertEquals(" ", defaultSettings.segmentSeparator("en-CA"))
+
+        val commaSettings = VoiceInputSettings(enabled = true, replacement = VoiceInputSpaceReplacement.COMMA)
+        assertEquals("、", commaSettings.segmentSeparator("ja-JP"))
+        assertEquals(" ", commaSettings.segmentSeparator("en-US"))
+    }
 }

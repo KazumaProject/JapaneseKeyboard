@@ -198,6 +198,8 @@ class LOUDSWithTermId {
         if (identityTermIdCount >= 0) IntArray(identityTermIdCount) { it + 1 }
         else packedTermIds?.toIntArray() ?: termIdsSaved
 
+    fun termIdCountTotal(): Int = termIdCount
+
     fun getAllLabels(): CharArray = allLabels()
 
     fun getAllTermIds(): IntArray = allTermIds()
@@ -247,6 +249,30 @@ class LOUDSWithTermId {
             parentNodeIndex = LBS.select1(LBS.rank0(parentNodeIndex))
         }
         return list.toList().asReversed().joinToString("")
+    }
+
+    /**
+     * Reconstructs the reading string for a 1-based [termId] when termIds are identity-mapped
+     * (all bundled KDS2 dictionaries) using zero-copy [SuccinctBitVector] indices.
+     */
+    fun getLetterByTermId(
+        termId: Int,
+        lbsIndex: SuccinctBitVector,
+        leafIndex: SuccinctBitVector,
+    ): String {
+        if (termId < 1 || termId > termIdCount) return ""
+        var currentNodeIndex = leafIndex.select1(termId)
+        if (currentNodeIndex <= 0) return ""
+        val sb = StringBuilder(16)
+        while (true) {
+            val currentNodeId = lbsIndex.rank1(currentNodeIndex)
+            if (currentNodeId <= 1) break
+            sb.append(labelAt(currentNodeId))
+            val rank0 = lbsIndex.rank0(currentNodeIndex)
+            currentNodeIndex = lbsIndex.select1(rank0)
+            if (currentNodeIndex <= 0) break
+        }
+        return sb.reverse().toString()
     }
 
     fun contains(

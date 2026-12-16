@@ -102,6 +102,15 @@ class ShortcutAdapter : ListAdapter<ShortcutType, ShortcutAdapter.ViewHolder>(Di
             keyboardFontSnapshot,
         ) // Enumからアイコン取得
 
+        if (item == ShortcutType.VOICE_INPUT && item in activeShortcutTypes) {
+            val activeVoiceColor = androidx.core.content.ContextCompat.getColor(
+                holder.itemView.context,
+                com.kazumaproject.core.R.color.red,
+            )
+            holder.imageView.setColorFilter(activeVoiceColor, PorterDuff.Mode.SRC_IN)
+            return
+        }
+
         // ★追加: 色が設定されていれば適用し、なければ解除する
         iconColorState.iconColor?.let { color ->
             holder.imageView.setColorFilter(color, PorterDuff.Mode.SRC_IN)
@@ -160,6 +169,16 @@ class ShortcutAdapter : ListAdapter<ShortcutType, ShortcutAdapter.ViewHolder>(Di
                 activeShortcutTypes + ShortcutType.KEYBOARD_LAYOUT_EDIT
             } else {
                 activeShortcutTypes - ShortcutType.KEYBOARD_LAYOUT_EDIT
+            }
+        )
+    }
+
+    fun setVoiceInputActive(active: Boolean) {
+        setActiveShortcutTypes(
+            if (active) {
+                activeShortcutTypes + ShortcutType.VOICE_INPUT
+            } else {
+                activeShortcutTypes - ShortcutType.VOICE_INPUT
             }
         )
     }

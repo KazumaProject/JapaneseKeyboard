@@ -39,6 +39,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSpaceReplacement
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputUiStyle
 import com.kazumaproject.markdownhelperkeyboard.gemma.handwriting.GemmaHandwritingLanguage
 import com.kazumaproject.markdownhelperkeyboard.gemma.handwriting.GemmaHandwritingSettings
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.backup.CustomThemeBackup
@@ -59,6 +60,7 @@ internal object CustomThemeColorPreferenceKeys {
     const val CANDIDATE_EMPTY_POPUP_BG_COLOR = "custom_theme_candidate_empty_popup_bg_color"
     const val CANDIDATE_EMPTY_POPUP_TEXT_COLOR = "custom_theme_candidate_empty_popup_text_color"
     const val SHORTCUT_ICON_COLOR = "custom_theme_shortcut_icon_color"
+    const val QWERTY_SYMBOL_KEYMAP_TEXT_COLOR = "custom_theme_qwerty_symbol_keymap_text_color"
 }
 
 object AppPreference {
@@ -69,6 +71,12 @@ object AppPreference {
     const val VOICE_INPUT_ENGINE_KEY = "voice_input_engine"
     const val VOICE_INPUT_MODEL_KEY = "voice_input_model"
     const val VOICE_INPUT_BACKEND_KEY = "voice_input_backend"
+    const val VOICE_INPUT_UI_STYLE_KEY = "voice_input_ui_style"
+    const val VOICE_INPUT_CONTINUOUS_LISTENING_KEY = "voice_input_continuous_listening"
+    const val VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY = "voice_input_reading_candidates_enabled"
+    const val VOICE_INPUT_KEYBOARD_AUTO_START_KEY = "voice_input_keyboard_auto_start"
+    const val VOICE_AUDIO_PERMISSION_REQUESTED_ONCE_KEY = "voice_audio_permission_requested_once"
+    const val VOICE_AUDIO_PERMISSION_PERMANENTLY_DENIED_KEY = "voice_audio_permission_permanently_denied"
 
     var voice_input_engine: String
         get() = preferences.getString(VOICE_INPUT_ENGINE_KEY, "system") ?: "system"
@@ -79,6 +87,35 @@ object AppPreference {
     var voice_input_backend: String
         get() = preferences.getString(VOICE_INPUT_BACKEND_KEY, "cpu") ?: "cpu"
         set(value) = preferences.edit { it.putString(VOICE_INPUT_BACKEND_KEY, value) }
+    var voice_input_ui_style: String
+        get() = preferences.getString(VOICE_INPUT_UI_STYLE_KEY, VoiceInputUiStyle.BAR.preferenceValue)
+            ?: VoiceInputUiStyle.BAR.preferenceValue
+        set(value) = preferences.edit { it.putString(VOICE_INPUT_UI_STYLE_KEY, value) }
+    var voice_input_continuous_listening: Boolean
+        get() = preferences.getBoolean(VOICE_INPUT_CONTINUOUS_LISTENING_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(VOICE_INPUT_CONTINUOUS_LISTENING_KEY, value)
+        }
+    var voice_input_reading_candidates_enabled: Boolean
+        get() = preferences.getBoolean(VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY, value)
+        }
+    var voice_input_keyboard_auto_start: Boolean
+        get() = preferences.getBoolean(VOICE_INPUT_KEYBOARD_AUTO_START_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(VOICE_INPUT_KEYBOARD_AUTO_START_KEY, value)
+        }
+    var voice_audio_permission_requested_once: Boolean
+        get() = preferences.getBoolean(VOICE_AUDIO_PERMISSION_REQUESTED_ONCE_KEY, false)
+        set(value) = preferences.edit {
+            it.putBoolean(VOICE_AUDIO_PERMISSION_REQUESTED_ONCE_KEY, value)
+        }
+    var voice_audio_permission_permanently_denied: Boolean
+        get() = preferences.getBoolean(VOICE_AUDIO_PERMISSION_PERMANENTLY_DENIED_KEY, false)
+        set(value) = preferences.edit {
+            it.putBoolean(VOICE_AUDIO_PERMISSION_PERMANENTLY_DENIED_KEY, value)
+        }
 
     var voice_input_space_replacement_enabled: Boolean
         get() = preferences.getBoolean(VOICE_INPUT_SPACE_REPLACEMENT_ENABLED_KEY, false)
@@ -106,6 +143,10 @@ object AppPreference {
             engine = voice_input_engine,
             modelPath = voice_input_model,
             backend = voice_input_backend,
+            uiStyle = VoiceInputUiStyle.fromPreference(voice_input_ui_style),
+            continuousListening = voice_input_continuous_listening,
+            readingCandidatesEnabled = voice_input_reading_candidates_enabled,
+            voiceKeyboardAutoStart = voice_input_keyboard_auto_start,
         )
 
     const val PRESERVE_DICTIONARY_WORD_WHITESPACE_KEY =
@@ -203,6 +244,8 @@ object AppPreference {
     const val KEY_SOUND_VOLUME_PERCENT_KEY = "key_sound_volume_percent_preference"
     const val ALLOW_FULLSCREEN_MODE_KEY = "allow_fullscreen_mode_preference"
     const val INLINE_SUGGESTION_ENABLED_KEY = "inline_suggestion_enabled_preference"
+    const val QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY =
+        "qwerty_english_japanese_key_labels_preference"
     internal const val CANDIDATE_HEIGHT_DEFAULTS_MIGRATION_VERSION_KEY =
         "candidate_height_defaults_migration_version_preference"
     private const val MIN_CANDIDATE_VISIBLE_HEIGHT_DP = 30
@@ -413,6 +456,9 @@ object AppPreference {
 
     private val QWERTY_ENGLISH_DIRECT_INPUT_PREFERENCE =
         Pair("qwerty_english_direct_input_preference", false)
+
+    private val QWERTY_ENGLISH_JAPANESE_KEY_LABELS_PREFERENCE =
+        Pair(QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY, false)
 
     private val QWERTY_GLIDE_INPUT_PREFERENCE =
         Pair("qwerty_glide_input_preference", true)
@@ -637,6 +683,8 @@ object AppPreference {
         Pair(CustomThemeColorPreferenceKeys.CANDIDATE_EMPTY_POPUP_TEXT_COLOR, Color.BLACK)
     private val CUSTOM_THEME_SHORTCUT_ICON_COLOR =
         Pair(CustomThemeColorPreferenceKeys.SHORTCUT_ICON_COLOR, Color.BLACK)
+    private val CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR =
+        Pair(CustomThemeColorPreferenceKeys.QWERTY_SYMBOL_KEYMAP_TEXT_COLOR, Color.BLACK)
 
     // New variables for Custom Border
     private val CUSTOM_THEME_BORDER_ENABLE = Pair("theme_custom_border_enable", false)
@@ -1708,6 +1756,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(QWERTY_ENGLISH_DIRECT_INPUT_PREFERENCE.first, value)
+        }
+
+    var qwerty_english_japanese_key_labels_preference: Boolean
+        get() = preferences.getBoolean(
+            QWERTY_ENGLISH_JAPANESE_KEY_LABELS_PREFERENCE.first,
+            QWERTY_ENGLISH_JAPANESE_KEY_LABELS_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(QWERTY_ENGLISH_JAPANESE_KEY_LABELS_PREFERENCE.first, value)
         }
 
     var qwerty_glide_input_preference: Boolean
@@ -3694,6 +3751,22 @@ object AppPreference {
 
     fun getCustomThemeShortcutIconColor(defaultColor: Int): Int {
         return readIntPreference(CUSTOM_THEME_SHORTCUT_ICON_COLOR.first, defaultColor)
+    }
+
+    var custom_theme_qwerty_symbol_keymap_text_color: Int
+        get() = getCustomThemeQwertySymbolKeymapTextColor(custom_theme_key_text_color)
+        set(value) = preferences.edit {
+            it.putInt(CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR.first, value)
+        }
+
+    fun getCustomThemeQwertySymbolKeymapTextColor(defaultColor: Int): Int {
+        return readIntPreference(CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR.first, defaultColor)
+    }
+
+    fun clearCustomThemeQwertySymbolKeymapTextColor() {
+        preferences.edit {
+            it.remove(CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR.first)
+        }
     }
 
     var delete_key_left_flick_preference: Boolean
@@ -5710,6 +5783,7 @@ object AppPreference {
                 CUSTOM_THEME_CANDIDATE_EMPTY_POPUP_BG_COLOR,
                 CUSTOM_THEME_CANDIDATE_EMPTY_POPUP_TEXT_COLOR,
                 CUSTOM_THEME_SHORTCUT_ICON_COLOR,
+                CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR,
                 KEY_POPUP_USE_CUSTOM_COLOR,
                 KEY_POPUP_BACKGROUND_COLOR,
                 KEY_POPUP_TEXT_COLOR,
@@ -5740,6 +5814,9 @@ object AppPreference {
             stringValues = mapOf(
                 KEYBOARD_THEME_MODE.first to setOf("default", "light", "dark", "custom"),
                 KeyboardSkinId.PREFERENCE_KEY to KeyboardSkinId.entries.map { it.preferenceValue }.toSet(),
+            ),
+            optionalKeys = setOf(
+                CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR.first,
             ),
         )
     }

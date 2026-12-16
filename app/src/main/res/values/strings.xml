@@ -913,6 +913,8 @@
     <string name="qwerty_romaji_english_visibility_summary">Show a key (あa) to switch between Romaji input and English input</string>
     <string name="qwerty_english_direct_input_preference_title">Always use direct input in English QWERTY</string>
     <string name="qwerty_english_direct_input_preference_summary">When QWERTY is not in Romaji mode, commit typed characters directly without showing input candidates.</string>
+    <string name="qwerty_english_japanese_key_labels_preference_title">Use Japanese key labels on English keyboard</string>
+    <string name="qwerty_english_japanese_key_labels_preference_summary">Show Japanese labels such as Space (空白), Return (改行), Confirm (確定), and Search (検索) on the English QWERTY keyboard.</string>
     <string name="qwerty_glide_input_preference_title">Glide input for English QWERTY β</string>
     <string name="qwerty_glide_input_preference_summary">Enable word suggestions from sliding gestures on the English QWERTY keyboard.</string>
     <string name="qwerty_glide_commit_previous_candidate_on_new_glide_preference_title">Commit previous glide candidate on new glide</string>
@@ -1228,6 +1230,7 @@
     <string name="theme_custom_special_key_color">Special key color</string>
     <string name="theme_custom_key_text_color">Key text color</string>
     <string name="theme_custom_special_key_text_color">Special key text color</string>
+    <string name="theme_custom_qwerty_symbol_keymap_text_color">QWERTY symbol / number flick text color</string>
     <string name="theme_custom_candidate_text_color">Candidate text color</string>
     <string name="theme_custom_candidate_item_bg_color">Candidate item background color</string>
     <string name="theme_custom_candidate_item_pressed_bg_color">Candidate item pressed background color</string>

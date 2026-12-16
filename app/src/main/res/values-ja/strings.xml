@@ -869,6 +869,8 @@
     <string name="qwerty_romaji_english_visibility_summary">キーボード上にローマ字入力と英語入力を切り替えるキー（あa）を表示します</string>
     <string name="qwerty_english_direct_input_preference_title">英語 QWERTY は常に直接入力</string>
     <string name="qwerty_english_direct_input_preference_summary">QWERTY でローマ字入力を使用していないとき、入力候補を表示せず、入力した文字を直接確定します。</string>
+    <string name="qwerty_english_japanese_key_labels_preference_title">英語キーボードのキー表示を日本語にする</string>
+    <string name="qwerty_english_japanese_key_labels_preference_summary">英語 QWERTY キーボードでも、スペースやリターン等のキーを「空白」「改行」「確定」「検索」などの日本語で表示します。</string>
     <string name="qwerty_glide_input_preference_title">英語 QWERTY でグライド入力を使う β</string>
     <string name="qwerty_glide_input_preference_summary">英語 QWERTY キーボードで、指を滑らせた軌跡から英単語候補を表示します。</string>
     <string name="qwerty_glide_commit_previous_candidate_on_new_glide_preference_title">次のグライド開始時に前の候補を確定</string>
@@ -1103,6 +1105,7 @@
     <string name="theme_custom_special_key_color">特殊キーの色</string>
     <string name="theme_custom_key_text_color">通常キーの文字色</string>
     <string name="theme_custom_special_key_text_color">特殊キーの文字色</string>
+    <string name="theme_custom_qwerty_symbol_keymap_text_color">QWERTY記号・数字フリックの文字色</string>
     <string name="theme_custom_candidate_text_color">候補文字色</string>
     <string name="theme_custom_candidate_item_bg_color">候補項目の背景色</string>
     <string name="theme_custom_candidate_item_pressed_bg_color">候補項目の押下時背景色</string>

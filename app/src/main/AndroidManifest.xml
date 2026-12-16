@@ -16,6 +16,9 @@
         <intent>
             <action android:name="android.view.InputMethod" />
         </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 
     <application
@@ -52,6 +55,13 @@
 
         <activity
             android:name=".mushroom.MushroomActivity"
+            android:taskAffinity=""
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.MarkdownKeyboard.PhotoPickerBridge" />
+
+        <activity
+            android:name=".ime_service.voice_input.VoicePermissionBridgeActivity"
             android:taskAffinity=""
             android:exported="false"
             android:excludeFromRecents="true"

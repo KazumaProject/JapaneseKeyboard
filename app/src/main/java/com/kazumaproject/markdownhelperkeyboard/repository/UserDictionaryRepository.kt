@@ -31,6 +31,8 @@ class UserDictionaryRepository @Inject constructor(
     }
     @Volatile
     private var conversionSnapshot: Map<Char, List<UserWord>>? = null
+    @Volatile
+    private var surfaceToReadingsCache: Pair<Long, Map<String, List<String>>>? = null
     private val conversionRevisionCounter = AtomicLong(0L)
     val conversionRevision: Long
         get() = conversionRevisionCounter.get()
@@ -45,6 +47,25 @@ class UserDictionaryRepository @Inject constructor(
 
     suspend fun warmConversionSnapshot() {
         getConversionSnapshot()
+    }
+
+    suspend fun getSurfaceToReadingsMap(): Map<String, List<String>> {
+        val rev = conversionRevisionCounter.get()
+        surfaceToReadingsCache?.let { (cachedRev, map) ->
+            if (cachedRev == rev) return map
+        }
+        val snapshot = getConversionSnapshot()
+        if (snapshot.isEmpty()) return emptyMap()
+        val result = HashMap<String, MutableList<String>>()
+        for (bucket in snapshot.values) {
+            for (word in bucket) {
+                if (word.word.isNotEmpty() && word.reading.isNotEmpty()) {
+                    result.getOrPut(word.word) { mutableListOf() }.add(word.reading)
+                }
+            }
+        }
+        surfaceToReadingsCache = conversionRevisionCounter.get() to result
+        return result
     }
 
     fun isPrefixGuaranteedEmptyIfCached(prefix: String): Boolean {
