@@ -33,6 +33,9 @@ class VoiceKeyboardViewTest {
         override fun onSettingsClick() { events += "settings" }
         override fun onUndoClick() { events += "undo" }
         override fun onDeleteStep() { events += "delete" }
+        override fun onDeleteLeftFlick() { events += "delete_left" }
+        override fun onDeleteUpFlick() { events += "delete_up" }
+        override fun onDeleteDownFlick() { events += "delete_down" }
         override fun onCursorLeftStep() { events += "left" }
         override fun onCursorRightStep() { events += "right" }
         override fun onPunctuationClick(text: String) { events += "punct:$text" }
@@ -245,5 +248,161 @@ class VoiceKeyboardViewTest {
             assertEquals(palette.primaryText, view.statusText.currentTextColor)
             assertEquals(palette.badgeText, view.continuousBadge.currentTextColor)
         }
+    }
+
+    @Test
+    fun deleteKey_leftUpDownFlicksRespectPreferencesAndDoNotEmitSingleDelete() {
+        val view = VoiceKeyboardView(context)
+        val listener = RecordingListener()
+        view.listener = listener
+        view.setDeleteLeftFlickEnabled(true)
+        view.setDeleteUpFlickEnabled(true)
+        view.setDeleteDownFlickEnabled(true)
+        view.render(VoiceKeyboardRenderState(readiness = VoiceKeyboardReadiness.Ready))
+
+        // Left flick -> delete_left ONLY (no single delete!)
+        val t0 = SystemClock.uptimeMillis()
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, 120f, 50f, 0))
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 16, MotionEvent.ACTION_MOVE, 10f, 50f, 0))
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 32, MotionEvent.ACTION_UP, 10f, 50f, 0))
+        assertEquals(listOf("delete_left"), listener.events)
+
+        // Up flick -> delete_up ONLY
+        listener.events.clear()
+        val t1 = t0 + 100
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, 60f, 120f, 0))
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t1, t1 + 16, MotionEvent.ACTION_MOVE, 60f, 10f, 0))
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t1, t1 + 32, MotionEvent.ACTION_UP, 60f, 10f, 0))
+        assertEquals(listOf("delete_up"), listener.events)
+
+        // Down flick -> delete_down ONLY
+        listener.events.clear()
+        val t2 = t1 + 100
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t2, t2, MotionEvent.ACTION_DOWN, 60f, 10f, 0))
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t2, t2 + 16, MotionEvent.ACTION_MOVE, 60f, 120f, 0))
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t2, t2 + 32, MotionEvent.ACTION_UP, 60f, 120f, 0))
+        assertEquals(listOf("delete_down"), listener.events)
+
+        // When left flick is disabled, dragging left must NOT fire delete_left
+        listener.events.clear()
+        view.setDeleteLeftFlickEnabled(false)
+        val t3 = t2 + 100
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t3, t3, MotionEvent.ACTION_DOWN, 120f, 50f, 0))
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t3, t3 + 16, MotionEvent.ACTION_MOVE, 10f, 50f, 0))
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t3, t3 + 32, MotionEvent.ACTION_UP, 10f, 50f, 0))
+        assertFalse("Disabled left flick must not fire delete_left", listener.events.contains("delete_left"))
+    }
+
+    @Test
+    fun deleteKey_flickCrossingThresholdOnlyOnActionUpDispatchesFlickNotSingleDelete() {
+        val view = VoiceKeyboardView(context)
+        val listener = RecordingListener()
+        view.listener = listener
+        view.setDeleteDownFlickEnabled(true)
+        view.setDeleteLeftFlickEnabled(true)
+        view.setDeleteUpFlickEnabled(true)
+        view.setFlickSensitivityValue(100)
+        view.render(VoiceKeyboardRenderState(readiness = VoiceKeyboardReadiness.Ready))
+
+        val density = context.resources.displayMetrics.density
+        val startY = 10f * density
+        val t0 = SystemClock.uptimeMillis()
+
+        // Down flick: ACTION_MOVE at 24dp (< 28dp threshold), ACTION_UP at 40dp (>= 28dp threshold) -> Undo only
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, 60f * density, startY, 0))
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 16, MotionEvent.ACTION_MOVE, 60f * density, startY + 24f * density, 0))
+        assertTrue("Callback must not fire during ACTION_MOVE", listener.events.isEmpty())
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 32, MotionEvent.ACTION_UP, 60f * density, startY + 40f * density, 0))
+        assertEquals(listOf("delete_down"), listener.events)
+
+        // Left flick: ACTION_MOVE at 20dp (< 28dp), ACTION_UP at 40dp -> delete_left only
+        listener.events.clear()
+        val startX = 120f * density
+        val t1 = t0 + 100
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, startX, 50f * density, 0))
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t1, t1 + 16, MotionEvent.ACTION_MOVE, startX - 20f * density, 50f * density, 0))
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t1, t1 + 32, MotionEvent.ACTION_UP, startX - 40f * density, 50f * density, 0))
+        assertEquals(listOf("delete_left"), listener.events)
+    }
+
+    @Test
+    fun deleteKey_actionCancelAfterExceedingFlickThresholdFiresNoDeleteCallback() {
+        val view = VoiceKeyboardView(context)
+        val listener = RecordingListener()
+        view.listener = listener
+        view.setDeleteLeftFlickEnabled(true)
+        view.setDeleteUpFlickEnabled(true)
+        view.setDeleteDownFlickEnabled(true)
+        view.setFlickSensitivityValue(100)
+        view.render(VoiceKeyboardRenderState(readiness = VoiceKeyboardReadiness.Ready))
+
+        val density = context.resources.displayMetrics.density
+        val startX = 120f * density
+        val t0 = SystemClock.uptimeMillis()
+
+        // Move left 35dp (> 28dp threshold), then ACTION_CANCEL -> must NOT fire any callback
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, startX, 50f * density, 0))
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 16, MotionEvent.ACTION_MOVE, startX - 35f * density, 50f * density, 0))
+        assertTrue("Callback must not fire prematurely during ACTION_MOVE", listener.events.isEmpty())
+        view.deleteKey.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 32, MotionEvent.ACTION_CANCEL, startX - 35f * density, 50f * density, 0))
+        assertTrue("Cancelled flick must fire zero delete callbacks, got ${listener.events}", listener.events.isEmpty())
+
+        // Delete icon must be restored back to baseline_backspace_24 after cancel
+        val deleteIcon = view.deleteKey.getChildAt(0) as android.widget.ImageView
+        assertEquals(
+            com.kazumaproject.core.R.drawable.baseline_backspace_24,
+            org.robolectric.Shadows.shadowOf(deleteIcon.drawable).createdFromResId,
+        )
+    }
+
+    @Test
+    fun specialKeyIcons_useUnifiedKeyboardDrawablesAndDynamicEnterDrawable() {
+        val view = VoiceKeyboardView(context)
+        val undoIcon = view.undoKey.getChildAt(0) as android.widget.ImageView
+        val leftIcon = view.cursorLeftKey.getChildAt(0) as android.widget.ImageView
+        val rightIcon = view.cursorRightKey.getChildAt(0) as android.widget.ImageView
+        val deleteIcon = view.deleteKey.getChildAt(0) as android.widget.ImageView
+        val switchIcon = view.switchKey.getChildAt(0) as android.widget.ImageView
+        val enterIcon = view.enterKey.getChildAt(0) as android.widget.ImageView
+        val spaceCenterIcon = view.spaceSlideKey.getChildAt(1) as android.widget.ImageView
+
+        assertEquals(
+            com.kazumaproject.core.R.drawable.undo_24px,
+            org.robolectric.Shadows.shadowOf(undoIcon.drawable).createdFromResId,
+        )
+        assertEquals(
+            com.kazumaproject.core.R.drawable.baseline_arrow_left_24,
+            org.robolectric.Shadows.shadowOf(leftIcon.drawable).createdFromResId,
+        )
+        assertEquals(
+            com.kazumaproject.core.R.drawable.baseline_arrow_right_24,
+            org.robolectric.Shadows.shadowOf(rightIcon.drawable).createdFromResId,
+        )
+        assertEquals(
+            com.kazumaproject.core.R.drawable.baseline_backspace_24,
+            org.robolectric.Shadows.shadowOf(deleteIcon.drawable).createdFromResId,
+        )
+        assertEquals(
+            com.kazumaproject.core.R.drawable.language_24dp,
+            org.robolectric.Shadows.shadowOf(switchIcon.drawable).createdFromResId,
+        )
+        assertEquals(
+            com.kazumaproject.core.R.drawable.baseline_space_bar_24,
+            org.robolectric.Shadows.shadowOf(spaceCenterIcon.drawable).createdFromResId,
+        )
+        assertEquals(
+            com.kazumaproject.core.R.drawable.baseline_arrow_right_alt_24,
+            org.robolectric.Shadows.shadowOf(enterIcon.drawable).createdFromResId,
+        )
+
+        val searchDrawable = androidx.core.content.ContextCompat.getDrawable(
+            context,
+            com.kazumaproject.core.R.drawable.baseline_search_24,
+        )
+        view.setEnterDrawable(searchDrawable)
+        assertEquals(
+            com.kazumaproject.core.R.drawable.baseline_search_24,
+            org.robolectric.Shadows.shadowOf(enterIcon.drawable).createdFromResId,
+        )
     }
 }

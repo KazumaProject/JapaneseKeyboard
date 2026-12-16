@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
@@ -81,6 +82,9 @@ class VoiceKeyboardView @JvmOverloads constructor(
         fun onSettingsClick()
         fun onUndoClick()
         fun onDeleteStep()
+        fun onDeleteLeftFlick() {}
+        fun onDeleteUpFlick() {}
+        fun onDeleteDownFlick() {}
         fun onCursorLeftStep()
         fun onCursorRightStep()
         fun onPunctuationClick(text: String)
@@ -100,6 +104,10 @@ class VoiceKeyboardView @JvmOverloads constructor(
     private val density = context.resources.displayMetrics.density
     private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat().coerceAtLeast(dpF(8f))
     private val slideStepPx = dpF(14f)
+    private var deleteFlickThresholdPx = dpF(28f)
+    private var deleteLeftFlickEnabled = true
+    private var deleteUpFlickEnabled = true
+    private var deleteDownFlickEnabled = true
 
     private fun dp(value: Int): Int = (value * density).toInt()
     private fun dpF(value: Float): Float = value * density
@@ -153,9 +161,9 @@ class VoiceKeyboardView @JvmOverloads constructor(
 
     // Center row 4
     internal val spaceSlideKey: LinearLayout
-    private val spaceLeftArrow: TextView
-    private val spaceLabelText: TextView
-    private val spaceRightArrow: TextView
+    private val spaceLeftArrow: ImageView
+    private val spaceBarIcon: ImageView
+    private val spaceRightArrow: ImageView
     internal val cancelKey: LinearLayout
     private val cancelIcon: ImageView
     private val cancelLabel: TextView
@@ -209,7 +217,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
         }
 
         val leftPair = createIconKey(
-            iconRes = CoreR.drawable.outline_arrow_left_alt_24,
+            iconRes = CoreR.drawable.baseline_arrow_left_24,
             contentDescription = context.getString(R.string.voice_keyboard_cursor_left_cd),
             bottomMargin = keyGap,
         )
@@ -236,7 +244,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
         }
 
         val switchPair = createIconKey(
-            iconRes = CoreR.drawable.keyboard_24px,
+            iconRes = CoreR.drawable.language_24dp,
             contentDescription = context.getString(R.string.voice_keyboard_switch_cd),
             bottomMargin = 0,
         )
@@ -432,6 +440,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
         spaceSlideKey = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            contentDescription = context.getString(R.string.voice_keyboard_space_slide_label)
             setPadding(dp(8), 0, dp(8), 0)
             isClickable = true
             isFocusable = true
@@ -440,35 +449,31 @@ class VoiceKeyboardView @JvmOverloads constructor(
             }
         }
 
-        spaceLeftArrow = TextView(context).apply {
-            text = "‹"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            alpha = 0.65f
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-        }.also(allTextViews::add)
+        spaceLeftArrow = ImageView(context).apply {
+            setImageResource(CoreR.drawable.baseline_arrow_left_24)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            alpha = 0.48f
+            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
+        }
 
-        spaceLabelText = TextView(context).apply {
-            text = context.getString(R.string.voice_keyboard_space_slide_label)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            setTypeface(typeface, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(4)
-                marginEnd = dp(4)
+        spaceBarIcon = ImageView(context).apply {
+            setImageResource(CoreR.drawable.baseline_space_bar_24)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                marginStart = dp(6)
+                marginEnd = dp(6)
             }
-        }.also(allTextViews::add)
+        }
 
-        spaceRightArrow = TextView(context).apply {
-            text = "›"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            alpha = 0.65f
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-        }.also(allTextViews::add)
+        spaceRightArrow = ImageView(context).apply {
+            setImageResource(CoreR.drawable.baseline_arrow_right_24)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            alpha = 0.48f
+            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
+        }
 
         spaceSlideKey.addView(spaceLeftArrow)
-        spaceSlideKey.addView(spaceLabelText)
+        spaceSlideKey.addView(spaceBarIcon)
         spaceSlideKey.addView(spaceRightArrow)
         attachSpaceGlideTouch(spaceSlideKey)
 
@@ -517,16 +522,16 @@ class VoiceKeyboardView @JvmOverloads constructor(
         }
 
         val deletePair = createIconKey(
-            iconRes = CoreR.drawable.backspace_24px,
+            iconRes = CoreR.drawable.baseline_backspace_24,
             contentDescription = context.getString(R.string.voice_keyboard_delete_cd),
             bottomMargin = keyGap,
         )
         deleteKey = deletePair.first
         deleteIcon = deletePair.second
-        attachRepeatableTouch(deleteKey) { listener?.onDeleteStep() }
+        attachDeleteTouch(deleteKey)
 
         val rightPair = createIconKey(
-            iconRes = CoreR.drawable.outline_arrow_right_alt_24,
+            iconRes = CoreR.drawable.baseline_arrow_right_24,
             contentDescription = context.getString(R.string.voice_keyboard_cursor_right_cd),
             bottomMargin = keyGap,
         )
@@ -553,7 +558,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
         }
 
         val enterPair = createIconKey(
-            iconRes = CoreR.drawable.baseline_keyboard_return_24,
+            iconRes = CoreR.drawable.baseline_arrow_right_alt_24,
             contentDescription = context.getString(R.string.voice_keyboard_enter_cd),
             bottomMargin = 0,
         )
@@ -701,6 +706,33 @@ class VoiceKeyboardView @JvmOverloads constructor(
         }
     }
 
+    fun setDeleteLeftFlickEnabled(enabled: Boolean) {
+        deleteLeftFlickEnabled = enabled
+    }
+
+    fun setDeleteUpFlickEnabled(enabled: Boolean) {
+        deleteUpFlickEnabled = enabled
+    }
+
+    fun setDeleteDownFlickEnabled(enabled: Boolean) {
+        deleteDownFlickEnabled = enabled
+    }
+
+    fun setFlickSensitivityValue(sensitivity: Int) {
+        // Matches the app's sensitivity scale (higher value = larger distance threshold).
+        val clamped = sensitivity.coerceIn(40, 200)
+        deleteFlickThresholdPx = dpF(clamped * 0.28f).coerceAtLeast(touchSlopPx)
+    }
+
+    fun setEnterDrawable(drawable: Drawable?) {
+        if (drawable != null) {
+            enterIcon.setImageDrawable(drawable)
+        } else {
+            enterIcon.setImageResource(CoreR.drawable.baseline_arrow_right_alt_24)
+        }
+        enterIcon.setColorFilter(currentPalette.primaryButtonText)
+    }
+
     fun applyPalette(palette: VoiceInputPalette) {
         currentPalette = palette
 
@@ -727,15 +759,25 @@ class VoiceKeyboardView @JvmOverloads constructor(
         }
         enterKey.background = roundedRect(palette.primaryButtonBg, dpF(10f))
 
-        listOf(undoIcon, cursorLeftIcon, switchIcon, deleteIcon, cursorRightIcon, cancelIcon).forEach {
+        listOf(
+            undoIcon,
+            cursorLeftIcon,
+            switchIcon,
+            deleteIcon,
+            cursorRightIcon,
+            spaceLeftArrow,
+            spaceBarIcon,
+            spaceRightArrow,
+            cancelIcon,
+        ).forEach {
             it.setColorFilter(keyFg)
         }
         enterIcon.setColorFilter(palette.primaryButtonText)
 
-        listOf(commaMainText, periodMainText, spaceLabelText, cancelLabel).forEach {
+        listOf(commaMainText, periodMainText, cancelLabel).forEach {
             it.setTextColor(keyFg)
         }
-        listOf(commaSubText, periodSubText, spaceLeftArrow, spaceRightArrow).forEach {
+        listOf(commaSubText, periodSubText).forEach {
             it.setTextColor(ColorUtils.setAlphaComponent(keyFg, 165))
         }
 
@@ -942,9 +984,21 @@ class VoiceKeyboardView @JvmOverloads constructor(
             lp.marginEnd = if (compactWidth) 0 else dp(2)
             cancelIcon.layoutParams = lp
         }
-        spaceLabelText.text = context.getString(
-            if (compactWidth) R.string.voice_keyboard_space_short else R.string.voice_keyboard_space_slide_label,
-        )
+        val keyIconSize = if (compactWidth) dp(20) else dp(24)
+        listOf(undoIcon, cursorLeftIcon, switchIcon, deleteIcon, cursorRightIcon, enterIcon).forEach { icon ->
+            (icon.layoutParams as? LayoutParams)?.let { lp ->
+                lp.width = keyIconSize
+                lp.height = keyIconSize
+                icon.layoutParams = lp
+            }
+        }
+        (spaceBarIcon.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.width = keyIconSize
+            lp.height = keyIconSize
+            lp.marginStart = if (compactWidth) dp(2) else dp(6)
+            lp.marginEnd = if (compactWidth) dp(2) else dp(6)
+            spaceBarIcon.layoutParams = lp
+        }
         val micSize = if (compactWidth) dp(42) else dp(56)
         val rippleSize = if (compactWidth) dp(48) else dp(64)
         val holderSize = if (compactWidth) dp(56) else dp(78)
@@ -988,7 +1042,8 @@ class VoiceKeyboardView @JvmOverloads constructor(
         }
         val icon = ImageView(context).apply {
             setImageResource(iconRes)
-            layoutParams = LayoutParams(dp(20), dp(20), Gravity.CENTER)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = LayoutParams(dp(24), dp(24), Gravity.CENTER)
         }
         container.addView(icon)
         return container to icon
@@ -1032,6 +1087,119 @@ class VoiceKeyboardView @JvmOverloads constructor(
         container.addView(main)
         container.addView(sub)
         return Triple(container, main, sub)
+    }
+
+    private enum class DeleteFlickDirection {
+        NONE,
+        LEFT,
+        UP,
+        DOWN,
+    }
+
+    private fun resolveDeleteFlickDirection(dx: Float, dy: Float): DeleteFlickDirection {
+        val threshold = deleteFlickThresholdPx
+        if (abs(dx) < threshold && abs(dy) < threshold) return DeleteFlickDirection.NONE
+        return when {
+            abs(dx) >= abs(dy) && dx < 0f && deleteLeftFlickEnabled -> DeleteFlickDirection.LEFT
+            abs(dy) > abs(dx) && dy < 0f && deleteUpFlickEnabled -> DeleteFlickDirection.UP
+            abs(dy) > abs(dx) && dy > 0f && deleteDownFlickEnabled -> DeleteFlickDirection.DOWN
+            else -> DeleteFlickDirection.NONE
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachDeleteTouch(view: View) {
+        var downX = 0f
+        var downY = 0f
+        var pendingFlick = DeleteFlickDirection.NONE
+        var repeatStarted = false
+
+        fun resetDeleteIcon() {
+            deleteIcon.setImageResource(CoreR.drawable.baseline_backspace_24)
+            deleteIcon.setColorFilter(currentPalette.secondaryButtonIcon)
+        }
+
+        fun applyFlickPreviewIcon(direction: DeleteFlickDirection) {
+            val resId = when (direction) {
+                DeleteFlickDirection.LEFT -> CoreR.drawable.backspace_24px_until_symbol
+                DeleteFlickDirection.UP -> CoreR.drawable.backspace_24px_after_cursor
+                DeleteFlickDirection.DOWN -> CoreR.drawable.undo_24px
+                DeleteFlickDirection.NONE -> CoreR.drawable.baseline_backspace_24
+            }
+            deleteIcon.setImageResource(resId)
+            deleteIcon.setColorFilter(currentPalette.secondaryButtonIcon)
+        }
+
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    downX = event.x
+                    downY = event.y
+                    pendingFlick = DeleteFlickDirection.NONE
+                    repeatStarted = false
+                    stopRepeatLoop()
+                    val runnable = object : Runnable {
+                        override fun run() {
+                            if (!v.isPressed || pendingFlick != DeleteFlickDirection.NONE) return
+                            if (!repeatStarted) {
+                                repeatStarted = true
+                                performKeyHaptic()
+                            }
+                            listener?.onDeleteStep()
+                            mainHandler.postDelayed(this, REPEAT_INTERVAL_MS)
+                        }
+                    }
+                    activeRepeatRunnable = runnable
+                    mainHandler.postDelayed(runnable, REPEAT_INITIAL_DELAY_MS)
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    if (!repeatStarted) {
+                        val nextFlick = resolveDeleteFlickDirection(event.x - downX, event.y - downY)
+                        if (nextFlick != pendingFlick) {
+                            pendingFlick = nextFlick
+                            if (nextFlick != DeleteFlickDirection.NONE) {
+                                stopRepeatLoop()
+                            }
+                            applyFlickPreviewIcon(nextFlick)
+                        }
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    v.isPressed = false
+                    stopRepeatLoop()
+                    resetDeleteIcon()
+                    if (!repeatStarted) {
+                        val finalFlick = resolveDeleteFlickDirection(event.x - downX, event.y - downY)
+                        performKeyHaptic()
+                        when (finalFlick) {
+                            DeleteFlickDirection.LEFT -> listener?.onDeleteLeftFlick()
+                            DeleteFlickDirection.UP -> listener?.onDeleteUpFlick()
+                            DeleteFlickDirection.DOWN -> listener?.onDeleteDownFlick()
+                            DeleteFlickDirection.NONE -> listener?.onDeleteStep()
+                        }
+                    }
+                    pendingFlick = DeleteFlickDirection.NONE
+                    repeatStarted = false
+                    true
+                }
+
+                MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    stopRepeatLoop()
+                    resetDeleteIcon()
+                    pendingFlick = DeleteFlickDirection.NONE
+                    repeatStarted = false
+                    true
+                }
+
+                else -> false
+            }
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
