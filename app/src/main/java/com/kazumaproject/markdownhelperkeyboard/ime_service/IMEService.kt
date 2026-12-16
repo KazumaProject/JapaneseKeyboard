@@ -16373,7 +16373,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
             } finally {
-                withContext(Dispatchers.Main.immediate) {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) {
                     if (voiceOnDemandConversionSurface == surfaceText && voiceCandidateRequestToken == token) {
                         voiceOnDemandConversionSurface = null
                     }
@@ -35551,6 +35551,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         beginZenzRerankRequest()
         clearZenzLiveSlot("kanji surface reading estimation")
+        val startVoiceToken = voiceCandidateRequestToken
         val existingSession = activeVoiceCandidateSession?.takeIf { it.surfaceText == insertString }
         val existingNBest = existingSession?.nBestTexts ?: listOf(insertString)
         val (reading, merged) = withContext(kanaKanjiConversionDispatcher) {
@@ -35566,7 +35567,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         withContext(Dispatchers.Main.immediate) {
-            if (!shouldApplyCandidateResult(insertString, token)) return@withContext
+            if (
+                !shouldApplyCandidateResult(insertString, token) ||
+                !isJapaneseModeForKanjiSurfaceConversion() ||
+                voiceCandidateRequestToken != startVoiceToken ||
+                isHenkan.get()
+            ) {
+                return@withContext
+            }
             val sessionToken = existingSession?.generationToken ?: ++voiceCandidateRequestToken
             activeVoiceCandidateSession = VoiceCandidateSession(
                 generationToken = sessionToken,

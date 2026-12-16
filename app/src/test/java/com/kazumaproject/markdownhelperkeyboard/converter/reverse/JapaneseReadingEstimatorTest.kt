@@ -174,5 +174,26 @@ class JapaneseReadingEstimatorTest {
         assertEquals("かんじ", estimated!!.reading)
         assertTrue(estimated.containsEstimatedKanji)
         assertFalse(estimated.hadUnknownKanji)
+
+        // Also verify lazy single-kanji fallback map builds cleanly from bundled SINGLE_KANJI
+        // even when reverseIndex is unavailable.
+        val readerNoReverse = org.mockito.Mockito.mock(
+            com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryBinaryReader::class.java,
+        )
+        org.mockito.Mockito.`when`(readerNoReverse.loadBundledSystemTripleForReadingEstimation()).thenReturn(sysDict)
+        org.mockito.Mockito.`when`(readerNoReverse.loadBundledReverseSystemIndexForReadingEstimation()).thenReturn(null)
+        org.mockito.Mockito.`when`(readerNoReverse.loadBundledSingleKanjiTripleForReadingEstimation()).thenReturn(singleKanjiDict)
+
+        val fallbackEngine = com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine()
+        fallbackEngine.setDictionaryBinaryReader(readerNoReverse)
+        val fallbackEstimated = kotlinx.coroutines.runBlocking {
+            fallbackEngine.estimateReadingFromSurface("山")
+        }
+        assertNotNull(fallbackEstimated)
+        assertFalse(fallbackEstimated!!.hadUnknownKanji)
+        assertTrue(
+            "Single-kanji fallback must yield hiragana reading for 山, got=${fallbackEstimated.reading}",
+            fallbackEstimated.reading.all { JapaneseReadingEstimator.isHiragana(it) },
+        )
     }
 }
