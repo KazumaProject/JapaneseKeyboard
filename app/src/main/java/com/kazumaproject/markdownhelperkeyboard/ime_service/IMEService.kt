@@ -15780,10 +15780,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 // Cancel any in-flight voice candidate/conversion fetch for the previous language
                 // and exit Japanese conversion mode when switching to English.
                 clearVoiceCandidateSession()
-                if (isJapanese && (isHenkan.get() || isBunsetsuCursorMoveSessionActive())) {
-                    resetPreeditConversionFlags()
-                }
                 val wasSystemListening = systemVoiceInputSessionController?.isActive == true
+                if (isJapanese && (isHenkan.get() || isBunsetsuCursorMoveSessionActive())) {
+                    val currentText = inputString.value
+                    resetPreeditConversionFlags()
+                    if (!wasSystemListening && currentText.isNotEmpty() && currentInputConnection != null) {
+                        setComposingTextAfterEdit(
+                            inputString = currentText,
+                            spannableString = createSpannableWithTail(currentText),
+                            backgroundColor = if (customComposingTextPreference == true) {
+                                inputCompositionAfterBackgroundColor
+                                    ?: getColor(com.kazumaproject.core.R.color.blue)
+                            } else {
+                                getColor(com.kazumaproject.core.R.color.blue)
+                            },
+                            textColor = if (customComposingTextPreference == true) {
+                                inputCompositionTextColor
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                }
                 renderVoiceKeyboardViews()
                 if (wasSystemListening) {
                     cancelVoiceInput(discardActiveSegment = false)

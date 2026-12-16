@@ -262,11 +262,15 @@ class VoiceKeyboardSpaceConversionTest {
 
     @Test
     fun switchingToEnglishDuringAsyncOnDemandConversionDoesNotEnterJapaneseHenkan() {
+        var lastComposing = ""
         val fakeIc = object : BaseInputConnection(
             View(ApplicationProvider.getApplicationContext()),
             false,
         ) {
-            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = text?.toString().orEmpty()
+                return true
+            }
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
         }
         val themedCtx = ContextThemeWrapper(
@@ -336,12 +340,15 @@ class VoiceKeyboardSpaceConversionTest {
         assertEquals("科", mutableInput.value)
         assertEquals("学", tailRef.get())
 
-        // 3. Also verify toggling language from JA -> EN while already in isHenkan exits Henkan mode
+        // 3. Also verify toggling language from JA -> EN while already in isHenkan exits Henkan
+        //    and restores editor composing text in sync with inputString + tail.
         setField(service, "voiceKeyboardLanguage", "ja-JP")
         (getField(service, "isHenkan") as AtomicBoolean).set(true)
+        lastComposing = "化学"
         voiceView.listener!!.onLanguageToggleClick()
         assertEquals("en-US", getField(service, "voiceKeyboardLanguage"))
         assertFalse((getField(service, "isHenkan") as AtomicBoolean).get())
+        assertEquals("科学", lastComposing)
     }
 
     private fun awaitVoiceCandidateJobOnMainLooper(service: IMEService) {
