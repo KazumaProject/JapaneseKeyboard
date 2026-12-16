@@ -1,5 +1,22 @@
 [
   {
+    "versionName": "1.7.189",
+    "versionCode": 960,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.189",
+    "summary": "This update addresses memory use when reopening Romaji settings and the floating keyboard.",
+    "items": [
+      {
+        "type": "fix",
+        "text": "Fixed an issue that made the Romaji map list process updates multiple times after you returned to it."
+      },
+      {
+        "type": "fix",
+        "text": "On Android 10 and earlier, the floating keyboard now stops tracking its position when you close it."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.188",
     "versionCode": 957,
     "date": "2026-12",
@@ -42,23 +59,6 @@
       {
         "type": "performance",
         "text": "Fixed memory leaks in the keyboard and clipboard."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.185",
-    "versionCode": 948,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.185",
-    "summary": "Improved candidate display and memory management during Japanese conversion.",
-    "items": [
-      {
-        "type": "fix",
-        "text": "Fixed an issue where candidates could disappear when splitting text into segments for conversion."
-      },
-      {
-        "type": "performance",
-        "text": "Fixed a problem that could cause memory use to keep growing during conversion."
       }
     ]
   }
