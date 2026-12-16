@@ -404,5 +404,25 @@ class VoiceKeyboardViewTest {
             com.kazumaproject.core.R.drawable.baseline_search_24,
             org.robolectric.Shadows.shadowOf(enterIcon.drawable).createdFromResId,
         )
+
+        view.setSpaceConversionMode(true)
+        assertEquals(
+            com.kazumaproject.core.R.drawable.henkan,
+            org.robolectric.Shadows.shadowOf(spaceCenterIcon.drawable).createdFromResId,
+        )
+        assertEquals(
+            context.getString(R.string.voice_keyboard_convert_cd),
+            view.spaceSlideKey.contentDescription.toString(),
+        )
+
+        view.setSpaceConversionMode(false)
+        assertEquals(
+            com.kazumaproject.core.R.drawable.baseline_space_bar_24,
+            org.robolectric.Shadows.shadowOf(spaceCenterIcon.drawable).createdFromResId,
+        )
+        assertEquals(
+            context.getString(R.string.voice_keyboard_space_slide_label),
+            view.spaceSlideKey.contentDescription.toString(),
+        )
     }
 }
