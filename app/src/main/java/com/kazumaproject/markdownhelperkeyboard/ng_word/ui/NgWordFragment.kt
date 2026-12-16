@@ -26,6 +26,7 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.navigation.fragment.findNavController
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentNgWordBinding
 import com.kazumaproject.markdownhelperkeyboard.ng_word.NgWordBackup
 import com.kazumaproject.markdownhelperkeyboard.ng_word.adapter.NgWordAdapter
@@ -140,6 +141,7 @@ class NgWordFragment : Fragment() {
             }
             .setNegativeButton(getString(R.string.cancel_string), null)
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun exportToUri(uri: Uri) {
@@ -259,6 +261,7 @@ class NgWordFragment : Fragment() {
             }
             .setNegativeButton(getString(R.string.cancel_string), null)
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun setupMatchModeSpinner(spinner: Spinner, selectedMode: NgWordMatchMode) {

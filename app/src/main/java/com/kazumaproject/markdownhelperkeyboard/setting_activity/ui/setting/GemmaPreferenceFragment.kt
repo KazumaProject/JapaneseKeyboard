@@ -20,6 +20,7 @@ import androidx.preference.SwitchPreferenceCompat
 import com.afollestad.materialdialogs.MaterialDialog
 import com.afollestad.materialdialogs.color.colorChooser
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import com.kazumaproject.markdownhelperkeyboard.gemma.GemmaLoadState
 import com.kazumaproject.markdownhelperkeyboard.gemma.AiModelFormat
 import com.kazumaproject.markdownhelperkeyboard.gemma.GemmaTranslationManager
@@ -96,7 +97,7 @@ class GemmaPreferenceFragment : AsyncPreferenceFragment() {
         refreshFloatingRules()
         findPreference<Preference>(com.kazumaproject.markdownhelperkeyboard.gemma.floating.GemmaFloatingSettings.MANAGE)?.setOnPreferenceClickListener {
             com.kazumaproject.markdownhelperkeyboard.gemma.floating.GemmaFloatingRuleEditor(
-                requireContext(), floatingSettings, ::refreshFloatingRules,
+                requireContext(), floatingSettings, ::refreshFloatingRules, viewLifecycleOwner,
             ).show()
             true
         }
@@ -320,6 +321,7 @@ class GemmaPreferenceFragment : AsyncPreferenceFragment() {
                 .setMessage(R.string.ai_supported_models_details)
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
+                .dismissOnDestroy(viewLifecycleOwner)
             true
         }
 
@@ -353,7 +355,9 @@ class GemmaPreferenceFragment : AsyncPreferenceFragment() {
                         applyGemmaLoadState(gemmaTranslationManager.loadState.value)
                     }
                 }
-            }.setNegativeButton(android.R.string.cancel, null).show()
+            }.setNegativeButton(android.R.string.cancel, null)
+            .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun updateAdditionalInstructionSummary(preference: EditTextPreference) {
@@ -399,7 +403,7 @@ class GemmaPreferenceFragment : AsyncPreferenceFragment() {
             }
             positiveButton(android.R.string.ok)
             negativeButton(android.R.string.cancel)
-        }
+        }.dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun importGemmaModel(uri: Uri, projector: Boolean = false) {

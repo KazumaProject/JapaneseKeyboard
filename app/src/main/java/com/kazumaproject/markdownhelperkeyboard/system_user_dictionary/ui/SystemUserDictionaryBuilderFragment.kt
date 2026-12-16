@@ -29,6 +29,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentSystemUserDictionaryBuilderBinding
 import com.kazumaproject.markdownhelperkeyboard.system_user_dictionary.IdDefEntry
 import com.kazumaproject.markdownhelperkeyboard.system_user_dictionary.database.SystemUserDictionaryEntry
@@ -542,6 +543,7 @@ class SystemUserDictionaryBuilderFragment : Fragment() {
         })
 
         dialog.show()
+        dialog.dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun validateInput(

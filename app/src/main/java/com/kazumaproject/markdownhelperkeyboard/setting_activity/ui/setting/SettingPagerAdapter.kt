@@ -3,7 +3,8 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 import androidx.fragment.app.Fragment
 import androidx.viewpager2.adapter.FragmentStateAdapter
 
-class SettingPagerAdapter(fragment: Fragment) : FragmentStateAdapter(fragment) {
+class SettingPagerAdapter(fragment: Fragment) :
+    FragmentStateAdapter(fragment.childFragmentManager, fragment.viewLifecycleOwner.lifecycle) {
     private val tabs = SettingTabRegistry.createTabs()
 
     override fun getItemCount(): Int = tabs.size

@@ -11,6 +11,7 @@ import androidx.preference.PreferenceScreen
 import androidx.preference.SeekBarPreference
 import androidx.preference.SwitchPreferenceCompat
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import com.kazumaproject.markdownhelperkeyboard.ime_service.fever.*
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.AsyncPreferenceFragment
 
@@ -70,7 +71,7 @@ class FeverSettingsFragment : AsyncPreferenceFragment() {
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 FeverSettings.saveKeywords(prefs, edit.text.toString().lineSequence().map(String::trim).filter(String::isNotEmpty).toList())
                 onPreferencesResumed()
-            }.show()
+            }.show().dismissOnDestroy(viewLifecycleOwner)
     }
     private fun showPreview() {
         viewLifecycleOwner.lifecycleScope.launch {

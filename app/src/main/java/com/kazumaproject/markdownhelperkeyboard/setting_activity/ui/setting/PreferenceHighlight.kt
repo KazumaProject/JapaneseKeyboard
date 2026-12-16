@@ -31,22 +31,61 @@ internal fun PreferenceFragmentCompat.scrollToHighlightedPreferenceAfterLayout(v
         ?.getString(CommonPreferenceFragment.ARG_HIGHLIGHT_PREFERENCE_KEY)
         ?.takeIf { it.isNotBlank() }
         ?.let { preferenceKey ->
-            view.post {
-                if (this.view !== view) return@post
+            var listRef: View? = null
+            var listRunnable: Runnable? = null
+            var itemRef: View? = null
+            var itemRunnable: Runnable? = null
+            var activeHighlight: ColorDrawable? = null
+
+            val cleanup = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = Unit
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    v.removeOnAttachStateChangeListener(this)
+                    listRunnable?.let { listRef?.removeCallbacks(it) }
+                    itemRunnable?.let { itemRef?.removeCallbacks(it) }
+                    activeHighlight?.let { hl -> itemRef?.overlay?.remove(hl) }
+                    listRef = null
+                    listRunnable = null
+                    itemRef = null
+                    itemRunnable = null
+                    activeHighlight = null
+                }
+            }
+            view.addOnAttachStateChangeListener(cleanup)
+
+            val postAction = Runnable {
+                if (this.view !== view || !view.isAttachedToWindow) return@Runnable
                 runCatching {
                     scrollToPreference(preferenceKey)
                     val list = listView
-                    list.postDelayed({
-                        if (this.view !== view) return@postDelayed
-                        val adapter = list.adapter as? PreferenceGroupAdapter ?: return@postDelayed
+                    listRef = list
+                    val delayedHighlight = Runnable {
+                        if (this.view !== view || !view.isAttachedToWindow) return@Runnable
+                        val adapter = list.adapter as? PreferenceGroupAdapter ?: return@Runnable
                         val position = adapter.getPreferenceAdapterPosition(preferenceKey)
-                        val item = list.findViewHolderForAdapterPosition(position)?.itemView ?: return@postDelayed
+                        val item = list.findViewHolderForAdapterPosition(position)?.itemView ?: return@Runnable
                         val color = MaterialColors.getColor(item, androidx.appcompat.R.attr.colorPrimary, 0xff6688aa.toInt())
                         val highlight = ColorDrawable(color).apply { alpha = 48; setBounds(0, 0, item.width, item.height) }
                         item.overlay.add(highlight)
-                        item.postDelayed({ item.overlay.remove(highlight) }, 1600)
-                    }, 180)
+                        itemRef = item
+                        activeHighlight = highlight
+                        val clearHighlight = Runnable {
+                            item.overlay.remove(highlight)
+                            if (activeHighlight === highlight) {
+                                activeHighlight = null
+                                itemRef = null
+                                itemRunnable = null
+                            }
+                            view.removeOnAttachStateChangeListener(cleanup)
+                        }
+                        itemRunnable = clearHighlight
+                        item.postDelayed(clearHighlight, 1600)
+                    }
+                    listRunnable = delayedHighlight
+                    list.postDelayed(delayedHighlight, 180)
                 }
             }
+            view.post(postAction)
         }
 }

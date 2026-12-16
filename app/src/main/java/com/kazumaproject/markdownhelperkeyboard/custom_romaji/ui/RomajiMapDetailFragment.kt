@@ -16,6 +16,8 @@ import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import androidx.navigation.fragment.findNavController
 import androidx.navigation.fragment.navArgs
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -99,27 +101,29 @@ class RomajiMapDetailFragment : Fragment() {
 
     private fun observeMapDetails() {
         viewLifecycleOwner.lifecycleScope.launch {
-            repository.getMapById(args.mapId).collectLatest { mapEntity ->
-                currentMap = mapEntity
-                if (mapEntity != null) {
-                    (activity as? AppCompatActivity)?.supportActionBar?.title = mapEntity.name
-                    binding.conversionSettings.isVisible = mapEntity.isDeletable
-                    binding.autoSokuonSwitch.setOnCheckedChangeListener(null)
-                    binding.autoNSwitch.setOnCheckedChangeListener(null)
-                    binding.autoSokuonSwitch.isChecked = mapEntity.autoSokuon
-                    binding.autoNSwitch.isChecked = mapEntity.autoN
-                    binding.autoSokuonSwitch.setOnCheckedChangeListener { _, enabled ->
-                        viewLifecycleOwner.lifecycleScope.launch {
-                            repository.setAutoSokuon(mapEntity.id, enabled)
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                repository.getMapById(args.mapId).collectLatest { mapEntity ->
+                    currentMap = mapEntity
+                    if (mapEntity != null) {
+                        (activity as? AppCompatActivity)?.supportActionBar?.title = mapEntity.name
+                        binding.conversionSettings.isVisible = mapEntity.isDeletable
+                        binding.autoSokuonSwitch.setOnCheckedChangeListener(null)
+                        binding.autoNSwitch.setOnCheckedChangeListener(null)
+                        binding.autoSokuonSwitch.isChecked = mapEntity.autoSokuon
+                        binding.autoNSwitch.isChecked = mapEntity.autoN
+                        binding.autoSokuonSwitch.setOnCheckedChangeListener { _, enabled ->
+                            viewLifecycleOwner.lifecycleScope.launch {
+                                repository.setAutoSokuon(mapEntity.id, enabled)
+                            }
                         }
-                    }
-                    binding.autoNSwitch.setOnCheckedChangeListener { _, enabled ->
-                        viewLifecycleOwner.lifecycleScope.launch {
-                            repository.setAutoN(mapEntity.id, enabled)
+                        binding.autoNSwitch.setOnCheckedChangeListener { _, enabled ->
+                            viewLifecycleOwner.lifecycleScope.launch {
+                                repository.setAutoN(mapEntity.id, enabled)
+                            }
                         }
+                        val sortedList = mapEntity.mapData.toList().sortedBy { it.first }
+                        detailAdapter.submitList(sortedList)
                     }
-                    val sortedList = mapEntity.mapData.toList().sortedBy { it.first }
-                    detailAdapter.submitList(sortedList)
                 }
             }
         }
@@ -171,6 +175,7 @@ class RomajiMapDetailFragment : Fragment() {
             }
             .setNegativeButton("キャンセル", null)
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun updateDatabase(updatedMapData: Map<String, Pair<String, Int>>?) {

@@ -17,6 +17,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.DividerItemDecoration
 import androidx.recyclerview.widget.ItemTouchHelper
@@ -150,18 +151,21 @@ class KeyboardListFragment : Fragment(R.layout.fragment_keyboard_list) {
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.layouts.collect { layouts ->
-                adapter.submitList(layouts)
-            }
-        }
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.layouts.collect { layouts ->
+                        adapter.submitList(layouts)
+                    }
+                }
+                launch {
+                    viewModel.deleteEvents.collect { event ->
+                        when (event) {
+                            is KeyboardDeleteEvent.ConfirmReferenced ->
+                                showReferencedDeleteWarningDialog(event.impact)
 
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.deleteEvents.collect { event ->
-                when (event) {
-                    is KeyboardDeleteEvent.ConfirmReferenced ->
-                        showReferencedDeleteWarningDialog(event.impact)
-
-                    is KeyboardDeleteEvent.Deleted -> Unit // RecyclerView は Flow から自動更新
+                            is KeyboardDeleteEvent.Deleted -> Unit // RecyclerView は Flow から自動更新
+                        }
+                    }
                 }
             }
         }

@@ -22,6 +22,7 @@ import androidx.preference.PreferenceManager
 import androidx.preference.SeekBarPreference
 import androidx.preference.SwitchPreferenceCompat
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import dagger.hilt.android.AndroidEntryPoint
@@ -177,6 +178,7 @@ class NazunaPreferenceFragment : CommonPreferenceFragment() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun importCustomNazunaModel(uri: Uri) {
@@ -186,13 +188,16 @@ class NazunaPreferenceFragment : CommonPreferenceFragment() {
             isEnabled = false
             summary = getString(R.string.nazuna_model_import_progress)
         }
-        lifecycleScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    CandidateRerankerProvider.installCustomModelFromUri(appContext, uri)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = try {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        CandidateRerankerProvider.installCustomModelFromUri(appContext, uri)
+                    }
                 }
+            } finally {
+                isImportingModel = false
             }
-            isImportingModel = false
             if (!isAdded) return@launch
             result.onSuccess {
                 val name = CandidateRerankerProvider.customModelDisplayName(appContext) ?: it.name

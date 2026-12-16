@@ -24,6 +24,7 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.kazumaproject.custom_keyboard.data.*
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.CustomFreeFlickEditorDialog
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import java.util.UUID
@@ -243,7 +244,7 @@ class PopupMapEditorFragment : Fragment() {
                 model.change(SumirePopupDefaults.create(config.keyId))
                 model.mapId=config.startMapId;model.path=arrayListOf();model.selectedId=null;model.trying=false
                 refresh();status.text=label(R.string.free_flick_template_hint)
-            }.show()
+            }.show().dismissOnDestroy(viewLifecycleOwner)
     }
     private fun installSelectors() {
         keyPicker.onKeySelected={ key ->
@@ -347,6 +348,7 @@ class PopupMapEditorFragment : Fragment() {
         })
         panel.addView(button(label(R.string.popup_new_map)) {dialog.dismiss();newMap()})
         dialog.show()
+        dialog.dismissOnDestroy(viewLifecycleOwner)
     }
     private fun showProperties() {
         properties.removeAllViews()
@@ -474,6 +476,7 @@ class PopupMapEditorFragment : Fragment() {
             }
         }}
         dialog.show()
+        dialog.dismissOnDestroy(viewLifecycleOwner)
     }
     private fun showMapMenu(it: View?) {
         val menu=PopupMenu(requireContext(),it ?: mapButton)
@@ -494,15 +497,15 @@ class PopupMapEditorFragment : Fragment() {
             val name=input.text.toString().trim()
             if(name.isEmpty() || config.maps.any {it.id!=page.id && it.name==name}) input.error=label(R.string.popup_name_required)
             else {change(config.withMap(page.copy(name=name)),true);dialog.dismiss()}
-        }};dialog.show()
+        }};dialog.show();dialog.dismissOnDestroy(viewLifecycleOwner)
     }
     private fun deleteMap() {
         if(page.id==config.startMapId) {Toast.makeText(requireContext(),R.string.popup_start_delete,Toast.LENGTH_LONG).show();return}
         val references=config.maps.flatMap { source -> source.regions.filter {it.action.type==PopupActionType.SWITCH && it.action.targetMapId==page.id}.map {"${source.name} ／ ${it.displayLabel()}"} }
-        if(references.isNotEmpty()) {MaterialAlertDialogBuilder(requireContext()).setMessage(label(R.string.popup_used)+"\n\n"+references.joinToString("\n")).setPositiveButton(android.R.string.ok,null).show();return}
+        if(references.isNotEmpty()) {MaterialAlertDialogBuilder(requireContext()).setMessage(label(R.string.popup_used)+"\n\n"+references.joinToString("\n")).setPositiveButton(android.R.string.ok,null).show().dismissOnDestroy(viewLifecycleOwner);return}
         MaterialAlertDialogBuilder(requireContext()).setMessage(R.string.popup_delete_confirm).setNegativeButton(R.string.popup_cancel,null).setPositiveButton(R.string.popup_delete) {_,_->
             model.change(config.copy(maps=config.maps.filterNot {it.id==page.id}));model.mapId=config.startMapId;model.path=arrayListOf();model.selectedId=null;refresh()
-        }.show()
+        }.show().dismissOnDestroy(viewLifecycleOwner)
     }
     private fun closeEditor() {
         if (customKey) (parentFragment as? androidx.fragment.app.DialogFragment)?.dismiss()
@@ -531,6 +534,6 @@ class PopupMapEditorFragment : Fragment() {
         MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.popup_unsaved)
             .setPositiveButton(R.string.popup_save) {_,_->if(save()) next()}
             .setNegativeButton(R.string.popup_discard) {_,_->next()}
-            .setNeutralButton(R.string.popup_cancel,null).show()
+            .setNeutralButton(R.string.popup_cancel,null).show().dismissOnDestroy(viewLifecycleOwner)
     }
 }

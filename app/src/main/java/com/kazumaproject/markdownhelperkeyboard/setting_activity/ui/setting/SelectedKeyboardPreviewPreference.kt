@@ -42,6 +42,15 @@ internal class SelectedKeyboardPreviewPreference(
 
     fun reload() = carousel?.reload()
 
+    fun releaseView() {
+        carousel = null
+    }
+
+    override fun onDetached() {
+        carousel = null
+        super.onDetached()
+    }
+
     companion object {
         const val KEY = "settings_selected_keyboard_preview"
     }

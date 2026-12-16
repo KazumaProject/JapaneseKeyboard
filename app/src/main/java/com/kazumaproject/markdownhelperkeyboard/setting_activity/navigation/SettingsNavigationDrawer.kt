@@ -20,6 +20,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.tabs.TabLayout
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDetach
 
 /** Editing stays inside the drawer. Names come from the destination catalog. */
 internal class SettingsNavigationDrawer(
@@ -50,7 +51,9 @@ internal class SettingsNavigationDrawer(
         setOnClickListener {
             MaterialAlertDialogBuilder(context).setMessage(R.string.settings_navigation_reset_confirm)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.settings_navigation_reset) { _, _ -> store.save(store.defaults); render() }.show()
+                .setPositiveButton(R.string.settings_navigation_reset) { _, _ -> store.save(store.defaults); render() }
+                .show()
+                .dismissOnDetach(this@SettingsNavigationDrawer)
         }
     }
     private val drag = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN, 0) {
@@ -147,7 +150,9 @@ internal class SettingsNavigationDrawer(
         MaterialAlertDialogBuilder(context).setTitle(R.string.settings_navigation_add)
             .setItems(choices.map { it.title }.toTypedArray()) { _, index ->
                 store.save(replace(config, keys(config) + choices[index].key)); render()
-            }.setNegativeButton(android.R.string.cancel, null).show()
+            }.setNegativeButton(android.R.string.cancel, null)
+            .show()
+            .dismissOnDetach(this)
     }
     private inner class Rows : RecyclerView.Adapter<Rows.Holder>() {
         var entries = mutableListOf<SettingsNavigationItem>()

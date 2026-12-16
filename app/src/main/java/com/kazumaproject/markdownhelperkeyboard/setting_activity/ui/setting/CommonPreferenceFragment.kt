@@ -26,6 +26,7 @@ import com.google.android.material.color.DynamicColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.CandidateReadingSizeLimits
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.CinematicWaveSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectQuality
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectType
@@ -1203,7 +1204,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
             }
             positiveButton(android.R.string.ok)
             negativeButton(android.R.string.cancel)
-        }
+        }.dismissOnDestroy(viewLifecycleOwner)
     }
 
     @SuppressLint("CheckResult")
@@ -1226,7 +1227,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
             }
             positiveButton(android.R.string.ok)
             negativeButton(android.R.string.cancel)
-        }
+        }.dismissOnDestroy(viewLifecycleOwner)
     }
 
     @SuppressLint("CheckResult")
@@ -1273,7 +1274,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
             }
             positiveButton(android.R.string.ok)
             negativeButton(android.R.string.cancel)
-        }
+        }.dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun updateKeySoundVolumeSummary(value: Int) {
@@ -1340,6 +1341,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
             }
         }
         dialog.show()
+        dialog.dismissOnDestroy(viewLifecycleOwner)
     }
 
 }

@@ -5,9 +5,11 @@ import android.content.Context
 import android.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.toColorInt
+import androidx.lifecycle.LifecycleOwner
 import com.afollestad.materialdialogs.MaterialDialog
 import com.afollestad.materialdialogs.color.colorChooser
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 
 /** Shared by the theme and candidate appearance editors. */
 @SuppressLint("CheckResult")
@@ -15,6 +17,7 @@ internal fun showKeyboardThemeColorPicker(
     context: Context,
     initialColor: Int,
     onReset: (() -> Unit)? = null,
+    lifecycleOwner: LifecycleOwner? = context as? LifecycleOwner,
     onColorSelected: (Int) -> Unit,
 ) {
     val palette = intArrayOf(
@@ -45,5 +48,5 @@ internal fun showKeyboardThemeColorPicker(
         if (onReset != null) {
             neutralButton(R.string.reset_to_default) { onReset() }
         }
-    }
+    }.dismissOnDestroy(lifecycleOwner)
 }

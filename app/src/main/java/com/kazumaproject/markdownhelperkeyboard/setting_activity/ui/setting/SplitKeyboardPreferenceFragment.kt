@@ -1,7 +1,9 @@
 package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
 import android.os.Bundle
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.ListPreference
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.*
@@ -45,12 +47,14 @@ class SplitKeyboardPreferenceFragment : AsyncPreferenceFragment() {
             value = SplitKeyboardSettings(preferenceManager.sharedPreferences!!).editPlacement.name
         }
         viewLifecycleOwner.lifecycleScope.launch {
-            repository.getLayouts().collect { layouts ->
-                SplitSlot.entries.forEach { slot ->
-                    findPreference<ListPreference>(SplitKeyboardSettings.customKey(slot))?.apply {
-                        entries = layouts.map { it.name }.toTypedArray()
-                        entryValues = layouts.map { it.stableId }.toTypedArray()
-                        isEnabled = layouts.isNotEmpty()
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                repository.getLayouts().collect { layouts ->
+                    SplitSlot.entries.forEach { slot ->
+                        findPreference<ListPreference>(SplitKeyboardSettings.customKey(slot))?.apply {
+                            entries = layouts.map { it.name }.toTypedArray()
+                            entryValues = layouts.map { it.stableId }.toTypedArray()
+                            isEnabled = layouts.isNotEmpty()
+                        }
                     }
                 }
             }

@@ -20,6 +20,8 @@ import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.gson.Gson
@@ -76,7 +78,7 @@ class RomajiMapFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             repository.createDefaultMapIfNotExist()
         }
 
@@ -108,7 +110,7 @@ class RomajiMapFragment : Fragment() {
                 }
             },
             onActivateClicked = { map ->
-                lifecycleScope.launch { repository.setActiveMap(map.id) }
+                viewLifecycleOwner.lifecycleScope.launch { repository.setActiveMap(map.id) }
             },
             onEditClicked = { map ->
                 showEditDialog(map)
@@ -155,9 +157,11 @@ class RomajiMapFragment : Fragment() {
     }
 
     private fun observeMaps() {
-        lifecycleScope.launch {
-            repository.getAllMaps().collect { maps ->
-                romajiMapAdapter.submitList(maps)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                repository.getAllMaps().collect { maps ->
+                    romajiMapAdapter.submitList(maps)
+                }
             }
         }
     }
@@ -196,6 +200,7 @@ class RomajiMapFragment : Fragment() {
             }
             .setNegativeButton(getString(R.string.cancel_string), null)
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun showDeleteConfirmationDialog(map: RomajiMapEntity) {
@@ -203,10 +208,11 @@ class RomajiMapFragment : Fragment() {
             .setTitle(getString(R.string.delete_keymap_dialog_title))
             .setMessage("「${map.name}」${getString(R.string.confirm_to_delete_text)}")
             .setPositiveButton(getString(R.string.delete_string)) { _, _ ->
-                lifecycleScope.launch { repository.delete(map) }
+                viewLifecycleOwner.lifecycleScope.launch { repository.delete(map) }
             }
             .setNegativeButton(getString(R.string.cancel_string), null)
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun launchExportFilePicker() {
@@ -227,8 +233,8 @@ class RomajiMapFragment : Fragment() {
     }
 
     private fun exportRomajiMaps(uri: Uri) {
-        lifecycleScope.launch {
-            binding.progressBar.isVisible = true
+        viewLifecycleOwner.lifecycleScope.launch {
+            _binding?.progressBar?.isVisible = true
             val mapsToExport = repository.getAllMaps().first().filter { it.isDeletable }
             if (mapsToExport.isEmpty()) {
                 Toast.makeText(
@@ -236,7 +242,7 @@ class RomajiMapFragment : Fragment() {
                     getString(R.string.no_export_keymap_string),
                     Toast.LENGTH_SHORT
                 ).show()
-                binding.progressBar.isVisible = false
+                _binding?.progressBar?.isVisible = false
                 return@launch
             }
             try {
@@ -258,14 +264,14 @@ class RomajiMapFragment : Fragment() {
                     Toast.LENGTH_SHORT
                 ).show()
             } finally {
-                binding.progressBar.isVisible = false
+                _binding?.progressBar?.isVisible = false
             }
         }
     }
 
     private fun importRomajiMaps(uri: Uri) {
-        lifecycleScope.launch {
-            binding.progressBar.isVisible = true
+        viewLifecycleOwner.lifecycleScope.launch {
+            _binding?.progressBar?.isVisible = true
             try {
                 val jsonString = requireContext().contentResolver.openInputStream(uri)?.use {
                     it.reader(Charsets.UTF_8).readText()
@@ -297,7 +303,7 @@ class RomajiMapFragment : Fragment() {
                     Toast.LENGTH_LONG
                 ).show()
             } finally {
-                binding.progressBar.isVisible = false
+                _binding?.progressBar?.isVisible = false
             }
         }
     }

@@ -27,6 +27,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryItem
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ItemType
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentClipboardHistoryBinding
@@ -157,6 +158,7 @@ class ClipboardHistoryFragment : Fragment() {
                         .show()
                 }
                 .show()
+                .dismissOnDestroy(viewLifecycleOwner)
         }
     }
 
@@ -183,7 +185,11 @@ class ClipboardHistoryFragment : Fragment() {
                 } ?: Toast.makeText(context, getString(R.string.failed_share), Toast.LENGTH_SHORT)
                     .show()
             }
+            .setOnDismissListener {
+                imageView.setImageDrawable(null)
+            }
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun shareImage(bitmap: Bitmap) {
@@ -310,6 +316,7 @@ class ClipboardHistoryFragment : Fragment() {
             }
             .setNegativeButton(getString(R.string.cancel_string), null)
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     override fun onDestroyView() {

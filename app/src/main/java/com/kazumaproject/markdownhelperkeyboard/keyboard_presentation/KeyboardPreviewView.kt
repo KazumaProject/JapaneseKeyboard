@@ -425,30 +425,43 @@ internal class KeyboardPreviewView(
             owned.releases.add { imageView.setImageDrawable(null) }
         }
         if (video.isNotBlank()) {
-            val player = ExoPlayer.Builder(context).build().apply {
-                repeatMode = Player.REPEAT_MODE_ALL; volume = 0f
-                videoScalingMode = androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
-                val maximum = when (AppPreference.keyboard_background_video_quality) { "low" -> 640 to 360; "medium" -> 1280 to 720; else -> Int.MAX_VALUE to Int.MAX_VALUE }
-                trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSize(maximum.first, maximum.second).build()
-                setMediaItem(MediaItem.fromUri(video)); prepare(); playWhenReady = playbackActive
-            }
-            binding.root.background?.alpha = 0
-            binding.suggestionViewParent.background?.alpha = 0
-            binding.candidateTabLayout.background?.alpha = 0
-            binding.shortcutToolbarRecyclerview.setBackgroundColor(Color.TRANSPARENT)
-            owned.players.add(player)
-            val videoView = binding.inflateKeyboardBackgroundVideo().apply {
-                this.player = player; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM; isVisible = true
-            }
-            owned.releases.add { videoView.player = null; player.release() }
-            player.addListener(object : Player.Listener {
-                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    if (isAttachedToWindow && player in players()) {
-                        android.util.Log.e("KeyboardPreview", "Background video is unavailable", error)
-                        showUnavailable()
+            var createdPlayer: ExoPlayer? = null
+            var registeredRelease = false
+            try {
+                val player = ExoPlayer.Builder(context.applicationContext).build().also { createdPlayer = it }.apply {
+                    repeatMode = Player.REPEAT_MODE_ALL; volume = 0f
+                    videoScalingMode = androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+                    val maximum = when (AppPreference.keyboard_background_video_quality) { "low" -> 640 to 360; "medium" -> 1280 to 720; else -> Int.MAX_VALUE to Int.MAX_VALUE }
+                    trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSize(maximum.first, maximum.second).build()
+                    setMediaItem(MediaItem.fromUri(video)); prepare(); playWhenReady = playbackActive
+                }
+                binding.root.background?.alpha = 0
+                binding.suggestionViewParent.background?.alpha = 0
+                binding.candidateTabLayout.background?.alpha = 0
+                binding.shortcutToolbarRecyclerview.setBackgroundColor(Color.TRANSPARENT)
+                owned.players.add(player)
+                val videoView = binding.inflateKeyboardBackgroundVideo().apply {
+                    this.player = player; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM; isVisible = true
+                }
+                owned.releases.add { videoView.player = null; player.release() }
+                registeredRelease = true
+                player.addListener(object : Player.Listener {
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        if (isAttachedToWindow && player in players()) {
+                            android.util.Log.e("KeyboardPreview", "Background video is unavailable", error)
+                            showUnavailable()
+                        }
+                    }
+                })
+            } catch (t: Throwable) {
+                if (!registeredRelease) {
+                    createdPlayer?.let {
+                        owned.players.remove(it)
+                        runCatching { it.release() }
                     }
                 }
-            })
+                throw t
+            }
         }
     }
 

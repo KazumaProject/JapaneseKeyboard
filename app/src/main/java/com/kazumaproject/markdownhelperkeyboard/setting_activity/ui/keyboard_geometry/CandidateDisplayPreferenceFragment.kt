@@ -287,7 +287,11 @@ class CandidateDisplayPreferenceFragment : CommonPreferenceFragment() {
     }
 
     private fun showColorDialog(key: String) {
-        showKeyboardThemeColorPicker(requireContext(), getColor(key)) { color ->
+        showKeyboardThemeColorPicker(
+            context = requireContext(),
+            initialColor = getColor(key),
+            lifecycleOwner = viewLifecycleOwner,
+        ) { color ->
             saveColor(key, color)
             syncDependencies()
             refreshPreview()

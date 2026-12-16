@@ -709,5 +709,11 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         initialColor: Int,
         onReset: (() -> Unit)? = null,
         onColorSelected: (Int) -> Unit,
-    ) = showKeyboardThemeColorPicker(requireContext(), initialColor, onReset, onColorSelected)
+    ) = showKeyboardThemeColorPicker(
+        context = requireContext(),
+        initialColor = initialColor,
+        onReset = onReset,
+        lifecycleOwner = viewLifecycleOwner,
+        onColorSelected = onColorSelected,
+    )
 }

@@ -5,12 +5,15 @@ import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
 import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.LifecycleOwner
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 
 internal class GemmaFloatingRuleEditor(
     private val context: Context,
     private val settings: GemmaFloatingSettings,
     private val changed: () -> Unit,
+    private val lifecycleOwner: LifecycleOwner? = context as? LifecycleOwner,
 ) {
     fun show() {
         val rules = settings.rules
@@ -24,9 +27,11 @@ internal class GemmaFloatingRuleEditor(
                         else AlertDialog.Builder(context).setTitle(R.string.gemma_floating_delete)
                             .setMessage(context.getString(R.string.gemma_floating_delete_confirm, rule.name))
                             .setNegativeButton(android.R.string.cancel, null)
-                            .setPositiveButton(android.R.string.ok) { _, _ -> settings.delete(rule); changed() }.show()
-                    }.show()
-            }.setNegativeButton(android.R.string.cancel, null).show()
+                            .setPositiveButton(android.R.string.ok) { _, _ -> settings.delete(rule); changed() }
+                            .show()
+                            .dismissOnDestroy(lifecycleOwner)
+                    }.show().dismissOnDestroy(lifecycleOwner)
+            }.setNegativeButton(android.R.string.cancel, null).show().dismissOnDestroy(lifecycleOwner)
     }
 
     private fun edit(rule: GemmaFloatingRule?) {
@@ -66,5 +71,6 @@ internal class GemmaFloatingRuleEditor(
             }
         }
         dialog.show()
+        dialog.dismissOnDestroy(lifecycleOwner)
     }
 }

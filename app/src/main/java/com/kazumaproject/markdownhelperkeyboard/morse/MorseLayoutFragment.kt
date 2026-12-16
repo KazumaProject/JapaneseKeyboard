@@ -13,6 +13,7 @@ import androidx.appcompat.app.AlertDialog
 import com.google.android.material.materialswitch.MaterialSwitch
 import androidx.fragment.app.Fragment
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import com.kazumaproject.morse_keyboard.MorseControl
 import com.kazumaproject.morse_keyboard.MorseControlLayout
 import com.kazumaproject.morse_keyboard.MorseControlPlacement
@@ -81,7 +82,7 @@ class MorseLayoutFragment : Fragment() {
                 if (target < 0) { rows.add(mutableListOf()); target = rows.lastIndex }
                 selected = unused[index]; rows[target].add(selected)
                 save(layout.copy(rows = rows))
-            }.show()
+            }.show().dismissOnDestroy(viewLifecycleOwner)
         } })
         _reverse = MaterialSwitch(context).apply { setText(R.string.morse_reverse_title); setOnCheckedChangeListener { _, checked ->
             store.saveReverse(checked); render()
@@ -96,7 +97,7 @@ class MorseLayoutFragment : Fragment() {
                         layout.rows.single().chunked((layout.rows.single().size + 1) / 2) else layout.rows
                     dialog.dismiss()
                     save(layout.copy(rows = rows, abovePads = position == MorseControlPlacement.TOP, placement = position))
-                }.show()
+                }.show().dismissOnDestroy(viewLifecycleOwner)
         } }
         body.addView(reverse, LinearLayout.LayoutParams(-1,dp(56)))
         body.addView(placement, LinearLayout.LayoutParams(-1,dp(56)))

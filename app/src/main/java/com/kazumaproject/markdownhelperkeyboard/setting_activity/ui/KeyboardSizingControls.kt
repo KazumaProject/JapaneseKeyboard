@@ -10,6 +10,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDetach
 
 internal enum class SizingField { CENTER, GUIDE, SMALL_KEY, WIDTH, HEIGHT, ICON, SPECIAL, SPECIAL_WIDTH, SPECIAL_HEIGHT }
 internal data class KeyboardSizingValues(
@@ -148,7 +149,9 @@ internal class KeyboardSizingControls(
             MaterialAlertDialogBuilder(root.context)
                 .setTitle(R.string.sizing_reset_all).setMessage(R.string.sizing_reset_message)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.sizing_reset) { _, _ -> reset(null); reload() }.show()
+                .setPositiveButton(R.string.sizing_reset) { _, _ -> reset(null); reload() }
+                .show()
+                .dismissOnDetach(root)
         }
         reload()
     }

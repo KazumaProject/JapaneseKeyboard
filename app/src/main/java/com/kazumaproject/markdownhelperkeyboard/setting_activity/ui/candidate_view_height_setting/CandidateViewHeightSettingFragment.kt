@@ -5,7 +5,9 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardTrialSession
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardTrialDialog
@@ -143,9 +145,11 @@ class CandidateViewHeightSettingFragment : Fragment() {
             })
         }, android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.TOP))
         viewLifecycleOwner.lifecycleScope.launch {
-            KeyboardTrialSession.candidates.collect { result ->
-                previewCandidates = result?.candidates.orEmpty()
-                if (isCandidateListVisible) suggestionAdapter.suggestions = previewCandidates
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                KeyboardTrialSession.candidates.collect { result ->
+                    previewCandidates = result?.candidates.orEmpty()
+                    if (isCandidateListVisible) suggestionAdapter.suggestions = previewCandidates
+                }
             }
         }
 

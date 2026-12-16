@@ -14,7 +14,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.getSystemService
 import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.button.MaterialButton
@@ -79,8 +81,10 @@ internal class KeyboardTrialDialog : BottomSheetDialogFragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
-            KeyboardTrialSession.unavailable.collect { unavailable ->
-                if (unavailable) editor?.error = getString(R.string.keyboard_preview_unavailable)
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                KeyboardTrialSession.unavailable.collect { unavailable ->
+                    if (unavailable) editor?.error = getString(R.string.keyboard_preview_unavailable)
+                }
             }
         }
     }

@@ -24,6 +24,8 @@ import androidx.core.widget.addTextChangedListener
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.textfield.TextInputEditText
@@ -172,16 +174,18 @@ class DictionaryLearnFragment : Fragment() {
 
     private fun observeDictionaryData() {
         viewLifecycleOwner.lifecycleScope.launch {
-            learnRepository.all().collectLatest { data ->
-                allLearnItems = data.groupBy { it.input }.toSortedMap(compareBy { it })
-                    .map { (key, value) ->
-                        key to value.sortedWith(
-                            compareByDescending<LearnEntity> { it.isPhrase }
-                                .thenBy { it.score }
-                                .thenByDescending { it.lastUsedAt }
-                        )
-                    }
-                applyLearnDictionaryFilter()
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                learnRepository.all().collectLatest { data ->
+                    allLearnItems = data.groupBy { it.input }.toSortedMap(compareBy { it })
+                        .map { (key, value) ->
+                            key to value.sortedWith(
+                                compareByDescending<LearnEntity> { it.isPhrase }
+                                    .thenBy { it.score }
+                                    .thenByDescending { it.lastUsedAt }
+                            )
+                        }
+                    applyLearnDictionaryFilter()
+                }
             }
         }
     }
@@ -204,6 +208,7 @@ class DictionaryLearnFragment : Fragment() {
             }
             .setNegativeButton(getString(R.string.cancel_string), null)
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun applyLearnDictionaryFilter() {
@@ -311,20 +316,21 @@ class DictionaryLearnFragment : Fragment() {
             .setTitle(getString(R.string.reset_learning_dictionary_dialog_title))
             .setMessage(getString(R.string.reset_learning_dictionary_dialog_message))
             .setPositiveButton(getString(R.string.delete_all)) { _, _ ->
-                lifecycleScope.launch { deleteAll() }
+                viewLifecycleOwner.lifecycleScope.launch { deleteAll() }
             }
             .setNegativeButton(getString(R.string.cancel_string), null)
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun exportLearnedData(uri: Uri) {
-        lifecycleScope.launch {
-            binding.progressBarLearnDictionaryFragment.isVisible = true
+        viewLifecycleOwner.lifecycleScope.launch {
+            _binding?.progressBarLearnDictionaryFragment?.isVisible = true
             val wordsToExport = learnRepository.all().first()
             if (wordsToExport.isEmpty()) {
                 Toast.makeText(context, "エクスポートする単語がありません", Toast.LENGTH_SHORT)
                     .show()
-                binding.progressBarLearnDictionaryFragment.isVisible = false
+                _binding?.progressBarLearnDictionaryFragment?.isVisible = false
                 return@launch
             }
             try {
@@ -351,14 +357,14 @@ class DictionaryLearnFragment : Fragment() {
                     Toast.LENGTH_SHORT
                 ).show()
             } finally {
-                binding.progressBarLearnDictionaryFragment.isVisible = false
+                _binding?.progressBarLearnDictionaryFragment?.isVisible = false
             }
         }
     }
 
     private fun importLearnedData(uri: Uri) {
-        lifecycleScope.launch {
-            binding.progressBarLearnDictionaryFragment.isVisible = true
+        viewLifecycleOwner.lifecycleScope.launch {
+            _binding?.progressBarLearnDictionaryFragment?.isVisible = true
             try {
                 val jsonString = requireContext().contentResolver.openInputStream(uri)?.use {
                     it.reader(Charsets.UTF_8).readText()
@@ -384,13 +390,13 @@ class DictionaryLearnFragment : Fragment() {
                     Toast.LENGTH_LONG
                 ).show()
             } finally {
-                binding.progressBarLearnDictionaryFragment.isVisible = false
+                _binding?.progressBarLearnDictionaryFragment?.isVisible = false
             }
         }
     }
 
     private fun showEditDeleteDialog(input: String, output: String) {
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val entity = learnRepository.findLearnDataByInputAndOutput(input, output)
             if (entity == null) {
                 Toast.makeText(
@@ -444,6 +450,7 @@ class DictionaryLearnFragment : Fragment() {
                     )
                 }
                 .show()
+                .dismissOnDestroy(viewLifecycleOwner)
 
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setTextColor(
@@ -476,34 +483,37 @@ class DictionaryLearnFragment : Fragment() {
         newScore: Int,
         isManualScore: Boolean,
     ) {
-        lifecycleScope.launch {
-            binding.progressBarLearnDictionaryFragment.isVisible = true
-            val updatedEntity = originalEntity.copy(
-                input = newInput,
-                out = newOutput,
-                score = newScore,
-                isManualScore = isManualScore,
-            )
-            when (learnRepository.updateSafely(updatedEntity)) {
-                LearnUpdateResult.Updated -> {
-                    Toast.makeText(context, getString(R.string.updated_string), Toast.LENGTH_SHORT)
-                        .show()
-                }
+        viewLifecycleOwner.lifecycleScope.launch {
+            _binding?.progressBarLearnDictionaryFragment?.isVisible = true
+            try {
+                val updatedEntity = originalEntity.copy(
+                    input = newInput,
+                    out = newOutput,
+                    score = newScore,
+                    isManualScore = isManualScore,
+                )
+                when (learnRepository.updateSafely(updatedEntity)) {
+                    LearnUpdateResult.Updated -> {
+                        Toast.makeText(context, getString(R.string.updated_string), Toast.LENGTH_SHORT)
+                            .show()
+                    }
 
-                LearnUpdateResult.Duplicate -> {
-                    Toast.makeText(
-                        context,
-                        getString(R.string.duplicate_item_exists),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+                    LearnUpdateResult.Duplicate -> {
+                        Toast.makeText(
+                            context,
+                            getString(R.string.duplicate_item_exists),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
 
-                LearnUpdateResult.Error -> {
-                    Toast.makeText(context, getString(R.string.update_failed), Toast.LENGTH_SHORT)
-                        .show()
+                    LearnUpdateResult.Error -> {
+                        Toast.makeText(context, getString(R.string.update_failed), Toast.LENGTH_SHORT)
+                            .show()
+                    }
                 }
+            } finally {
+                _binding?.progressBarLearnDictionaryFragment?.isVisible = false
             }
-            binding.progressBarLearnDictionaryFragment.isVisible = false
         }
     }
 
@@ -515,11 +525,16 @@ class DictionaryLearnFragment : Fragment() {
                 .setMessage(message)
                 .setPositiveButton(getString(R.string.yes_string)) { _, _ ->
                     viewLifecycleOwner.lifecycleScope.launch {
-                        binding.progressBarLearnDictionaryFragment.isVisible = true
-                        positiveAction()
-                        binding.progressBarLearnDictionaryFragment.isVisible = false
+                        _binding?.progressBarLearnDictionaryFragment?.isVisible = true
+                        try {
+                            positiveAction()
+                        } finally {
+                            _binding?.progressBarLearnDictionaryFragment?.isVisible = false
+                        }
                     }
-                }.setNegativeButton(getString(R.string.no_string), null).show()
+                }.setNegativeButton(getString(R.string.no_string), null)
+                .show()
+                .dismissOnDestroy(viewLifecycleOwner)
 
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             .setTextColor(

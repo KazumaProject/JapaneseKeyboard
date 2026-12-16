@@ -31,6 +31,7 @@ import com.google.gson.reflect.TypeToken
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.DictionaryWordInput
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentUserDictionaryBinding
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.adapter.UserWordAdapter
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWord
@@ -157,6 +158,7 @@ class UserDictionaryFragment : Fragment() {
             }
             .setNegativeButton(getString(R.string.cancel_string), null)
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun exportWords(uri: Uri) {
@@ -246,6 +248,7 @@ class UserDictionaryFragment : Fragment() {
                 launchOtherDictFilePicker()
             }
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun importOtherDict(uri: Uri, format: OtherDictFormat) {
@@ -554,8 +557,10 @@ class UserDictionaryFragment : Fragment() {
                     }
                     .setNegativeButton(getString(R.string.cancel_string), null)
                     .show()
+                    .dismissOnDestroy(viewLifecycleOwner)
             }
             .show()
+            .dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun hideKeyboardAndClearFocus() {

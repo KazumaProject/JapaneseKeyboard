@@ -41,7 +41,10 @@ import androidx.core.view.isVisible
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
 import androidx.navigation.fragment.findNavController
 import androidx.preference.PreferenceManager
 import com.kazumaproject.custom_keyboard.data.KeyboardLayout
@@ -546,17 +549,20 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
             }
         }
         dialog.show()
+        dialog.dismissOnDestroy(viewLifecycleOwner)
     }
 
     private fun observeCustomLayouts() {
         viewLifecycleOwner.lifecycleScope.launch {
-            repository.getLayouts().catch { showCustomError() }.collectLatest { updated ->
-                layouts = updated
-                val remembered = if (AppPreference.remember_last_custom_keyboard_preference == true) AppPreference.last_used_custom_keyboard_stable_id else null
-                selectedCustomId = selectedCustomId?.takeIf { selected -> updated.any { it.stableId == selected } }
-                    ?: remembered?.takeIf { selected -> updated.any { it.stableId == selected } } ?: updated.firstOrNull()?.stableId
-                renderCustomChooser()
-                loadSelectedCustom()
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                repository.getLayouts().catch { showCustomError() }.collectLatest { updated ->
+                    layouts = updated
+                    val remembered = if (AppPreference.remember_last_custom_keyboard_preference == true) AppPreference.last_used_custom_keyboard_stable_id else null
+                    selectedCustomId = selectedCustomId?.takeIf { selected -> updated.any { it.stableId == selected } }
+                        ?: remembered?.takeIf { selected -> updated.any { it.stableId == selected } } ?: updated.firstOrNull()?.stableId
+                    renderCustomChooser()
+                    loadSelectedCustom()
+                }
             }
         }
     }
@@ -591,9 +597,11 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
             return
         }
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
-            repository.getFullLayout(selected.layoutId).catch { showCustomError() }.collectLatest { layout ->
-                customLayout = repository.convertLayout(layout)
-                if (initialized) { handles.isVisible = editMode != null; updatePreview(); buildBody() }
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                repository.getFullLayout(selected.layoutId).catch { showCustomError() }.collectLatest { layout ->
+                    customLayout = repository.convertLayout(layout)
+                    if (initialized) { handles.isVisible = editMode != null; updatePreview(); buildBody() }
+                }
             }
         }
     }

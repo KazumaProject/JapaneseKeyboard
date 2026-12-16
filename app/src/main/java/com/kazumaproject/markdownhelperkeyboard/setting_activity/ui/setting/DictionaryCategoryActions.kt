@@ -4,6 +4,8 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.util.dismissOnDestroy
+import androidx.lifecycle.LifecycleOwner
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.ClassifiedDictionaries
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 
@@ -47,6 +49,7 @@ internal class DictionaryCategoryActions(
                             }
                             .setNegativeButton(android.R.string.cancel, null)
                             .show()
+                            .dismissOnDestroy(context as? LifecycleOwner)
                         true
                     }
                 }
