@@ -192,6 +192,10 @@ class GraphBuilder {
     @Volatile
     private var cachedGraph: CachedGraph? = null
 
+    fun clearCaches() {
+        cachedGraph = null
+    }
+
     fun createSessionState(): SessionState = SessionState()
 
     private var systemUserYomiTrie: LOUDSWithTermId? = null

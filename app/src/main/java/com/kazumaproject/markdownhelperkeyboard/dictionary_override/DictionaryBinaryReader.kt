@@ -454,6 +454,21 @@ class DictionaryBinaryReader @Inject constructor(
         return compactBundledSystemDictionary()?.get(CompactDictionaryKind.SYSTEM)
     }
 
+    fun releaseReverseSystemIndexCache() {
+        synchronized(compactReverseSystemLock) {
+            compactReverseSystemIndexCache = null
+            compactReverseSystemIndexLoadAttempted = false
+        }
+    }
+
+    fun releaseClassifiedCache() {
+        synchronized(compactClassifiedLock) {
+            compactClassifiedCache = null
+            compactClassifiedBufferCache = null
+            compactClassifiedBufferLoadAttempted = false
+        }
+    }
+
     fun loadCompactReverseSystemIndex(): ReverseDictionaryIndex? {
         if (resolver.shouldUseOverride(DictionaryFileKey.SYSTEM_TANGO) ||
             resolver.shouldUseOverride(DictionaryFileKey.SYSTEM_YOMI) ||
@@ -787,8 +802,15 @@ class DictionaryBinaryReader @Inject constructor(
         )
         private val ZIP_SIGNATURE = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
 
-        fun openZipAwareObject(input: InputStream, debugName: String): ObjectInputStream =
-            ObjectInputStream(BufferedInputStream(openZipAwareRaw(input, debugName)))
+        fun openZipAwareObject(input: InputStream, debugName: String): ObjectInputStream {
+            val raw = openZipAwareRaw(input, debugName)
+            return try {
+                ObjectInputStream(BufferedInputStream(raw))
+            } catch (t: Throwable) {
+                runCatching { raw.close() }
+                throw t
+            }
+        }
 
         fun openZipAwareText(input: InputStream, debugName: String): BufferedReader =
             BufferedReader(InputStreamReader(openZipAwareRaw(input, debugName), Charsets.UTF_8))
@@ -810,12 +832,18 @@ class DictionaryBinaryReader @Inject constructor(
             buffered.reset()
             if (read == ZIP_SIGNATURE.size && header.contentEquals(ZIP_SIGNATURE)) {
                 val zipInputStream = ZipInputStream(buffered)
-                var entry = zipInputStream.nextEntry
-                while (entry != null && entry.isDirectory) {
-                    entry = zipInputStream.nextEntry
+                val entrySize = try {
+                    var entry = zipInputStream.nextEntry
+                    while (entry != null && entry.isDirectory) {
+                        entry = zipInputStream.nextEntry
+                    }
+                    require(entry != null) { "No readable entry found in $debugName" }
+                    entry.size.takeIf { it >= 0L }
+                } catch (t: Throwable) {
+                    runCatching { zipInputStream.close() }
+                    throw t
                 }
-                require(entry != null) { "No readable entry found in $debugName" }
-                return block(zipInputStream, entry.size.takeIf { it >= 0L })
+                return block(zipInputStream, entrySize)
             }
             return block(buffered, rawByteSize)
         }

@@ -901,6 +901,11 @@ object ConverterNativeBridge {
         val ngramRuleScorerIdentity: Any? = null,
     ) : AutoCloseable {
         private val handleLock = ReentrantReadWriteLock()
+        private var trackedHandleRef: OwnedNativeHandleRef? = trackOwnedNativeHandle(
+            owner = this,
+            handle = handle,
+            releaser = { nativeReleaseConversionSession(it) },
+        )
 
         val isValid: Boolean
             get() = handle != 0L && isAvailable && systemDictGeneration.get() == dictGeneration
@@ -1419,12 +1424,17 @@ object ConverterNativeBridge {
         override fun close() {
             if (handle == 0L) return
             setCancelRevision(Long.MAX_VALUE)
-            handleLock.write {
-                val h = handle
+            val (h, trackedRef) = handleLock.write {
+                val existingHandle = handle
                 handle = 0L
-                if (h != 0L && loaded) {
-                    nativeReleaseConversionSession(h)
-                }
+                val ref = trackedHandleRef
+                trackedHandleRef = null
+                existingHandle to ref
+            }
+            if (trackedRef != null) {
+                releaseTrackedNativeHandle(trackedRef)
+            } else if (h != 0L && loaded) {
+                nativeReleaseConversionSession(h)
             }
         }
     }

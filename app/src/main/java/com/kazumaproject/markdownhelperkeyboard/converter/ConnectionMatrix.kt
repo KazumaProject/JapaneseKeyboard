@@ -58,6 +58,8 @@ object ConnectionMatrix {
         @Volatile
         private var cachedNativeHandle: Long = 0L
 
+        private var trackedNativeHandleRef: ConverterNativeBridge.OwnedNativeHandleRef? = null
+
         override val isNativeHandleReleased: Boolean
             get() = nativeHandleReleased
 
@@ -68,23 +70,35 @@ object ConnectionMatrix {
                 synchronized(this) {
                     if (nativeHandleReleased) return 0L
                     if (nativeHandleInitialized) return cachedNativeHandle
-                    cachedNativeHandle = runCatching {
+                    val handle = runCatching {
                         ConverterNativeBridge.nativeCreateDenseConnectionMatrix(connectionIds, matrixSize)
                     }.getOrDefault(0L)
+                    cachedNativeHandle = handle
+                    if (handle != 0L) {
+                        trackedNativeHandleRef = ConverterNativeBridge.trackOwnedNativeHandle(
+                            owner = this,
+                            handle = handle,
+                            releaser = { ConverterNativeBridge.nativeReleaseConnectionMatrix(it) },
+                        )
+                    }
                     nativeHandleInitialized = true
                     return cachedNativeHandle
                 }
             }
 
         override fun releaseNativeHandle() {
-            val handleToRelease = synchronized(this) {
+            val (handleToRelease, trackedRef) = synchronized(this) {
                 nativeHandleReleased = true
                 nativeHandleInitialized = true
                 val h = cachedNativeHandle
                 cachedNativeHandle = 0L
-                h
+                val ref = trackedNativeHandleRef
+                trackedNativeHandleRef = null
+                h to ref
             }
-            if (handleToRelease != 0L && ConverterNativeBridge.isNativeLibraryLoaded) {
+            if (trackedRef != null) {
+                ConverterNativeBridge.releaseTrackedNativeHandle(trackedRef)
+            } else if (handleToRelease != 0L && ConverterNativeBridge.isNativeLibraryLoaded) {
                 runCatching { ConverterNativeBridge.nativeReleaseConnectionMatrix(handleToRelease) }
             }
         }
@@ -136,6 +150,8 @@ object ConnectionMatrix {
         @Volatile
         private var cachedNativeHandle: Long = 0L
 
+        private var trackedNativeHandleRef: ConverterNativeBridge.OwnedNativeHandleRef? = null
+
         override val isNativeHandleReleased: Boolean
             get() = nativeHandleReleased
 
@@ -166,6 +182,13 @@ object ConnectionMatrix {
                         0L
                     }
                     cachedNativeHandle = handle
+                    if (handle != 0L) {
+                        trackedNativeHandleRef = ConverterNativeBridge.trackOwnedNativeHandle(
+                            owner = this,
+                            handle = handle,
+                            releaser = { ConverterNativeBridge.nativeReleaseConnectionMatrix(it) },
+                        )
+                    }
                     nativeHandleInitialized = true
                     if (handle != 0L && !ConverterNativeBridge.keepJavaCopiesForTest) {
                         // Release duplicate Java copies atomically now that C++ owns the compact matrix.
@@ -176,14 +199,18 @@ object ConnectionMatrix {
             }
 
         override fun releaseNativeHandle() {
-            val handleToRelease = synchronized(this) {
+            val (handleToRelease, trackedRef) = synchronized(this) {
                 nativeHandleReleased = true
                 nativeHandleInitialized = true
                 val h = cachedNativeHandle
                 cachedNativeHandle = 0L
-                h
+                val ref = trackedNativeHandleRef
+                trackedNativeHandleRef = null
+                h to ref
             }
-            if (handleToRelease != 0L && ConverterNativeBridge.isNativeLibraryLoaded) {
+            if (trackedRef != null) {
+                ConverterNativeBridge.releaseTrackedNativeHandle(trackedRef)
+            } else if (handleToRelease != 0L && ConverterNativeBridge.isNativeLibraryLoaded) {
                 runCatching { ConverterNativeBridge.nativeReleaseConnectionMatrix(handleToRelease) }
             }
         }

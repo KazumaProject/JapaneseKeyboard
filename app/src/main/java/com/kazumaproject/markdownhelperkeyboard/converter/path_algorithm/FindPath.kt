@@ -169,6 +169,10 @@ class FindPath(
     @Volatile
     private var forwardDpCache: ForwardDpCache? = null
 
+    fun clearCaches() {
+        forwardDpCache = null
+    }
+
     fun createSessionState(): SessionState = SessionState()
 
     internal class PathQueueElement {
@@ -180,6 +184,12 @@ class FindPath(
         var outputPathId: Int = 0
         var sourceMask: Int = 0
         var insertionOrder: Long = 0
+
+        fun clearRefs(placeholderNode: Node) {
+            node = placeholderNode
+            nodeId = -1
+            next = null
+        }
 
         fun set(
             node: Node,
@@ -417,12 +427,42 @@ class FindPath(
 
         private val queueElementPool = ArrayList<PathQueueElement>()
         private var queueElementCount = 0
+        private var nextNodeId = 0
         var requiredSuffixNodeCount: Int = 0
             private set
         var stateRejectionCount: Int = 0
             private set
         var expansionCacheHitCount: Int = 0
         var expansionCacheMissCount: Int = 0
+
+        private fun clearQueueElementPoolRefs(shrinkIfOversized: Boolean) {
+            if (shrinkIfOversized && queueElementPool.size > QUEUE_ELEMENT_POOL_SHRINK_THRESHOLD) {
+                queueElementPool.clear()
+                queueElementPool.trimToSize()
+                return
+            }
+            for (i in 0 until queueElementPool.size) {
+                queueElementPool[i].clearRefs(BOS)
+            }
+        }
+
+        private fun pruneStaleNodeIds(graph: MutableMap<Int, MutableList<Node>>) {
+            if (nodeIds.isEmpty()) return
+            var liveNodeCount = 1 // BOS
+            graph.values.forEach { liveNodeCount += it.size }
+            if (nodeIds.size <= liveNodeCount) return
+            val liveNodes = IdentityHashMap<Node, Boolean>(liveNodeCount * 2)
+            liveNodes[BOS] = java.lang.Boolean.TRUE
+            graph.values.forEach { nodes ->
+                nodes.forEach { node -> liveNodes[node] = java.lang.Boolean.TRUE }
+            }
+            val iterator = nodeIds.entries.iterator()
+            while (iterator.hasNext()) {
+                if (!liveNodes.containsKey(iterator.next().key)) {
+                    iterator.remove()
+                }
+            }
+        }
 
         fun begin(
             graph: MutableMap<Int, MutableList<Node>>,
@@ -432,19 +472,27 @@ class FindPath(
             mozcSegmenter: MozcSegmenter?,
             boundaryMode: MozcBoundaryMode?,
         ) {
-            queue.clear()
-            bestBackwardCostByState.clear()
-            bestSplitCostsByState.clear()
-            charPathArena.reset()
+            queue.shrinkIfOversized()
+            bestBackwardCostByState.shrinkIfOversized()
+            bestSplitCostsByState.shrinkIfOversized()
+            charPathArena.shrinkIfOversized()
+            splitNodeIds.clear()
+            splitNodeIdByKey.clear()
             queueElementCount = 0
             stateRejectionCount = 0
             expansionCacheHitCount = 0
             expansionCacheMissCount = 0
             if (!preserveNodeIds) {
                 nodeIds.clear()
-                expansionCache.reset()
+                nextNodeId = 0
+                expansionCache.reset(shrink = true)
+                val oversizedPool = queueElementPool.size > QUEUE_ELEMENT_POOL_SHRINK_THRESHOLD
                 queueElementPool.clear()
+                if (oversizedPool) {
+                    queueElementPool.trimToSize()
+                }
             } else {
+                clearQueueElementPoolRefs(shrinkIfOversized = true)
                 // Expansion keys include the predecessor-list identity. A one-character append
                 // replaces the restored frontier list, while older pruned lists retain their
                 // identity, so only the changed frontier and new suffix miss the cache.
@@ -457,17 +505,21 @@ class FindPath(
                 boundaryMode = boundaryMode,
             )
             requiredSuffixNodeCount = ngramRuleScorer.requiredSuffixNodeCount
-            if (!nodeIds.containsKey(BOS)) nodeIds[BOS] = nodeIds.size
+            if (!nodeIds.containsKey(BOS)) nodeIds[BOS] = nextNodeId++
             graph.values.forEach { nodes ->
                 nodes.forEach { node ->
-                    if (!nodeIds.containsKey(node)) nodeIds[node] = nodeIds.size
+                    if (!nodeIds.containsKey(node)) nodeIds[node] = nextNodeId++
                 }
+            }
+            if (preserveNodeIds) {
+                pruneStaleNodeIds(graph)
             }
         }
 
         fun reset() {
             queue.shrinkIfOversized()
             nodeIds.clear()
+            nextNodeId = 0
             splitNodeIds.clear()
             splitNodeIdByKey.clear()
             bestBackwardCostByState.shrinkIfOversized()
@@ -483,14 +535,21 @@ class FindPath(
         }
 
         fun discardInFlightWork() {
-            queue.clear()
-            bestBackwardCostByState.clear()
-            bestSplitCostsByState.clear()
-            charPathArena.reset()
+            queue.shrinkIfOversized()
+            bestBackwardCostByState.shrinkIfOversized()
+            bestSplitCostsByState.shrinkIfOversized()
+            charPathArena.shrinkIfOversized()
+            splitNodeIds.clear()
+            splitNodeIdByKey.clear()
+            clearQueueElementPoolRefs(shrinkIfOversized = true)
             queueElementCount = 0
             stateRejectionCount = 0
             expansionCacheHitCount = 0
             expansionCacheMissCount = 0
+        }
+
+        companion object {
+            private const val QUEUE_ELEMENT_POOL_SHRINK_THRESHOLD = 4_096
         }
 
         fun queueElementCount(): Int = queueElementCount

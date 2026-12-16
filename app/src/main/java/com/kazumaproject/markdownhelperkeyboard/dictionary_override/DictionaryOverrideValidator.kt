@@ -63,8 +63,15 @@ class DictionaryOverrideValidator @Inject constructor() {
 }
 
 private object DictionaryBinaryReaderForValidation {
-    fun openObject(input: java.io.InputStream, debugName: String) =
-        java.io.ObjectInputStream(BufferedInputStream(openRaw(input, debugName)))
+    fun openObject(input: java.io.InputStream, debugName: String): java.io.ObjectInputStream {
+        val raw = openRaw(input, debugName)
+        return try {
+            java.io.ObjectInputStream(BufferedInputStream(raw))
+        } catch (t: Throwable) {
+            runCatching { raw.close() }
+            throw t
+        }
+    }
 
     fun openText(input: java.io.InputStream, debugName: String) =
         openRaw(input, debugName).bufferedReader(Charsets.UTF_8)
@@ -77,12 +84,17 @@ private object DictionaryBinaryReaderForValidation {
         buffered.reset()
         if (read == 4 && header.contentEquals(byteArrayOf(0x50, 0x4B, 0x03, 0x04))) {
             val zipInputStream = java.util.zip.ZipInputStream(buffered)
-            var entry = zipInputStream.nextEntry
-            while (entry != null && entry.isDirectory) {
-                entry = zipInputStream.nextEntry
+            try {
+                var entry = zipInputStream.nextEntry
+                while (entry != null && entry.isDirectory) {
+                    entry = zipInputStream.nextEntry
+                }
+                require(entry != null) { "No readable entry found in $debugName" }
+                return zipInputStream
+            } catch (t: Throwable) {
+                runCatching { zipInputStream.close() }
+                throw t
             }
-            require(entry != null) { "No readable entry found in $debugName" }
-            return zipInputStream
         }
         return buffered
     }

@@ -55,7 +55,10 @@ class UserDictionaryRepository @Inject constructor(
             if (cachedRev == rev) return map
         }
         val snapshot = getConversionSnapshot()
-        if (snapshot.isEmpty()) return emptyMap()
+        if (snapshot.isEmpty()) {
+            surfaceToReadingsCache = null
+            return emptyMap()
+        }
         val result = HashMap<String, MutableList<String>>()
         for (bucket in snapshot.values) {
             for (word in bucket) {
@@ -218,10 +221,17 @@ class UserDictionaryRepository @Inject constructor(
         }
     }
 
+    fun clearTransientCaches() {
+        synchronized(snapshotStateLock) {
+            surfaceToReadingsCache = null
+        }
+    }
+
     private fun invalidateConversionSnapshot() {
         synchronized(snapshotStateLock) {
             conversionRevisionCounter.incrementAndGet()
             conversionSnapshot = null
+            surfaceToReadingsCache = null
         }
     }
 

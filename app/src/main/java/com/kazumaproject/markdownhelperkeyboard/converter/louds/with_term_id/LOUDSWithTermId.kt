@@ -1828,7 +1828,7 @@ class LOUDSWithTermId {
         val baseCh = KanaFlickLayout.baseOf(ch)
         val key = KanaFlickLayout.keyOf(baseCh) ?: return listOf(
             TypoCandidate(ch, TypoCategory.Exact)
-        ).also { cache[ch] = it }
+        )
 
         val out = ArrayList<TypoCandidate>(20)
 

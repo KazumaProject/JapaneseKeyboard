@@ -1804,6 +1804,24 @@ class KanaKanjiEngine {
             cachedActiveClassified = null
             classifiedStateGeneration += 1L
         }
+        dictionaryBinaryReader?.releaseClassifiedCache()
+    }
+
+    fun clearReadingEstimatorCache() {
+        synchronized(this) {
+            cachedReadingEstimator = null
+        }
+        dictionaryBinaryReader?.releaseReverseSystemIndexCache()
+    }
+
+    fun clearTransientCaches() {
+        clearReadingEstimatorCache()
+        if (::findPath.isInitialized) {
+            findPath.clearCaches()
+        }
+        if (::graphBuilder.isInitialized) {
+            graphBuilder.clearCaches()
+        }
     }
 
     private fun loadClassifiedDictionaries(reader: DictionaryBinaryReader): Map<DictionaryCategory, TripleDictionaryData> =
@@ -2108,6 +2126,7 @@ class KanaKanjiEngine {
             classifiedDictionaries = newClassified
             loadedClassifiedState = LoadedClassifiedState(newClassified, newClassifiedIndex)
             cachedActiveClassified = null
+            cachedReadingEstimator = null
             appliedOverrideRevision = revisionToApply
             mozcDictionaryActive = newMozcDictionaryActive
             initialOptionalDictionaryStateLoaded = true
@@ -2146,6 +2165,7 @@ class KanaKanjiEngine {
             classifiedDictionaries = newClassified
             loadedClassifiedState = LoadedClassifiedState(newClassified, newClassifiedIndex)
             cachedActiveClassified = null
+            cachedReadingEstimator = null
             appliedOverrideRevision = revisionToApply
             initialOptionalDictionaryStateLoaded = true
             classifiedStateGeneration += 1L
@@ -2499,18 +2519,26 @@ class KanaKanjiEngine {
             return
         }
 
-        val tangoTrie = ObjectInputStream(BufferedInputStream(FileInputStream(tangoFile))).use {
-            LOUDS().readExternalNotCompress(it)
+        val tangoTrie = FileInputStream(tangoFile).use { fis ->
+            ObjectInputStream(BufferedInputStream(fis)).use {
+                LOUDS().readExternalNotCompress(it)
+            }
         }
-        val yomiTrie = ObjectInputStream(BufferedInputStream(FileInputStream(yomiFile))).use {
-            LOUDSWithTermId().readExternalNotCompress(it)
+        val yomiTrie = FileInputStream(yomiFile).use { fis ->
+            ObjectInputStream(BufferedInputStream(fis)).use {
+                LOUDSWithTermId().readExternalNotCompress(it)
+            }
         }
         val tokenArray = TokenArray()
-        ObjectInputStream(BufferedInputStream(FileInputStream(tokenFile))).use {
-            tokenArray.readExternal(it)
+        FileInputStream(tokenFile).use { fis ->
+            ObjectInputStream(BufferedInputStream(fis)).use {
+                tokenArray.readExternal(it)
+            }
         }
-        ObjectInputStream(BufferedInputStream(FileInputStream(posTableFile))).use {
-            tokenArray.readPOSTable(it)
+        FileInputStream(posTableFile).use { fis ->
+            ObjectInputStream(BufferedInputStream(fis)).use {
+                tokenArray.readPOSTable(it)
+            }
         }
 
         val dictionary = TripleDictionaryData(
