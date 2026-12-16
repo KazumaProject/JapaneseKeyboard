@@ -1,0 +1,395 @@
+package com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input
+
+import android.content.ContextWrapper
+import android.view.ContextThemeWrapper
+import android.view.LayoutInflater
+import android.view.View
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.InputConnection
+import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.core.domain.state.InputMode
+import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
+import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
+import com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService
+import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.Mockito
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicBoolean
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class VoiceKeyboardSpaceConversionTest {
+
+    @Test
+    fun japaneseModeSpaceKeyCyclesCandidatesAndEnterCommitsSelected() {
+        val committed = mutableListOf<String>()
+        var lastComposing = ""
+        val fakeIc = object : BaseInputConnection(
+            View(ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = ""
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        // Deliberately leave currentInputModeForSession as English to verify Voice JA overrides it.
+        setField(service, "currentInputModeForSession", InputMode.ModeEnglish)
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+
+        val candidates = listOf(
+            Candidate(string = "科学", type = 1, length = 2u, score = 100, yomi = "かがく", fullLength = 2),
+            Candidate(string = "化学", type = 1, length = 2u, score = 101, yomi = "かがく", fullLength = 2),
+        )
+        val adapter = SuggestionAdapter().apply { suggestions = candidates }
+        setField(service, "suggestionAdapter", adapter)
+        setField(service, "currentCandidateStripInput", "科学")
+        setField(
+            service,
+            "activeVoiceCandidateSession",
+            VoiceCandidateSession(
+                generationToken = 1L,
+                surfaceText = "科学",
+                nBestTexts = listOf("科学"),
+                language = "ja-JP",
+                estimatedReading = "かがく",
+            ),
+        )
+        @Suppress("UNCHECKED_CAST")
+        val mutableInput = getField(service, "_inputString") as MutableStateFlow<String>
+        mutableInput.value = "科学"
+
+        val voiceView = VoiceKeyboardView(themedCtx)
+        IMEService::class.java
+            .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, voiceView)
+
+        // First Space tap enters conversion mode and highlights candidate #0 ("科学").
+        voiceView.listener!!.onSpaceClick()
+        assertTrue(committed.isEmpty())
+        assertTrue((getField(service, "isHenkan") as AtomicBoolean).get())
+        assertEquals("科学", lastComposing)
+
+        // Second Space tap advances to candidate #1 ("化学").
+        voiceView.listener!!.onSpaceClick()
+        assertTrue(committed.isEmpty())
+        assertEquals("化学", lastComposing)
+
+        // Enter commits the highlighted candidate ("化学").
+        voiceView.listener!!.onEnterClick()
+        assertEquals(listOf("化学"), committed)
+        assertEquals("", (getField(service, "_inputString") as StateFlow<*>).value)
+    }
+
+    @Test
+    fun englishModeSpaceKeyCommitsComposingAndInsertsSpace() {
+        val committed = mutableListOf<String>()
+        var composing = ""
+        val fakeIc = object : BaseInputConnection(
+            View(ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composing = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun finishComposingText(): Boolean {
+                if (composing.isNotEmpty()) {
+                    committed.add(composing)
+                    composing = ""
+                }
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composing = ""
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "en-US")
+        @Suppress("UNCHECKED_CAST")
+        val mutableInput = getField(service, "_inputString") as MutableStateFlow<String>
+        mutableInput.value = "hello"
+        service.setComposingText("hello", 1)
+
+        val voiceView = VoiceKeyboardView(themedCtx)
+        IMEService::class.java
+            .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, voiceView)
+
+        voiceView.listener!!.onSpaceClick()
+        assertFalse((getField(service, "isHenkan") as AtomicBoolean).get())
+        assertEquals(listOf("hello", " "), committed)
+    }
+
+    @Test
+    fun japaneseModeSpaceKeyAtStartOfComposingPromotesTailAndConverts() {
+        val committed = mutableListOf<String>()
+        var lastComposing = ""
+        val fakeIc = object : BaseInputConnection(
+            View(ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = ""
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+
+        val candidates = listOf(
+            Candidate(string = "科学", type = 1, length = 3u, score = 100, yomi = "かがく", fullLength = 3),
+            Candidate(string = "化学", type = 1, length = 3u, score = 101, yomi = "かがく", fullLength = 3),
+        )
+        val engine = Mockito.mock(
+            com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine::class.java,
+            Mockito.withSettings().defaultAnswer { invocation ->
+                when (invocation.method.name) {
+                    "estimateReadingFromSurface" ->
+                        com.kazumaproject.markdownhelperkeyboard.converter.reverse.EstimatedReadingResult(
+                            reading = "かがく",
+                            containsEstimatedKanji = true,
+                            hadUnknownKanji = false,
+                        )
+                    "getCandidates" -> candidates
+                    else -> Mockito.RETURNS_DEFAULTS.answer(invocation)
+                }
+            },
+        )
+        val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .complete(engine)
+        setField(service, "userDictionaryRepository", userDictRepo)
+
+        val adapter = SuggestionAdapter().apply {
+            suggestions = listOf(
+                Candidate(string = "科学", type = 1, length = 2u, score = 100, yomi = "かがく", fullLength = 2),
+                Candidate(string = "化学", type = 1, length = 2u, score = 101, yomi = "かがく", fullLength = 2),
+            )
+        }
+        setField(service, "suggestionAdapter", adapter)
+        setField(service, "currentCandidateStripInput", "科学")
+        @Suppress("UNCHECKED_CAST")
+        val mutableInput = getField(service, "_inputString") as MutableStateFlow<String>
+        mutableInput.value = "科学"
+        @Suppress("UNCHECKED_CAST")
+        val tailRef = getField(service, "stringInTail") as java.util.concurrent.atomic.AtomicReference<String>
+
+        val voiceView = VoiceKeyboardView(themedCtx)
+        IMEService::class.java
+            .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, voiceView)
+
+        // Move cursor to the start of "科学" by pressing Left twice -> input="", tail="科学"
+        voiceView.listener!!.onCursorLeftStep()
+        voiceView.listener!!.onCursorLeftStep()
+        assertEquals("", mutableInput.value)
+        assertEquals("科学", tailRef.get())
+
+        // Press Convert (Space) first time -> promotes tail, fetches candidates, and enters Henkan
+        voiceView.listener!!.onSpaceClick()
+        assertEquals("科学", mutableInput.value)
+        assertEquals("", tailRef.get())
+        awaitVoiceCandidateJobOnMainLooper(service)
+        assertTrue((getField(service, "isHenkan") as AtomicBoolean).get())
+        assertEquals("科学", lastComposing)
+
+        // Press Convert (Space) second time -> advances to candidate #1 ("化学")
+        voiceView.listener!!.onSpaceClick()
+        assertEquals("化学", lastComposing)
+        assertTrue(committed.isEmpty())
+    }
+
+    @Test
+    fun switchingToEnglishDuringAsyncOnDemandConversionDoesNotEnterJapaneseHenkan() {
+        var lastComposing = ""
+        val fakeIc = object : BaseInputConnection(
+            View(ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = text?.toString().orEmpty()
+                return true
+            }
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+
+        val engine = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine::class.java)
+        val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        kotlinx.coroutines.runBlocking {
+            Mockito.`when`(engine.estimateReadingFromSurface("科学", userDictRepo)).thenAnswer {
+                started.complete(Unit)
+                kotlinx.coroutines.runBlocking { gate.await() }
+                com.kazumaproject.markdownhelperkeyboard.converter.reverse.EstimatedReadingResult(
+                    reading = "かがく",
+                    containsEstimatedKanji = true,
+                    hadUnknownKanji = false,
+                )
+            }
+        }
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .complete(engine)
+        setField(service, "userDictionaryRepository", userDictRepo)
+        setField(service, "suggestionAdapter", SuggestionAdapter())
+        setField(service, "currentCandidateStripInput", "")
+
+        @Suppress("UNCHECKED_CAST")
+        val mutableInput = getField(service, "_inputString") as MutableStateFlow<String>
+        mutableInput.value = "科学"
+        @Suppress("UNCHECKED_CAST")
+        val tailRef = getField(service, "stringInTail") as java.util.concurrent.atomic.AtomicReference<String>
+
+        val voiceView = VoiceKeyboardView(themedCtx)
+        IMEService::class.java
+            .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, voiceView)
+
+        // 1. Trigger on-demand conversion in JA mode while no candidates exist yet
+        voiceView.listener!!.onSpaceClick()
+        val startDeadline = System.nanoTime() + 3_000_000_000L
+        while (!started.isCompleted && System.nanoTime() < startDeadline) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            Thread.sleep(5)
+        }
+        assertTrue("Expected async voice conversion to start", started.isCompleted)
+
+        // 2. Switch language directly to EN-US BEFORE async fetch completes (exercises completion guard
+        //    even if the job wasn't cancelled yet), AND verify onLanguageToggleClick also exits Henkan.
+        setField(service, "voiceKeyboardLanguage", "en-US")
+        gate.complete(Unit)
+        awaitVoiceCandidateJobOnMainLooper(service)
+
+        // Must remain in English mode with isHenkan=false, and Left cursor must move into tail!
+        assertFalse((getField(service, "isHenkan") as AtomicBoolean).get())
+        voiceView.listener!!.onCursorLeftStep()
+        assertEquals("科", mutableInput.value)
+        assertEquals("学", tailRef.get())
+
+        // 3. Also verify toggling language from JA -> EN while already in isHenkan exits Henkan
+        //    and restores editor composing text in sync with inputString + tail.
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+        (getField(service, "isHenkan") as AtomicBoolean).set(true)
+        lastComposing = "化学"
+        voiceView.listener!!.onLanguageToggleClick()
+        assertEquals("en-US", getField(service, "voiceKeyboardLanguage"))
+        assertFalse((getField(service, "isHenkan") as AtomicBoolean).get())
+        assertEquals("科学", lastComposing)
+    }
+
+    private fun awaitVoiceCandidateJobOnMainLooper(service: IMEService) {
+        val job = getField(service, "voiceCandidateJob") as? kotlinx.coroutines.Job ?: return
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (!job.isCompleted && System.nanoTime() < deadline) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            Thread.sleep(5)
+        }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertTrue("Timed out waiting for voiceCandidateJob", job.isCompleted)
+    }
+
+    private fun createAttachedService(
+        themedCtx: ContextThemeWrapper,
+        fakeIc: InputConnection,
+    ): IMEService {
+        AppPreference.init(themedCtx)
+        val rawService = IMEService()
+        ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(rawService, themedCtx)
+        setField(rawService, "appPreference", AppPreference)
+        setField(
+            rawService,
+            "composingTextArbiter",
+            ComposingTextArbiter(
+                writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
+                finishComposingText = { fakeIc.finishComposingText() },
+            ),
+        )
+        val service = Mockito.spy(rawService)
+        Mockito.doReturn(fakeIc).`when`(service).currentInputConnection
+        return service
+    }
+
+    private fun getField(service: IMEService, name: String): Any? = IMEService::class.java
+        .getDeclaredField(name).apply { isAccessible = true }.get(service)
+
+    private fun setField(service: IMEService, name: String, value: Any) {
+        IMEService::class.java.getDeclaredField(name).apply { isAccessible = true }.set(service, value)
+    }
+}

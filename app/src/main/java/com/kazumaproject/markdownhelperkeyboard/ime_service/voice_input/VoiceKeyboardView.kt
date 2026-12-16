@@ -116,6 +116,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
     private var currentState: VoiceKeyboardRenderState = VoiceKeyboardRenderState()
     private var fontSnapshot: KeyboardFontSnapshot = KeyboardFontApplicator.processSnapshot
     private var compactWidth: Boolean = false
+    private var spaceConversionMode: Boolean = false
 
     // Active repeat runnable for Delete / Cursor Left / Cursor Right
     private var activeRepeatRunnable: Runnable? = null
@@ -733,6 +734,37 @@ class VoiceKeyboardView @JvmOverloads constructor(
         enterIcon.setColorFilter(currentPalette.primaryButtonText)
     }
 
+    fun setSpaceConversionMode(enabled: Boolean) {
+        val changed = spaceConversionMode != enabled
+        spaceConversionMode = enabled
+        spaceBarIcon.setImageResource(
+            if (enabled) CoreR.drawable.henkan else CoreR.drawable.baseline_space_bar_24,
+        )
+        spaceBarIcon.setColorFilter(currentPalette.secondaryButtonIcon)
+        spaceSlideKey.contentDescription = context.getString(
+            if (enabled) R.string.voice_keyboard_convert_cd else R.string.voice_keyboard_space_slide_label,
+        )
+        if (changed) {
+            updateSpaceIconMetrics()
+        }
+    }
+
+    private fun updateSpaceIconMetrics() {
+        (spaceBarIcon.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            if (spaceConversionMode) {
+                lp.width = if (compactWidth) dp(24) else dp(30)
+                lp.height = if (compactWidth) dp(17) else dp(20)
+            } else {
+                val iconSize = if (compactWidth) dp(20) else dp(24)
+                lp.width = iconSize
+                lp.height = iconSize
+            }
+            lp.marginStart = if (compactWidth) dp(2) else dp(6)
+            lp.marginEnd = if (compactWidth) dp(2) else dp(6)
+            spaceBarIcon.layoutParams = lp
+        }
+    }
+
     fun applyPalette(palette: VoiceInputPalette) {
         currentPalette = palette
 
@@ -992,13 +1024,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
                 icon.layoutParams = lp
             }
         }
-        (spaceBarIcon.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            lp.width = keyIconSize
-            lp.height = keyIconSize
-            lp.marginStart = if (compactWidth) dp(2) else dp(6)
-            lp.marginEnd = if (compactWidth) dp(2) else dp(6)
-            spaceBarIcon.layoutParams = lp
-        }
+        updateSpaceIconMetrics()
         val micSize = if (compactWidth) dp(42) else dp(56)
         val rippleSize = if (compactWidth) dp(48) else dp(64)
         val holderSize = if (compactWidth) dp(56) else dp(78)
