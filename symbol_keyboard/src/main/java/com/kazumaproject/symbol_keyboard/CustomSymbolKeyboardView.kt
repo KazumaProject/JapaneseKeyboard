@@ -1149,13 +1149,33 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         return Color.argb(a, r, g, b)
     }
 
-    override fun onDetachedFromWindow() {
-        super.onDetachedFromWindow()
+    private fun dismissTransientPopupsAndCallbacks() {
         deleteLongPressRunnable?.let(deleteLongPressHandler::removeCallbacks)
         deleteLongPressHandler.removeCallbacksAndMessages(null)
         skinTonePopup?.dismiss()
         skinTonePopup = null
         clipboardAdapter.dismissActivePopupMenu()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility != View.VISIBLE || !isShown) {
+            dismissTransientPopupsAndCallbacks()
+        }
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != View.VISIBLE) {
+            dismissTransientPopupsAndCallbacks()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        dismissTransientPopupsAndCallbacks()
+        pagingJob?.cancel()
+        pagingJob = null
     }
 
     fun release() {

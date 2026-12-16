@@ -1043,10 +1043,13 @@ class FlickKeyboardView @JvmOverloads constructor(
 
         val newView: View
         if (needsNewView) {
+            viewToDynamicKeyInfo.remove(oldView)
+            oldView.setOnTouchListener(null)
             newView = createKeyView(newKeyData)
             newView.layoutParams = oldView.layoutParams
             removeViewAt(info.index)
             addView(newView, info.index)
+            viewToDynamicKeyInfo[newView] = info
         } else {
             Log.d("FlickKeyboardView", "updateDynamicKey: Updating View for $keyId")
             newView = oldView
@@ -4161,20 +4164,20 @@ class FlickKeyboardView @JvmOverloads constructor(
         doubleTapActionDispatcher.cancel()
         cancelTextPreview()
         cancelTrackedTouchState()
+        cancelInputControllers()
         super.onDetachedFromWindow()
         listener?.onLongPressActionCanceled(KeyAction.Cancel)
-        cancelInputControllers()
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if (changedView == this && visibility != View.VISIBLE) {
+        if (visibility != View.VISIBLE || !isShown) {
             doubleTapActionDispatcher.cancel()
             cancelTextPreview()
             cancelTrackedTouchState()
             cancelInputControllers()
             listener?.onLongPressActionCanceled(KeyAction.Cancel)
-        } else if (changedView == this && visibility == View.VISIBLE) {
+        } else if (isShown) {
             restoreInputControllersIfNeeded()
         }
     }

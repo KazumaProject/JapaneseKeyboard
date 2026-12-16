@@ -110,6 +110,7 @@ class CrossFlickInputController(
     var listener: CrossFlickListener? = null
     internal var aboveKeyPopup: AboveKeyFlickPopup? = null
 
+    private var attachedView: View? = null
     private var popupOverlayHostProvider: (() -> View?)? = null
 
     private var inputMode: InputMode = InputMode.ACTION
@@ -210,6 +211,9 @@ class CrossFlickInputController(
         activeGestureConfig = null
         restoreOriginalButtonText()
         dismissAllPopups(clearDirectionalCache = true)
+        attachedView?.setOnTouchListener(null)
+        attachedView = null
+        anchorView = null
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -220,6 +224,10 @@ class CrossFlickInputController(
         textMap = emptyMap()
         longPressTextMap = emptyMap()
         invalidateDirectionalPopupCache()
+        if (attachedView !== view) {
+            attachedView?.setOnTouchListener(null)
+            attachedView = view
+        }
         view.setOnTouchListener { v, event -> handleTouchEvent(v, event) }
     }
 
@@ -236,6 +244,10 @@ class CrossFlickInputController(
         longPressTextMap = longPressMap
         flickActionMap = emptyMap()
         invalidateDirectionalPopupCache()
+        if (attachedView !== view) {
+            attachedView?.setOnTouchListener(null)
+            attachedView = view
+        }
         view.setOnTouchListener { v, event -> handleTouchEvent(v, event) }
     }
 

@@ -61,7 +61,7 @@ class PopupMapInputController(
     private var guideHost: PopupMapGuideHost? = null
     private var fingerPosition: Pair<Float,Float>? = null
     fun setOptions(value: PopupMapInputOptions) {
-        if (inputOptions != value) { cancel(); inputOptions = value }
+        if (inputOptions != value) { end(true); inputOptions = value }
     }
     private fun sample(x: Float, y: Float) {
         val active=session ?: return
@@ -96,6 +96,11 @@ class PopupMapInputController(
 
     @SuppressLint("ClickableViewAccessibility")
     fun attach(view: View) {
+        if (anchor !== view) {
+            anchor?.removeOnAttachStateChangeListener(attachmentListener)
+            anchor?.setOnTouchListener(null)
+            observingAttachment = false
+        }
         anchor = view
         observeAttachment(view)
         view.setOnTouchListener { _, event ->
@@ -239,6 +244,11 @@ class PopupMapInputController(
     fun cancel() {
         end(true)
         anchor?.removeOnAttachStateChangeListener(attachmentListener)
-        observingAttachment=false
+        anchor?.setOnTouchListener(null)
+        observingAttachment = false
+        anchor = null
+        popup = null
+        content = null
+        guideHost = null
     }
 }

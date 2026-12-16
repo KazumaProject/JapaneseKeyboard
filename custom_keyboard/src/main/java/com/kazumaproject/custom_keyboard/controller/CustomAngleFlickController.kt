@@ -79,6 +79,7 @@ class CustomAngleFlickController(
         isTouchable = false
     }
 
+    private var attachedView: View? = null
     private var anchorView: View? = null
     private var initialTouchX = 0f
     private var initialTouchY = 0f
@@ -167,6 +168,9 @@ class CustomAngleFlickController(
         activeGestureConfig = null
         hidePopup()
         controllerScope.cancel()
+        attachedView?.setOnTouchListener(null)
+        attachedView = null
+        anchorView = null
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -181,6 +185,10 @@ class CustomAngleFlickController(
         currentMapIndex = 0
         updateEffectiveRangesForMap(keyMaps[currentMapIndex])
         updateMapSwitchLabelState()
+        if (attachedView !== button) {
+            attachedView?.setOnTouchListener(null)
+            attachedView = button
+        }
         button.setOnTouchListener { v, event ->
             handleTouchEvent(v, event)
         }

@@ -692,12 +692,12 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         super.onVisibilityChanged(changedView, visibility)
         if (visibility != View.VISIBLE || !isShown) {
             dismissKeyPreview(defer = false)
-            if (changedView == this) {
-                notifyQwertyTouchCanceledForActivePointers(KeyTouchCancelReason.ViewHidden)
-                setCursorMode(false)
-                clearAllPressed()
-                cancelQwertyGlideCandidate(notify = true)
-            }
+            dismissVariationPopup(defer = false)
+            cancelAllLongPressJobs()
+            notifyQwertyTouchCanceledForActivePointers(KeyTouchCancelReason.ViewHidden)
+            setCursorMode(false)
+            clearAllPressed()
+            cancelQwertyGlideCandidate(notify = true)
         }
     }
 
@@ -705,7 +705,19 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         super.onWindowVisibilityChanged(visibility)
         if (visibility != View.VISIBLE) {
             dismissKeyPreview(defer = false)
+            dismissVariationPopup(defer = false)
+            cancelAllLongPressJobs()
+            notifyQwertyTouchCanceledForActivePointers(KeyTouchCancelReason.ViewHidden)
+            clearAllPressed()
+            cancelQwertyGlideCandidate(notify = true)
         }
+    }
+
+    private fun cancelAllLongPressJobs() {
+        for (i in 0 until longPressJobs.size()) {
+            longPressJobs.valueAt(i)?.cancel()
+        }
+        longPressJobs.clear()
     }
 
     private fun startStateCollectors() {

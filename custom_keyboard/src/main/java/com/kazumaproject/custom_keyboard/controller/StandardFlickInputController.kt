@@ -62,6 +62,7 @@ class StandardFlickInputController(
     var listener: StandardFlickListener? = null
     private var popupWindowAnchorProvider: (() -> View?)? = null
     private var characterMap: Map<FlickDirection, String> = emptyMap()
+    private var attachedView: View? = null
     private var anchorView: View? = null
     private var segmentedDrawable: SegmentedBackgroundDrawable? = null
 
@@ -145,6 +146,10 @@ class StandardFlickInputController(
 
         this.characterMap = completeMap
         this.segmentedDrawable = drawable
+        if (attachedView !== button) {
+            attachedView?.setOnTouchListener(null)
+            attachedView = button
+        }
         button.setOnTouchListener { v, event ->
             handleTouchEvent(v, event)
         }
@@ -295,8 +300,12 @@ class StandardFlickInputController(
             popupWindow.dismiss()
         }
         val guide = skinGuidePopup
-        if (guide?.isShowing != true) {
+        if (guide == null) {
             unregisterSkinGuide()
+            return
+        }
+        if (!guide.isShowing) {
+            dismissSkinGuideImmediately()
             return
         }
 
@@ -376,6 +385,8 @@ class StandardFlickInputController(
         listener?.onCanceled()
         activeGestureConfig = null
         dismissPopup()
+        attachedView?.setOnTouchListener(null)
+        attachedView = null
         anchorView = null
     }
 

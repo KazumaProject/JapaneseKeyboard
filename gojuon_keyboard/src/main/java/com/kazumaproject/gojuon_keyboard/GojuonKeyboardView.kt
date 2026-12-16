@@ -102,6 +102,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -131,10 +132,11 @@ class GojuonKeyboardView @JvmOverloads constructor(
     private val pointerPopups = mutableMapOf<Int, PointerPopups>()
     private var popupPointerId: Int? = null
     private var longPressPresentationShown = false
-    private val independentTouches: IndependentKeyTouchDispatcher by lazy {
+    private val independentTouchScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val independentTouchesLazy = lazy {
         IndependentKeyTouchDispatcher(
             view = this,
-            scope = CoroutineScope(Dispatchers.Main + SupervisorJob()),
+            scope = independentTouchScope,
             hitTest = ::pressedKeyByMotionEvent,
             threshold = { flickThresholdPx },
             thresholdShape = { flickThresholdShape },
@@ -164,6 +166,8 @@ class GojuonKeyboardView @JvmOverloads constructor(
             restore = ::restoreIndependentTouches
         )
     }
+    private val independentTouches: IndependentKeyTouchDispatcher
+        get() = independentTouchesLazy.value
 
     private var inputModeChangedListener: ((InputMode) -> Unit)? = null
 
@@ -1085,6 +1089,9 @@ class GojuonKeyboardView @JvmOverloads constructor(
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (independentMultiTouchForCurrentGesture != independentMultiTouchEnabled && independentTouchesLazy.isInitialized()) {
+                independentTouches.cancelAll(KeyTouchCancelReason.ActionCancel)
+            }
             independentMultiTouchForCurrentGesture = independentMultiTouchEnabled
         }
         // Legacy mode keeps Android's existing child-key dispatch. Independent mode needs the
@@ -1103,6 +1110,9 @@ class GojuonKeyboardView @JvmOverloads constructor(
     override fun onTouch(view: View?, event: MotionEvent?): Boolean {
         if (view == null || event == null || visibility != View.VISIBLE) return false
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (independentMultiTouchForCurrentGesture != independentMultiTouchEnabled && independentTouchesLazy.isInitialized()) {
+                independentTouches.cancelAll(KeyTouchCancelReason.ActionCancel)
+            }
             independentMultiTouchForCurrentGesture = independentMultiTouchEnabled
         }
         if (independentMultiTouchForCurrentGesture && event.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -1579,11 +1589,12 @@ class GojuonKeyboardView @JvmOverloads constructor(
         capsLockCollectJob?.cancel()
         capsLockCollectJob = null
         uiScope.cancel()
+        independentTouchScope.coroutineContext.cancelChildren()
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if (changedView == this && visibility != View.VISIBLE) {
+        if (visibility != View.VISIBLE || !isShown) {
             cancelActiveTouch(KeyTouchCancelReason.ViewHidden)
         }
     }
@@ -1754,10 +1765,11 @@ class GojuonKeyboardView @JvmOverloads constructor(
     }
 
     private fun cancelActiveTouch(reason: KeyTouchCancelReason) {
-        if (independentMultiTouchForCurrentGesture) {
+        if (independentTouchesLazy.isInitialized()) {
             independentTouches.cancelAll(reason)
             if (::pressedKey.isInitialized) pressedKey = pressedKey.copy(key = Key.NotSelected)
         }
+        independentTouchScope.coroutineContext.cancelChildren()
 
         pointerPopups.keys.toList().forEach(::releasePointerPopups)
         resetLongPressAction()

@@ -209,10 +209,11 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     private val pointerPopups = mutableMapOf<Int, PointerPopups>()
     private var popupPointerId: Int? = null
     private var longPressPresentationShown = false
-    private val independentTouches: IndependentKeyTouchDispatcher by lazy {
+    private val independentTouchScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val independentTouchesLazy = lazy {
         IndependentKeyTouchDispatcher(
             view = this,
-            scope = CoroutineScope(Dispatchers.Main + SupervisorJob()),
+            scope = independentTouchScope,
             hitTest = ::pressedKeyByMotionEvent,
             threshold = { flickThresholdPx },
             thresholdShape = { flickThresholdShape },
@@ -453,8 +454,12 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     private var customBorderEnable: Boolean = false
     private var customBorderColor: Int = Color.BLACK
 
+    private val independentTouches: IndependentKeyTouchDispatcher
+        get() = independentTouchesLazy.value
+
     /** ← NEW: scope tied to this view; cancel it on detach **/
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var inputModeCollectJob: Job? = null
 
     private val skinLongPress = com.kazumaproject.core.ui.skin.SkinLongPressPresentation()
     private var skinGuide: com.kazumaproject.core.ui.skin.SkinGuidePopup? = null
@@ -508,7 +513,12 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             this.isFocusable = false
         }
 
-        scope.launch {
+        startInputModeCollection()
+    }
+
+    private fun startInputModeCollection() {
+        if (inputModeCollectJob?.isActive == true) return
+        inputModeCollectJob = scope.launch {
             currentInputMode.collect { inputMode ->
                 Log.d("TenKey", "currentInputMode: $inputMode")
                 if (lastAppliedInputMode == inputMode) return@collect
@@ -1665,6 +1675,10 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         flickTextPreviewEmitter.listener = null
         longPressJob?.cancel()
         longPressJob = null
+        inputModeCollectJob?.cancel()
+        inputModeCollectJob = null
+        scope.coroutineContext.cancelChildren()
+        independentTouchScope.coroutineContext.cancelChildren()
         isCursorMode = false
         // The IME service reuses this view across input-view detach/attach cycles, including
         // rotation. Keep service-owned listeners until the service replaces the view; only
@@ -1672,8 +1686,11 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     }
 
     fun cancelTenKeyScope() {
-        if (independentMultiTouchForCurrentGesture) cancelActiveTouch(KeyTouchCancelReason.DetachedFromWindow)
+        cancelActiveTouch(KeyTouchCancelReason.DetachedFromWindow)
+        inputModeCollectJob?.cancel()
+        inputModeCollectJob = null
         scope.coroutineContext.cancelChildren()
+        independentTouchScope.coroutineContext.cancelChildren()
     }
 
     override fun onDetachedFromWindow() {
@@ -1683,13 +1700,18 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        startInputModeCollection()
+        val mode = currentInputMode.value
+        if (lastAppliedInputMode != mode) {
+            applyInputModePresentation(mode)
+        }
         enableUnbufferedPointerDispatch()
         attachedToWindowListener?.invoke()
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if (changedView == this && visibility != View.VISIBLE) {
+        if (visibility != View.VISIBLE || !isShown) {
             cancelActiveTouch(KeyTouchCancelReason.ViewHidden)
         }
     }
@@ -1708,6 +1730,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         if (view == null || event == null || visibility != View.VISIBLE) return false
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             enableUnbufferedDispatchForDown(event)
+            if (independentMultiTouchForCurrentGesture != independentMultiTouchEnabled && independentTouchesLazy.isInitialized()) {
+                independentTouches.cancelAll(KeyTouchCancelReason.ActionCancel)
+            }
             independentMultiTouchForCurrentGesture = independentMultiTouchEnabled
         }
         if (independentMultiTouchForCurrentGesture && event.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -2126,10 +2151,11 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     }
 
     private fun cancelActiveTouch(reason: KeyTouchCancelReason) {
-        if (independentMultiTouchForCurrentGesture) {
+        if (independentTouchesLazy.isInitialized()) {
             independentTouches.cancelAll(reason)
             if (::pressedKey.isInitialized) pressedKey = pressedKey.copy(key = Key.NotSelected)
         }
+        independentTouchScope.coroutineContext.cancelChildren()
 
         skinGuide?.dismiss()
         clearLongPressPresentation()
