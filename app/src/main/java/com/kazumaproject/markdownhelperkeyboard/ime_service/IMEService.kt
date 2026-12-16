@@ -899,6 +899,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var voiceSessionMutationDepth = 0
     private var voiceKeyboardLanguage: String = "ja-JP"
     private var latestSystemVoiceUiState: SystemVoiceUiState = SystemVoiceUiState()
+    private var lastAppliedVoiceBarLayoutActive: Boolean = false
+    private var lastAppliedVoiceBarCandidatesVisible: Boolean = false
     private var aiVoiceRecordingActive: Boolean = false
     private var aiVoiceTranscribingActive: Boolean = false
     private var voicePermissionRequestInFlight: Boolean = false
@@ -1825,7 +1827,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else {
                 ""
             },
-            shortcutToolbarVisible = shortcutTollbarVisibility == true,
+            shortcutToolbarVisible = (shortcutTollbarVisibility == true) && !isSystemVoiceBarActive(),
             shortcutToolbarIntegratedInSuggestion = shortcutToolbarIntegratedInSuggestion == true,
             integratedShortcutEntryExpanded = integratedShortcutEntryExpanded,
             shortcutItems = currentShortcutItems,
@@ -10124,13 +10126,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 voiceInputStatusViewController?.render(state)
             }
             if (::appPreference.isInitialized) {
-                mainLayoutBinding?.let { mainView ->
-                    updateCandidateStripPresentation(
-                        mainView = mainView,
-                        candidatesShown = shortcutToolbarHiddenForCandidates ||
-                            currentCandidateStripCandidates.isNotEmpty(),
-                    )
-                }
+                syncVoiceBarCandidateLayoutIfNeeded()
             }
             shortcutAdapter?.setVoiceInputActive(state.isActive)
             (floatingPhysicalToolbarWindow?.contentView as? FloatingPhysicalToolbarView)?.apply {
@@ -10366,17 +10362,53 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!::appPreference.isInitialized || (suggestionAdapter == null && suggestionAdapterFull == null)) {
             return
         }
-        setSuggestionAdaptersOnMain(
-            candidates = candidates,
-            fullCandidates = candidates,
-            input = surfaceText,
-        )
-        if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
-            updateSuggestionsForFloatingCandidate(
-                candidates.map { candidate ->
-                    candidate.toFloatingCandidateItem(displayTextFromCandidate(candidate))
-                },
+        runOnMainThread {
+            val candidateStripActive = isCandidateStripActive(
+                candidatesShown = true,
+                inputStringEmpty = surfaceText.isEmpty() && inputString.value.isEmpty(),
+                suggestionsSuppressed = suppressSuggestions,
             )
+            if (candidateStripActive) {
+                clearZeroQueryAllState(refresh = false)
+                shortcutToolbarHiddenForCandidates = true
+            }
+            collapseShortcutEntryExpansion(refreshContent = false)
+            currentCandidateStripCandidates = candidates
+            currentCandidateStripFullCandidates = candidates
+            currentCandidateStripInput = surfaceText
+            staleCandidatesAwaitingEditorBoundaryRefresh = false
+            refreshCandidateStripContent(candidatesShown = candidateStripActive)
+            if (candidateStripActive) {
+                if (isKeyboardFloatingMode == true) {
+                    floatingKeyboardBinding?.let { floating ->
+                        animateSuggestionImageViewVisibility(floating.suggestionVisibility, true)
+                    }
+                } else {
+                    mainLayoutBinding?.let { mainView ->
+                        val softwareKeyboardVisible =
+                            physicalKeyboardEnable.replayCache.firstOrNull() != true
+                        val normalKeyboardSurfaceVisible =
+                            mainView.keyboardViewOrNull?.isVisible == true ||
+                                mainView.morseViewOrNull?.isVisible == true ||
+                                mainView.voiceViewOrNull?.isVisible == true ||
+                                mainView.gojuonViewOrNull?.isVisible == true ||
+                                mainView.qwertyViewOrNull?.isVisible == true ||
+                                mainView.customLayoutDefaultOrNull?.isVisible == true
+                        if (softwareKeyboardVisible && normalKeyboardSurfaceVisible) {
+                            animateSuggestionImageViewVisibility(mainView.suggestionVisibility, true)
+                            setKeyboardHeightWithAdditional(mainView)
+                        }
+                    }
+                }
+            }
+            syncVoiceBarSuggestionVisibility()
+            if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
+                updateSuggestionsForFloatingCandidate(
+                    candidates.map { candidate ->
+                        candidate.toFloatingCandidateItem(displayTextFromCandidate(candidate))
+                    },
+                )
+            }
         }
     }
 
@@ -10528,6 +10560,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         aiVoiceRecordingActive = false
         aiVoiceTranscribingActive = false
         renderVoiceKeyboardViews()
+        if (::appPreference.isInitialized) {
+            syncVoiceBarCandidateLayoutIfNeeded(forceRefreshStrip = true)
+        }
         shortcutAdapter?.setVoiceInputActive(false)
         (floatingPhysicalToolbarWindow?.contentView as? FloatingPhysicalToolbarView)
             ?.renderVoiceState(SystemVoiceUiState())
@@ -14866,6 +14901,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun refreshDeleteKeyFlickPreferenceLayouts() {
+        listOfNotNull(
+            mainLayoutBinding?.voiceViewOrNull,
+            floatingKeyboardBinding?.voiceViewFloating,
+        ).distinct().forEach(::applyVoiceKeyboardPreferences)
         val customLayout = getActiveKeyboardSurface()?.customLayout ?: return
         when (qwertyMode.value) {
             TenKeyQWERTYMode.Sumire -> setSumireLayoutTo(customLayout)
@@ -15765,6 +15804,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 handleDeleteKeyTap(text, candidates)
             }
 
+            override fun onDeleteLeftFlick() {
+                if (isKeyboardLayoutEditModeActive()) return
+                if (isDeleteLeftFlickPreference != true) return
+                deleteWordOrSymbolsBeforeCursor(inputString.value)
+            }
+
+            override fun onDeleteUpFlick() {
+                if (isKeyboardLayoutEditModeActive()) return
+                if (isDeleteUpFlickPreference != true) return
+                deleteWordOrSymbolsAfterCursor(inputString.value)
+            }
+
+            override fun onDeleteDownFlick() {
+                if (isKeyboardLayoutEditModeActive()) return
+                if (isDeleteDownFlickPreference != true) return
+                undoLastHistoryEntry()
+            }
+
             override fun onCursorLeftStep() {
                 if (isKeyboardLayoutEditModeActive()) return
                 val text = inputString.value
@@ -15945,11 +16002,25 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private fun applyVoiceKeyboardPreferences(view: VoiceKeyboardView) {
+        view.setDeleteLeftFlickEnabled(isDeleteLeftFlickPreference ?: true)
+        view.setDeleteUpFlickEnabled(isDeleteUpFlickPreference ?: true)
+        view.setDeleteDownFlickEnabled(isDeleteDownFlickPreference ?: true)
+        view.setFlickSensitivityValue(flickSensitivityPreferenceValue ?: 100)
+        val enterDrawable = if (inputString.value.isNotEmpty()) {
+            cachedReturnDrawable
+        } else {
+            editorEnterDrawable()
+        }
+        view.setEnterDrawable(enterDrawable)
+    }
+
     private fun renderVoiceKeyboardView(
         view: VoiceKeyboardView,
         palette: VoiceInputPalette = resolveVoiceInputPalette(),
     ) {
         view.applyPalette(palette)
+        applyVoiceKeyboardPreferences(view)
         view.render(buildVoiceKeyboardRenderState())
     }
 
@@ -15962,6 +16033,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             floatingKeyboardBinding?.voiceViewFloating,
         ).distinct().forEach { view ->
             view.applyPalette(palette)
+            applyVoiceKeyboardPreferences(view)
             view.render(state)
         }
     }
@@ -26269,6 +26341,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         // 3. 最終的な高さ、幅、Gravity、マージンの決定
+        val voiceBarActive = isSystemVoiceBarActive()
+        val voiceBarHeightPx = if (!floatingCandidateSurfaceActive && voiceBarActive) {
+            voiceInputBarHeightPx(mainView)
+        } else {
+            0
+        }
         val candidatesShown = isCandidateStripActive(
             candidatesShown = addCandidateTabHeight || shortcutToolbarHiddenForCandidates,
             inputStringEmpty = inputString.value.isEmpty(),
@@ -26305,6 +26383,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         val dockedCandidateChromeHeight = if (floatingCandidateSurfaceActive) {
             0
+        } else if (voiceBarActive) {
+            voiceBarHeightPx
         } else {
             resolveDockedCandidateChromeHeightPx(
                 presentation = presentation,
@@ -26312,7 +26392,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 shortcutToolbarHeightPx = shortcutToolbarHeightPx()
             )
         }
-        val candidateAreaHeight = if (floatingCandidateSurfaceActive) 0 else applicationContext.dpToPx(candidateStripHeightDp)
+        val candidateAreaHeight = when {
+            floatingCandidateSurfaceActive -> 0
+            voiceBarActive && !candidatesShown -> 0
+            else -> applicationContext.dpToPx(candidateStripHeightDp)
+        }
         val heightPx = geometryHeight(activeGeometryView, geometry, baseHeightPx, candidateAreaHeight + dockedCandidateChromeHeight)
         val baseKeyboardHeight = heightPx + candidateAreaHeight
         val contentKeyboardHeight = if (floatingCandidateSurfaceActive) {
@@ -26340,14 +26424,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             (stabilizeCandidateStripHeightPreference || presentation.showIndependentShortcutToolbar ||
                 presentation.reserveIndependentShortcutToolbarSpace)
         val transparentContainerHeight = if (reserveCandidateDrawingSpace) {
-            resolveDockedCandidateContainerHeightPx(
-                keyboardBodyHeightPx = heightPx,
-                emptyCandidateHeightPx = candidateHeightPx(prefs.candidateEmptyHeight),
-                activeCandidateHeightPx = candidateHeightPx(prefs.candidateHeight),
-                candidateTabHeightPx = if (candidateTabVisibility == true) candidateTabHeightPx else 0,
-                shortcutToolbarHeightPx = if (independentToolbarEnabled) shortcutToolbarHeightPx() else 0,
-                bottomInsetPx = systemBottomInset,
-                normalZeroQueryEnabled = zeroQuerySuggestionPreference && zeroQueryDisplayAsNormalCandidate,
+            maxOf(
+                resolveDockedCandidateContainerHeightPx(
+                    keyboardBodyHeightPx = heightPx,
+                    emptyCandidateHeightPx = candidateHeightPx(prefs.candidateEmptyHeight),
+                    activeCandidateHeightPx = candidateHeightPx(prefs.candidateHeight),
+                    candidateTabHeightPx = if (candidateTabVisibility == true) candidateTabHeightPx else 0,
+                    shortcutToolbarHeightPx = if (independentToolbarEnabled) shortcutToolbarHeightPx() else 0,
+                    bottomInsetPx = systemBottomInset,
+                    normalZeroQueryEnabled = zeroQuerySuggestionPreference && zeroQueryDisplayAsNormalCandidate,
+                ),
+                inputViewHeight,
             )
         } else {
             null
@@ -26420,7 +26507,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             candidateStripHeightPx = when {
                 floatingCandidateSurfaceActive -> null
                 keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC ->
-                    applicationContext.dpToPx(candidateStripHeightDp)
+                    if (voiceBarActive) {
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    } else {
+                        applicationContext.dpToPx(candidateStripHeightDp)
+                    }
                 else -> ViewGroup.LayoutParams.WRAP_CONTENT
             },
             finalKeyboardHeight = inputViewHeight,
@@ -30610,6 +30701,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return resolvedFixedHeightPx(mainView.candidateTabLayout, fallbackDp = 36f)
     }
 
+    private fun voiceInputBarHeightPx(mainView: MainLayoutBinding): Int {
+        return resolvedFixedHeightPx(mainView.voiceInputBarContainer, fallbackDp = 42f)
+    }
+
     private fun shortcutToolbarHeightPx(): Int {
         val toolbarHeightDp = shortcutToolbarHeightDp.coerceIn(
             AppPreference.SHORTCUT_TOOLBAR_HEIGHT_MIN_DP,
@@ -30685,12 +30780,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         content: CandidateStripContent = currentCandidateStripContent,
         symbolKeyboardShown: Boolean = keyboardSymbolViewState.value.isShown,
     ): CandidateStripPresentation {
+        val voiceBarActive = isSystemVoiceBarActive()
         return CandidateStripPresentationPolicy.resolve(
             CandidateStripPresentationState(
-                candidateTabVisible = candidateTabVisibility == true,
+                candidateTabVisible = (candidateTabVisibility == true) && !voiceBarActive,
                 candidatesShown = candidatesShown && !suppressSuggestions,
                 resetCandidateTabSelection = resetCandidateTabSelection,
-                shortcutToolbarVisible = shortcutTollbarVisibility == true,
+                shortcutToolbarVisible = (shortcutTollbarVisibility == true) && !voiceBarActive,
                 shortcutToolbarIntegratedInSuggestion = shortcutToolbarIntegratedInSuggestion == true,
                 inputStringEmpty = inputString.value.isEmpty(),
                 tailEmpty = stringInTail.get().isEmpty(),
@@ -30726,8 +30822,72 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun isSystemVoiceBarActive(): Boolean {
         if (qwertyMode.value == TenKeyQWERTYMode.Voice) return false
-        val state = systemVoiceInputSessionController?.uiState ?: return false
+        val state = systemVoiceInputSessionController?.uiState ?: latestSystemVoiceUiState
         return state.isActive && state.uiStyle == com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputUiStyle.BAR
+    }
+
+    private fun hasActiveCandidatesForVoiceBar(): Boolean =
+        isCandidateStripActive(
+            candidatesShown = shortcutToolbarHiddenForCandidates || currentCandidateStripCandidates.isNotEmpty(),
+            inputStringEmpty = inputString.value.isEmpty(),
+            suggestionsSuppressed = suppressSuggestions,
+        ) && currentCandidateStripCandidates.isNotEmpty()
+
+    private fun syncVoiceBarSuggestionVisibility() {
+        val voiceBarActive = isSystemVoiceBarActive()
+        val showSuggestionRow = suggestionViewStatus.value &&
+            (!voiceBarActive || hasActiveCandidatesForVoiceBar())
+        mainLayoutBinding?.let { mainView ->
+            if (mainView.suggestionRecyclerView.isVisible != showSuggestionRow) {
+                mainView.suggestionRecyclerView.isVisible = showSuggestionRow
+            }
+            if (voiceBarActive && !showSuggestionRow && mainView.suggestionVisibility.isVisible) {
+                mainView.suggestionVisibility.isVisible = false
+            }
+        }
+        floatingKeyboardBinding?.let { floatingView ->
+            if (floatingView.suggestionRecyclerView.isVisible != showSuggestionRow) {
+                floatingView.suggestionRecyclerView.isVisible = showSuggestionRow
+            }
+            if (voiceBarActive && !showSuggestionRow && floatingView.suggestionVisibility.isVisible) {
+                floatingView.suggestionVisibility.isVisible = false
+            }
+        }
+    }
+
+    private fun syncVoiceBarCandidateLayoutIfNeeded(forceRefreshStrip: Boolean = false) {
+        val voiceBarActive = isSystemVoiceBarActive()
+        val hasCandidates = hasActiveCandidatesForVoiceBar()
+        val stateChanged = forceRefreshStrip ||
+            voiceBarActive != lastAppliedVoiceBarLayoutActive ||
+            (voiceBarActive && hasCandidates != lastAppliedVoiceBarCandidatesVisible)
+        lastAppliedVoiceBarLayoutActive = voiceBarActive
+        lastAppliedVoiceBarCandidatesVisible = hasCandidates
+        syncVoiceBarSuggestionVisibility()
+        if (!stateChanged) return
+
+        val effectiveCandidatesShown = hasCandidates || shortcutToolbarHiddenForCandidates
+        if (hasCandidates) {
+            shortcutToolbarHiddenForCandidates = true
+        }
+        refreshCandidateStripContent(candidatesShown = effectiveCandidatesShown)
+        if (isKeyboardFloatingMode != true && physicalKeyboardEnable.replayCache.firstOrNull() != true) {
+            mainLayoutBinding?.let { mainView ->
+                val normalKeyboardSurfaceVisible =
+                    mainView.keyboardViewOrNull?.isVisible == true ||
+                        mainView.morseViewOrNull?.isVisible == true ||
+                        mainView.voiceViewOrNull?.isVisible == true ||
+                        mainView.gojuonViewOrNull?.isVisible == true ||
+                        mainView.qwertyViewOrNull?.isVisible == true ||
+                        mainView.customLayoutDefaultOrNull?.isVisible == true
+                if (normalKeyboardSurfaceVisible) {
+                    updateKeyboardLayout(
+                        mainView = mainView,
+                        addCandidateTabHeight = effectiveCandidatesShown && !voiceBarActive,
+                    )
+                }
+            }
+        }
     }
 
     private fun applyCandidateStripPresentation(presentation: CandidateStripPresentation) {
@@ -30744,6 +30904,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             mainView.shortcutToolbarRecyclerview.isVisible = false
         }
+        syncVoiceBarSuggestionVisibility()
         candidateSurfaceHost?.let { host ->
             host.setPanelBackgroundAlpha(if (isGlassThemeEnabled()) 0 else 255)
             host.refreshAppearance()
@@ -34749,6 +34910,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun updateUIinHenkan(mainView: MainLayoutBinding, insertString: String) {
+        mainView.voiceViewOrNull?.setEnterDrawable(cachedReturnDrawable)
         if (isGojuonSurface()) {
             mainView.gojuonViewOrNull?.apply {
                 setSideKeyEnterDrawable(
@@ -34827,6 +34989,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun updateUIinHenkanFloating(
         floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding, insertString: String
     ) {
+        floatingKeyboardLayoutBinding.voiceViewFloating.setEnterDrawable(cachedReturnDrawable)
         if (splitController != null) { scheduleSplitPresentation(); return }
         if (isGojuonSurface()) {
             floatingKeyboardLayoutBinding.gojuonViewFloating.apply {
@@ -37941,6 +38104,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun setDrawableToEnterKeyCorrespondingToImeOptions(mainView: MainLayoutBinding) {
         val currentDrawable = editorEnterDrawable()
+        mainView.voiceViewOrNull?.setEnterDrawable(currentDrawable)
         if (isGojuonSurface()) {
             mainView.gojuonViewOrNull?.setSideKeyEnterDrawable(currentDrawable)
         } else {
@@ -37950,6 +38114,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun setDrawableToEnterKeyCorrespondingToImeOptionsFloating(floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding) {
         val currentDrawable = editorEnterDrawable()
+        floatingKeyboardLayoutBinding.voiceViewFloating.setEnterDrawable(currentDrawable)
         setFloatingKanaEnterDrawable(floatingKeyboardLayoutBinding, currentDrawable)
     }
 

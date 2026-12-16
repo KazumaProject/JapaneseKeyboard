@@ -82,6 +82,15 @@
         android:layout_marginBottom="@dimen/keyboard_height_land"
         android:background="@color/keyboard_bg">
 
+        <FrameLayout
+            android:id="@+id/voice_input_bar_container"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
         <ProgressBar
             android:id="@+id/suggestion_progressbar"
             android:layout_width="40dp"
@@ -90,7 +99,7 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent" />
+            app:layout_constraintTop_toBottomOf="@+id/voice_input_bar_container" />
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/suggestion_recycler_view"
@@ -101,7 +110,7 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toStartOf="@+id/suggestion_visibility"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent" />
+            app:layout_constraintTop_toBottomOf="@+id/voice_input_bar_container" />
 
         <!-- Visibility Toggle Button -->
         <com.google.android.material.imageview.ShapeableImageView
@@ -116,7 +125,7 @@
             android:visibility="gone"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintTop_toTopOf="parent" />
+            app:layout_constraintTop_toBottomOf="@+id/voice_input_bar_container" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
@@ -145,6 +154,14 @@
         android:layout_gravity="bottom"
         android:inflatedId="@+id/morse_view"
         android:layout="@layout/stub_keyboard_morse" />
+
+    <ViewStub
+        android:id="@+id/voice_view_stub"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/keyboard_height_land"
+        android:layout_gravity="bottom"
+        android:inflatedId="@+id/voice_view"
+        android:layout="@layout/stub_keyboard_voice" />
 
     <ViewStub
         android:id="@+id/gojuon_view_stub"
