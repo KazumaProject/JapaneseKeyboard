@@ -191,11 +191,12 @@ internal class KeyboardPreviewCarousel(
         KeyboardType.CUSTOM -> R.string.keyboard_preview_custom
         KeyboardType.SPLIT -> R.string.keyboard_preview_split
         KeyboardType.MORSE -> R.string.keyboard_preview_morse
+        KeyboardType.VOICE -> R.string.keyboard_preview_voice_description
     })
     private fun description(target: KeyboardPreviewTarget, preview: KeyboardPreviewView): String {
         if (preview.visualType != target.type) return context.getString(R.string.keyboard_preview_showing_layout,
             context.getKeyboardDisplayName(preview.visualType))
-        if (target.type !in listOf(KeyboardType.QWERTY, KeyboardType.ROMAJI, KeyboardType.SPLIT, KeyboardType.MORSE)) {
+        if (target.type !in listOf(KeyboardType.QWERTY, KeyboardType.ROMAJI, KeyboardType.SPLIT, KeyboardType.MORSE, KeyboardType.VOICE)) {
             if (preview.previewInputMode == InputMode.ModeEnglish) return context.getString(R.string.keyboard_preview_english_mode)
             if (preview.previewInputMode == InputMode.ModeNumber) return context.getString(R.string.keyboard_preview_number_mode)
         }

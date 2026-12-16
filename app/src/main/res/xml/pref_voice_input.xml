@@ -40,6 +40,11 @@
         android:summary="@string/voice_input_reading_candidates_enabled_summary"
         android:defaultValue="true" />
     <SwitchPreferenceCompat
+        android:key="voice_input_keyboard_auto_start"
+        android:title="@string/voice_input_keyboard_auto_start_title"
+        android:summary="@string/voice_input_keyboard_auto_start_summary"
+        android:defaultValue="true" />
+    <SwitchPreferenceCompat
         android:key="voice_input_space_replacement_enabled"
         android:title="@string/voice_input_space_replacement_enabled_title"
         android:summary="@string/voice_input_space_replacement_enabled_summary"

@@ -60,6 +60,13 @@
             android:excludeFromRecents="true"
             android:theme="@style/Theme.MarkdownKeyboard.PhotoPickerBridge" />
 
+        <activity
+            android:name=".ime_service.voice_input.VoicePermissionBridgeActivity"
+            android:taskAffinity=""
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.MarkdownKeyboard.PhotoPickerBridge" />
+
         <receiver
             android:name=".mushroom.MushroomActivity$ChosenReceiver"
             android:exported="false" />

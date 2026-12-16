@@ -425,6 +425,15 @@ class MainActivity : AppCompatActivity() {
                 true
             }
 
+            "voice_input_fragment_request" -> {
+                val navController = currentNavController()
+                navigateAwayFromKeyboardEditor(navController) {
+                    navController.navigate(R.id.voiceInputPreferenceFragment)
+                    true
+                }
+                true
+            }
+
             else -> false
         }
     }
