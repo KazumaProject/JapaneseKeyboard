@@ -1,0 +1,187 @@
+package com.kazumaproject.qwerty_keyboard.ui
+
+import android.app.Activity
+import android.graphics.Color
+import android.os.Looper
+import android.os.SystemClock
+import android.view.ContextThemeWrapper
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.PopupWindow
+import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.qwerty_keyboard.R
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+import java.time.Duration
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [24, 35], application = android.app.Application::class)
+@LooperMode(LooperMode.Mode.PAUSED)
+class QwertyPopupTimingAndLeakTest {
+
+    private fun createAttachedKeyboard(topMarginPx: Int, skinId: KeyboardSkinId = KeyboardSkinId.DEFAULT): QWERTYKeyboardView {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val themedContext = ContextThemeWrapper(
+            activity,
+            com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar,
+        )
+        val root = FrameLayout(themedContext)
+        val keyboard = QWERTYKeyboardView(themedContext)
+        root.addView(
+            keyboard,
+            FrameLayout.LayoutParams(1080, 560).apply { topMargin = topMarginPx }
+        )
+        activity.setContentView(root)
+        val decor = activity.window.decorView
+        decor.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(560 + topMarginPx, View.MeasureSpec.EXACTLY),
+        )
+        decor.layout(0, 0, 1080, 560 + topMarginPx)
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(560 + topMarginPx, View.MeasureSpec.EXACTLY),
+        )
+        root.layout(0, 0, 1080, 560 + topMarginPx)
+        keyboard.applyKeyboardTheme(
+            themeMode = "default",
+            currentNightMode = 0,
+            isDynamicColorEnabled = false,
+            customBgColor = Color.WHITE,
+            customKeyColor = Color.LTGRAY,
+            customSpecialKeyColor = Color.GRAY,
+            customKeyTextColor = Color.BLACK,
+            customSpecialKeyTextColor = Color.BLACK,
+            liquidGlassEnable = false,
+            customBorderEnable = false,
+            customBorderColor = Color.BLACK,
+            liquidGlassKeyAlphaEnable = 255,
+            borderWidth = 0,
+            skinId = skinId,
+        )
+        return keyboard
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun overlayMap(keyboard: QWERTYKeyboardView): Map<Int, Any> {
+        val f = QWERTYKeyboardView::class.java.getDeclaredField("keyPreviewOverlays").apply { isAccessible = true }
+        return f.get(keyboard) as Map<Int, Any>
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun popupMap(keyboard: QWERTYKeyboardView): Map<Int, PopupWindow> {
+        val f = QWERTYKeyboardView::class.java.getDeclaredField("keyPreviewPopups").apply { isAccessible = true }
+        return f.get(keyboard) as Map<Int, PopupWindow>
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun deferredOverlayMap(keyboard: QWERTYKeyboardView): Map<Any, Runnable> {
+        val f = QWERTYKeyboardView::class.java.getDeclaredField("deferredOverlayDismissals").apply { isAccessible = true }
+        return f.get(keyboard) as Map<Any, Runnable>
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun deferredPopupMap(keyboard: QWERTYKeyboardView): Map<PopupWindow, Runnable> {
+        val f = QWERTYKeyboardView::class.java.getDeclaredField("deferredPopupDismissals").apply { isAccessible = true }
+        return f.get(keyboard) as Map<PopupWindow, Runnable>
+    }
+
+    @Test
+    fun defaultPreviewClampsEdgeKeysIntoOverlayAndDismissesImmediately() {
+        val keyboard = createAttachedKeyboard(topMarginPx = 300)
+        // Left-edge key 'a' has rawLeft < 0 without clamping, but fits vertically
+        val keyA = keyboard.findViewById<View>(R.id.key_a)
+        val cx = keyA.left + keyA.width / 2f
+        val cy = keyA.top + keyA.height / 2f
+        val t = SystemClock.uptimeMillis()
+
+        val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, cx, cy, 0)
+        val up = MotionEvent.obtain(t, t + 50, MotionEvent.ACTION_UP, cx, cy, 0)
+        keyboard.dispatchTouchEvent(down)
+
+        assertEquals(1, overlayMap(keyboard).size)
+        assertTrue(popupMap(keyboard).isEmpty())
+
+        keyboard.dispatchTouchEvent(up)
+        assertTrue(overlayMap(keyboard).isEmpty())
+        assertTrue(deferredOverlayMap(keyboard).isEmpty())
+        down.recycle()
+        up.recycle()
+    }
+
+    @Test
+    fun topRowFallbackPopupWindowDisablesOsAnimationsAndCleansUpOnDetach() {
+        // Small topMargin forces top-row 'q' preview above host top (relTop < 0) -> PopupWindow fallback
+        val keyboard = createAttachedKeyboard(topMarginPx = 20)
+        val keyQ = keyboard.findViewById<View>(R.id.key_q)
+        val cx = keyQ.left + keyQ.width / 2f
+        val cy = keyQ.top + keyQ.height / 2f
+        val t = SystemClock.uptimeMillis()
+
+        val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, cx, cy, 0)
+        keyboard.dispatchTouchEvent(down)
+
+        val popups = popupMap(keyboard)
+        assertEquals(1, popups.size)
+        val popup = popups.values.first()
+        assertEquals(0, popup.animationStyle)
+        assertNull(popup.enterTransition)
+        assertNull(popup.exitTransition)
+
+        // Detach cleans up popup without leaks
+        (keyboard.parent as ViewGroup).removeView(keyboard)
+        assertTrue(popupMap(keyboard).isEmpty())
+        assertTrue(overlayMap(keyboard).isEmpty())
+        assertTrue(deferredPopupMap(keyboard).isEmpty())
+        assertTrue(deferredOverlayMap(keyboard).isEmpty())
+        down.recycle()
+    }
+
+    @Test
+    fun cupertinoSkinPreservesIosReleaseDelayAndCleansUpOnHide() {
+        val keyboard = createAttachedKeyboard(topMarginPx = 300, skinId = KeyboardSkinId.CUPERTINO_LIGHT)
+        val keyG = keyboard.findViewById<View>(R.id.key_g)
+        val cx = keyG.left + keyG.width / 2f
+        val cy = keyG.top + keyG.height / 2f
+        val t = SystemClock.uptimeMillis()
+
+        val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, cx, cy, 0)
+        val up = MotionEvent.obtain(t, t + 50, MotionEvent.ACTION_UP, cx, cy, 0)
+        keyboard.dispatchTouchEvent(down)
+        assertEquals(1, overlayMap(keyboard).size + popupMap(keyboard).size)
+
+        // Cupertino skin preserves the 34ms iOS release hold
+        keyboard.dispatchTouchEvent(up)
+        assertEquals(1, deferredOverlayMap(keyboard).size + deferredPopupMap(keyboard).size)
+
+        // After 34ms, deferred dismissal runs
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(40))
+        assertTrue(deferredOverlayMap(keyboard).isEmpty())
+        assertTrue(deferredPopupMap(keyboard).isEmpty())
+
+        // Hiding the view cancels any pending deferred dismissal immediately
+        val down2 = MotionEvent.obtain(t + 100, t + 100, MotionEvent.ACTION_DOWN, cx, cy, 0)
+        val up2 = MotionEvent.obtain(t + 100, t + 140, MotionEvent.ACTION_UP, cx, cy, 0)
+        keyboard.dispatchTouchEvent(down2)
+        keyboard.dispatchTouchEvent(up2)
+        assertEquals(1, deferredOverlayMap(keyboard).size + deferredPopupMap(keyboard).size)
+
+        keyboard.visibility = View.GONE
+        assertTrue(deferredOverlayMap(keyboard).isEmpty())
+        assertTrue(deferredPopupMap(keyboard).isEmpty())
+        down.recycle()
+        up.recycle()
+        down2.recycle()
+        up2.recycle()
+    }
+}

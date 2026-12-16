@@ -42,6 +42,7 @@ import com.kazumaproject.core.ui.geometry.KeyboardGeometryItem
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryMath
 import com.kazumaproject.core.ui.geometry.KeyboardViewGeometry
 import com.kazumaproject.core.ui.skin.spaceConvertKeyStyle
+import com.kazumaproject.core.domain.extensions.disableAnimations
 import com.kazumaproject.core.domain.extensions.hide
 import com.kazumaproject.core.domain.extensions.layoutXPosition
 import com.kazumaproject.core.domain.extensions.layoutYPosition
@@ -318,6 +319,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     private var showLongPressPopup = true
     private var keyboardFontSnapshot = KeyboardFontSnapshot()
     private val aboveKeyFlickPopup = AboveKeyFlickPopup(font = { keyboardFontSnapshot })
+    private val flickPopupOverlayHost = TenKeyPopupOverlayHost()
 
     override fun setKeyboardFont(snapshot: KeyboardFontSnapshot) {
         KeyboardFontApplicator.track(this)
@@ -748,9 +750,19 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             bubbleViewCenter.skinId = keyboardSkinId
             popTextCenter = centerBinding.popupText
         }
+        disablePopupWindowAnimations()
         applyPopupTextSize()
         applyPopupColors()
         applyPopupKeyboardFont()
+    }
+
+    private fun disablePopupWindowAnimations() {
+        popupWindowActive.disableAnimations()
+        popupWindowLeft.disableAnimations()
+        popupWindowTop.disableAnimations()
+        popupWindowRight.disableAnimations()
+        popupWindowBottom.disableAnimations()
+        popupWindowCenter.disableAnimations()
     }
 
     private fun setCustomPopupViewTheme(inflater: LayoutInflater) {
@@ -830,6 +842,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         popTextCenter = centerBinding.popupText
         bubbleViewCenter.setBubbleColor(customSpecialKeyColor)
         popTextCenter.setTextColor(customSpecialKeyTextColor)
+        disablePopupWindowAnimations()
         applyPopupTextSize()
         applyPopupColors()
         applyPopupKeyboardFont()
@@ -1186,6 +1199,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         skinId: KeyboardSkinId = KeyboardSkinId.DEFAULT
     ) {
         // Always dismiss active popups before recreating popup instances or restoring colors.
+        flickPopupOverlayHost.dismissAll()
         if (::popupWindowActive.isInitialized) { hideAllPopWindow() }
         if (pointerPopups.isNotEmpty()) cancelActiveTouch(KeyTouchCancelReason.PointerInterrupted)
         skinColorRestorer.beforeSkinChange(this.keyboardSkinId, skinId)
@@ -1694,6 +1708,13 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         }
     }
 
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != View.VISIBLE) {
+            cancelActiveTouch(KeyTouchCancelReason.ViewHidden)
+        }
+    }
+
     /** Intercept all touch events so we can handle them manually in onTouch **/
     override fun onInterceptTouchEvent(event: MotionEvent?): Boolean {
         return true
@@ -1788,7 +1809,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                     dismissAboveKeyFlickPopup()
                     resetLongPressAction(animateLabels = true)
                     resetAllKeys()
-                    popupWindowActive.hide()
+                    hideActiveFlickPopup()
                     val button = getButtonFromKey(pressedKey.key)
                     button?.let {
                         if (it is AppCompatButton) {
@@ -1881,7 +1902,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                         hideAllPopWindow()
                         if (!hasOtherLongPress()) Blur.removeBlurEffect(this)
                     }
-                    popupWindowActive.hide()
+                    hideActiveFlickPopup()
                     longPressJob?.cancel()
                     if (isCursorMode) {
                         return true
@@ -1951,7 +1972,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                                 }
                             }
                             pressedKey = pressedKey.copy(key = Key.NotSelected)
-                            popupWindowActive.hide()
+                            hideActiveFlickPopup()
                         }
                         return false
                     }
@@ -2055,6 +2076,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     private fun releasePointerPopups(pointerId: Int) {
         pointerPopups.remove(pointerId)?.let { popups ->
             popups.guide?.dismiss()
+            flickPopupOverlayHost.dismiss(popups.bubbleViewActive)
             popups.popupWindowActive.hide()
             popups.popupWindowLeft.hide()
             popups.popupWindowTop.hide()
@@ -2136,12 +2158,11 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         flickTextPreviewEmitter.cancel()
         aboveKeyFlickPopup.dismissAll()
         pointerPopups.keys.toList().forEach(::releasePointerPopups)
+        flickPopupOverlayHost.dismissAll()
         resetLongPressAction()
         resetAllKeys()
 
-        if (::popupWindowActive.isInitialized) {
-            popupWindowActive.hide()
-        }
+        hideActiveFlickPopup()
 
         if (::pressedKey.isInitialized && pressedKey.key != Key.NotSelected) {
             keyTouchCancelListener?.onKeyTouchCanceled(pressedKey.key, reason)
@@ -2801,6 +2822,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     /** Called when a long‐press is detected; show all related popups **/
     private fun onLongPressed() {
         dismissAboveKeyFlickPopup()
+        if (::bubbleViewActive.isInitialized) {
+            flickPopupOverlayHost.dismiss(bubbleViewActive)
+        }
         if (!showLongPressPopup) return
         val button = getButtonFromKey(pressedKey.key)
         button?.let {
@@ -2886,13 +2910,39 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     private fun hideAllPopWindow(restoreLabels: Boolean = true) {
         skinGuide?.dismiss()
         if (restoreLabels) clearLongPressPresentation()
-        popupWindowActive.hide()
+        hideActiveFlickPopup()
         popupWindowLeft.hide()
         popupWindowTop.hide()
         popupWindowRight.hide()
         popupWindowBottom.hide()
         popupWindowCenter.hide()
     }
+
+    private fun hideActiveFlickPopup() {
+        if (::bubbleViewActive.isInitialized) {
+            flickPopupOverlayHost.dismiss(bubbleViewActive)
+        }
+        if (::popupWindowActive.isInitialized) {
+            popupWindowActive.hide()
+        }
+    }
+
+    private fun tryShowActiveFlickPopupInOverlay(
+        anchor: View,
+        width: Int,
+        height: Int,
+        xOffset: Int,
+        yOffset: Int,
+    ): Boolean = flickPopupOverlayHost.tryShow(
+        anchor = anchor,
+        popupWindow = popupWindowActive,
+        bubble = bubbleViewActive,
+        width = width,
+        height = height,
+        xOffset = xOffset,
+        yOffset = yOffset,
+        allowOverlay = !isLongPressed && geometry.isDefault && keyboardSkinId == KeyboardSkinId.DEFAULT,
+    )
 
     private fun showAboveKeyFlickPopup(gestureType: GestureType) {
         if (!aboveKeyFlickPopup.isEnabled) return
@@ -2917,7 +2967,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             return
         }
         val showLongPressGuide = isLongPressed && showLongPressPopup
-        if (!showLongPressGuide) popupWindowActive.hide()
+        if (!showLongPressGuide) hideActiveFlickPopup()
         val button = getButtonFromKey(pressedKey.key)
         button?.let {
             if (it is AppCompatButton) {
@@ -3002,7 +3052,12 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                             popupWindowCenter.setPopUpWindowCenter(context, bubbleViewCenter, it, popupViewStyle.sizeScalePercent)
                             popupWindowActive.setPopUpWindowLeft(context, bubbleViewActive, it, popupViewStyle.sizeScalePercent)
                         } else {
-                            popupWindowActive.setPopUpWindowFlickLeft(context, bubbleViewActive, it, popupViewStyle.sizeScalePercent)
+                            popupWindowActive.setPopUpWindowFlickLeft(
+                                context,
+                                bubbleViewActive,
+                                it,
+                                popupViewStyle.sizeScalePercent
+                            ) { w, h, x, y -> tryShowActiveFlickPopupInOverlay(it, w, h, x, y) }
                         }
                     }
 
@@ -3027,7 +3082,12 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                             popupWindowCenter.setPopUpWindowCenter(context, bubbleViewCenter, it, popupViewStyle.sizeScalePercent)
                             popupWindowActive.setPopUpWindowTop(context, bubbleViewActive, it, popupViewStyle.sizeScalePercent)
                         } else {
-                            popupWindowActive.setPopUpWindowFlickTop(context, bubbleViewActive, it, popupViewStyle.sizeScalePercent)
+                            popupWindowActive.setPopUpWindowFlickTop(
+                                context,
+                                bubbleViewActive,
+                                it,
+                                popupViewStyle.sizeScalePercent
+                            ) { w, h, x, y -> tryShowActiveFlickPopupInOverlay(it, w, h, x, y) }
                         }
                     }
 
@@ -3059,7 +3119,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                             if (popTextActive.text.isNotEmpty()) {
                                 popupWindowActive.setPopUpWindowFlickRight(
                                     context, bubbleViewActive, it, popupViewStyle.sizeScalePercent
-                                )
+                                ) { w, h, x, y -> tryShowActiveFlickPopupInOverlay(it, w, h, x, y) }
+                            } else {
+                                hideActiveFlickPopup()
                             }
                         }
                     }
@@ -3094,7 +3156,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                             if (popTextActive.text.isNotEmpty()) {
                                 popupWindowActive.setPopUpWindowFlickBottom(
                                     context, bubbleViewActive, it, popupViewStyle.sizeScalePercent
-                                )
+                                ) { w, h, x, y -> tryShowActiveFlickPopupInOverlay(it, w, h, x, y) }
+                            } else {
+                                hideActiveFlickPopup()
                             }
                         }
                     }
@@ -3113,7 +3177,12 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                             popupWindowCenter.setPopUpWindowCenter(context, bubbleViewCenter, it, popupViewStyle.sizeScalePercent)
                             popupWindowActive.setPopUpWindowLeft(context, bubbleViewActive, it, popupViewStyle.sizeScalePercent)
                         } else {
-                            popupWindowActive.setPopUpWindowFlickLeft(context, bubbleViewActive, it, popupViewStyle.sizeScalePercent)
+                            popupWindowActive.setPopUpWindowFlickLeft(
+                                context,
+                                bubbleViewActive,
+                                it,
+                                popupViewStyle.sizeScalePercent
+                            ) { w, h, x, y -> tryShowActiveFlickPopupInOverlay(it, w, h, x, y) }
                         }
                     }
 
@@ -3124,7 +3193,12 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                             popupWindowCenter.setPopUpWindowCenter(context, bubbleViewCenter, it, popupViewStyle.sizeScalePercent)
                             popupWindowActive.setPopUpWindowTop(context, bubbleViewActive, it, popupViewStyle.sizeScalePercent)
                         } else {
-                            popupWindowActive.setPopUpWindowFlickTop(context, bubbleViewActive, it, popupViewStyle.sizeScalePercent)
+                            popupWindowActive.setPopUpWindowFlickTop(
+                                context,
+                                bubbleViewActive,
+                                it,
+                                popupViewStyle.sizeScalePercent
+                            ) { w, h, x, y -> tryShowActiveFlickPopupInOverlay(it, w, h, x, y) }
                         }
                     }
 
@@ -3137,7 +3211,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                         } else {
                             popupWindowActive.setPopUpWindowFlickRight(
                                 context, bubbleViewActive, it, popupViewStyle.sizeScalePercent
-                            )
+                            ) { w, h, x, y -> tryShowActiveFlickPopupInOverlay(it, w, h, x, y) }
                         }
                     }
 
@@ -3150,7 +3224,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                         } else {
                             popupWindowActive.setPopUpWindowFlickBottom(
                                 context, bubbleViewActive, it, popupViewStyle.sizeScalePercent
-                            )
+                            ) { w, h, x, y -> tryShowActiveFlickPopupInOverlay(it, w, h, x, y) }
                         }
                     }
 

@@ -65,6 +65,7 @@ import com.kazumaproject.core.data.popup.QwertyPopupViewStyleSet
 import com.kazumaproject.core.data.qwerty.CapsLockState
 import com.kazumaproject.core.data.qwerty.QWERTYKeys
 import com.kazumaproject.core.data.qwerty.VariationInfo
+import com.kazumaproject.core.domain.extensions.disableAnimations
 import com.kazumaproject.core.domain.extensions.dpToPx
 import com.kazumaproject.core.domain.extensions.setBorder
 import com.kazumaproject.core.domain.extensions.setDrawableAlpha
@@ -381,6 +382,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         height: Int,
         xOffset: Int,
         yOffset: Int,
+        clampHorizontal: Boolean = false,
     ): Boolean {
         val host = rootView as? ViewGroup ?: return false
         if (!geometry.isDefault || host.width <= 0 || host.height <= 0 || !isAttachedToWindow) return false
@@ -388,17 +390,23 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         host.getLocationInWindow(previewRootLoc)
         val rawLeft = (previewAnchorLoc[0] - previewRootLoc[0]) + xOffset
         val relTop = (previewAnchorLoc[1] - previewRootLoc[1]) + anchor.height + yOffset
-        // Do not clamp horizontally; overhanging edge-key previews (e.g. Cupertino stem on
+        // Do not clamp horizontally for skins; overhanging edge-key previews (e.g. Cupertino stem on
         // floating keyboards) must fall back to PopupWindow so the stem stays aligned with the key.
-        if (rawLeft < 0 || rawLeft + width > host.width || relTop < 0 || relTop + height > host.height) {
+        if (width > host.width || relTop < 0 || relTop + height > host.height) {
             return false
+        }
+        val left = if (clampHorizontal) {
+            rawLeft.coerceIn(0, (host.width - width).coerceAtLeast(0))
+        } else {
+            if (rawLeft < 0 || rawLeft + width > host.width) return false
+            rawLeft
         }
         (content.parent as? ViewGroup)?.removeView(content)
         content.measure(
             MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
         )
-        content.layout(rawLeft, relTop, rawLeft + width, relTop + height)
+        content.layout(left, relTop, left + width, relTop + height)
         host.overlay.add(content)
         keyPreviewOverlays[pointerId] = ActiveOverlayPreview(host = host, view = content, holder = holder)
         return true
@@ -692,6 +700,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         super.onVisibilityChanged(changedView, visibility)
         if (visibility != View.VISIBLE || !isShown) {
             dismissKeyPreview(defer = false)
+            dismissVariationPopup(defer = false)
             if (changedView == this) {
                 notifyQwertyTouchCanceledForActivePointers(KeyTouchCancelReason.ViewHidden)
                 setCursorMode(false)
@@ -705,6 +714,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         super.onWindowVisibilityChanged(visibility)
         if (visibility != View.VISIBLE) {
             dismissKeyPreview(defer = false)
+            dismissVariationPopup(defer = false)
         }
     }
 
@@ -3122,7 +3132,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                     val pop = PopupWindow(tv, w, h, false).apply {
                         isTouchable = false
                         elevation = 0f
-                        animationStyle = 0
+                        disableAnimations()
                     }
                     PooledSkinPreview(pop, tv, previewPoolGeneration)
                 }
@@ -3165,6 +3175,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                     isTouchable = false
                     isFocusable = false
                     elevation = 6f
+                    disableAnimations()
                 }
                 PooledDefaultPreview(pop, pv, tv, iv, previewPoolGeneration)
             }
@@ -3235,7 +3246,11 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         val popupHeight = ((view.height * 2 + 64) * scale).toInt().coerceAtLeast(1)
         val xOffset = -((popupWidth - view.width) / 2)
         val yOffset = -popupHeight
-        if (tryShowKeyPreviewInWindowOverlay(view, pointerId, popupView, holder, popupWidth, popupHeight, xOffset, yOffset)) {
+        if (tryShowKeyPreviewInWindowOverlay(
+                view, pointerId, popupView, holder, popupWidth, popupHeight, xOffset, yOffset,
+                clampHorizontal = true
+            )
+        ) {
             return
         }
         val popup = holder.popup
@@ -3253,12 +3268,16 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             returnPreviewPopupToPool(popup)
         }
         deferredPopupDismissals.clear()
-        deferredOverlayDismissals.entries.toList().forEach { (overlay, callback) ->
+        val overlayCallbacks = ArrayList<Pair<ActiveOverlayPreview, Runnable>>(deferredOverlayDismissals.size)
+        deferredOverlayDismissals.forEach { (overlay, callback) ->
+            overlayCallbacks.add(overlay to callback)
+        }
+        deferredOverlayDismissals.clear()
+        overlayCallbacks.forEach { (overlay, callback) ->
             removeCallbacks(callback)
             overlay.host.overlay.remove(overlay.view)
             returnPreviewHolderToPool(overlay.holder)
         }
-        deferredOverlayDismissals.clear()
     }
 
     private fun dismissOverlayPreview(overlay: ActiveOverlayPreview?, defer: Boolean) {
@@ -3639,6 +3658,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         val popupHeight = ((150 * rows) * scale).toInt().coerceAtLeast(1)
         val popup = PopupWindow(variationPopupView, popupWidth, popupHeight, false).apply {
             isTouchable = false
+            disableAnimations()
         }
         val xOffset = if (cols == 1) {
             (-(popupWidth / 2) + (anchorView.width / 2))

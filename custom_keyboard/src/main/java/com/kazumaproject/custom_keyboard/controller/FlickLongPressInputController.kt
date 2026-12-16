@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.PopupWindow
+import com.kazumaproject.core.domain.extensions.disableAnimations
 import androidx.core.graphics.drawable.toDrawable
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.domain.flick.FixedGestureSessionConfigSource
@@ -286,6 +287,7 @@ class FlickLongPressInputController(
             isFocusable = false
             setBackgroundDrawable(android.graphics.Color.TRANSPARENT.toDrawable())
             isClippingEnabled = false
+            disableAnimations()
         }
 
         val windowAnchor = popupWindowAnchorProvider?.invoke() ?: anchorView
