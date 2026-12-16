@@ -649,6 +649,200 @@ class VoiceInputRecognitionTest {
         assertTrue(constructor.parameterCount >= 7)
     }
 
+    @Test
+    fun recoverableErrorAfterPartialCommitsPreviousComposingInsteadOfOverwriting() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val service = createAttachedService(fakeIc)
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        // 1. Utterance 1 emits a partial result ("こんにちは") and then ends with ERROR_NO_MATCH
+        listener.onPartialResults(results("こんにちは"))
+        assertEquals("こんにちは", input(service))
+        listener.onError(SpeechRecognizer.ERROR_NO_MATCH)
+        assertEquals("こんにちは", input(service))
+
+        // 2. Utterance 2 arrives -> must commit "こんにちは" instead of overwriting it!
+        setField(service, "isListening", true)
+        listener.onPartialResults(results("世界"))
+        assertEquals(listOf("こんにちは"), committed)
+        assertEquals("世界", input(service))
+    }
+
+    @Test
+    fun emptyOnResultsAfterPartialCommitsPreviousComposingInsteadOfOverwriting() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val service = createAttachedService(fakeIc)
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        listener.onPartialResults(results("おはよう"))
+        assertEquals("おはよう", input(service))
+
+        // Recognizer ends utterance with empty results instead of finalizing
+        listener.onResults(Bundle())
+        assertEquals("おはよう", input(service))
+
+        // Next utterance arrives -> must commit "おはよう", never overwrite it
+        setField(service, "isListening", true)
+        listener.onPartialResults(results("ございます"))
+        assertEquals(listOf("おはよう"), committed)
+        assertEquals("ございます", input(service))
+    }
+
+    @Test
+    fun nextUtteranceArmsStaleCommitSuppressionSoDelayedCommitEchoDoesNotWipeNewComposing() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val service = createAttachedService(fakeIc)
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        listener.onSegmentResults(results("こんにちは"))
+        assertEquals("こんにちは", input(service))
+
+        // Next utterance commits "こんにちは" and sets "世界" as composing
+        listener.onPartialResults(results("世界"))
+        assertEquals(listOf("こんにちは"), committed)
+        assertEquals("世界", input(service))
+
+        // Editor sends delayed IPC echo for commitText("こんにちは") with candidatesStart = -1
+        service.onUpdateSelection(0, 0, 5, 5, -1, -1)
+
+        // "世界" must survive and not be wiped by the stale commit echo
+        assertEquals("世界", input(service))
+    }
+
+    @Test
+    fun nextUtteranceWithRemainingTailCommitsFullTextOnceAndClearsTail() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val service = createAttachedService(fakeIc)
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        setField(service, "activeVoiceInputSettings", VoiceInputSettings(continuousListening = true))
+        setField(service, "isListening", true)
+
+        val listener = listener(service)
+        listener.onSegmentResults(results("こんにちは"))
+        @Suppress("UNCHECKED_CAST")
+        val tailRef = getField(service, "stringInTail") as java.util.concurrent.atomic.AtomicReference<String>
+        tailRef.set("世界")
+
+        // Next utterance must commit "こんにちは世界" once and clear stringInTail (no tail promotion duplicate)
+        listener.onPartialResults(results("次"))
+        assertEquals(listOf("こんにちは世界"), committed)
+        assertEquals("次", input(service))
+        assertEquals("", tailRef.get())
+        assertFalse(getField(service, "pendingTailPromotionAfterCommit") as Boolean)
+    }
+
+    @Test
+    fun commitActiveComposingBeforeVoiceStartPreservesActiveHenkanCandidate() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val service = createAttachedService(fakeIc)
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+        @Suppress("UNCHECKED_CAST")
+        val mutableInput = getField(service, "_inputString") as kotlinx.coroutines.flow.MutableStateFlow<String>
+        mutableInput.value = "科学"
+        val candidates = listOf(
+            com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                string = "科学", type = 1, length = 2u, score = 100, yomi = "かがく", fullLength = 2,
+            ),
+            com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                string = "化学", type = 1, length = 2u, score = 101, yomi = "かがく", fullLength = 2,
+            ),
+        )
+        val adapter = com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter()
+        adapter.suggestions = candidates
+        setField(service, "suggestionAdapter", adapter)
+        setField(service, "currentCandidateStripInput", "科学")
+        setField(service, "suggestionClickNum", 2)
+        (getField(service, "isHenkan") as java.util.concurrent.atomic.AtomicBoolean).set(true)
+
+        val commitBeforeStart = IMEService::class.java
+            .getDeclaredMethod("commitActiveComposingBeforeVoiceStart")
+            .apply { isAccessible = true }
+        commitBeforeStart.invoke(service)
+
+        assertEquals(listOf("化学"), committed)
+        assertEquals("", input(service))
+        assertFalse((getField(service, "isHenkan") as java.util.concurrent.atomic.AtomicBoolean).get())
+    }
+
+    private fun createAttachedService(fakeIc: android.view.inputmethod.InputConnection): IMEService {
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val rawService = IMEService()
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(rawService, themedCtx)
+        setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "composingTextArbiter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter(
+                writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
+                finishComposingText = { fakeIc.finishComposingText() },
+            ),
+        )
+        val service = org.mockito.Mockito.spy(rawService)
+        org.mockito.Mockito.doReturn(fakeIc).`when`(service).currentInputConnection
+        return service
+    }
+
     private fun listener(service: IMEService) = IMEService::class.java
         .getDeclaredMethod("createVoiceRecognitionListener").apply { isAccessible = true }
         .invoke(service) as RecognitionListener
