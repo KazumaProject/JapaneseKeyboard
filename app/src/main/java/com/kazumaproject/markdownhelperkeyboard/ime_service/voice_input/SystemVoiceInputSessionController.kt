@@ -48,6 +48,7 @@ class SystemVoiceInputSessionController(
     private val onSegmentFinalized: (primaryText: String, allMatches: List<String>, language: String, settings: VoiceInputSettings) -> Boolean,
     private val onErrorMessage: (errorCode: Int) -> Unit,
     private val onListeningFlagChanged: (Boolean) -> Unit,
+    private val onUtteranceBoundaryEnded: () -> Unit = {},
 ) {
     companion object {
         const val MAX_VOICE_RESULTS = 8
@@ -137,6 +138,7 @@ class SystemVoiceInputSessionController(
         pendingFinalizedSegment = null
         inFlightPartialActive = false
         suppressCurrentInFlightUtterance = false
+        onUtteranceBoundaryEnded()
         consecutiveSilenceRetries = 0
         consecutiveNetworkErrors = 0
         lastActivityMs = clockMsProvider()
@@ -284,6 +286,7 @@ class SystemVoiceInputSessionController(
             clearTimers()
             inFlightPartialActive = false
             suppressCurrentInFlightUtterance = false
+            onUtteranceBoundaryEnded()
             if (userRequestedStop || uiState.phase == SystemVoiceInputPhase.STOPPING) {
                 pendingFinalizedSegment = null
                 transitionToIdle()
@@ -336,12 +339,14 @@ class SystemVoiceInputSessionController(
             }
             val language = readLanguage()
             val settings = readSettings()
+            val transformed = settings.transform(raw, language)
+            if (transformed.isEmpty()) return
             commitPendingSegmentIfPresent(language, settings)
             inFlightPartialActive = true
             if (uiState.phase == SystemVoiceInputPhase.SEGMENT_PAUSED) {
                 updateState(uiState.copy(phase = SystemVoiceInputPhase.LISTENING))
             }
-            onPartialText(settings.transform(raw, language))
+            onPartialText(transformed)
         }
 
         override fun onSegmentResults(segmentResults: Bundle) {
@@ -352,7 +357,10 @@ class SystemVoiceInputSessionController(
             val language = readLanguage()
             val settings = readSettings()
             val transformedMatches = extractTransformedMatches(segmentResults, language, settings)
-            if (transformedMatches.isEmpty()) return
+            if (transformedMatches.isEmpty()) {
+                onUtteranceBoundaryEnded()
+                return
+            }
             lastActivityMs = clockMsProvider()
             consecutiveSilenceRetries = 0
             hasReceivedAnySegmentInSession = true
@@ -363,6 +371,7 @@ class SystemVoiceInputSessionController(
                 pendingFinalizedSegment = if (keptAsComposing) primary else null
             } else {
                 pendingFinalizedSegment = null
+                onUtteranceBoundaryEnded()
             }
             if (!userRequestedStop && uiState.phase != SystemVoiceInputPhase.STOPPING) {
                 updateState(
@@ -379,6 +388,7 @@ class SystemVoiceInputSessionController(
             clearTimers()
             inFlightPartialActive = false
             suppressCurrentInFlightUtterance = false
+            onUtteranceBoundaryEnded()
             val settings = readSettings()
             if (userRequestedStop || uiState.phase == SystemVoiceInputPhase.STOPPING ||
                 !settings.continuousListening || !canAutoRestart()
@@ -420,7 +430,10 @@ class SystemVoiceInputSessionController(
                     pendingFinalizedSegment = if (keptAsComposing) primary else null
                 } else {
                     pendingFinalizedSegment = null
+                    onUtteranceBoundaryEnded()
                 }
+            } else {
+                onUtteranceBoundaryEnded()
             }
 
             if (userRequestedStop || uiState.phase == SystemVoiceInputPhase.STOPPING ||
@@ -516,6 +529,7 @@ class SystemVoiceInputSessionController(
         clearTimers()
         inFlightPartialActive = false
         suppressCurrentInFlightUtterance = false
+        onUtteranceBoundaryEnded()
         onListeningFlagChanged(false)
         updateState(
             SystemVoiceUiState(

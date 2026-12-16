@@ -10059,6 +10059,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             onListeningFlagChanged = { listening ->
                 isListening = listening
             },
+            onUtteranceBoundaryEnded = {
+                voiceComposingOwnedByActivePartial = false
+            },
         ).also { systemVoiceInputSessionController = it }
     }
 
@@ -10190,16 +10193,164 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         systemVoiceInputSessionController?.notifyEditorMutatedByUser()
     }
 
+    private fun renderVoiceComposingText(text: String) {
+        if (text.isEmpty() || currentInputConnection == null || baseContext == null) return
+        setComposingTextAfterEdit(
+            inputString = text,
+            spannableString = createSpannableWithTail(text),
+            backgroundColor = if (customComposingTextPreference == true) {
+                inputCompositionAfterBackgroundColor
+                    ?: getColor(com.kazumaproject.core.R.color.blue)
+            } else {
+                getColor(com.kazumaproject.core.R.color.blue)
+            },
+            textColor = if (customComposingTextPreference == true) {
+                inputCompositionTextColor
+            } else {
+                null
+            },
+        )
+    }
+
+    private fun applyVoiceComposingTextTransition(text: String) {
+        val inputWillEmit = inputString.value != text
+        val hadTail = stringInTail.get().isNotEmpty()
+        defaultInputFinalizeJob?.cancel()
+        defaultInputFinalizeJob = null
+        deferredLiveComposingInput = null
+        if (text.isNotEmpty()) {
+            clearZenzLiveSlot("voice composing")
+        }
+        suppressNextVoiceSuggestionRefresh = text.isNotEmpty() && inputWillEmit
+        try {
+            preeditState.transition(
+                nextInput = text,
+                nextTail = "",
+            ) {
+                resetPreeditConversionFlags()
+            }
+        } finally {
+            // Never let suppressNextVoiceSuggestionRefresh leak when StateFlow deduplicated
+            // an identical value or when no collector ran synchronously.
+            suppressNextVoiceSuggestionRefresh = false
+        }
+        if (text.isNotEmpty() && (!inputWillEmit || hadTail)) {
+            renderVoiceComposingText(text)
+        }
+    }
+
+    private fun resolveDisplayedLiveConversionTextForCommit(
+        activeInput: String,
+        activeTail: String,
+    ): String? {
+        if (activeInput.isEmpty() || hasConvertedKatakana) return null
+        if (deferredLiveComposingInput == activeInput) return null
+        liveConversionDisplay
+            ?.takeIf { it.reading == activeInput && it.text.isNotEmpty() }
+            ?.let { return it.text + activeTail }
+        if (shouldStartLiveConversion(activeInput)) {
+            val written = cursorWrittenComposing?.text
+                ?.takeIf { it.isNotEmpty() && it.endsWith(activeTail) }
+            if (written != null) {
+                return written
+            }
+            val candidateDisplay = lastCandidate
+                ?.takeIf { it.isNotEmpty() && !isDisplayedCandidateStaleForInput(activeInput) }
+            if (candidateDisplay != null) {
+                return candidateDisplay + activeTail
+            }
+        }
+        return null
+    }
+
+    private fun commitActiveVoiceComposing(
+        expectedPendingText: String? = null,
+        separator: String = "",
+    ) {
+        withVoiceSessionMutation {
+            val activeInput = inputString.value
+            val activeTail = stringInTail.get()
+            val voiceReading = activeVoiceCandidateSession
+                ?.takeIf { it.surfaceText == activeInput }
+                ?.estimatedReading
+                ?.takeIf { it.isNotEmpty() }
+            val hadHenkan = isHenkan.get() || isBunsetsuCursorMoveSessionActive()
+            val displayedLive = if (hadHenkan) {
+                null
+            } else {
+                resolveDisplayedLiveConversionTextForCommit(activeInput, activeTail)
+            }
+            val liveComposing = when {
+                hadHenkan -> {
+                    recordCurrentHenkanLearningForAutoCommit()
+                    resolveCurrentHenkanCommitText()
+                }
+                displayedLive != null -> displayedLive
+                else -> activeInput + activeTail
+            }
+            clearVoiceCandidateSession()
+            voiceComposingOwnedByActivePartial = false
+            if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
+                val directText = (expectedPendingText.orEmpty()) + separator
+                if (directText.isNotEmpty()) {
+                    dispatchDirectTextIfNeeded(directText)
+                }
+                return@withVoiceSessionMutation
+            }
+            if (liveComposing.isEmpty()) {
+                consumePendingTailPromotionAsSuppressedCleanup()
+                return@withVoiceSessionMutation
+            }
+            val textToCommit = liveComposing + separator
+            val reconversionReading = voiceReading
+                ?: activeInput.takeIf { displayedLive != null && activeTail.isEmpty() }
+            if (reconversionReading != null && !hadHenkan &&
+                (expectedPendingText == null || liveComposing == expectedPendingText)
+            ) {
+                rememberCommittedTextForReconversion(
+                    reading = reconversionReading,
+                    committedText = textToCommit,
+                )
+            }
+            if (textToCommit.isNotBlank()) {
+                rememberZeroQueryKeyAfterCommit(textToCommit)
+            }
+            // Clear both inputString and stringInTail atomically because liveComposing already
+            // contains the full tail, and arm stale commit suppression so the editor's delayed
+            // onUpdateSelection(candidatesStart=-1) echo cannot wipe the next utterance.
+            consumePendingTailPromotionAsSuppressedCleanup()
+            clearPreeditAndConversionState()
+            armStaleCommitSelectionSuppression()
+            commitText(textToCommit, 1)
+            if (::appPreference.isInitialized) {
+                clearSuggestionStateAfterCommit()
+            }
+        }
+    }
+
+    private fun commitActiveComposingBeforeVoiceStart() {
+        if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() ||
+            isHenkan.get() || isBunsetsuCursorMoveSessionActive()
+        ) {
+            commitActiveVoiceComposing(expectedPendingText = null, separator = "")
+        } else {
+            finishActiveComposingAndClearPreedit()
+        }
+    }
+
     private fun commitLiveVoiceComposingBeforeNextUtteranceIfNeeded() {
         if (voiceComposingOwnedByActivePartial) return
         if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) return
-        val liveComposing = inputString.value + stringInTail.get()
-        if (liveComposing.isEmpty()) return
-        withVoiceSessionMutation {
-            clearVoiceCandidateSession()
-            clearInputPreservingTailForCommit()
-            commitTextWithTailPromotionTracking(liveComposing)
+        if (inputString.value.isEmpty() && stringInTail.get().isEmpty() &&
+            !isHenkan.get() && !isBunsetsuCursorMoveSessionActive()
+        ) {
+            return
         }
+        val separator = activeVoiceInputSettings.segmentSeparator(activeVoiceInputLanguage)
+        commitActiveVoiceComposing(
+            expectedPendingText = null,
+            separator = separator,
+        )
     }
 
     private fun updateVoicePartialText(transformed: String) {
@@ -10213,44 +10364,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 return@withVoiceSessionMutation
             }
             voiceComposingOwnedByActivePartial = transformed.isNotEmpty()
-            preeditState.transition(
-                nextInput = transformed,
-                nextTail = "",
-            ) {
-                resetPreeditConversionFlags()
-            }
+            applyVoiceComposingTextTransition(transformed)
         }
     }
 
     private fun commitPendingVoiceSegment(expectedPendingText: String, separator: String) {
-        withVoiceSessionMutation {
-            val voiceReading = activeVoiceCandidateSession
-                ?.takeIf { it.surfaceText == inputString.value }
-                ?.estimatedReading
-                ?.takeIf { it.isNotEmpty() }
-            clearVoiceCandidateSession()
-            voiceComposingOwnedByActivePartial = false
-            if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
-                val directText = expectedPendingText + separator
-                if (directText.isNotEmpty()) {
-                    dispatchDirectTextIfNeeded(directText)
-                }
-                return@withVoiceSessionMutation
-            }
-            val liveComposing = inputString.value + stringInTail.get()
-            if (liveComposing.isEmpty()) {
-                return@withVoiceSessionMutation
-            }
-            val textToCommit = liveComposing + separator
-            if (voiceReading != null && liveComposing == expectedPendingText) {
-                rememberCommittedTextForReconversion(
-                    reading = voiceReading,
-                    committedText = textToCommit,
-                )
-            }
-            clearInputPreservingTailForCommit()
-            commitTextWithTailPromotionTracking(textToCommit)
-        }
+        commitActiveVoiceComposing(
+            expectedPendingText = expectedPendingText,
+            separator = separator,
+        )
     }
 
     private fun handleFinalizedVoiceSegment(
@@ -10277,12 +10399,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val showVoiceCandidates = settings.readingCandidatesEnabled &&
             (allMatches.size > 1 || settings.isJapanese(language))
         if (!showVoiceCandidates) {
-            preeditState.transition(
-                nextInput = primaryText,
-                nextTail = "",
-            ) {
-                resetPreeditConversionFlags()
-            }
+            applyVoiceComposingTextTransition(primaryText)
             return@withVoiceSessionMutation true
         }
 
@@ -10294,13 +10411,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             language = language,
         )
         activeVoiceCandidateSession = session
-        suppressNextVoiceSuggestionRefresh = true
-        preeditState.transition(
-            nextInput = primaryText,
-            nextTail = "",
-        ) {
-            resetPreeditConversionFlags()
-        }
+        applyVoiceComposingTextTransition(primaryText)
         val initialCandidates = VoiceCandidateCoordinator.buildCandidates(
             primarySurface = primaryText,
             nBestSurfaces = allMatches,
@@ -10444,8 +10555,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 stopSystemVoiceInputGracefully()
                 return
             }
-            finishActiveComposingAndClearPreedit()
             val languageValue = resolveVoiceInputLanguage(mainView)
+            if (aiVoiceInputController?.isActive == true) {
+                aiVoiceInputController?.start(settings, languageValue)
+                return
+            }
+            commitActiveComposingBeforeVoiceStart()
             val controller = aiVoiceInputController ?: com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.AiVoiceInputController(
                 this, scope, aiVoiceInputManager,
                 sessionId = { gemmaInputSessionId },
@@ -10498,7 +10613,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
 
-        finishActiveComposingAndClearPreedit()
+        commitActiveComposingBeforeVoiceStart()
         val languageValue = resolveVoiceInputLanguage(mainView)
         voiceInputSettings = settings
         activeVoiceInputLanguage = languageValue

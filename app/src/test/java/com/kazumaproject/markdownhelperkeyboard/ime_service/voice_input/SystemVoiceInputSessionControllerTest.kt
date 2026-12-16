@@ -251,6 +251,37 @@ class SystemVoiceInputSessionControllerTest {
         assertEquals(listOf("こんにちは", "世界"), fallback.partials)
     }
 
+    @Test
+    fun utteranceBoundaryEndedFiresOnRecoverableErrorEmptyResultsAndSegmentedSessionEnd() {
+        val harness = TestHarness(sdkInt = Build.VERSION_CODES.TIRAMISU)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(harness.controller.start("ja-JP", settings))
+        val baseline = harness.utteranceBoundaryEndCount
+
+        harness.lastListener!!.onReadyForSpeech(null)
+        harness.lastListener!!.onPartialResults(bundleOf("途中"))
+        harness.lastListener!!.onError(SpeechRecognizer.ERROR_NO_MATCH)
+        assertEquals(baseline + 1, harness.utteranceBoundaryEndCount)
+
+        harness.runNextScheduled()
+        harness.lastListener!!.onReadyForSpeech(null)
+        harness.lastListener!!.onPartialResults(bundleOf("途中2"))
+        harness.lastListener!!.onEndOfSegmentedSession()
+        assertEquals(baseline + 2, harness.utteranceBoundaryEndCount)
+
+        harness.runNextScheduled()
+        harness.lastListener!!.onReadyForSpeech(null)
+        harness.lastListener!!.onPartialResults(bundleOf("途中3"))
+        harness.lastListener!!.onResults(Bundle())
+        assertEquals(baseline + 3, harness.utteranceBoundaryEndCount)
+
+        harness.runNextScheduled()
+        harness.lastListener!!.onReadyForSpeech(null)
+        harness.lastListener!!.onPartialResults(bundleOf("途中4"))
+        harness.lastListener!!.onSegmentResults(Bundle())
+        assertEquals(baseline + 4, harness.utteranceBoundaryEndCount)
+    }
+
     private fun bundleOf(vararg matches: String): Bundle = Bundle().apply {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, ArrayList(matches.toList()))
     }
@@ -268,6 +299,7 @@ class SystemVoiceInputSessionControllerTest {
         val finalized = mutableListOf<Pair<String, List<String>>>()
         val errors = mutableListOf<Int>()
         val pendingTasks = ArrayDeque<Pair<Long, () -> Unit>>()
+        var utteranceBoundaryEndCount = 0
 
         val controller = SystemVoiceInputSessionController(
             sdkIntProvider = { sdkInt },
@@ -296,6 +328,7 @@ class SystemVoiceInputSessionControllerTest {
             },
             onErrorMessage = { errors.add(it) },
             onListeningFlagChanged = { isListening = it },
+            onUtteranceBoundaryEnded = { utteranceBoundaryEndCount += 1 },
         )
 
         fun runNextScheduled() {
