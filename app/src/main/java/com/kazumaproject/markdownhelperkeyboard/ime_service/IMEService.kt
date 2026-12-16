@@ -15777,6 +15777,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (isKeyboardLayoutEditModeActive()) return
                 val isJapanese = voiceKeyboardLanguage.substringBefore('-').equals("ja", ignoreCase = true)
                 voiceKeyboardLanguage = if (isJapanese) "en-US" else "ja-JP"
+                // Cancel any in-flight voice candidate/conversion fetch for the previous language
+                // and exit Japanese conversion mode when switching to English.
+                clearVoiceCandidateSession()
+                if (isJapanese && (isHenkan.get() || isBunsetsuCursorMoveSessionActive())) {
+                    resetPreeditConversionFlags()
+                }
                 val wasSystemListening = systemVoiceInputSessionController?.isActive == true
                 renderVoiceKeyboardViews()
                 if (wasSystemListening) {
@@ -15874,10 +15880,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             override fun onSpaceClick() {
                 if (isKeyboardLayoutEditModeActive()) return
                 val main = mainLayoutBinding
-                val text = inputString.value
+                var text = inputString.value
                 val tail = stringInTail.get()
                 if (text.isNotEmpty() || tail.isNotEmpty()) {
                     if (isVoiceKeyboardJapaneseMode() && main != null) {
+                        if (text.isEmpty() && tail.isNotEmpty()) {
+                            suppressNextVoiceSuggestionRefresh = true
+                            try {
+                                preeditState.promoteTail {
+                                    resetPreeditConversionFlags()
+                                }
+                            } finally {
+                                suppressNextVoiceSuggestionRefresh = false
+                            }
+                            text = inputString.value
+                        }
                         if (text.isNotEmpty()) {
                             val candidates = suggestionAdapter?.suggestions ?: emptyList()
                             handleVoiceJapaneseSpaceKey(
@@ -16161,7 +16178,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (
                     voiceCandidateRequestToken != token ||
                     inputString.value != surfaceText ||
-                    !editorMutationRevision.isCurrent(mutationRevision)
+                    !editorMutationRevision.isCurrent(mutationRevision) ||
+                    qwertyMode.value != TenKeyQWERTYMode.Voice ||
+                    !isVoiceKeyboardJapaneseMode()
                 ) {
                     return@withContext
                 }
