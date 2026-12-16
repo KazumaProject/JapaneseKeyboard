@@ -890,6 +890,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var voiceCandidateRequestToken = 0L
     private var voiceCandidateJob: Job? = null
     private var voiceComposingOwnedByActivePartial = false
+    private var voiceSessionMutationDepth = 0
 
     private var enableGemmaTranslationPreference: Boolean? = false
 
@@ -2613,6 +2614,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun clearPreeditAndConversionState(extraBeforePublish: () -> Unit = {}) {
+        if (voiceSessionMutationDepth == 0) {
+            notifyVoiceSessionOfUserEdit()
+        }
         val wasTailOnlyPreedit = inputString.value.isEmpty() && stringInTail.get().isNotEmpty()
         preservePreEditOnNextSelectionUpdate = null
         romajiConverter?.clear()
@@ -10064,6 +10068,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suppressNextVoiceSuggestionRefresh = false
     }
 
+    private inline fun <T> withVoiceSessionMutation(block: () -> T): T {
+        voiceSessionMutationDepth += 1
+        return try {
+            block()
+        } finally {
+            voiceSessionMutationDepth -= 1
+        }
+    }
+
     private fun notifyVoiceSessionOfUserEdit() {
         voiceComposingOwnedByActivePartial = false
         systemVoiceInputSessionController?.notifyEditorMutatedByUser()
@@ -10074,56 +10087,62 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) return
         val liveComposing = inputString.value + stringInTail.get()
         if (liveComposing.isEmpty()) return
-        clearVoiceCandidateSession()
-        clearInputPreservingTailForCommit()
-        commitTextWithTailPromotionTracking(liveComposing)
+        withVoiceSessionMutation {
+            clearVoiceCandidateSession()
+            clearInputPreservingTailForCommit()
+            commitTextWithTailPromotionTracking(liveComposing)
+        }
     }
 
     private fun updateVoicePartialText(transformed: String) {
-        commitLiveVoiceComposingBeforeNextUtteranceIfNeeded()
-        clearVoiceCandidateSession()
-        if (transformed.isNotEmpty()) {
-            clearEditHistoryIfPresent()
-        }
-        if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
-            return
-        }
-        voiceComposingOwnedByActivePartial = transformed.isNotEmpty()
-        preeditState.transition(
-            nextInput = transformed,
-            nextTail = "",
-        ) {
-            resetPreeditConversionFlags()
+        withVoiceSessionMutation {
+            commitLiveVoiceComposingBeforeNextUtteranceIfNeeded()
+            clearVoiceCandidateSession()
+            if (transformed.isNotEmpty()) {
+                clearEditHistoryIfPresent()
+            }
+            if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
+                return@withVoiceSessionMutation
+            }
+            voiceComposingOwnedByActivePartial = transformed.isNotEmpty()
+            preeditState.transition(
+                nextInput = transformed,
+                nextTail = "",
+            ) {
+                resetPreeditConversionFlags()
+            }
         }
     }
 
     private fun commitPendingVoiceSegment(expectedPendingText: String, separator: String) {
-        val voiceReading = activeVoiceCandidateSession
-            ?.takeIf { it.surfaceText == inputString.value }
-            ?.estimatedReading
-            ?.takeIf { it.isNotEmpty() }
-        clearVoiceCandidateSession()
-        voiceComposingOwnedByActivePartial = false
-        if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
-            val directText = expectedPendingText + separator
-            if (directText.isNotEmpty()) {
-                dispatchDirectTextIfNeeded(directText)
+        withVoiceSessionMutation {
+            val voiceReading = activeVoiceCandidateSession
+                ?.takeIf { it.surfaceText == inputString.value }
+                ?.estimatedReading
+                ?.takeIf { it.isNotEmpty() }
+            clearVoiceCandidateSession()
+            voiceComposingOwnedByActivePartial = false
+            if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
+                val directText = expectedPendingText + separator
+                if (directText.isNotEmpty()) {
+                    dispatchDirectTextIfNeeded(directText)
+                }
+                return@withVoiceSessionMutation
             }
-            return
+            val liveComposing = inputString.value + stringInTail.get()
+            if (liveComposing.isEmpty()) {
+                return@withVoiceSessionMutation
+            }
+            val textToCommit = liveComposing + separator
+            if (voiceReading != null && liveComposing == expectedPendingText) {
+                rememberCommittedTextForReconversion(
+                    reading = voiceReading,
+                    committedText = textToCommit,
+                )
+            }
+            clearInputPreservingTailForCommit()
+            commitTextWithTailPromotionTracking(textToCommit)
         }
-        val liveComposing = inputString.value + stringInTail.get()
-        if (liveComposing.isEmpty()) {
-            return
-        }
-        val textToCommit = liveComposing + separator
-        if (voiceReading != null && liveComposing == expectedPendingText) {
-            rememberCommittedTextForReconversion(
-                reading = voiceReading,
-                committedText = textToCommit,
-            )
-        }
-        clearInputPreservingTailForCommit()
-        commitTextWithTailPromotionTracking(textToCommit)
     }
 
     private fun handleFinalizedVoiceSegment(
@@ -10131,7 +10150,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         allMatches: List<String>,
         language: String,
         settings: VoiceInputSettings,
-    ): Boolean {
+    ): Boolean = withVoiceSessionMutation {
         commitLiveVoiceComposingBeforeNextUtteranceIfNeeded()
         clearVoiceCandidateSession()
         voiceComposingOwnedByActivePartial = false
@@ -10142,10 +10161,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (primaryText.isNotEmpty()) {
                 dispatchDirectTextIfNeeded(primaryText)
             }
-            return false
+            return@withVoiceSessionMutation false
         }
         if (primaryText.isEmpty()) {
-            return false
+            return@withVoiceSessionMutation false
         }
         val showVoiceCandidates = settings.readingCandidatesEnabled &&
             (allMatches.size > 1 || settings.isJapanese(language))
@@ -10156,7 +10175,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ) {
                 resetPreeditConversionFlags()
             }
-            return true
+            return@withVoiceSessionMutation true
         }
 
         val token = ++voiceCandidateRequestToken
@@ -10227,7 +10246,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
             }
         }
-        return true
+        true
     }
 
     private fun publishVoiceCandidatesOnMain(surfaceText: String, candidates: List<Candidate>) {
@@ -10392,11 +10411,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             visible = false
         )
         if (discardActiveSegment) {
-            clearVoiceCandidateSession()
-            if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
-                currentInputConnection?.commitText("", 1)
-                clearPreeditAndConversionStateAfterFinish()
-                setSuggestionAdaptersOnMain(emptyList())
+            withVoiceSessionMutation {
+                clearVoiceCandidateSession()
+                if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
+                    currentInputConnection?.commitText("", 1)
+                    clearPreeditAndConversionStateAfterFinish()
+                    setSuggestionAdaptersOnMain(emptyList())
+                }
             }
         }
         if (!isListening) return
@@ -37412,6 +37433,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * [stringInTail], and must therefore be edited before delegating to the editor.
      */
     private fun handleDeleteAfterCursor() {
+        notifyVoiceSessionOfUserEdit()
         fever.noteCue(FeverCue.DELETE)
         clearZeroQueryAllState(refresh = false)
         if (currentInputConnection == null) return
@@ -39268,6 +39290,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun finishComposingText(): Boolean {
+        if (voiceSessionMutationDepth == 0) {
+            notifyVoiceSessionOfUserEdit()
+        }
         deferredLiveComposingInput = null
         preservePreEditOnNextSelectionUpdate = null
         cursorNativeComposingRange = null
@@ -39292,6 +39317,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun commitText(p0: CharSequence?, p1: Int): Boolean {
+        if (voiceSessionMutationDepth == 0) {
+            notifyVoiceSessionOfUserEdit()
+        }
         val preCommitComposingStart = cursorNativeComposingRange?.first
         val preCommitSelectionStart = cursorNativeSelectionStart
         val committedLength = p0?.length ?: 0
