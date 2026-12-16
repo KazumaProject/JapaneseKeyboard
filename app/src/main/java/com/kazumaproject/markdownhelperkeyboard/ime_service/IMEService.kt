@@ -2565,7 +2565,39 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var isKeyboardSelectionPopupBackInvokedCallbackRegistered: Boolean = false
     private val suggestionProgressReasons = mutableSetOf<SuggestionProgressReason>()
     private var isInputViewActive: Boolean = false
-    private val _inputString = MutableStateFlow("")
+    private val voiceInputEditObserver = AtomicReference<(() -> Unit)?>(null)
+    private val backingInputString = MutableStateFlow("")
+    private val _inputString: MutableStateFlow<String> = object : MutableStateFlow<String> by backingInputString {
+        override var value: String
+            get() = backingInputString.value
+            set(value) {
+                if (backingInputString.value != value) {
+                    voiceInputEditObserver.get()?.invoke()
+                }
+                backingInputString.value = value
+            }
+
+        override fun compareAndSet(expect: String, update: String): Boolean {
+            if (expect != update && backingInputString.value == expect) {
+                voiceInputEditObserver.get()?.invoke()
+            }
+            return backingInputString.compareAndSet(expect, update)
+        }
+
+        override fun tryEmit(value: String): Boolean {
+            if (backingInputString.value != value) {
+                voiceInputEditObserver.get()?.invoke()
+            }
+            return backingInputString.tryEmit(value)
+        }
+
+        override suspend fun emit(value: String) {
+            if (backingInputString.value != value) {
+                voiceInputEditObserver.get()?.invoke()
+            }
+            backingInputString.emit(value)
+        }
+    }
     private val inputString = _inputString.asStateFlow()
     private var stringInTail = AtomicReference("")
     private var suppressEmptyInputTailComposingWrite = false
@@ -9203,6 +9235,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun beginHenkan() {
+        if (voiceSessionMutationDepth == 0) {
+            notifyVoiceSessionOfUserEdit()
+        }
         if (!isHenkan.getAndSet(true)) fever.noteCue(FeverCue.CONVERSION)
     }
 
@@ -9913,6 +9948,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun ensureSystemVoiceSessionController(): SystemVoiceInputSessionController {
+        voiceInputEditObserver.set {
+            if (voiceSessionMutationDepth == 0) {
+                notifyVoiceSessionOfUserEdit()
+            }
+        }
         systemVoiceInputSessionController?.let { return it }
         return SystemVoiceInputSessionController(
             scheduleDelayed = { delayMs, action ->
@@ -37948,6 +37988,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun sendKeyChar(character: Char) {
+        if (voiceSessionMutationDepth == 0) {
+            notifyVoiceSessionOfUserEdit()
+        }
         if (!fever.observesSoftwareInput || character == '\n') {
             super.sendKeyChar(character)
             return
@@ -39196,6 +39239,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelCandidateTranslationIfPreEditMutates()
         val deleted = connection.deleteSurroundingText(p0, p1)
         if (deleted) {
+            if (voiceSessionMutationDepth == 0) {
+                notifyVoiceSessionOfUserEdit()
+            }
             invalidateRerankerAnchorContext()
             editorMutationRevision.advance()
             runOnMainThread { clearEnglishCorrection() }
@@ -39211,6 +39257,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelCandidateTranslationIfPreEditMutates()
         val deleted = connection.deleteSurroundingTextInCodePoints(p0, p1)
         if (deleted) {
+            if (voiceSessionMutationDepth == 0) {
+                notifyVoiceSessionOfUserEdit()
+            }
             invalidateRerankerAnchorContext()
             editorMutationRevision.advance()
             runOnMainThread { clearEnglishCorrection() }
