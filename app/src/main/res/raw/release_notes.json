@@ -8,11 +8,15 @@
     "items": [
       {
         "type": "feature",
-        "text": "The new five-column voice keyboard includes cursor controls."
+        "text": "The new five-column voice keyboard includes cursor controls. You can flick the delete key left, up or down. Action keys now use the same icons as other keyboards."
       },
       {
         "type": "feature",
         "text": "Voice input can recognize speech in segments and suggest conversions based on estimated Japanese readings. A volume meter shows your input level."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed overlapping candidate tabs after voice input. Shortcuts are now hidden while the voice input bar is active."
       },
       {
         "type": "feature",
