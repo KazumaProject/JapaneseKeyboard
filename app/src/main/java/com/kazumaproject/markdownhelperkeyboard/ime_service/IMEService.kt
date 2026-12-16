@@ -829,7 +829,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * actionInDestroy 等でこのフラグを false に戻すこと。
      */
     private var isFloatingQwertyConfigured: Boolean = false
-    private var floatingQwertyAppliedSkinId: KeyboardSkinId? = null
+    private var floatingQwertyAppliedVisualStyle:
+        com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle? = null
     private var keyboardBackgroundPlayer: ExoPlayer? = null
     private var floatingKeyboardBackgroundPlayer: ExoPlayer? = null
     private val keyboardBackgroundImageRequestId = AtomicLong(0L)
@@ -4213,7 +4214,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         savedSingleFloatingBinding = null
         isKeyboardFloatingMode = savedSingleFloatingMode
         isFloatingQwertyConfigured = false
-        floatingQwertyAppliedSkinId = null
+        floatingQwertyAppliedVisualStyle = null
         if (restoreSurface) applyFloatingModeState(isKeyboardFloatingMode == true)
         composingGuide?.refresh()
         refreshZenzFloatingCandidates()
@@ -10523,7 +10524,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingKeyboardPanel = null
         floatingKeyboardBinding = null
         isFloatingQwertyConfigured = false
-        floatingQwertyAppliedSkinId = null
+        floatingQwertyAppliedVisualStyle = null
         lastAppliedFloatingEditWidthPx = -1
         lastAppliedFloatingEditHeightPx = -1
 
@@ -10695,7 +10696,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val binding = FloatingKeyboardLayoutBinding.inflate(LayoutInflater.from(ctx))
         floatingKeyboardBinding = binding
         isFloatingQwertyConfigured = false
-        floatingQwertyAppliedSkinId = null
+        floatingQwertyAppliedVisualStyle = null
         lastAppliedFloatingEditWidthPx = -1
         lastAppliedFloatingEditHeightPx = -1
 
@@ -14453,16 +14454,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyView: QWERTYKeyboardView,
         mainView: MainLayoutBinding,
     ) {
+        val currentStyle =
+            com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle.read(
+                this@IMEService,
+                keyboardSkinId
+            )
         if (isFloatingQwertyConfigured) {
-            if (floatingQwertyAppliedSkinId != keyboardSkinId) {
-                applyCurrentQwertyTheme(qwertyView)
-                floatingQwertyAppliedSkinId = keyboardSkinId
+            if (floatingQwertyAppliedVisualStyle != currentStyle) {
+                currentStyle.apply(qwertyView)
+                floatingQwertyAppliedVisualStyle = currentStyle
             }
             return
         }
         configureQwertyView(qwertyView, mainView)
         isFloatingQwertyConfigured = true
-        floatingQwertyAppliedSkinId = keyboardSkinId
+        floatingQwertyAppliedVisualStyle = currentStyle
     }
 
     /**
@@ -33363,7 +33369,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainLayoutBinding = null
         floatingKeyboardBinding = null
         isFloatingQwertyConfigured = false
-        floatingQwertyAppliedSkinId = null
+        floatingQwertyAppliedVisualStyle = null
         closeConnection()
         scope.cancel()
         ioScope.cancel()

@@ -16,6 +16,7 @@ class CustomThemeColorPreferenceKeysTest {
             CustomThemeColorPreferenceKeys.CANDIDATE_EMPTY_POPUP_BG_COLOR,
             CustomThemeColorPreferenceKeys.CANDIDATE_EMPTY_POPUP_TEXT_COLOR,
             CustomThemeColorPreferenceKeys.SHORTCUT_ICON_COLOR,
+            CustomThemeColorPreferenceKeys.QWERTY_SYMBOL_KEYMAP_TEXT_COLOR,
         )
 
         assertEquals(keys.size, keys.toSet().size)
@@ -25,6 +26,7 @@ class CustomThemeColorPreferenceKeysTest {
         assertEquals("custom_theme_candidate_empty_popup_bg_color", keys[3])
         assertEquals("custom_theme_candidate_empty_popup_text_color", keys[4])
         assertEquals("custom_theme_shortcut_icon_color", keys[5])
+        assertEquals("custom_theme_qwerty_symbol_keymap_text_color", keys[6])
     }
 
     @Test

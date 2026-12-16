@@ -44,6 +44,8 @@
 
         <Preference android:key="theme_custom_special_key_text_color" android:title="@string/theme_custom_special_key_text_color" />
 
+        <Preference android:key="theme_custom_qwerty_symbol_keymap_text_color" android:title="@string/theme_custom_qwerty_symbol_keymap_text_color" />
+
         <Preference android:key="key_popup_use_custom_color_preference" android:title="@string/key_popup_use_custom_color_title" />
 
         <Preference android:key="key_popup_background_color_preference" android:title="@string/key_popup_background_color_title" />
