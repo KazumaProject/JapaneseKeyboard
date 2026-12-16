@@ -1176,6 +1176,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val runtimeInputPreferenceKeys = setOf(
         AppPreference.LIVE_CONVERSION_CANDIDATE_YOMI_SIZE_KEY,
         AppPreference.INLINE_SUGGESTION_ENABLED_KEY,
+        AppPreference.QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY,
         AppPreference.STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY,
         AppPreference.CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY,
         AppPreference.ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY,
@@ -2899,6 +2900,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var tenkeySpaceFlickPreference = true
     private var qwertyRomajiSpaceFlickPreference = false
     private var qwertyEnglishSpaceFlickPreference = false
+    private var qwertyEnglishJapaneseKeyLabelsPreference = false
     private var qwertyEnableFlickUpPreference: Boolean? = false
     private var qwertyEnableFlickDownPreference: Boolean? = false
     private var qwertyNumberKeyFlickUpChars: Map<String, String> = emptyMap()
@@ -4155,7 +4157,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             renderSplitKeyboardPresentation(state.binding, mode, presentation,
                 SplitKeyboardDrawables(cachedKanaDrawable, cachedEnglishDrawable, cachedSpaceDrawable,
                     cachedHenkanDrawable, cachedReturnDrawable, enterDrawable),
-                EditorEnterPolicy.label(enterAction, presentation.japanese))
+                EditorEnterPolicy.label(enterAction, useJapaneseQwertyKeyLabels(presentation.japanese)),
+                useJapaneseKeyLabelsInEnglish = qwertyEnglishJapaneseKeyLabelsPreference)
             val paneQwertyView = state.binding.qwertyViewFloating
             val paneGlideEnabled = !forceDirect &&
                 behavior != ResolvedInputBehavior.DIRECT_COMMIT &&
@@ -5737,6 +5740,46 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyEnglishDirectInputPreference = appPreference.qwerty_english_direct_input_preference
     }
 
+    private fun currentQwertySpaceAndEnterLabels(japanese: Boolean): Pair<String, String> {
+        val composing = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get()
+        val spaceLabel = when {
+            japanese -> if (composing) "変換" else "空白"
+            useJapaneseQwertyKeyLabels(japanese = false) -> "空白"
+            else -> "space"
+        }
+        val enterLabel = if (composing) {
+            if (useJapaneseQwertyKeyLabels(japanese)) "確定" else "done"
+        } else {
+            editorEnterLabel(japanese = japanese)
+        }
+        return spaceLabel to enterLabel
+    }
+
+    private fun syncQwertyEnglishJapaneseKeyLabelsPreference() {
+        val latest = appPreference.qwerty_english_japanese_key_labels_preference
+        val changed = qwertyEnglishJapaneseKeyLabelsPreference != latest
+        qwertyEnglishJapaneseKeyLabelsPreference = latest
+        val qwertyViews = buildList {
+            mainLayoutBinding?.qwertyViewOrNull?.let(::add)
+            floatingKeyboardBinding?.qwertyViewFloating?.let(::add)
+            splitInputs.values.forEach { add(it.binding.qwertyViewFloating) }
+        }.distinct()
+        qwertyViews.forEach { qwertyView ->
+            qwertyView.setUseJapaneseKeyLabelsInEnglish(latest)
+        }
+        if (!changed) return
+        if (splitController != null) {
+            syncSplitPresentation()
+        } else if (
+            (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) &&
+            currentInputModeForSession != InputMode.ModeJapanese
+        ) {
+            val (_, returnLabel) = currentQwertySpaceAndEnterLabels(japanese = false)
+            qwertyViews.forEach { it.setReturnKeyText(returnLabel) }
+        }
+    }
+
     private fun syncNgramDictionaryPreferences() {
         SystemNgramRuntime.setEnabledAsync(
             this,
@@ -5920,6 +5963,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             splitInputs.values.forEach { add(it.binding.customLayoutFloating) }
         }.distinct().forEach(::applyCurrentFlickGuidePreference)
         syncKeyPopupVisibility()
+        syncQwertyEnglishJapaneseKeyLabelsPreference()
         applyIndependentMultiTouchPreference()
         syncCustomKeyboardHitTestPreference()
         if (sumireModeKeyHighlightChanged || sumireFlickRotationChanged) {
@@ -6119,6 +6163,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyShowSwitchRomajiEnglishPreference =
             preferences.qwertyShowSwitchRomajiEnglishPreference
         qwertyEnglishDirectInputPreference = preferences.qwertyEnglishDirectInputPreference
+        qwertyEnglishJapaneseKeyLabelsPreference =
+            preferences.qwertyEnglishJapaneseKeyLabelsPreference
         qwertyGlideInputPreference = preferences.qwertyGlideInputPreference
         qwertyRomajiGlideInputPreference = preferences.qwertyRomajiGlideInputPreference
         qwertyRomajiGlideDeleteByWordPreference = preferences.qwertyRomajiGlideDeleteByWordPreference
@@ -8077,7 +8123,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         if (switchQWERTYPassword == true) {
                             if (currentInputType in passwordTypesWithOutNumber) {
                                 _tenKeyQWERTYMode.update { TenKeyQWERTYMode.TenKeyQWERTY }
-                                updateQwertyOnActiveSurface { resetQWERTYKeyboard() }
+                                updateQwertyOnActiveSurface {
+                                    resetQWERTYKeyboard(editorEnterLabel(japanese = false))
+                                }
                             } else {
                                 if (currentInputType !in numberTypes) {
                                     customKeyboardMode = KeyboardInputMode.ENGLISH
@@ -10872,6 +10920,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyView.setPopUpViewState(qwertyShowPopupWindowPreference ?: true)
         qwertyView.setSpaceUpFlickEnabled(qwertyRomajiSpaceFlickPreference)
         qwertyView.setEnglishSpaceUpFlickEnabled(qwertyEnglishSpaceFlickPreference)
+        qwertyView.setUseJapaneseKeyLabelsInEnglish(qwertyEnglishJapaneseKeyLabelsPreference)
         qwertyView.setFlickUpDetectionEnabled(qwertyEnableFlickUpPreference ?: false)
         qwertyView.setFlickDownDetectionEnabled(qwertyEnableFlickDownPreference ?: false)
         qwertyView.setNumberKeyFlickUpChars(qwertyNumberKeyFlickUpChars)
@@ -13606,6 +13655,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         setCurrentQwertyRomajiModeForSession(false)
         updateQwertyOnActiveSurface {
             setNumberView()
+            setReturnKeyText(editorEnterLabel(japanese = false))
         }
         renderCurrentKeyboardStateOnActiveSurface()
 
@@ -14507,9 +14557,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * Floating 側の text label を main へ書き戻すと、せっかく main 側に正しく載っていた
      * Return / Space ラベルを破壊してしまう。
      *
-     * そのため text label は main の現在値を維持し、ユーザーが Floating ON 中に
-     * 操作した QWERTYMode / Shift / CapsLock / Romaji / Romaji-English 切替キー可視状態
-     * のみを Floating 側から引き継ぐ。
+     * また enterKeyText / spaceKeyText は、Floating 中のモード切替・未確定文字状態・
+     * 英語キーボードの日本語ラベル設定変更と不整合にならないよう、現在の設定と
+     * 未確定文字状態から再計算して通常 QWERTY 側へ反映する。
      */
     private fun mirrorFloatingQwertyStateToMain(
         mainView: MainLayoutBinding,
@@ -14517,10 +14567,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         val floatingState = floatingView.qwertyViewFloating.snapshotUiState()
         val mainQwerty = ensureMainQwertyView(mainView)
-        val mainState = mainQwerty.snapshotUiState()
+        mainQwerty.setUseJapaneseKeyLabelsInEnglish(qwertyEnglishJapaneseKeyLabelsPreference)
+        val (spaceKeyText, enterKeyText) = currentQwertySpaceAndEnterLabels(
+            japanese = floatingState.romajiMode
+        )
         val merged = floatingState.copy(
-            enterKeyText = mainState.enterKeyText,
-            spaceKeyText = mainState.spaceKeyText
+            enterKeyText = enterKeyText,
+            spaceKeyText = spaceKeyText
         )
         mainQwerty.renderUiState(merged)
     }
@@ -21499,7 +21552,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             state.tenkeyQwertyNumberReturnTarget ?: TwoStateNumberReturnTarget.Japanese
         qwertyNumberOpenedFromTenkeyTwoStateNumberKey = true
         setCurrentQwertyRomajiModeForSession(false)
-        updateQwertyOnActiveSurface { setNumberView() }
+        updateQwertyOnActiveSurface {
+            setNumberView()
+            setReturnKeyText(editorEnterLabel(japanese = false))
+        }
         renderCurrentKeyboardStateOnActiveSurface()
         resizeKeyboardAfterRestartQwertyProxy()
         syncFloatingKeyboardContentForMode(TenKeyQWERTYMode.TenKeyQWERTY)
@@ -23208,7 +23264,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             setReturnKeyText("確定")
                         }
                     } else if ((qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY && currentInputModeForSession == InputMode.ModeEnglish) || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji && currentInputModeForSession == InputMode.ModeEnglish) {
-                        updateQwertyOnActiveSurface { setReturnKeyText("done") }
+                        val confirmLabel = if (useJapaneseQwertyKeyLabels(japanese = false)) "確定" else "done"
+                        updateQwertyOnActiveSurface { setReturnKeyText(confirmLabel) }
                     }
                     if (getActiveKeyboardSurface()?.customLayout?.isVisible == true) {
                         updateSumireDakutenKeyForCurrentInput()
@@ -30607,6 +30664,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setPopUpViewState(qwertyShowPopupWindowPreference ?: true)
             setSpaceUpFlickEnabled(qwertyRomajiSpaceFlickPreference)
             setEnglishSpaceUpFlickEnabled(qwertyEnglishSpaceFlickPreference)
+            setUseJapaneseKeyLabelsInEnglish(qwertyEnglishJapaneseKeyLabelsPreference)
             setFlickUpDetectionEnabled(qwertyEnableFlickUpPreference ?: false)
             setFlickDownDetectionEnabled(qwertyEnableFlickDownPreference ?: false)
             setNumberKeyFlickUpChars(qwertyNumberKeyFlickUpChars)
@@ -30955,6 +31013,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             refreshBaselineInputBehaviorForCurrentKeyboard(
                                 "qwerty romaji english switch"
                             )
+                            updateQwertyOnActiveSurface {
+                                setReturnKeyText(editorEnterLabel(japanese = nextJapaneseMode))
+                            }
                         }
 
                         QWERTYKey.QWERTYKeySwitchNumberKey -> {
@@ -36090,12 +36151,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (usesEditorEnterPresentation()) EditorEnterPolicy.keyStateIndex(editorEnterAction())
         else currentInputType.getEnterKeyIndexSumire()
 
+    private fun useJapaneseQwertyKeyLabels(japanese: Boolean): Boolean =
+        japanese || qwertyEnglishJapaneseKeyLabelsPreference
+
     private fun editorEnterLabel(japanese: Boolean): String {
+        val useJapaneseLabels = useJapaneseQwertyKeyLabels(japanese)
         if (!usesEditorEnterPresentation()) {
-            return if (japanese) currentInputType.getQWERTYReturnTextInJp()
+            return if (useJapaneseLabels) currentInputType.getQWERTYReturnTextInJp()
             else currentInputType.getQWERTYReturnTextInEn()
         }
-        return EditorEnterPolicy.label(editorEnterAction(), japanese)
+        return EditorEnterPolicy.label(editorEnterAction(), useJapaneseLabels)
     }
 
     // Presentation only: input classification still controls privacy, layout and conversion.

@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView
 import com.kazumaproject.tenkey.TenKey
 
@@ -36,8 +37,14 @@ class KeyboardViewPagerAdapter : RecyclerView.Adapter<KeyboardViewPagerAdapter.V
             }
 
             QWERTY_PAGE_POSITION -> {
-                holder.qwertyView?.setOnTouchListener { _, _ ->
-                    true
+                holder.qwertyView?.apply {
+                    setUseJapaneseKeyLabelsInEnglish(
+                        AppPreference.qwerty_english_japanese_key_labels_preference
+                    )
+                    resetQWERTYKeyboard()
+                    setOnTouchListener { _, _ ->
+                        true
+                    }
                 }
             }
         }

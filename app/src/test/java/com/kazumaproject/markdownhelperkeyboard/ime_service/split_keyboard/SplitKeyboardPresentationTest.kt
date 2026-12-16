@@ -179,4 +179,33 @@ class SplitKeyboardPresentationTest {
         assertEquals(com.kazumaproject.core.R.drawable.language_japanese_kana_left_bold_24px, icon(right, 3))
     }
 
+    @Test fun splitEnglishQwertyHonorsJapaneseKeyLabelsPreference() {
+        val englishPane = binding()
+        val romajiPane = binding()
+
+        for (text in listOf("", "hello")) {
+            val englishPres = SplitKeyboardPresentation.resolve(
+                TenKeyQWERTYMode.TenKeyQWERTY, InputMode.ModeEnglish, text, false, false, true, 3
+            )
+            renderSplitKeyboardPresentation(
+                englishPane, TenKeyQWERTYMode.TenKeyQWERTY, englishPres, colors, "検索",
+                useJapaneseKeyLabelsInEnglish = true
+            )
+            val englishState = englishPane.qwertyViewFloating.snapshotUiState()
+            assertEquals("空白", englishState.spaceKeyText)
+            assertEquals(if (text.isNotEmpty()) "確定" else "検索", englishState.enterKeyText)
+
+            val romajiPres = SplitKeyboardPresentation.resolve(
+                TenKeyQWERTYMode.TenKeyQWERTYRomaji, InputMode.ModeJapanese, text, false, false, true, 3
+            )
+            renderSplitKeyboardPresentation(
+                romajiPane, TenKeyQWERTYMode.TenKeyQWERTYRomaji, romajiPres, colors, "検索",
+                useJapaneseKeyLabelsInEnglish = true
+            )
+            val romajiState = romajiPane.qwertyViewFloating.snapshotUiState()
+            assertEquals(if (text.isNotEmpty()) "変換" else "空白", romajiState.spaceKeyText)
+            assertEquals(if (text.isNotEmpty()) "確定" else "検索", romajiState.enterKeyText)
+        }
+    }
+
 }

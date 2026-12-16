@@ -273,8 +273,9 @@ internal class KeyboardPreviewView(
             KeyboardType.QWERTY, KeyboardType.ROMAJI -> binding.inflateQwertyView().apply {
                 style.apply(this); KeyboardKeyPresentation.qwerty(this)
                 val japanese = bodyType == KeyboardType.ROMAJI && previewInputMode != InputMode.ModeEnglish
+                val useJapaneseLabels = japanese || AppPreference.qwerty_english_japanese_key_labels_preference
                 if (japanese) setRomajiKeyboard(EditorEnterPolicy.label(EditorEnterAction.Enter, true))
-                else resetQWERTYKeyboard(EditorEnterPolicy.label(EditorEnterAction.Enter, false))
+                else resetQWERTYKeyboard(EditorEnterPolicy.label(EditorEnterAction.Enter, useJapaneseLabels))
                 if (numberProxy) setNumberView()
                 setSwitchNumberLayoutKeyVisibility(englishProxy || numberProxy)
                 setRomajiEnglishSwitchKeyVisibility(bodyType == KeyboardType.ROMAJI)
