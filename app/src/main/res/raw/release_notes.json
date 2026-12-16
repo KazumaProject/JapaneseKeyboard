@@ -1,5 +1,30 @@
 [
   {
+    "versionName": "1.7.188",
+    "versionCode": 957,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.188",
+    "summary": "This update adds a dedicated voice keyboard and more QWERTY display options.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "The new five-column voice keyboard includes cursor controls."
+      },
+      {
+        "type": "feature",
+        "text": "Voice input can recognize speech in segments and suggest conversions based on estimated Japanese readings. A volume meter shows your input level."
+      },
+      {
+        "type": "feature",
+        "text": "You can now display Japanese key labels on the English QWERTY keyboard."
+      },
+      {
+        "type": "feature",
+        "text": "Custom themes now let you set a separate text color for QWERTY symbol and number flick guides."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.186",
     "versionCode": 951,
     "date": "2026-12",
@@ -30,31 +55,6 @@
       {
         "type": "performance",
         "text": "Fixed a problem that could cause memory use to keep growing during conversion."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.184",
-    "versionCode": 945,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.184",
-    "summary": "Redesigned settings and fixed cursor jumps in long text.",
-    "items": [
-      {
-        "type": "feature",
-        "text": "You can now read recent release notes offline in Settings."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed cursor jumps in long text and duplicate characters during conversion."
-      },
-      {
-        "type": "performance",
-        "text": "Optimized live conversion to reduce delays when displaying candidates."
-      },
-      {
-        "type": "improvement",
-        "text": "Updated the built-in dictionaries to v1.7.292."
       }
     ]
   }
