@@ -49,6 +49,7 @@
 
         <activity
             android:name=".gemma.media.GemmaImagePickerActivity"
+            android:taskAffinity=""
             android:excludeFromRecents="true"
             android:exported="false"
             android:theme="@style/Theme.MarkdownKeyboard.PhotoPickerBridge" />

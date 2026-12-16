@@ -178,7 +178,13 @@ class GemmaTranslationManager @Inject constructor(
             require(AiModelFormat.fromFilename(modelPath) == AiModelFormat.GGUF) { "Select a GGUF model first." }
             if (path.isNotBlank()) {
                 require(File(path).isFile) { "Projector file is missing." }
-                require(JSONObject(runtimeClient.inspect(path, "gguf")).optBoolean("projector")) { "Select a multimodal projector." }
+                try {
+                    require(JSONObject(runtimeClient.inspect(path, "gguf")).optBoolean("projector")) { "Select a multimodal projector." }
+                } finally {
+                    if (!appPreference.enable_gemma_translation_preference) {
+                        runCatching { runtimeClient.releaseResidentIfIdle() }
+                    }
+                }
             }
             profiles.setProjectorPath(modelPath, path)
         }

@@ -17,6 +17,7 @@ import java.util.UUID
 /** Non-exported bridge: external apps receive only the selected source string. */
 class MushroomActivity : ComponentActivity() {
     private var delivered = false
+    private var chosenPendingIntent: PendingIntent? = null
     private val launcher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val result = it.data?.getStringExtra(REPLACE_KEY)
         complete(if (it.resultCode == RESULT_OK && result != null) RESULT_OK else RESULT_CANCELED, result)
@@ -41,8 +42,9 @@ class MushroomActivity : ComponentActivity() {
             }
             val flags = PendingIntent.FLAG_ONE_SHOT or
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-            val sender = PendingIntent.getBroadcast(this, 0, chosenIntent, flags).intentSender
-            launcher.launch(Intent.createChooser(request, getString(R.string.mushroom_choose_app), sender))
+            val pendingIntent = PendingIntent.getBroadcast(this, 0, chosenIntent, flags)
+            chosenPendingIntent = pendingIntent
+            launcher.launch(Intent.createChooser(request, getString(R.string.mushroom_choose_app), pendingIntent.intentSender))
         } catch (_: android.content.ActivityNotFoundException) {
             complete(RESULT_UNAVAILABLE)
         } catch (_: SecurityException) {
@@ -50,9 +52,17 @@ class MushroomActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        chosenPendingIntent?.cancel()
+        chosenPendingIntent = null
+        super.onDestroy()
+    }
+
     private fun complete(code: Int, text: String? = null) {
         if (delivered) return
         delivered = true
+        chosenPendingIntent?.cancel()
+        chosenPendingIntent = null
         receiver()?.send(code, Bundle().apply { if (text != null) putString(REPLACE_KEY, text) })
         finish()
     }

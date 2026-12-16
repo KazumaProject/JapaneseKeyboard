@@ -591,17 +591,30 @@ class ComprehensiveMemoryLeakRegressionTest {
         val conn = serviceConnField.get(client) as ServiceConnection
         conn.onServiceDisconnected(null)
 
-        // Idle release must STILL unbind despite runtime/binding being null, while preserving config & capability flags.
-        assertTrue(client.releaseResidentIfIdle())
+        // Disconnect must immediately unbind and clear serviceBound so :gemma does not leak or auto-respawn.
         assertEquals(1, unbindCount.get())
         assertFalse(serviceBoundField.getBoolean(client))
         assertEquals(config, initConfigField.get(client))
         assertEquals(3, client.modalityFlags)
 
+        // Subsequent idle release is safely idempotent (no double unbind) and preserves config.
+        assertFalse(client.releaseResidentIfIdle())
+        assertEquals(1, unbindCount.get())
+        assertFalse(serviceBoundField.getBoolean(client))
+        assertEquals(config, initConfigField.get(client))
+        assertEquals(3, client.modalityFlags)
+
+        // Idle release still unbinds when bound and preserves config.
+        serviceBoundField.setBoolean(client, true)
+        assertTrue(client.releaseResidentIfIdle())
+        assertEquals(2, unbindCount.get())
+        assertFalse(serviceBoundField.getBoolean(client))
+        assertEquals(config, initConfigField.get(client))
+
         // Non-blocking release also unbinds when bound and preserves config.
         serviceBoundField.setBoolean(client, true)
         assertTrue(client.releaseResidentIfIdleNonBlocking())
-        assertEquals(2, unbindCount.get())
+        assertEquals(3, unbindCount.get())
         assertFalse(serviceBoundField.getBoolean(client))
         assertEquals(config, initConfigField.get(client))
     }

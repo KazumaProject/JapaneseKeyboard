@@ -54,12 +54,17 @@ class AiVoiceInputManager @Inject constructor(
         val model = config(settings)
         val prompt = "Transcribe the speech in this audio in ${if (language.startsWith("ja")) "Japanese" else "English"}. " +
             "Return only the spoken words. Do not translate or add commentary."
-        return runtime.runVoiceModel(model, prompt, audioPath).trim().also {
-            check(it.isNotBlank()) { "No speech was recognized." }
-            check(settings.modelPath == AppPreference.voice_input_model && settings.backend == AppPreference.voice_input_backend &&
-                model.projectorPath == profiles.projectorPath(settings.modelPath) && AppPreference.voice_input_engine == "ai") {
-                "Voice input settings changed."
+        return try {
+            runtime.runVoiceModel(model, prompt, audioPath).trim().also {
+                check(it.isNotBlank()) { "No speech was recognized." }
+                check(settings.modelPath == AppPreference.voice_input_model && settings.backend == AppPreference.voice_input_backend &&
+                    model.projectorPath == profiles.projectorPath(settings.modelPath) && AppPreference.voice_input_engine == "ai") {
+                    "Voice input settings changed."
+                }
             }
+        } catch (cancelled: CancellationException) {
+            runtime.cancelVoice()
+            throw cancelled
         }
     }
 

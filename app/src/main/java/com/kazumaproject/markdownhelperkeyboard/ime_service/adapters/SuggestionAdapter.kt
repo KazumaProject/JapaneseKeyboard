@@ -621,6 +621,11 @@ class SuggestionAdapter internal constructor(
         onListUpdated = null
         onStartAnchoredContentCommitted = null
         incognitoIconDrawable = null
+        clipboardBitmap = null
+        clipboardText = ""
+        currentContent = CandidateStripContent.Empty
+        lastSubmittedDisplayItems = emptyList()
+        differ.submitList(null)
         adapterScope.cancel()
     }
 

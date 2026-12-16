@@ -94,34 +94,36 @@ class GemmaRuntimeClient @Inject constructor(
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            val error = GemmaProcessException("AI process disconnected.")
-            val pendingToFail: CompletableDeferred<IGemmaRuntime>?
-            val completionToFail: CompletableDeferred<String>?
-            synchronized(stateLock) {
-                runtime = null
-                initializedBinder = null
-                pendingToFail = binding
-                binding = null
-                completionToFail = activeCompletion
-            }
-            pendingToFail?.completeExceptionally(error)
-            completionToFail?.completeExceptionally(error)
+            handleRuntimeDisconnected("AI process disconnected.")
         }
 
         override fun onBindingDied(name: ComponentName?) {
-            onServiceDisconnected(name)
+            handleRuntimeDisconnected("AI process binding died.")
         }
 
         override fun onNullBinding(name: ComponentName?) {
-            val error = GemmaProcessException("AI runtime is unavailable.")
-            val pendingToFail: CompletableDeferred<IGemmaRuntime>?
-            synchronized(stateLock) {
-                runtime = null
-                initializedBinder = null
-                pendingToFail = binding
-                binding = null
-            }
-            pendingToFail?.completeExceptionally(error)
+            handleRuntimeDisconnected("AI runtime is unavailable.")
+        }
+    }
+
+    private fun handleRuntimeDisconnected(message: String) {
+        val error = GemmaProcessException(message)
+        val (shouldUnbind, pendingToFail, completionToFail) = synchronized(stateLock) {
+            runtime = null
+            initializedBinder = null
+            residentConfig = null
+            val b = binding
+            binding = null
+            val c = activeCompletion
+            activeCompletion = null
+            val wasBound = serviceBound
+            serviceBound = false
+            Triple(wasBound, b, c)
+        }
+        pendingToFail?.completeExceptionally(error)
+        completionToFail?.completeExceptionally(error)
+        if (shouldUnbind) {
+            runCatching { context.unbindService(serviceConnection) }
         }
     }
 

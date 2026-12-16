@@ -24,11 +24,8 @@ internal class FloatingKeyboardWindow(private val panel: FloatingKeyboardPanel, 
     private var rendering = false
     private var anchor: View? = null
     private var observedTree: ViewTreeObserver? = null
+    private var legacyOriginListener: View.OnLayoutChangeListener? = null
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { render() }
-
-    init {
-        coordinates.observeLegacyOrigin(panel, { params }) { if (isShowing) render() }
-    }
 
     override fun isShowing() = params != null
     override fun setOnDismissListener(listener: OnDismissListener?) { dismissListener = listener }
@@ -51,11 +48,15 @@ internal class FloatingKeyboardWindow(private val panel: FloatingKeyboardPanel, 
         }
         params = next
         try {
+            legacyOriginListener?.let(panel::removeOnLayoutChangeListener)
+            legacyOriginListener = coordinates.observeLegacyOrigin(panel, { params }) { if (isShowing) render() }
             render()
             manager.addView(panel, next)
             observedTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
             observedTree = panel.viewTreeObserver.also { it.addOnGlobalLayoutListener(layoutListener) }
         } catch (error: RuntimeException) {
+            legacyOriginListener?.let(panel::removeOnLayoutChangeListener)
+            legacyOriginListener = null
             observedTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
             observedTree = null
             params = null
@@ -109,6 +110,8 @@ internal class FloatingKeyboardWindow(private val panel: FloatingKeyboardPanel, 
     }
 
     override fun dismiss() {
+        legacyOriginListener?.let(panel::removeOnLayoutChangeListener)
+        legacyOriginListener = null
         if (params == null) return
         observedTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
         observedTree = null

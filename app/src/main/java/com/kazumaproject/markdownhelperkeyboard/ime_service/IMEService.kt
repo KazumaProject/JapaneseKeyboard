@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
+import java.lang.ref.WeakReference
 import com.kazumaproject.custom_keyboard.data.KeyboardLayoutOrigin
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateCorrectionOptions
 import com.kazumaproject.markdownhelperkeyboard.gemma.floating.GemmaFloatingSettings
@@ -2481,27 +2482,41 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var restoreFloatingModeAfterHandwriting: Boolean = false
     private var restoreSplitAfterHandwriting: Boolean = false
     private var pendingGemmaPickedImagePath: String? = null
-    private val gemmaImagePickerResultReceiver = object : ResultReceiver(mainHandler) {
-        override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-            when (resultCode) {
-                GemmaImagePickerActivity.RESULT_SELECTED -> {
-                    val path = resultData?.getString(GemmaImagePickerActivity.KEY_IMAGE_PATH)
-                    if (path.isNullOrBlank()) {
-                        showToastMessage(getString(R.string.gemma_device_image_import_failed))
-                        return
-                    }
-                    pendingGemmaPickedImagePath?.let { previousPath ->
-                        if (previousPath != path) runCatching { File(previousPath).delete() }
-                    }
-                    pendingGemmaPickedImagePath = path
-                    showToastMessage(
-                        getString(R.string.gemma_device_image_ready_tap_input),
-                    )
-                }
+    private val gemmaImagePickerResultReceiver: ResultReceiver by lazy(LazyThreadSafetyMode.NONE) {
+        GemmaImagePickerResultReceiver(mainHandler, this)
+    }
 
-                GemmaImagePickerActivity.RESULT_ERROR -> {
-                    showToastMessage(getString(R.string.gemma_device_image_import_failed))
+    internal val isServiceDestroyedForCallbacks: Boolean
+        get() = serviceDestroyed
+
+    internal fun handleGemmaImagePickerResult(resultCode: Int, resultData: Bundle?) {
+        if (serviceDestroyed) {
+            if (resultCode == GemmaImagePickerActivity.RESULT_SELECTED) {
+                val path = resultData?.getString(GemmaImagePickerActivity.KEY_IMAGE_PATH)
+                if (!path.isNullOrBlank()) {
+                    runCatching { File(path).delete() }
                 }
+            }
+            return
+        }
+        when (resultCode) {
+            GemmaImagePickerActivity.RESULT_SELECTED -> {
+                val path = resultData?.getString(GemmaImagePickerActivity.KEY_IMAGE_PATH)
+                if (path.isNullOrBlank()) {
+                    showToastMessage(getString(R.string.gemma_device_image_import_failed))
+                    return
+                }
+                pendingGemmaPickedImagePath?.let { previousPath ->
+                    if (previousPath != path) runCatching { File(previousPath).delete() }
+                }
+                pendingGemmaPickedImagePath = path
+                showToastMessage(
+                    getString(R.string.gemma_device_image_ready_tap_input),
+                )
+            }
+
+            GemmaImagePickerActivity.RESULT_ERROR -> {
+                showToastMessage(getString(R.string.gemma_device_image_import_failed))
             }
         }
     }
@@ -4255,6 +4270,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // Remove its routing identity before removing either window.
         splitInputs.clear()
         activeSplitSlot = null
+        activeGlideQwertyView = null
+        voiceInputStatusViewController?.attachHosts(null, null)
         splitController?.stop()
         splitController = null
         retiredInputs.forEach {
@@ -4283,6 +4300,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isFloatingQwertyConfigured = false
         floatingQwertyAppliedVisualStyle = null
         if (restoreSurface) applyFloatingModeState(isKeyboardFloatingMode == true)
+        if (latestSystemVoiceUiState.isActive) {
+            attachVoiceInputStatusHosts()
+        }
         composingGuide?.refresh()
         refreshZenzFloatingCandidates()
     }
@@ -4806,12 +4826,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             shortCurRepository.initDefaultShortcutsIfNeeded()
             physicalKeyboardShortcutRepository.ensureDefaultShortcuts()
         }
-
-        if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                setRecognitionListener(createVoiceRecognitionListener(voiceRecognitionSessionId))
-            }
-        }
     }
 
     private fun observeDeleteKeyFlickTargets() {
@@ -5105,6 +5119,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingEditorBoundaryInputState = null
         staleCandidatesAwaitingEditorBoundaryRefresh = false
         staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
+        cursorUpdateRequestEditor = null
         clearEditorBoundaryLiveConversionHold()
     }
 
@@ -5507,11 +5522,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (lifecycle.currentState == Lifecycle.State.CREATED) {
                     startScope(mainView)
                 } else {
+                    cancelVoiceInput()
                     scope.coroutineContext.cancelChildren()
                     startScope(mainView)
                 }
             }
         } else {
+            cancelVoiceInput()
             scope.coroutineContext.cancelChildren()
             mainLayoutBinding?.let { mainView ->
                 rebindMainKeyboardInputListeners(mainView)
@@ -6814,9 +6831,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         val (maxWidth, maxHeight) = resolveVideoQualityMaxSize(appPreference.keyboard_background_video_quality)
+        var createdPlayer: ExoPlayer? = null
         return runCatching {
             releasePlayer()
-            val player = ExoPlayer.Builder(this).build().apply {
+            val player = ExoPlayer.Builder(applicationContext).build().also { createdPlayer = it }.apply {
                 repeatMode = Player.REPEAT_MODE_ALL
                 volume = 0f
                 playWhenReady = true
@@ -6831,9 +6849,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             playerView.player = player
             playerView.isVisible = true
             onPlayerCreated(player)
+            createdPlayer = null
             true
         }.onFailure {
             Timber.w(it, "Failed to play $surfaceName keyboard background video: $uriString")
+            playerView.player = null
+            createdPlayer?.release()
+            createdPlayer = null
             releasePlayer()
             playerView.isVisible = false
         }.getOrDefault(false)
@@ -6922,9 +6944,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         val (maxWidth, maxHeight) = resolveVideoQualityMaxSize(quality)
+        var createdPlayer: ExoPlayer? = null
         return runCatching {
             releaseFloatingKeyboardBackgroundVideoPlayer()
-            val player = ExoPlayer.Builder(this).build().apply {
+            val player = ExoPlayer.Builder(applicationContext).build().also { createdPlayer = it }.apply {
                 repeatMode = Player.REPEAT_MODE_ALL
                 volume = 0f
                 playWhenReady = true
@@ -6940,9 +6963,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             playerView.isVisible = true
             floatingKeyboardBackgroundPlayer = player
             floatingKeyboardBackgroundVideoConfig = videoConfig
+            createdPlayer = null
             true
         }.onFailure {
             Timber.w(it, "Failed to play floating keyboard background video: $uriString")
+            playerView.player = null
+            createdPlayer?.release()
+            createdPlayer = null
             releaseFloatingKeyboardBackgroundVideoPlayer()
             playerView.isVisible = false
         }.getOrDefault(false)
@@ -8107,6 +8134,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
+        voicePermissionRequestInFlight = false
         lastAppliedUpdatingLayoutKey = null
         beginKeyboardTrial(editorInfo)
         stopSplitKeyboard()
@@ -8628,11 +8656,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         persistCurrentCustomKeyboardInputModeIfEnabled()
         persistCurrentTenkeyOrSumireInputModeIfEnabled()
         isInputViewActive = false
+        activeGlideQwertyView = null
+        cursorUpdateRequestEditor = null
         qwertyGlideInputCoordinator?.cancelPending()
         clearAndPauseSuminagashiInkEffects()
         releaseKeyboardBackgroundVideoPlayer()
         releaseFloatingKeyboardBackgroundVideoPlayer()
         stopVoiceInput()
+        releaseSpeechRecognizer()
         collapseShortcutEntryExpansion()
         shortcutToolbarHiddenForCandidates = false
         floatingCandidateWindow?.dismiss()
@@ -8690,6 +8721,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suppressedSelectionCleanupCount = 0
         pendingOrphanFinishEcho = null
         cancelVoiceInput()
+        releaseSpeechRecognizer()
+        releaseKeyboardBackgroundVideoPlayer()
+        releaseFloatingKeyboardBackgroundVideoPlayer()
         nazunaDeepConversionRequestToken += 1L
         if (restoreSplitAfterHandwriting || restoreFloatingModeAfterHandwriting) {
             isKeyboardFloatingMode = restoreFloatingModeAfterHandwriting
@@ -8834,6 +8868,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         synchronized(kanaTypoCacheLock) {
             kanaTypoCache.clear()
         }
+        synchronized(romajiGlideLock) {
+            romajiGlideNativeEngine?.close()
+            romajiGlideNativeEngine = null
+        }
         if (AppVariantConfig.hasZenz) {
             runCatching { zenzRuntimeClient.close() }
         }
@@ -8843,8 +8881,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (::clipboardHistoryRepository.isInitialized) {
             runCatching { clipboardHistoryRepository.clearThumbnailCache() }
         }
+        if (::kanaKanjiEngine.isInitialized) {
+            runCatching { kanaKanjiEngine.clearTransientCaches() }
+        }
+        if (::userDictionaryRepository.isInitialized) {
+            runCatching { userDictionaryRepository.clearTransientCaches() }
+        }
         if (!isInputViewActive) {
             withContext(Dispatchers.Main.immediate) {
+                if (!isInputViewActive && !isListening && systemVoiceInputSessionController?.isActive != true) {
+                    releaseSpeechRecognizer()
+                }
                 if (!isInputViewActive && !isClipboardUiCurrentlyOpen()) {
                     clipboardItemsLoadJob?.cancel()
                     clipboardItemsLoadJob = null
@@ -8855,6 +8902,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     currentClipboardItems = emptyList()
                     cachedClipboardPreviewItem = ClipboardItem.Empty
                     cachedClipboardPreviewSensitive = false
+                    suggestionAdapter?.setClipboardImagePreview(null)
+                    updateClipboardPreview()
                     clipboardFloat?.updateItems(emptyList())
                     mainLayoutBinding?.keyboardSymbolViewOrNull?.updateClipboardItems(emptyList())
                     updateFloatingClipboardItems(emptyList())
@@ -8950,8 +8999,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         aiVoiceInputController = null
         systemVoiceInputSessionController?.cancel()
         systemVoiceInputSessionController = null
+        releaseSpeechRecognizer()
+        voicePermissionRequestInFlight = false
         voiceInputStatusViewController?.destroy()
         voiceInputStatusViewController = null
+        activeGlideQwertyView = null
+        cursorUpdateRequestEditor = null
         voiceCandidateJob?.cancel()
         voiceCandidateJob = null
         activeVoiceCandidateSession = null
@@ -9030,6 +9083,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearSymbols()
         runCatching { floatingCandidateWindow?.dismiss() }
         floatingCandidateWindow = null
+        if (::floatingCandidateView.isInitialized) {
+            floatingCandidateView
+                .findViewById<RecyclerView>(R.id.floating_candidate_recycler_view)
+                ?.adapter = null
+        }
+        if (::listAdapter.isInitialized) {
+            listAdapter.onSuggestionClicked = null
+            listAdapter.onPagerClicked = null
+        }
         runCatching { dismissFloatingDock() }
         floatingDockWindow = null
         runCatching { floatingPhysicalToolbarWindow?.dismiss() }
@@ -9043,10 +9105,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clipboardManager.removePrimaryClipChangedListener(clipboardListener)
         filteredCandidateList = null
         if (::kanaKanjiEngine.isInitialized) {
+            kanaKanjiEngine.clearTransientCaches()
             kanaKanjiEngine.releaseClassifiedDictionaries()
             if (kanaKanjiEngine.isSystemUserDictionaryInitialized()) {
                 kanaKanjiEngine.releaseSystemUserDictionary()
             }
+        }
+        if (::userDictionaryRepository.isInitialized) {
+            userDictionaryRepository.clearTransientCaches()
         }
         isFlickOnlyMode = null
         isOmissionSearchEnable = null
@@ -9296,8 +9362,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         inputManager.unregisterInputDeviceListener(this)
         actionInDestroy()
-        speechRecognizer?.destroy()
-        speechRecognizer = null
+        releaseSpeechRecognizer()
         System.gc()
     }
 
@@ -9501,6 +9566,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     clearGemmaFloating()
                     gemmaFloatingCoordinator?.destroy()
                     gemmaFloatingCoordinator = null
+                    cancelVoiceInput()
                     scope.coroutineContext.cancelChildren()
                     startScope(newMainView)
                 }
@@ -10490,8 +10556,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
 
-        if (speechRecognizer == null && SpeechRecognizer.isRecognitionAvailable(this)) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        if (speechRecognizer == null && SpeechRecognizer.isRecognitionAvailable(applicationContext)) {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(applicationContext)
         }
         if (speechRecognizer == null) {
             showToastMessage(getString(R.string.voice_input_error_unavailable))
@@ -10591,6 +10657,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun stopVoiceInput() {
         cancelVoiceInput()
+    }
+
+    private fun releaseSpeechRecognizer() {
+        speechRecognizer?.let { recognizer ->
+            runCatching { recognizer.destroy() }
+        }
+        speechRecognizer = null
     }
 
     /**
@@ -10880,6 +10953,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floating: FloatingKeyboardLayoutBinding?,
     ) {
         if (main == null && floating == null) return
+        activeGlideQwertyView = null
+        voiceInputStatusViewController?.attachHosts(null, null)
         clearGemmaFloating()
         floatingCursor?.stop()
         gemmaHandwritingController?.unbindView()
@@ -16088,20 +16163,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    internal fun handleVoicePermissionBridgeResultFromReceiver(
+        resultCode: Int,
+        requestInputSessionId: Long,
+    ) {
+        if (serviceDestroyed) return
+        handleVoicePermissionBridgeResult(
+            resultCode = resultCode,
+            requestInputSessionId = requestInputSessionId,
+        )
+    }
+
     private fun launchVoicePermissionBridge(
         openSettingsIfDenied: Boolean,
     ) {
         if (voicePermissionRequestInFlight) return
         voicePermissionRequestInFlight = true
         val requestInputSessionId = gemmaInputSessionId
-        val receiver = object : android.os.ResultReceiver(Handler(Looper.getMainLooper())) {
-            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                handleVoicePermissionBridgeResult(
-                    resultCode = resultCode,
-                    requestInputSessionId = requestInputSessionId,
-                )
-            }
-        }
+        val receiver = VoicePermissionResultReceiver(
+            handler = mainHandler,
+            service = this,
+            requestInputSessionId = requestInputSessionId,
+        )
         runCatching {
             startActivity(
                 VoicePermissionBridgeActivity.createIntent(
@@ -31065,30 +31148,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mushroomEditor = currentMushroomEditor()
         mushroomResult = null
         mushroomPluginPackage = null
-        val receiver = object : ResultReceiver(mainHandler) {
-            override fun onReceiveResult(code: Int, data: Bundle?) {
-                if (mushroomTarget !== target) return
-                if (code == MushroomActivity.RESULT_CHOSEN) {
-                    mushroomPluginPackage = data?.getString(MushroomActivity.EXTRA_PLUGIN_PACKAGE)
-                    if (mushroomResult != null) mainHandler.post { consumeMushroomResult() }
-                    return
-                }
-                if (code == android.app.Activity.RESULT_OK) {
-                    mushroomResult = data?.getString(MushroomActivity.REPLACE_KEY)
-                    if (mushroomResult == null) mushroomTarget = null
-                    mainHandler.post { consumeMushroomResult() }
-                } else {
-                    mushroomTarget = null
-                    mushroomResult = null
-                    when (code) {
-                        MushroomActivity.RESULT_UNAVAILABLE ->
-                            showToastMessage(getString(R.string.mushroom_unavailable))
-                        MushroomActivity.RESULT_FAILED ->
-                            showToastMessage(getString(R.string.mushroom_failed))
-                    }
-                }
-            }
-        }
+        val receiver = MushroomResultReceiver(
+            handler = mainHandler,
+            service = this,
+            target = target,
+        )
         val intent = Intent(this, MushroomActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra(MushroomActivity.REPLACE_KEY, target.source)
@@ -34479,6 +34543,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         teardownKeyboardViews(mainLayoutBinding, floatingKeyboardBinding)
         mainLayoutBinding = null
         floatingKeyboardBinding = null
+        keyboardContainer?.removeAllViews()
+        keyboardContainer = null
+        feverWindowHost?.removeAllViews()
+        feverWindowHost = null
         isFloatingQwertyConfigured = false
         floatingQwertyAppliedVisualStyle = null
         closeConnection()
@@ -40249,9 +40317,80 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         refreshPhysicalKeyboardConnectionState()
     }
 
+    internal fun handleMushroomResult(target: MushroomTarget, code: Int, data: Bundle?) {
+        if (serviceDestroyed || mushroomTarget !== target) return
+        if (code == MushroomActivity.RESULT_CHOSEN) {
+            mushroomPluginPackage = data?.getString(MushroomActivity.EXTRA_PLUGIN_PACKAGE)
+            if (mushroomResult != null) mainHandler.post { consumeMushroomResult() }
+            return
+        }
+        if (code == android.app.Activity.RESULT_OK) {
+            mushroomResult = data?.getString(MushroomActivity.REPLACE_KEY)
+            if (mushroomResult == null) mushroomTarget = null
+            mainHandler.post { consumeMushroomResult() }
+        } else {
+            mushroomTarget = null
+            mushroomResult = null
+            when (code) {
+                MushroomActivity.RESULT_UNAVAILABLE ->
+                    showToastMessage(getString(R.string.mushroom_unavailable))
+                MushroomActivity.RESULT_FAILED ->
+                    showToastMessage(getString(R.string.mushroom_failed))
+            }
+        }
+    }
+
     override fun onInputDeviceRemoved(p0: Int) {
         Timber.d("Input device removed: ID $p0")
         refreshPhysicalKeyboardConnectionState()
+    }
+}
+
+private class GemmaImagePickerResultReceiver(
+    handler: Handler,
+    service: IMEService,
+) : ResultReceiver(handler) {
+    private val serviceRef = WeakReference(service)
+
+    override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+        val service = serviceRef.get()
+        if (service == null || service.isServiceDestroyedForCallbacks) {
+            if (resultCode == GemmaImagePickerActivity.RESULT_SELECTED) {
+                val path = resultData?.getString(GemmaImagePickerActivity.KEY_IMAGE_PATH)
+                if (!path.isNullOrBlank()) {
+                    runCatching { File(path).delete() }
+                }
+            }
+            return
+        }
+        service.handleGemmaImagePickerResult(resultCode, resultData)
+    }
+}
+
+private class MushroomResultReceiver(
+    handler: Handler,
+    service: IMEService,
+    private val target: MushroomTarget,
+) : ResultReceiver(handler) {
+    private val serviceRef = WeakReference(service)
+
+    override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+        serviceRef.get()?.handleMushroomResult(target, resultCode, resultData)
+    }
+}
+
+private class VoicePermissionResultReceiver(
+    handler: Handler,
+    service: IMEService,
+    private val requestInputSessionId: Long,
+) : ResultReceiver(handler) {
+    private val serviceRef = WeakReference(service)
+
+    override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+        serviceRef.get()?.handleVoicePermissionBridgeResultFromReceiver(
+            resultCode = resultCode,
+            requestInputSessionId = requestInputSessionId,
+        )
     }
 }
 

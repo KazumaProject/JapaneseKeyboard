@@ -141,6 +141,7 @@ class AiVoiceInputController(
                     onResult(settings.transform(result, language), language, settings)
                 }
             } catch (cancelled: CancellationException) {
+                manager.cancel()
                 throw cancelled
             } catch (error: Exception) {
                 if (token == revision) onMessage(error.localizedMessage ?: context.getString(R.string.gemma_audio_unavailable))
