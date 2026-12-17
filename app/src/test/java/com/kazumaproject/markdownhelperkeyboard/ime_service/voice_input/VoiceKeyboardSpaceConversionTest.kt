@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1626,6 +1628,183 @@ class VoiceKeyboardSpaceConversionTest {
         assertFalse(
             "Expected voice Space key conversion mode to clear after tail-only preedit reset",
             isSpaceConvField.getBoolean(voiceView),
+        )
+    }
+
+    @Test
+    fun setCandidatesForKanjiSurfaceResetsPhysicalHenkanSessionWhenNgFilterEmptiesResult() {
+        var lastComposing = ""
+        val fakeIc = object : BaseInputConnection(View(ApplicationProvider.getApplicationContext()), false) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        setField(service, "currentInputModeForSession", InputMode.ModeJapanese)
+        setField(service, "isNgWordEnable", true)
+        @Suppress("UNCHECKED_CAST")
+        val ngWordsFlow = getField(service, "_ngWordsList") as MutableStateFlow<List<com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord>>
+        ngWordsFlow.value = listOf(
+            com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord(
+                id = 1,
+                yomi = "きんそく",
+                tango = "禁則",
+                matchMode = com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWordMatchMode.EXACT,
+            ),
+            com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord(
+                id = 2,
+                yomi = "きんそく",
+                tango = "きんそく",
+                matchMode = com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWordMatchMode.EXACT,
+            ),
+        )
+        @Suppress("UNCHECKED_CAST")
+        val inputFlow = getField(service, "_inputString") as MutableStateFlow<String>
+        inputFlow.value = "禁則"
+
+        val engine = mockKanjiEngine(
+            surface = "禁則",
+            reading = "きんそく",
+            converted = listOf(
+                Candidate(string = "禁則", type = 1, length = 4u, score = 100, yomi = "きんそく", fullLength = 4),
+            ),
+        )
+        val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .complete(engine)
+        setField(service, "userDictionaryRepository", userDictRepo)
+        val adapter = SuggestionAdapter().apply {
+            suggestions = listOf(Candidate(string = "禁則", type = 1, length = 2u, score = 0))
+        }
+        setField(service, "suggestionAdapter", adapter)
+
+        @Suppress("UNCHECKED_CAST")
+        val physicalFlow = getField(service, "_physicalKeyboardEnable") as kotlinx.coroutines.flow.MutableSharedFlow<Boolean>
+        assertTrue(physicalFlow.tryEmit(true))
+        setField(
+            service,
+            "listAdapter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+        )
+
+        // Press physical Space before the filtered candidates arrive.
+        IMEService::class.java.getDeclaredMethod(
+            "handleJapaneseSpaceFloating",
+            MainLayoutBinding::class.java,
+            String::class.java,
+            List::class.java,
+        ).apply { isAccessible = true }.invoke(service, mainBinding, "禁則", emptyList<Any>())
+        assertTrue((getField(service, "isHenkan") as AtomicBoolean).get())
+        assertNotNull(getField(service, "physicalCandidateCompositionSession"))
+        assertNotNull(getField(service, "pendingPhysicalCandidatePreviewGeneration"))
+
+        setField(service, "currentHighlightIndex", 0)
+        lastComposing = "変換中プレビュー"
+
+        kotlinx.coroutines.runBlocking {
+            val method = IMEService::class.java.getDeclaredMethod(
+                "setSuggestionOnView",
+                String::class.java,
+                MainLayoutBinding::class.java,
+                Long::class.javaPrimitiveType,
+                kotlin.coroutines.Continuation::class.java,
+            ).apply { isAccessible = true }
+            kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { cont ->
+                method.invoke(service, "禁則", mainBinding, 0L, cont)
+            }
+        }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+        assertTrue("Expected empty suggestions after NG filtering", adapter.suggestions.isEmpty())
+        assertFalse(
+            "Expected isHenkan to reset when kanji surface candidates are filtered empty",
+            (getField(service, "isHenkan") as AtomicBoolean).get(),
+        )
+        assertNull(
+            "Expected physicalCandidateCompositionSession to clear",
+            getField(service, "physicalCandidateCompositionSession"),
+        )
+        assertNull(
+            "Expected pendingPhysicalCandidatePreviewGeneration to clear",
+            getField(service, "pendingPhysicalCandidatePreviewGeneration"),
+        )
+        assertEquals(
+            androidx.recyclerview.widget.RecyclerView.NO_POSITION,
+            getField(service, "currentHighlightIndex"),
+        )
+        assertEquals("禁則", lastComposing)
+    }
+
+    @Test
+    fun setCandidatesForKanjiSurfaceAppliesNgFilterWhenEngineUnavailable() {
+        val fakeIc = object : BaseInputConnection(View(ApplicationProvider.getApplicationContext()), false) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        setField(service, "currentInputModeForSession", InputMode.ModeJapanese)
+        setField(service, "isNgWordEnable", true)
+        @Suppress("UNCHECKED_CAST")
+        val ngWordsFlow = getField(service, "_ngWordsList") as MutableStateFlow<List<com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord>>
+        ngWordsFlow.value = listOf(
+            com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord(
+                id = 1,
+                yomi = "禁則",
+                tango = "禁則",
+                matchMode = com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWordMatchMode.EXACT,
+            ),
+        )
+        @Suppress("UNCHECKED_CAST")
+        val inputFlow = getField(service, "_inputString") as MutableStateFlow<String>
+        inputFlow.value = "禁則"
+
+        // Complete engine deferred exceptionally so awaitKanaKanjiEngineOrNull() returns null.
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .completeExceptionally(IllegalStateException("engine unavailable"))
+        setField(
+            service,
+            "userDictionaryRepository",
+            Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java),
+        )
+        val adapter = SuggestionAdapter().apply {
+            suggestions = listOf(Candidate(string = "禁則", type = 1, length = 2u, score = 0))
+        }
+        setField(service, "suggestionAdapter", adapter)
+
+        kotlinx.coroutines.runBlocking {
+            val method = IMEService::class.java.getDeclaredMethod(
+                "setSuggestionOnView",
+                String::class.java,
+                MainLayoutBinding::class.java,
+                Long::class.javaPrimitiveType,
+                kotlin.coroutines.Continuation::class.java,
+            ).apply { isAccessible = true }
+            kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { cont ->
+                method.invoke(service, "禁則", mainBinding, 0L, cont)
+            }
+        }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+        assertTrue(
+            "Expected NG word to be filtered even when KanaKanjiEngine is unavailable, got ${adapter.suggestions}",
+            adapter.suggestions.isEmpty(),
         )
     }
 
