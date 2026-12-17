@@ -28,12 +28,21 @@ class SystemVoiceInputSessionControllerTest {
             sdkInt = Build.VERSION_CODES.TIRAMISU,
         )
         assertEquals(
-            RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+            RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
             intent33.getStringExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION),
         )
         assertEquals(
-            SystemVoiceInputSessionController.SEGMENT_COMPLETE_SILENCE_MS,
-            intent33.getLongExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, -1L),
+            SystemVoiceInputSessionController.SEGMENT_MINIMUM_LENGTH_MS,
+            intent33.getIntExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, -1),
+        )
+        @Suppress("DEPRECATION")
+        assertTrue(
+            "EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS must be Int (Long causes ClassCastException in GoogleTTS)",
+            intent33.extras?.get(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS) is Int,
+        )
+        assertFalse(
+            "COMPLETE_SILENCE extra must not cap MINIMUM_LENGTH segmented session at 10s",
+            intent33.hasExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS),
         )
         assertEquals(
             SystemVoiceInputSessionController.MAX_VOICE_RESULTS,
@@ -282,6 +291,271 @@ class SystemVoiceInputSessionControllerTest {
         assertEquals(baseline + 4, harness.utteranceBoundaryEndCount)
     }
 
+    @Test
+    fun diagnosticsLogsSessionTimelineAndAttemptsWithoutLeakingRecognizedText() {
+        val harness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val settings = VoiceInputSettings(continuousListening = true)
+
+        assertTrue(harness.controller.start("ja-JP", settings))
+        val firstListener = harness.lastListener!!
+        harness.nowMs += 120L
+        firstListener.onReadyForSpeech(null)
+        harness.nowMs += 300L
+        firstListener.onBeginningOfSpeech()
+        harness.nowMs += 400L
+        firstListener.onPartialResults(bundleOf("秘密のフレーズ"))
+        harness.nowMs += 200L
+        firstListener.onPartialResults(bundleOf("秘密のフレーズ"))
+        harness.nowMs += 500L
+        firstListener.onError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        harness.runNextScheduled()
+        val secondListener = harness.lastListener!!
+        harness.nowMs += 100L
+        secondListener.onReadyForSpeech(null)
+        // Late callback from first listener still logs its older attemptId alongside latestAid.
+        firstListener.onEndOfSpeech()
+        harness.controller.cancel(reason = "testDone")
+
+        val logs = harness.diagLogs
+        assertTrue(logs.any { it.contains("event=sessionStart") && it.contains("defaultService=test.pkg/.FakeService") })
+        assertTrue(logs.any { it.contains("event=startListening") && it.contains("aid=1") && it.contains("reason=initial") })
+        assertTrue(logs.any { it.contains("event=onPartialResults") && it.contains("changed=true") })
+        assertTrue(logs.any { it.contains("event=onPartialResults") && it.contains("changed=false") })
+        assertTrue(logs.any { it.contains("event=onError") && it.contains("name=ERROR_SPEECH_TIMEOUT") })
+        assertTrue(logs.any { it.contains("event=scheduleRestart") && it.contains("trigger=ERROR_SPEECH_TIMEOUT") })
+        assertTrue(logs.any { it.contains("event=startListening") && it.contains("aid=2") && it.contains("reason=restart") })
+        assertTrue(logs.any { it.contains("event=onEndOfSpeech") && it.contains("aid=1") && it.contains("latestAid=2") && it.contains("stale=true") })
+        assertTrue(logs.any { it.contains("event=cancel") && it.contains("reason=testDone") })
+        // Privacy guarantee: recognized text must never appear in diagnostic output.
+        assertFalse(logs.any { it.contains("秘密") || it.contains("フレーズ") })
+    }
+
+    @Test
+    fun subsequentSegmentedResultsTrimLeadingSpaceToAvoidDuplicateSeparators() {
+        // 1. Japanese with space replacement enabled (comma): leading space on 2nd/3rd segments must not become "、、".
+        val commaHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val commaSettings = VoiceInputSettings(
+            enabled = true,
+            replacement = VoiceInputSpaceReplacement.COMMA,
+            continuousListening = true,
+        )
+        assertTrue(commaHarness.controller.start("ja-JP", commaSettings))
+        val listener = commaHarness.lastListener!!
+        listener.onReadyForSpeech(null)
+        listener.onSegmentResults(bundleOf("おはようございます 今日はいい天気ですね"))
+        assertEquals("おはようございます、今日はいい天気ですね", commaHarness.finalized.last().first)
+
+        // GoogleTTS prefixes subsequent segmented results/partials with a leading ASCII space.
+        listener.onPartialResults(bundleOf(" 次の文章も"))
+        assertEquals(listOf("おはようございます、今日はいい天気ですね、"), commaHarness.committedPending)
+        assertEquals("次の文章も", commaHarness.partials.last())
+
+        listener.onSegmentResults(bundleOf(" 次の文章も続けて入力できます"))
+        assertEquals("次の文章も続けて入力できます", commaHarness.finalized.last().first)
+
+        // 2. Japanese with space replacement disabled: leading space on 2nd segment must not remain.
+        val rawHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val rawSettings = VoiceInputSettings(enabled = false, continuousListening = true)
+        assertTrue(rawHarness.controller.start("ja-JP", rawSettings))
+        val rawListener = rawHarness.lastListener!!
+        rawListener.onReadyForSpeech(null)
+        rawListener.onSegmentResults(bundleOf("最初の文"))
+        rawListener.onSegmentResults(bundleOf(" 次の文"))
+        assertEquals(listOf("最初の文", "次の文"), rawHarness.finalized.map { it.first })
+        assertEquals(listOf("最初の文"), rawHarness.committedPending)
+
+        // 3. English: segmentSeparator already adds " ", so leading space on 2nd segment must be trimmed.
+        val enHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(enHarness.controller.start("en-US", rawSettings))
+        val enListener = enHarness.lastListener!!
+        enListener.onReadyForSpeech(null)
+        enListener.onSegmentResults(bundleOf("hello world"))
+        enListener.onSegmentResults(bundleOf(" next sentence"))
+        assertEquals(listOf("hello world "), enHarness.committedPending)
+        assertEquals("next sentence", enHarness.finalized.last().first)
+    }
+
+    @Test
+    fun staleAttemptCallbacksAfterRestartAreIgnoredEvenWithinSameUserSession() {
+        val harness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(harness.controller.start("ja-JP", settings))
+        val attempt1Listener = harness.lastListener!!
+        attempt1Listener.onReadyForSpeech(null)
+        attempt1Listener.onError(SpeechRecognizer.ERROR_NO_MATCH)
+        assertEquals(1, harness.pendingTasks.size)
+
+        // Restart launches attempt 2 inside the same user session.
+        harness.runNextScheduled()
+        val attempt2Listener = harness.lastListener!!
+        attempt2Listener.onReadyForSpeech(null)
+        assertEquals(SystemVoiceInputPhase.LISTENING, harness.controller.uiState.phase)
+
+        // Late callbacks from attempt 1 must be ignored and must not disrupt attempt 2.
+        attempt1Listener.onError(SpeechRecognizer.ERROR_AUDIO)
+        attempt1Listener.onEndOfSegmentedSession()
+        attempt1Listener.onResults(bundleOf("古い結果"))
+        attempt1Listener.onPartialResults(bundleOf("古い途中"))
+
+        assertTrue(harness.controller.isActive)
+        assertEquals(SystemVoiceInputPhase.LISTENING, harness.controller.uiState.phase)
+        assertTrue(harness.errors.isEmpty())
+        assertTrue(harness.partials.isEmpty())
+        assertTrue(harness.finalized.isEmpty())
+        assertTrue(harness.pendingTasks.isEmpty())
+
+        // Attempt 2 continues functioning normally.
+        attempt2Listener.onPartialResults(bundleOf("新しい発話"))
+        assertEquals(listOf("新しい発話"), harness.partials)
+    }
+
+    @Test
+    fun onBeginningOfSpeechAndDuplicatePartialsDoNotResetSilenceRetryBudget() {
+        val harness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(harness.controller.start("ja-JP", settings))
+
+        // Idle session with no recognized text is capped at MAX_IDLE_SILENCE_ERROR_RETRIES.
+        repeat(SystemVoiceInputSessionController.MAX_IDLE_SILENCE_ERROR_RETRIES) {
+            harness.lastListener!!.onReadyForSpeech(null)
+            // Spurious onBeginningOfSpeech (e.g. ambient noise / earcon) must NOT reset retry budget.
+            harness.lastListener!!.onBeginningOfSpeech()
+            harness.lastListener!!.onError(SpeechRecognizer.ERROR_NO_MATCH)
+            assertTrue(harness.controller.isActive)
+            assertEquals(1, harness.pendingTasks.size)
+            harness.runNextScheduled()
+        }
+        // Next NO_MATCH exceeds idle budget and terminates cleanly without looping forever.
+        harness.lastListener!!.onReadyForSpeech(null)
+        harness.lastListener!!.onBeginningOfSpeech()
+        harness.lastListener!!.onError(SpeechRecognizer.ERROR_NO_MATCH)
+        assertEquals(SystemVoiceInputPhase.IDLE, harness.controller.uiState.phase)
+        assertTrue(harness.pendingTasks.isEmpty())
+
+        // Duplicate identical partials must not reset silence retry budget either.
+        val dupHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(dupHarness.controller.start("ja-JP", settings))
+        dupHarness.lastListener!!.onReadyForSpeech(null)
+        dupHarness.lastListener!!.onPartialResults(bundleOf("テスト"))
+        dupHarness.nowMs += SystemVoiceInputSessionController.MAX_SILENCE_WINDOW_MS + 1_000L
+        // Exact duplicate partial after window expiry must NOT refresh lastActivityMs.
+        dupHarness.lastListener!!.onPartialResults(bundleOf("テスト"))
+        dupHarness.lastListener!!.onError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        assertEquals(SystemVoiceInputPhase.IDLE, dupHarness.controller.uiState.phase)
+        assertTrue(dupHarness.pendingTasks.isEmpty())
+    }
+
+    @Test
+    fun errorSpecificPoliciesHandleBusyDisconnectThrottleAndUnsupportedLanguage() {
+        val settings = VoiceInputSettings(continuousListening = true)
+
+        // 1. ERROR_RECOGNIZER_BUSY cancels recognizer and retries once with backoff, then stops on 2nd busy.
+        val busyHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(busyHarness.controller.start("ja-JP", settings))
+        busyHarness.lastListener!!.onError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+        assertEquals(1, busyHarness.cancelCount)
+        assertEquals(1, busyHarness.pendingTasks.size)
+        assertEquals(SystemVoiceInputSessionController.BUSY_RETRY_DELAY_MS, busyHarness.pendingTasks.first().first)
+        busyHarness.runNextScheduled()
+        busyHarness.lastListener!!.onError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+        assertEquals(SystemVoiceInputPhase.IDLE, busyHarness.controller.uiState.phase)
+        assertEquals(listOf(SpeechRecognizer.ERROR_RECOGNIZER_BUSY), busyHarness.errors)
+
+        // 2. ERROR_SERVER_DISCONNECTED recreates recognizer and retries once, then stops on 2nd disconnect.
+        val discHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(discHarness.controller.start("ja-JP", settings))
+        discHarness.lastListener!!.onError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        assertEquals(1, discHarness.recreateCount)
+        assertEquals(1, discHarness.pendingTasks.size)
+        assertEquals(SystemVoiceInputSessionController.SERVER_DISCONNECT_RETRY_DELAY_MS, discHarness.pendingTasks.first().first)
+        discHarness.runNextScheduled()
+        discHarness.lastListener!!.onError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        assertEquals(SystemVoiceInputPhase.IDLE, discHarness.controller.uiState.phase)
+        assertEquals(listOf(SpeechRecognizer.ERROR_SERVER_DISCONNECTED), discHarness.errors)
+
+        // 3. ERROR_TOO_MANY_REQUESTS and ERROR_LANGUAGE_UNAVAILABLE never auto-restart.
+        for (fatalCode in listOf(
+            SpeechRecognizer.ERROR_TOO_MANY_REQUESTS,
+            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+        )) {
+            val h = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+            assertTrue(h.controller.start("ja-JP", settings))
+            h.lastListener!!.onError(fatalCode)
+            assertEquals(SystemVoiceInputPhase.IDLE, h.controller.uiState.phase)
+            assertTrue(h.pendingTasks.isEmpty())
+            assertEquals(listOf(fatalCode), h.errors)
+        }
+    }
+
+    @Test
+    fun emptyOnSegmentResultsRestoresPausedPhaseAfterPreviousSegment() {
+        val harness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(harness.controller.start("ja-JP", settings))
+        val listener = harness.lastListener!!
+        listener.onReadyForSpeech(null)
+        listener.onSegmentResults(bundleOf("最初の文"))
+        assertEquals(SystemVoiceInputPhase.SEGMENT_PAUSED, harness.controller.uiState.phase)
+
+        listener.onBeginningOfSpeech()
+        assertEquals(SystemVoiceInputPhase.LISTENING, harness.controller.uiState.phase)
+
+        // Empty segment result must return UI phase back to SEGMENT_PAUSED instead of staying stuck in LISTENING.
+        listener.onSegmentResults(bundleOf(""))
+        assertEquals(SystemVoiceInputPhase.SEGMENT_PAUSED, harness.controller.uiState.phase)
+    }
+
+    @Test
+    fun cancelTriggeredErrorDuringBusyBackoffDoesNotWipeScheduledRetry() {
+        val harness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(harness.controller.start("ja-JP", settings))
+        val attempt1Listener = harness.lastListener!!
+
+        // Simulate recognizer emitting synchronous/asynchronous ERROR_CLIENT right after cancel().
+        harness.onCancelAction = { attempt1Listener.onError(SpeechRecognizer.ERROR_CLIENT) }
+        attempt1Listener.onError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+
+        // Backoff retry must still be scheduled and active; ERROR_CLIENT must not force IDLE.
+        assertTrue(harness.controller.isActive)
+        assertTrue(harness.errors.isEmpty())
+        assertEquals(1, harness.pendingTasks.size)
+
+        // A late callback arriving during the 600ms wait window must also be rejected as stale.
+        attempt1Listener.onError(SpeechRecognizer.ERROR_AUDIO)
+        assertTrue(harness.controller.isActive)
+        assertTrue(harness.errors.isEmpty())
+        assertEquals(1, harness.pendingTasks.size)
+
+        harness.runNextScheduled()
+        assertEquals(2, harness.startCount)
+    }
+
+    @Test
+    fun failedRecognizerRecreateOrLostRestartCapabilityTransitionsCleanlyToIdle() {
+        val settings = VoiceInputSettings(continuousListening = true)
+
+        // 1. recreateRecognizer() fails to allocate a new recognizer -> transitions to IDLE & reports error.
+        val h1 = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        h1.onRecreateAction = { h1.canRestart = false }
+        assertTrue(h1.controller.start("ja-JP", settings))
+        h1.lastListener!!.onError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        assertEquals(SystemVoiceInputPhase.IDLE, h1.controller.uiState.phase)
+        assertTrue(h1.pendingTasks.isEmpty())
+        assertEquals(listOf(SpeechRecognizer.ERROR_SERVER_DISCONNECTED), h1.errors)
+
+        // 2. canAutoRestart becomes false while restart timer is pending -> timer transitions to IDLE instead of leaking active state.
+        val h2 = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(h2.controller.start("ja-JP", settings))
+        h2.lastListener!!.onError(SpeechRecognizer.ERROR_NO_MATCH)
+        assertEquals(1, h2.pendingTasks.size)
+        h2.canRestart = false
+        h2.runNextScheduled()
+        assertEquals(SystemVoiceInputPhase.IDLE, h2.controller.uiState.phase)
+        assertFalse(h2.isListening)
+    }
+
     private fun bundleOf(vararg matches: String): Bundle = Bundle().apply {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, ArrayList(matches.toList()))
     }
@@ -292,6 +566,10 @@ class SystemVoiceInputSessionControllerTest {
         var startCount = 0
         var stopCount = 0
         var cancelCount = 0
+        var recreateCount = 0
+        var canRestart = true
+        var onCancelAction: (() -> Unit)? = null
+        var onRecreateAction: (() -> Unit)? = null
         var lastIntent: Intent? = null
         var lastListener: RecognitionListener? = null
         val partials = mutableListOf<String>()
@@ -300,6 +578,11 @@ class SystemVoiceInputSessionControllerTest {
         val errors = mutableListOf<Int>()
         val pendingTasks = ArrayDeque<Pair<Long, () -> Unit>>()
         var utteranceBoundaryEndCount = 0
+        val diagLogs = mutableListOf<String>()
+        val diagnostics = VoiceSessionDiagnosticsLogger(
+            clockMsProvider = { nowMs },
+            sink = { diagLogs.add(it) },
+        )
 
         val controller = SystemVoiceInputSessionController(
             sdkIntProvider = { sdkInt },
@@ -316,9 +599,16 @@ class SystemVoiceInputSessionControllerTest {
                 lastListener = listener
             },
             stopRecognizerListening = { stopCount += 1 },
-            cancelRecognizer = { cancelCount += 1 },
+            cancelRecognizer = {
+                cancelCount += 1
+                onCancelAction?.invoke()
+            },
+            recreateRecognizer = {
+                recreateCount += 1
+                onRecreateAction?.invoke()
+            },
             isInputViewActive = { true },
-            canAutoRestart = { true },
+            canAutoRestart = { canRestart },
             onStateChanged = {},
             onPartialText = { partials.add(it) },
             onCommitPendingSegment = { expectedText, separator -> committedPending.add(expectedText + separator) },
@@ -329,6 +619,15 @@ class SystemVoiceInputSessionControllerTest {
             onErrorMessage = { errors.add(it) },
             onListeningFlagChanged = { isListening = it },
             onUtteranceBoundaryEnded = { utteranceBoundaryEndCount += 1 },
+            diagnostics = diagnostics,
+            environmentInfoProvider = {
+                VoiceRecognitionEnvironmentInfo(
+                    sdkInt = sdkInt,
+                    defaultService = "test.pkg/.FakeService",
+                    availableServices = listOf("test.pkg/.FakeService"),
+                    onDeviceAvailable = true,
+                )
+            },
         )
 
         fun runNextScheduled() {

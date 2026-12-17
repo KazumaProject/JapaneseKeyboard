@@ -461,6 +461,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVo
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceUiState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceCandidateCoordinator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceCandidateSession
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputDiagnostics
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputPalette
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputStatusViewController
@@ -469,6 +470,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceKey
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceKeyboardRenderState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoicePermissionBridgeActivity
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceSessionDiagnosticsLogger
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_selection.getKeyboardDisplayName
 import com.kazumaproject.markdownhelperkeyboard.ngram_rule.NgramRuleScorerManager
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.MainActivity
@@ -882,6 +884,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var conversionKeySwipePreference: Boolean? = false
 
     private var speechRecognizer: SpeechRecognizer? = null
+    private val voiceSessionDiagnostics = if (BuildConfig.DEBUG) {
+        VoiceSessionDiagnosticsLogger()
+    } else {
+        VoiceSessionDiagnosticsLogger(maxBufferedEntries = 0, sink = {})
+    }
     @Inject lateinit var aiVoiceInputManager: com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.AiVoiceInputManager
     private var aiVoiceInputController: com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.AiVoiceInputController? = null
     private var systemVoiceInputSessionController: SystemVoiceInputSessionController? = null
@@ -4806,12 +4813,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             shortCurRepository.initDefaultShortcutsIfNeeded()
             physicalKeyboardShortcutRepository.ensureDefaultShortcuts()
         }
-
-        if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                setRecognitionListener(createVoiceRecognitionListener(voiceRecognitionSessionId))
-            }
-        }
     }
 
     private fun observeDeleteKeyFlickTargets() {
@@ -5597,7 +5598,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flickPreviewEditorSessionId += 1L
         flickInputPreviewCoordinator.resetForEditorSession()
         clearGemmaFloating()
-        cancelVoiceInput()
+        cancelVoiceInput(discardActiveSegment = false, reason = "onStartInput(restarting=$restarting)")
         gemmaInputSessionId += 1L
         gemmaMediaPanelController?.onInputSessionChanged()
         gemmaHandwritingController?.onInputSessionChanged()
@@ -8517,7 +8518,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInput() {
-        cancelVoiceInput()
+        cancelVoiceInput(discardActiveSegment = false, reason = "onFinishInput")
         clearSelectionActionSession(clearSuggestions = true)
         cancelActiveCandidateTranslation()
         beginZenzRerankRequest()
@@ -8601,7 +8602,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suppressedSelectionCleanupCount = 0
         pendingOrphanFinishEcho = null
         flickInputPreviewCoordinator.cancel(restore = false)
-        cancelVoiceInput()
+        cancelVoiceInput(discardActiveSegment = false, reason = "onFinishInputView")
         nazunaDeepConversionRequestToken += 1L
         if (restoreSplitAfterHandwriting || restoreFloatingModeAfterHandwriting) {
             isKeyboardFloatingMode = restoreFloatingModeAfterHandwriting
@@ -8689,7 +8690,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         anchorPos = -1
         suppressedSelectionCleanupCount = 0
         pendingOrphanFinishEcho = null
-        cancelVoiceInput()
+        cancelVoiceInput(discardActiveSegment = false, reason = "onWindowHidden")
         nazunaDeepConversionRequestToken += 1L
         if (restoreSplitAfterHandwriting || restoreFloatingModeAfterHandwriting) {
             isKeyboardFloatingMode = restoreFloatingModeAfterHandwriting
@@ -8948,7 +8949,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         updateKeyboardSelectionPopupBackInvokedCallback(registered = false)
         aiVoiceInputController?.destroy()
         aiVoiceInputController = null
-        systemVoiceInputSessionController?.cancel()
+        systemVoiceInputSessionController?.cancel(reason = "actionInDestroy")
         systemVoiceInputSessionController = null
         voiceInputStatusViewController?.destroy()
         voiceInputStatusViewController = null
@@ -9296,6 +9297,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         inputManager.unregisterInputDeviceListener(this)
         actionInDestroy()
+        if (speechRecognizer != null) {
+            voiceSessionDiagnostics.log(
+                event = "recognizerDestroy",
+                details = mapOf("source" to "onDestroy"),
+            )
+        }
         speechRecognizer?.destroy()
         speechRecognizer = null
         System.gc()
@@ -10038,6 +10045,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             cancelRecognizer = {
                 speechRecognizer?.cancel()
             },
+            recreateRecognizer = {
+                recreateSpeechRecognizer(reason = "serverDisconnected")
+            },
             isInputViewActive = { isInputViewActive },
             canAutoRestart = { speechRecognizer != null && isInputViewActive },
             onStateChanged = ::onSystemVoiceUiStateChanged,
@@ -10061,6 +10071,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             },
             onUtteranceBoundaryEnded = {
                 voiceComposingOwnedByActivePartial = false
+            },
+            diagnostics = voiceSessionDiagnostics,
+            environmentInfoProvider = {
+                if (BuildConfig.DEBUG) VoiceInputDiagnostics.resolveEnvironment(this) else null
             },
         ).also { systemVoiceInputSessionController = it }
     }
@@ -10144,6 +10158,32 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun recreateSpeechRecognizer(reason: String) {
+        if (speechRecognizer != null) {
+            voiceSessionDiagnostics.log(
+                event = "recognizerDestroy",
+                details = mapOf("source" to "recreate:$reason"),
+            )
+            runCatching { speechRecognizer?.destroy() }
+            speechRecognizer = null
+        }
+        if (SpeechRecognizer.isRecognitionAvailable(this)) {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            if (BuildConfig.DEBUG) {
+                val env = VoiceInputDiagnostics.resolveEnvironment(this)
+                voiceSessionDiagnostics.log(
+                    event = "recognizerCreate",
+                    details = mapOf(
+                        "source" to "recreate:$reason",
+                        "sdk" to env.sdkInt,
+                        "defaultService" to env.defaultService,
+                        "onDeviceAvail" to env.onDeviceAvailable,
+                    ),
+                )
+            }
+        }
+    }
+
     private fun showVoiceRecognitionError(errorCode: Int) {
         runOnMainThread {
             when (errorCode) {
@@ -10154,6 +10194,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 -> showToastMessage(getString(R.string.voice_input_error_network))
                 SpeechRecognizer.ERROR_AUDIO,
                 SpeechRecognizer.ERROR_CLIENT,
+                SpeechRecognizer.ERROR_SERVER,
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                SpeechRecognizer.ERROR_TOO_MANY_REQUESTS,
+                SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
                 -> showToastMessage(getString(R.string.voice_input_error_unavailable))
             }
         }
@@ -10607,6 +10653,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         if (speechRecognizer == null && SpeechRecognizer.isRecognitionAvailable(this)) {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            if (BuildConfig.DEBUG) {
+                val env = VoiceInputDiagnostics.resolveEnvironment(this)
+                voiceSessionDiagnostics.log(
+                    event = "recognizerCreate",
+                    details = mapOf(
+                        "source" to "startVoiceInput",
+                        "sdk" to env.sdkInt,
+                        "defaultService" to env.defaultService,
+                        "onDeviceAvail" to env.onDeviceAvailable,
+                    ),
+                )
+            }
         }
         if (speechRecognizer == null) {
             showToastMessage(getString(R.string.voice_input_error_unavailable))
@@ -10659,15 +10717,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun cancelVoiceInput() {
-        cancelVoiceInput(discardActiveSegment = false)
+        cancelVoiceInput(discardActiveSegment = false, reason = "unspecified")
     }
 
     private fun cancelVoiceInput(discardActiveSegment: Boolean) {
+        cancelVoiceInput(discardActiveSegment = discardActiveSegment, reason = "unspecified")
+    }
+
+    private fun cancelVoiceInput(discardActiveSegment: Boolean, reason: String) {
         voiceRecognitionSessionId += 1L
         voiceComposingOwnedByActivePartial = false
         aiVoiceInputController?.cancel()
         systemVoiceInputSessionController?.let { controller ->
-            controller.cancel()
+            controller.cancel(reason = reason)
             voiceRecognitionSessionId = maxOf(voiceRecognitionSessionId, controller.sessionId)
         }
         voiceInputStatusViewController?.render(SystemVoiceUiState())
