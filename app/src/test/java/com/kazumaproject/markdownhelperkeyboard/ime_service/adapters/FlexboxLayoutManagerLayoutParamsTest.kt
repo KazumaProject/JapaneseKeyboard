@@ -154,15 +154,14 @@ class FlexboxLayoutManagerLayoutParamsTest {
         assertNotNull(initialInlineHolder)
         assertEquals(SuggestionAdapter.VIEW_TYPE_INLINE_SUGGESTION, initialInlineHolder!!.itemViewType)
 
-        // Inline suggestions drop from 1 -> 0 while AsyncListDiffer has not committed yet.
+        // Queue a real inline diff. A candidate-only update commits synchronously.
         adapter.submitContent(
-            content = CandidateStripContent.Candidates(
-                candidates = listOf(
-                    Candidate(string = "a", type = 1, length = 1u, score = 0),
-                    Candidate(string = "A", type = 1, length = 1u, score = 0),
-                )
+            content = CandidateStripContent.Empty,
+            inlineSuggestionState = InlineSuggestionStripState(
+                views = listOf(View(context)),
+                showInlineSuggestions = true,
+                toggle = inlineToggle,
             ),
-            inlineSuggestionState = InlineSuggestionStripState(),
         )
         assertEquals(1, executor.pendingTaskCount)
 
@@ -194,7 +193,17 @@ class FlexboxLayoutManagerLayoutParamsTest {
         assertEquals(SuggestionAdapter.VIEW_TYPE_INLINE_SUGGESTION, recreatedInlineHolder!!.itemViewType)
         assertNotSame(recycledInlineHolder, recreatedInlineHolder)
 
-        // 3) Commit the pending normal candidate diff and verify the strip actually renders suggestions.
+        // The pending inline diff must never overwrite these candidates.
+        adapter.submitContent(
+            content = CandidateStripContent.Candidates(
+                candidates = listOf(
+                    Candidate(string = "a", type = 1, length = 1u, score = 0),
+                    Candidate(string = "A", type = 1, length = 1u, score = 0),
+                )
+            ),
+            inlineSuggestionState = InlineSuggestionStripState(),
+        )
+        assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, adapter.getItemViewType(1))
         executor.runAll()
         shadowOf(Looper.getMainLooper()).idle()
         layoutRecycler()

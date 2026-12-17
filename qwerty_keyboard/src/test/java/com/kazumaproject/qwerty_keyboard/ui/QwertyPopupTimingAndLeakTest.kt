@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.PopupWindow
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
 import com.kazumaproject.qwerty_keyboard.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -145,6 +146,35 @@ class QwertyPopupTimingAndLeakTest {
         assertTrue(deferredPopupMap(keyboard).isEmpty())
         assertTrue(deferredOverlayMap(keyboard).isEmpty())
         down.recycle()
+    }
+
+    @Test
+    fun fontChangeRemovesActiveAndDeferredPreviewsFromWindow() {
+        for (skin in listOf(KeyboardSkinId.DEFAULT, KeyboardSkinId.CUPERTINO_LIGHT)) {
+            val keyboard = createAttachedKeyboard(topMarginPx = 300, skinId = skin)
+            val key = keyboard.findViewById<View>(R.id.key_g)
+            val time = SystemClock.uptimeMillis()
+            fun dispatch(action: Int) {
+                val event = MotionEvent.obtain(time, time, action,
+                    key.left + key.width / 2f, key.top + key.height / 2f, 0)
+                keyboard.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            dispatch(MotionEvent.ACTION_DOWN)
+            val overlay = overlayMap(keyboard).values.single()
+            val view = overlay.javaClass.getDeclaredField("view").apply { isAccessible = true }.get(overlay) as View
+            assertTrue(view.isAttachedToWindow)
+            if (skin == KeyboardSkinId.CUPERTINO_LIGHT) {
+                dispatch(MotionEvent.ACTION_UP)
+                assertTrue(deferredOverlayMap(keyboard).containsKey(overlay))
+            }
+
+            keyboard.setKeyboardFont(KeyboardFontSnapshot())
+            assertTrue(overlayMap(keyboard).isEmpty())
+            assertTrue(deferredOverlayMap(keyboard).isEmpty())
+            assertNull(view.parent)
+            if (skin == KeyboardSkinId.DEFAULT) dispatch(MotionEvent.ACTION_CANCEL)
+        }
     }
 
     @Test

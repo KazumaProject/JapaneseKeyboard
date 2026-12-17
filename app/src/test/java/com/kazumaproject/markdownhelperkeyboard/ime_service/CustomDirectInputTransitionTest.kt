@@ -44,11 +44,15 @@ class CustomDirectInputTransitionTest {
     }
 
     private val editor = Editor()
-    private val service = spy(IMEService().apply { appPreference = AppPreference }).also {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        PreferenceManager.getDefaultSharedPreferences(context).edit().clear().commit()
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val preferences = PreferenceManager.getDefaultSharedPreferences(context)
+    private val service = spy(IMEService().apply {
+        preferences.edit().clear().commit()
         AppPreference.init(context)
-        it.appPreference = AppPreference
+        appPreference = AppPreference
+        // cursorSettings is lazy and captures the instance created before spying.
+        ReflectionHelpers.setField(this, "runtimeInputSharedPreferences", preferences)
+    }).also {
         doReturn(editor).`when`(it).getCurrentInputConnection()
         ReflectionHelpers.callInstanceMethod<Unit>(it, "attachBaseContext",
             ClassParameter.from(Context::class.java, context))

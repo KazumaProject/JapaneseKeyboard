@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.os.Looper
+import android.util.TypedValue
 import android.view.View
 import android.widget.TextView
 import android.widget.FrameLayout
@@ -216,18 +217,13 @@ class CandidateReadingLayoutTest {
         val preview = SuggestionAdapter2()
         val split = SuggestionAdapter()
         ime.submitContent(com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent.Candidates(listOf(candidate)))
-        preview.suggestions = listOf(candidate)
+        submitPreviewCandidate(preview, candidate)
         ime.setShowCandidateYomiForLiveConversion(true)
         preview.setShowCandidateYomiForLiveConversion(true)
         ime.setCandidateTextSize(32f)
         preview.setCandidateTextSize(32f)
         ime.setCandidateYomiTextSize(1f)
         preview.setCandidateYomiTextSize(1f)
-        val deadline = System.nanoTime() + 2_000_000_000L
-        while ((ime.itemCount != 1 || preview.itemCount != 1) && System.nanoTime() < deadline) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(10)
-        }
         split.mirrorSplitContentFrom(ime)
         val splitDeadline = System.nanoTime() + 2_000_000_000L
         while (split.itemCount != 1 && System.nanoTime() < splitDeadline) {
@@ -244,15 +240,15 @@ class CandidateReadingLayoutTest {
             val body = root.findViewById<TextView>(R.id.suggestion_item_text_view)
             val reading = root.findViewById<TextView>(R.id.suggestion_item_yomi_text_view)
             val before = bounds(root, body)
-            assertEquals(1f * context.resources.displayMetrics.scaledDensity, reading.textSize, .01f)
+            assertEquals(sp(1f), reading.textSize, .01f)
             when (adapter) {
                 is SuggestionAdapter -> adapter.setCandidateYomiTextSize(2f)
                 is SuggestionAdapter2 -> adapter.setCandidateYomiTextSize(2f)
             }
             adapter.onBindViewHolder(holder, 0)
             layout(root, dp(160))
-            assertEquals(2f * context.resources.displayMetrics.scaledDensity, reading.textSize, .01f)
-            assertEquals(32f * context.resources.displayMetrics.scaledDensity, body.textSize, .01f)
+            assertEquals(sp(2f), reading.textSize, .01f)
+            assertEquals(sp(32f), body.textSize, .01f)
             assertEquals(before, bounds(root, body))
         }
         ime.release()
@@ -398,12 +394,7 @@ class CandidateReadingLayoutTest {
         ime.setCandidateYomiMode("ruby")
         preview.setCandidateYomiMode("ruby")
         ime.submitContent(com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent.Candidates(listOf(candidate)))
-        preview.suggestions = listOf(candidate)
-        val deadline = System.nanoTime() + 2_000_000_000L
-        while ((ime.itemCount != 1 || preview.itemCount != 1) && System.nanoTime() < deadline) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(10)
-        }
+        submitPreviewCandidate(preview, candidate)
         split.mirrorSplitContentFrom(ime)
         val splitDeadline = System.nanoTime() + 2_000_000_000L
         while (split.itemCount != 1 && System.nanoTime() < splitDeadline) {
@@ -438,7 +429,24 @@ class CandidateReadingLayoutTest {
         split.release()
     }
 
+    private fun submitPreviewCandidate(preview: SuggestionAdapter2, candidate: Candidate) {
+        // The empty-state button and the first candidate both have itemCount == 1.
+        var committed = false
+        preview.onListUpdated = { committed = true }
+        preview.suggestions = listOf(candidate)
+        val deadline = System.nanoTime() + 2_000_000_000L
+        while (!committed && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (!committed) Thread.sleep(10)
+        }
+        preview.onListUpdated = null
+        assertTrue("Preview candidate was not committed", committed)
+        assertEquals(1, preview.itemCount)
+    }
+
     private fun create() = LayoutInflater.from(context).inflate(R.layout.suggestion_item, null) as CandidateReadingLayout
+    private fun sp(value: Float) =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, context.resources.displayMetrics)
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
     private fun layout(view: View, height: Int) {
         view.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
