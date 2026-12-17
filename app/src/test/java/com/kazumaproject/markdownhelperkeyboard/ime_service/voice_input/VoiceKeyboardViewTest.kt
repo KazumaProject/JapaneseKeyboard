@@ -27,11 +27,13 @@ class VoiceKeyboardViewTest {
 
     private class RecordingListener : VoiceKeyboardView.Listener {
         val events = mutableListOf<String>()
+        var consumeDeleteHold = false
         override fun onMicToggleClick() { events += "mic" }
         override fun onLanguageToggleClick() { events += "lang" }
         override fun onEngineToggleClick() { events += "engine" }
         override fun onSettingsClick() { events += "settings" }
         override fun onUndoClick() { events += "undo" }
+        override fun onDeleteLongPress(): Boolean = consumeDeleteHold
         override fun onDeleteStep() { events += "delete" }
         override fun onDeleteLeftFlick() { events += "delete_left" }
         override fun onDeleteUpFlick() { events += "delete_up" }
@@ -248,6 +250,35 @@ class VoiceKeyboardViewTest {
             assertEquals(palette.primaryText, view.statusText.currentTextColor)
             assertEquals(palette.badgeText, view.continuousBadge.currentTextColor)
         }
+    }
+
+    @Test
+    fun heldDeleteStopsRepeatingOnceConversionIsCancelled() {
+        val view = VoiceKeyboardView(context)
+        val listener = RecordingListener()
+        view.listener = listener
+        view.render(VoiceKeyboardRenderState(readiness = VoiceKeyboardReadiness.Ready))
+
+        fun holdDelete() {
+            val down = SystemClock.uptimeMillis()
+            fun dispatch(action: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 10f, 10f, 0)
+                view.deleteKey.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            dispatch(MotionEvent.ACTION_DOWN)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(700, java.util.concurrent.TimeUnit.MILLISECONDS)
+            dispatch(MotionEvent.ACTION_UP)
+        }
+
+        listener.consumeDeleteHold = true
+        holdDelete()
+        assertTrue(listener.events.isEmpty())
+        listener.consumeDeleteHold = false
+        holdDelete()
+        assertTrue(listener.events.size > 1)
+        assertTrue(listener.events.all { it == "delete" })
     }
 
     @Test

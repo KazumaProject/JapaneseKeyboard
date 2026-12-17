@@ -595,7 +595,7 @@ object AppPreference {
     private val SUMIRE_LAST_INPUT_MODE_SAVED_AT_EPOCH_MILLIS_PREFERENCE =
         Pair("sumire_last_input_mode_saved_at_epoch_millis_preference", 0L)
 
-    private val DELETE_KEY_HIGH_LIGHT = Pair("henkan_delete_key_action_preference", true)
+    private val DELETE_KEY_HIGH_LIGHT = Pair("henkan_delete_key_action_preference", false)
     private val CUSTOM_KEYBOARD_SUGGESTION_PREFERENCE =
         Pair("custom_keyboard_suggestion_preference", true)
     private val CUSTOM_KEYBOARD_INPUT_IN_EMPTY_AREAS_PREFERENCE =
@@ -3092,7 +3092,7 @@ object AppPreference {
     var delete_key_high_light_preference: Boolean?
         get() = preferences.getBoolean(DELETE_KEY_HIGH_LIGHT.first, DELETE_KEY_HIGH_LIGHT.second)
         set(value) = preferences.edit {
-            it.putBoolean(DELETE_KEY_HIGH_LIGHT.first, value ?: true)
+            it.putBoolean(DELETE_KEY_HIGH_LIGHT.first, value ?: DELETE_KEY_HIGH_LIGHT.second)
         }
 
     var custom_keyboard_suggestion_preference: Boolean?

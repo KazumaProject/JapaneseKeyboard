@@ -230,7 +230,7 @@
             android:title="@string/pref_title_space_longpress_cursor" />
 
         <SwitchPreferenceCompat
-            android:defaultValue="true"
+            android:defaultValue="false"
             android:key="henkan_delete_key_action_preference"
             android:summaryOff="@string/henkan_delete_key_action_summary_off"
             android:summaryOn="@string/henkan_delete_key_action_summary_on"
