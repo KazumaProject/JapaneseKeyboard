@@ -1739,6 +1739,35 @@ class VoiceInputRecognitionTest {
         }
     }
 
+    @Test
+    fun shouldEmitDirectSegmentSeparatorDoesNotSuppressWhenExtractedStartOffsetIsUnknown() {
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence = ""
+            override fun getSelectedText(flags: Int): CharSequence? = null
+            override fun getTextAfterCursor(n: Int, flags: Int): CharSequence = ""
+            override fun getExtractedText(
+                request: android.view.inputmethod.ExtractedTextRequest?,
+                flags: Int,
+            ): android.view.inputmethod.ExtractedText = android.view.inputmethod.ExtractedText().apply {
+                text = "hello"
+                startOffset = -1
+                selectionStart = 0
+                selectionEnd = 0
+            }
+        }
+        val service = createAttachedService(fakeIc)
+        val method = IMEService::class.java.getDeclaredMethod(
+            "shouldEmitDirectSegmentSeparator",
+            String::class.java,
+            String::class.java,
+        ).apply { isAccessible = true }
+        val result = method.invoke(service, " ", "") as Boolean
+        assertTrue("Unknown startOffset=-1 must not be treated as offset 0", result)
+    }
+
     private fun createAttachedService(fakeIc: android.view.inputmethod.InputConnection): IMEService {
         val themedCtx = android.view.ContextThemeWrapper(
             androidx.test.core.app.ApplicationProvider.getApplicationContext(),

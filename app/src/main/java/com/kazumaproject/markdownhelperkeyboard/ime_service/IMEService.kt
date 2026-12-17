@@ -10540,7 +10540,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val afterCursor = connection.getTextAfterCursor(1, 0)?.toString()
             if (!afterCursor.isNullOrEmpty()) return false
             val extracted = connection.getExtractedText(ExtractedTextRequest(), 0)
-            if (extracted != null && extracted.startOffset <= 0) {
+            if (extracted != null && extracted.startOffset == 0) {
                 val rawSelStart = minOf(extracted.selectionStart, extracted.selectionEnd)
                 val effectiveStart = if (strippedComposing && rawSelStart >= activeComposingText.length) {
                     rawSelStart - activeComposingText.length
