@@ -556,6 +556,54 @@ class SystemVoiceInputSessionControllerTest {
         assertFalse(h2.isListening)
     }
 
+    @Test
+    fun stopDuringPendingRestartBackoffTransitionsImmediatelyToIdleWithoutStopTimeout() {
+        val settings = VoiceInputSettings(continuousListening = true)
+
+        // 1. Pre-segment ERROR_NO_MATCH leaves phase=LISTENING with a pending restart timer.
+        // Calling stop() must transition immediately to IDLE instead of hanging in STOPPING for 2s.
+        val h1 = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(h1.controller.start("ja-JP", settings))
+        h1.lastListener!!.onReadyForSpeech(null)
+        h1.lastListener!!.onError(SpeechRecognizer.ERROR_NO_MATCH)
+        assertEquals(SystemVoiceInputPhase.LISTENING, h1.controller.uiState.phase)
+        assertEquals(1, h1.pendingTasks.size)
+
+        h1.controller.stop()
+        assertEquals(SystemVoiceInputPhase.IDLE, h1.controller.uiState.phase)
+        assertFalse(h1.isListening)
+        assertEquals(0, h1.stopCount)
+        assertTrue(h1.pendingTasks.isEmpty())
+
+        // 2. ERROR_RECOGNIZER_BUSY backoff + stop() -> immediate IDLE.
+        val h2 = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(h2.controller.start("ja-JP", settings))
+        h2.lastListener!!.onError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+        assertEquals(1, h2.pendingTasks.size)
+
+        h2.controller.stop()
+        assertEquals(SystemVoiceInputPhase.IDLE, h2.controller.uiState.phase)
+        assertFalse(h2.isListening)
+        assertEquals(0, h2.stopCount)
+        assertTrue(h2.pendingTasks.isEmpty())
+
+        // 3. ERROR_NETWORK backoff resets RMS to 0f and stop() transitions immediately to IDLE.
+        val h3 = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(h3.controller.start("ja-JP", settings))
+        h3.lastListener!!.onReadyForSpeech(null)
+        h3.lastListener!!.onRmsChanged(10f)
+        assertTrue(h3.controller.uiState.rmsNormalized > 0f)
+        h3.lastListener!!.onError(SpeechRecognizer.ERROR_NETWORK)
+        assertEquals(0f, h3.controller.uiState.rmsNormalized, 0.001f)
+        assertEquals(1, h3.pendingTasks.size)
+
+        h3.controller.stop()
+        assertEquals(SystemVoiceInputPhase.IDLE, h3.controller.uiState.phase)
+        assertFalse(h3.isListening)
+        assertEquals(0, h3.stopCount)
+        assertTrue(h3.pendingTasks.isEmpty())
+    }
+
     private fun bundleOf(vararg matches: String): Bundle = Bundle().apply {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, ArrayList(matches.toList()))
     }

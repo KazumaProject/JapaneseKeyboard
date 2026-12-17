@@ -243,12 +243,16 @@ class SystemVoiceInputSessionController(
 
     fun stop() {
         if (!isActive) return
+        val hasPendingRestart = cancelScheduledRestart != null
         diagnostics.log(
             event = "stop",
             sessionId = sessionId,
             attemptId = currentAttemptId,
             latestAttemptId = currentAttemptId,
-            details = mapOf("phase" to uiState.phase),
+            details = mapOf(
+                "phase" to uiState.phase,
+                "pendingRestart" to hasPendingRestart,
+            ),
         )
         userRequestedStop = true
         clearTimers()
@@ -258,6 +262,7 @@ class SystemVoiceInputSessionController(
             SystemVoiceInputPhase.STOPPING,
             -> {
                 sessionId += 1L
+                invalidateCurrentAttempt()
                 runCatching { cancelRecognizer() }
                 // Keep pendingFinalizedSegment in editor so user can pick candidates
                 pendingFinalizedSegment = null
@@ -265,21 +270,30 @@ class SystemVoiceInputSessionController(
             }
 
             SystemVoiceInputPhase.LISTENING -> {
-                val token = sessionId
-                updateState(uiState.copy(phase = SystemVoiceInputPhase.STOPPING, rmsNormalized = 0f))
-                runCatching { stopRecognizerListening() }
-                cancelStopTimeout = scheduleDelayed(STOP_TIMEOUT_MS) {
-                    if (sessionId == token && uiState.phase == SystemVoiceInputPhase.STOPPING) {
-                        diagnostics.log(
-                            event = "stopTimeout",
-                            sessionId = token,
-                            attemptId = currentAttemptId,
-                            latestAttemptId = currentAttemptId,
-                        )
-                        sessionId += 1L
-                        runCatching { cancelRecognizer() }
-                        pendingFinalizedSegment = null
-                        transitionToIdle()
+                if (hasPendingRestart || currentAttemptId < 0L) {
+                    sessionId += 1L
+                    invalidateCurrentAttempt()
+                    runCatching { cancelRecognizer() }
+                    pendingFinalizedSegment = null
+                    transitionToIdle()
+                } else {
+                    val token = sessionId
+                    updateState(uiState.copy(phase = SystemVoiceInputPhase.STOPPING, rmsNormalized = 0f))
+                    runCatching { stopRecognizerListening() }
+                    cancelStopTimeout = scheduleDelayed(STOP_TIMEOUT_MS) {
+                        if (sessionId == token && uiState.phase == SystemVoiceInputPhase.STOPPING) {
+                            diagnostics.log(
+                                event = "stopTimeout",
+                                sessionId = token,
+                                attemptId = currentAttemptId,
+                                latestAttemptId = currentAttemptId,
+                            )
+                            sessionId += 1L
+                            invalidateCurrentAttempt()
+                            runCatching { cancelRecognizer() }
+                            pendingFinalizedSegment = null
+                            transitionToIdle()
+                        }
                     }
                 }
             }
@@ -551,6 +565,12 @@ class SystemVoiceInputSessionController(
                 -> {
                     consecutiveNetworkErrors += 1
                     if (settings.continuousListening && canAutoRestart() && consecutiveNetworkErrors == 1) {
+                        val pausedPhase = if (hasReceivedAnySegmentInSession) {
+                            SystemVoiceInputPhase.SEGMENT_PAUSED
+                        } else {
+                            SystemVoiceInputPhase.LISTENING
+                        }
+                        updateState(uiState.copy(phase = pausedPhase, rmsNormalized = 0f))
                         scheduleRestart(
                             token = token,
                             delayMs = 500L,
@@ -972,6 +992,7 @@ class SystemVoiceInputSessionController(
 
     private fun transitionToIdle() {
         clearTimers()
+        invalidateCurrentAttempt()
         inFlightPartialActive = false
         suppressCurrentInFlightUtterance = false
         onUtteranceBoundaryEnded()
