@@ -3174,7 +3174,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var userDictionaryPrefixMatchNumber: Int? = 2
     private var isTablet: Boolean? = false
     private var isNgWordEnable: Boolean? = false
-    private var deleteKeyHighLight: Boolean? = true
+    private var deleteKeyHighLight: Boolean? = false
     private var customKeyboardSuggestionPreference: Boolean? = true
     private var customDirectInputReplaceComposingPreference = false
     private var zenzDebounceTimePreference: Int? = 300
@@ -16365,6 +16365,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 val text = inputString.value
                 val candidates = suggestionAdapter?.suggestions ?: emptyList()
                 handleDeleteKeyTap(text, candidates)
+            }
+
+            override fun onDeleteLongPress(): Boolean {
+                if (isKeyboardLayoutEditModeActive()) return true
+                if (!isHenkan.get()) return false
+                // The voice view owns key repeat and won't send a separate long-press release.
+                handleDeleteLongPress()
+                stopDeleteLongPress()
+                return true
             }
 
             override fun onDeleteLeftFlick() {

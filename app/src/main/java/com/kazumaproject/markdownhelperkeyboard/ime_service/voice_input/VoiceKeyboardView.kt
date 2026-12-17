@@ -82,6 +82,8 @@ class VoiceKeyboardView @JvmOverloads constructor(
         fun onSettingsClick()
         fun onUndoClick()
         fun onDeleteStep()
+        /** Return true to consume this hold without starting repeated deletion. */
+        fun onDeleteLongPress(): Boolean = false
         fun onDeleteLeftFlick() {}
         fun onDeleteUpFlick() {}
         fun onDeleteDownFlick() {}
@@ -1171,6 +1173,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
                             if (!repeatStarted) {
                                 repeatStarted = true
                                 performKeyHaptic()
+                                if (listener?.onDeleteLongPress() == true) return
                             }
                             listener?.onDeleteStep()
                             mainHandler.postDelayed(this, REPEAT_INTERVAL_MS)

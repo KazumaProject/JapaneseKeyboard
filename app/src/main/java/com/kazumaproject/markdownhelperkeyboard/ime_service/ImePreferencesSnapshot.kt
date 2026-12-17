@@ -520,7 +520,7 @@ data class ImePreferencesSnapshot(
                 qwertyRomajiShiftConversionPreference =
                     appPreference.qwerty_romaji_shift_conversion_preference,
                 isNgWordEnable = appPreference.ng_word_preference ?: true,
-                deleteKeyHighLight = appPreference.delete_key_high_light_preference ?: true,
+                deleteKeyHighLight = appPreference.delete_key_high_light_preference ?: false,
                 customDirectInputReplaceComposingPreference =
                     appPreference.custom_direct_input_replace_composing_preference,
                 customKeyboardSuggestionPreference =

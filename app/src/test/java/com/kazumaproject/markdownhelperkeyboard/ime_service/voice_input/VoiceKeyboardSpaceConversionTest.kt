@@ -6,6 +6,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputConnection
+import androidx.preference.PreferenceManager
+import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
@@ -13,6 +15,7 @@ import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService
+import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferencesSnapshot
 import com.kazumaproject.markdownhelperkeyboard.ime_service.inflateVoiceView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
@@ -112,6 +115,81 @@ class VoiceKeyboardSpaceConversionTest {
         voiceView.listener!!.onEnterClick()
         assertEquals(listOf("化学"), committed)
         assertEquals("", (getField(service, "_inputString") as StateFlow<*>).value)
+    }
+
+    @Test
+    fun voiceDeleteHonorsTapToCancelDefaultAndPreviousCandidateOptIn() {
+        val context = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val editor = BaseInputConnection(View(context), true)
+        val service = createAttachedService(context, editor)
+        val binding = MainLayoutBinding.inflate(LayoutInflater.from(context))
+        setField(service, "mainLayoutBinding", binding)
+        val adapter = SuggestionAdapter()
+        setField(service, "suggestionAdapter", adapter)
+        setField(service, "currentInputModeForSession", InputMode.ModeJapanese)
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+        @Suppress("UNCHECKED_CAST")
+        val mode = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        mode.value = TenKeyQWERTYMode.Voice
+        val voiceView = binding.inflateVoiceView()
+        IMEService::class.java.getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }.invoke(service, voiceView)
+        val keys = voiceView.listener!!
+        val converting = getField(service, "isHenkan") as AtomicBoolean
+        val input = getField(service, "_inputString") as StateFlow<*>
+        IMEService::class.java.getDeclaredMethod(
+            "handleFinalizedVoiceSegment",
+            String::class.java,
+            List::class.java,
+            String::class.java,
+            VoiceInputSettings::class.java,
+        ).apply { isAccessible = true }.invoke(
+            service, "科学", listOf("科学", "化学"), "ja-JP", VoiceInputSettings(readingCandidatesEnabled = true),
+        )
+
+        assertFalse(ImePreferencesSnapshot.from(AppPreference).deleteKeyHighLight)
+        val screen = PreferenceManager(context).inflateFromResource(context, R.xml.pref_common_legacy, null)
+        val toggle = requireNotNull(
+            screen.findPreference<SwitchPreferenceCompat>("henkan_delete_key_action_preference"),
+        )
+        assertFalse(toggle.isChecked)
+        setField(service, "deleteKeyHighLight", ImePreferencesSnapshot.from(AppPreference).deleteKeyHighLight)
+
+        keys.onSpaceClick()
+        assertTrue(converting.get())
+        keys.onDeleteStep()
+        assertFalse(converting.get())
+        assertEquals("科学", input.value)
+        assertEquals("科学", editor.editable.toString())
+        assertEquals(0, BaseInputConnection.getComposingSpanStart(requireNotNull(editor.editable)))
+        assertEquals(0, getField(service, "suggestionClickNum"))
+
+        keys.onSpaceClick()
+        keys.onSpaceClick()
+        assertEquals("化学", editor.editable.toString())
+        keys.onDeleteStep()
+        assertFalse(converting.get())
+        assertEquals("科学", editor.editable.toString())
+
+        toggle.isChecked = true
+        val optedIn = ImePreferencesSnapshot.from(AppPreference)
+        assertTrue(optedIn.deleteKeyHighLight)
+        setField(service, "deleteKeyHighLight", optedIn.deleteKeyHighLight)
+        keys.onSpaceClick()
+        keys.onSpaceClick()
+        assertEquals("化学", editor.editable.toString())
+        keys.onDeleteStep()
+        assertTrue(converting.get())
+        assertEquals("科学", editor.editable.toString())
+        assertTrue(keys.onDeleteLongPress())
+        assertFalse(converting.get())
+        assertEquals("科学", input.value)
+        assertFalse(keys.onDeleteLongPress())
+        keys.onDeleteStep()
+        assertEquals("科", input.value)
     }
 
     @Test
