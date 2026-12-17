@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -1525,12 +1526,26 @@ class VoiceKeyboardSpaceConversionTest {
         }
         setField(service, "suggestionAdapter", adapter)
 
-        // Simulate physical Space entering Henkan with an active physical candidate session.
-        (getField(service, "isHenkan") as AtomicBoolean).set(true)
-        IMEService::class.java
-            .getDeclaredMethod("beginPhysicalCandidateCompositionSession", String::class.java)
-            .apply { isAccessible = true }
-            .invoke(service, "禁則")
+        @Suppress("UNCHECKED_CAST")
+        val physicalFlow = getField(service, "_physicalKeyboardEnable") as kotlinx.coroutines.flow.MutableSharedFlow<Boolean>
+        assertTrue(physicalFlow.tryEmit(true))
+        setField(
+            service,
+            "listAdapter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+        )
+
+        // Press physical Space before the filtered candidates arrive.
+        IMEService::class.java.getDeclaredMethod(
+            "handleJapaneseSpaceFloating",
+            MainLayoutBinding::class.java,
+            String::class.java,
+            List::class.java,
+        ).apply { isAccessible = true }.invoke(service, mainBinding, "禁則", emptyList<Any>())
+        assertTrue((getField(service, "isHenkan") as AtomicBoolean).get())
+        assertNotNull(getField(service, "physicalCandidateCompositionSession"))
+        assertNotNull(getField(service, "pendingPhysicalCandidatePreviewGeneration"))
+
         setField(service, "currentHighlightIndex", 0)
         lastComposing = "変換中プレビュー"
 
