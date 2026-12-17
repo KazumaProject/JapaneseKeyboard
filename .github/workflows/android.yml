@@ -31,7 +31,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  release-checks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Include both parents of the PR merge commit for the version-only check.
+          fetch-depth: 2
+      - name: Verify release tooling and bundled notices
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          command -v zstd || sudo apt-get install -y zstd
+          python3 -m unittest discover -s tools/release
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == dev ]]; then
+            python3 tools/release/update-release-notes.py --check-pr "$PR_BASE"
+          else
+            python3 tools/release/update-release-notes.py --check
+          fi
+
   build:
+    needs: release-checks
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     env:
@@ -96,9 +118,6 @@ jobs:
       - name: Verify dictionary distribution and notices
         run: python3 tools/classified-dictionaries/prepare.py --check
 
-      - name: Verify bundled offline release notes are up to date
-        run: python3 tools/release/update-release-notes.py --check
-
       - name: Install dictionary verification tool
         run: command -v zstd || sudo apt-get install -y zstd
 
@@ -150,6 +169,7 @@ jobs:
             app/build/outputs/apk/liteStandard/release/*.apk
 
   fdroid:
+    needs: release-checks
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -177,12 +197,6 @@ jobs:
 
       - name: Install Android API 37 and release build tools
         run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;29.0.14206865"
-
-      - name: Verify release source and packaging guards
-        run: |
-          command -v zstd || sudo apt-get install -y zstd
-          python3 -m unittest discover -s tools/release
-          python3 tools/release/update-release-notes.py --check
 
       - name: Build unsigned F-Droid APK without restored caches
         env:

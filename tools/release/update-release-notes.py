@@ -73,13 +73,46 @@ def _version_tuple(version_name: str) -> tuple[int, ...] | None:
     return tuple(int(p) for p in parts)
 
 
-def read_gradle_version(build_gradle: Path) -> tuple[str, int]:
-    text = build_gradle.read_text(encoding="utf-8")
+def parse_gradle_version(text: str, source: Path) -> tuple[str, int]:
     code_match = re.search(r"\bversionCode\s+(\d+)", text)
     name_match = re.search(r'\bversionName\s+"([^"]+)"', text)
     if not code_match or not name_match:
-        raise ValueError(f"Could not find versionCode/versionName in {build_gradle}")
+        raise ValueError(f"Could not find versionCode/versionName in {source}")
     return name_match.group(1).strip(), int(code_match.group(1))
+
+
+def read_gradle_version(build_gradle: Path) -> tuple[str, int]:
+    return parse_gradle_version(build_gradle.read_text(encoding="utf-8"), build_gradle)
+
+
+def version_only_pr_base(repo_root: Path, base: str) -> tuple[str, int] | None:
+    """The first internal-release PR changes only the patch and the three-code ABI block."""
+    if not re.fullmatch(r"[0-9a-f]{40}", base):
+        raise ValueError("Expected a full PR base commit SHA")
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=repo_root, text=True)
+
+    path = "app/build.gradle"
+    if git("diff", "--name-only", "-z", base, "HEAD", "--") != path + "\0":
+        return None
+
+    before = git("show", f"{base}:{path}")
+    name, code = parse_gradle_version(before, Path(path))
+    prefix, _, patch = name.rpartition(".")
+    if not prefix or not patch.isdigit():
+        return None
+
+    # Match the whole file, so even another change in build.gradle requires current notes.
+    expected, codes = re.subn(
+        rf"(?m)^(\s*versionCode\s+){code}$", rf"\g<1>{code + 3}", before
+    )
+    expected, names = re.subn(
+        rf'(?m)^(\s*versionName\s+)"{re.escape(name)}"$', rf'\g<1>"{prefix}.{int(patch) + 1}"', expected
+    )
+    if codes != 1 or names != 1 or git("show", f"HEAD:{path}") != expected:
+        return None
+    return name, code
 
 
 def load_entries(path: Path) -> list[dict[str, Any]]:
@@ -496,7 +529,12 @@ def update_release_notes(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Verify bundled release notes without modifying files")
+    verification = parser.add_mutually_exclusive_group()
+    verification.add_argument("--check", action="store_true", help="Verify bundled release notes without modifying files")
+    verification.add_argument(
+        "--check-pr", metavar="BASE_SHA",
+        help="Verify a dev PR against its merge result, or against the base for a version-only bump",
+    )
     parser.add_argument(
         "--force-current",
         action="store_true",
@@ -519,7 +557,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
-    if args.check:
+    if args.check_pr is not None:
+        try:
+            previous = version_only_pr_base(args.repo_root, args.check_pr)
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(f"ERROR: could not verify PR base: {exc}", file=sys.stderr)
+            return 1
+        if previous is not None:
+            print(f"Version-only PR: update notices for v{version_name} ({version_code}) before release.")
+            version_name, version_code = previous
+
+    if args.check or args.check_pr is not None:
         try:
             en_entries = load_entries(args.en_path)
             ja_entries = load_entries(args.ja_path)

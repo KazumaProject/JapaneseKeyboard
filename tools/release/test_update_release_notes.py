@@ -1,5 +1,7 @@
 """Unit tests for tools/release/update-release-notes.py."""
 
+import contextlib
+import io
 from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path
@@ -67,13 +69,81 @@ class UpdateReleaseNotesTest(unittest.TestCase):
             ja_path = root / "ja.json"
             en_path.write_text("{not valid json", encoding="utf-8")
             ja_path.write_text("[]", encoding="utf-8")
-            code = MODULE.main([
-                "--check",
-                "--build-gradle", str(gradle),
-                "--en-path", str(en_path),
-                "--ja-path", str(ja_path),
-            ])
+            with contextlib.redirect_stderr(io.StringIO()) as errors:
+                code = MODULE.main([
+                    "--check",
+                    "--build-gradle", str(gradle),
+                    "--en-path", str(en_path),
+                    "--ja-path", str(ja_path),
+                ])
+            self.assertIn("failed to read release notes JSON", errors.getvalue())
             self.assertEqual(1, code)
+
+    def test_two_pr_release_keeps_the_release_gate_strict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args: str) -> str:
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+            git("init", "-q")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test")
+            gradle = root / "app/build.gradle"
+            gradle.parent.mkdir()
+            en, ja = root / "en.json", root / "ja.json"
+            old = 'defaultConfig {\n  versionCode 966\n  versionName "1.7.191"\n}\n'
+            bump = old.replace("966", "969").replace("1.7.191", "1.7.192")
+            gradle.write_text(old)
+            for path in (en, ja):
+                path.write_text(json.dumps([sample_entry("1.7.191", 966)]))
+            git("add", ".")
+            git("commit", "-qm", "previous release")
+            base = git("rev-parse", "HEAD")
+
+            def check(*args: str) -> int:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    return MODULE.main([
+                        *args, "--repo-root", str(root), "--build-gradle", str(gradle),
+                        "--en-path", str(en), "--ja-path", str(ja),
+                    ])
+
+            for change in (
+                bump.replace("969", "967"),
+                bump.replace("192", "193"),
+                bump + "otherSetting = true\n",
+                bump.replace("192", "191"),
+            ):
+                with self.subTest(change=change):
+                    gradle.write_text(change)
+                    git("commit", "-qam", "invalid bump")
+                    self.assertEqual(1, check("--check-pr", base))
+
+            gradle.write_text(bump)
+            git("commit", "-qam", "version only")
+            version_commit = git("rev-parse", "HEAD")
+            self.assertEqual(0, check("--check-pr", base))
+            self.assertEqual(1, check("--check"))
+            self.assertEqual(1, check("--check-pr", ""))
+
+            # Do not allow a second bump while the first still lacks its notices.
+            gradle.write_text(bump.replace("969", "972").replace("192", "193"))
+            git("commit", "-qam", "another bump")
+            self.assertEqual(1, check("--check-pr", version_commit))
+            gradle.write_text(bump)
+
+            # Any other file change requires the new notices, in both languages.
+            (root / "other").touch()
+            git("add", "other")
+            git("commit", "-qam", "mixed changes")
+            self.assertEqual(1, check("--check-pr", base))
+            en.write_text(json.dumps([sample_entry("1.7.192", 969)]))
+            git("commit", "-qam", "English only")
+            self.assertEqual(1, check("--check-pr", version_commit))
+            ja.write_text(en.read_text())
+            git("commit", "-qam", "both languages")
+            self.assertEqual(0, check("--check-pr", version_commit))
+            self.assertEqual(0, check("--check"))
 
     def test_validate_detects_stale_release_notes_on_version_bump(self) -> None:
         entries = [sample_entry("1.7.182", 939)]
