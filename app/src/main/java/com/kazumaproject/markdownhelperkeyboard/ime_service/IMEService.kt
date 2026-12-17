@@ -10378,6 +10378,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private fun filterVoiceSurfaceCandidates(
+        surfaceText: String,
+        reading: String?,
+        candidates: List<Candidate>,
+    ): List<Candidate> {
+        val withoutHentaigana = candidates.withoutHentaiganaCandidatesIfNeeded()
+        if (isNgWordEnable != true) return withoutHentaigana
+        val ngWords = ngWordsList.value
+        if (ngWords.isEmpty()) return withoutHentaigana
+        return withoutHentaigana.filterNot { candidate ->
+            NgWordMatcher.matchesAny(surfaceText, candidate.string, ngWords) ||
+                (reading != null && NgWordMatcher.matchesAny(reading, candidate.string, ngWords))
+        }
+    }
+
     private suspend fun buildVoiceSurfaceCandidates(
         surfaceText: String,
         nBestTexts: List<String>,
@@ -10413,7 +10428,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             estimatedReadingResult = estimated,
             convertedFromReading = converted,
         )
-        return reading to merged
+        return reading to filterVoiceSurfaceCandidates(
+            surfaceText = surfaceText,
+            reading = reading,
+            candidates = merged,
+        )
     }
 
     private fun handleFinalizedVoiceSegment(
@@ -10456,9 +10475,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         activeVoiceCandidateSession = session
         applyVoiceComposingTextTransition(primaryText)
-        val initialCandidates = VoiceCandidateCoordinator.buildCandidates(
-            primarySurface = primaryText,
-            nBestSurfaces = allMatches,
+        val initialCandidates = filterVoiceSurfaceCandidates(
+            surfaceText = primaryText,
+            reading = null,
+            candidates = VoiceCandidateCoordinator.buildCandidates(
+                primarySurface = primaryText,
+                nBestSurfaces = allMatches,
+            ),
         )
         publishVoiceCandidatesOnMain(primaryText, initialCandidates)
 
@@ -10483,10 +10506,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         estimatedReading = reading,
                         readingConversionCompleted = true,
                     )
-                    publishVoiceCandidatesOnMain(primaryText, merged)
-                    if (isHenkan.get() && suggestionClickNum > 0 && merged.isNotEmpty()) {
-                        val highlighted = (suggestionClickNum - 1).coerceIn(0, merged.lastIndex)
-                        suggestionAdapter?.updateHighlightPosition(highlighted)
+                    if (merged.isEmpty()) {
+                        setSuggestionAdaptersOnMain(emptyList())
+                        if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
+                            updateSuggestionsForFloatingCandidate(emptyList())
+                        }
+                    } else {
+                        publishVoiceCandidatesOnMain(primaryText, merged)
+                        if (isHenkan.get() && suggestionClickNum > 0) {
+                            val highlighted = (suggestionClickNum - 1).coerceIn(0, merged.lastIndex)
+                            suggestionAdapter?.updateHighlightPosition(highlighted)
+                        }
                     }
                 }
             }
@@ -10496,7 +10526,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun publishVoiceCandidatesOnMain(surfaceText: String, candidates: List<Candidate>) {
         if (candidates.isEmpty()) return
-        if (!::appPreference.isInitialized || (suggestionAdapter == null && suggestionAdapterFull == null)) {
+        val physicalEnabled = physicalKeyboardEnable.replayCache.firstOrNull() == true
+        if (!::appPreference.isInitialized || (!physicalEnabled && suggestionAdapter == null && suggestionAdapterFull == null)) {
             return
         }
         runOnMainThread {
@@ -10541,9 +10572,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             syncVoiceBarSuggestionVisibility()
             if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
                 updateSuggestionsForFloatingCandidate(
-                    candidates.map { candidate ->
+                    suggestions = candidates.map { candidate ->
                         candidate.toFloatingCandidateItem(displayTextFromCandidate(candidate))
                     },
+                    input = surfaceText,
                 )
             }
         }
@@ -12765,6 +12797,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     } ?: insertString
                     romajiConverter?.clear()
 
+                    if (shouldBypassBunsetsuForVoiceOrKanjiSurface(normalizedInsertString)) {
+                        notifyVoiceSessionOfUserEdit()
+                    }
                     beginHenkan()
                     Timber.d("KEYCODE_SPACE is pressed: $normalizedInsertString $stringInTail")
                     if (normalizedInsertString != insertString) {
@@ -13463,7 +13498,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun navigatePhysicalCandidate(insertString: String, delta: Int) {
         val session = ensurePhysicalCandidateCompositionSession(insertString) ?: return
-        if (fullSuggestionsList.isEmpty() || isFloatingCandidatesStaleForInput(insertString)) {
+        val needsKanjiExpansion = shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString) &&
+            fullSuggestionsList.size == 1 &&
+            fullSuggestionsList[0].word == insertString &&
+            activeVoiceCandidateSession?.let {
+                it.surfaceText == insertString &&
+                    (it.readingConversionCompleted || !it.estimatedReading.isNullOrEmpty())
+            } != true
+        if (fullSuggestionsList.isEmpty() || isFloatingCandidatesStaleForInput(insertString) || needsKanjiExpansion) {
             if (fullSuggestionsList.isNotEmpty()) {
                 updateSuggestionsForFloatingCandidate(emptyList())
                 listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
@@ -13508,7 +13550,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun startPhysicalBunsetsuConversion(input: String): Boolean {
         if (bunsetsuSeparation != true || !isPhysicalFloatingCandidatePathActive() ||
             shouldUseBunsetsuCursorMoveSession() || stringInTail.get().isNotEmpty() ||
-            inputString.value != input
+            inputString.value != input || shouldBypassBunsetsuForVoiceOrKanjiSurface(input)
         ) return false
         val snapshot = latestBunsetsuConversionSnapshot?.takeIf { it.input == input }
         if (snapshot != null) {
@@ -35571,7 +35613,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 !shouldApplyCandidateResult(insertString, token) ||
                 !isJapaneseModeForKanjiSurfaceConversion() ||
                 voiceCandidateRequestToken != startVoiceToken ||
-                isHenkan.get()
+                suggestionClickNum > 0
             ) {
                 return@withContext
             }
@@ -35588,7 +35630,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 estimatedReading = reading,
                 readingConversionCompleted = true,
             )
-            publishVoiceCandidatesOnMain(insertString, merged)
+            if (merged.isEmpty()) {
+                setSuggestionAdaptersOnMain(emptyList())
+                if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
+                    updateSuggestionsForFloatingCandidate(emptyList())
+                }
+            } else {
+                publishVoiceCandidatesOnMain(insertString, merged)
+            }
             customScreenCandidateResult.value = insertString to merged
             candidatePublishVersion++
         }
