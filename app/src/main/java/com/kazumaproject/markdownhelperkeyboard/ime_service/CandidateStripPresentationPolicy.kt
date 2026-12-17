@@ -78,6 +78,31 @@ internal fun isCandidateStripActive(
     suggestionsSuppressed: Boolean = false
 ): Boolean = candidatesShown && !inputStringEmpty && !suggestionsSuppressed
 
+/**
+ * Whether the voice bar currently suppresses the candidate strip because no voice candidates
+ * are active. Fullscreen candidate expansion (`suggestionViewStatus == false`) does not hide
+ * the top candidate strip because row 1 remains anchored in `suggestionRecyclerView`.
+ */
+internal fun shouldHideCandidateStripForVoiceBar(
+    voiceBarActive: Boolean,
+    hasActiveVoiceBarCandidates: Boolean,
+): Boolean = voiceBarActive && !hasActiveVoiceBarCandidates
+
+/**
+ * Whether `suggestionRecyclerView` should be visible.
+ * Note that `suggestionViewStatus == false` represents fullscreen candidate expansion
+ * (`candidatesRowView` expanded over the keyboard) and must NOT hide `suggestionRecyclerView`.
+ */
+internal fun shouldShowSuggestionRecyclerView(
+    symbolKeyboardShown: Boolean,
+    voiceBarActive: Boolean,
+    hasActiveVoiceBarCandidates: Boolean,
+): Boolean = !symbolKeyboardShown &&
+    !shouldHideCandidateStripForVoiceBar(
+        voiceBarActive = voiceBarActive,
+        hasActiveVoiceBarCandidates = hasActiveVoiceBarCandidates,
+    )
+
 object CandidateStripPresentationPolicy {
 
     fun resolve(state: CandidateStripPresentationState): CandidateStripPresentation {

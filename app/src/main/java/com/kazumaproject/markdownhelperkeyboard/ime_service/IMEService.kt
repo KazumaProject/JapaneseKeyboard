@@ -11280,7 +11280,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     hideAllKeyboards()
                     setKeyboardSizeSwitchKeyboard(mainView)
                     updateClipboardPreview()
-                    mainView.suggestionRecyclerView.isVisible = suggestionViewStatus.value
+                    mainView.suggestionRecyclerView.isVisible = shouldShowSuggestionRecyclerView(
+                        symbolKeyboardShown = keyboardSymbolViewState.value.isShown,
+                        voiceBarActive = isSystemVoiceBarActive(),
+                        hasActiveVoiceBarCandidates = hasActiveCandidatesForVoiceBar(),
+                    )
                 }
             }
         }
@@ -24795,7 +24799,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             }
                         }
                         keyboardSymbolViewOrNull?.let { animateViewVisibility(it, false) }
-                        suggestionRecyclerView.isVisible = true
+                        syncVoiceBarSuggestionVisibility()
                         customLayoutDefaultOrNull?.let {
                             if (it.isInvisible) it.visibility = View.VISIBLE
                         }
@@ -27373,7 +27377,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 animateViewVisibility(floatingKeyboardLayoutBinding.candidatesRowView, !isVisible)
                 activeFloatingKeyboardView.isVisible = isVisible
-                if (!expandedGeometrySideActive) hideFirstRowCandidatesInFullScreenFloating(floatingKeyboardLayoutBinding)
+                if (!isVisible && !expandedGeometrySideActive) {
+                    hideFirstRowCandidatesInFullScreenFloating(floatingKeyboardLayoutBinding)
+                }
                 floatingKeyboardLayoutBinding.candidatesRowView.scrollToPosition(0)
                 if (isVisible) {
                     if (activeFloatingKeyboardView.isInvisible) {
@@ -27403,7 +27409,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         animateViewVisibility(mainView.candidatesRowView, !isVisible)
         mainView.candidatesRowView.scrollToPosition(0)
-        if (!expandedGeometrySideActive) hideFirstRowCandidatesInFullScreen(mainView)
+        if (!isVisible && !expandedGeometrySideActive) hideFirstRowCandidatesInFullScreen(mainView)
         if (isVisible) {
             mainLayoutBinding?.apply {
                 when {
@@ -31187,21 +31193,37 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun syncVoiceBarSuggestionVisibility() {
         val voiceBarActive = isSystemVoiceBarActive()
-        val showSuggestionRow = suggestionViewStatus.value &&
-            (!voiceBarActive || hasActiveCandidatesForVoiceBar())
+        val hasVoiceBarCandidates = hasActiveCandidatesForVoiceBar()
+        val hideForVoiceBar = shouldHideCandidateStripForVoiceBar(
+            voiceBarActive = voiceBarActive,
+            hasActiveVoiceBarCandidates = hasVoiceBarCandidates,
+        )
+        val showMainSuggestionRow = shouldShowSuggestionRecyclerView(
+            symbolKeyboardShown = keyboardSymbolViewState.value.isShown,
+            voiceBarActive = voiceBarActive,
+            hasActiveVoiceBarCandidates = hasVoiceBarCandidates,
+        )
+        val showFloatingSuggestionRow = shouldShowSuggestionRecyclerView(
+            symbolKeyboardShown = false,
+            voiceBarActive = voiceBarActive,
+            hasActiveVoiceBarCandidates = hasVoiceBarCandidates,
+        )
+        if (hideForVoiceBar && !_suggestionViewStatus.value) {
+            _suggestionViewStatus.value = true
+        }
         mainLayoutBinding?.let { mainView ->
-            if (mainView.suggestionRecyclerView.isVisible != showSuggestionRow) {
-                mainView.suggestionRecyclerView.isVisible = showSuggestionRow
+            if (mainView.suggestionRecyclerView.isVisible != showMainSuggestionRow) {
+                mainView.suggestionRecyclerView.isVisible = showMainSuggestionRow
             }
-            if (voiceBarActive && !showSuggestionRow && mainView.suggestionVisibility.isVisible) {
+            if (hideForVoiceBar && mainView.suggestionVisibility.isVisible) {
                 mainView.suggestionVisibility.isVisible = false
             }
         }
         floatingKeyboardBinding?.let { floatingView ->
-            if (floatingView.suggestionRecyclerView.isVisible != showSuggestionRow) {
-                floatingView.suggestionRecyclerView.isVisible = showSuggestionRow
+            if (floatingView.suggestionRecyclerView.isVisible != showFloatingSuggestionRow) {
+                floatingView.suggestionRecyclerView.isVisible = showFloatingSuggestionRow
             }
-            if (voiceBarActive && !showSuggestionRow && floatingView.suggestionVisibility.isVisible) {
+            if (hideForVoiceBar && floatingView.suggestionVisibility.isVisible) {
                 floatingView.suggestionVisibility.isVisible = false
             }
         }
@@ -31231,7 +31253,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         mainView.voiceViewOrNull?.isVisible == true ||
                         mainView.gojuonViewOrNull?.isVisible == true ||
                         mainView.qwertyViewOrNull?.isVisible == true ||
-                        mainView.customLayoutDefaultOrNull?.isVisible == true
+                        mainView.customLayoutDefaultOrNull?.isVisible == true ||
+                        mainView.candidatesRowView.isVisible
                 if (normalKeyboardSurfaceVisible) {
                     updateKeyboardLayout(
                         mainView = mainView,

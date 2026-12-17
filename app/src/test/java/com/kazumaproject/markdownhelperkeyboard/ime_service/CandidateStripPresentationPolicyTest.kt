@@ -427,6 +427,73 @@ class CandidateStripPresentationPolicyTest {
         }
     }
 
+    @Test
+    fun voiceBarOnlyHidesStripWhenActiveWithoutCandidates() {
+        assertFalse(
+            shouldHideCandidateStripForVoiceBar(
+                voiceBarActive = false,
+                hasActiveVoiceBarCandidates = false,
+            )
+        )
+        assertFalse(
+            shouldHideCandidateStripForVoiceBar(
+                voiceBarActive = false,
+                hasActiveVoiceBarCandidates = true,
+            )
+        )
+        assertTrue(
+            shouldHideCandidateStripForVoiceBar(
+                voiceBarActive = true,
+                hasActiveVoiceBarCandidates = false,
+            )
+        )
+        assertFalse(
+            shouldHideCandidateStripForVoiceBar(
+                voiceBarActive = true,
+                hasActiveVoiceBarCandidates = true,
+            )
+        )
+    }
+
+    @Test
+    fun suggestionRecyclerViewVisibilityRespectsSymbolKeyboardAndVoiceBarWithoutDependingOnFullscreenState() {
+        assertTrue(
+            shouldShowSuggestionRecyclerView(
+                symbolKeyboardShown = false,
+                voiceBarActive = false,
+                hasActiveVoiceBarCandidates = false,
+            )
+        )
+        assertTrue(
+            shouldShowSuggestionRecyclerView(
+                symbolKeyboardShown = false,
+                voiceBarActive = true,
+                hasActiveVoiceBarCandidates = true,
+            )
+        )
+        assertFalse(
+            shouldShowSuggestionRecyclerView(
+                symbolKeyboardShown = false,
+                voiceBarActive = true,
+                hasActiveVoiceBarCandidates = false,
+            )
+        )
+        assertFalse(
+            shouldShowSuggestionRecyclerView(
+                symbolKeyboardShown = true,
+                voiceBarActive = false,
+                hasActiveVoiceBarCandidates = false,
+            )
+        )
+        assertFalse(
+            shouldShowSuggestionRecyclerView(
+                symbolKeyboardShown = true,
+                voiceBarActive = true,
+                hasActiveVoiceBarCandidates = true,
+            )
+        )
+    }
+
     private fun baseState(
         candidateTabVisible: Boolean = true,
         candidatesShown: Boolean = false,
