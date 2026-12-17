@@ -903,6 +903,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var voiceCandidateRequestToken = 0L
     private var voiceCandidateJob: Job? = null
     private var voiceComposingOwnedByActivePartial = false
+    private var voicePartialLeadingSeparator: String? = null
     private var voiceSessionMutationDepth = 0
     private var voiceKeyboardLanguage: String = "ja-JP"
     private var latestSystemVoiceUiState: SystemVoiceUiState = SystemVoiceUiState()
@@ -10239,6 +10240,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun notifyVoiceSessionOfUserEdit() {
         voiceComposingOwnedByActivePartial = false
+        voicePartialLeadingSeparator = null
         systemVoiceInputSessionController?.notifyEditorMutatedByUser()
     }
 
@@ -10349,6 +10351,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
                     clearVoiceCandidateSession()
                     voiceComposingOwnedByActivePartial = false
+                    voicePartialLeadingSeparator = null
                     if (shouldEmitDirectSegmentSeparator(separator)) {
                         dispatchDirectTextIfNeeded(separator)
                     }
@@ -10357,10 +10360,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (liveComposing.isEmpty()) {
                     clearVoiceCandidateSession()
                     voiceComposingOwnedByActivePartial = false
+                    voicePartialLeadingSeparator = null
                     consumePendingTailPromotionAsSuppressedCleanup()
                     if (shouldEmitDirectSegmentSeparator(separator)) {
                         armStaleCommitSelectionSuppression()
                         commitText(separator, 1)
+                        voicePartialLeadingSeparator = separator
                     }
                     return@withVoiceSessionMutation
                 }
@@ -10368,10 +10373,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     if (shouldEmitDirectSegmentSeparator(separator, activeComposingText = liveComposing)) {
                         clearVoiceCandidateSession()
                         voiceComposingOwnedByActivePartial = false
+                        voicePartialLeadingSeparator = null
                         consumePendingTailPromotionAsSuppressedCleanup()
                         clearPreeditAndConversionState()
                         armStaleCommitSelectionSuppression()
                         commitText(separator, 1)
+                        voicePartialLeadingSeparator = separator
                         if (::appPreference.isInitialized) {
                             clearSuggestionStateAfterCommit()
                         }
@@ -10386,6 +10393,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             clearVoiceCandidateSession()
             voiceComposingOwnedByActivePartial = false
+            voicePartialLeadingSeparator = null
             if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
                 val directText = (expectedPendingText.orEmpty()) + separator
                 if (directText.isNotEmpty()) {
@@ -10439,13 +10447,38 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             clearVoiceCandidateSession()
             voiceComposingOwnedByActivePartial = false
+            voicePartialLeadingSeparator = null
             if (shouldEmitDirectSegmentSeparator(separator)) {
                 consumePendingTailPromotionAsSuppressedCleanup()
                 armStaleCommitSelectionSuppression()
                 commitText(separator, 1)
+                voicePartialLeadingSeparator = separator
             }
             true
         }
+
+    private fun isOpaqueEmptyTextConnection(connection: InputConnection): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            connection.getSurroundingText(1, 0, 0) != null
+        ) {
+            return false
+        }
+        if (!connection.getSelectedText(0).isNullOrEmpty()) return false
+        if (!connection.getTextAfterCursor(1, 0).isNullOrEmpty()) return false
+        if (connection.getExtractedText(ExtractedTextRequest(), 0) != null) return false
+        return true
+    }
+
+    private fun deleteCommittedVoiceLeadingSeparatorIfPresent(separator: String) {
+        if (separator.isEmpty()) return
+        val connection = currentInputConnection ?: return
+        val beforeCursor = connection.getTextBeforeCursor(separator.length, 0)?.toString()
+        if (beforeCursor == separator ||
+            (beforeCursor.isNullOrEmpty() && isOpaqueEmptyTextConnection(connection))
+        ) {
+            connection.deleteSurroundingText(separator.length, 0)
+        }
+    }
 
     private fun shouldEmitDirectSegmentSeparator(
         separator: String,
@@ -10579,6 +10612,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             clearEditHistoryIfPresent()
         }
         if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
+            voicePartialLeadingSeparator = null
             if (primaryText.isNotEmpty()) {
                 dispatchDirectTextIfNeeded(primaryText)
             }
@@ -10817,6 +10851,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         commitActiveComposingBeforeVoiceStart()
+        voicePartialLeadingSeparator = null
         val languageValue = resolveVoiceInputLanguage(mainView)
         voiceInputSettings = settings
         activeVoiceInputLanguage = languageValue
@@ -10852,6 +10887,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun stopSystemVoiceInputGracefully() {
+        voicePartialLeadingSeparator = null
         val controller = systemVoiceInputSessionController
         if (controller != null && controller.isActive) {
             controller.stop()
@@ -10870,8 +10906,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun cancelVoiceInput(discardActiveSegment: Boolean, reason: String) {
+        val leadingSeparatorToDelete = voicePartialLeadingSeparator
         voiceRecognitionSessionId += 1L
         voiceComposingOwnedByActivePartial = false
+        voicePartialLeadingSeparator = null
         aiVoiceInputController?.cancel()
         systemVoiceInputSessionController?.let { controller ->
             controller.cancel(reason = reason)
@@ -10897,6 +10935,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 clearVoiceCandidateSession()
                 if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
                     currentInputConnection?.commitText("", 1)
+                    if (!leadingSeparatorToDelete.isNullOrEmpty()) {
+                        deleteCommittedVoiceLeadingSeparatorIfPresent(leadingSeparatorToDelete)
+                    }
                     clearPreeditAndConversionStateAfterFinish()
                     setSuggestionAdaptersOnMain(emptyList())
                 }

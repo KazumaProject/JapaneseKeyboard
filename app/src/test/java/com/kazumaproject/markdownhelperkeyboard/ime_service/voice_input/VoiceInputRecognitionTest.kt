@@ -1446,6 +1446,163 @@ class VoiceInputRecognitionTest {
         }
     }
 
+    @Test
+    fun cancelVoiceInputDuringPartialAfterDirectToComposingSwitchRemovesLeadingSeparatorToo() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val cancelMethod = IMEService::class.java
+            .getDeclaredMethod("cancelVoiceInput", Boolean::class.javaPrimitiveType, String::class.java)
+            .apply { isAccessible = true }
+
+        // 1. Exact repro in EditText: English direct "hello world" -> switch to Japanese -> partial " next" -> Cancel.
+        run {
+            val editText = android.widget.EditText(context)
+            val editTextIc = editText.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            val service = createAttachedService(editTextIc)
+            setField(
+                service,
+                "listAdapter",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+            )
+            setField(service, "isInputViewActive", true)
+            setField(service, "isListening", true)
+            setField(service, "qwertyEnglishDirectInputPreference", true)
+            @Suppress("UNCHECKED_CAST")
+            val modeFlow = getField(service, "_tenKeyQWERTYMode") as kotlinx.coroutines.flow.MutableStateFlow<com.kazumaproject.core.domain.state.TenKeyQWERTYMode>
+            modeFlow.value = com.kazumaproject.core.domain.state.TenKeyQWERTYMode.TenKeyQWERTYRomaji
+            setField(service, "currentInputModeForSession", com.kazumaproject.core.domain.state.InputMode.ModeEnglish)
+            setField(service, "currentQwertyRomajiModeForSession", false)
+            val refreshBehavior = IMEService::class.java
+                .getDeclaredMethod("refreshBaselineInputBehaviorForCurrentKeyboard", String::class.java)
+                .apply { isAccessible = true }
+            refreshBehavior.invoke(service, "test english direct start")
+
+            @Suppress("UNCHECKED_CAST")
+            val inputFlow = getField(service, "_inputString") as StateFlow<String>
+            val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+                inputFlow.collect { text ->
+                    if (text.isNotEmpty()) {
+                        editTextIc.setComposingText(text, 1)
+                    }
+                }
+            }
+            try {
+                setField(service, "activeVoiceInputLanguage", "en-CA")
+                setField(service, "activeVoiceInputSettings", VoiceInputSettings(enabled = false, continuousListening = true))
+                val recognitionListener = listener(service)
+                recognitionListener.onReadyForSpeech(null)
+                recognitionListener.onSegmentResults(results("hello world"))
+                assertEquals("hello world", editText.text.toString())
+
+                setField(service, "currentInputModeForSession", com.kazumaproject.core.domain.state.InputMode.ModeJapanese)
+                setField(service, "currentQwertyRomajiModeForSession", true)
+                refreshBehavior.invoke(service, "test switch to japanese")
+
+                recognitionListener.onPartialResults(results(" next"))
+                assertEquals("hello world next", editText.text.toString())
+
+                cancelMethod.invoke(service, true, "voiceBarCancel")
+                assertEquals("hello world", editText.text.toString())
+                assertEquals("", input(service))
+            } finally {
+                collectorJob.cancel()
+            }
+        }
+
+        // 2. Also verify cancel after finalized composing segment (no partial) removes both composing and leading space,
+        //    and cancel after a subsequent utterance committed "next " does NOT delete the space after "next".
+        run {
+            val view = android.view.View(context)
+            val editableIc = android.view.inputmethod.BaseInputConnection(view, true)
+            val editable = editableIc.editable!!
+            val service = createAttachedService(editableIc)
+            setField(
+                service,
+                "listAdapter",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+            )
+            setField(service, "isInputViewActive", true)
+            setField(service, "isListening", true)
+            setField(
+                service,
+                "currentInputBehavior",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+            )
+            setField(service, "activeVoiceInputLanguage", "en-US")
+            setField(service, "activeVoiceInputSettings", VoiceInputSettings(enabled = false, continuousListening = true))
+            @Suppress("UNCHECKED_CAST")
+            val inputFlow = getField(service, "_inputString") as StateFlow<String>
+            val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+                inputFlow.collect { text -> if (text.isNotEmpty()) editableIc.setComposingText(text, 1) }
+            }
+            try {
+                val recognitionListener = listener(service)
+                recognitionListener.onReadyForSpeech(null)
+                recognitionListener.onSegmentResults(results("hello world"))
+                setField(
+                    service,
+                    "currentInputBehavior",
+                    com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.COMPOSING_TEXT,
+                )
+                recognitionListener.onSegmentResults(results(" next sentence"))
+                assertEquals("hello world next sentence", editable.toString())
+
+                cancelMethod.invoke(service, true, "voiceBarCancel")
+                assertEquals("hello world", editable.toString())
+                assertEquals("", input(service))
+            } finally {
+                collectorJob.cancel()
+            }
+        }
+
+        // 3. After a 3rd utterance commits "next ", cancelling the 3rd utterance discards only the 3rd utterance
+        //    and does NOT delete the space committed after "next".
+        run {
+            val editText = android.widget.EditText(context)
+            val editTextIc = editText.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            val service = createAttachedService(editTextIc)
+            setField(
+                service,
+                "listAdapter",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+            )
+            setField(service, "isInputViewActive", true)
+            setField(service, "isListening", true)
+            setField(
+                service,
+                "currentInputBehavior",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+            )
+            setField(service, "activeVoiceInputLanguage", "en-US")
+            setField(service, "activeVoiceInputSettings", VoiceInputSettings(enabled = false, continuousListening = true))
+            @Suppress("UNCHECKED_CAST")
+            val inputFlow = getField(service, "_inputString") as StateFlow<String>
+            val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+                inputFlow.collect { text -> if (text.isNotEmpty()) editTextIc.setComposingText(text, 1) }
+            }
+            try {
+                val recognitionListener = listener(service)
+                recognitionListener.onReadyForSpeech(null)
+                recognitionListener.onSegmentResults(results("hello world"))
+                setField(
+                    service,
+                    "currentInputBehavior",
+                    com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.COMPOSING_TEXT,
+                )
+                recognitionListener.onPartialResults(results(" next"))
+                recognitionListener.onSegmentResults(results(" next"))
+                // Utterance 3 starts -> commits "next " and composes "third".
+                recognitionListener.onPartialResults(results(" third"))
+                assertEquals("hello world next third", editText.text.toString())
+
+                cancelMethod.invoke(service, true, "voiceBarCancel")
+                assertEquals("hello world next ", editText.text.toString())
+                assertEquals("", input(service))
+            } finally {
+                collectorJob.cancel()
+            }
+        }
+    }
+
     private fun createAttachedService(fakeIc: android.view.inputmethod.InputConnection): IMEService {
         val themedCtx = android.view.ContextThemeWrapper(
             androidx.test.core.app.ApplicationProvider.getApplicationContext(),
