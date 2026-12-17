@@ -10397,6 +10397,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         surfaceText: String,
         nBestTexts: List<String>,
         engine: KanaKanjiEngine,
+        expectedRevision: Long = 0L,
     ): Pair<String?, List<Candidate>> {
         val estimated = runCatching {
             engine.estimateReadingFromSurface(surfaceText, userDictionaryRepository)
@@ -10416,6 +10417,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         ?: 1000,
                     omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1000,
                     beamWidth = conversionBeamWidth,
+                    predictionConfig = predictionConfig.copy(blockForEnglishGrammar = false),
+                    expectedRevision = expectedRevision,
                     learningStrength = learningStrength,
                 )
             }.getOrDefault(emptyList())
@@ -35669,6 +35672,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 surfaceText = insertString,
                 nBestTexts = existingNBest,
                 engine = engine,
+                expectedRevision = expectedRevision,
             )
         }
         if (!shouldApplyCandidateResult(insertString, token)) {
