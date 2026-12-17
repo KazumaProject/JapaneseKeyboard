@@ -926,6 +926,247 @@ class VoiceKeyboardSpaceConversionTest {
         assertEquals(listOf("科学", "下顎", "かがく"), adapter.suggestions.map { it.string })
     }
 
+    @Test
+    fun asyncNgWordRemovalPreservesSelectedCandidateForEnterCommit() {
+        val committed = mutableListOf<String>()
+        var lastComposing = ""
+        val fakeIc = object : BaseInputConnection(
+            View(ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = ""
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+        setField(service, "isNgWordEnable", true)
+        @Suppress("UNCHECKED_CAST")
+        val ngWordsFlow = getField(service, "_ngWordsList") as MutableStateFlow<List<com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord>>
+        ngWordsFlow.value = listOf(
+            com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord(
+                id = 1,
+                yomi = "かがく",
+                tango = "化学",
+                matchMode = com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWordMatchMode.EXACT,
+            ),
+        )
+
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val engine = Mockito.mock(
+            com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine::class.java,
+            Mockito.withSettings().defaultAnswer { invocation ->
+                when (invocation.method.name) {
+                    "estimateReadingFromSurface" -> {
+                        started.complete(Unit)
+                        kotlinx.coroutines.runBlocking { gate.await() }
+                        com.kazumaproject.markdownhelperkeyboard.converter.reverse.EstimatedReadingResult(
+                            reading = "かがく",
+                            containsEstimatedKanji = true,
+                            hadUnknownKanji = false,
+                        )
+                    }
+                    "getCandidates" -> listOf(
+                        Candidate(string = "科学", type = 1, length = 3u, score = 100, yomi = "かがく", fullLength = 3),
+                        Candidate(string = "化学", type = 1, length = 3u, score = 101, yomi = "かがく", fullLength = 3),
+                        Candidate(string = "価額", type = 1, length = 3u, score = 102, yomi = "かがく", fullLength = 3),
+                        Candidate(string = "下顎", type = 1, length = 3u, score = 103, yomi = "かがく", fullLength = 3),
+                    )
+                    else -> Mockito.RETURNS_DEFAULTS.answer(invocation)
+                }
+            },
+        )
+        val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .complete(engine)
+        setField(service, "userDictionaryRepository", userDictRepo)
+        val adapter = SuggestionAdapter()
+        setField(service, "suggestionAdapter", adapter)
+
+        val voiceView = VoiceKeyboardView(themedCtx)
+        IMEService::class.java
+            .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, voiceView)
+
+        // 1. Voice recognition finalizes with 3 N-best candidates: 科学 / 化学 / 価額
+        val handleFinalized = IMEService::class.java.getDeclaredMethod(
+            "handleFinalizedVoiceSegment",
+            String::class.java,
+            List::class.java,
+            String::class.java,
+            VoiceInputSettings::class.java,
+        ).apply { isAccessible = true }
+        handleFinalized.invoke(
+            service,
+            "科学",
+            listOf("科学", "化学", "価額"),
+            "ja-JP",
+            VoiceInputSettings(readingCandidatesEnabled = true),
+        )
+        val startDeadline = System.nanoTime() + 3_000_000_000L
+        while (!started.isCompleted && System.nanoTime() < startDeadline) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            Thread.sleep(5)
+        }
+        assertTrue(started.isCompleted)
+        assertEquals(listOf("科学", "化学", "価額"), adapter.suggestions.map { it.string })
+
+        // 2. Before reading estimation finishes, press Space 3 times -> select "価額" (index 2).
+        voiceView.listener!!.onSpaceClick()
+        voiceView.listener!!.onSpaceClick()
+        voiceView.listener!!.onSpaceClick()
+        assertEquals("価額", lastComposing)
+        assertEquals(3, getField(service, "suggestionClickNum"))
+
+        // 3. Reading estimation finishes -> exact NG word "化学" is removed; "価額" shifts from index 2 to 1.
+        gate.complete(Unit)
+        awaitVoiceCandidateJobOnMainLooper(service)
+
+        assertEquals(listOf("科学", "価額", "下顎", "かがく"), adapter.suggestions.map { it.string })
+        assertEquals(2, getField(service, "suggestionClickNum"))
+        assertEquals("価額", lastComposing)
+
+        // 4. Enter must commit "価額", NOT "下顎".
+        voiceView.listener!!.onEnterClick()
+        assertEquals(listOf("価額"), committed)
+    }
+
+    @Test
+    fun asyncRemovalOfCurrentlySelectedCandidateResyncsEditorDisplayAndEnterCommit() {
+        val committed = mutableListOf<String>()
+        var lastComposing = ""
+        val fakeIc = object : BaseInputConnection(
+            View(ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                lastComposing = ""
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+        setField(service, "isNgWordEnable", true)
+        @Suppress("UNCHECKED_CAST")
+        val ngWordsFlow = getField(service, "_ngWordsList") as MutableStateFlow<List<com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord>>
+        ngWordsFlow.value = listOf(
+            com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord(
+                id = 1,
+                yomi = "かがく",
+                tango = "化学",
+                matchMode = com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWordMatchMode.EXACT,
+            ),
+        )
+
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val engine = Mockito.mock(
+            com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine::class.java,
+            Mockito.withSettings().defaultAnswer { invocation ->
+                when (invocation.method.name) {
+                    "estimateReadingFromSurface" -> {
+                        started.complete(Unit)
+                        kotlinx.coroutines.runBlocking { gate.await() }
+                        com.kazumaproject.markdownhelperkeyboard.converter.reverse.EstimatedReadingResult(
+                            reading = "かがく",
+                            containsEstimatedKanji = true,
+                            hadUnknownKanji = false,
+                        )
+                    }
+                    "getCandidates" -> listOf(
+                        Candidate(string = "科学", type = 1, length = 3u, score = 100, yomi = "かがく", fullLength = 3),
+                        Candidate(string = "化学", type = 1, length = 3u, score = 101, yomi = "かがく", fullLength = 3),
+                        Candidate(string = "価額", type = 1, length = 3u, score = 102, yomi = "かがく", fullLength = 3),
+                    )
+                    else -> Mockito.RETURNS_DEFAULTS.answer(invocation)
+                }
+            },
+        )
+        val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .complete(engine)
+        setField(service, "userDictionaryRepository", userDictRepo)
+        val adapter = SuggestionAdapter()
+        setField(service, "suggestionAdapter", adapter)
+
+        val voiceView = VoiceKeyboardView(themedCtx)
+        IMEService::class.java
+            .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, voiceView)
+
+        val handleFinalized = IMEService::class.java.getDeclaredMethod(
+            "handleFinalizedVoiceSegment",
+            String::class.java,
+            List::class.java,
+            String::class.java,
+            VoiceInputSettings::class.java,
+        ).apply { isAccessible = true }
+        handleFinalized.invoke(
+            service,
+            "科学",
+            listOf("科学", "化学", "価額"),
+            "ja-JP",
+            VoiceInputSettings(readingCandidatesEnabled = true),
+        )
+        val startDeadline = System.nanoTime() + 3_000_000_000L
+        while (!started.isCompleted && System.nanoTime() < startDeadline) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            Thread.sleep(5)
+        }
+        assertTrue(started.isCompleted)
+
+        // Select "化学" (index 1), which will be removed once exact NG filtering runs.
+        voiceView.listener!!.onSpaceClick()
+        voiceView.listener!!.onSpaceClick()
+        assertEquals("化学", lastComposing)
+
+        gate.complete(Unit)
+        awaitVoiceCandidateJobOnMainLooper(service)
+
+        assertEquals(listOf("科学", "価額", "かがく"), adapter.suggestions.map { it.string })
+        assertEquals(1, getField(service, "suggestionClickNum"))
+        assertEquals("科学", lastComposing)
+
+        voiceView.listener!!.onEnterClick()
+        assertEquals(listOf("科学"), committed)
+    }
+
     private fun mockKanjiEngine(
         surface: String,
         reading: String,

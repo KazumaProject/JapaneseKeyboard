@@ -10502,20 +10502,73 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     ) {
                         return@withContext
                     }
+                    val previousSoftwareSelectedText = if (isHenkan.get() && suggestionClickNum > 0) {
+                        suggestionAdapter?.suggestions?.getOrNull(suggestionClickNum - 1)
+                            ?.let { it.commitText.ifEmpty { it.string } }
+                    } else {
+                        null
+                    }
+                    val previousPhysicalSelectedText = if (
+                        physicalKeyboardEnable.replayCache.firstOrNull() == true &&
+                        isHenkan.get() &&
+                        currentHighlightIndex != RecyclerView.NO_POSITION
+                    ) {
+                        val absoluteIndex = currentPage * PAGE_SIZE + currentHighlightIndex
+                        fullSuggestionsList.getOrNull(absoluteIndex)?.word
+                    } else {
+                        null
+                    }
                     activeVoiceCandidateSession = session.copy(
                         estimatedReading = reading,
                         readingConversionCompleted = true,
                     )
                     if (merged.isEmpty()) {
+                        val wasHenkan = isHenkan.get()
+                        if (wasHenkan) {
+                            clearPhysicalCandidateCompositionSession("voice candidates filtered empty")
+                            resetPreeditConversionFlags()
+                            currentHighlightIndex = RecyclerView.NO_POSITION
+                        }
                         setSuggestionAdaptersOnMain(emptyList())
                         if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
                             updateSuggestionsForFloatingCandidate(emptyList())
                         }
+                        if (wasHenkan) {
+                            renderVoiceComposingText(primaryText)
+                        }
                     } else {
-                        publishVoiceCandidatesOnMain(primaryText, merged)
-                        if (isHenkan.get() && suggestionClickNum > 0) {
-                            val highlighted = (suggestionClickNum - 1).coerceIn(0, merged.lastIndex)
-                            suggestionAdapter?.updateHighlightPosition(highlighted)
+                        val physicalMatchedIndex = previousPhysicalSelectedText?.let { selected ->
+                            merged.indexOfFirst { displayTextFromCandidate(it) == selected }
+                        }
+                        val physicalTargetIndex = when {
+                            physicalMatchedIndex == null -> null
+                            physicalMatchedIndex >= 0 -> physicalMatchedIndex
+                            else -> {
+                                // The previously highlighted candidate itself was filtered out;
+                                // re-preview candidate #0 so editor display and Enter commit stay aligned.
+                                pendingPhysicalCandidatePreviewGeneration =
+                                    physicalCandidateCompositionSession?.generation
+                                0
+                            }
+                        }
+                        publishVoiceCandidatesOnMain(
+                            surfaceText = primaryText,
+                            candidates = merged,
+                            physicalHighlightedAbsoluteIndex = physicalTargetIndex,
+                        )
+                        if (previousSoftwareSelectedText != null && isHenkan.get() && suggestionClickNum > 0) {
+                            val matchedIndex = merged.indexOfFirst {
+                                (it.commitText.ifEmpty { it.string }) == previousSoftwareSelectedText
+                            }
+                            if (matchedIndex >= 0) {
+                                suggestionClickNum = matchedIndex + 1
+                                suggestionAdapter?.updateHighlightPosition(matchedIndex)
+                            } else {
+                                // The previously selected candidate itself was removed (e.g. exact NG word);
+                                // resync both selection and editor composing text to candidate #0.
+                                suggestionClickNum = 1
+                                setSuggestionComposingText(merged, primaryText)
+                            }
                         }
                     }
                 }
@@ -10525,6 +10578,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun publishVoiceCandidatesOnMain(surfaceText: String, candidates: List<Candidate>) {
+        publishVoiceCandidatesOnMain(
+            surfaceText = surfaceText,
+            candidates = candidates,
+            physicalHighlightedAbsoluteIndex = null,
+        )
+    }
+
+    private fun publishVoiceCandidatesOnMain(
+        surfaceText: String,
+        candidates: List<Candidate>,
+        physicalHighlightedAbsoluteIndex: Int?,
+    ) {
         if (candidates.isEmpty()) return
         val physicalEnabled = physicalKeyboardEnable.replayCache.firstOrNull() == true
         if (!::appPreference.isInitialized || (!physicalEnabled && suggestionAdapter == null && suggestionAdapterFull == null)) {
@@ -10575,6 +10640,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     suggestions = candidates.map { candidate ->
                         candidate.toFloatingCandidateItem(displayTextFromCandidate(candidate))
                     },
+                    highlightedAbsoluteIndex = physicalHighlightedAbsoluteIndex,
                     input = surfaceText,
                 )
             }
