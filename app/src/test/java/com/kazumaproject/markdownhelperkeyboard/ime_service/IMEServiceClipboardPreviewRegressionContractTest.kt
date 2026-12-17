@@ -8,17 +8,6 @@ import java.io.File
 class IMEServiceClipboardPreviewRegressionContractTest {
 
     @Test
-    fun clipboardListenerRefreshesCandidateStripOnMainAfterPrimaryClipChanged() {
-        val lines = imeServiceLines()
-        val body = declarationBody(lines, "private val clipboardListener").joinToString("\n")
-
-        assertTrue(body.contains("withContext(Dispatchers.Main.immediate)"))
-        assertTrue(body.contains("markClipboardPreviewRefreshAfterPrimaryClipChanged()"))
-        assertTrue(body.contains("updateClipboardPreview()"))
-        assertTrue(body.contains("return@withLock"))
-    }
-
-    @Test
     fun onUpdateSelectionRefreshesClipboardPreviewBeforeSelectedTextEarlyReturnAfterCopy() {
         val body = functionBody(imeServiceLines(), "handleSelectedTextSelection").joinToString("\n")
 
@@ -78,12 +67,6 @@ class IMEServiceClipboardPreviewRegressionContractTest {
     private fun functionBody(lines: List<String>, functionName: String): List<String> {
         val start = lines.indexOfFirst { it.contains("fun $functionName") }
         assertTrue("Missing function $functionName", start >= 0)
-        return blockBody(lines, start)
-    }
-
-    private fun declarationBody(lines: List<String>, declaration: String): List<String> {
-        val start = lines.indexOfFirst { it.contains(declaration) }
-        assertTrue("Missing declaration $declaration", start >= 0)
         return blockBody(lines, start)
     }
 

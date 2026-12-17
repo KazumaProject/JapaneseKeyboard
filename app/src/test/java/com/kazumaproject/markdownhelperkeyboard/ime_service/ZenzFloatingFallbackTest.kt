@@ -73,6 +73,8 @@ class ZenzFloatingFallbackTest {
     }
 
     @Test fun configuredWaitTimeUpdatesWithoutRestartingTheIme() {
+        // The listener captures the original service, not the Mockito spy.
+        serviceInstance.appPreference = AppPreference
         val listener = ReflectionHelpers.getField<android.content.SharedPreferences.OnSharedPreferenceChangeListener>(
             serviceInstance, "runtimeInputPreferenceListener")
         val key = "zenz_debounce_time_preference"

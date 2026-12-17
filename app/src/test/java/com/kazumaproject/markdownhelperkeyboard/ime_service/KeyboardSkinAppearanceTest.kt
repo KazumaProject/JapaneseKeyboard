@@ -41,7 +41,7 @@ class KeyboardSkinAppearanceTest {
         AppPreference.custom_theme_key_color = 0xff765432.toInt()
         val baseline = ImePreferencesSnapshot.from(AppPreference)
         val appearanceFields = setOf("keyboardThemeMode", "customThemeBgColor", "customThemeKeyColor",
-            "customThemeSpecialKeyColor", "customThemeKeyTextColor", "customThemeSpecialKeyTextColor",
+            "customThemeQwertySymbolKeymapTextColor", "customThemeSpecialKeyColor", "customThemeKeyTextColor", "customThemeSpecialKeyTextColor",
             "customThemeCandidateTextColor", "customThemeCandidateItemBgColor",
             "customThemeCandidateItemPressedBgColor", "customThemeCandidateEmptyPopupBgColor",
             "customThemeCandidateEmptyPopupTextColor", "customThemeShortcutIconColor",
@@ -56,6 +56,7 @@ class KeyboardSkinAppearanceTest {
             assertFalse(effective.liquidGlassThemePreference)
             assertFalse(effective.customKeyBorderEnablePreference)
             val palette = com.kazumaproject.core.ui.skin.KeyboardSkinRegistry.find(id)!!.palette
+            assertEquals(palette.text, effective.appearance.customThemeQwertySymbolKeymapTextColor)
             assertEquals(palette.specialKey, effective.customThemeSpecialKeyColor)
             assertEquals(palette.specialText, effective.customThemeSpecialKeyTextColor)
             if (id == KeyboardSkinId.CUPERTINO_CLASSIC) {

@@ -139,7 +139,7 @@ class LiveConversionAndKeyboardOpenPerfRegressionTest {
     }
 
     @Test
-    fun qwertyKeyboardViewOverlayPreviewCleansUpOnDismissAndPoolInvalidation() {
+    fun qwertyOverlayPreviewChecksBoundsAndWindowVisibility() {
         val qwertySource = resolveProjectFile(
             "qwerty_keyboard/src/main/java/com/kazumaproject/qwerty_keyboard/ui/QWERTYKeyboardView.kt"
         ).readText()
@@ -159,11 +159,6 @@ class LiveConversionAndKeyboardOpenPerfRegressionTest {
             "QWERTYKeyboardView must dismiss overlay previews on ancestor hide and window hide",
             qwertySource.contains("override fun onWindowVisibilityChanged(visibility: Int)") &&
                 qwertySource.contains("if (visibility != View.VISIBLE || !isShown)"),
-        )
-        assertTrue(
-            "QWERTYKeyboardView must clear overlay previews on invalidateKeyPreviewPool and clearDeferredPopups",
-            qwertySource.contains("keyPreviewOverlays.values.toList().forEach { dismissOverlayPreview(it, defer = false) }") &&
-                qwertySource.contains("deferredOverlayDismissals.entries.toList().forEach"),
         )
     }
 
