@@ -604,11 +604,154 @@ class SystemVoiceInputSessionControllerTest {
         assertTrue(h3.pendingTasks.isEmpty())
     }
 
+    @Test
+    fun directCommitContinuousListeningPreservesSeparatorAcrossUtterances() {
+        val enSettings = VoiceInputSettings(enabled = false, continuousListening = true)
+
+        // 1. English direct commit (segmented): "hello world" then " next sentence" -> "hello world next sentence".
+        val enHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM, keepFinalizedAsComposing = false)
+        assertTrue(enHarness.controller.start("en-US", enSettings))
+        val enListener = enHarness.lastListener!!
+        enListener.onReadyForSpeech(null)
+        enListener.onSegmentResults(bundleOf("hello world"))
+        assertEquals("hello world", enHarness.directOutput.toString())
+
+        // In-flight partial must not emit a premature space before finalization.
+        enListener.onPartialResults(bundleOf(" next"))
+        assertEquals("hello world", enHarness.directOutput.toString())
+
+        enListener.onSegmentResults(bundleOf(" next sentence"))
+        assertEquals("hello world next sentence", enHarness.directOutput.toString())
+
+        // 3rd segment without leading space still gets separated cleanly.
+        enListener.onSegmentResults(bundleOf("third sentence"))
+        assertEquals("hello world next sentence third sentence", enHarness.directOutput.toString())
+
+        // Manual user edit clears automatic separator for the next utterance.
+        enHarness.controller.notifyEditorMutatedByUser()
+        enListener.onSegmentResults(bundleOf(" fourth"))
+        assertEquals("hello world next sentence third sentencefourth", enHarness.directOutput.toString())
+
+        // 2. Partial followed by ERROR_NO_MATCH in direct commit must never leave a stray trailing space.
+        val noMatchHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM, keepFinalizedAsComposing = false)
+        assertTrue(noMatchHarness.controller.start("en-US", enSettings))
+        noMatchHarness.lastListener!!.onReadyForSpeech(null)
+        noMatchHarness.lastListener!!.onSegmentResults(bundleOf("hello world"))
+        noMatchHarness.lastListener!!.onPartialResults(bundleOf(" partial"))
+        noMatchHarness.lastListener!!.onError(SpeechRecognizer.ERROR_NO_MATCH)
+        assertEquals("hello world", noMatchHarness.directOutput.toString())
+        // After automatic silence restart, the next finalized utterance still gets separated by " ".
+        noMatchHarness.runNextScheduled()
+        noMatchHarness.lastListener!!.onReadyForSpeech(null)
+        noMatchHarness.lastListener!!.onSegmentResults(bundleOf("next sentence"))
+        assertEquals("hello world next sentence", noMatchHarness.directOutput.toString())
+
+        // 3. Fallback onResults path (API 32) in English direct commit also inserts inter-utterance space.
+        val fallbackHarness = TestHarness(sdkInt = Build.VERSION_CODES.S_V2, keepFinalizedAsComposing = false)
+        assertTrue(fallbackHarness.controller.start("en-US", enSettings))
+        fallbackHarness.lastListener!!.onReadyForSpeech(null)
+        fallbackHarness.lastListener!!.onResults(bundleOf("hello world"))
+        fallbackHarness.runNextScheduled()
+        fallbackHarness.lastListener!!.onReadyForSpeech(null)
+        fallbackHarness.lastListener!!.onResults(bundleOf("next sentence"))
+        assertEquals("hello world next sentence", fallbackHarness.directOutput.toString())
+
+        // 4. Duplicate separator avoidance when previous direct segment already ends with space.
+        val trailingSpaceHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM, keepFinalizedAsComposing = false)
+        assertTrue(trailingSpaceHarness.controller.start("en-US", enSettings))
+        trailingSpaceHarness.lastListener!!.onReadyForSpeech(null)
+        trailingSpaceHarness.lastListener!!.onSegmentResults(bundleOf("hello "))
+        trailingSpaceHarness.lastListener!!.onSegmentResults(bundleOf(" world"))
+        assertEquals("hello world", trailingSpaceHarness.directOutput.toString())
+
+        // 5. Japanese direct commit respects segmentSeparator (COMMA vs disabled).
+        val jaCommaSettings = VoiceInputSettings(
+            enabled = true,
+            replacement = VoiceInputSpaceReplacement.COMMA,
+            continuousListening = true,
+        )
+        val jaCommaHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM, keepFinalizedAsComposing = false)
+        assertTrue(jaCommaHarness.controller.start("ja-JP", jaCommaSettings))
+        jaCommaHarness.lastListener!!.onReadyForSpeech(null)
+        jaCommaHarness.lastListener!!.onSegmentResults(bundleOf("おはよう"))
+        jaCommaHarness.lastListener!!.onSegmentResults(bundleOf(" こんにちは"))
+        assertEquals("おはよう、こんにちは", jaCommaHarness.directOutput.toString())
+
+        val jaPlainHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM, keepFinalizedAsComposing = false)
+        assertTrue(jaPlainHarness.controller.start("ja-JP", enSettings))
+        jaPlainHarness.lastListener!!.onReadyForSpeech(null)
+        jaPlainHarness.lastListener!!.onSegmentResults(bundleOf("おはよう"))
+        jaPlainHarness.lastListener!!.onSegmentResults(bundleOf(" こんにちは"))
+        assertEquals("おはようこんにちは", jaPlainHarness.directOutput.toString())
+    }
+
+    @Test
+    fun errorRetryLimitsHoldEvenWhenOnReadyForSpeechFiresBeforeEachFailure() {
+        val settings = VoiceInputSettings(continuousListening = true)
+
+        // 1. ERROR_SERVER_DISCONNECTED: onReadyForSpeech -> disconnect -> 1 retry -> onReadyForSpeech -> disconnect -> IDLE.
+        val discHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(discHarness.controller.start("ja-JP", settings))
+        discHarness.lastListener!!.onReadyForSpeech(null)
+        discHarness.lastListener!!.onError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        assertEquals(1, discHarness.recreateCount)
+        assertEquals(1, discHarness.pendingTasks.size)
+        assertTrue(discHarness.controller.isActive)
+
+        discHarness.runNextScheduled()
+        assertEquals(2, discHarness.startCount)
+        discHarness.lastListener!!.onReadyForSpeech(null)
+        discHarness.lastListener!!.onError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        assertEquals(SystemVoiceInputPhase.IDLE, discHarness.controller.uiState.phase)
+        assertTrue(discHarness.pendingTasks.isEmpty())
+        assertEquals(1, discHarness.recreateCount)
+        assertEquals(2, discHarness.startCount)
+        assertEquals(listOf(SpeechRecognizer.ERROR_SERVER_DISCONNECTED), discHarness.errors)
+
+        // 2. After a real recognition result, server-disconnect retry budget recovers once again.
+        val recoveryHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(recoveryHarness.controller.start("ja-JP", settings))
+        recoveryHarness.lastListener!!.onReadyForSpeech(null)
+        recoveryHarness.lastListener!!.onError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        recoveryHarness.runNextScheduled()
+        recoveryHarness.lastListener!!.onReadyForSpeech(null)
+        recoveryHarness.lastListener!!.onSegmentResults(bundleOf("復旧成功"))
+        // Later disconnect after successful recognition is allowed one retry again.
+        recoveryHarness.lastListener!!.onError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        assertTrue(recoveryHarness.controller.isActive)
+        assertEquals(2, recoveryHarness.recreateCount)
+        assertEquals(1, recoveryHarness.pendingTasks.size)
+        recoveryHarness.runNextScheduled()
+        recoveryHarness.lastListener!!.onReadyForSpeech(null)
+        recoveryHarness.lastListener!!.onError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        assertEquals(SystemVoiceInputPhase.IDLE, recoveryHarness.controller.uiState.phase)
+        assertEquals(listOf(SpeechRecognizer.ERROR_SERVER_DISCONNECTED), recoveryHarness.errors)
+
+        // 3. ERROR_NETWORK and ERROR_RECOGNIZER_BUSY also stop after 1 retry when onReadyForSpeech precedes each error.
+        for (errorCode in listOf(SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) {
+            val h = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+            assertTrue(h.controller.start("ja-JP", settings))
+            h.lastListener!!.onReadyForSpeech(null)
+            h.lastListener!!.onError(errorCode)
+            assertTrue("Expected first retry for $errorCode", h.controller.isActive)
+            assertEquals(1, h.pendingTasks.size)
+            h.runNextScheduled()
+            h.lastListener!!.onReadyForSpeech(null)
+            h.lastListener!!.onError(errorCode)
+            assertEquals("Expected IDLE after 2nd consecutive $errorCode", SystemVoiceInputPhase.IDLE, h.controller.uiState.phase)
+            assertTrue(h.pendingTasks.isEmpty())
+            assertEquals(listOf(errorCode), h.errors)
+        }
+    }
+
     private fun bundleOf(vararg matches: String): Bundle = Bundle().apply {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, ArrayList(matches.toList()))
     }
 
-    private class TestHarness(sdkInt: Int) {
+    private class TestHarness(
+        sdkInt: Int,
+        private val keepFinalizedAsComposing: Boolean = true,
+    ) {
         var nowMs = 1_000L
         var isListening = false
         var startCount = 0
@@ -623,6 +766,7 @@ class SystemVoiceInputSessionControllerTest {
         val partials = mutableListOf<String>()
         val committedPending = mutableListOf<String>()
         val finalized = mutableListOf<Pair<String, List<String>>>()
+        val directOutput = StringBuilder()
         val errors = mutableListOf<Int>()
         val pendingTasks = ArrayDeque<Pair<Long, () -> Unit>>()
         var utteranceBoundaryEndCount = 0
@@ -659,10 +803,18 @@ class SystemVoiceInputSessionControllerTest {
             canAutoRestart = { canRestart },
             onStateChanged = {},
             onPartialText = { partials.add(it) },
-            onCommitPendingSegment = { expectedText, separator -> committedPending.add(expectedText + separator) },
+            onCommitPendingSegment = { expectedText, separator ->
+                committedPending.add(expectedText + separator)
+                if (!keepFinalizedAsComposing) {
+                    directOutput.append(expectedText).append(separator)
+                }
+            },
             onSegmentFinalized = { primary, all, _, _ ->
                 finalized.add(primary to all)
-                true
+                if (!keepFinalizedAsComposing) {
+                    directOutput.append(primary)
+                }
+                keepFinalizedAsComposing
             },
             onErrorMessage = { errors.add(it) },
             onListeningFlagChanged = { isListening = it },

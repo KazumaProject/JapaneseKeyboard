@@ -10337,7 +10337,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             clearVoiceCandidateSession()
             voiceComposingOwnedByActivePartial = false
             if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
-                val directText = (expectedPendingText.orEmpty()) + separator
+                val directText = if (expectedPendingText == "" && separator.isNotEmpty()) {
+                    if (shouldEmitDirectSegmentSeparator(separator)) separator else ""
+                } else {
+                    (expectedPendingText.orEmpty()) + separator
+                }
                 if (directText.isNotEmpty()) {
                     dispatchDirectTextIfNeeded(directText)
                 }
@@ -10345,6 +10349,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             if (liveComposing.isEmpty()) {
                 consumePendingTailPromotionAsSuppressedCleanup()
+                if (expectedPendingText == "" && separator.isNotEmpty() &&
+                    shouldEmitDirectSegmentSeparator(separator)
+                ) {
+                    armStaleCommitSelectionSuppression()
+                    commitText(separator, 1)
+                }
                 return@withVoiceSessionMutation
             }
             val textToCommit = liveComposing + separator
@@ -10372,6 +10382,30 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 clearSuggestionStateAfterCommit()
             }
         }
+    }
+
+    private fun shouldEmitDirectSegmentSeparator(separator: String): Boolean {
+        if (separator.isEmpty()) return false
+        val connection = currentInputConnection ?: return true
+        val beforeCursor = connection
+            .getTextBeforeCursor(separator.length.coerceAtLeast(1), 0)
+            ?.toString()
+            ?: return true
+        if (beforeCursor.isEmpty()) {
+            // Opaque/dummy InputConnections (e.g. BaseInputConnection(view, false), some WebViews
+            // and terminals) return "" from getTextBeforeCursor even after direct commits. Only
+            // suppress the separator when the editor confirms the caret is genuinely at offset 0.
+            val afterCursor = connection.getTextAfterCursor(1, 0)?.toString()
+            if (!afterCursor.isNullOrEmpty()) return false
+            val extracted = connection.getExtractedText(ExtractedTextRequest(), 0)
+            if (extracted != null && extracted.selectionStart == 0 && extracted.startOffset <= 0) {
+                return false
+            }
+            return true
+        }
+        if (beforeCursor.endsWith(separator)) return false
+        if (separator == " " && beforeCursor.last().isWhitespace()) return false
+        return true
     }
 
     private fun commitActiveComposingBeforeVoiceStart() {

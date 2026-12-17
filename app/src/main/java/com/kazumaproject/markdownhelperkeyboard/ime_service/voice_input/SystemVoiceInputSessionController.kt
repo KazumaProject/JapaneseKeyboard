@@ -128,6 +128,7 @@ class SystemVoiceInputSessionController(
     private var hasReceivedAnySegmentInSession: Boolean = false
     private var hasObservedSegmentedCallback: Boolean = false
     private var pendingFinalizedSegment: String? = null
+    private var lastDirectCommittedSegment: String? = null
     private var inFlightPartialActive: Boolean = false
     private var suppressCurrentInFlightUtterance: Boolean = false
     private var consecutiveSilenceRetries: Int = 0
@@ -158,13 +159,11 @@ class SystemVoiceInputSessionController(
         hasReceivedAnySegmentInSession = false
         hasObservedSegmentedCallback = false
         pendingFinalizedSegment = null
+        lastDirectCommittedSegment = null
         inFlightPartialActive = false
         suppressCurrentInFlightUtterance = false
         onUtteranceBoundaryEnded()
-        consecutiveSilenceRetries = 0
-        consecutiveNetworkErrors = 0
-        consecutiveBusyErrors = 0
-        consecutiveServerDisconnects = 0
+        resetRetryCounters()
         lastPartialRawHash = null
         lastPartialRawLen = -1
         lastPartialTransformed = null
@@ -266,6 +265,7 @@ class SystemVoiceInputSessionController(
                 runCatching { cancelRecognizer() }
                 // Keep pendingFinalizedSegment in editor so user can pick candidates
                 pendingFinalizedSegment = null
+                lastDirectCommittedSegment = null
                 transitionToIdle()
             }
 
@@ -275,6 +275,7 @@ class SystemVoiceInputSessionController(
                     invalidateCurrentAttempt()
                     runCatching { cancelRecognizer() }
                     pendingFinalizedSegment = null
+                    lastDirectCommittedSegment = null
                     transitionToIdle()
                 } else {
                     val token = sessionId
@@ -292,6 +293,7 @@ class SystemVoiceInputSessionController(
                             invalidateCurrentAttempt()
                             runCatching { cancelRecognizer() }
                             pendingFinalizedSegment = null
+                            lastDirectCommittedSegment = null
                             transitionToIdle()
                         }
                     }
@@ -325,6 +327,7 @@ class SystemVoiceInputSessionController(
         sessionId += 1L
         userRequestedStop = true
         pendingFinalizedSegment = null
+        lastDirectCommittedSegment = null
         inFlightPartialActive = false
         suppressCurrentInFlightUtterance = false
         clearTimers()
@@ -336,6 +339,7 @@ class SystemVoiceInputSessionController(
 
     fun notifyEditorMutatedByUser() {
         pendingFinalizedSegment = null
+        lastDirectCommittedSegment = null
         if (inFlightPartialActive) {
             suppressCurrentInFlightUtterance = true
         }
@@ -368,9 +372,9 @@ class SystemVoiceInputSessionController(
                 ),
             )
             if (stale) return
-            consecutiveNetworkErrors = 0
-            consecutiveBusyErrors = 0
-            consecutiveServerDisconnects = 0
+            // Do not reset consecutiveServerDisconnects / consecutiveNetworkErrors /
+            // consecutiveBusyErrors here: recognizers can invoke onReadyForSpeech on every retry
+            // immediately before failing again without producing any recognition result.
             val nextPhase = if (hasReceivedAnySegmentInSession) {
                 SystemVoiceInputPhase.SEGMENT_PAUSED
             } else {
@@ -632,7 +636,7 @@ class SystemVoiceInputSessionController(
                 val nowMs = clockMsProvider()
                 lastActivityMs = nowMs
                 diagnostics.markResultReceived(nowMs)
-                consecutiveSilenceRetries = 0
+                resetRetryCounters()
             }
             commitPendingSegmentIfPresent(language, settings)
             inFlightPartialActive = true
@@ -691,15 +695,26 @@ class SystemVoiceInputSessionController(
             val nowMs = clockMsProvider()
             lastActivityMs = nowMs
             diagnostics.markResultReceived(nowMs)
-            consecutiveSilenceRetries = 0
+            resetRetryCounters()
             hasReceivedAnySegmentInSession = true
             if (!wasSuppressed) {
                 commitPendingSegmentIfPresent(language, settings)
                 val primary = transformedMatches.first()
+                val directSeparator = pendingDirectSeparator(
+                    previousSegment = lastDirectCommittedSegment,
+                    nextSegment = primary,
+                    language = language,
+                    settings = settings,
+                )
+                if (directSeparator.isNotEmpty()) {
+                    onCommitPendingSegment("", directSeparator)
+                }
                 val keptAsComposing = onSegmentFinalized(primary, transformedMatches, language, settings)
                 pendingFinalizedSegment = if (keptAsComposing) primary else null
+                lastDirectCommittedSegment = if (keptAsComposing) null else primary
             } else {
                 pendingFinalizedSegment = null
+                lastDirectCommittedSegment = null
                 onUtteranceBoundaryEnded()
             }
             if (!userRequestedStop && uiState.phase != SystemVoiceInputPhase.STOPPING) {
@@ -805,15 +820,26 @@ class SystemVoiceInputSessionController(
                 val resultNowMs = clockMsProvider()
                 lastActivityMs = resultNowMs
                 diagnostics.markResultReceived(resultNowMs)
-                consecutiveSilenceRetries = 0
+                resetRetryCounters()
                 hasReceivedAnySegmentInSession = true
                 if (!wasSuppressed) {
                     commitPendingSegmentIfPresent(language, settings)
                     val primary = transformedMatches.first()
+                    val directSeparator = pendingDirectSeparator(
+                        previousSegment = lastDirectCommittedSegment,
+                        nextSegment = primary,
+                        language = language,
+                        settings = settings,
+                    )
+                    if (directSeparator.isNotEmpty()) {
+                        onCommitPendingSegment("", directSeparator)
+                    }
                     val keptAsComposing = onSegmentFinalized(primary, transformedMatches, language, settings)
                     pendingFinalizedSegment = if (keptAsComposing) primary else null
+                    lastDirectCommittedSegment = if (keptAsComposing) null else primary
                 } else {
                     pendingFinalizedSegment = null
+                    lastDirectCommittedSegment = null
                     onUtteranceBoundaryEnded()
                 }
             } else {
@@ -888,6 +914,29 @@ class SystemVoiceInputSessionController(
         return seen.toList()
     }
 
+    private fun resetRetryCounters() {
+        consecutiveSilenceRetries = 0
+        consecutiveNetworkErrors = 0
+        consecutiveBusyErrors = 0
+        consecutiveServerDisconnects = 0
+    }
+
+    private fun pendingDirectSeparator(
+        previousSegment: String?,
+        nextSegment: String,
+        language: String,
+        settings: VoiceInputSettings,
+    ): String {
+        if (previousSegment.isNullOrEmpty() || nextSegment.isEmpty()) return ""
+        val separator = settings.segmentSeparator(language)
+        if (separator.isEmpty()) return ""
+        if (previousSegment.endsWith(separator) || nextSegment.startsWith(separator)) return ""
+        if (separator == " " && (previousSegment.last().isWhitespace() || nextSegment.first().isWhitespace())) {
+            return ""
+        }
+        return separator
+    }
+
     private fun commitPendingSegmentIfPresent(language: String, settings: VoiceInputSettings) {
         val pending = pendingFinalizedSegment ?: return
         pendingFinalizedSegment = null
@@ -922,6 +971,8 @@ class SystemVoiceInputSessionController(
                 "delayMs" to delayMs,
                 "retryCount" to consecutiveSilenceRetries,
                 "netErrs" to consecutiveNetworkErrors,
+                "busyErrs" to consecutiveBusyErrors,
+                "discErrs" to consecutiveServerDisconnects,
                 "sinceActivityMs" to (nowMs - lastActivityMs).coerceAtLeast(0L),
             ),
         )
@@ -993,6 +1044,7 @@ class SystemVoiceInputSessionController(
     private fun transitionToIdle() {
         clearTimers()
         invalidateCurrentAttempt()
+        lastDirectCommittedSegment = null
         inFlightPartialActive = false
         suppressCurrentInFlightUtterance = false
         onUtteranceBoundaryEnded()

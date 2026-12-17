@@ -894,6 +894,92 @@ class VoiceInputRecognitionTest {
         assertEquals("", input(service))
     }
 
+    @Test
+    fun englishDirectInputContinuousListeningPreservesSpaceBetweenUtterances() {
+        val committed = StringBuilder()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        ) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.append(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val service = createAttachedService(fakeIc)
+        setField(
+            service,
+            "listAdapter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+        )
+        setField(service, "isInputViewActive", true)
+        setField(service, "isListening", true)
+        setField(
+            service,
+            "currentInputBehavior",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+        )
+        setField(service, "activeVoiceInputLanguage", "en-US")
+        setField(
+            service,
+            "activeVoiceInputSettings",
+            VoiceInputSettings(enabled = false, continuousListening = true),
+        )
+
+        val recognitionListener = listener(service)
+        recognitionListener.onReadyForSpeech(null)
+        recognitionListener.onSegmentResults(results("hello world"))
+        recognitionListener.onSegmentResults(results(" next sentence"))
+
+        assertEquals("hello world next sentence", committed.toString())
+        assertEquals("", input(service))
+    }
+
+    @Test
+    fun englishDirectInputContinuousListeningRespectsEditableCursorContext() {
+        val view = android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        val editableIc = android.view.inputmethod.BaseInputConnection(view, true)
+        val editable = editableIc.editable!!
+
+        val service = createAttachedService(editableIc)
+        setField(
+            service,
+            "listAdapter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+        )
+        setField(service, "isInputViewActive", true)
+        setField(service, "isListening", true)
+        setField(
+            service,
+            "currentInputBehavior",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+        )
+        setField(service, "activeVoiceInputLanguage", "en-US")
+        setField(
+            service,
+            "activeVoiceInputSettings",
+            VoiceInputSettings(enabled = false, continuousListening = true),
+        )
+
+        val recognitionListener = listener(service)
+        recognitionListener.onReadyForSpeech(null)
+        recognitionListener.onSegmentResults(results("hello world"))
+        recognitionListener.onSegmentResults(results(" next sentence"))
+        assertEquals("hello world next sentence", editable.toString())
+
+        // If the user selects "sentence" (right after a space) and dictates a replacement,
+        // do not insert a duplicate space before the replacement.
+        val sentenceStart = editable.toString().indexOf("sentence")
+        android.text.Selection.setSelection(editable, sentenceStart, editable.length)
+        recognitionListener.onSegmentResults(results(" paragraph"))
+        assertEquals("hello world next paragraph", editable.toString())
+
+        // If the user moves the caret to the start of the field (offset 0), do not insert a leading space.
+        android.text.Selection.setSelection(editable, 0, 0)
+        recognitionListener.onSegmentResults(results(" intro "))
+        assertEquals("intro hello world next paragraph", editable.toString())
+    }
+
     private fun createAttachedService(fakeIc: android.view.inputmethod.InputConnection): IMEService {
         val themedCtx = android.view.ContextThemeWrapper(
             androidx.test.core.app.ApplicationProvider.getApplicationContext(),
