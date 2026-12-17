@@ -1,5 +1,26 @@
 [
   {
+    "versionName": "1.7.192",
+    "versionCode": 969,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.192",
+    "summary": "Improved voice input and conversion suggestions.",
+    "items": [
+      {
+        "type": "improvement",
+        "text": "You can now choose from more alternatives when voice input recognizes a phrase written entirely in kanji."
+      },
+      {
+        "type": "fix",
+        "text": "Continuous listening now handles pauses better, reducing restarts that could cut off the start of your next phrase."
+      },
+      {
+        "type": "fix",
+        "text": "The candidate strip stays visible when you expand suggestions to full screen. Full-width brackets and symbols appear again in the Prediction tab."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.191",
     "versionCode": 966,
     "date": "2026-12",
@@ -30,23 +51,6 @@
       {
         "type": "improvement",
         "text": "In the default QWERTY theme, previews for keys at the left and right edges now fit on screen."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.189",
-    "versionCode": 960,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.189",
-    "summary": "This update addresses memory use when reopening Romaji settings and the floating keyboard.",
-    "items": [
-      {
-        "type": "fix",
-        "text": "Fixed an issue that made the Romaji map list process updates multiple times after you returned to it."
-      },
-      {
-        "type": "fix",
-        "text": "On Android 10 and earlier, the floating keyboard now stops tracking its position when you close it."
       }
     ]
   }
