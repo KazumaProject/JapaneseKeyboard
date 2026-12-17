@@ -10072,6 +10072,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             onErrorMessage = ::showVoiceRecognitionError,
             onListeningFlagChanged = { listening ->
                 isListening = listening
+                if (!listening) {
+                    voicePartialLeadingSeparator = null
+                }
             },
             onUtteranceBoundaryEnded = {
                 voiceComposingOwnedByActivePartial = false
@@ -10887,13 +10890,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun stopSystemVoiceInputGracefully() {
-        voicePartialLeadingSeparator = null
         val controller = systemVoiceInputSessionController
         if (controller != null && controller.isActive) {
             controller.stop()
             voiceRecognitionSessionId = controller.sessionId
+            if (!controller.isActive) {
+                voicePartialLeadingSeparator = null
+            }
         } else if (isListening) {
             cancelVoiceInput()
+        } else {
+            voicePartialLeadingSeparator = null
         }
     }
 

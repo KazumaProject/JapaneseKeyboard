@@ -1603,6 +1603,142 @@ class VoiceInputRecognitionTest {
         }
     }
 
+    @Test
+    fun cancelDuringStoppingPhaseAfterGracefulStopRemovesLeadingSeparatorToo() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val stopMethod = IMEService::class.java
+            .getDeclaredMethod("stopSystemVoiceInputGracefully")
+            .apply { isAccessible = true }
+        val cancelMethod = IMEService::class.java
+            .getDeclaredMethod("cancelVoiceInput", Boolean::class.javaPrimitiveType, String::class.java)
+            .apply { isAccessible = true }
+        val ensureControllerMethod = IMEService::class.java
+            .getDeclaredMethod("ensureSystemVoiceSessionController")
+            .apply { isAccessible = true }
+
+        // Test both:
+        //  (a) Stop -> STOPPING ("認識を完了中…") -> Cancel while partial is still active -> "hello world"
+        //  (b) Stop -> STOPPING -> final onSegmentResults arrives during STOPPING -> Cancel -> "hello world"
+        //  (c) Japanese COMMA separator: Stop -> STOPPING -> Cancel -> "おはよう" (no trailing "、")
+        data class StopCancelCase(
+            val label: String,
+            val language: String,
+            val settings: VoiceInputSettings,
+            val firstSegment: String,
+            val partialText: String,
+            val finalDuringStopping: String?,
+            val expectedAfterPartial: String,
+            val expectedAfterCancel: String,
+        )
+        val cases = listOf(
+            StopCancelCase(
+                label = "en-partial-stop-cancel",
+                language = "en-CA",
+                settings = VoiceInputSettings(enabled = false, continuousListening = true),
+                firstSegment = "hello world",
+                partialText = " next",
+                finalDuringStopping = null,
+                expectedAfterPartial = "hello world next",
+                expectedAfterCancel = "hello world",
+            ),
+            StopCancelCase(
+                label = "en-partial-stop-final-cancel",
+                language = "en-CA",
+                settings = VoiceInputSettings(enabled = false, continuousListening = true),
+                firstSegment = "hello world",
+                partialText = " next",
+                finalDuringStopping = " next sentence",
+                expectedAfterPartial = "hello world next",
+                expectedAfterCancel = "hello world",
+            ),
+            StopCancelCase(
+                label = "ja-comma-partial-stop-cancel",
+                language = "ja-JP",
+                settings = VoiceInputSettings(
+                    enabled = true,
+                    replacement = VoiceInputSpaceReplacement.COMMA,
+                    continuousListening = true,
+                ),
+                firstSegment = "おはよう",
+                partialText = " 次の",
+                finalDuringStopping = null,
+                expectedAfterPartial = "おはよう、次の",
+                expectedAfterCancel = "おはよう",
+            ),
+        )
+
+        for (case in cases) {
+            val editText = android.widget.EditText(context)
+            val editTextIc = editText.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            val service = createAttachedService(editTextIc)
+            setField(
+                service,
+                "listAdapter",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+            )
+            setField(service, "isInputViewActive", true)
+            setField(
+                service,
+                "currentInputBehavior",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+            )
+            setField(service, "activeVoiceInputLanguage", case.language)
+            setField(service, "activeVoiceInputSettings", case.settings)
+
+            val fakeRecognizer = org.mockito.Mockito.mock(SpeechRecognizer::class.java)
+            var capturedListener: RecognitionListener? = null
+            org.mockito.Mockito.doAnswer { inv ->
+                capturedListener = inv.arguments[0] as RecognitionListener
+                Unit
+            }.`when`(fakeRecognizer).setRecognitionListener(org.mockito.Mockito.any())
+            setField(service, "speechRecognizer", fakeRecognizer)
+
+            val controller = ensureControllerMethod.invoke(service) as SystemVoiceInputSessionController
+            assertTrue(controller.start(case.language, case.settings))
+            setField(service, "voiceRecognitionSessionId", controller.sessionId)
+            val recognitionListener = capturedListener!!
+
+            @Suppress("UNCHECKED_CAST")
+            val inputFlow = getField(service, "_inputString") as StateFlow<String>
+            val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+                inputFlow.collect { text -> if (text.isNotEmpty()) editTextIc.setComposingText(text, 1) }
+            }
+            try {
+                recognitionListener.onReadyForSpeech(null)
+                recognitionListener.onSegmentResults(results(case.firstSegment))
+                assertEquals(case.label, case.firstSegment, editText.text.toString())
+
+                // Switch to composing mode and receive partial (moves phase SEGMENT_PAUSED -> LISTENING).
+                setField(
+                    service,
+                    "currentInputBehavior",
+                    com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.COMPOSING_TEXT,
+                )
+                recognitionListener.onPartialResults(results(case.partialText))
+                assertEquals(case.label, SystemVoiceInputPhase.LISTENING, controller.uiState.phase)
+                assertEquals(case.label, case.expectedAfterPartial, editText.text.toString())
+
+                // Press Stop -> transitions LISTENING -> STOPPING ("認識を完了中…").
+                stopMethod.invoke(service)
+                assertEquals(case.label, SystemVoiceInputPhase.STOPPING, controller.uiState.phase)
+                assertTrue(case.label, controller.isActive)
+
+                if (case.finalDuringStopping != null) {
+                    recognitionListener.onSegmentResults(results(case.finalDuringStopping))
+                    assertEquals(case.label, SystemVoiceInputPhase.STOPPING, controller.uiState.phase)
+                }
+
+                // Press Cancel ("×") while still in STOPPING -> must remove both composing text and leading separator.
+                cancelMethod.invoke(service, true, "voiceBarCancelDuringStopping")
+                assertEquals(case.label, SystemVoiceInputPhase.IDLE, controller.uiState.phase)
+                assertEquals(case.label, case.expectedAfterCancel, editText.text.toString())
+                assertEquals(case.label, "", input(service))
+            } finally {
+                collectorJob.cancel()
+            }
+        }
+    }
+
     private fun createAttachedService(fakeIc: android.view.inputmethod.InputConnection): IMEService {
         val themedCtx = android.view.ContextThemeWrapper(
             androidx.test.core.app.ApplicationProvider.getApplicationContext(),

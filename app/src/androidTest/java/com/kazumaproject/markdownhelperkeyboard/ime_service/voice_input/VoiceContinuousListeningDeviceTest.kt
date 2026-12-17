@@ -351,32 +351,130 @@ class VoiceContinuousListeningDeviceTest {
             SystemClock.sleep(150)
             assertEquals("Scenario 5b (cancel utterance 3 preserves committed 'next ')", "hello world next ", editTextValue(session))
 
-            // 5c. Graceful stop during partial preserves "hello world next".
-            resetEditText(session)
-            switchToEnglishDirect()
-            lateinit var listener5c: RecognitionListener
-            instrumentation.runOnMainSync {
-                resetControllerSession(service, "en-CA", settings)
-                listener5c = createListener(service)
-                listener5c.onReadyForSpeech(null)
-                listener5c.onSegmentResults(results("hello world"))
-            }
-            waitFor { editTextValue(session) == "hello world" }
-            SystemClock.sleep(150)
-            switchToJapaneseComposing()
-            instrumentation.runOnMainSync {
-                listener5c.onPartialResults(results(" next"))
-            }
-            waitFor { editTextValue(session) == "hello world next" }
-            SystemClock.sleep(150)
-            instrumentation.runOnMainSync {
-                IMEService::class.java
+            // 5c. Graceful stop during partial enters STOPPING; waiting for end preserves "hello world next",
+            //     and pressing Cancel ("×") 250ms into STOPPING removes BOTH "next" and the leading space.
+            run {
+                resetEditText(session)
+                switchToEnglishDirect()
+                lateinit var stopCancelListener: RecognitionListener
+                lateinit var activeController: SystemVoiceInputSessionController
+                val ensureControllerMethod = IMEService::class.java
+                    .getDeclaredMethod("ensureSystemVoiceSessionController")
+                    .apply { isAccessible = true }
+                val stopGracefullyMethod = IMEService::class.java
                     .getDeclaredMethod("stopSystemVoiceInputGracefully")
                     .apply { isAccessible = true }
-                    .invoke(service)
+
+                instrumentation.runOnMainSync {
+                    resetControllerSession(service, "en-CA", settings)
+                    val realController = ensureControllerMethod.invoke(service) as SystemVoiceInputSessionController
+                    // Wrap startRecognizerListening so we capture the real session listener without touching mic.
+                    val startField = SystemVoiceInputSessionController::class.java
+                        .getDeclaredField("startRecognizerListening").apply { isAccessible = true }
+                    val stopField = SystemVoiceInputSessionController::class.java
+                        .getDeclaredField("stopRecognizerListening").apply { isAccessible = true }
+                    val cancelField = SystemVoiceInputSessionController::class.java
+                        .getDeclaredField("cancelRecognizer").apply { isAccessible = true }
+                    val canRestartField = SystemVoiceInputSessionController::class.java
+                        .getDeclaredField("canAutoRestart").apply { isAccessible = true }
+                    startField.set(realController, { _: android.content.Intent, l: RecognitionListener ->
+                        stopCancelListener = l
+                    })
+                    stopField.set(realController, {})
+                    cancelField.set(realController, {})
+                    canRestartField.set(realController, { true })
+                    activeController = realController
+                    assertTrue(realController.start("en-CA", settings))
+                    setField(service, "voiceRecognitionSessionId", realController.sessionId)
+                    stopCancelListener.onReadyForSpeech(null)
+                    stopCancelListener.onSegmentResults(results("hello world"))
+                }
+                waitFor { editTextValue(session) == "hello world" }
+                SystemClock.sleep(150)
+                switchToJapaneseComposing()
+                instrumentation.runOnMainSync {
+                    stopCancelListener.onPartialResults(results(" next"))
+                    assertEquals(SystemVoiceInputPhase.LISTENING, activeController.uiState.phase)
+                }
+                waitFor { editTextValue(session) == "hello world next" }
+                SystemClock.sleep(150)
+                instrumentation.runOnMainSync {
+                    stopGracefullyMethod.invoke(service)
+                    assertEquals(SystemVoiceInputPhase.STOPPING, activeController.uiState.phase)
+                }
+                // Wait 250ms while in STOPPING ("認識を完了中…"), then press Cancel ("×").
+                SystemClock.sleep(250)
+                instrumentation.runOnMainSync {
+                    assertEquals(SystemVoiceInputPhase.STOPPING, activeController.uiState.phase)
+                    cancelVoice(service, true, "deviceTestCancelDuringStopping")
+                    assertEquals(SystemVoiceInputPhase.IDLE, activeController.uiState.phase)
+                }
+                waitFor { editTextValue(session) == "hello world" }
+                SystemClock.sleep(150)
+                assertEquals(
+                    "Scenario 5c (Stop -> 250ms STOPPING -> Cancel leaves no trailing space)",
+                    "hello world",
+                    editTextValue(session),
+                )
             }
-            SystemClock.sleep(150)
-            assertEquals("Scenario 5c (graceful stop preserves partial with space)", "hello world next", editTextValue(session))
+
+            // 5d. Graceful stop that completes via onEndOfSegmentedSession preserves "hello world next"
+            //     and clears voicePartialLeadingSeparator when transitioning to IDLE.
+            run {
+                resetEditText(session)
+                switchToEnglishDirect()
+                lateinit var stopDoneListener: RecognitionListener
+                lateinit var activeController: SystemVoiceInputSessionController
+                val ensureControllerMethod = IMEService::class.java
+                    .getDeclaredMethod("ensureSystemVoiceSessionController")
+                    .apply { isAccessible = true }
+                val stopGracefullyMethod = IMEService::class.java
+                    .getDeclaredMethod("stopSystemVoiceInputGracefully")
+                    .apply { isAccessible = true }
+
+                instrumentation.runOnMainSync {
+                    resetControllerSession(service, "en-CA", settings)
+                    val realController = ensureControllerMethod.invoke(service) as SystemVoiceInputSessionController
+                    SystemVoiceInputSessionController::class.java
+                        .getDeclaredField("startRecognizerListening").apply { isAccessible = true }
+                        .set(realController, { _: android.content.Intent, l: RecognitionListener -> stopDoneListener = l })
+                    SystemVoiceInputSessionController::class.java
+                        .getDeclaredField("stopRecognizerListening").apply { isAccessible = true }
+                        .set(realController, {})
+                    SystemVoiceInputSessionController::class.java
+                        .getDeclaredField("cancelRecognizer").apply { isAccessible = true }
+                        .set(realController, {})
+                    SystemVoiceInputSessionController::class.java
+                        .getDeclaredField("canAutoRestart").apply { isAccessible = true }
+                        .set(realController, { true })
+                    activeController = realController
+                    assertTrue(realController.start("en-CA", settings))
+                    setField(service, "voiceRecognitionSessionId", realController.sessionId)
+                    stopDoneListener.onReadyForSpeech(null)
+                    stopDoneListener.onSegmentResults(results("hello world"))
+                }
+                waitFor { editTextValue(session) == "hello world" }
+                SystemClock.sleep(150)
+                switchToJapaneseComposing()
+                instrumentation.runOnMainSync {
+                    stopDoneListener.onPartialResults(results(" next"))
+                }
+                waitFor { editTextValue(session) == "hello world next" }
+                SystemClock.sleep(150)
+                instrumentation.runOnMainSync {
+                    stopGracefullyMethod.invoke(service)
+                    assertEquals(SystemVoiceInputPhase.STOPPING, activeController.uiState.phase)
+                    stopDoneListener.onEndOfSegmentedSession()
+                    assertEquals(SystemVoiceInputPhase.IDLE, activeController.uiState.phase)
+                    assertEquals(null, getField(service, "voicePartialLeadingSeparator"))
+                }
+                SystemClock.sleep(150)
+                assertEquals(
+                    "Scenario 5d (Stop -> onEndOfSegmentedSession preserves 'hello world next')",
+                    "hello world next",
+                    editTextValue(session),
+                )
+            }
 
             // 6. Server disconnect retry limit holds on real API 35 runtime when onReadyForSpeech precedes disconnect.
             val pending = ArrayDeque<() -> Unit>()
