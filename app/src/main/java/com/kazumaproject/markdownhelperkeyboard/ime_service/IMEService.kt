@@ -16730,16 +16730,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                     val liveMainBinding = mainLayoutBinding
                     val liveFloatingBinding = floatingKeyboardBinding
-                    val bindingStillValid = if (expectFloating) {
+                    val resolvedFloatingBinding = if (expectFloating) {
                         val expectedFloating = floatingBindingRef?.get()
-                        isKeyboardFloatingMode == true &&
-                            expectedFloating != null &&
-                            liveFloatingBinding === expectedFloating
+                        expectedFloating?.takeIf {
+                            (isKeyboardFloatingMode == true && liveFloatingBinding === it) ||
+                                splitInputs.values.any { state -> state.binding === it }
+                        }
                     } else {
+                        null
+                    }
+                    val resolvedMainBinding = if (!expectFloating) {
                         val expectedMain = mainViewRef.get()
-                        isKeyboardFloatingMode != true &&
-                            expectedMain != null &&
-                            liveMainBinding === expectedMain
+                        expectedMain?.takeIf {
+                            isKeyboardFloatingMode != true &&
+                                splitInputs.isEmpty() &&
+                                liveMainBinding === it
+                        }
+                    } else {
+                        null
+                    }
+                    val bindingStillValid = if (expectFloating) {
+                        resolvedFloatingBinding != null
+                    } else {
+                        resolvedMainBinding != null
                     }
                     if (
                         voiceCandidateRequestToken != token ||
@@ -16771,9 +16784,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     } else {
                         publishVoiceCandidatesOnMain(surfaceText, merged)
                         if (expectFloating) {
-                            handleJapaneseModeSpaceKeyFloating(liveFloatingBinding!!, merged, surfaceText)
+                            handleJapaneseModeSpaceKeyFloating(resolvedFloatingBinding!!, merged, surfaceText)
                         } else {
-                            handleJapaneseModeSpaceKey(liveMainBinding!!, merged, surfaceText)
+                            handleJapaneseModeSpaceKey(resolvedMainBinding!!, merged, surfaceText)
                         }
                     }
                 }
