@@ -1,5 +1,30 @@
 [
   {
+    "versionName": "1.7.193",
+    "versionCode": 972,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.193",
+    "summary": "Fixed issues with Japanese conversion on physical keyboards and with voice input.",
+    "items": [
+      {
+        "type": "fix",
+        "text": "When a conversion segment cannot be resized, pressing Shift plus the left or right arrow no longer commits the text. You can still press Esc to restore the original reading."
+      },
+      {
+        "type": "fix",
+        "text": "Switching from Japanese to English while listening now commits the selected conversion. Late partial results are ignored when you stop voice input."
+      },
+      {
+        "type": "fix",
+        "text": "On physical keyboards, the previous selection is now cleared when no kanji conversion candidates remain."
+      },
+      {
+        "type": "fix",
+        "text": "Key previews now close when the keyboard is hidden while you are holding a key on the 12-key layout."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.192",
     "versionCode": 969,
     "date": "2026-12",
@@ -34,23 +59,6 @@
       {
         "type": "fix",
         "text": "Fixed issues where starting voice input could revert live-converted kanji to hiragana or a new utterance could overwrite the previous one."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.190",
-    "versionCode": 963,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.190",
-    "summary": "Key previews now respond more quickly as you tap and flick.",
-    "items": [
-      {
-        "type": "performance",
-        "text": "Removed the system fade effect from key previews on the 12-key, QWERTY and Sumire Input β keyboards."
-      },
-      {
-        "type": "improvement",
-        "text": "In the default QWERTY theme, previews for keys at the left and right edges now fit on screen."
       }
     ]
   }
