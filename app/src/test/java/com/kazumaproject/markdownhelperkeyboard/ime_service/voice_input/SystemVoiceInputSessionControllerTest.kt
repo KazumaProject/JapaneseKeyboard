@@ -807,6 +807,29 @@ class SystemVoiceInputSessionControllerTest {
         }
     }
 
+    @Test
+    fun latePartialResultsDuringStoppingAreIgnored() {
+        val h = TestHarness(sdkInt = 35, keepFinalizedAsComposing = false, commitDirectSeparatorForPartial = true)
+        h.controller.start("en-US", VoiceInputSettings(continuousListening = true))
+        h.lastListener!!.onReadyForSpeech(null)
+        assertEquals(SystemVoiceInputPhase.LISTENING, h.controller.uiState.phase)
+
+        // Direct-commit a segment, then start another listening turn and tap Stop -> STOPPING.
+        h.lastListener!!.onSegmentResults(bundleOf("hello"))
+        h.lastListener!!.onBeginningOfSpeech()
+        assertEquals(SystemVoiceInputPhase.LISTENING, h.controller.uiState.phase)
+
+        h.controller.stop()
+        assertEquals(SystemVoiceInputPhase.STOPPING, h.controller.uiState.phase)
+
+        // Late partial during STOPPING must not emit partial text, pending commits, or direct separator.
+        h.lastListener!!.onPartialResults(bundleOf("late partial"))
+        assertTrue("Late partial during STOPPING must be ignored", h.partials.isEmpty())
+        assertTrue("Late partial during STOPPING must not emit direct separator", h.directSeparatorsForPartial.isEmpty())
+        assertTrue(h.committedPending.isEmpty())
+        assertEquals(SystemVoiceInputPhase.STOPPING, h.controller.uiState.phase)
+    }
+
     private fun bundleOf(vararg matches: String): Bundle = Bundle().apply {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, ArrayList(matches.toList()))
     }
@@ -814,6 +837,7 @@ class SystemVoiceInputSessionControllerTest {
     private class TestHarness(
         sdkInt: Int,
         private val keepFinalizedAsComposing: Boolean = true,
+        private val commitDirectSeparatorForPartial: Boolean = false,
     ) {
         var nowMs = 1_000L
         var isListening = false
@@ -827,6 +851,7 @@ class SystemVoiceInputSessionControllerTest {
         var lastIntent: Intent? = null
         var lastListener: RecognitionListener? = null
         val partials = mutableListOf<String>()
+        val directSeparatorsForPartial = mutableListOf<String>()
         val committedPending = mutableListOf<String>()
         val finalized = mutableListOf<Pair<String, List<String>>>()
         val directOutput = StringBuilder()
@@ -866,6 +891,14 @@ class SystemVoiceInputSessionControllerTest {
             canAutoRestart = { canRestart },
             onStateChanged = {},
             onPartialText = { partials.add(it) },
+            onCommitDirectSeparatorForPartial = { separator ->
+                if (commitDirectSeparatorForPartial) {
+                    directSeparatorsForPartial.add(separator)
+                    true
+                } else {
+                    false
+                }
+            },
             onCommitPendingSegment = { expectedText, separator ->
                 committedPending.add(expectedText + separator)
                 if (!keepFinalizedAsComposing) {

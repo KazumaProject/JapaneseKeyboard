@@ -2689,6 +2689,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             (listOfNotNull(mainLayoutBinding?.morseViewOrNull, floatingKeyboardBinding?.morseViewFloating) +
                 splitInputs.values.map { it.binding.morseViewFloating }).distinct()
                 .forEach { it.hasComposingText = false }
+            updateVoiceKeyboardKeyDrawables()
             composingGuide?.update(null)
             mainLayoutBinding?.let { processInputString("", it) }
             scheduleSplitPresentation()
@@ -10540,7 +10541,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val afterCursor = connection.getTextAfterCursor(1, 0)?.toString()
             if (!afterCursor.isNullOrEmpty()) return false
             val extracted = connection.getExtractedText(ExtractedTextRequest(), 0)
-            if (extracted != null && extracted.startOffset <= 0) {
+            if (extracted != null && extracted.startOffset == 0) {
                 val rawSelStart = minOf(extracted.selectionStart, extracted.selectionEnd)
                 val effectiveStart = if (strippedComposing && rawSelStart >= activeComposingText.length) {
                     rawSelStart - activeComposingText.length
@@ -16290,31 +16291,39 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (isKeyboardLayoutEditModeActive()) return
                 val isJapanese = voiceKeyboardLanguage.substringBefore('-').equals("ja", ignoreCase = true)
                 voiceKeyboardLanguage = if (isJapanese) "en-US" else "ja-JP"
+                val wasSystemListening = systemVoiceInputSessionController?.isActive == true
                 // Cancel any in-flight voice candidate/conversion fetch for the previous language
                 // and exit Japanese conversion mode when switching to English.
-                clearVoiceCandidateSession()
-                val wasSystemListening = systemVoiceInputSessionController?.isActive == true
                 if (isJapanese && (isHenkan.get() || isBunsetsuCursorMoveSessionActive())) {
-                    val currentText = inputString.value
-                    resetPreeditConversionFlags()
-                    if (!wasSystemListening && currentText.isNotEmpty() && currentInputConnection != null) {
-                        setComposingTextAfterEdit(
-                            inputString = currentText,
-                            spannableString = createSpannableWithTail(currentText),
-                            backgroundColor = if (customComposingTextPreference == true) {
-                                inputCompositionAfterBackgroundColor
-                                    ?: getColor(com.kazumaproject.core.R.color.blue)
-                            } else {
-                                getColor(com.kazumaproject.core.R.color.blue)
-                            },
-                            textColor = if (customComposingTextPreference == true) {
-                                inputCompositionTextColor
-                            } else {
-                                null
-                            },
-                        )
+                    if (wasSystemListening) {
+                        // Commit the user's selected conversion BEFORE resetting conversion flags
+                        // or restarting voice input, so Henkan selection is preserved even if
+                        // startVoiceInput() returns early (e.g. permission/recognizer unavailable).
+                        commitActiveVoiceComposing(expectedPendingText = null, separator = "")
+                    } else {
+                        clearVoiceCandidateSession()
+                        val currentText = inputString.value
+                        resetPreeditConversionFlags()
+                        if (currentText.isNotEmpty() && currentInputConnection != null) {
+                            setComposingTextAfterEdit(
+                                inputString = currentText,
+                                spannableString = createSpannableWithTail(currentText),
+                                backgroundColor = if (customComposingTextPreference == true) {
+                                    inputCompositionAfterBackgroundColor
+                                        ?: getColor(com.kazumaproject.core.R.color.blue)
+                                } else {
+                                    getColor(com.kazumaproject.core.R.color.blue)
+                                },
+                                textColor = if (customComposingTextPreference == true) {
+                                    inputCompositionTextColor
+                                } else {
+                                    null
+                                },
+                            )
+                        }
                     }
                 }
+                clearVoiceCandidateSession()
                 renderVoiceKeyboardViews()
                 if (wasSystemListening) {
                     cancelVoiceInput(discardActiveSegment = false)

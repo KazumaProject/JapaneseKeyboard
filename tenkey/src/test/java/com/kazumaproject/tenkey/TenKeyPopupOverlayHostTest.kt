@@ -215,6 +215,20 @@ class TenKeyPopupOverlayHostTest {
         down2.recycle()
         move2.recycle()
 
+        // Ancestor container hidden while flicking -> no stuck overlay or rootView retention
+        tenKey.visibility = View.VISIBLE
+        val downAncestor = MotionEvent.obtain(downTime + 150, downTime + 150, MotionEvent.ACTION_DOWN, cx, cy, 0)
+        val moveAncestor = MotionEvent.obtain(downTime + 150, downTime + 170, MotionEvent.ACTION_MOVE, cx, cy - 160f, 0)
+        tenKey.onTouch(tenKey, downAncestor)
+        tenKey.onTouch(tenKey, moveAncestor)
+        assertEquals(1, overlayHost.activeCount)
+
+        container.visibility = View.GONE
+        assertEquals(0, overlayHost.activeCount)
+        container.visibility = View.VISIBLE
+        downAncestor.recycle()
+        moveAncestor.recycle()
+
         // Detach while flicking -> no leaked overlay
         tenKey.visibility = View.VISIBLE
         val down3 = MotionEvent.obtain(downTime + 200, downTime + 200, MotionEvent.ACTION_DOWN, cx, cy, 0)

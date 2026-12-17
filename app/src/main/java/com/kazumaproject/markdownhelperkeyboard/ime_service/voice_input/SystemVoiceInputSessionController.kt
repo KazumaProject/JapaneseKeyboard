@@ -601,7 +601,7 @@ class SystemVoiceInputSessionController(
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            val stale = isStale(requireListening = true)
+            val stale = isStale(requireListening = true) || uiState.phase == SystemVoiceInputPhase.STOPPING
             val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             val raw = matches?.firstOrNull()
             val rawLen = raw?.length ?: 0

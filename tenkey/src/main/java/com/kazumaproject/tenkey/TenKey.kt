@@ -1703,7 +1703,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if (changedView == this && visibility != View.VISIBLE) {
+        if (visibility != View.VISIBLE || !isShown) {
             cancelActiveTouch(KeyTouchCancelReason.ViewHidden)
         }
     }
