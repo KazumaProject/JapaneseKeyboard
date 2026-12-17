@@ -451,8 +451,19 @@ class DictionaryBinaryReader @Inject constructor(
         ) {
             return null
         }
-        return compactBundledSystemDictionary()?.get(CompactDictionaryKind.SYSTEM)
+        return loadBundledSystemTripleForReadingEstimation()
     }
+
+    /**
+     * Loads the bundled compact `SYSTEM` triple for reverse reading estimation even when an
+     * external system dictionary override is active, because `system_reverse.kdr1` is paired with
+     * the bundled `system.compact.kdict`.
+     */
+    fun loadBundledSystemTripleForReadingEstimation(): CompactDictionaryTriple? =
+        compactBundledSystemDictionary()?.get(CompactDictionaryKind.SYSTEM)
+
+    fun loadBundledSingleKanjiTripleForReadingEstimation(): CompactDictionaryTriple? =
+        compactBundledSystemDictionary()?.get(CompactDictionaryKind.SINGLE_KANJI)
 
     fun loadCompactReverseSystemIndex(): ReverseDictionaryIndex? {
         if (resolver.shouldUseOverride(DictionaryFileKey.SYSTEM_TANGO) ||
@@ -461,6 +472,10 @@ class DictionaryBinaryReader @Inject constructor(
         ) {
             return null
         }
+        return loadBundledReverseSystemIndexForReadingEstimation()
+    }
+
+    fun loadBundledReverseSystemIndexForReadingEstimation(): ReverseDictionaryIndex? {
         if (compactReverseSystemIndexLoadAttempted) return compactReverseSystemIndexCache
         return synchronized(compactReverseSystemLock) {
             if (compactReverseSystemIndexLoadAttempted) return@synchronized compactReverseSystemIndexCache
@@ -559,7 +574,12 @@ class DictionaryBinaryReader @Inject constructor(
 
     internal suspend fun prepareBundledCoreCache(): Boolean {
         if (!hasActiveBundledCoreCategory()) return false
-        resolver.prepareBundledAssetCache(listOf(COMPACT_SYSTEM_DICTIONARY_ASSET))
+        resolver.prepareBundledAssetCache(
+            listOf(
+                COMPACT_SYSTEM_DICTIONARY_ASSET,
+                ReverseDictionaryIndex.ASSET_PATH,
+            ),
+        )
         return true
     }
 

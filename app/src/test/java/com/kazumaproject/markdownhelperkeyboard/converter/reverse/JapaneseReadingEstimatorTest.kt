@@ -113,4 +113,87 @@ class JapaneseReadingEstimatorTest {
         )
         assertEquals("やまだたろうにれんらくする", r5.reading)
     }
+
+    @Test
+    fun detectsKanjiAndEstimatesReadingsForKanjiOnlyWords() {
+        assertTrue(JapaneseReadingEstimator.containsKanji("漢字"))
+        assertTrue(JapaneseReadingEstimator.containsKanji("科学を学ぶ"))
+        assertFalse(JapaneseReadingEstimator.containsKanji("かんじ"))
+        assertFalse(JapaneseReadingEstimator.containsKanji("カタカナ"))
+        assertFalse(JapaneseReadingEstimator.containsKanji("hello123"))
+
+        val loaded = loadEstimator()
+        assumeTrue("Generated KDS2/KDR1 assets required", loaded != null)
+        val (_, estimator) = loaded!!
+
+        val expected = mapOf(
+            "漢字" to "かんじ",
+            "科学" to "かがく",
+            "東京" to "とうきょう",
+            "変換" to "へんかん",
+            "音声入力" to "おんせいにゅうりょく",
+            "山" to "やま",
+        )
+        for ((surface, expectedReading) in expected) {
+            val result = estimator.estimate(surface)
+            assertEquals("Unexpected reading for $surface", expectedReading, result.reading)
+            assertTrue(result.containsEstimatedKanji)
+            assertFalse(result.hadUnknownKanji)
+        }
+    }
+
+    @Test
+    fun engineEstimateReadingFromSurfaceStillWorksWhenSystemDictionaryOverrideIsActive() {
+        val kds2 = repoFile("build/generated/bundledDictionary/assets/system/system.compact.kdict")
+        val kdr1 = repoFile("build/generated/bundledDictionary/assets/system/system_reverse.kdr1")
+        assumeTrue("Generated KDS2/KDR1 assets required", kds2 != null && kdr1 != null)
+
+        val compact = CompactSystemDictionaryReader.read(mapReadOnly(kds2!!))
+        val sysDict = compact.get(CompactDictionaryKind.SYSTEM)
+        val singleKanjiDict = compact.get(CompactDictionaryKind.SINGLE_KANJI)
+        val revIdx = ReverseDictionaryIndexReader.read(mapReadOnly(kdr1!!))
+
+        val reader = org.mockito.Mockito.mock(
+            com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryBinaryReader::class.java,
+        )
+        // Simulate an external system dictionary override active: loadCompactBundledSystemTriple returns null,
+        // while the bundled reading-estimation accessors still provide the paired bundled KDS2/KDR1.
+        org.mockito.Mockito.`when`(reader.loadCompactBundledSystemTriple()).thenReturn(null)
+        org.mockito.Mockito.`when`(reader.loadCompactReverseSystemIndex()).thenReturn(null)
+        org.mockito.Mockito.`when`(reader.loadBundledSystemTripleForReadingEstimation()).thenReturn(sysDict)
+        org.mockito.Mockito.`when`(reader.loadBundledReverseSystemIndexForReadingEstimation()).thenReturn(revIdx)
+        org.mockito.Mockito.`when`(reader.loadBundledSingleKanjiTripleForReadingEstimation()).thenReturn(singleKanjiDict)
+
+        val engine = com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine()
+        engine.setDictionaryBinaryReader(reader)
+
+        val estimated = kotlinx.coroutines.runBlocking {
+            engine.estimateReadingFromSurface("漢字")
+        }
+        assertNotNull(estimated)
+        assertEquals("かんじ", estimated!!.reading)
+        assertTrue(estimated.containsEstimatedKanji)
+        assertFalse(estimated.hadUnknownKanji)
+
+        // Also verify lazy single-kanji fallback map builds cleanly from bundled SINGLE_KANJI
+        // even when reverseIndex is unavailable.
+        val readerNoReverse = org.mockito.Mockito.mock(
+            com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryBinaryReader::class.java,
+        )
+        org.mockito.Mockito.`when`(readerNoReverse.loadBundledSystemTripleForReadingEstimation()).thenReturn(sysDict)
+        org.mockito.Mockito.`when`(readerNoReverse.loadBundledReverseSystemIndexForReadingEstimation()).thenReturn(null)
+        org.mockito.Mockito.`when`(readerNoReverse.loadBundledSingleKanjiTripleForReadingEstimation()).thenReturn(singleKanjiDict)
+
+        val fallbackEngine = com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine()
+        fallbackEngine.setDictionaryBinaryReader(readerNoReverse)
+        val fallbackEstimated = kotlinx.coroutines.runBlocking {
+            fallbackEngine.estimateReadingFromSurface("山")
+        }
+        assertNotNull(fallbackEstimated)
+        assertFalse(fallbackEstimated!!.hadUnknownKanji)
+        assertTrue(
+            "Single-kanji fallback must yield hiragana reading for 山, got=${fallbackEstimated.reading}",
+            fallbackEstimated.reading.all { JapaneseReadingEstimator.isHiragana(it) },
+        )
+    }
 }
