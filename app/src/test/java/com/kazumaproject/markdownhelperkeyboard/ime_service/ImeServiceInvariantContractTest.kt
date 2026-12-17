@@ -311,4 +311,26 @@ class ImeServiceInvariantContractTest {
             setSuggestionComposingBody.contains("finishInputEnterKey("),
         )
     }
+
+    @Test
+    fun fullscreenCandidateExpansionNeverHidesTopSuggestionRecyclerView() {
+        val source = resolveFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt",
+        ).readText()
+
+        val syncVoiceBarBody = extractFunctionBody(source, "private fun syncVoiceBarSuggestionVisibility()")
+        assertTrue(
+            "syncVoiceBarSuggestionVisibility must delegate strip visibility to shouldShowSuggestionRecyclerView",
+            syncVoiceBarBody.contains("shouldShowSuggestionRecyclerView(") &&
+                syncVoiceBarBody.contains("shouldHideCandidateStripForVoiceBar("),
+        )
+        assertFalse(
+            "syncVoiceBarSuggestionVisibility must never read suggestionViewStatus.value to gate suggestionRecyclerView visibility (false means fullscreen expanded)",
+            Regex("""(?<!_)suggestionViewStatus\.value""").containsMatchIn(syncVoiceBarBody),
+        )
+        assertFalse(
+            "IMEService must never directly bind suggestionRecyclerView.isVisible to suggestionViewStatus.value",
+            source.contains("suggestionRecyclerView.isVisible = suggestionViewStatus.value"),
+        )
+    }
 }

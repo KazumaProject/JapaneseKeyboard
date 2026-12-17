@@ -1902,10 +1902,66 @@ class KanaKanjiEngine {
     fun setDictionaryBinaryReader(reader: DictionaryBinaryReader) {
         dictionaryBinaryReader = reader
         cachedReadingEstimator = null
+        cachedSingleKanjiReadingMap = null
     }
 
     @Volatile
     private var cachedReadingEstimator: JapaneseReadingEstimator? = null
+
+    @Volatile
+    private var cachedSingleKanjiReadingMap: Map<Char, String>? = null
+
+    private fun resolveSingleKanjiFallbackReading(
+        ch: Char,
+        reader: DictionaryBinaryReader,
+    ): String? {
+        if (!JapaneseReadingEstimator.isKanji(ch)) return null
+        val map = cachedSingleKanjiReadingMap ?: synchronized(this) {
+            cachedSingleKanjiReadingMap ?: buildSingleKanjiReadingMap(
+                reader.loadBundledSingleKanjiTripleForReadingEstimation(),
+            ).also { cachedSingleKanjiReadingMap = it }
+        }
+        return map[ch]
+    }
+
+    private fun buildSingleKanjiReadingMap(
+        singleKanjiTriple: com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactDictionaryTriple?,
+    ): Map<Char, String> {
+        if (singleKanjiTriple == null) return emptyMap()
+        val tokenArray = singleKanjiTriple.tokenArray
+        val tokenIndex = singleKanjiTriple.tokenIndex
+        val yomiTrie = singleKanjiTriple.yomiTrie
+        val yomiLbs = singleKanjiTriple.yomiLbsIndex
+        val yomiLeaf = singleKanjiTriple.yomiLeafIndex
+        val tangoTrie = singleKanjiTriple.tangoTrie
+        val tangoLbs = singleKanjiTriple.tangoLbsIndex
+        val tokenCount = tokenArray.tokenCountTotal()
+        val bestReadings = HashMap<Char, String>(4096)
+        val bestCosts = HashMap<Char, Int>(4096)
+        for (tokenIdx in 0 until tokenCount) {
+            val nodeId = tokenArray.tokenNodeIdAt(tokenIdx)
+            if (nodeId < 0) continue
+            val surface = runCatching { tangoTrie.getLetterShortArray(nodeId, tangoLbs) }.getOrNull()
+                ?: continue
+            if (surface.length != 1) continue
+            val kanji = surface[0]
+            if (!JapaneseReadingEstimator.isKanji(kanji)) continue
+            val bitPos = tokenIndex.select1(tokenIdx + 1)
+            if (bitPos < 0) continue
+            val yomiTermId = bitPos - tokenIdx
+            val reading = runCatching { yomiTrie.getLetterByTermId(yomiTermId, yomiLbs, yomiLeaf) }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?: continue
+            val cost = tokenArray.tokenWordCostAt(tokenIdx).toInt()
+            val prevCost = bestCosts[kanji]
+            if (prevCost == null || cost < prevCost) {
+                bestCosts[kanji] = cost
+                bestReadings[kanji] = reading
+            }
+        }
+        return bestReadings
+    }
 
     suspend fun estimateReadingFromSurface(
         text: String,
@@ -1915,8 +1971,8 @@ class KanaKanjiEngine {
         val estimator = cachedReadingEstimator ?: synchronized(this) {
             cachedReadingEstimator ?: run {
                 val reader = dictionaryBinaryReader ?: return null
-                val sysTriple = reader.loadCompactBundledSystemTriple() ?: return null
-                val reverseIdx = reader.loadCompactReverseSystemIndex()
+                val sysTriple = reader.loadBundledSystemTripleForReadingEstimation() ?: return null
+                val reverseIdx = reader.loadBundledReverseSystemIndexForReadingEstimation()
                 val costTable = if (::connectionMatrix.isInitialized) {
                     connectionMatrixSnapshot().costTable
                 } else {
@@ -1926,6 +1982,7 @@ class KanaKanjiEngine {
                     systemDict = sysTriple,
                     reverseIndex = reverseIdx,
                     connectionCostTable = costTable,
+                    singleKanjiFallback = { ch -> resolveSingleKanjiFallbackReading(ch, reader) },
                 ).also { cachedReadingEstimator = it }
             }
         }

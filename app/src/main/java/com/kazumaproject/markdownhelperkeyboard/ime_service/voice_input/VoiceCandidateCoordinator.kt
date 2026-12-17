@@ -9,6 +9,7 @@ data class VoiceCandidateSession(
     val nBestTexts: List<String>,
     val language: String,
     val estimatedReading: String? = null,
+    val readingConversionCompleted: Boolean = false,
 )
 
 /**
@@ -18,6 +19,7 @@ data class VoiceCandidateSession(
  */
 object VoiceCandidateCoordinator {
     const val MAX_VOICE_CANDIDATES = 20
+    private const val MIN_EXACT_CANDIDATES_BEFORE_LONGER_FALLBACK = 4
     private const val VOICE_CANDIDATE_TYPE: Byte = 1
 
     fun buildCandidates(
@@ -59,16 +61,31 @@ object VoiceCandidateCoordinator {
             addCandidate(alt)
         }
 
-        // 3. Append kana-kanji conversion candidates derived from the estimated reading
+        // 3. Append exact-length kana-kanji conversion candidates derived from the estimated reading
+        //    first so true homophones are never crowded out by longer prefix prediction completions.
+        val longerConversions = if (reading != null) ArrayList<Candidate>() else null
         for (converted in convertedFromReading) {
-            // Only keep full-reading conversions (avoid short prefix fragments)
-            if (reading != null && converted.effectiveLength < reading.length) continue
+            if (reading != null) {
+                val effLen = converted.effectiveLength
+                if (effLen < reading.length) continue
+                if (effLen > reading.length) {
+                    longerConversions?.add(converted)
+                    continue
+                }
+            }
             addCandidate(converted.commitText.ifEmpty { converted.string })
         }
 
         // 4. Append the estimated hiragana reading itself so users can inspect or reconvert
         if (reading != null && reading != primarySurface) {
             addCandidate(reading)
+        }
+
+        // 5. Only fall back to longer completion candidates when exact-length candidates are sparse.
+        if (longerConversions != null && result.size < MIN_EXACT_CANDIDATES_BEFORE_LONGER_FALLBACK) {
+            for (converted in longerConversions) {
+                addCandidate(converted.commitText.ifEmpty { converted.string })
+            }
         }
 
         return result
