@@ -12679,12 +12679,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 // 2. 日本語入力のヘルパー関数
 // ---------------------------------------------------------------------------------
 
+    private fun handlePhysicalBunsetsuWidthChange(delta: Int): Boolean {
+        if (!isBunsetsuCursorMoveSessionActive()) return false
+        // 分割候補が1つでもキーを消費し、Shift＋矢印によるエディタの範囲選択と変換確定を防ぐ。
+        switchBunsetsuSplitPattern(delta)
+        return true
+    }
+
     private fun handleBunsetsuPhysicalNavigation(keyCode: Int, event: KeyEvent): Boolean? {
         if (!isBunsetsuCursorMoveSessionActive()) return null
         return when (keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (event.isShiftPressed) {
-                    switchBunsetsuSplitPattern(delta = -1)
+                    handlePhysicalBunsetsuWidthChange(delta = -1)
                 } else {
                     moveFocusedBunsetsuSegment(delta = -1)
                 }
@@ -12692,7 +12699,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (event.isShiftPressed) {
-                    switchBunsetsuSplitPattern(delta = 1)
+                    handlePhysicalBunsetsuWidthChange(delta = 1)
                 } else {
                     moveFocusedBunsetsuSegment(delta = 1)
                 }
@@ -12849,8 +12856,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             PhysicalKeyboardShortcutAction.SEGMENT_FOCUS_LEFT -> moveFocusedBunsetsuSegment(delta = -1)
             PhysicalKeyboardShortcutAction.SEGMENT_FOCUS_RIGHT -> moveFocusedBunsetsuSegment(delta = 1)
-            PhysicalKeyboardShortcutAction.SEGMENT_WIDTH_SHRINK -> switchBunsetsuSplitPattern(delta = -1)
-            PhysicalKeyboardShortcutAction.SEGMENT_WIDTH_EXPAND -> switchBunsetsuSplitPattern(delta = 1)
+            PhysicalKeyboardShortcutAction.SEGMENT_WIDTH_SHRINK -> handlePhysicalBunsetsuWidthChange(delta = -1)
+            PhysicalKeyboardShortcutAction.SEGMENT_WIDTH_EXPAND -> handlePhysicalBunsetsuWidthChange(delta = 1)
             PhysicalKeyboardShortcutAction.CONVERT_TO_HIRAGANA -> handleConversionKeyFloating(
                 KeyEvent.KEYCODE_F6,
                 insertString
@@ -12884,8 +12891,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (hasPhysicalTextShortcutModifier(event)) return super.onKeyDown(keyCode, event)
         if (event.isShiftPressed && isBunsetsuCursorMoveSessionActive()) {
             when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> return switchBunsetsuSplitPattern(delta = -1)
-                KeyEvent.KEYCODE_DPAD_RIGHT -> return switchBunsetsuSplitPattern(delta = 1)
+                KeyEvent.KEYCODE_DPAD_LEFT -> return handlePhysicalBunsetsuWidthChange(delta = -1)
+                KeyEvent.KEYCODE_DPAD_RIGHT -> return handlePhysicalBunsetsuWidthChange(delta = 1)
             }
         }
         hardKeyboardShiftPressd = true

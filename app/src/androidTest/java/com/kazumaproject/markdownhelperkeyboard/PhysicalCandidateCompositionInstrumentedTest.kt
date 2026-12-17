@@ -293,9 +293,16 @@ class PhysicalCandidateCompositionInstrumentedTest {
         type("ashitaharerutoiidesunehareta")
         awaitText("あしたはれるといいですねはれた")
         key(KeyEvent.KEYCODE_SPACE)
-        SystemClock.sleep(800)
-        key(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.META_SHIFT_ON)
-        key(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.META_SHIFT_ON)
+        await { focusedRange().first == 0 }
+        for (direction in listOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            key(direction, KeyEvent.META_SHIFT_ON)
+            host.onActivity { activity ->
+                val editor = activity.editText
+                assertFalse("Shift+arrow selected editor text", editor.hasSelection())
+                assertEquals(0, BaseInputConnection.getComposingSpanStart(editor.text))
+                assertEquals(editor.length(), BaseInputConnection.getComposingSpanEnd(editor.text))
+            }
+        }
         key(KeyEvent.KEYCODE_ESCAPE)
         awaitText("あしたはれるといいですねはれた")
     }
