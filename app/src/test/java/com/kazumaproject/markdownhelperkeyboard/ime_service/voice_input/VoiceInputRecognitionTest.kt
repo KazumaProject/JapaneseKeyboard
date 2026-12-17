@@ -1247,6 +1247,205 @@ class VoiceInputRecognitionTest {
         }
     }
 
+    @Test
+    fun emptyFinalAfterPartialFollowingDirectToComposingSwitchPreservesSpaceInEditText() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val editText = android.widget.EditText(context)
+        val editTextIc = editText.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+
+        val service = createAttachedService(editTextIc)
+        setField(
+            service,
+            "listAdapter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+        )
+        setField(service, "isInputViewActive", true)
+        setField(service, "isListening", true)
+        setField(service, "qwertyEnglishDirectInputPreference", true)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as kotlinx.coroutines.flow.MutableStateFlow<com.kazumaproject.core.domain.state.TenKeyQWERTYMode>
+        modeFlow.value = com.kazumaproject.core.domain.state.TenKeyQWERTYMode.TenKeyQWERTYRomaji
+        setField(service, "currentInputModeForSession", com.kazumaproject.core.domain.state.InputMode.ModeEnglish)
+        setField(service, "currentQwertyRomajiModeForSession", false)
+
+        val refreshBehavior = IMEService::class.java
+            .getDeclaredMethod("refreshBaselineInputBehaviorForCurrentKeyboard", String::class.java)
+            .apply { isAccessible = true }
+        refreshBehavior.invoke(service, "test english direct start")
+
+        @Suppress("UNCHECKED_CAST")
+        val inputFlow = getField(service, "_inputString") as StateFlow<String>
+        val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+            inputFlow.collect { text ->
+                if (text.isNotEmpty()) {
+                    editTextIc.setComposingText(text, 1)
+                }
+            }
+        }
+        try {
+            setField(service, "activeVoiceInputLanguage", "en-CA")
+            setField(
+                service,
+                "activeVoiceInputSettings",
+                VoiceInputSettings(enabled = false, continuousListening = true),
+            )
+
+            val recognitionListener = listener(service)
+            recognitionListener.onReadyForSpeech(null)
+
+            // 1. Direct-commit "hello world" in English QWERTY direct mode.
+            recognitionListener.onSegmentResults(results("hello world"))
+            assertEquals("hello world", editText.text.toString())
+
+            // 2. Switch to Japanese composing mode while listening continues.
+            setField(service, "currentInputModeForSession", com.kazumaproject.core.domain.state.InputMode.ModeJapanese)
+            setField(service, "currentQwertyRomajiModeForSession", true)
+            refreshBehavior.invoke(service, "test switch to japanese")
+
+            // 3. Receive partial " next", then an EMPTY finalized segment.
+            recognitionListener.onPartialResults(results(" next"))
+            assertEquals("hello world next", editText.text.toString())
+            recognitionListener.onSegmentResults(results(""))
+            assertEquals("hello world next", editText.text.toString())
+
+            // 4. Next utterance "third sentence" commits "next " and composes "third sentence".
+            recognitionListener.onSegmentResults(results("third sentence"))
+            assertEquals("hello world next third sentence", editText.text.toString())
+            assertEquals("third sentence", input(service))
+        } finally {
+            collectorJob.cancel()
+        }
+    }
+
+    @Test
+    fun selectAllAfterDirectToComposingSwitchDoesNotInsertLeadingSpaceEvenWhenExtractedTextIsNull() {
+        // Test both standard BaseInputConnection(view, true) (API 35 SurroundingText path)
+        // and a subclass returning null from getSurroundingText & getExtractedText (SelectedText fallback path).
+        for (disableSurroundingText in listOf(false, true)) {
+            val view = android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+            val editableIc = object : android.view.inputmethod.BaseInputConnection(view, true) {
+                override fun getSurroundingText(
+                    beforeLength: Int,
+                    afterLength: Int,
+                    flags: Int,
+                ): android.view.inputmethod.SurroundingText? =
+                    if (disableSurroundingText) null else super.getSurroundingText(beforeLength, afterLength, flags)
+            }
+            val editable = editableIc.editable!!
+
+            val service = createAttachedService(editableIc)
+            setField(
+                service,
+                "listAdapter",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+            )
+            setField(service, "isInputViewActive", true)
+            setField(service, "isListening", true)
+            setField(
+                service,
+                "currentInputBehavior",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+            )
+            setField(service, "activeVoiceInputLanguage", "en-US")
+            setField(
+                service,
+                "activeVoiceInputSettings",
+                VoiceInputSettings(enabled = false, continuousListening = true),
+            )
+
+            @Suppress("UNCHECKED_CAST")
+            val inputFlow = getField(service, "_inputString") as StateFlow<String>
+            val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+                inputFlow.collect { text ->
+                    if (text.isNotEmpty()) {
+                        editableIc.setComposingText(text, 1)
+                    }
+                }
+            }
+            try {
+                val recognitionListener = listener(service)
+                recognitionListener.onReadyForSpeech(null)
+
+                // 1. Direct-commit "hello world", then switch to composing mode and select all.
+                recognitionListener.onSegmentResults(results("hello world"))
+                assertEquals("hello world", editable.toString())
+
+                setField(
+                    service,
+                    "currentInputBehavior",
+                    com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.COMPOSING_TEXT,
+                )
+                android.text.Selection.setSelection(editable, 0, editable.length)
+
+                // 2. Partial "next" then final "next sentence" must replace "hello world" with no leading space.
+                recognitionListener.onPartialResults(results("next"))
+                assertEquals(
+                    "disableSurroundingText=$disableSurroundingText partial",
+                    "next",
+                    editable.toString(),
+                )
+                recognitionListener.onSegmentResults(results("next sentence"))
+                assertEquals(
+                    "disableSurroundingText=$disableSurroundingText final",
+                    "next sentence",
+                    editable.toString(),
+                )
+                assertEquals("next sentence", input(service))
+            } finally {
+                collectorJob.cancel()
+            }
+        }
+
+        // Also verify select-all replacement while staying in DIRECT_COMMIT (no mode switch, no partial)
+        // and select-all replacement after DIRECT_COMMIT -> COMPOSING_TEXT with no partial.
+        for (switchToComposing in listOf(false, true)) {
+            val view = android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+            val editableIc = android.view.inputmethod.BaseInputConnection(view, true)
+            val editable = editableIc.editable!!
+            val service = createAttachedService(editableIc)
+            setField(
+                service,
+                "listAdapter",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+            )
+            setField(service, "isInputViewActive", true)
+            setField(service, "isListening", true)
+            setField(
+                service,
+                "currentInputBehavior",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+            )
+            setField(service, "activeVoiceInputLanguage", "en-US")
+            setField(
+                service,
+                "activeVoiceInputSettings",
+                VoiceInputSettings(enabled = false, continuousListening = true),
+            )
+            @Suppress("UNCHECKED_CAST")
+            val inputFlow = getField(service, "_inputString") as StateFlow<String>
+            val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+                inputFlow.collect { text -> if (text.isNotEmpty()) editableIc.setComposingText(text, 1) }
+            }
+            try {
+                val recognitionListener = listener(service)
+                recognitionListener.onReadyForSpeech(null)
+                recognitionListener.onSegmentResults(results("hello world"))
+                if (switchToComposing) {
+                    setField(
+                        service,
+                        "currentInputBehavior",
+                        com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.COMPOSING_TEXT,
+                    )
+                }
+                android.text.Selection.setSelection(editable, 0, editable.length)
+                recognitionListener.onSegmentResults(results(" next sentence"))
+                assertEquals("switchToComposing=$switchToComposing", "next sentence", editable.toString())
+            } finally {
+                collectorJob.cancel()
+            }
+        }
+    }
+
     private fun createAttachedService(fakeIc: android.view.inputmethod.InputConnection): IMEService {
         val themedCtx = android.view.ContextThemeWrapper(
             androidx.test.core.app.ApplicationProvider.getApplicationContext(),

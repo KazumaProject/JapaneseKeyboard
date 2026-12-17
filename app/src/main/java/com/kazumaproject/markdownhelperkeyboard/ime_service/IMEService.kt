@@ -10054,6 +10054,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             onPartialText = { partialText ->
                 updateVoicePartialText(partialText)
             },
+            onCommitDirectSeparatorForPartial = { separator ->
+                commitDirectSeparatorBeforeVoicePartialIfNeeded(separator)
+            },
             onCommitPendingSegment = { expectedText, separator ->
                 commitPendingVoiceSegment(expectedText, separator)
             },
@@ -10421,6 +10424,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun commitDirectSeparatorBeforeVoicePartialIfNeeded(separator: String): Boolean =
+        withVoiceSessionMutation {
+            if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
+                return@withVoiceSessionMutation false
+            }
+            if (separator.isEmpty()) {
+                return@withVoiceSessionMutation false
+            }
+            if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() ||
+                isHenkan.get() || isBunsetsuCursorMoveSessionActive()
+            ) {
+                return@withVoiceSessionMutation false
+            }
+            clearVoiceCandidateSession()
+            voiceComposingOwnedByActivePartial = false
+            if (shouldEmitDirectSegmentSeparator(separator)) {
+                consumePendingTailPromotionAsSuppressedCleanup()
+                armStaleCommitSelectionSuppression()
+                commitText(separator, 1)
+            }
+            true
+        }
+
     private fun shouldEmitDirectSegmentSeparator(
         separator: String,
         activeComposingText: String = "",
@@ -10428,11 +10454,39 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (separator.isEmpty()) return false
         val connection = currentInputConnection ?: return true
         val lookbackChars = activeComposingText.length + separator.length.coerceAtLeast(1)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val surrounding = connection.getSurroundingText(lookbackChars, 0, 0)
+            if (surrounding != null) {
+                val text = surrounding.text
+                val selStart = minOf(surrounding.selectionStart, surrounding.selectionEnd)
+                    .coerceIn(0, text.length)
+                val selEnd = maxOf(surrounding.selectionStart, surrounding.selectionEnd)
+                    .coerceIn(0, text.length)
+                val rawBefore = text.subSequence(0, selStart).toString()
+                val before = if (activeComposingText.isNotEmpty() && rawBefore.endsWith(activeComposingText)) {
+                    rawBefore.dropLast(activeComposingText.length)
+                } else {
+                    rawBefore
+                }
+                if (before.isEmpty()) {
+                    if (surrounding.offset == 0 || selEnd > selStart || selEnd < text.length) {
+                        return false
+                    }
+                    // Unknown offset (-1) with completely empty surrounding window: fall through
+                    // to the legacy checks rather than assuming offset 0.
+                } else {
+                    if (before.endsWith(separator)) return false
+                    if (separator == " " && before.last().isWhitespace()) return false
+                    return true
+                }
+            }
+        }
         val rawBeforeCursor = connection
             .getTextBeforeCursor(lookbackChars, 0)
             ?.toString()
             ?: return true
-        val beforeCursor = if (activeComposingText.isNotEmpty() && rawBeforeCursor.endsWith(activeComposingText)) {
+        val strippedComposing = activeComposingText.isNotEmpty() && rawBeforeCursor.endsWith(activeComposingText)
+        val beforeCursor = if (strippedComposing) {
             rawBeforeCursor.dropLast(activeComposingText.length)
         } else {
             rawBeforeCursor
@@ -10440,18 +10494,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (beforeCursor.isEmpty()) {
             // Opaque/dummy InputConnections (e.g. BaseInputConnection(view, false), some WebViews
             // and terminals) return "" from getTextBeforeCursor even after direct commits. Only
-            // suppress the separator when the editor confirms the caret is genuinely at offset 0.
+            // suppress the separator when the editor confirms the caret/selection is genuinely at
+            // offset 0 (via selected text, trailing text, or ExtractedText).
+            val selectedText = connection.getSelectedText(0)?.toString()
+            if (!selectedText.isNullOrEmpty()) return false
             val afterCursor = connection.getTextAfterCursor(1, 0)?.toString()
             if (!afterCursor.isNullOrEmpty()) return false
             val extracted = connection.getExtractedText(ExtractedTextRequest(), 0)
             if (extracted != null && extracted.startOffset <= 0) {
-                val effectiveStart = if (activeComposingText.isNotEmpty() &&
-                    extracted.selectionStart >= activeComposingText.length &&
-                    rawBeforeCursor.endsWith(activeComposingText)
-                ) {
-                    extracted.selectionStart - activeComposingText.length
+                val rawSelStart = minOf(extracted.selectionStart, extracted.selectionEnd)
+                val effectiveStart = if (strippedComposing && rawSelStart >= activeComposingText.length) {
+                    rawSelStart - activeComposingText.length
                 } else {
-                    extracted.selectionStart
+                    rawSelStart
                 }
                 if (effectiveStart == 0) {
                     return false

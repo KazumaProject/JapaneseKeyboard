@@ -45,6 +45,7 @@ class SystemVoiceInputSessionController(
     private val canAutoRestart: () -> Boolean,
     private val onStateChanged: (SystemVoiceUiState) -> Unit,
     private val onPartialText: (text: String) -> Unit,
+    private val onCommitDirectSeparatorForPartial: (separator: String) -> Boolean = { false },
     private val onCommitPendingSegment: (expectedText: String, separator: String) -> Unit,
     private val onSegmentFinalized: (primaryText: String, allMatches: List<String>, language: String, settings: VoiceInputSettings) -> Boolean,
     private val onErrorMessage: (errorCode: Int) -> Unit,
@@ -371,7 +372,7 @@ class SystemVoiceInputSessionController(
                     "sinceStartMs" to diagnostics.elapsedSinceStartListeningMs(),
                 ),
             )
-            if (stale) return
+            if (stale || uiState.phase == SystemVoiceInputPhase.STOPPING) return
             // Do not reset consecutiveServerDisconnects / consecutiveNetworkErrors /
             // consecutiveBusyErrors here: recognizers can invoke onReadyForSpeech on every retry
             // immediately before failing again without producing any recognition result.
@@ -620,7 +621,7 @@ class SystemVoiceInputSessionController(
                 ),
             )
             if (stale) return
-            if (raw.isNullOrEmpty()) return
+            if (raw.isNullOrBlank()) return
             lastPartialRawHash = rawHash
             lastPartialRawLen = rawLen
             if (suppressCurrentInFlightUtterance) {
@@ -629,6 +630,7 @@ class SystemVoiceInputSessionController(
             val language = readLanguage()
             val settings = readSettings()
             val normalized = normalizeSegmentRawText(raw, hasReceivedAnySegmentInSession)
+            if (normalized.isBlank()) return
             val transformed = settings.transform(normalized, language)
             if (transformed.isEmpty()) return
             if (transformed != lastPartialTransformed) {
@@ -639,6 +641,15 @@ class SystemVoiceInputSessionController(
                 resetRetryCounters()
             }
             commitPendingSegmentIfPresent(language, settings)
+            val directSeparator = pendingDirectSeparator(
+                previousSegment = lastDirectCommittedSegment,
+                nextSegment = transformed,
+                language = language,
+                settings = settings,
+            )
+            if (directSeparator.isNotEmpty() && onCommitDirectSeparatorForPartial(directSeparator)) {
+                lastDirectCommittedSegment = null
+            }
             inFlightPartialActive = true
             if (uiState.phase == SystemVoiceInputPhase.SEGMENT_PAUSED) {
                 updateState(uiState.copy(phase = SystemVoiceInputPhase.LISTENING))

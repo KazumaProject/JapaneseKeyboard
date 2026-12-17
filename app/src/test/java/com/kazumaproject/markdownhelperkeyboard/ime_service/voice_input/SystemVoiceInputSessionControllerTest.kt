@@ -683,6 +683,66 @@ class SystemVoiceInputSessionControllerTest {
         jaPlainHarness.lastListener!!.onSegmentResults(bundleOf("おはよう"))
         jaPlainHarness.lastListener!!.onSegmentResults(bundleOf(" こんにちは"))
         assertEquals("おはようこんにちは", jaPlainHarness.directOutput.toString())
+
+        // 6. Direct-commit -> composing mode switch with partial + empty final preserves separator before next utterance.
+        val editor = StringBuilder()
+        var activeComposing = ""
+        var keepAsComposing = false
+        lateinit var switchListener: RecognitionListener
+        val switchController = SystemVoiceInputSessionController(
+            sdkIntProvider = { Build.VERSION_CODES.VANILLA_ICE_CREAM },
+            scheduleDelayed = { _, _ -> {} },
+            startRecognizerListening = { _, listener -> switchListener = listener },
+            stopRecognizerListening = {},
+            cancelRecognizer = {},
+            isInputViewActive = { true },
+            canAutoRestart = { true },
+            onStateChanged = {},
+            onPartialText = { text ->
+                if (keepAsComposing) {
+                    activeComposing = text
+                }
+            },
+            onCommitDirectSeparatorForPartial = { separator ->
+                if (!keepAsComposing) {
+                    false
+                } else {
+                    editor.append(separator)
+                    true
+                }
+            },
+            onCommitPendingSegment = { expectedText, separator ->
+                editor.append(expectedText).append(separator)
+                activeComposing = ""
+            },
+            onSegmentFinalized = { primary, _, _, _ ->
+                if (keepAsComposing) {
+                    if (activeComposing.isNotEmpty() && activeComposing != primary) {
+                        editor.append(activeComposing).append(" ")
+                    }
+                    activeComposing = primary
+                    true
+                } else {
+                    editor.append(primary)
+                    false
+                }
+            },
+            onErrorMessage = {},
+            onListeningFlagChanged = {},
+        )
+        assertTrue(switchController.start("en-US", enSettings))
+        switchListener.onReadyForSpeech(null)
+        switchListener.onSegmentResults(bundleOf("hello world"))
+        assertEquals("hello world", editor.toString())
+
+        // Switch to composing mode -> partial " next" -> empty final -> "third sentence".
+        keepAsComposing = true
+        switchListener.onPartialResults(bundleOf(" next"))
+        assertEquals("hello world ", editor.toString())
+        assertEquals("next", activeComposing)
+        switchListener.onSegmentResults(bundleOf(""))
+        switchListener.onSegmentResults(bundleOf("third sentence"))
+        assertEquals("hello world next third sentence", editor.toString() + activeComposing)
     }
 
     @Test
@@ -737,6 +797,9 @@ class SystemVoiceInputSessionControllerTest {
             assertEquals(1, h.pendingTasks.size)
             h.runNextScheduled()
             h.lastListener!!.onReadyForSpeech(null)
+            // Whitespace-only partial must not reset retry counters or emit blank partials.
+            h.lastListener!!.onPartialResults(bundleOf("   "))
+            assertTrue(h.partials.isEmpty())
             h.lastListener!!.onError(errorCode)
             assertEquals("Expected IDLE after 2nd consecutive $errorCode", SystemVoiceInputPhase.IDLE, h.controller.uiState.phase)
             assertTrue(h.pendingTasks.isEmpty())
