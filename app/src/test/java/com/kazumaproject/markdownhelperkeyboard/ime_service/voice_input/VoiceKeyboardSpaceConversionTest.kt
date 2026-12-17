@@ -21,6 +21,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1465,6 +1467,233 @@ class VoiceKeyboardSpaceConversionTest {
             "Expected at least one cat emoji candidate when showEmojiCandidates=true, got $candidatesWithEmoji",
             candidatesWithEmoji.any { it in catEmojis },
         )
+    }
+
+    @Test
+    fun launchVoiceOnDemandConversionRejectsReplacedBindingWithoutStrongCapture() {
+        val composingWrites = mutableListOf<String>()
+        val fakeIc = object : BaseInputConnection(View(ApplicationProvider.getApplicationContext()), false) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composingWrites.add(text?.toString().orEmpty())
+                return true
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val oldBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", oldBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+        @Suppress("UNCHECKED_CAST")
+        val inputFlow = getField(service, "_inputString") as MutableStateFlow<String>
+        inputFlow.value = "科学"
+
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val engine = Mockito.mock(
+            com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine::class.java,
+            Mockito.withSettings().defaultAnswer { invocation ->
+                when (invocation.method.name) {
+                    "estimateReadingFromSurface" -> {
+                        started.complete(Unit)
+                        kotlinx.coroutines.runBlocking { gate.await() }
+                        com.kazumaproject.markdownhelperkeyboard.converter.reverse.EstimatedReadingResult(
+                            reading = "かがく",
+                            containsEstimatedKanji = true,
+                            hadUnknownKanji = false,
+                        )
+                    }
+                    "getCandidates" -> listOf(
+                        Candidate(string = "科学", type = 1, length = 3u, score = 100, yomi = "かがく", fullLength = 3),
+                        Candidate(string = "化学", type = 1, length = 3u, score = 101, yomi = "かがく", fullLength = 3),
+                    )
+                    else -> Mockito.RETURNS_DEFAULTS.answer(invocation)
+                }
+            },
+        )
+        val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .complete(engine)
+        setField(service, "userDictionaryRepository", userDictRepo)
+        val adapter = SuggestionAdapter()
+        setField(service, "suggestionAdapter", adapter)
+
+        val launchOnDemand = IMEService::class.java.getDeclaredMethod(
+            "launchVoiceOnDemandConversion",
+            MainLayoutBinding::class.java,
+            com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding::class.java,
+            String::class.java,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        launchOnDemand.invoke(service, oldBinding, null, "科学", true)
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(2000L) { started.await() } }
+
+        // Replace mainLayoutBinding while the on-demand conversion job is still in flight.
+        val replacementBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", replacementBinding)
+        gate.complete(Unit)
+        awaitVoiceCandidateJobOnMainLooper(service)
+
+        val isHenkan = (getField(service, "isHenkan") as AtomicBoolean).get()
+        assertFalse("Replaced binding must not enter Henkan from stale on-demand job", isHenkan)
+        assertTrue("Stale on-demand job must not write composing text", composingWrites.isEmpty())
+        assertTrue("Stale on-demand job must not populate candidates", adapter.suggestions.isEmpty())
+    }
+
+    @Test
+    fun voiceCandidateJobCancelledOnViewAndWindowHideLifecycle() {
+        val fakeIc = object : BaseInputConnection(View(ApplicationProvider.getApplicationContext()), false) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+            override fun finishComposingText(): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        Mockito.doReturn(android.app.Dialog(themedCtx)).`when`(service).window
+        setField(
+            service,
+            "listAdapter",
+            Mockito.mock(com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter::class.java),
+        )
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+        @Suppress("UNCHECKED_CAST")
+        val inputFlow = getField(service, "_inputString") as MutableStateFlow<String>
+        inputFlow.value = "科学"
+
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val engine = Mockito.mock(
+            com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine::class.java,
+            Mockito.withSettings().defaultAnswer { invocation ->
+                when (invocation.method.name) {
+                    "estimateReadingFromSurface" -> {
+                        started.complete(Unit)
+                        kotlinx.coroutines.runBlocking { gate.await() }
+                        null
+                    }
+                    else -> Mockito.RETURNS_DEFAULTS.answer(invocation)
+                }
+            },
+        )
+        val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .complete(engine)
+        setField(service, "userDictionaryRepository", userDictRepo)
+
+        val launchOnDemand = IMEService::class.java.getDeclaredMethod(
+            "launchVoiceOnDemandConversion",
+            MainLayoutBinding::class.java,
+            com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding::class.java,
+            String::class.java,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        launchOnDemand.invoke(service, mainBinding, null, "科学", true)
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(2000L) { started.await() } }
+
+        val inFlightJob = getField(service, "voiceCandidateJob") as? kotlinx.coroutines.Job
+        assertNotNull("Expected active voiceCandidateJob before onWindowHidden", inFlightJob)
+        assertTrue(inFlightJob!!.isActive)
+
+        service.onWindowHidden()
+        gate.complete(Unit)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+        assertTrue("onWindowHidden must cancel in-flight voiceCandidateJob", inFlightJob.isCancelled)
+        assertNull(getField(service, "voiceCandidateJob"))
+        assertNull(getField(service, "activeVoiceCandidateSession"))
+        assertNull(getField(service, "voiceOnDemandConversionSurface"))
+    }
+
+    @Test
+    fun launchVoiceOnDemandConversionClearsStaleCandidatesWhenNgFilterRemovesAll() {
+        val fakeIc = object : BaseInputConnection(View(ApplicationProvider.getApplicationContext()), false) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+        setField(service, "isNgWordEnable", true)
+        @Suppress("UNCHECKED_CAST")
+        val ngWordsFlow = getField(service, "_ngWordsList") as MutableStateFlow<List<com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord>>
+        ngWordsFlow.value = listOf(
+            com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord(
+                id = 1,
+                yomi = "きんそく",
+                tango = "禁則",
+                matchMode = com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWordMatchMode.EXACT,
+            ),
+            com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord(
+                id = 2,
+                yomi = "きんそく",
+                tango = "きんそく",
+                matchMode = com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWordMatchMode.EXACT,
+            ),
+        )
+        @Suppress("UNCHECKED_CAST")
+        val inputFlow = getField(service, "_inputString") as MutableStateFlow<String>
+        inputFlow.value = "禁則"
+
+        val engine = mockKanjiEngine(
+            surface = "禁則",
+            reading = "きんそく",
+            converted = listOf(
+                Candidate(string = "禁則", type = 1, length = 4u, score = 100, yomi = "きんそく", fullLength = 4),
+            ),
+        )
+        val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "kanaKanjiEngineReady") as kotlinx.coroutines.CompletableDeferred<com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine>)
+            .complete(engine)
+        setField(service, "userDictionaryRepository", userDictRepo)
+
+        val adapter = SuggestionAdapter()
+        adapter.suggestions = listOf(
+            Candidate(string = "禁則", type = 1, length = 2u, score = 0),
+        )
+        setField(service, "suggestionAdapter", adapter)
+
+        val launchOnDemand = IMEService::class.java.getDeclaredMethod(
+            "launchVoiceOnDemandConversion",
+            MainLayoutBinding::class.java,
+            com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding::class.java,
+            String::class.java,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        launchOnDemand.invoke(service, mainBinding, null, "禁則", true)
+        awaitVoiceCandidateJobOnMainLooper(service)
+
+        assertTrue(
+            "Expected stale unfiltered candidate to be cleared when NG filter empties merged list, got ${adapter.suggestions}",
+            adapter.suggestions.isEmpty(),
+        )
+        val isHenkan = (getField(service, "isHenkan") as AtomicBoolean).get()
+        assertFalse(isHenkan)
     }
 
     private fun mockKanjiEngine(

@@ -5601,6 +5601,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flickPreviewEditorSessionId += 1L
         flickInputPreviewCoordinator.resetForEditorSession()
         clearGemmaFloating()
+        clearVoiceCandidateSession()
         cancelVoiceInput(discardActiveSegment = false, reason = "onStartInput(restarting=$restarting)")
         gemmaInputSessionId += 1L
         gemmaMediaPanelController?.onInputSessionChanged()
@@ -8521,6 +8522,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInput() {
+        clearVoiceCandidateSession()
         cancelVoiceInput(discardActiveSegment = false, reason = "onFinishInput")
         clearSelectionActionSession(clearSuggestions = true)
         cancelActiveCandidateTranslation()
@@ -8605,6 +8607,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suppressedSelectionCleanupCount = 0
         pendingOrphanFinishEcho = null
         flickInputPreviewCoordinator.cancel(restore = false)
+        clearVoiceCandidateSession()
         cancelVoiceInput(discardActiveSegment = false, reason = "onFinishInputView")
         nazunaDeepConversionRequestToken += 1L
         if (restoreSplitAfterHandwriting || restoreFloatingModeAfterHandwriting) {
@@ -8693,6 +8696,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         anchorPos = -1
         suppressedSelectionCleanupCount = 0
         pendingOrphanFinishEcho = null
+        clearVoiceCandidateSession()
         cancelVoiceInput(discardActiveSegment = false, reason = "onWindowHidden")
         nazunaDeepConversionRequestToken += 1L
         if (restoreSplitAfterHandwriting || restoreFloatingModeAfterHandwriting) {
@@ -16691,6 +16695,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (voiceCandidateJob?.isActive == true && voiceOnDemandConversionSurface == surfaceText) {
             return
         }
+        val mainViewRef = java.lang.ref.WeakReference(mainView)
+        val floatingBindingRef = floatingBinding?.let { java.lang.ref.WeakReference(it) }
+        val expectFloating = floatingBinding != null
         val existingNBest = activeVoiceCandidateSession
             ?.takeIf { it.surfaceText == surfaceText }
             ?.nBestTexts
@@ -16721,11 +16728,25 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     } else {
                         isJapaneseModeForKanjiSurfaceConversion()
                     }
+                    val liveMainBinding = mainLayoutBinding
+                    val liveFloatingBinding = floatingKeyboardBinding
+                    val bindingStillValid = if (expectFloating) {
+                        val expectedFloating = floatingBindingRef?.get()
+                        isKeyboardFloatingMode == true &&
+                            expectedFloating != null &&
+                            liveFloatingBinding === expectedFloating
+                    } else {
+                        val expectedMain = mainViewRef.get()
+                        isKeyboardFloatingMode != true &&
+                            expectedMain != null &&
+                            liveMainBinding === expectedMain
+                    }
                     if (
                         voiceCandidateRequestToken != token ||
                         inputString.value != surfaceText ||
                         !editorMutationRevision.isCurrent(mutationRevision) ||
-                        !modeStillValid
+                        !modeStillValid ||
+                        !bindingStillValid
                     ) {
                         return@withContext
                     }
@@ -16733,12 +16754,26 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         estimatedReading = reading,
                         readingConversionCompleted = true,
                     )
-                    publishVoiceCandidatesOnMain(surfaceText, merged)
-                    if (merged.isNotEmpty()) {
-                        if (floatingBinding != null && isKeyboardFloatingMode == true) {
-                            handleJapaneseModeSpaceKeyFloating(floatingBinding, merged, surfaceText)
+                    if (merged.isEmpty()) {
+                        val wasHenkan = isHenkan.get()
+                        if (wasHenkan) {
+                            clearPhysicalCandidateCompositionSession("voice on-demand candidates filtered empty")
+                            resetPreeditConversionFlags()
+                            currentHighlightIndex = RecyclerView.NO_POSITION
+                        }
+                        setSuggestionAdaptersOnMain(emptyList())
+                        if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
+                            updateSuggestionsForFloatingCandidate(emptyList())
+                        }
+                        if (wasHenkan) {
+                            renderVoiceComposingText(surfaceText)
+                        }
+                    } else {
+                        publishVoiceCandidatesOnMain(surfaceText, merged)
+                        if (expectFloating) {
+                            handleJapaneseModeSpaceKeyFloating(liveFloatingBinding!!, merged, surfaceText)
                         } else {
-                            handleJapaneseModeSpaceKey(mainView, merged, surfaceText)
+                            handleJapaneseModeSpaceKey(liveMainBinding!!, merged, surfaceText)
                         }
                     }
                 }
