@@ -5,6 +5,7 @@ import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
 import com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -76,6 +77,11 @@ class VoiceInputRecognitionTest {
         setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
         setField(
             rawService,
+            "runtimeInputSharedPreferences",
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(themedCtx),
+        )
+        setField(
+            rawService,
             "composingTextArbiter",
             com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter(
                 writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
@@ -131,6 +137,11 @@ class VoiceInputRecognitionTest {
         setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
         setField(
             rawService,
+            "runtimeInputSharedPreferences",
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(themedCtx),
+        )
+        setField(
+            rawService,
             "composingTextArbiter",
             com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter(
                 writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
@@ -182,6 +193,11 @@ class VoiceInputRecognitionTest {
             .apply { isAccessible = true }
             .invoke(rawService, themedCtx)
         setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "runtimeInputSharedPreferences",
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(themedCtx),
+        )
         setField(
             rawService,
             "composingTextArbiter",
@@ -242,6 +258,11 @@ class VoiceInputRecognitionTest {
             .apply { isAccessible = true }
             .invoke(rawService, themedCtx)
         setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "runtimeInputSharedPreferences",
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(themedCtx),
+        )
         setField(
             rawService,
             "composingTextArbiter",
@@ -315,6 +336,11 @@ class VoiceInputRecognitionTest {
             .apply { isAccessible = true }
             .invoke(rawService, themedCtx)
         setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "runtimeInputSharedPreferences",
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(themedCtx),
+        )
         setField(
             rawService,
             "composingTextArbiter",
@@ -394,6 +420,11 @@ class VoiceInputRecognitionTest {
         setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
         setField(
             rawService,
+            "runtimeInputSharedPreferences",
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(themedCtx),
+        )
+        setField(
+            rawService,
             "composingTextArbiter",
             com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter(
                 writeComposingText = { text, cursorPosition -> fakeIc.setComposingText(text, cursorPosition) },
@@ -468,6 +499,11 @@ class VoiceInputRecognitionTest {
             .apply { isAccessible = true }
             .invoke(rawService, themedCtx)
         setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "runtimeInputSharedPreferences",
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(themedCtx),
+        )
         setField(
             rawService,
             "composingTextArbiter",
@@ -550,6 +586,11 @@ class VoiceInputRecognitionTest {
             .apply { isAccessible = true }
             .invoke(rawService, themedCtx)
         setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "runtimeInputSharedPreferences",
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(themedCtx),
+        )
         setField(
             rawService,
             "composingTextArbiter",
@@ -980,6 +1021,232 @@ class VoiceInputRecognitionTest {
         assertEquals("intro hello world next paragraph", editable.toString())
     }
 
+    @Test
+    fun switchingFromQwertyEnglishDirectInputToJapaneseDuringContinuousListeningWithPartialDoesNotDuplicateText() {
+        val view = android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        val editableIc = android.view.inputmethod.BaseInputConnection(view, true)
+        val editable = editableIc.editable!!
+
+        val service = createAttachedService(editableIc)
+        setField(
+            service,
+            "listAdapter",
+            com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+        )
+        setField(service, "isInputViewActive", true)
+        setField(service, "isListening", true)
+        setField(service, "qwertyEnglishDirectInputPreference", true)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as kotlinx.coroutines.flow.MutableStateFlow<com.kazumaproject.core.domain.state.TenKeyQWERTYMode>
+        modeFlow.value = com.kazumaproject.core.domain.state.TenKeyQWERTYMode.TenKeyQWERTYRomaji
+        setField(service, "currentInputModeForSession", com.kazumaproject.core.domain.state.InputMode.ModeEnglish)
+        setField(service, "currentQwertyRomajiModeForSession", false)
+
+        val refreshBehavior = IMEService::class.java
+            .getDeclaredMethod("refreshBaselineInputBehaviorForCurrentKeyboard", String::class.java)
+            .apply { isAccessible = true }
+        refreshBehavior.invoke(service, "test english direct start")
+        assertEquals(
+            com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+            getField(service, "currentInputBehavior"),
+        )
+
+        // Mirror the live inputString.collect composing writer on Dispatchers.Main.immediate.
+        @Suppress("UNCHECKED_CAST")
+        val inputFlow = getField(service, "_inputString") as StateFlow<String>
+        val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+            inputFlow.collect { text ->
+                if (text.isNotEmpty()) {
+                    editableIc.setComposingText(text, 1)
+                }
+            }
+        }
+        try {
+            setField(service, "activeVoiceInputLanguage", "en-CA")
+            setField(
+                service,
+                "activeVoiceInputSettings",
+                VoiceInputSettings(enabled = false, continuousListening = true),
+            )
+
+            val recognitionListener = listener(service)
+            recognitionListener.onReadyForSpeech(null)
+
+            // 1. Direct-commit "hello world" in English QWERTY direct mode.
+            recognitionListener.onSegmentResults(results("hello world"))
+            assertEquals("hello world", editable.toString())
+            assertEquals("", input(service))
+
+            // 2. Switch to Japanese mode while continuous listening remains active.
+            setField(service, "currentInputModeForSession", com.kazumaproject.core.domain.state.InputMode.ModeJapanese)
+            setField(service, "currentQwertyRomajiModeForSession", true)
+            refreshBehavior.invoke(service, "test switch to japanese")
+            assertEquals(
+                com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.COMPOSING_TEXT,
+                getField(service, "currentInputBehavior"),
+            )
+
+            // 3. Receive partial " next" followed by final " next sentence" -> must NOT duplicate "next".
+            recognitionListener.onPartialResults(results(" next"))
+            assertEquals("next", input(service))
+
+            recognitionListener.onSegmentResults(results(" next sentence"))
+            assertEquals("hello world next sentence", editable.toString())
+            assertEquals("next sentence", input(service))
+        } finally {
+            collectorJob.cancel()
+        }
+    }
+
+    @Test
+    fun switchingDirectToComposingWithPartialSuppressesSeparatorAfterExistingSpaceOrCaretStartWithoutDuplicating() {
+        // Case 1: Caret right after existing space before partial -> no duplicate space, no duplicate partial.
+        run {
+            val view = android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+            val editableIc = android.view.inputmethod.BaseInputConnection(view, true)
+            val editable = editableIc.editable!!
+            val service = createAttachedService(editableIc)
+            setField(
+                service,
+                "listAdapter",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+            )
+            setField(service, "isInputViewActive", true)
+            setField(service, "isListening", true)
+            setField(
+                service,
+                "currentInputBehavior",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+            )
+            setField(service, "activeVoiceInputLanguage", "en-US")
+            setField(service, "activeVoiceInputSettings", VoiceInputSettings(enabled = false, continuousListening = true))
+            @Suppress("UNCHECKED_CAST")
+            val inputFlow = getField(service, "_inputString") as StateFlow<String>
+            val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+                inputFlow.collect { text -> if (text.isNotEmpty()) editableIc.setComposingText(text, 1) }
+            }
+            try {
+                val recognitionListener = listener(service)
+                recognitionListener.onReadyForSpeech(null)
+                recognitionListener.onSegmentResults(results("hello world"))
+                // Move caret right after "hello " and switch to COMPOSING.
+                android.text.Selection.setSelection(editable, 6, editable.length)
+                setField(
+                    service,
+                    "currentInputBehavior",
+                    com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.COMPOSING_TEXT,
+                )
+                recognitionListener.onPartialResults(results(" next"))
+                recognitionListener.onSegmentResults(results(" next sentence"))
+                assertEquals("hello next sentence", editable.toString())
+                assertEquals("next sentence", input(service))
+            } finally {
+                collectorJob.cancel()
+            }
+        }
+
+        // Case 2: Caret moved to offset 0 before partial -> no leading space, no duplicate partial.
+        run {
+            val view = android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+            val editableIc = android.view.inputmethod.BaseInputConnection(view, true)
+            val editable = editableIc.editable!!
+            val service = createAttachedService(editableIc)
+            setField(
+                service,
+                "listAdapter",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+            )
+            setField(service, "isInputViewActive", true)
+            setField(service, "isListening", true)
+            setField(
+                service,
+                "currentInputBehavior",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+            )
+            setField(service, "activeVoiceInputLanguage", "en-US")
+            setField(service, "activeVoiceInputSettings", VoiceInputSettings(enabled = false, continuousListening = true))
+            @Suppress("UNCHECKED_CAST")
+            val inputFlow = getField(service, "_inputString") as StateFlow<String>
+            val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+                inputFlow.collect { text -> if (text.isNotEmpty()) editableIc.setComposingText(text, 1) }
+            }
+            try {
+                val recognitionListener = listener(service)
+                recognitionListener.onReadyForSpeech(null)
+                recognitionListener.onSegmentResults(results("hello world"))
+                android.text.Selection.setSelection(editable, 0, 0)
+                setField(
+                    service,
+                    "currentInputBehavior",
+                    com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.COMPOSING_TEXT,
+                )
+                recognitionListener.onPartialResults(results(" next"))
+                recognitionListener.onSegmentResults(results(" next sentence"))
+                assertEquals("next sentencehello world", editable.toString())
+                assertEquals("next sentence", input(service))
+            } finally {
+                collectorJob.cancel()
+            }
+        }
+
+        // Case 3: Opaque BaseInputConnection(view, false) switching DIRECT_COMMIT -> COMPOSING with partial.
+        run {
+            val committed = StringBuilder()
+            var composing = ""
+            val fakeIc = object : android.view.inputmethod.BaseInputConnection(
+                android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+                false,
+            ) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    composing = text?.toString().orEmpty()
+                    return true
+                }
+
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    committed.append(text?.toString().orEmpty())
+                    composing = ""
+                    return true
+                }
+            }
+            val service = createAttachedService(fakeIc)
+            setField(
+                service,
+                "listAdapter",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter(pageSize = 9),
+            )
+            setField(service, "isInputViewActive", true)
+            setField(service, "isListening", true)
+            setField(
+                service,
+                "currentInputBehavior",
+                com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.DIRECT_COMMIT,
+            )
+            setField(service, "activeVoiceInputLanguage", "en-US")
+            setField(service, "activeVoiceInputSettings", VoiceInputSettings(enabled = false, continuousListening = true))
+            @Suppress("UNCHECKED_CAST")
+            val inputFlow = getField(service, "_inputString") as StateFlow<String>
+            val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+                inputFlow.collect { text -> if (text.isNotEmpty()) fakeIc.setComposingText(text, 1) }
+            }
+            try {
+                val recognitionListener = listener(service)
+                recognitionListener.onReadyForSpeech(null)
+                recognitionListener.onSegmentResults(results("hello world"))
+                setField(
+                    service,
+                    "currentInputBehavior",
+                    com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior.COMPOSING_TEXT,
+                )
+                recognitionListener.onPartialResults(results(" next"))
+                recognitionListener.onSegmentResults(results(" next sentence"))
+                assertEquals("hello world ", committed.toString())
+                assertEquals("next sentence", composing)
+            } finally {
+                collectorJob.cancel()
+            }
+        }
+    }
+
     private fun createAttachedService(fakeIc: android.view.inputmethod.InputConnection): IMEService {
         val themedCtx = android.view.ContextThemeWrapper(
             androidx.test.core.app.ApplicationProvider.getApplicationContext(),
@@ -992,6 +1259,11 @@ class VoiceInputRecognitionTest {
             .apply { isAccessible = true }
             .invoke(rawService, themedCtx)
         setField(rawService, "appPreference", com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference)
+        setField(
+            rawService,
+            "runtimeInputSharedPreferences",
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(themedCtx),
+        )
         setField(
             rawService,
             "composingTextArbiter",

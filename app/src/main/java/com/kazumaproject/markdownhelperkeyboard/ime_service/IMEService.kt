@@ -10314,6 +10314,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         separator: String = "",
     ) {
         withVoiceSessionMutation {
+            val wasOwnedByActivePartial = voiceComposingOwnedByActivePartial
             val activeInput = inputString.value
             val activeTail = stringInTail.get()
             val voiceReading = activeVoiceCandidateSession
@@ -10334,14 +10335,56 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 displayedLive != null -> displayedLive
                 else -> activeInput + activeTail
             }
+            if (expectedPendingText == "") {
+                // Separator-only request emitted before a finalized segment that follows a
+                // previously direct-committed segment. Never commit an active partial composing
+                // span (e.g. after switching from DIRECT_COMMIT to COMPOSING mid-session) as if
+                // it were the previous finalized segment.
+                if (separator.isEmpty()) {
+                    return@withVoiceSessionMutation
+                }
+                if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
+                    clearVoiceCandidateSession()
+                    voiceComposingOwnedByActivePartial = false
+                    if (shouldEmitDirectSegmentSeparator(separator)) {
+                        dispatchDirectTextIfNeeded(separator)
+                    }
+                    return@withVoiceSessionMutation
+                }
+                if (liveComposing.isEmpty()) {
+                    clearVoiceCandidateSession()
+                    voiceComposingOwnedByActivePartial = false
+                    consumePendingTailPromotionAsSuppressedCleanup()
+                    if (shouldEmitDirectSegmentSeparator(separator)) {
+                        armStaleCommitSelectionSuppression()
+                        commitText(separator, 1)
+                    }
+                    return@withVoiceSessionMutation
+                }
+                if (wasOwnedByActivePartial) {
+                    if (shouldEmitDirectSegmentSeparator(separator, activeComposingText = liveComposing)) {
+                        clearVoiceCandidateSession()
+                        voiceComposingOwnedByActivePartial = false
+                        consumePendingTailPromotionAsSuppressedCleanup()
+                        clearPreeditAndConversionState()
+                        armStaleCommitSelectionSuppression()
+                        commitText(separator, 1)
+                        if (::appPreference.isInitialized) {
+                            clearSuggestionStateAfterCommit()
+                        }
+                    }
+                    // When separator emission is suppressed, preserve voiceComposingOwnedByActivePartial
+                    // so the following handleFinalizedVoiceSegment replaces the active partial span
+                    // directly instead of committing it.
+                    return@withVoiceSessionMutation
+                }
+                // Non-partial composing text is handled by commitLiveVoiceComposingBeforeNextUtteranceIfNeeded.
+                return@withVoiceSessionMutation
+            }
             clearVoiceCandidateSession()
             voiceComposingOwnedByActivePartial = false
             if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
-                val directText = if (expectedPendingText == "" && separator.isNotEmpty()) {
-                    if (shouldEmitDirectSegmentSeparator(separator)) separator else ""
-                } else {
-                    (expectedPendingText.orEmpty()) + separator
-                }
+                val directText = (expectedPendingText.orEmpty()) + separator
                 if (directText.isNotEmpty()) {
                     dispatchDirectTextIfNeeded(directText)
                 }
@@ -10349,12 +10392,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             if (liveComposing.isEmpty()) {
                 consumePendingTailPromotionAsSuppressedCleanup()
-                if (expectedPendingText == "" && separator.isNotEmpty() &&
-                    shouldEmitDirectSegmentSeparator(separator)
-                ) {
-                    armStaleCommitSelectionSuppression()
-                    commitText(separator, 1)
-                }
                 return@withVoiceSessionMutation
             }
             val textToCommit = liveComposing + separator
@@ -10384,13 +10421,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun shouldEmitDirectSegmentSeparator(separator: String): Boolean {
+    private fun shouldEmitDirectSegmentSeparator(
+        separator: String,
+        activeComposingText: String = "",
+    ): Boolean {
         if (separator.isEmpty()) return false
         val connection = currentInputConnection ?: return true
-        val beforeCursor = connection
-            .getTextBeforeCursor(separator.length.coerceAtLeast(1), 0)
+        val lookbackChars = activeComposingText.length + separator.length.coerceAtLeast(1)
+        val rawBeforeCursor = connection
+            .getTextBeforeCursor(lookbackChars, 0)
             ?.toString()
             ?: return true
+        val beforeCursor = if (activeComposingText.isNotEmpty() && rawBeforeCursor.endsWith(activeComposingText)) {
+            rawBeforeCursor.dropLast(activeComposingText.length)
+        } else {
+            rawBeforeCursor
+        }
         if (beforeCursor.isEmpty()) {
             // Opaque/dummy InputConnections (e.g. BaseInputConnection(view, false), some WebViews
             // and terminals) return "" from getTextBeforeCursor even after direct commits. Only
@@ -10398,8 +10444,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val afterCursor = connection.getTextAfterCursor(1, 0)?.toString()
             if (!afterCursor.isNullOrEmpty()) return false
             val extracted = connection.getExtractedText(ExtractedTextRequest(), 0)
-            if (extracted != null && extracted.selectionStart == 0 && extracted.startOffset <= 0) {
-                return false
+            if (extracted != null && extracted.startOffset <= 0) {
+                val effectiveStart = if (activeComposingText.isNotEmpty() &&
+                    extracted.selectionStart >= activeComposingText.length &&
+                    rawBeforeCursor.endsWith(activeComposingText)
+                ) {
+                    extracted.selectionStart - activeComposingText.length
+                } else {
+                    extracted.selectionStart
+                }
+                if (effectiveStart == 0) {
+                    return false
+                }
             }
             return true
         }
