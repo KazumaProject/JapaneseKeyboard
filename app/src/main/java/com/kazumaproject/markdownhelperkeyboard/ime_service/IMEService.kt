@@ -35945,7 +35945,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val existingNBest = existingSession?.nBestTexts ?: listOf(insertString)
         val (reading, merged) = withContext(kanaKanjiConversionDispatcher) {
             val engine = awaitKanaKanjiEngineOrNull()
-                ?: return@withContext (null to VoiceCandidateCoordinator.buildCandidates(insertString, existingNBest))
+                ?: return@withContext (
+                    null to filterVoiceSurfaceCandidates(
+                        surfaceText = insertString,
+                        reading = null,
+                        candidates = VoiceCandidateCoordinator.buildCandidates(insertString, existingNBest),
+                    )
+                )
             buildVoiceSurfaceCandidates(
                 surfaceText = insertString,
                 nBestTexts = existingNBest,
@@ -35979,9 +35985,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 readingConversionCompleted = true,
             )
             if (merged.isEmpty()) {
+                val wasHenkan = isHenkan.get() || physicalCandidateCompositionSession != null
+                if (wasHenkan) {
+                    clearPhysicalCandidateCompositionSession("kanji surface candidates filtered empty")
+                    resetPreeditConversionFlags()
+                    currentHighlightIndex = RecyclerView.NO_POSITION
+                }
                 setSuggestionAdaptersOnMain(emptyList())
                 if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
                     updateSuggestionsForFloatingCandidate(emptyList())
+                }
+                if (wasHenkan) {
+                    renderVoiceComposingText(insertString)
                 }
             } else {
                 publishVoiceCandidatesOnMain(insertString, merged)
