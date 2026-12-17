@@ -51,4 +51,61 @@ class VoiceCandidateCoordinatorTest {
         )
         assertEquals(listOf("一番", "1番", "一晩"), capped.map { it.string })
     }
+
+    @Test
+    fun prioritizesExactLengthHomophonesOverLongerPrefixPredictions() {
+        val surface = "漢字"
+        val reading = "かんじ" // length 3
+        val converted = listOf(
+            Candidate(string = "漢字", type = 1, length = 3u, score = 100, fullLength = 3),
+            Candidate(string = "感じる", type = 5, length = 4u, score = 110, fullLength = 4),
+            Candidate(string = "漢字検定", type = 5, length = 7u, score = 120, fullLength = 7),
+            Candidate(string = "感じ", type = 1, length = 3u, score = 130, fullLength = 3),
+            Candidate(string = "幹事", type = 1, length = 3u, score = 140, fullLength = 3),
+            Candidate(string = "監事", type = 1, length = 3u, score = 150, fullLength = 3),
+            Candidate(string = "カンジ", type = 3, length = 3u, score = 160, fullLength = 3),
+        )
+
+        val merged = VoiceCandidateCoordinator.buildCandidates(
+            primarySurface = surface,
+            nBestSurfaces = listOf(surface),
+            estimatedReadingResult = EstimatedReadingResult(
+                reading = reading,
+                containsEstimatedKanji = true,
+                hadUnknownKanji = false,
+            ),
+            convertedFromReading = converted,
+        )
+
+        assertEquals(
+            listOf("漢字", "感じ", "幹事", "監事", "カンジ", "かんじ"),
+            merged.map { it.string },
+        )
+    }
+
+    @Test
+    fun fallsBackToLongerCompletionsOnlyWhenExactCandidatesAreSparse() {
+        val surface = "稀語"
+        val reading = "まれご"
+        val converted = listOf(
+            Candidate(string = "稀語", type = 1, length = 3u, score = 100, fullLength = 3),
+            Candidate(string = "稀語辞典", type = 5, length = 6u, score = 110, fullLength = 6),
+        )
+
+        val merged = VoiceCandidateCoordinator.buildCandidates(
+            primarySurface = surface,
+            nBestSurfaces = listOf(surface),
+            estimatedReadingResult = EstimatedReadingResult(
+                reading = reading,
+                containsEstimatedKanji = true,
+                hadUnknownKanji = false,
+            ),
+            convertedFromReading = converted,
+        )
+
+        assertEquals(
+            listOf("稀語", "まれご", "稀語辞典"),
+            merged.map { it.string },
+        )
+    }
 }

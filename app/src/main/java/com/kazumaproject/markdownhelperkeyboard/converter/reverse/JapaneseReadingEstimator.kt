@@ -376,6 +376,13 @@ class JapaneseReadingEstimator(
         fun isKanji(c: Char): Boolean =
             c in '\u4E00'..'\u9FFF' || c in '\u3400'..'\u4DBF' || c == '々' || c == '〆' || c == 'ヶ'
 
+        fun containsKanji(s: CharSequence): Boolean {
+            for (i in 0 until s.length) {
+                if (isKanji(s[i])) return true
+            }
+            return false
+        }
+
         fun isJapaneseWordChar(c: Char): Boolean =
             isHiragana(c) || isKatakana(c) || isKanji(c) || c == 'ー'
 
