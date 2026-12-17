@@ -1,5 +1,22 @@
 [
   {
+    "versionName": "1.7.194",
+    "versionCode": 975,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.194",
+    "summary": "Updated how Delete works during Japanese conversion.",
+    "items": [
+      {
+        "type": "improvement",
+        "text": "By default, tapping Delete now cancels conversion and keeps the original text editable. If you saved the setting to return to the previous candidate, that choice is preserved."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed an issue that prevented a long press on Delete from canceling conversion on the voice keyboard."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.193",
     "versionCode": 972,
     "date": "2026-12",
@@ -42,23 +59,6 @@
       {
         "type": "fix",
         "text": "The candidate strip stays visible when you expand suggestions to full screen. Full-width brackets and symbols appear again in the Prediction tab."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.191",
-    "versionCode": 966,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.191",
-    "summary": "Choosing Japanese conversion candidates is now easier on the voice keyboard.",
-    "items": [
-      {
-        "type": "improvement",
-        "text": "While composing Japanese text, tap the Space key, now labeled Convert, to cycle through candidates. Press Enter to confirm your choice."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed issues where starting voice input could revert live-converted kanji to hiragana or a new utterance could overwrite the previous one."
       }
     ]
   }
