@@ -2911,22 +2911,10 @@ class KanaKanjiEngine {
             type = 7
         )
 
-        val symbolCommonPrefixDeferredHalfWidth =
-            if (predictionConfig.showSymbolCandidates && input.all { !it.isLetterOrDigit() && !it.isWhitespace() }) listOf(input.convertFullWidthToHalfWidth())
-            else emptyList()
-
-        val symbolHalfWidthListDeferred =
-            if (symbolCommonPrefixDeferredHalfWidth.isEmpty()) emptyList() else deferredFromDictionary(
-                commonPrefixListString = symbolCommonPrefixDeferredHalfWidth,
-                yomiTrie = symbolYomiTrie,
-                tokenArray = symbolTokenArray,
-                tangoTrie = symbolTangoTrie,
-                succinctBitVectorLBSYomi = symbolSuccinctBitVectorLBSYomi,
-                succinctBitVectorIsLeafYomi = symbolSuccinctBitVectorIsLeafYomi,
-                succinctBitVectorTokenArray = symbolSuccinctBitVectorTokenArray,
-                succinctBitVectorTangoLBS = symbolSuccinctBitVectorTangoLBS,
-                type = 21
-            )
+        val symbolHalfWidthListDeferred = deferredHalfWidthSymbolCandidates(
+            input = input,
+            predictionConfig = predictionConfig,
+        )
 
         val englishDeferred = getEnglishConversionCandidates(
             input = input,
@@ -3463,22 +3451,10 @@ class KanaKanjiEngine {
             type = 7
         )
 
-        val symbolCommonPrefixDeferredHalfWidth =
-            if (predictionConfig.showSymbolCandidates && input.all { !it.isLetterOrDigit() && !it.isWhitespace() }) listOf(input.convertFullWidthToHalfWidth())
-            else emptyList()
-
-        val symbolHalfWidthListDeferred =
-            if (symbolCommonPrefixDeferredHalfWidth.isEmpty()) emptyList() else deferredFromDictionary(
-                commonPrefixListString = symbolCommonPrefixDeferredHalfWidth,
-                yomiTrie = symbolYomiTrie,
-                tokenArray = symbolTokenArray,
-                tangoTrie = symbolTangoTrie,
-                succinctBitVectorLBSYomi = symbolSuccinctBitVectorLBSYomi,
-                succinctBitVectorIsLeafYomi = symbolSuccinctBitVectorIsLeafYomi,
-                succinctBitVectorTokenArray = symbolSuccinctBitVectorTokenArray,
-                succinctBitVectorTangoLBS = symbolSuccinctBitVectorTangoLBS,
-                type = 21
-            )
+        val symbolHalfWidthListDeferred = deferredHalfWidthSymbolCandidates(
+            input = input,
+            predictionConfig = predictionConfig,
+        )
 
         val englishDeferred = getEnglishConversionCandidates(
             input = input,
@@ -4056,9 +4032,14 @@ class KanaKanjiEngine {
             predictionConfig = predictionConfig,
         )
 
+        val symbolHalfWidthListDeferred = deferredHalfWidthSymbolCandidates(
+            input = input,
+            predictionConfig = predictionConfig,
+        )
+
         if (input.length == 1) {
             val finalListOneLetter =
-                resultNBestFinalDeferred.candidates.sortedBy { it.score } + (englishDeferred + englishZenkaku).sortedBy { it.score } + hirakanaAndKana + (emojiListDeferred + emoticonListDeferred).sortedBy { it.score } + symbolListDeferred + singleKanjiListDeferred
+                resultNBestFinalDeferred.candidates.sortedBy { it.score } + (englishDeferred + englishZenkaku).sortedBy { it.score } + hirakanaAndKana + (emojiListDeferred + emoticonListDeferred).sortedBy { it.score } + symbolListDeferred + symbolHalfWidthListDeferred + singleKanjiListDeferred
             return mergeClassifiedExactCandidates(
                 input,
                 BunsetsuCandidateResult(
@@ -4211,7 +4192,7 @@ class KanaKanjiEngine {
         )
 
         val finalList =
-            resultListFinal + deferredEnglishReadingCandidates(input, resultList) + kotowazaListDeferred + (englishDeferred + englishZenkaku).sortedBy { it.score } + (emojiListDeferred + emoticonListDeferred).sortedBy { it.score } + hirakanaAndKana + yomiPartListDeferred + symbolListDeferred + singleKanjiListDeferred
+            resultListFinal + deferredEnglishReadingCandidates(input, resultList) + kotowazaListDeferred + symbolHalfWidthListDeferred + (englishDeferred + englishZenkaku).sortedBy { it.score } + (emojiListDeferred + emoticonListDeferred).sortedBy { it.score } + hirakanaAndKana + yomiPartListDeferred + symbolListDeferred + singleKanjiListDeferred
 
         return mergeClassifiedExactCandidates(
             input,
@@ -4604,9 +4585,14 @@ class KanaKanjiEngine {
             predictionConfig = predictionConfig,
         )
 
+        val symbolHalfWidthListDeferred = deferredHalfWidthSymbolCandidates(
+            input = input,
+            predictionConfig = predictionConfig,
+        )
+
         if (input.length == 1) return mergeClassifiedExactCandidates(
             input,
-            resultNBestFinalDeferred.sortedBy { it.score } + (englishDeferred + englishZenkaku).sortedBy { it.score } + hirakanaAndKana + (emojiListDeferred + emoticonListDeferred).sortedBy { it.score } + symbolListDeferred + singleKanjiListDeferred,
+            resultNBestFinalDeferred.sortedBy { it.score } + (englishDeferred + englishZenkaku).sortedBy { it.score } + hirakanaAndKana + (emojiListDeferred + emoticonListDeferred).sortedBy { it.score } + symbolListDeferred + symbolHalfWidthListDeferred + singleKanjiListDeferred,
             enabledDictionaryCategories, candidateSegmentCollector,
             primaryCandidateCount = resultNBestFinalDeferred.size,
         )
@@ -4749,7 +4735,7 @@ class KanaKanjiEngine {
 
         return mergeClassifiedExactCandidates(
             input,
-            resultListFinal + deferredEnglishReadingCandidates(input, resultList) + kotowazaListDeferred + (englishDeferred + englishZenkaku).sortedBy { it.score } + (emojiListDeferred + emoticonListDeferred).sortedBy { it.score } + hirakanaAndKana + yomiPartListDeferred + symbolListDeferred + singleKanjiListDeferred,
+            resultListFinal + deferredEnglishReadingCandidates(input, resultList) + kotowazaListDeferred + symbolHalfWidthListDeferred + (englishDeferred + englishZenkaku).sortedBy { it.score } + (emojiListDeferred + emoticonListDeferred).sortedBy { it.score } + hirakanaAndKana + yomiPartListDeferred + symbolListDeferred + singleKanjiListDeferred,
             enabledDictionaryCategories, candidateSegmentCollector,
             primaryCandidateCount = resultList.size,
         )
@@ -5252,22 +5238,10 @@ class KanaKanjiEngine {
             type = 7
         )
 
-        val symbolCommonPrefixDeferredHalfWidth =
-            if (predictionConfig.showSymbolCandidates && input.all { !it.isLetterOrDigit() && !it.isWhitespace() }) listOf(input.convertFullWidthToHalfWidth())
-            else emptyList()
-
-        val symbolHalfWidthListDeferred =
-            if (symbolCommonPrefixDeferredHalfWidth.isEmpty()) emptyList() else deferredFromDictionary(
-                commonPrefixListString = symbolCommonPrefixDeferredHalfWidth,
-                yomiTrie = symbolYomiTrie,
-                tokenArray = symbolTokenArray,
-                tangoTrie = symbolTangoTrie,
-                succinctBitVectorLBSYomi = symbolSuccinctBitVectorLBSYomi,
-                succinctBitVectorIsLeafYomi = symbolSuccinctBitVectorIsLeafYomi,
-                succinctBitVectorTokenArray = symbolSuccinctBitVectorTokenArray,
-                succinctBitVectorTangoLBS = symbolSuccinctBitVectorTangoLBS,
-                type = 21
-            )
+        val symbolHalfWidthListDeferred = deferredHalfWidthSymbolCandidates(
+            input = input,
+            predictionConfig = predictionConfig,
+        )
 
         val englishDeferred = getEnglishConversionCandidates(
             input = input,
@@ -5777,22 +5751,10 @@ class KanaKanjiEngine {
             type = 7
         )
 
-        val symbolCommonPrefixDeferredHalfWidth =
-            if (predictionConfig.showSymbolCandidates && input.all { !it.isLetterOrDigit() && !it.isWhitespace() }) listOf(input.convertFullWidthToHalfWidth())
-            else emptyList()
-
-        val symbolHalfWidthListDeferred =
-            if (symbolCommonPrefixDeferredHalfWidth.isEmpty()) emptyList() else deferredFromDictionary(
-                commonPrefixListString = symbolCommonPrefixDeferredHalfWidth,
-                yomiTrie = symbolYomiTrie,
-                tokenArray = symbolTokenArray,
-                tangoTrie = symbolTangoTrie,
-                succinctBitVectorLBSYomi = symbolSuccinctBitVectorLBSYomi,
-                succinctBitVectorIsLeafYomi = symbolSuccinctBitVectorIsLeafYomi,
-                succinctBitVectorTokenArray = symbolSuccinctBitVectorTokenArray,
-                succinctBitVectorTangoLBS = symbolSuccinctBitVectorTangoLBS,
-                type = 21
-            )
+        val symbolHalfWidthListDeferred = deferredHalfWidthSymbolCandidates(
+            input = input,
+            predictionConfig = predictionConfig,
+        )
 
         val englishDeferred = getEnglishConversionCandidates(
             input = input,
@@ -6896,7 +6858,33 @@ class KanaKanjiEngine {
         return selected
     }
 
+    private fun deferredHalfWidthSymbolCandidates(
+        input: String,
+        predictionConfig: PredictionConfig,
+    ): List<Candidate> {
+        if (
+            !predictionConfig.showSymbolCandidates ||
+            input.isEmpty() ||
+            !input.all { !it.isLetterOrDigit() && !it.isWhitespace() }
+        ) {
+            return emptyList()
+        }
+        return deferredFromDictionary(
+            inputLength = input.length,
+            commonPrefixListString = listOf(input.convertFullWidthToHalfWidth()),
+            yomiTrie = symbolYomiTrie,
+            tokenArray = symbolTokenArray,
+            tangoTrie = symbolTangoTrie,
+            succinctBitVectorLBSYomi = symbolSuccinctBitVectorLBSYomi,
+            succinctBitVectorIsLeafYomi = symbolSuccinctBitVectorIsLeafYomi,
+            succinctBitVectorTokenArray = symbolSuccinctBitVectorTokenArray,
+            succinctBitVectorTangoLBS = symbolSuccinctBitVectorTangoLBS,
+            type = 21,
+        )
+    }
+
     private fun deferredFromDictionary(
+        inputLength: Int,
         commonPrefixListString: List<String>,
         yomiTrie: LOUDSWithTermId,
         tokenArray: TokenArray,
@@ -6926,10 +6914,11 @@ class KanaKanjiEngine {
                             )
                         },
                         type = type,
-                        length = yomi.length.toUByte(),
+                        length = inputLength.coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
                         score = wordCost.toInt(),
                         leftId = tokenArray.leftIds[posTableIndex.toInt()],
-                        rightId = tokenArray.rightIds[posTableIndex.toInt()]
+                        rightId = tokenArray.rightIds[posTableIndex.toInt()],
+                        fullLength = inputLength,
                     ).withSymbolWidthType()
                 )
             }

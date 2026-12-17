@@ -571,6 +571,115 @@ class KanaKanjiConversionSessionParityTest {
     }
 
     @Test
+    fun fullWidthBracketsReturnRelatedSymbolCandidatesInEveryJapaneseMode() = runBlocking {
+        val expectedByInput = mapOf(
+            "（" to listOf("（", "(", "「", "『", "【", "［", "〈", "《"),
+            "）" to listOf("）", ")", "」", "』", "】", "］", "〉", "》"),
+            "［" to listOf("［", "[", "（", "「"),
+            "］" to listOf("］", "]", "）", "」"),
+        )
+        val modes = listOf(
+            CandidateQueryMode.NO_TAB_DEFAULT,
+            CandidateQueryMode.PREDICTION,
+            CandidateQueryMode.CONVERSION,
+        )
+
+        for (backend in ConversionBackend.entries) {
+            val session = KanaKanjiConversionSession(engine, backend)
+            try {
+                for ((input, expectedSymbols) in expectedByInput) {
+                    for (bunsetsu in listOf(false, true)) {
+                        val mergedStringsByMode = LinkedHashMap<CandidateQueryMode, List<String>>()
+                        for (mode in modes) {
+                            val result = session.query(request(input, mode, bunsetsu))
+                            val merged = CandidateDisplayMerger.merge(result.candidates)
+                            val strings = merged.map { it.string }
+                            val context = "$backend/input=$input/mode=$mode/bunsetsu=$bunsetsu -> $strings"
+                            for (expected in expectedSymbols) {
+                                assertTrue("Missing '$expected' for $context", expected in strings)
+                            }
+                            assertTrue(
+                                "All symbol candidates must preserve input length for $context",
+                                result.candidates.all { it.effectiveLength == input.length },
+                            )
+                            mergedStringsByMode[mode] = strings
+                        }
+                        assertEquals(
+                            "PREDICTION must match NO_TAB_DEFAULT for $backend/input=$input/bunsetsu=$bunsetsu",
+                            mergedStringsByMode.getValue(CandidateQueryMode.NO_TAB_DEFAULT),
+                            mergedStringsByMode.getValue(CandidateQueryMode.PREDICTION),
+                        )
+                    }
+                }
+
+                // Exact bracket symbols still appear in PREDICTION when completion settings are OFF
+                // as long as showSymbolCandidates remains ON.
+                val completionOffConfig = PredictionConfig(
+                    japanesePredictionEnabled = false,
+                    symbolEmojiEnabled = false,
+                    showSymbolCandidates = true,
+                )
+                for (input in listOf("（", "）")) {
+                    for (bunsetsu in listOf(false, true)) {
+                        val result = session.query(
+                            request(input, CandidateQueryMode.PREDICTION, bunsetsu)
+                                .copy(predictionConfig = completionOffConfig),
+                        )
+                        val expectedHalf = if (input == "（") "(" else ")"
+                        assertTrue(
+                            "$backend/input=$input/bunsetsu=$bunsetsu expected $expectedHalf",
+                            result.candidates.any { it.string == expectedHalf },
+                        )
+                    }
+                }
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    @Test
+    fun fullWidthBracketsRespectShowSymbolCandidatesSettingAndInputLength() = runBlocking {
+        val session = KanaKanjiConversionSession(engine, ConversionBackend.LEGACY)
+        val hiddenConfig = PredictionConfig(showSymbolCandidates = false)
+        try {
+            for (mode in listOf(
+                CandidateQueryMode.NO_TAB_DEFAULT,
+                CandidateQueryMode.PREDICTION,
+                CandidateQueryMode.CONVERSION,
+            )) {
+                for (bunsetsu in listOf(false, true)) {
+                    val open = session.query(
+                        request("（", mode, bunsetsu).copy(predictionConfig = hiddenConfig),
+                    )
+                    assertFalse(
+                        "$mode/bunsetsu=$bunsetsu should hide related open brackets",
+                        open.candidates.any { it.string == "(" || it.string == "「" },
+                    )
+
+                    val close = session.query(
+                        request("）", mode, bunsetsu).copy(predictionConfig = hiddenConfig),
+                    )
+                    assertFalse(
+                        "$mode/bunsetsu=$bunsetsu should hide related close brackets",
+                        close.candidates.any { it.string == ")" || it.string == "」" },
+                    )
+
+                    // NFKC-expanding symbols (e.g. "…" -> "...") must still report input length (1),
+                    // not the expanded NFKC string length (3), so tail filtering stays consistent.
+                    val ellipsis = session.query(request("…", mode, bunsetsu))
+                    assertTrue(
+                        "$mode/bunsetsu=$bunsetsu ellipsis effectiveLength must match input length",
+                        ellipsis.candidates.all { it.effectiveLength == 1 },
+                    )
+                }
+            }
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun cancelledInPlaceAppendIsDiscardedBeforeNextRequest() = runBlocking {
         val localEngine = TestEngineFactory.create()
         val repository = mock<UserDictionaryRepository>()
