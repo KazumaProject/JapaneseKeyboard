@@ -13,6 +13,7 @@ import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService
+import com.kazumaproject.markdownhelperkeyboard.ime_service.inflateVoiceView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
@@ -1464,6 +1465,167 @@ class VoiceKeyboardSpaceConversionTest {
         assertTrue(
             "Expected at least one cat emoji candidate when showEmojiCandidates=true, got $candidatesWithEmoji",
             candidatesWithEmoji.any { it in catEmojis },
+        )
+    }
+
+    @Test
+    fun languageToggleJpToEnWhileListeningAndHenkanCommitsSelectedConversion() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : BaseInputConnection(View(ApplicationProvider.getApplicationContext()), false) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+
+            override fun finishComposingText(): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+
+        @Suppress("UNCHECKED_CAST")
+        val inputFlow = getField(service, "_inputString") as MutableStateFlow<String>
+        inputFlow.value = "きょう"
+        val adapter = SuggestionAdapter().apply {
+            suggestions = listOf(
+                Candidate(string = "今日", type = 1, length = 3u, score = 100, yomi = "きょう", fullLength = 3),
+                Candidate(string = "京", type = 1, length = 3u, score = 110, yomi = "きょう", fullLength = 3),
+            )
+        }
+        setField(service, "suggestionAdapter", adapter)
+        (getField(service, "isHenkan") as AtomicBoolean).set(true)
+        setField(service, "suggestionClickNum", 1)
+
+        val mockController = Mockito.mock(SystemVoiceInputSessionController::class.java)
+        Mockito.`when`(mockController.isActive).thenReturn(true)
+        setField(service, "systemVoiceInputSessionController", mockController)
+
+        val voiceView = VoiceKeyboardView(themedCtx)
+        IMEService::class.java
+            .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, voiceView)
+
+        voiceView.listener!!.onLanguageToggleClick()
+
+        assertEquals("en-US", getField(service, "voiceKeyboardLanguage"))
+        assertFalse((getField(service, "isHenkan") as AtomicBoolean).get())
+        assertEquals("", inputFlow.value)
+        assertEquals(
+            "Expected converted kanji '今日' (not raw 'きょう') to be committed once on JP->EN toggle while listening",
+            listOf("今日"),
+            committed,
+        )
+    }
+
+    @Test
+    fun languageToggleJpToEnWhileListeningAndHenkanStaysSyncedWhenRestartReturnsEarly() {
+        val committed = mutableListOf<String>()
+        val fakeIc = object : BaseInputConnection(View(ApplicationProvider.getApplicationContext()), false) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+
+            override fun finishComposingText(): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        // Leave mainLayoutBinding null so startVoiceInput() is skipped after cancelVoiceInput().
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as MutableStateFlow<TenKeyQWERTYMode>
+        modeFlow.value = TenKeyQWERTYMode.Voice
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+
+        @Suppress("UNCHECKED_CAST")
+        val inputFlow = getField(service, "_inputString") as MutableStateFlow<String>
+        inputFlow.value = "かがく"
+        val adapter = SuggestionAdapter().apply {
+            suggestions = listOf(
+                Candidate(string = "科学", type = 1, length = 3u, score = 100, yomi = "かがく", fullLength = 3),
+                Candidate(string = "化学", type = 1, length = 3u, score = 101, yomi = "かがく", fullLength = 3),
+            )
+        }
+        setField(service, "suggestionAdapter", adapter)
+        (getField(service, "isHenkan") as AtomicBoolean).set(true)
+        setField(service, "suggestionClickNum", 2)
+
+        val mockController = Mockito.mock(SystemVoiceInputSessionController::class.java)
+        Mockito.`when`(mockController.isActive).thenReturn(true)
+        setField(service, "systemVoiceInputSessionController", mockController)
+
+        val voiceView = VoiceKeyboardView(themedCtx)
+        IMEService::class.java
+            .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, voiceView)
+
+        voiceView.listener!!.onLanguageToggleClick()
+
+        assertEquals("en-US", getField(service, "voiceKeyboardLanguage"))
+        assertFalse((getField(service, "isHenkan") as AtomicBoolean).get())
+        assertEquals("", inputFlow.value)
+        assertEquals(listOf("化学"), committed)
+    }
+
+    @Test
+    fun clearPreeditAndConversionStateResetsVoiceDrawablesForTailOnlyPreedit() {
+        val fakeIc = object : BaseInputConnection(View(ApplicationProvider.getApplicationContext()), false) {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = true
+        }
+        val themedCtx = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        val service = createAttachedService(themedCtx, fakeIc)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themedCtx))
+        setField(service, "mainLayoutBinding", mainBinding)
+        val voiceView = mainBinding.inflateVoiceView()
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+
+        @Suppress("UNCHECKED_CAST")
+        val inputFlow = getField(service, "_inputString") as MutableStateFlow<String>
+        @Suppress("UNCHECKED_CAST")
+        val tailRef = getField(service, "stringInTail") as java.util.concurrent.atomic.AtomicReference<String>
+        inputFlow.value = ""
+        tailRef.set("あ")
+
+        val updateDrawables = IMEService::class.java
+            .getDeclaredMethod("updateVoiceKeyboardKeyDrawables")
+            .apply { isAccessible = true }
+        updateDrawables.invoke(service)
+
+        val isSpaceConvField = VoiceKeyboardView::class.java
+            .getDeclaredField("spaceConversionMode")
+            .apply { isAccessible = true }
+        assertTrue(
+            "Expected voice Space key to be in conversion mode for tail-only preedit",
+            isSpaceConvField.getBoolean(voiceView),
+        )
+
+        val clearMethod = IMEService::class.java
+            .getDeclaredMethod("clearPreeditAndConversionState", Function0::class.java)
+            .apply { isAccessible = true }
+        clearMethod.invoke(service, {})
+
+        assertEquals("", tailRef.get())
+        assertFalse(
+            "Expected voice Space key conversion mode to clear after tail-only preedit reset",
+            isSpaceConvField.getBoolean(voiceView),
         )
     }
 
