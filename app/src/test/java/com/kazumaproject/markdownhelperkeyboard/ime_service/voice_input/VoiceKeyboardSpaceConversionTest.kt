@@ -6,8 +6,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputConnection
+import androidx.preference.ListPreference
 import androidx.preference.PreferenceManager
-import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
@@ -151,11 +151,15 @@ class VoiceKeyboardSpaceConversionTest {
         )
 
         assertFalse(ImePreferencesSnapshot.from(AppPreference).deleteKeyHighLight)
+        // Opening the old common settings screen wrote true even without a user action.
+        PreferenceManager.getDefaultSharedPreferences(context).edit()
+            .putBoolean("henkan_delete_key_action_preference", true)
+            .apply()
+        assertFalse(ImePreferencesSnapshot.from(AppPreference).deleteKeyHighLight)
         val screen = PreferenceManager(context).inflateFromResource(context, R.xml.pref_common_legacy, null)
-        val toggle = requireNotNull(
-            screen.findPreference<SwitchPreferenceCompat>("henkan_delete_key_action_preference"),
-        )
-        assertFalse(toggle.isChecked)
+        val action = requireNotNull(screen.findPreference<ListPreference>("henkan_delete_tap_action"))
+        assertEquals("cancel", action.value)
+        assertEquals(context.getString(R.string.henkan_delete_tap_cancel), action.summary)
         setField(service, "deleteKeyHighLight", ImePreferencesSnapshot.from(AppPreference).deleteKeyHighLight)
 
         keys.onSpaceClick()
@@ -174,7 +178,8 @@ class VoiceKeyboardSpaceConversionTest {
         assertFalse(converting.get())
         assertEquals("科学", editor.editable.toString())
 
-        toggle.isChecked = true
+        action.setValueIndex(1)
+        assertEquals(context.getString(R.string.henkan_delete_tap_previous), action.summary)
         val optedIn = ImePreferencesSnapshot.from(AppPreference)
         assertTrue(optedIn.deleteKeyHighLight)
         setField(service, "deleteKeyHighLight", optedIn.deleteKeyHighLight)
@@ -187,6 +192,8 @@ class VoiceKeyboardSpaceConversionTest {
         assertTrue(keys.onDeleteLongPress())
         assertFalse(converting.get())
         assertEquals("科学", input.value)
+        action.setValueIndex(0)
+        assertFalse(ImePreferencesSnapshot.from(AppPreference).deleteKeyHighLight)
         assertFalse(keys.onDeleteLongPress())
         keys.onDeleteStep()
         assertEquals("科", input.value)

@@ -21,7 +21,9 @@ class SettingJapaneseSearchTest {
         val context = base.createConfigurationContext(Configuration(base.resources.configuration).apply { setLocale(Locale.JAPANESE) })
         val queries = mapOf(
             "フリック・トグル入力" to "flick_input_only_preference",
-            "候補ハイライト時の削除キー動作" to "henkan_delete_key_action_preference",
+            "候補ハイライト時の削除キー動作" to "henkan_delete_tap_action",
+            "候補選択中の削除キーで前の候補に戻す" to "henkan_delete_tap_action",
+            "変換解除" to "henkan_delete_tap_action",
             "日本語の予測変換" to "japanese_prediction_enable_preference",
             "キー・変換候補の文字サイズ" to "keyboard_key_letter_size_fragment_preference",
         )

@@ -215,9 +215,9 @@
     <string name="type_null_input_behavior_default">デフォルト（直接入力）</string>
     <string name="type_null_input_behavior_direct_commit">常に直接入力</string>
     <string name="type_null_input_behavior_composing_text">ComposingText を使う</string>
-    <string name="henkan_delete_key_action_title">候補選択中の削除キーで前の候補に戻す</string>
-    <string name="henkan_delete_key_action_summary_on">削除キー長押し：ハイライト解除\n削除キータップ：選択位置を1つ前に戻す</string>
-    <string name="henkan_delete_key_action_summary_off">削除キータップ：ハイライト解除</string>
+    <string name="henkan_delete_key_action_title">変換中に削除キーをタップしたとき</string>
+    <string name="henkan_delete_tap_previous">前の候補に戻る（変換を取り消すには長押し）</string>
+    <string name="henkan_delete_tap_cancel">変換を取り消して元の文字に戻す（標準）</string>
 
     <string name="category_function_title">機能</string>
     <string name="category_flick_input_title">フリック入力</string>

@@ -595,7 +595,9 @@ object AppPreference {
     private val SUMIRE_LAST_INPUT_MODE_SAVED_AT_EPOCH_MILLIS_PREFERENCE =
         Pair("sumire_last_input_mode_saved_at_epoch_millis_preference", 0L)
 
-    private val DELETE_KEY_HIGH_LIGHT = Pair("henkan_delete_key_action_preference", false)
+    // Older settings screens persisted true even when the user never enabled the switch.
+    // Only an explicit choice in the new list should enable previous-candidate navigation.
+    private val HENKAN_DELETE_TAP_ACTION = Pair("henkan_delete_tap_action", "cancel")
     private val CUSTOM_KEYBOARD_SUGGESTION_PREFERENCE =
         Pair("custom_keyboard_suggestion_preference", true)
     private val CUSTOM_KEYBOARD_INPUT_IN_EMPTY_AREAS_PREFERENCE =
@@ -3089,11 +3091,11 @@ object AppPreference {
                 value.coerceIn(MIN_LIVE_CONVERSION_CANDIDATE_YOMI_SIZE, MAX_LIVE_CONVERSION_CANDIDATE_YOMI_SIZE))
         }
 
-    var delete_key_high_light_preference: Boolean?
-        get() = preferences.getBoolean(DELETE_KEY_HIGH_LIGHT.first, DELETE_KEY_HIGH_LIGHT.second)
-        set(value) = preferences.edit {
-            it.putBoolean(DELETE_KEY_HIGH_LIGHT.first, value ?: DELETE_KEY_HIGH_LIGHT.second)
-        }
+    val deleteTapSelectsPreviousCandidate: Boolean
+        get() = preferences.getString(
+            HENKAN_DELETE_TAP_ACTION.first,
+            HENKAN_DELETE_TAP_ACTION.second,
+        ) == "previous"
 
     var custom_keyboard_suggestion_preference: Boolean?
         get() = preferences.getBoolean(

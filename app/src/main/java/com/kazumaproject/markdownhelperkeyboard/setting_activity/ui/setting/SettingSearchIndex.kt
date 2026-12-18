@@ -43,7 +43,7 @@ object SettingSearchIndex {
         "external_mozc_prediction_enable_preference" to "外部Mozc辞書",
         "flick_input_only_preference" to "フリック・トグル入力",
         "floating_cursor_enabled" to "カーソル・トラックパッドフロート",
-        "henkan_delete_key_action_preference" to "候補ハイライト時の削除キー動作",
+        "henkan_delete_tap_action" to "候補選択中の削除キーで前の候補に戻す",
         "hide_candidate_password_preference" to "パスワード入力時の変換候補",
         "incremental_conversion_session_preference" to "セッション型変換エンジン",
         "japanese_prediction_enable_preference" to "日本語の予測変換",
@@ -91,6 +91,10 @@ object SettingSearchIndex {
     )
 
     private val extraKeywordsByKey = mapOf(
+        "henkan_delete_tap_action" to listOf(
+            "候補ハイライト時の削除キー動作", "変換解除", "変換モード", "変換を取り消す", "長押し", "前の候補",
+            "cancel conversion", "previous candidate", "long press",
+        ),
         "candidate_fullscreen_button_visibility_preference" to listOf(
             "fullscreen", "full screen", "expand", "button", "arrow", "candidate",
             "全画面", "展開", "ボタン", "矢印", "下矢印", "候補一覧", "変換候補", "切り替え",
