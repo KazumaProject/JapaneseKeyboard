@@ -1,6 +1,6 @@
 <p align="center"><a href="#english">English</a>　·　<a href="docs/keyboards.md">キーボード一覧</a>　·　<a href="docs/features.md">変換と入力補正</a>　·　<a href="CONTRIBUTING.md">貢献について</a></p>
 
-<a href="https://github.com/user-attachments/assets/37a537d4-989f-41aa-9495-3223da8f8db3"><img src="https://github.com/user-attachments/assets/8736be87-8c75-472c-bb8e-fb6dcd043fe6" width="100%" alt="スミレ 日本語キーボード。す・み・れとフリック入力して、候補から「スミレ」を確定する様子"></a>
+<p align="center"><img src="https://github.com/user-attachments/assets/8736be87-8c75-472c-bb8e-fb6dcd043fe6" width="100%" alt="スミレ 日本語キーボード。す・み・れとフリック入力して、候補から「スミレ」を確定する様子"></p>
 
 <p align="center"><strong>スミレは、オフラインで使える Android 向け日本語キーボードです。</strong><br><a href="https://github.com/user-attachments/assets/37a537d4-989f-41aa-9495-3223da8f8db3">「すみれ」をフリック入力する動画を見る（6秒）</a></p>
 
