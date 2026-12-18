@@ -1,103 +1,26 @@
-# Sumire (スミレ) — The Privacy-First Japanese Keyboard
+<p align="center"><a href="#english">English</a>　·　<a href="docs/keyboards.md">キーボード一覧</a>　·　<a href="docs/features.md">変換と入力補正</a>　·　<a href="CONTRIBUTING.md">貢献について</a></p>
 
-<p align="center">
-  <img src="images/demo.gif" width="250" alt="Sumire typing demo"/>
-</p>
-<h3 align="center">Your Keys, Your Data, Your Style.</h3>
-<p align="center">あなたの手に、プライバシーと自由を。</p>
+<a href="https://github.com/user-attachments/assets/37a537d4-989f-41aa-9495-3223da8f8db3"><img src="https://github.com/user-attachments/assets/8736be87-8c75-472c-bb8e-fb6dcd043fe6" width="100%" alt="スミレ 日本語キーボード。す・み・れとフリック入力して、候補から「スミレ」を確定する様子"></a>
 
-<p align="center">
-  <a href="https://play.google.com/store/apps/details?id=com.kazumaproject.markdownhelperkeyboard"><img alt="Google Play で手に入れよう" src="https://cdn.rawgit.com/steverichey/google-play-badge-svg/master/img/ja_get.svg" height="60"></a>
-  <a href="https://f-droid.org/packages/com.kazumaproject.markdownhelperkeyboard.lite.fdroid/"><img src="https://img.shields.io/f-droid/v/com.kazumaproject.markdownhelperkeyboard.lite.fdroid?style=for-the-badge&logo=fdroid" alt="F-Droid release"></a>
-  <a href="https://github.com/KazumaProject/JapaneseKeyboard/releases"><img src="https://img.shields.io/github/v/release/KazumaProject/JapaneseKeyboard?style=for-the-badge" alt="GitHub release"></a>
-</p>
+<p align="center"><strong>スミレは、オフラインで使える Android 向け日本語キーボードです。</strong><br><a href="https://github.com/user-attachments/assets/37a537d4-989f-41aa-9495-3223da8f8db3">「すみれ」をフリック入力する動画を見る（6秒）</a></p>
 
+<p align="center"><a href="https://play.google.com/store/apps/details?id=com.kazumaproject.markdownhelperkeyboard"><img src="https://github.com/user-attachments/assets/21621e37-e1d4-4295-9852-27b191c0e39f" width="29%" alt="Google Play"></a>&nbsp; <a href="https://f-droid.org/packages/com.kazumaproject.markdownhelperkeyboard.lite.fdroid/"><img src="https://github.com/user-attachments/assets/f7d73b87-6819-4d50-8e79-7cde520d2174" width="29%" alt="F-Droid Lite"></a>&nbsp; <a href="https://github.com/KazumaProject/JapaneseKeyboard/releases"><img src="https://github.com/user-attachments/assets/06a4e1ba-265d-49bb-99a5-369485b30f4c" width="29%" alt="GitHub Releases"></a></p>
 
-<p align="center">
-  <a href="https://github.com/KazumaProject/JapaneseKeyboard/actions/workflows/android.yml"><img src="https://github.com/KazumaProject/JapaneseKeyboard/actions/workflows/android.yml/badge.svg" alt="Android CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License"></a>
-  <img src="https://img.shields.io/badge/minSdk-24-blue" alt="minSdk 24">
-  <img src="https://img.shields.io/badge/targetSdk-36-blue" alt="targetSdk 36">
-</p>
+## はじめ方
 
----
+1. **インストール**　上のリンクからスミレを入れます。F-Droid では Lite 版を配布しています。
+2. **有効にする**　スミレを開き、**設定に進む** をタップして、キーボードの一覧でスミレをオンにします。
+3. **入力する**　文字入力欄を開き、キーボードの切り替えボタンからスミレを選びます。
 
-* [🗾 **日本語**](#日本語)
-* [🌐 **English**](#english)
+## スミレを知る
 
----
+| ガイド | 内容 |
+| :--- | :--- |
+| [キーボード一覧](docs/keyboards.md) | 9種類のキーボードを GIF で見比べる |
+| [日本語変換と入力補正](docs/features.md) | Nazuna、フリックの誤字補正、濁点・小文字の省略補正 |
 
-## 日本語
-
-### 📜 コンセプト
-
-Sumireは、**プライバシーを絶対に妥協しない**
-という哲学から生まれた日本語入力キーボードです。あなたの思考や会話が、意図せず第三者に渡るべきではありません。すべての変換処理をデバイス内で完結させることで、100%のオフライン動作を実現しました。
-
-オープンソースの`mozc`エンジンを基盤としながら、**強力なユーザー辞書**、**便利な定型文**、そして**自由なキーボード定義**といった高度なパーソナライズ機能を追加し、書くことそのものを、あなただけの体験にすることを目指しています。
-
-### ✨ 主な特徴
-
-* 🔒 **完全オフライン保証**
-  `INTERNET`権限を要求せず、入力と変換を端末内で処理します。
-
-* 🧠 **高性能な変換エンジン**
-  Google日本語入力のコアである`mozc`の大規模辞書を搭載。文脈を読んだ高精度な変換を実現します。
-
-* 📖 **強力なユーザー辞書**
-  登録した単語を前方一致でスムーズに予測変換。インポート/エクスポート対応で、辞書のバックアップや移行も自由自在です。
-
-* 📋 **便利な定型文（スニペット）**
-  メールアドレスや挨拶など、よく使う文章を「読み」で全文一致呼び出し。インポート/エクスポートにも対応しています。
-
-* 🎨 **究極のカスタマイズ**
-  ユーザー自身がキー配列を定義できるカスタムキーボード機能を搭載。あなただけのキーボードを作成できます。
-
-* 📱 **モダンな設計**
-  Kotlinでフルスクラッチ開発。Jetpackライブラリによる最適化で、軽快な動作と滑らかなUIを実現。タブレット端末にも対応しています。
-
-### 📷 スクリーンショット
-
-<p align="center">
-  <b>通常表示 (ライト/ダーク)</b><br>
-  <img src="images/keyboard-light.png" width="200" alt="ライトテーマ"/>
-  <img src="images/keyboard-dark.png" width="200" alt="ダークテーマ"/>
-</p>
-<p align="center">
-  <b>QWERTYレイアウトと絵文字</b><br>
-  <img src="images/qwerty_light.png" width="200" alt="QWERTY Light"/>
-  <img src="images/qwerty_dark.png" width="200" alt="QWERTY Dark"/>
-</p>
-<p align="center">
-  <b>タブレット表示</b><br>
-  <img src="images/tablet_light_j.png" width="200" alt="Tablet Light"/>
-  <img src="images/tablet_dark_j.png" width="200" alt="Tablet Dark"/>
-</p>
-
-### 🚀 クイックスタート
-
-1. 上記 **Google Play**
-   バッジ、[F-Droid](https://f-droid.org/packages/com.kazumaproject.markdownhelperkeyboard.lite.fdroid/)、
-   または[リリースページ](https://github.com/KazumaProject/JapaneseKeyboard/releases)
-   からインストールします。F-Droid 版は `zenz` と `gemma` を含まない Lite 版です。
-2. Androidの **設定 → システム → 言語と入力 → 画面キーボード** を開き、「**Sumire**」を有効にします。
-3. 文字入力欄を長押し、またはキーボード切替アイコンをタップして「**Sumire**」を選択します。
-
-### ⌨️ 入力モードと表示モード
-
-`IMEService` では、入力モードと表示モードを分けて扱っています。入力モードは設定から表示順を変更できます。
-
-| モード | 説明 |
-|:--|:--|
-| TenKey | 日本語かな入力向けの標準テンキーです。フリック/トグル入力、変換、候補表示に対応します。 |
-| 50音キーボード | 端末種別を問わず選択できる日本語50音配列です。新規インストールしたタブレットでは既定の日本語配列として使用されます。 |
-| Sumire キーボード | スミレ独自のカスタムレイアウトです。ひらがな、英字、記号のレイアウトを切り替えられ、キー配置や入力スタイルも設定できます。 |
-| QWERTY 英語 | 英字入力向けの QWERTY レイアウトです。英語入力、記号/数字レイアウト、Shift、ポップアップ表示に対応します。 |
-| QWERTY ローマ字 | QWERTY 配列で日本語を入力するローマ字入力モードです。日本語変換候補と組み合わせて使えます。 |
-| カスタムキーボード | ユーザーが作成したキーボード配列を読み込むモードです。複数レイアウトの切り替え、フリック、ローマ字変換、定型文字列の入力に対応します。 |
-| フローティング | キーボードを画面下部に固定せず、独立したフローティングウィンドウとして表示できます。位置は保存され、通常の候補表示や入力処理と組み合わせて使えます。 |
-
-### ∑ 数式候補
+<details>
+<summary>数式を入力する</summary>
 
 「設定 → 計算・単位換算候補 → 数式候補を表示」を有効にすると、入力中の簡易記法や LaTeX 数式を候補欄で組版できます。通常の候補の後、全角候補の前に同じ数式の `[文字]` と `[TeX]` を表示し、タップするとそれぞれ Unicode 文字列または `$` のない正規化 LaTeX ソースを確定します。自動確定や自動置換は行いません。
 
@@ -107,12 +30,12 @@ Sumireは、**プライバシーを絶対に妥協しない**
 | `1/2` | `½` | `\frac{1}{2}` |
 | `sqrt(x^2+y^2)` | `√(x²+y²)` | `\sqrt{x^{2}+y^{2}}` |
 
-### ⚙️ ユーザー設定
-
-以下は `pref_*.xml` に定義されている設定項目です。保存値の初期値は `AppPreference.kt` を優先し、値を保存しない画面遷移や実行系の項目は「画面/操作」としています。`Zenz` と `Gemma` の設定は、これらを含む Full 版で表示されます。
+</details>
 
 <details>
-<summary>設定一覧を開く</summary>
+<summary>設定一覧</summary>
+
+「画面/操作」は設定画面を開いたり操作を実行したりする項目です。Zenz と Gemma の設定は Full 版で表示されます。
 
 #### 共通
 
@@ -275,7 +198,16 @@ Sumireは、**プライバシーを絶対に妥協しない**
 
 </details>
 
-### 🛠️ 開発者向け
+## フィードバック
+
+**現在、プルリクエスト（PR）は受け付けていません。**
+
+不具合の報告や機能の提案は [Issues](https://github.com/KazumaProject/JapaneseKeyboard/issues) へお寄せください。[投稿ガイドを読む →](CONTRIBUTING.md)
+
+## プロジェクト情報
+
+<details>
+<summary>ビルド手順と配布版の違い</summary>
 
 #### ビルド環境
 
@@ -329,9 +261,9 @@ zenzModelAssetName=ggml-model-Q5_K_M.gguf
 
 このプロジェクトでは `edition` と `channel` の 2 軸で APK を出し分けます。
 
-- `fullStandard`: 既定の全部入り版。`zenz` と `gemma` を含みます
-- `liteStandard`: 軽量版。`zenz` と `gemma` を含みません
-- `liteFdroid`: F-Droid 向け軽量版。`zenz` と `gemma` を含みません
+- `fullStandard`: 既定の全部入り版。Nazuna、Zenz、Gemma を含みます
+- `liteStandard`: 軽量版。Nazuna、Zenz、Gemma を含みません
+- `liteFdroid`: F-Droid 向け軽量版。Nazuna、Zenz、Gemma を含みません
 
 `fullFdroid` は意図的に無効化しています。
 
@@ -359,13 +291,10 @@ zenzModelAssetName=ggml-model-Q5_K_M.gguf
 
 生成物は `app/build/outputs/apk/<variant>/...` に出力されます。GitHub Actions の release workflow でも同じ 3 バリアントを tag push 時にビルドします。
 
-### 🤝 貢献するには
+</details>
 
-このプロジェクトはオープンソースです。バグ報告、機能提案、そしてプルリクエストを心から歓迎します。
-貢献していただける方は、まず **[Issues](https://github.com/KazumaProject/JapaneseKeyboard/issues)**
-を検索し、同様の課題が議論されていないかご確認ください。
-
-### 🏗️ アーキテクチャ
+<details>
+<summary>変換の仕組み</summary>
 
 キー入力から候補表示までの処理フローは以下の通りです。コアな変換ロジックは、LOUDSトライ木辞書とN-gram言語モデルに基づいています。
 
@@ -382,11 +311,17 @@ zenzModelAssetName=ggml-model-Q5_K_M.gguf
 
 詳細は[DeepWikiの技術ドキュメント](https://deepwiki.com/KazumaProject/JapaneseKeyboard)をご参照ください。
 
-### 🔐 プライバシーとセキュリティ
+</details>
 
-* **ネットワーク権限なし**: `AndroidManifest.xml`に`INTERNET`権限は含まれていません。音声入力では、端末側の音声認識を使うときにマイク権限を利用します。
+<details>
+<summary>プライバシーとセキュリティ</summary>
 
-### 📝 謝辞
+スミレは Android の `INTERNET` 権限を要求しません。端末の音声認識を使う場合はマイク権限を使用します。脆弱性の報告先は[セキュリティポリシー](SECURITY.md)をご覧ください。
+
+</details>
+
+<details>
+<summary>謝辞とライセンス</summary>
 
 本プロジェクトは、以下の素晴らしい技術や資料に支えられています。
 
@@ -395,99 +330,34 @@ zenzModelAssetName=ggml-model-Q5_K_M.gguf
 * 書籍『[日本語入力を支える技術](https://www.amazon.co.jp/dp/4774149934)』
 * その他多数のオープンソースライブラリ
 
-### 📄 ライセンス
+### ライセンス
 
 ライセンス・出典・通知原文の一覧は [ライセンス情報ドキュメント](docs/licenses/README.md) を参照してください。
 
 **MIT License** © 2024 Kazuma Naka — 詳細は [`LICENSE`](LICENSE) ファイルをご覧ください。
 
------
+</details>
+
+---
 
 ## English
 
-### 📜 Philosophy
+**Sumire is an offline Japanese keyboard for Android.** Type kana with flick gestures or use a QWERTY layout for romaji. Japanese text conversion runs on your device.
 
-Sumire is a Japanese keyboard built on a single, uncompromising philosophy: **absolute privacy**.
-Your thoughts and conversations should never be an asset for third parties. We achieve 100% offline
-functionality by ensuring every process, from keystroke to candidate conversion, happens entirely on
-your device.
+### Get started
 
-Built on the open-source `mozc` engine, Sumire enhances the writing experience with advanced
-personalization features like a **powerful user dictionary**, **convenient snippets**, and **fully
-customizable keyboard layouts**, aiming to make typing a truly personal experience.
+1. Install Sumire from [Google Play](https://play.google.com/store/apps/details?id=com.kazumaproject.markdownhelperkeyboard), [F-Droid (Lite)](https://f-droid.org/packages/com.kazumaproject.markdownhelperkeyboard.lite.fdroid/), or [GitHub Releases](https://github.com/KazumaProject/JapaneseKeyboard/releases).
+2. Open Sumire and follow the prompt to enable it in Android’s keyboard settings.
+3. Tap a text field and choose Sumire from the keyboard switcher.
 
-### ✨ Key Features
+Save names in your personal dictionary, assign shortcuts to snippets, or create a custom layout. You can also move the floating keyboard within easy reach.
 
-* 🔒 **100% Offline & Secure**
-  Works without the `INTERNET` permission, so keyboard input is processed on device.
+[Keyboard demos (Japanese)](docs/keyboards.md) · [Nazuna and input correction (Japanese)](docs/features.md)
 
-* 🧠 **Powerful Conversion Engine**
-  Powered by the large-scale dictionary from `mozc` (the core of Google's Japanese IME) for highly
-  accurate, context-aware predictions.
+### Feedback
 
-* 📖 **Powerful User Dictionary**
-  Get predictive suggestions for your registered words via forward-matching search. Full
-  import/export support gives you complete control over your dictionary.
+**We are currently not accepting pull requests.** Please use [Issues](https://github.com/KazumaProject/JapaneseKeyboard/issues) for bug reports and feature requests. [Read the posting guide →](CONTRIBUTING.md)
 
-* 📋 **Convenient Snippets**
-  Instantly insert frequently used phrases, email addresses, or greetings using an exact-match
-  trigger word. Also supports import/export.
+Sumire does not request the Android `INTERNET` permission. The device speech recognizer requires microphone access. For security issues, follow the [security policy](SECURITY.md).
 
-* 🎨 **Ultimate Customization**
-  Go beyond themes. Adjust key height and sensitivity, and even create your own fully custom
-  keyboard layouts to perfectly match your typing style.
-
-* 📱 **Modern by Design**
-  Developed in Kotlin from the ground up and optimized with Jetpack libraries for a smooth, fast,
-  and responsive UI. It's also optimized for tablets and foldables.
-
-* ∑ **Formula Candidates**
-  Recognizes shorthand and a supported LaTeX subset, renders formulas in the candidate strip, and
-  offers separate Unicode (`[Text]`) and normalized bare LaTeX (`[TeX]`) candidates. Formula
-  candidates appear after ordinary candidates and before full-width candidates when present.
-  They are opt-in through the calculator and unit-conversion settings and never commit automatically.
-
-### 🚀 Quick Start
-
-1. Install from the **Google Play** badge above,
-   [F-Droid](https://f-droid.org/packages/com.kazumaproject.markdownhelperkeyboard.lite.fdroid/),
-   or from
-   the [Releases page](https://github.com/KazumaProject/JapaneseKeyboard/releases).
-2. Open Android **Settings → System → Languages & input → On-screen keyboard** and enable **"Sumire"**.
-3. Long-press any text field or tap the keyboard-switch icon and select **"Sumire"**.
-
-### 🛠️ For Developers
-
-See the Japanese section for the build environment and instructions.
-
-```bash
-git clone https://github.com/KazumaProject/JapaneseKeyboard.git
-cd JapaneseKeyboard
-./gradlew installDebug
-```
-
-### 🤝 Contributing
-
-This is an open-source project, and we welcome bug reports, feature requests, and pull requests.
-Please check the **[Issues](https://github.com/KazumaProject/JapaneseKeyboard/issues)** page to see
-if your idea is already being discussed.
-
-### 🔐 Privacy & Security
-
-* **No Network Permission**: The `AndroidManifest.xml` does not contain the `INTERNET` permission.
-  Voice input uses the microphone permission only when the device-side speech recognizer is used.
-
-### 📝 Acknowledgements
-
-This project stands on the shoulders of giants. Our thanks go to:
-
-* **The Mozc Project**: [google/mozc](https://github.com/google/mozc) (BSD-3-Clause)
-* **Classified dictionaries / 分類辞書**: Source-specific terms for the bundled categories. See [dictionary notices / 辞書ライセンス](THIRD-PARTY-NOTICES.md).
-* The book "[Gijutsu Hyoronsha](https://www.amazon.co.jp/dp/4774149934)" for its deep insights into
-  Japanese input technology.
-
-### 📄 License
-
-See [the complete license information index / ライセンス情報一覧](docs/licenses/README.md) for dictionary categories, bundled notices, dependencies and model resources.
-
-**MIT License** © 2024 Kazuma Naka — See the [`LICENSE`](LICENSE) file for details.
+[Build instructions (Japanese)](#プロジェクト情報) · [MIT License](LICENSE) · [Credits and notices](docs/licenses/README.md)
