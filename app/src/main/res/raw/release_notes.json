@@ -1,5 +1,22 @@
 [
   {
+    "versionName": "1.7.195",
+    "versionCode": 978,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.195",
+    "summary": "Tap Delete to cancel Japanese conversion after voice input.",
+    "items": [
+      {
+        "type": "fix",
+        "text": "Fixed an issue where tapping Delete could leave you in conversion mode after starting voice input from the shortcut bar."
+      },
+      {
+        "type": "improvement",
+        "text": "After this update, tapping Delete once restores the original text and keeps it editable. To go back one candidate instead, search settings for “Tapping Delete during conversion” and select “Go to the previous candidate” again."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.194",
     "versionCode": 975,
     "date": "2026-12",
@@ -38,27 +55,6 @@
       {
         "type": "fix",
         "text": "Key previews now close when the keyboard is hidden while you are holding a key on the 12-key layout."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.192",
-    "versionCode": 969,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.192",
-    "summary": "Improved voice input and conversion suggestions.",
-    "items": [
-      {
-        "type": "improvement",
-        "text": "You can now choose from more alternatives when voice input recognizes a phrase written entirely in kanji."
-      },
-      {
-        "type": "fix",
-        "text": "Continuous listening now handles pauses better, reducing restarts that could cut off the start of your next phrase."
-      },
-      {
-        "type": "fix",
-        "text": "The candidate strip stays visible when you expand suggestions to full screen. Full-width brackets and symbols appear again in the Prediction tab."
       }
     ]
   }
