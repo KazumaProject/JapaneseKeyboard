@@ -405,6 +405,16 @@
         <item>3</item>
     </string-array>
 
+    <string-array name="henkan_delete_tap_entries">
+        <item>@string/henkan_delete_tap_cancel</item>
+        <item>@string/henkan_delete_tap_previous</item>
+    </string-array>
+
+    <string-array name="henkan_delete_tap_values" translatable="false">
+        <item>cancel</item>
+        <item>previous</item>
+    </string-array>
+
     <string-array name="flick_threshold_shape_entries">
         <item>@string/flick_threshold_shape_radial</item>
         <item>@string/flick_threshold_shape_rectangular</item>

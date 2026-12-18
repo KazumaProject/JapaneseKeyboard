@@ -214,9 +214,9 @@
     <string name="type_null_input_behavior_default">Default (direct input)</string>
     <string name="type_null_input_behavior_direct_commit">Direct input</string>
     <string name="type_null_input_behavior_composing_text">Use ComposingText</string>
-    <string name="henkan_delete_key_action_title">Delete key action on highlighted candidate</string>
-    <string name="henkan_delete_key_action_summary_on">Long press Delete: Unhighlight\nTap Delete: Move selection back one place</string>
-    <string name="henkan_delete_key_action_summary_off">Tap Delete: Unhighlight</string>
+    <string name="henkan_delete_key_action_title">Tapping Delete during conversion</string>
+    <string name="henkan_delete_tap_previous">Go to the previous candidate (hold Delete to cancel conversion)</string>
+    <string name="henkan_delete_tap_cancel">Cancel conversion and restore the original text (default)</string>
     <string name="category_function_title">Features</string>
     <string name="category_flick_input_title">Flick input</string>
     <string name="category_romaji_conversion_title">Romaji Conversion</string>
