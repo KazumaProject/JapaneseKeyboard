@@ -205,9 +205,21 @@ jobs:
         # Use the release variant F-Droid builds, with no signing configuration.
         # releaseUnsigned has a different BuildConfig.BUILD_TYPE.
         run: |
-          ./gradlew clean :app:assembleLiteFdroidRelease \
-            --no-build-cache --no-configuration-cache \
-            --stacktrace --no-daemon --max-workers=1
+          set -o pipefail
+          # Retry only plugin resolution on a cold Gradle home. Keep build and test failures fatal.
+          log="$RUNNER_TEMP/fdroid-build.log"
+          for attempt in 1 2 3; do
+            if ./gradlew clean :app:assembleLiteFdroidRelease \
+              --no-build-cache --no-configuration-cache \
+              --stacktrace --no-daemon --max-workers=1 2>&1 | tee "$log"; then
+              break
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Fq 'could not resolve plugin artifact' "$log"; then
+              exit 1
+            fi
+            echo "::warning::Gradle plugin resolution failed on attempt $attempt. Retrying."
+            sleep "$((attempt * 15))"
+          done
           python3 tools/release/verify-release-source.py --revision "$GITHUB_SHA" \
             app/build/outputs/apk/liteFdroid/release/app-liteFdroid-release.apk
           python3 tools/release/verify-lite-apk.py \
