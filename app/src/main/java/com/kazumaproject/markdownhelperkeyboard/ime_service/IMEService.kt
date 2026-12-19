@@ -793,6 +793,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var cachedClipboardPreviewItem: ClipboardItem = ClipboardItem.Empty
     @Volatile
     private var cachedClipboardPreviewSensitive: Boolean = false
+    private var cachedClipboardPreviewMetadataSignature: ClipboardUtil.PrimaryClipMetadataSignature? = null
+    private var pendingClipboardPreviewMetadataSignature: ClipboardUtil.PrimaryClipMetadataSignature? = null
+    private var hasLoadedClipboardPreviewSnapshot: Boolean = false
+    private var clipboardPreviewSnapshotPending: Boolean = false
+    private var clipboardPreviewPendingTimeoutRunnable: Runnable? = null
     private val zenzModelPathMutex = Mutex()
     private var cachedZenzModelSource: String? = null
     private var cachedZenzModelSelectionVersion: String? = null
@@ -925,6 +930,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
         val requestId = clipboardPreviewRequestId.incrementAndGet()
         clipboardPreviewLoadJob?.cancel()
+        val wasPending = clipboardPreviewSnapshotPending
+        clearClipboardPreviewSnapshotPending()
+        if (wasPending) {
+            armClipboardPreviewSnapshotPending(requestId)
+        }
         ioScope.launch {
             // 同一の ClipData からコンテンツとセンシティブフラグを原子的に取得する
             // （監視用途では機密画像を履歴保存・画像プレビュー表示しないため、機密画像のみ低解像度に制限する）
@@ -934,35 +944,39 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val newItem = snapshot.item
             val isSensitive = snapshot.isSensitive
             if (newItem !is ClipboardItem.Empty && !isSensitive) {
-                clipboardMutex.withLock {
-                    // 2. DBに保存されている最新のメタデータを取得
-                    val lastSavedItem = clipboardHistoryRepository.getLatestItem()
+                runCatching {
+                    clipboardMutex.withLock {
+                        // 2. DBに保存されている最新のメタデータを取得
+                        val lastSavedItem = clipboardHistoryRepository.getLatestItem()
 
-                    // 3. 重複チェック
-                    // 最新の実データを取得して比較 (テキストのみ。画像はパス比較などで代用検討)
-                    val isDuplicate = if (lastSavedItem == null) {
-                        false
-                    } else {
-                        when {
-                            newItem is ClipboardItem.Text && lastSavedItem.itemType == ItemType.TEXT -> {
-                                // DBのpreviewではなくファイルの実体と、現在のクリップボードを比較
-                                val lastFullText = clipboardHistoryRepository.getFullText(lastSavedItem)
-                                newItem.text == lastFullText
+                        // 3. 重複チェック
+                        // 最新の実データを取得して比較 (テキストのみ。画像はパス比較などで代用検討)
+                        val isDuplicate = if (lastSavedItem == null) {
+                            false
+                        } else {
+                            when {
+                                newItem is ClipboardItem.Text && lastSavedItem.itemType == ItemType.TEXT -> {
+                                    // DBのpreviewではなくファイルの実体と、現在のクリップボードを比較
+                                    val lastFullText = clipboardHistoryRepository.getFullText(lastSavedItem)
+                                    newItem.text == lastFullText
+                                }
+
+                                else -> false // 画像の厳密な比較はコストが高いため、一旦 false
                             }
+                        }
 
-                            else -> false // 画像の厳密な比較はコストが高いため、一旦 false
+                        // 4. 重複していなければ保存
+                        if (!isDuplicate) {
+                            if (isClipboardHistoryFeatureEnabled) {
+                                Timber.d("Saving new clipboard item to file and DB.")
+                                // ここで Repository の新メソッドを呼ぶ (ファイル保存 + DB挿入)
+                                clipboardHistoryRepository.insertFromClipboard(newItem)
+                                cleanupExpiredClipboardItemsIfNeededNow()
+                            }
                         }
                     }
-
-                    // 4. 重複していなければ保存
-                    if (!isDuplicate) {
-                        if (isClipboardHistoryFeatureEnabled) {
-                            Timber.d("Saving new clipboard item to file and DB.")
-                            // ここで Repository の新メソッドを呼ぶ (ファイル保存 + DB挿入)
-                            clipboardHistoryRepository.insertFromClipboard(newItem)
-                            cleanupExpiredClipboardItemsIfNeededNow()
-                        }
-                    }
+                }.onFailure { error ->
+                    Timber.e(error, "Failed to persist clipboard history item")
                 }
             }
             // 同一スナップショットから縮小プレビューを生成し、ライブのクリップボード再読込による
@@ -970,8 +984,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val previewItem = clipboardUtil.createPreviewItem(newItem)
             withContext(Dispatchers.Main.immediate) {
                 if (clipboardPreviewRequestId.get() != requestId) return@withContext
+                clearClipboardPreviewSnapshotPending()
                 cachedClipboardPreviewItem = previewItem
                 cachedClipboardPreviewSensitive = isSensitive
+                cachedClipboardPreviewMetadataSignature = snapshot.metadataSignature
+                hasLoadedClipboardPreviewSnapshot = snapshot.metadataSignature != null
                 if (previewItem is ClipboardItem.Empty) {
                     clearSelectedTextClipboardPreviewRefresh()
                 } else {
@@ -1417,18 +1434,95 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         selectedEditorText = ""
     }
 
+    private fun clearClipboardPreviewSnapshotPending() {
+        clipboardPreviewPendingTimeoutRunnable?.let(mainHandler::removeCallbacks)
+        clipboardPreviewPendingTimeoutRunnable = null
+        clipboardPreviewSnapshotPending = false
+        pendingClipboardPreviewMetadataSignature = null
+    }
+
+    private fun armClipboardPreviewSnapshotPending(requestId: Long) {
+        clearClipboardPreviewSnapshotPending()
+        if (clipboardPreviewVisibility != true) return
+        clipboardPreviewSnapshotPending = true
+        val timeoutRunnable = Runnable {
+            if (clipboardPreviewRequestId.get() != requestId) return@Runnable
+            if (!clipboardPreviewSnapshotPending) return@Runnable
+            clipboardPreviewPendingTimeoutRunnable = null
+            clipboardPreviewSnapshotPending = false
+            refreshCandidateStripContent()
+        }
+        clipboardPreviewPendingTimeoutRunnable = timeoutRunnable
+        mainHandler.postDelayed(timeoutRunnable, 120L)
+    }
+
     private fun refreshClipboardPreviewSnapshot() {
+        val currentSignature = runCatching {
+            clipboardUtil.getPrimaryClipMetadataSignature()
+        }.getOrNull()
+        if (currentSignature == null) {
+            clipboardPreviewRequestId.incrementAndGet()
+            clipboardPreviewLoadJob?.cancel()
+            clipboardPreviewLoadJob = null
+            val wasPending = clipboardPreviewSnapshotPending
+            clearClipboardPreviewSnapshotPending()
+            val changed = cachedClipboardPreviewItem != ClipboardItem.Empty ||
+                cachedClipboardPreviewSensitive ||
+                cachedClipboardPreviewMetadataSignature != null ||
+                wasPending
+            cachedClipboardPreviewItem = ClipboardItem.Empty
+            cachedClipboardPreviewSensitive = false
+            cachedClipboardPreviewMetadataSignature = null
+            hasLoadedClipboardPreviewSnapshot = true
+            if (changed) {
+                updateClipboardPreview()
+            }
+            return
+        }
+        if (
+            hasLoadedClipboardPreviewSnapshot &&
+            currentSignature.hasReliableIdentity() &&
+            currentSignature == cachedClipboardPreviewMetadataSignature &&
+            !clipboardPreviewSnapshotPending
+        ) {
+            return
+        }
+        if (
+            clipboardPreviewLoadJob?.isActive == true &&
+            currentSignature.hasReliableIdentity() &&
+            currentSignature == pendingClipboardPreviewMetadataSignature
+        ) {
+            return
+        }
         val requestId = clipboardPreviewRequestId.incrementAndGet()
         clipboardPreviewLoadJob?.cancel()
+        val metadataChanged = !hasLoadedClipboardPreviewSnapshot ||
+            currentSignature != cachedClipboardPreviewMetadataSignature
+        if (metadataChanged) {
+            armClipboardPreviewSnapshotPending(requestId)
+        } else {
+            clearClipboardPreviewSnapshotPending()
+        }
+        pendingClipboardPreviewMetadataSignature = currentSignature
         clipboardPreviewLoadJob = ioScope.launch {
             val snapshot = runCatching {
                 clipboardUtil.getPrimaryClipPreviewSnapshot()
             }.getOrDefault(ClipboardUtil.PrimaryClipSnapshot(ClipboardItem.Empty, isSensitive = false))
+            val resolvedSignature = snapshot.metadataSignature
             withContext(Dispatchers.Main.immediate) {
                 if (clipboardPreviewRequestId.get() != requestId) return@withContext
+                val wasPending = clipboardPreviewSnapshotPending
+                clearClipboardPreviewSnapshotPending()
+                val changed = cachedClipboardPreviewItem != snapshot.item ||
+                    cachedClipboardPreviewSensitive != snapshot.isSensitive ||
+                    wasPending
                 cachedClipboardPreviewItem = snapshot.item
                 cachedClipboardPreviewSensitive = snapshot.isSensitive
-                updateClipboardPreview()
+                cachedClipboardPreviewMetadataSignature = resolvedSignature
+                hasLoadedClipboardPreviewSnapshot = resolvedSignature != null
+                if (changed) {
+                    updateClipboardPreview()
+                }
             }
         }
     }
@@ -1612,6 +1706,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardTrialSession.publish(target, inputString.value, content.candidates)
         }
         currentCandidateStripContent = content
+        if (!effectiveCandidatesShown && !hasExpandableCandidateStripContent()) {
+            mainLayoutBinding?.suggestionVisibility?.takeIf { it.visibility != View.GONE }?.let { button ->
+                animateSuggestionImageViewVisibility(button, false)
+            }
+            floatingKeyboardBinding?.suggestionVisibility?.takeIf { it.visibility != View.GONE }?.let { button ->
+                animateSuggestionImageViewVisibility(button, false)
+            }
+        }
         val inlineSuggestionState = InlineSuggestionStripState(
             views = currentInlineSuggestionViews,
             showInlineSuggestions =
@@ -1619,14 +1721,41 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     currentInlineSuggestionViews.isNotEmpty(),
             toggle = inlineSuggestionToggleForCandidateStrip(),
         )
-        suggestionAdapter?.submitContent(content, inlineSuggestionState, commitInitialCandidates)
-        refreshGeometryCandidates()
+        val inlineSuggestionStripShown =
+            inlineSuggestionState.showInlineSuggestions && inlineSuggestionState.views.isNotEmpty()
+        val wasDockedGeometryAttached = dockedGeometryCandidateHost?.attached == true
+        val wasFloatingGeometryAttached = floatingGeometryCandidateHost?.attached == true
         if (floatingCandidateSurfaceActive || isKeyboardFloatingMode != true) {
             mainLayoutBinding?.let { binding ->
-                setMainSuggestionColumn(binding)
+                setMainSuggestionColumn(
+                    mainView = binding,
+                    inlineSuggestionStripShownOverride = inlineSuggestionStripShown,
+                )
             }
         } else {
-            setFloatingSuggestionColumn()
+            setFloatingSuggestionColumn(
+                inlineSuggestionStripShownOverride = inlineSuggestionStripShown,
+            )
+        }
+        suggestionAdapter?.submitContent(content, inlineSuggestionState, commitInitialCandidates)
+        refreshGeometryCandidates()
+        if (
+            (wasDockedGeometryAttached && dockedGeometryCandidateHost?.attached != true) ||
+            (wasFloatingGeometryAttached && floatingGeometryCandidateHost?.attached != true)
+        ) {
+            if (floatingCandidateSurfaceActive || isKeyboardFloatingMode != true) {
+                mainLayoutBinding?.let { binding ->
+                    setMainSuggestionColumn(
+                        mainView = binding,
+                        inlineSuggestionStripShownOverride = inlineSuggestionStripShown,
+                    )
+                }
+            } else {
+                setFloatingSuggestionColumn(
+                    inlineSuggestionStripShownOverride = inlineSuggestionStripShown,
+                )
+            }
+            anchorActiveSuggestionStripStartIfLeadingContentExpected()
         }
         // The full candidate view is hidden during normal composing. Submitting to its
         // AsyncListDiffer on every keystroke still calculates a complete DiffUtil diff even
@@ -1803,6 +1932,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     selectedTextClipboardPreviewRefreshText != selectedEditorText)
         val hasUndoHistory = isEditHistoryEnabled() && deletedBuffer.hasUndoHistory()
         val hasRedoHistory = isEditHistoryEnabled() && deletedBuffer.hasRedoHistory()
+        val deferStripEmptyClipboardResolution =
+            clipboardPreviewSnapshotPending &&
+                clipboardPreviewVisibility == true &&
+                inputString.value.isEmpty() &&
+                stringInTail.get().isEmpty() &&
+                !candidatesShown &&
+                !integratedShortcutEntryExpanded &&
+                !shouldSuppressClipboardPreviewForSelectedText
         return CandidateStripInputState(
             candidates = candidates,
             zeroQueryVisible = zeroQueryVisible,
@@ -1819,7 +1956,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             customLayouts = customLayouts,
             selectionActionsShown = candidates.isSelectionActionCandidates(),
             editorTextSelected = shouldSuppressClipboardPreviewForSelectedText,
-            clipboardPreviewEnabled = clipboardPreviewVisibility == true,
+            clipboardPreviewEnabled =
+                clipboardPreviewVisibility == true && !deferStripEmptyClipboardResolution,
             clipboardPreviewDescriptionShown = clipboardPreviewTapToDelete != true,
             clipboardPreviewTapToDelete = clipboardPreviewTapToDelete == true,
             clipboardText = clipboardPreview.text,
@@ -1842,7 +1980,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             shortcutToolbarVisible = (shortcutTollbarVisibility == true) && !isSystemVoiceBarActive(),
             shortcutToolbarIntegratedInSuggestion = shortcutToolbarIntegratedInSuggestion == true,
             integratedShortcutEntryExpanded = integratedShortcutEntryExpanded,
-            shortcutItems = currentShortcutItems,
+            shortcutItems = if (
+                deferStripEmptyClipboardResolution &&
+                shortcutToolbarIntegratedInSuggestion == true
+            ) {
+                emptyList()
+            } else {
+                currentShortcutItems
+            },
             inlineSuggestionToggle = inlineSuggestionToggleForCandidateStrip(),
         )
     }
@@ -6680,7 +6825,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         systemUserDictionaryLoadJob?.join()
     }
 
-    private fun updateIncognitoModeState(editorInfo: EditorInfo?) {
+    private fun updateIncognitoModeState(
+        editorInfo: EditorInfo?,
+        refreshStrip: Boolean = true,
+    ) {
         val detected = incognitoModeDetectionPreference &&
                 editorInfo != null &&
                 (editorInfo.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
@@ -6691,9 +6839,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             null
         }
-        suggestionAdapter?.setIncognitoIcon(candidateStripIncognitoIconDrawable)
-        suggestionAdapterFull?.setIncognitoIcon(candidateStripIncognitoIconDrawable)
-        refreshCandidateStripContent()
+        suggestionAdapter?.setIncognitoIcon(candidateStripIncognitoIconDrawable, rebuild = false)
+        suggestionAdapterFull?.setIncognitoIcon(candidateStripIncognitoIconDrawable, rebuild = false)
+        if (refreshStrip) {
+            refreshCandidateStripContent()
+        }
     }
 
     private fun learnedRepositoryForSuggestion(): LearnRepository? {
@@ -7877,24 +8027,30 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         updateShortcutActiveStates()
     }
 
-    private fun setFloatingSuggestionColumn() {
+    private fun setFloatingSuggestionColumn(
+        inlineSuggestionStripShownOverride: Boolean? = null,
+    ) {
         if (splitController != null) return
         if (floatingGeometryCandidateHost?.attached == true) return
         val recyclerView = floatingKeyboardBinding?.suggestionRecyclerView ?: return
-        if (suggestionAdapter?.isInlineSuggestionStripShown() == true) {
+        val inlineSuggestionStripShown = inlineSuggestionStripShownOverride
+            ?: (suggestionAdapter?.isInlineSuggestionStripShown() == true)
+        val useLinearHorizontal = inlineSuggestionStripShown ||
+            CandidateStripLayoutPolicy.shouldUseLinearHorizontalLayout(currentCandidateStripContent)
+        if (useLinearHorizontal) {
             val layoutManager = recyclerView.layoutManager as? LinearLayoutManager
-            if (layoutManager?.orientation != LinearLayoutManager.HORIZONTAL) {
+            if (layoutManager == null || layoutManager.orientation != LinearLayoutManager.HORIZONTAL) {
                 recyclerView.layoutManager =
                     LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
                 recyclerView.recycledViewPool.clear()
-                recyclerView.scrollToPosition(0)
+                scrollSuggestionStripToStart(recyclerView)
             }
         } else if (recyclerView.layoutManager !is FlexboxLayoutManager) {
             recyclerView.layoutManager = FlexboxLayoutManager(applicationContext).apply {
                 flexDirection = FlexDirection.COLUMN
             }
             recyclerView.recycledViewPool.clear()
-            recyclerView.scrollToPosition(0)
+            scrollSuggestionStripToStart(recyclerView)
         }
     }
 
@@ -8254,7 +8410,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         clearZenzLiveSlot("onStartInputView")
         invalidateRerankerAnchorContext()
-        setSuggestionAdapterSuggestionsOnMain(emptyList())
+        collapseShortcutEntryExpansion(refreshContent = false)
+        currentCandidateStripCandidates = emptyList()
+        currentCandidateStripFullCandidates = emptyList()
+        currentCandidateStripInput = null
+        staleCandidatesAwaitingEditorBoundaryRefresh = false
         val candidateTextSize = appPreference.candidate_letter_size ?: 14.0f
         suggestionAdapter?.setCandidateTextSize(candidateTextSize)
         suggestionAdapterFull?.setCandidateTextSize(candidateTextSize)
@@ -8269,9 +8429,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ensureFloatingKeyboardBinding()
         }
         setCurrentInputType(editorInfo)
-        suggestionAdapter?.setClipboardDescriptionTextVisibility(
-            !(clipboardPreviewTapToDelete ?: false)
-        )
+        updateIncognitoModeState(editorInfo, refreshStrip = false)
+        refreshClipboardPreviewSnapshot()
         val isNumberInputType = currentInputType in numberTypes
         if (!isNumberInputType && qwertyMode.value == TenKeyQWERTYMode.Sumire) {
             mainLayoutBinding?.let { mainView ->
@@ -8308,8 +8467,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
             }
         }
-
-        updateClipboardPreview()
 
         suppressSuggestions = if (showCandidateInPasswordPreference == true) {
             currentInputType.isPassword()
@@ -8449,6 +8606,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 floatingKeyboardLayoutBinding.suggestionRecyclerView.adapter = suggestionAdapter
                 floatingKeyboardLayoutBinding.candidatesRowView.adapter = suggestionAdapterFull
+                animateSuggestionImageViewVisibility(
+                    floatingKeyboardLayoutBinding.suggestionVisibility,
+                    false,
+                )
                 mainLayoutBinding?.suggestionRecyclerView?.adapter = null
                 mainLayoutBinding?.candidatesRowView?.adapter = null
             }
@@ -8521,7 +8682,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
 
                 suggestionRecyclerView.isVisible = true
-                suggestionVisibility.isVisible = false
+                animateSuggestionImageViewVisibility(suggestionVisibility, false)
 
                 if (needsFullInputViewSetup) {
                     keyboardViewOrNull?.let(::applyMainTenKeySessionConfig)
@@ -8542,7 +8703,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         candidatesRowView.adapter = suggestionAdapterFull
                     }
                 }
-                refreshCandidateStripContent(candidatesShown = false)
                 if (shouldSwitchTenkeyEnglishToQwerty() &&
                     currentInputModeForSession == InputMode.ModeEnglish &&
                     currentKeyboardType in setOf(KeyboardType.TENKEY, KeyboardType.GOJUON)
@@ -8567,11 +8727,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     lastAppliedInputViewSetupKey = inputViewSetupKey
                 }
             }
-            if (needsFullInputViewSetup) {
-                setMainSuggestionColumn(mainView)
-            }
         }
-        updateIncognitoModeState(editorInfo)
+        refreshCandidateStripContent(candidatesShown = false)
         warmUpEnglishEngineForCurrentMode(editorInfo)
         anchorActiveSuggestionStripStartIfLeadingContentExpected()
         if (hasPhysicalKeyboard) {
@@ -8587,6 +8744,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     override fun onWindowShown() {
         super.onWindowShown()
         cancelIdleMemoryReleaseAndPrewarm()
+        if (!hasLoadedClipboardPreviewSnapshot) {
+            refreshClipboardPreviewSnapshot()
+        }
         window.window?.decorView?.post {
             refreshPhysicalToolbar()
             if (isInputViewShown && isKeyboardFloatingMode == true && splitController == null && floatingKeyboardView?.isShowing != true) {
@@ -8599,6 +8759,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInput() {
+        clearClipboardPreviewSnapshotPending()
         cancelVoiceInput(discardActiveSegment = false, reason = "onFinishInput")
         clearSelectionActionSession(clearSuggestions = true)
         cancelActiveCandidateTranslation()
@@ -8642,6 +8803,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun onFinishInputView(finishingInput: Boolean) {
         val hadActiveComposing = hasAnyActiveEditorComposing()
+        clearClipboardPreviewSnapshotPending()
         lastAppliedUpdatingLayoutKey = null
         captureKeyboardPreviewSelection()
         clearSelectionActionSession(clearSuggestions = true)
@@ -8733,6 +8895,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun onWindowHidden() {
         val hadActiveComposing = hasAnyActiveEditorComposing()
+        clearClipboardPreviewSnapshotPending()
         captureKeyboardPreviewSelection()
         clearSelectionActionSession(clearSuggestions = true)
         cancelActiveCandidateTranslation()
@@ -8934,10 +9097,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     clipboardPreviewRequestId.incrementAndGet()
                     clipboardPreviewLoadJob?.cancel()
                     clipboardPreviewLoadJob = null
+                    clearClipboardPreviewSnapshotPending()
                     loadedClipboardEntitiesSnapshot = emptyList()
                     currentClipboardItems = emptyList()
                     cachedClipboardPreviewItem = ClipboardItem.Empty
                     cachedClipboardPreviewSensitive = false
+                    cachedClipboardPreviewMetadataSignature = null
+                    hasLoadedClipboardPreviewSnapshot = false
                     clipboardFloat?.updateItems(emptyList())
                     mainLayoutBinding?.keyboardSymbolViewOrNull?.updateClipboardItems(emptyList())
                     updateFloatingClipboardItems(emptyList())
@@ -9082,11 +9248,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clipboardPreviewRequestId.incrementAndGet()
         clipboardPreviewLoadJob?.cancel()
         clipboardPreviewLoadJob = null
+        clearClipboardPreviewSnapshotPending()
         currentClipboardItems = emptyList()
         latestVisibleClipboardEntities = emptyList()
         loadedClipboardEntitiesSnapshot = emptyList()
         cachedClipboardPreviewItem = ClipboardItem.Empty
         cachedClipboardPreviewSensitive = false
+        cachedClipboardPreviewMetadataSignature = null
+        hasLoadedClipboardPreviewSnapshot = false
         if (::clipboardHistoryRepository.isInitialized) {
             runCatching { clipboardHistoryRepository.clearThumbnailCache() }
         }
@@ -22910,8 +23079,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun copySelectedTextToClipboard(selectedText: CharSequence) {
         val text = selectedText.toString()
         val isSensitive = currentInputType.isPassword()
+        clipboardPreviewRequestId.incrementAndGet()
+        clipboardPreviewLoadJob?.cancel()
+        clipboardPreviewLoadJob = null
         clipboardUtil.setClipBoard(text, isSensitive = isSensitive)
         appPreference.last_pasted_clipboard_text_preference = ""
+        clearClipboardPreviewSnapshotPending()
+        cachedClipboardPreviewItem = if (text.isNotBlank()) {
+            ClipboardItem.Text(id = 0, text = text)
+        } else {
+            ClipboardItem.Empty
+        }
+        cachedClipboardPreviewSensitive = isSensitive
+        cachedClipboardPreviewMetadataSignature = runCatching {
+            clipboardUtil.getPrimaryClipMetadataSignature()
+        }.getOrNull()
+        hasLoadedClipboardPreviewSnapshot = true
         editorTextSelected = text.isNotEmpty()
         selectedEditorText = text
         markClipboardPreviewRefreshAfterPrimaryClipChanged()
@@ -25177,7 +25360,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         lastAppliedUpdatingLayoutKey = null
                         var resetCandidateTabSelection = false
                         clearZenzLiveSlot("suggestion idle")
-                        setSuggestionAdaptersOnMain(emptyList())
+                        collapseShortcutEntryExpansion(refreshContent = false)
+                        currentCandidateStripCandidates = emptyList()
+                        currentCandidateStripFullCandidates = emptyList()
+                        currentCandidateStripInput = null
+                        staleCandidatesAwaitingEditorBoundaryRefresh = false
                         if (stringInTail.get().isEmpty()) {
                             shortcutToolbarHiddenForCandidates = false
                             resetCandidateTabSelection = true
@@ -28267,7 +28454,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun animateSuggestionImageViewVisibility(
         mainView: View, isVisible: Boolean
     ) {
-        mainView.post {
+        val applyVisibility = {
             val isFullscreenButton = mainView === mainLayoutBinding?.suggestionVisibility ||
                 mainView === floatingKeyboardBinding?.suggestionVisibility
             if (isFullscreenButton && !CandidateFullscreenButtonPolicy.shouldShow(
@@ -28277,42 +28464,40 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     hasExpandableCandidates = true,
                 )
             ) {
-                mainView.animate().cancel()
+                mainView.animate().withEndAction(null).cancel()
                 mainView.visibility = View.GONE
-                return@post
-            }
-            mainView.animate().cancel()
-            mainView.pivotX = mainView.width / 2f
-            mainView.pivotY = mainView.height / 2f
-
-            if (isVisible) {
-                mainView.visibility = View.VISIBLE
-                mainView.scaleX = 0f
-                mainView.scaleY = 0f
-
-                mainView.animate().scaleX(1f).scaleY(1f).setDuration(200)
-                    .setInterpolator(AccelerateDecelerateInterpolator()).withEndAction {
-                        mainView.scaleX = 1f
-                        mainView.scaleY = 1f
-                    }.start()
-            } else {
-                if (mainView.visibility != View.VISIBLE) {
-                    mainView.visibility = View.GONE
-                    mainView.scaleX = 1f
-                    mainView.scaleY = 1f
-                    return@post
-                }
-                mainView.visibility = View.VISIBLE
                 mainView.scaleX = 1f
                 mainView.scaleY = 1f
-
-                mainView.animate().scaleX(0f).scaleY(0f).setDuration(200)
-                    .setInterpolator(AccelerateDecelerateInterpolator()).withEndAction {
-                        mainView.visibility = View.GONE
-                        mainView.scaleX = 1f
-                        mainView.scaleY = 1f
-                    }.start()
+            } else if (!isVisible) {
+                // Release the 42dp strip slot immediately so empty-state clipboard previews and
+                // integrated shortcuts do not jump right 200ms after appearing.
+                mainView.animate().withEndAction(null).cancel()
+                mainView.visibility = View.GONE
+                mainView.scaleX = 1f
+                mainView.scaleY = 1f
+            } else {
+                val alreadyVisible = mainView.visibility == View.VISIBLE &&
+                    mainView.scaleX == 1f &&
+                    mainView.scaleY == 1f
+                if (!alreadyVisible) {
+                    mainView.animate().withEndAction(null).cancel()
+                    mainView.visibility = View.VISIBLE
+                    mainView.pivotX = mainView.width / 2f
+                    mainView.pivotY = mainView.height / 2f
+                    mainView.scaleX = 0f
+                    mainView.scaleY = 0f
+                    mainView.animate().scaleX(1f).scaleY(1f).setDuration(200)
+                        .setInterpolator(AccelerateDecelerateInterpolator()).withEndAction {
+                            mainView.scaleX = 1f
+                            mainView.scaleY = 1f
+                        }.start()
+                }
             }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            applyVisibility()
+        } else {
+            runOnMainThread(applyVisibility)
         }
     }
 
@@ -30787,7 +30972,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     SuggestionAdapter.HelperIcon.RECONVERT -> Unit
 
                     SuggestionAdapter.HelperIcon.PASTE -> {
+                        clipboardPreviewRequestId.incrementAndGet()
+                        clipboardPreviewLoadJob?.cancel()
+                        clipboardPreviewLoadJob = null
                         clipboardUtil.clearClipboard()
+                        clearClipboardPreviewSnapshotPending()
+                        cachedClipboardPreviewItem = ClipboardItem.Empty
+                        cachedClipboardPreviewSensitive = false
+                        cachedClipboardPreviewMetadataSignature = null
+                        hasLoadedClipboardPreviewSnapshot = true
                         refreshCandidateStripContent()
                     }
                 }
@@ -30914,7 +31107,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     SuggestionAdapter.HelperIcon.RECONVERT -> Unit
 
                     SuggestionAdapter.HelperIcon.PASTE -> {
+                        clipboardPreviewRequestId.incrementAndGet()
+                        clipboardPreviewLoadJob?.cancel()
+                        clipboardPreviewLoadJob = null
                         clipboardUtil.clearClipboard()
+                        clearClipboardPreviewSnapshotPending()
+                        cachedClipboardPreviewItem = ClipboardItem.Empty
+                        cachedClipboardPreviewSensitive = false
+                        cachedClipboardPreviewMetadataSignature = null
+                        hasLoadedClipboardPreviewSnapshot = true
                         refreshCandidateStripContent()
                     }
                 }
@@ -30971,13 +31172,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun scrollSuggestionStripToStart(recyclerView: RecyclerView?) {
+        recyclerView ?: return
+        when (val lm = recyclerView.layoutManager) {
+            is LinearLayoutManager -> lm.scrollToPositionWithOffset(0, 0)
+            else -> recyclerView.scrollToPosition(0)
+        }
+    }
+
     private fun updateMainCandidateStripAfterListUpdated() {
         assertMainThread("updateMainCandidateStripAfterListUpdated")
         if (isKeyboardFloatingMode == true && !floatingCandidateSurfaceActive) return
         val binding = mainLayoutBinding ?: return
         measureDebugSection("IMEService.updateMainCandidateStripAfterListUpdated") {
             measureDebugSection("IMEService.scrollToPosition0") {
-                binding.suggestionRecyclerView.scrollToPosition(0)
+                scrollSuggestionStripToStart(binding.suggestionRecyclerView)
             }
         }
     }
@@ -30986,11 +31195,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         assertMainThread("anchorActiveSuggestionStripStartForLeadingContent")
         measureDebugSection("IMEService.anchorActiveSuggestionStripStartForLeadingContent") {
             if (isKeyboardFloatingMode == true && !floatingCandidateSurfaceActive) {
-                floatingKeyboardBinding?.suggestionRecyclerView?.scrollToPosition(0)
+                scrollSuggestionStripToStart(floatingKeyboardBinding?.suggestionRecyclerView)
                 return@measureDebugSection
             }
             val binding = mainLayoutBinding ?: return@measureDebugSection
-            binding.suggestionRecyclerView.scrollToPosition(0)
+            scrollSuggestionStripToStart(binding.suggestionRecyclerView)
         }
     }
 
@@ -31001,7 +31210,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun setMainSuggestionColumn(
-        mainView: MainLayoutBinding
+        mainView: MainLayoutBinding,
+        inlineSuggestionStripShownOverride: Boolean? = null,
     ) {
         assertMainThread("setMainSuggestionColumn")
         if (floatingCandidateSurfaceActive) { configureFloatingCandidates(mainView); return }
@@ -31022,8 +31232,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 lastSuggestionLayoutKey = null
                 return@measureDebugSection
             }
-            val inlineSuggestionStripShown =
-                (adapter as? SuggestionAdapter)?.isInlineSuggestionStripShown() == true
+            val inlineSuggestionStripShown = inlineSuggestionStripShownOverride
+                ?: ((adapter as? SuggestionAdapter)?.isInlineSuggestionStripShown() == true)
 
             val key = SuggestionLayoutKey(
                 isPortrait = isPortrait,
@@ -31055,6 +31265,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (key.layoutKind == SuggestionLayoutKind.LinearHorizontal) {
                 recyclerView.layoutManager =
                     LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+                recyclerView.recycledViewPool.clear()
+                scrollSuggestionStripToStart(recyclerView)
                 return@measureDebugSection
             }
 
@@ -31062,6 +31274,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 "1" -> {
                     recyclerView.layoutManager =
                         LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+                    recyclerView.recycledViewPool.clear()
+                    scrollSuggestionStripToStart(recyclerView)
                 }
 
                 "2", "3" -> {
@@ -31093,8 +31307,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     )
 
                     recyclerView.layoutManager = gridLayoutManager
+                    recyclerView.recycledViewPool.clear()
                     recyclerView.addItemDecoration(decoration)
                     mainSuggestionGridSpacingDecoration = decoration
+                    scrollSuggestionStripToStart(recyclerView)
                 }
             }
         }
@@ -34197,20 +34413,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun refreshReconversionUi() {
         val entry = pendingReconversionEntry
         val requestId = reconversionValidationRequestId.incrementAndGet()
-        pendingReconversionValid = false
-        refreshCandidateStripContent()
+        val inputConnection = currentInputConnection
         if (!reconversionEnabledPreference ||
-            inputString.value.isNotEmpty() ||
-            stringInTail.get().isNotEmpty() ||
-            isHenkan.get() ||
             entry == null ||
             entry.committedText.isEmpty() ||
-            entry.reading.isEmpty()
+            entry.reading.isEmpty() ||
+            inputConnection == null
         ) {
+            val wasValid = pendingReconversionValid
+            pendingReconversionValid = false
+            if (wasValid) {
+                refreshCandidateStripContent()
+            }
             return
         }
-
-        val inputConnection = currentInputConnection ?: return
+        if (inputString.value.isNotEmpty() ||
+            stringInTail.get().isNotEmpty() ||
+            isHenkan.get()
+        ) {
+            // Keep pendingReconversionValid intact until commit finishes clearing preedit;
+            // shouldShowReconversionButton() already hides the button while composing/converting.
+            return
+        }
         ioScope.launch {
             val valid = editorConnectionReadMutex.withLock {
                 withContext(Dispatchers.IO) {
@@ -34228,8 +34452,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 ) {
                     return@withContext
                 }
-                pendingReconversionValid = valid
-                refreshCandidateStripContent()
+                val nextValid = valid &&
+                    reconversionEnabledPreference &&
+                    inputString.value.isEmpty() &&
+                    stringInTail.get().isEmpty() &&
+                    !isHenkan.get()
+                if (pendingReconversionValid != nextValid) {
+                    pendingReconversionValid = nextValid
+                    refreshCandidateStripContent()
+                }
             }
         }
     }
@@ -34251,7 +34482,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         if (reading.isEmpty() || committedText.isEmpty()) return
         val draft = bunsetsuReconversionDraft
-        pendingReconversionEntry = if (draft != null) {
+        val entry = if (draft != null) {
             ReconversionEntry(
                 committedText = draft.committedText + committedText,
                 reading = draft.originalReading
@@ -34262,7 +34493,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 reading = reading
             )
         }
+        pendingReconversionEntry = entry
+        val assumedValid = reconversionEnabledPreference &&
+            currentInputConnection != null &&
+            entry.committedText.isNotEmpty() &&
+            entry.reading.isNotEmpty()
+        val changed = pendingReconversionValid != assumedValid
+        pendingReconversionValid = assumedValid
         clearBunsetsuReconversionDraft()
+        if (changed && shouldShowReconversionButton()) {
+            refreshCandidateStripContent()
+        }
         refreshReconversionUi()
     }
 
@@ -34300,7 +34541,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
         }
         pendingReconversionEntry = entry
+        val assumedValid = reconversionEnabledPreference &&
+            currentInputConnection != null &&
+            entry.committedText.isNotEmpty() &&
+            entry.reading.isNotEmpty()
+        val changed = pendingReconversionValid != assumedValid
+        pendingReconversionValid = assumedValid
         clearBunsetsuReconversionDraft()
+        if (changed && shouldShowReconversionButton()) {
+            refreshCandidateStripContent()
+        }
         refreshReconversionUi()
     }
 
@@ -34779,6 +35029,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         clearInputPreservingTailForCommit()
         commitTextWithTailPromotionTracking(candidateString)
+        if (pendingReconversionEntry != null) {
+            refreshReconversionUi()
+        }
     }
 
     private fun supportsPartialCandidateSuffix(candidateType: Int): Boolean =
@@ -35194,6 +35447,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         clearInputPreservingTailForCommit()
         commitTextWithTailPromotionTracking(candidateString)
+        if (pendingReconversionEntry != null) {
+            refreshReconversionUi()
+        }
     }
 
     private fun isLearningWriteEnabled(): Boolean =

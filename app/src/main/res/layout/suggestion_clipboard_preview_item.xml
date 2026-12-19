@@ -1,4 +1,4 @@
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.ClipboardPreviewContainerView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/clipboard_preview_container"
     android:layout_width="match_parent"
@@ -52,4 +52,4 @@
         android:textSize="8sp"
         android:visibility="gone" />
 
-</FrameLayout>
+</com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.ClipboardPreviewContainerView>

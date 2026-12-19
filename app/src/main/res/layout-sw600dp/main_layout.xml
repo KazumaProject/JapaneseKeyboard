@@ -123,7 +123,7 @@
             android:scaleType="center"
             android:src="@drawable/outline_arrow_drop_down_24"
             android:tint="@color/keyboard_icon_color"
-            android:visibility="visible"
+            android:visibility="gone"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/voice_input_bar_container" />
