@@ -12,12 +12,15 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -133,5 +136,33 @@ class CustomKeyboardRomajiSymbolRegressionTest {
         ReflectionHelpers.setField(service, "customKeyboardShiftState", CustomKeyboardShiftState.ONE_SHOT)
         service.applyCustomLayoutRomajiInput(text = "shi", shiftedText = "SHI", isMultiChar = true)
         assertEquals("SHI", inputFlow(service).value)
+    }
+
+    @Test
+    fun pendingLatinInputDetection_coversFullWidthLowercaseAndExcludesSymbols() {
+        val service = createService(isDefaultMap = true)
+        assertTrue(service.isCustomRomajiPendingLatinInput("k"))
+        assertTrue(service.isCustomRomajiPendingLatinInput("かｋ"))
+        assertTrue(service.isCustomRomajiPendingLatinInput("かｎ"))
+        assertFalse(service.isCustomRomajiPendingLatinInput("…"))
+        assertFalse(service.isCustomRomajiPendingLatinInput("："))
+        assertFalse(service.isCustomRomajiPendingLatinInput("- "))
+        assertFalse(service.isCustomRomajiPendingLatinInput("ｰ "))
+    }
+
+    @Test
+    fun insertingSymbolsWithNonEmptyTail_preservesStringInTail() {
+        val service = createService(isDefaultMap = true)
+        val tail = ReflectionHelpers.getField<AtomicReference<String>>(service, "stringInTail")
+        inputFlow(service).value = "あ"
+        tail.set("い")
+
+        service.applyCustomLayoutRomajiInput(text = "…", shiftedText = "…", isMultiChar = false)
+        assertEquals("あ…", inputFlow(service).value)
+        assertEquals("い", tail.get())
+
+        service.applyCustomLayoutRomajiInput(text = "- ", shiftedText = "- ", isMultiChar = true)
+        assertEquals("あ…- ", inputFlow(service).value)
+        assertEquals("い", tail.get())
     }
 }

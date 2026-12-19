@@ -631,8 +631,8 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
             return Pair("", 0)
         }
 
-        // バッファの末尾が "n" なら "ん" に変換し、そうでなければバッファの文字をそのまま確定
-        val toCommit = if (string.endsWith("n")) {
+        // バッファの末尾が "n" / "ｎ" なら "ん" に変換し、そうでなければバッファの文字をそのまま確定
+        val toCommit = if (string.endsWith("n") || string.endsWith("ｎ")) {
             // "n" より前の部分と "ん" を結合する (例: "ろn" -> "ろ" + "ん")
             string.dropLast(1) + "ん"
         } else {

@@ -212,4 +212,15 @@ class RomajiKanaConverterCustomLayoutTest {
         assertEquals("―", customSymbolConverter.convertAppend("-", "-"))
         assertEquals("- あ", customSymbolConverter.convertAppend("- ", "a"))
     }
+
+    @Test
+    fun flush_handlesBothHalfWidthAndFullWidthLowercaseNWithoutCorruptingSymbols() {
+        val converter = defaultZenkakuKeyedConverter
+        assertEquals("かん", converter.flush("かn").first)
+        assertEquals("かん", converter.flush("かｎ").first)
+        assertEquals("かN", converter.flush("かN").first)
+        assertEquals("かＮ", converter.flush("かＮ").first)
+        assertEquals("…", converter.flush("…").first)
+        assertEquals("ｰ ", converter.flush("ｰ ").first)
+    }
 }
