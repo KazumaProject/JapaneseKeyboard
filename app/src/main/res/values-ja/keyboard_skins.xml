@@ -21,6 +21,8 @@
     <string name="keyboard_skin_ramune_gummy">ラムネグミ</string>
     <string name="keyboard_skin_ramune_gummy_description">ラムネ色のグミのようなキーが、指を離すとぷるんと弾みます。</string>
     <string name="flow_effects">エフェクト</string>
+    <string name="flow_ink_color">インクの色</string>
+    <string name="flow_ink_color_value">インクの色 · %1$s</string>
     <string name="flow_inside">キーボード内</string>
     <string name="flow_outside">キーボード外</string>
     <string name="flow_motion">動き</string>

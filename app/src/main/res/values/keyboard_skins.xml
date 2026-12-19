@@ -21,6 +21,8 @@
     <string name="keyboard_skin_ramune_gummy">Ramune Gummy</string>
     <string name="keyboard_skin_ramune_gummy_description">Soda-blue gummy keys bounce back when you lift your finger.</string>
     <string name="flow_effects">Effects</string>
+    <string name="flow_ink_color">Ink color</string>
+    <string name="flow_ink_color_value">Ink color · %1$s</string>
     <string name="flow_inside">Inside keyboard</string>
     <string name="flow_outside">Outside keyboard</string>
     <string name="flow_motion">Motion</string>

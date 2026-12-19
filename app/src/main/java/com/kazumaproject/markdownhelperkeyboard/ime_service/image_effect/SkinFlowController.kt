@@ -92,7 +92,7 @@ internal class SkinFlowController(private val host: View) {
             val point = points[id] ?: continue
             val distance = hypot(x - point[0], y - point[1])
             val end = i == index && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
-            if (start || end || distance >= 14 * host.resources.displayMetrics.density) {
+            if (start || end || distance >= 6 * host.resources.displayMetrics.density) {
                 layer.add(x, y, board, start, id, end)
                 point[0] = x
                 point[1] = y

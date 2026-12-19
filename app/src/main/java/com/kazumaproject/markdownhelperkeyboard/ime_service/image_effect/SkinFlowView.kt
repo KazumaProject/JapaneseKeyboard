@@ -25,17 +25,16 @@ internal class SkinFlowView(
 
     init {
         val metrics = resources.displayMetrics
-        val screenHeightDp = (metrics.heightPixels / metrics.density).toInt()
         when (settings.id) {
             KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY -> {
-                motifs = SkinMotifs(settings, metrics.density, screenHeightDp)
+                motifs = SkinMotifs(settings, metrics.density)
                 ink = null
                 lifetimeMs = motifs.lifetimeMs
             }
             else -> {
                 motifs = null
                 ink = SkinInkField(settings, metrics.density)
-                lifetimeMs = if (settings.outside) 5500L + 3L * screenHeightDp else 1250L
+                lifetimeMs = if (settings.outside) 4200L else 1600L
             }
         }
     }

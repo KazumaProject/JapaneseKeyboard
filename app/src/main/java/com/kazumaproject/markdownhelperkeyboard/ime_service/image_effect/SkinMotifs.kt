@@ -23,8 +23,7 @@ import kotlin.random.Random
 /** Petals, fireflies and bubbles move in screen dp. No pigment grid is needed for these skins. */
 internal class SkinMotifs(
     private val settings: SkinFlowSettings,
-    private val dp: Float,
-    screenHeightDp: Int
+    private val dp: Float
 ) {
     private val flower = settings.id == KeyboardSkinId.SUMIRE_BLOOM
     private val fire = settings.id == KeyboardSkinId.FIREFLY_NIGHT
@@ -37,46 +36,77 @@ internal class SkinMotifs(
     }
     private val sprites = arrayOfNulls<Bitmap>(palette.size)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val lift = when { flower -> .2f; fire -> .15f; else -> .235f }
-    // Allow for the stagger between particles, acceleration and the last particle clearing the top.
-    val lifetimeMs = if (settings.outside) 1800L + (screenHeightDp / lift).toLong() else 1300L
+    val lifetimeMs = if (settings.outside) 4000L else 1500L
 
-    private class Touch(val x: Float, val y: Float, val color: Int) {
-        var lastX = x
-        var lastY = y
+    // Keep the gesture itself with its particles. A subsequent touch can reuse a pointer ID
+    // without redirecting the previous tap's petals, fireflies or bubbles.
+    private class Touch(var x: Float, val originY: Float, val color: Int, var sample: Long) {
+        var y = originY
+        var travel = 0f
+        var trail = 0f
+        var vx = 0f
+        var vy = 0f
+        var releasedAt = 0L
+        var swarmX = x
     }
 
     private class Particle(
-        var x: Float, var y: Float, var vx: Float, var vy: Float,
-        val born: Long, val phase: Float, val size: Float,
-        val sprite: Bitmap, val primary: Boolean
+        val touch: Touch, var x: Float, var y: Float, var vx: Float, var vy: Float,
+        val born: Long, val delay: Int, val phase: Float, val size: Float, val sprite: Bitmap,
+        val primary: Boolean, val wander: Boolean
     )
 
     private val fingers = SparseArray<Touch>()
     private val particles = ArrayList<Particle>(MAX_PARTICLES)
     private var turn = 0
     private var previous = 0L
-    private var lastBurst = 0L
+
+    private fun steer(touch: Touch, x: Float, y: Float, now: Long) {
+        val dx = x - touch.x
+        val dy = y - touch.y
+        val distance = hypot(dx, dy)
+        if (distance < .1f) return // An UP at the last MOVE position retains its momentum.
+        touch.travel += distance
+        touch.trail += distance
+        val elapsed = (now - touch.sample).coerceAtLeast(8L)
+        val speed = (.06f + .55f * distance / elapsed).coerceAtMost(.39f)
+        val gain = speed * minOf(1f, touch.travel / 12f) / distance
+        // Blend short terminal samples so slight release jitter cannot reverse a fast flick.
+        val blend = if (elapsed > 100L || touch.travel == distance) 1f else minOf(1f, distance / 6f)
+        touch.vx += (dx * gain - touch.vx) * blend
+        touch.vy += (dy * gain - touch.vy) * blend
+        touch.x = x
+        touch.y = y
+        touch.sample = now
+        for (i in particles.indices) {
+            val p = particles[i]
+            if (p.touch === touch) {
+                val drag = if (p.primary) .74f else .42f
+                p.x += dx * drag
+                p.y += dy * drag
+            }
+        }
+    }
 
     fun add(x: Float, y: Float, start: Boolean, pointerId: Int, end: Boolean, now: Long) {
         val px = x / dp
         val py = y / dp
         if (start) {
-            fingers.put(pointerId, Touch(px, py, turn))
+            fingers.put(pointerId, Touch(px, py, turn, now))
             turn = (turn + 1) % palette.size
         }
         val touch = fingers[pointerId] ?: return
-        val dx = px - touch.x
-        val dy = py - touch.y
-        if (end) fingers.remove(pointerId)
+        if (!start) steer(touch, px, py, now)
+        if (end) {
+            fingers.remove(pointerId)
+            touch.releasedAt = now
+        }
         // Gummy keys absorb the press and emit their bubbles only on rebound.
         if (gummy && !end) return
-        if (!gummy && end && hypot(dx, dy) < 6f) return
+        if (!gummy && end && touch.travel < 6f) return
         val trail = !start && !end
-        if (trail && hypot(px - touch.lastX, py - touch.lastY) < 30f) return
-        touch.lastX = px
-        touch.lastY = py
-        lastBurst = now
+        if (trail && touch.trail < 30f) return
+        touch.trail = 0f
         val color = if (start || gummy) touch.color else (touch.color + 1) % palette.size
         val sprite = sprites[color] ?: makeSprite(palette[color]).also { sprites[color] = it }
         val count = when {
@@ -94,10 +124,9 @@ internal class SkinMotifs(
             val primary = !trail && i == 0
             if (particles.size == MAX_PARTICLES) particles.removeAt(0)
             particles.add(Particle(
-                px, py, cos(angle) * speed + dx.coerceIn(-96f, 96f) * .00085f,
-                sin(angle) * speed * .78f + dy.coerceIn(-96f, 96f) * .0005f,
-                now + i * 18L, angle, size * if (primary) 1.16f else .42f + .57f * Random.nextFloat(),
-                sprite, primary
+                touch, px, py, cos(angle) * speed, sin(angle) * speed,
+                now, i * 18, angle, size * if (primary) 1.16f else .42f + .57f * Random.nextFloat(),
+                sprite, primary, i == 1 || (!gummy && i == 3)
             ))
         }
     }
@@ -105,47 +134,68 @@ internal class SkinMotifs(
     fun draw(canvas: Canvas, bounds: Rect, now: Long): Boolean {
         val dt = (now - previous).coerceIn(0L, 66L).toFloat()
         previous = now
-        val flush = ease((now - lastBurst - 1190f) / 2250f)
+        val top = bounds.top / dp
         val left = bounds.left / dp + 6f
         val right = bounds.right / dp - 6f
-        val bottom = bounds.bottom / dp
-        val swarmX = particles.firstOrNull()?.x ?: return false
+        val bottom = if (settings.inside) bounds.bottom / dp else top
         canvas.withSave {
             scale(dp, dp)
             for (i in particles.lastIndex downTo 0) {
                 val p = particles[i]
-                val age = (now - p.born).toFloat()
+                val age = (now - p.born - p.delay).toFloat()
                 if (age <= 0f) continue
-                if (p.y < -60f || age >= lifetimeMs || (!settings.outside && age >= 1120f)) {
+                if (now - p.born >= lifetimeMs) {
                     particles.removeAt(i)
                     continue
                 }
                 val step = minOf(age, dt)
                 val phase = p.phase + age * when { settings.motion == 1 -> .009f; fire -> .005f; else -> .003f }
-                val sway = sin(phase) * when { fire -> .092f; flower -> .068f; else -> .018f }
-                val rise = if (settings.outside) .01f + lift * ease((age - 145f) / 980f) + .045f * flush else .017f
-                p.x += step * (p.vx + sway)
-                if (fire && particles.size > 10) p.x += (swarmX - p.x) * step * .00052f
-                p.y += step * (p.vy - rise - .025f * sin(p.phase))
-                p.vx *= exp(-step / 365f)
-                p.vy *= exp(-step / 340f)
+                val touch = p.touch
+                val impulse = exp(-(now - touch.sample) / 350f)
+                val loose = 1f - .8f * minOf(1f, touch.travel / 10f) * impulse
+                val drift = loose * when { fire -> .092f; flower -> .068f; else -> .028f }
+                val timeConstant = if (fire) 245f else 310f
+                val damping = exp(-step / timeConstant)
+                p.x += step * (p.vx * loose + touch.vx * impulse + drift * sin(phase))
+                p.y += step * (p.vy * loose + touch.vy * impulse + drift * .7f * cos(phase * 1.3f))
+                if (fire) {
+                    if (p.primary) touch.swarmX = p.x
+                    else p.x += (touch.swarmX - p.x) * step * .00045f
+                }
+                p.vx *= damping
+                p.vy *= damping
                 if (p.x < left) p.vx += .00044f * step
                 if (p.x > right) p.vx -= .00044f * step
-                if (p.y > bottom) p.vy = -.08f
-                drawParticle(this, p, age, phase)
+
+                // With the keyboard masked, project the contact onto its top edge. Leave
+                // space to follow a downward flick before it slips behind the keys.
+                var y = p.y
+                if (!settings.inside) {
+                    val offset = p.y - touch.originY
+                    y = top - 30f + if (offset > 0f) offset * .24f else offset
+                }
+                // Only a few companions of a stationary tap venture beyond the keys.
+                // Flicks retain their own direction, including horizontal and downward.
+                if (settings.outside && touch.releasedAt != 0L && touch.travel < 2f && p.wander) {
+                    val distance = maxOf(0f, y - top) + 84f + 42f * cos(p.phase)
+                    val driftTime = minOf(age - 180f, (now - touch.releasedAt).toFloat())
+                    y -= distance * ease(driftTime / (2300f + 420f * sin(p.phase)))
+                }
+                if (y > bottom) p.vy = -.08f
+                drawParticle(this, p, y, age, phase)
             }
         }
         return particles.isNotEmpty()
     }
 
-    private fun drawParticle(canvas: Canvas, p: Particle, age: Float, phase: Float) {
-        val fade = if (settings.outside) 1f else 1f - ease((age - 465f) / 650f)
+    private fun drawParticle(canvas: Canvas, p: Particle, y: Float, age: Float, phase: Float) {
+        val fade = ease((lifetimeMs - p.delay - age) / (lifetimeMs * .42f))
         val pulse = if (fire) .74f + .26f * sin(phase + age * if (settings.motion == 2) .019f else .008f) else 1f
         val size = p.size * ease(age / 197f) * (1f + .18f * sin(age * .003f + p.phase))
         paint.color = 0xffffcf51.toInt()
         paint.alpha = (255 * fade * pulse).toInt()
         canvas.withSave {
-            translate(p.x, p.y)
+            translate(p.x, y)
             if (settings.motion == 1) {
                 // Spiral out from the fingertip, then orbit the drifting centre of each path.
                 val radius = ease(age / 540f) * when { fire -> 30f; gummy -> 26f; else -> 20f }

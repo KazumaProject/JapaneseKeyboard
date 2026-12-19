@@ -143,6 +143,24 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
         }
         val inside = toggle(R.string.flow_inside, settings.inside)
         val outside = toggle(R.string.flow_outside, settings.outside)
+        var inkColor = settings.inkColor
+        val inkButton = option.id.defaultInkColor?.let { defaultColor ->
+            MaterialButton(context).apply {
+                iconTint = null
+                fun refreshColor() {
+                    icon = inkColorSwatch(context, inkColor ?: defaultColor)
+                    text = getString(R.string.flow_ink_color_value, inkColorLabel(context, inkColor))
+                }
+                refreshColor()
+                setOnClickListener {
+                    chooseInkColor(context, inkColor ?: defaultColor) {
+                        inkColor = it
+                        refreshColor()
+                    }
+                }
+                panel.addView(this)
+            }
+        }
         val motion = when (option.id) {
             KeyboardSkinId.SUMIRE_BLOOM -> choices(R.string.flow_petals, settings.motion,
                 R.string.flow_scatter, R.string.flow_twirl, R.string.flow_bloom)
@@ -157,6 +175,7 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
             R.string.flow_medium, R.string.flow_high)
         fun updateChoices() {
             val enabled = inside.isChecked || outside.isChecked
+            inkButton?.isEnabled = enabled
             motion.isEnabled = enabled
             strength.isEnabled = enabled
         }
@@ -173,6 +192,7 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
                     outside = outside.isChecked,
                     motion = motion.selectedItemPosition,
                     strength = strength.selectedItemPosition,
+                    inkColor = inkColor,
                 ).save(prefs)
             }.show()
     }

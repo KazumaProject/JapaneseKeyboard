@@ -69,6 +69,33 @@ class SkinFlowViewTest {
         assertTrue(pixels.indices.any { it % bitmap.width < 120 && pixels[it] != 0 })
     }
 
+    @Test fun customInkFollowsHorizontalFlicksAndKeepsTheSelectedHue() {
+        for (direction in listOf(-1, 1)) {
+            val layer = SkinFlowView(context, SkinFlowSettings(KeyboardSkinId.INDIGO_INK, inkColor = Color.RED))
+            layer.layout(0, 0, 240, 400)
+            layer.add(120f, 310f, board, true, 1, false)
+            layer.frame(16)
+            for (step in 1..4) {
+                layer.add(120f + direction * 12f * step, 310f, board, false, 1, step == 4)
+                layer.frame(24)
+            }
+            repeat(10) { layer.frame(24) }
+            var mass = 0L
+            var moment = 0L
+            var red = 0L
+            var blue = 0L
+            for ((i, color) in pixels.withIndex()) {
+                val alpha = Color.alpha(color)
+                mass += alpha
+                moment += alpha * (i % bitmap.width - 120)
+                red += alpha * Color.red(color)
+                blue += alpha * Color.blue(color)
+            }
+            assertTrue("Ink must move with the flick", direction * moment > 8 * mass)
+            assertTrue("No residual indigo hue", red > 2 * blue)
+        }
+    }
+
     @Test fun inkTravelsBeyondTheKeyboardEvenWithInsideDisabled() {
         val layer = SkinFlowView(context, SkinFlowSettings(KeyboardSkinId.INDIGO_INK, inside = false))
         layer.layout(0, 0, 240, 400)

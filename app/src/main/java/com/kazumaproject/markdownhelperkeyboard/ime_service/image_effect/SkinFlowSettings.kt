@@ -11,6 +11,7 @@ internal data class SkinFlowSettings(
     val outside: Boolean = true,
     val motion: Int = defaultMotion(id),
     override val strength: Int = 1,
+    val inkColor: Int? = null,
 ) : SkinKeyFeedback {
     val enabled get() = id.hasFlow && (inside || outside)
 
@@ -21,6 +22,7 @@ internal data class SkinFlowSettings(
             putBoolean(key + "outside", outside)
             putInt(key + "motion", motion)
             putInt(key + "strength", strength)
+            if (inkColor == null) remove(key + "ink_color") else putInt(key + "ink_color", inkColor)
         }
     }
 
@@ -35,12 +37,14 @@ internal data class SkinFlowSettings(
 
         fun read(prefs: SharedPreferences, id: KeyboardSkinId): SkinFlowSettings {
             val key = prefix(id)
+            val colorKey = key + "ink_color"
             return SkinFlowSettings(
                 id,
                 prefs.getBoolean(key + "inside", true),
                 prefs.getBoolean(key + "outside", true),
                 prefs.getInt(key + "motion", defaultMotion(id)).coerceIn(0, 2),
                 prefs.getInt(key + "strength", 1).coerceIn(0, 2),
+                if (prefs.contains(colorKey)) prefs.getInt(colorKey, 0) else null,
             )
         }
     }
