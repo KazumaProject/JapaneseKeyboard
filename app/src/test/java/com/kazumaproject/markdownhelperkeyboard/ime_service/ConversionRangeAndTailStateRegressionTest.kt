@@ -7,6 +7,7 @@ import android.text.SpannableString
 import android.text.style.BackgroundColorSpan
 import android.text.style.UnderlineSpan
 import android.view.ContextThemeWrapper
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -22,6 +23,8 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.floating_cursor.FloatingCursorSettings
+import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import kotlinx.coroutines.CoroutineScope
@@ -216,6 +219,36 @@ class ConversionRangeAndTailStateRegressionTest {
     fun tearDown() {
         collectorScope.cancel()
         listOf("scope", "ioScope").forEach { Reflect.getField<CoroutineScope>(service, it).cancel() }
+    }
+
+    @Test
+    fun physicalSpacePreservesMappedFullWidthNButFlushesPendingAsciiN() {
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(service)
+        Reflect.setField(service, "runtimeInputSharedPreferences", prefs)
+        Reflect.setField(service, "cursorSettings\$delegate", lazyOf(FloatingCursorSettings(prefs)))
+        Reflect.setField(service, "isDefaultRomajiHenkanMap", false)
+        Reflect.setField(service, "bunsetsuSeparation", false)
+        val map = mapOf("q" to ("ｍｉｎ" to 1), "na" to ("な" to 2))
+        Reflect.setField(service, "romajiConverter", RomajiKanaConverter(map))
+        Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable").tryEmit(true)
+        startImmediateInputCollector()
+
+        fun press(keyCode: Int) {
+            assertTrue(service.onKeyDown(keyCode, KeyEvent(KeyEvent.ACTION_DOWN, keyCode)))
+        }
+
+        press(KeyEvent.KEYCODE_Q)
+        assertEquals("ｍｉｎ", inputFlow.value)
+        press(KeyEvent.KEYCODE_SPACE)
+        assertEquals("ｍｉｎ", inputFlow.value)
+        press(KeyEvent.KEYCODE_ESCAPE)
+        press(KeyEvent.KEYCODE_ENTER)
+        assertEquals("ｍｉｎ", editorState.beforeCursor)
+
+        press(KeyEvent.KEYCODE_N)
+        assertEquals("n", inputFlow.value)
+        press(KeyEvent.KEYCODE_SPACE)
+        assertEquals("ん", inputFlow.value)
     }
 
     @Test
