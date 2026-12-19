@@ -832,7 +832,11 @@ private class LazyAiRuntimeCandidateReranker(
         timeoutMs: Long,
         expectedRevision: Long,
     ): BunsetsuNazunaBeamDecoder.BeamDecodeResult {
-        if (!isReady || chunkLattice == null) {
+        if (!isReady ||
+            chunkLattice == null ||
+            rawInput.length < 8 ||
+            !chunkLattice.hasMultiChunkAmbiguity()
+        ) {
             return BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
         }
         val effectiveStyle = style.ifEmpty { "standard" }
@@ -854,10 +858,11 @@ private class LazyAiRuntimeCandidateReranker(
             timeoutMs = timeoutMs,
             expectedRevision = expectedRevision,
         )
-        if (!res.timedOut) {
+        if (!res.timedOut && res.candidates.isNotEmpty()) {
+            val cachedRes = res.copy(elapsedMs = 0.0)
             synchronized(cacheLock) {
                 if (!closed && disableGeneration.get() == startGen && scorer.isLoaded) {
-                    beamDecodeCache[key] = res
+                    beamDecodeCache[key] = cachedRes
                 }
             }
         }

@@ -2347,6 +2347,7 @@ bool FimReranker::score_token_sequences(
             const bool had_extra_spines = (n_live > 1) || (best_pref_sp != 0);
             if (had_extra_spines) {
                 collapse_to_single_spine(best_pref_sp, p_lcp);
+                best_pref_sp = 0;
                 prefix_exact_hit = (p_lcp == p_len) && (find_cached_row(0, p_len - 1) != nullptr);
                 if (p_lcp == p_len && !prefix_exact_hit) {
                     p_lcp = std::max<int32_t>(0, p_len - 1);

@@ -2091,4 +2091,106 @@ class JointCandidateRerankerTest {
         assertTrue("Expected >= 2 beam scoring calls, got $observedRevisions", observedRevisions.size >= 2)
         assertTrue("All beam scoring calls must receive expectedRevision=42", observedRevisions.all { it == 42L })
     }
+
+    @Test
+    fun precomputedReuseBlockedWhenRightContextTwoStageCanApproximateAndBeamSkipsExport() = runBlocking {
+        // 1. In PROSE mode with non-empty rightContext and >= 12 precomputed surfaces, native
+        //    two-stage right-context evaluation can assign approximate fallback scores to pruned
+        //    leaves, so 1-anchor precomputed reuse must be disabled.
+        val twelveSurfaces = (1..12).map { "候補$it" }.toSet()
+        assertFalse(
+            "Right-context PROSE with >= 12 precomputed surfaces must disable precomputed reuse",
+            CandidateReranker.canSafelyReusePrecomputedScores(
+                clippedLeft = "昨日の",
+                clippedRight = "を提出しました",
+                rawInput = "きかいをこうにゅうします",
+                style = "standard",
+                precomputedSurfaces = twelveSurfaces,
+                candidateSurfaces = twelveSurfaces.toList(),
+                isProseMode = true,
+            ),
+        )
+        assertTrue(
+            "Empty right context with >= 12 precomputed surfaces remains exact and reusable",
+            CandidateReranker.canSafelyReusePrecomputedScores(
+                clippedLeft = "昨日の",
+                clippedRight = "",
+                rawInput = "きかいをこうにゅうします",
+                style = "standard",
+                precomputedSurfaces = twelveSurfaces,
+                candidateSurfaces = twelveSurfaces.toList(),
+                isProseMode = true,
+            ),
+        )
+        assertTrue(
+            "Right context with < 12 precomputed surfaces remains exact and reusable",
+            CandidateReranker.canSafelyReusePrecomputedScores(
+                clippedLeft = "昨日の",
+                clippedRight = "を提出しました",
+                rawInput = "きかいをこうにゅうします",
+                style = "standard",
+                precomputedSurfaces = (1..11).map { "候補$it" }.toSet(),
+                candidateSurfaces = (1..11).map { "候補$it" },
+                isProseMode = true,
+            ),
+        )
+
+        // 2. BunsetsuNazunaBeamDecoder must NOT export finalStepLmScores when rightContext is
+        //    non-empty and the final chunk expands to >= 12 branches.
+        val scorer = object : ProseLmScorer {
+            override val isLoaded: Boolean = true
+            override val isProseMode: Boolean = true
+            override suspend fun scoreCandidates(
+                leftContext: String,
+                rightContext: String,
+                rawInput: String,
+                candidates: List<String>,
+                style: String,
+                timeoutMs: Long,
+            ): ProseScoreResult = ProseScoreResult(
+                scores = FloatArray(candidates.size) { -3.0f - it * 0.25f },
+                elapsedMs = 1.0,
+                timedOut = false,
+            )
+        }
+        val c0 = listOf(
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("機会を", "きかいを", 2000, 1, 1, 0, 0, emptySet(), false, false),
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("機械を", "きかいを", 2100, 1, 1, 0, 0, emptySet(), false, false),
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("奇怪を", "きかいを", 2200, 1, 1, 0, 0, emptySet(), false, false),
+        )
+        val c1 = listOf(
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("購入します", "こうにゅうします", 2000, 1, 1, 0, 0, emptySet(), false, false),
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("購入し増す", "こうにゅうします", 2200, 1, 1, 0, 0, emptySet(), false, false),
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("公入します", "こうにゅうします", 2400, 1, 1, 0, 0, emptySet(), false, false),
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("購入し益す", "こうにゅうします", 2600, 1, 1, 0, 0, emptySet(), false, false),
+        )
+        val lattice12 = com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice(
+            length = 12,
+            tailPredActive = false,
+            chunks = listOf(c0, c1),
+            bosCosts = intArrayOf(100, 100, 100),
+            eosCosts = intArrayOf(100, 100, 100, 100),
+            boundaryCosts = arrayOf(IntArray(12) { 50 }),
+        )
+        val withRight = BunsetsuNazunaBeamDecoder.decode(
+            scorer = scorer,
+            lattice = lattice12,
+            leftContext = "工場で",
+            rightContext = "ので準備してください",
+            rawInput = "きかいをこうにゅうします",
+        )
+        assertTrue(withRight.candidates.isNotEmpty())
+        assertTrue(
+            "Final step with 12 branches + rightContext must not export potentially approximate scores",
+            withRight.finalStepLmScores.isEmpty(),
+        )
+        val withoutRight = BunsetsuNazunaBeamDecoder.decode(
+            scorer = scorer,
+            lattice = lattice12,
+            leftContext = "工場で",
+            rightContext = "",
+            rawInput = "きかいをこうにゅうします",
+        )
+        assertEquals(12, withoutRight.finalStepLmScores.size)
+    }
 }

@@ -171,7 +171,11 @@ object BunsetsuNazunaBeamDecoder {
 
             val minVit = branches.minOf { it.vitCost }
             val scored = ArrayList<BeamState>(branches.size)
-            val reusedFinalScores = if (isFinal) HashMap<String, Float>(branches.size * 2) else null
+            // When right context is present and branches >= 12, native PROSE scoring can engage
+            // two-stage shortlisting where non-shortlisted leaves receive approximate penalized
+            // scores. Only export `finalStepLmScores` when every branch is guaranteed exact.
+            val canExportFinalScores = isFinal && !(clippedRight.isNotEmpty() && branches.size >= 12)
+            val reusedFinalScores = if (canExportFinalScores) HashMap<String, Float>(branches.size * 2) else null
             for (i in branches.indices) {
                 val b = branches[i]
                 val lm = scoreRes.scores[i]

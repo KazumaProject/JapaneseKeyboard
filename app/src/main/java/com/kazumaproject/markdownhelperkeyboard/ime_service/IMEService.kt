@@ -2681,6 +2681,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         preservePreEditOnNextSelectionUpdate = null
         romajiConverter?.clear()
         latestBunsetsuConversionSnapshot = null
+        latestChunkLatticeSnapshot = null
         bunsetsuPositionList = emptyList()
         bunsetsuSplitPatterns = emptyList()
         preeditState.clear {
@@ -24446,6 +24447,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val startSuggestionClickNum = suggestionClickNum
         val startHighlightIndex = currentHighlightIndex
         if (!candidateReranker.syncEnabled(true)) return
+        if (nazunaDeepConversionRequestToken != startToken || inputString.value != displayInput) return
         candidateReranker.setThreads(appPreference.joint_ime_reranker_threads_preference)
         val rerankerStyle = appPreference.joint_ime_reranker_style_preference
         val (lc, rc) = readRerankerContext(displayInput)
@@ -28622,6 +28624,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentInputModeForSession == InputMode.ModeJapanese &&
         currentInputType !in passwordTypes &&
         mode != CandidateQueryMode.EISUKANA &&
+        stringInTail.get().isEmpty() &&
         input.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH
 
     private fun maybePrelaunchCoreQuery(
@@ -37512,7 +37515,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         FlickLatencyTelemetry.lastSessionQueryNs = sessionQueryDoneNs - sessionQueryStartNs
         FlickLatencyTelemetry.lastResidentExactHit = session.lastResidentExactHit()
         FlickLatencyTelemetry.lastEngineDoneNs = sessionQueryDoneNs
-        latestChunkLatticeSnapshot = result.chunkLattice?.let { ChunkLatticeSnapshot(input, it) }
+        if (collectChunkLatticeOverride) {
+            latestChunkLatticeSnapshot = result.chunkLattice?.let { ChunkLatticeSnapshot(input, it) }
+        }
         if (BuildConfig.DEBUG) {
             session.performanceSnapshot()?.let { snapshot ->
                 Timber.d(

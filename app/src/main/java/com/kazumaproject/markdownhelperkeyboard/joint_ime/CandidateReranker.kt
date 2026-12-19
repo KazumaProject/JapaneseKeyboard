@@ -273,6 +273,12 @@ interface CandidateReranker {
             isProseMode: Boolean,
         ): Boolean {
             if (precomputedSurfaces.isEmpty() || candidateSurfaces.isEmpty()) return false
+            // Native PROSE two-stage right-context evaluation (`k_total >= 12`) returns exact
+            // Stage-2 scores only for the shortlisted subset and approximate fallback scores for
+            // pruned leaves, which must never enter 1-anchor offset calibration.
+            if (isProseMode && clippedRight.isNotEmpty() && precomputedSurfaces.size >= 12) {
+                return false
+            }
             var maxCandBytes = 0
             for (s in precomputedSurfaces) {
                 val b = s.toByteArray(Charsets.UTF_8).size
@@ -486,10 +492,11 @@ class ProseBayesianCandidateReranker(
                 FloatArray(candidates.size) { i -> precomputedLmScores.getValue(surfaces[i]) }
             } else if (reusedIndices.size >= 2) {
                 // `reranker.cpp` hoists each batch's shared token prefix `C` into `prefix_tokens`,
-                // shifting all scores in that batch by `-log P(C | prefix)`. Include one reused
-                // anchor surface in the missing-surfaces batch to measure the exact offset delta
-                // `shift = anchorNew - anchorOld`, preserving every pairwise score delta bit-for-bit.
-                val anchorIdx = reusedIndices[0]
+                // shifting all scores in that batch by `-log P(C | prefix)`. Include the highest-LM
+                // reused anchor surface at index 0 of the missing-surfaces batch (guaranteed to be
+                // exact even if two-stage right-context shortlisting triggers) to measure the exact
+                // offset delta `shift = anchorNew - anchorOld`.
+                val anchorIdx = reusedIndices.maxBy { idx -> precomputedLmScores.getValue(surfaces[idx]) }
                 val anchorSurface = surfaces[anchorIdx]
                 val anchorOld = precomputedLmScores.getValue(anchorSurface)
                 val querySurfaces = ArrayList<String>(missingSurfaces.size + 1).apply {

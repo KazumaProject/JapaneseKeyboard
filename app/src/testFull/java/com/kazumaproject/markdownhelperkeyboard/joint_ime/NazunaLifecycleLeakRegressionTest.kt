@@ -37,6 +37,7 @@ class NazunaLifecycleLeakRegressionTest {
         val loadCalls = AtomicInteger(0)
         val effectiveModeCalls = AtomicInteger(0)
         val scoreCalls = AtomicInteger(0)
+        @Volatile var failNextScoreWithNull: Boolean = false
         val observedExpectedRevisions: MutableList<Long> = Collections.synchronizedList(ArrayList())
 
         override fun load(ggufPath: String, threads: Int, mode: Int, defaultStyle: String): Long {
@@ -71,6 +72,10 @@ class NazunaLifecycleLeakRegressionTest {
         ): ImeRerankerEngine.NativeScoreOutput? {
             scoreCalls.incrementAndGet()
             observedExpectedRevisions.add(expectedRevision)
+            if (failNextScoreWithNull) {
+                failNextScoreWithNull = false
+                return null
+            }
             return ImeRerankerEngine.NativeScoreOutput(
                 scores = FloatArray(candidates.size) { -2.0f - it * 0.5f },
                 elapsedMs = 1.0,
@@ -458,7 +463,8 @@ class NazunaLifecycleLeakRegressionTest {
             assertTrue(callsAfterFirst >= 2)
             assertTrue(bridge.observedExpectedRevisions.all { it == 77L })
 
-            // 2. Identical repeat hits LRU beam cache with 0 native score calls.
+            // 2. Identical repeat hits LRU beam cache with 0 native score calls and 0.0ms elapsedMs
+            //    so callers never subtract stale first-run latency from remaining inline timeout.
             val second = reranker.decodeChunkLatticeWithScores(
                 leftContext = "工場で",
                 rightContext = "",
@@ -468,9 +474,39 @@ class NazunaLifecycleLeakRegressionTest {
                 expectedRevision = 78L,
             )
             assertEquals(first.candidates, second.candidates)
+            assertEquals("Cache hit must report 0.0ms elapsedMs", 0.0, second.elapsedMs, 0.0)
             assertEquals("Repeat beam decode must hit cache", callsAfterFirst, bridge.scoreCalls.get())
 
+            // 2b. Transient native null/error result must NOT poison beamDecodeCache.
+            reranker.unload()
+            assertTrue(reranker.syncEnabled(true))
+            val callsBeforeTransientFail = bridge.scoreCalls.get()
+            bridge.failNextScoreWithNull = true
+            val failed = reranker.decodeChunkLatticeWithScores(
+                leftContext = "工場で",
+                rightContext = "",
+                rawInput = "きかいをこうにゅうします",
+                style = "standard",
+                chunkLattice = lattice,
+                expectedRevision = 781L,
+            )
+            assertTrue("Transient native error should return empty candidates", failed.candidates.isEmpty())
+            assertFalse("Transient null is not a timeout", failed.timedOut)
+            val callsAfterTransientFail = bridge.scoreCalls.get()
+            assertTrue(callsAfterTransientFail > callsBeforeTransientFail)
+            val retried = reranker.decodeChunkLatticeWithScores(
+                leftContext = "工場で",
+                rightContext = "",
+                rawInput = "きかいをこうにゅうします",
+                style = "standard",
+                chunkLattice = lattice,
+                expectedRevision = 782L,
+            )
+            assertTrue("Retry after transient error must not hit poisoned empty cache", retried.candidates.isNotEmpty())
+            assertTrue(bridge.scoreCalls.get() > callsAfterTransientFail)
+
             // 3. unload() clears beam cache so subsequent reload + decode re-scores cleanly (no retained entries).
+            val callsBeforeUnload = bridge.scoreCalls.get()
             reranker.unload()
             assertTrue(reranker.syncEnabled(true))
             val third = reranker.decodeChunkLatticeWithScores(
@@ -482,7 +518,7 @@ class NazunaLifecycleLeakRegressionTest {
                 expectedRevision = 79L,
             )
             assertTrue(third.candidates.isNotEmpty())
-            assertTrue("Cache must be cleared on unload()", bridge.scoreCalls.get() > callsAfterFirst)
+            assertTrue("Cache must be cleared on unload()", bridge.scoreCalls.get() > callsBeforeUnload)
 
             // 4. syncEnabled(false) also clears beam cache and releases native handles.
             val callsBeforeDisable = bridge.scoreCalls.get()
