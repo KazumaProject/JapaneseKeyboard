@@ -71,7 +71,14 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         inputDispatchObserver?.invoke(ev, true)
-        return try { dispatchKeyboardTouchEvent(ev) } finally { inputDispatchObserver?.invoke(ev, false) }
+        return try {
+            val handled = dispatchKeyboardTouchEvent(ev)
+            // A parent won't deliver UP or CANCEL if no child or fallback accepted DOWN.
+            if (!handled && ev.actionMasked == MotionEvent.ACTION_DOWN) skinFlow.dismiss()
+            handled
+        } finally {
+            inputDispatchObserver?.invoke(ev, false)
+        }
     }
 
     private fun dispatchKeyboardTouchEvent(ev: MotionEvent): Boolean {

@@ -52,8 +52,10 @@ internal class SkinFlowController(private val host: View) {
             if (!settings.enabled || !host.isAttachedToWindow) return
             val keys = host.findViewById<View>(R.id.keyboard_background_container)
                 ?: host.findViewById<View>(R.id.floating_keyboard_background_container) ?: host
-            keys.getLocationOnScreen(origin)
-            board.set(origin[0], origin[1], origin[0] + keys.width, origin[1] + keys.height)
+            // Split panels scale the body after layout. Use the visible bounds in screen space.
+            if (!keys.getGlobalVisibleRect(board)) return
+            keys.rootView.getLocationOnScreen(origin)
+            board.offset(origin[0], origin[1])
             if (!board.contains(event.rawX.toInt(), event.rawY.toInt())) return
             if (flow == null) {
                 val layer = SkinFlowView(host.context, settings) {
@@ -77,12 +79,15 @@ internal class SkinFlowController(private val host: View) {
         }
         val layer = flow ?: return
         val index = event.actionIndex
-        val dx = event.rawX - event.x
-        val dy = event.rawY - event.y
+        // Pointer deltas are local to the body, including on API 24–28 without indexed raw coordinates.
+        val scaleX = host.scaleX
+        val scaleY = host.scaleY
+        val dx = event.rawX - event.x * scaleX
+        val dy = event.rawY - event.y * scaleY
         for (i in 0 until event.pointerCount) {
             val id = event.getPointerId(i)
-            val x = event.getX(i) + dx
-            val y = event.getY(i) + dy
+            val x = event.getX(i) * scaleX + dx
+            val y = event.getY(i) * scaleY + dy
             val start = i == index && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)
             if (start) {
                 if (!board.contains(x.toInt(), y.toInt())) continue
