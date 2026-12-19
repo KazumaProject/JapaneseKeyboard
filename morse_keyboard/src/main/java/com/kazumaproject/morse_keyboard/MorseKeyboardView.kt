@@ -536,8 +536,12 @@ class MorseKeyboardView @JvmOverloads constructor(baseContext: Context, attrs: A
         val skin = KeyboardSkinRegistry.find(skinId)
         val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val foreground = skin?.palette?.text ?: if (dark && textColor == Color.BLACK) Color.WHITE else textColor
-        background = skin?.keyboardDrawable(resources) ?: GradientDrawable().apply {
-            setColor(if (glassKeyAlpha == null) backgroundColorValue else Color.TRANSPARENT)
+        background = when {
+            skin?.drawsKeyboardBackdrop == true -> null
+            skin != null -> skin.keyboardDrawable(resources)
+            else -> GradientDrawable().apply {
+                setColor(if (glassKeyAlpha == null) backgroundColorValue else Color.TRANSPARENT)
+            }
         }
         val accent = if (androidx.core.graphics.ColorUtils.calculateLuminance(backgroundColorValue) < .3) 0xffa7b7ff.toInt() else 0xff5267da.toInt()
         val buttons = controls + (0 until mapBar.childCount).map { mapBar.getChildAt(it) as MorseGlyphView }

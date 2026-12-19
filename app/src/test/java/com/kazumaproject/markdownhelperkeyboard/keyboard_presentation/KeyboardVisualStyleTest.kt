@@ -9,6 +9,7 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferencesSnapshot
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.morse_keyboard.MorseKeyboardView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -84,10 +85,14 @@ class KeyboardVisualStyleTest {
     @Test fun illustratedSkinsShareOneBackdropWithCandidates() {
         val themed = KeyboardPresentationContext.create(context, KeyboardSkinId.FIREFLY_NIGHT)
         val binding = MainLayoutBinding.inflate(LayoutInflater.from(themed))
+        val morse = MorseKeyboardView(themed)
         for (id in listOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)) {
             KeyboardContainerPresentation(themed, id).apply(binding)
             assertNotNull(binding.root.background)
             assertNull(binding.suggestionViewParent.background)
+            val style = KeyboardVisualStyle.read(themed, id)
+            morse.setAppearance(id, style.background, style.key, style.text, style.special)
+            assertNull(morse.background)
         }
         KeyboardContainerPresentation(themed, KeyboardSkinId.CUPERTINO_LIGHT).apply(binding)
         assertNotNull(binding.suggestionViewParent.background)
