@@ -84,9 +84,9 @@ internal class FreeFlickKeyboardPreview(context: Context) : FrameLayout(context)
             p.sumireFlickPopupAboveKey
         )
         fun style(scale: Int, size: Float) = PopupViewStyle(
-            if (p.keyboardSkin == KeyboardSkinId.DEFAULT) scale else 100, size,
+            if (p.keyboardSkin.popupSkinId == KeyboardSkinId.DEFAULT) scale else 100, size,
             p.key_popup_background_color.takeIf { p.key_popup_use_custom_color },
-            p.key_popup_text_color.takeIf { p.key_popup_use_custom_color }, p.keyboardSkin
+            p.key_popup_text_color.takeIf { p.key_popup_use_custom_color }, p.keyboardSkin.popupSkinId
         )
         keyboard.applyPopupViewStyleSet(FlickPopupViewStyleSet(
             style(p.flick_directional_popup_size_scale_percent ?: 100, p.flick_directional_popup_text_size_sp ?: 28f),

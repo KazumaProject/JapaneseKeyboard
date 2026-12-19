@@ -1700,7 +1700,7 @@ class GojuonKeyboardView @JvmOverloads constructor(
 
     private fun showLongPressPresentation(guide: View?) {
         if (!independentMultiTouchForCurrentGesture || !longPressPresentationShown) {
-            skinLongPress.show(this, keyboardSkinId, guide)
+            skinLongPress.show(this, keyboardSkinId.popupSkinId, guide)
             longPressPresentationShown = true
         }
     }
@@ -3659,7 +3659,7 @@ class GojuonKeyboardView @JvmOverloads constructor(
                 popupWindowActive.setPopUpWindowFlickTap(
                     context, bubbleViewActive, it
                 )
-                if (keyboardSkinId == KeyboardSkinId.DEFAULT) Blur.applyBlurEffect(this, 8f)
+                if (keyboardSkinId.popupSkinId == KeyboardSkinId.DEFAULT) Blur.applyBlurEffect(this, 8f)
             }
         }
     }

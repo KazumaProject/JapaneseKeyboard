@@ -15,7 +15,7 @@
     <string name="keyboard_skin_classic_description">立体感のあるキーと青みがかった背景。</string>
     <string name="keyboard_skin_preview_note">使用中の配列に、各テーマを適用して表示しています。</string>
     <string name="keyboard_skin_sumire_bloom">スミレ咲き</string>
-    <string name="keyboard_skin_sumire_bloom_description">淡い紫のキー。フリックした方向に花びらが開きます。</string>
+    <string name="keyboard_skin_sumire_bloom_description">淡い紫のキーから指を離すと、スミレの花びらが舞います。</string>
     <string name="keyboard_skin_firefly_night">蛍の夜</string>
     <string name="keyboard_skin_firefly_night_description">月明かりの水辺。キーから指を離すと蛍が舞い上がります。</string>
     <string name="keyboard_skin_ramune_gummy">ラムネグミ</string>

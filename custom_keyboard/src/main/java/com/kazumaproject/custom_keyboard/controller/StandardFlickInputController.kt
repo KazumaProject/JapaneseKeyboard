@@ -113,7 +113,7 @@ class StandardFlickInputController(
             textSizeSp = style.textSizeSp.coerceIn(8f, 48f),
             backgroundColor = style.backgroundColor,
             textColor = style.textColor,
-            skinId = style.skinId
+            skinId = style.skinId.popupSkinId
         )
         popupView.applyPopupViewStyle(popupStyle)
     }

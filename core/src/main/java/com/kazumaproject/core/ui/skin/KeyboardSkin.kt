@@ -11,11 +11,11 @@ interface KeyboardSkin {
     val palette: SkinPalette
     val hasActionKey: Boolean get() = false
     val drawsKeyboardBackdrop: Boolean get() = false
-    val prefersFlickGuide: Boolean get() = false
     fun keyboardDrawable(resources: Resources, floating: Boolean = false): Drawable
     fun keyDrawable(resources: Resources, qwerty: Boolean = false,
                     role: SkinKeyRole = SkinKeyRole.CHARACTER): Drawable
-    fun popupDrawable(resources: Resources, direction: PopupDirection, selected: Boolean = false): Drawable
+    fun popupDrawable(resources: Resources, direction: PopupDirection, selected: Boolean = false): Drawable =
+        keyDrawable(resources)
     fun configurePopupText(view: android.widget.TextView, flick: Boolean) {}
     fun configurePreviewText(view: android.widget.TextView) {}
     fun keyPreview(resources: Resources, keyWidth: Int, keyHeight: Int, keyLeft: Int,
@@ -34,8 +34,8 @@ interface KeyboardSkin {
         get() = android.view.animation.LinearInterpolator()
     val longPressLabelRestoreInterpolator: android.animation.TimeInterpolator
         get() = longPressLabelInterpolator
-    fun showPopup(view: View)
-    fun clearPopup(view: View)
+    fun showPopup(view: View) = Unit
+    fun clearPopup(view: View) = Unit
 }
 
 /** Keeps a physical space/convert toggle visually consistent while its icon changes. */

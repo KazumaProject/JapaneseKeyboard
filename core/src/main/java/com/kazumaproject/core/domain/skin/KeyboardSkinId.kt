@@ -11,6 +11,13 @@ enum class KeyboardSkinId(val preferenceValue: String) {
     FIREFLY_NIGHT("firefly_night"),
     RAMUNE_GUMMY("ramune_gummy");
 
+    /** Illustrated keyboards keep the normal popup renderer and its user settings. */
+    val popupSkinId: KeyboardSkinId
+        get() = when (this) {
+            SUMIRE_BLOOM, FIREFLY_NIGHT, RAMUNE_GUMMY -> DEFAULT
+            else -> this
+        }
+
     companion object {
         const val PREFERENCE_KEY = "keyboard_skin_preference"
 

@@ -3118,7 +3118,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         if (isTablet) return
         if (!showPopupView) return
         dismissKeyPreview(pointerId = if (independentMultiTouchForCurrentGesture) pointerId else null)
-        KeyboardSkinRegistry.find(keyboardSkinId)?.let { skin ->
+        KeyboardSkinRegistry.find(keyboardSkinId.popupSkinId)?.let { skin ->
             val label = (view as? android.widget.TextView)?.text?.toString().orEmpty()
             if (label.isEmpty()) return
             val location = IntArray(2).also(view::getLocationOnScreen)
@@ -3288,7 +3288,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private fun dismissOverlayPreview(overlay: ActiveOverlayPreview?, defer: Boolean) {
         if (overlay == null) return
         deferredOverlayDismissals.remove(overlay)?.let(::removeCallbacks)
-        val hold = if (defer) KeyboardSkinRegistry.find(keyboardSkinId)?.popupReleaseDelayMillis ?: 0L else 0L
+        val hold = if (defer) KeyboardSkinRegistry.find(keyboardSkinId.popupSkinId)?.popupReleaseDelayMillis ?: 0L else 0L
         if (hold == 0L || !isAttachedToWindow) {
             overlay.host.overlay.remove(overlay.view)
             returnPreviewHolderToPool(overlay.holder)
@@ -3306,7 +3306,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private fun dismissPopup(popup: PopupWindow?, defer: Boolean) {
         if (popup == null) return
         deferredPopupDismissals.remove(popup)?.let(::removeCallbacks)
-        val hold = if (defer) KeyboardSkinRegistry.find(keyboardSkinId)?.popupReleaseDelayMillis ?: 0L else 0L
+        val hold = if (defer) KeyboardSkinRegistry.find(keyboardSkinId.popupSkinId)?.popupReleaseDelayMillis ?: 0L else 0L
         if (hold == 0L || !isAttachedToWindow) {
             popup.dismiss()
             returnPreviewPopupToPool(popup)
@@ -3635,7 +3635,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private fun showVariationPopup(anchorView: View, variations: List<Char>) {
         dismissVariationPopup()
         val context = this.context
-        val skin = KeyboardSkinRegistry.find(keyboardSkinId)
+        val skin = KeyboardSkinRegistry.find(keyboardSkinId.popupSkinId)
         variationPopupView = VariationsPopupView(context).apply {
             applyPopupViewStyle(if (skin != null) variationPopupStyle.copy(skinId = keyboardSkinId) else variationPopupStyle)
             setChars(variations)
@@ -3694,7 +3694,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             textSizeSp = styleSet.keyPreview.textSizeSp.coerceIn(8f, 48f),
             backgroundColor = styleSet.keyPreview.backgroundColor,
             textColor = styleSet.keyPreview.textColor,
-            skinId = styleSet.keyPreview.skinId
+            skinId = styleSet.keyPreview.skinId.popupSkinId
         )
         invalidateKeyPreviewPool()
         variationPopupStyle = PopupViewStyle(
@@ -3702,7 +3702,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             textSizeSp = styleSet.variation.textSizeSp.coerceIn(8f, 48f),
             backgroundColor = styleSet.variation.backgroundColor,
             textColor = styleSet.variation.textColor,
-            skinId = styleSet.variation.skinId
+            skinId = styleSet.variation.skinId.popupSkinId
         )
         variationPopupView?.applyPopupViewStyle(variationPopupStyle)
     }

@@ -1050,7 +1050,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
             }
         }
 
-        KeyboardSkinRegistry.find(keyboardSkinId)?.let { skin ->
+        KeyboardSkinRegistry.find(keyboardSkinId.popupSkinId)?.let { skin ->
             content.background = skin.popupDrawable(resources, com.kazumaproject.core.ui.skin.PopupDirection.CENTER)
             skin.showPopup(content)
         }
@@ -1090,8 +1090,8 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         ).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            elevation = if (keyboardSkinId == KeyboardSkinId.DEFAULT) dpToPx(8).toFloat() else 0f
-            if (keyboardSkinId != KeyboardSkinId.DEFAULT) animationStyle = 0
+            elevation = if (keyboardSkinId.popupSkinId == KeyboardSkinId.DEFAULT) dpToPx(8).toFloat() else 0f
+            if (keyboardSkinId.popupSkinId != KeyboardSkinId.DEFAULT) animationStyle = 0
             showAsDropDown(
                 anchor,
                 (anchor.width - content.measuredWidth) / 2,

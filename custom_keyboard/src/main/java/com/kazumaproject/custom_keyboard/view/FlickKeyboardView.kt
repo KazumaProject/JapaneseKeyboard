@@ -570,7 +570,7 @@ class FlickKeyboardView @JvmOverloads constructor(
             textSizeSp = style.textSizeSp.coerceIn(8f, 48f),
             backgroundColor = style.backgroundColor,
             textColor = style.textColor,
-            skinId = style.skinId
+            skinId = style.skinId.popupSkinId
         )
     }
 
@@ -795,7 +795,7 @@ class FlickKeyboardView @JvmOverloads constructor(
     private fun applyFreeFlickPopupStyle(controller: com.kazumaproject.custom_keyboard.controller.PopupMapInputController) {
         val style = popupViewStyleSet.tfbi
         controller.applyPopupViewStyle(
-            style.copy(skinId = keyboardSkinId,
+            style.copy(skinId = keyboardSkinId.popupSkinId,
                 backgroundColor = style.backgroundColor ?: customKeyColor.takeIf { themeMode == "custom" },
                 textColor = style.textColor ?: customKeyTextColor.takeIf { themeMode == "custom" }),
             customSpecialKeyColor.takeIf { themeMode == "custom" },

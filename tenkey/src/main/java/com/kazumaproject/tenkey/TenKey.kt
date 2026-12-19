@@ -461,6 +461,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     private val skinLongPress = com.kazumaproject.core.ui.skin.SkinLongPressPresentation()
     private var skinGuide: com.kazumaproject.core.ui.skin.SkinGuidePopup? = null
     private var keyboardSkinId = KeyboardSkinId.DEFAULT
+    private val popupSkinId get() = keyboardSkinId.popupSkinId
 
     init {
         // Inflate the keyboard layout with ViewBinding (root is <merge>, so attachToParent = true)
@@ -1754,7 +1755,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             }
             when (event.action and MotionEvent.ACTION_MASK) {
                 MotionEvent.ACTION_DOWN -> {
-                    if (keyboardSkinId != KeyboardSkinId.DEFAULT) hideAllPopWindow()
+                    if (popupSkinId != KeyboardSkinId.DEFAULT) hideAllPopWindow()
                     skinGuide?.dismiss()
                     clearLongPressPresentation()
                     val key = pressedKeyByMotionEvent(event, 0)
@@ -2096,7 +2097,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
 
     private fun showLongPressPresentation(guide: View?) {
         if (!independentMultiTouchForCurrentGesture || !longPressPresentationShown) {
-            skinLongPress.show(this, keyboardSkinId, guide)
+            skinLongPress.show(this, popupSkinId, guide)
             longPressPresentationShown = true
         }
     }
@@ -2870,7 +2871,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                     popupWindowRight.setPopUpWindowRight(context, bubbleViewRight, it, popupViewStyle.sizeScalePercent)
                 }
                 popupWindowActive.setPopUpWindowCenter(context, bubbleViewActive, it, popupViewStyle.sizeScalePercent)
-                if (keyboardSkinId == KeyboardSkinId.DEFAULT) Blur.applyBlurEffect(this, 8f)
+                if (popupSkinId == KeyboardSkinId.DEFAULT) Blur.applyBlurEffect(this, 8f)
             }
 
             if (it is AppCompatImageButton) {
@@ -2879,7 +2880,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                     popTextLeft.setTextFlickLeftNumber(it.id)
                     popTextBottom.setTextFlickBottomNumber(it.id)
                     popTextRight.setTextFlickRightNumber(it.id)
-                    if (keyboardSkinId != KeyboardSkinId.DEFAULT) popTextActive.setTextTapNumber(it.id)
+                    if (popupSkinId != KeyboardSkinId.DEFAULT) popTextActive.setTextTapNumber(it.id)
                     if (showSkinGuide(it)) return@let
                     showLongPressPresentation(bubbleViewActive)
                     popupWindowTop.setPopUpWindowTop(context, bubbleViewTop, it, popupViewStyle.sizeScalePercent)
@@ -2887,14 +2888,14 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                     popupWindowBottom.setPopUpWindowBottom(context, bubbleViewBottom, it, popupViewStyle.sizeScalePercent)
                     popupWindowRight.setPopUpWindowRight(context, bubbleViewRight, it, popupViewStyle.sizeScalePercent)
                     popupWindowActive.setPopUpWindowCenter(context, bubbleViewActive, it, popupViewStyle.sizeScalePercent)
-                    if (keyboardSkinId == KeyboardSkinId.DEFAULT) Blur.applyBlurEffect(this, 8f)
+                    if (popupSkinId == KeyboardSkinId.DEFAULT) Blur.applyBlurEffect(this, 8f)
                 }
             }
         }
     }
 
     private fun showSkinGuide(anchor: View): Boolean {
-        val skin = com.kazumaproject.core.ui.skin.KeyboardSkinRegistry.find(keyboardSkinId) ?: return false
+        val skin = com.kazumaproject.core.ui.skin.KeyboardSkinRegistry.find(popupSkinId) ?: return false
         hideAllPopWindow()
         val presenter = skinGuide ?: com.kazumaproject.core.ui.skin.SkinGuidePopup(context).also {
             skinGuide = it
@@ -2946,7 +2947,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         height = height,
         xOffset = xOffset,
         yOffset = yOffset,
-        allowOverlay = !isLongPressed && geometry.isDefault && keyboardSkinId == KeyboardSkinId.DEFAULT,
+        allowOverlay = !isLongPressed && geometry.isDefault && popupSkinId == KeyboardSkinId.DEFAULT,
     )
 
     private fun showAboveKeyFlickPopup(gestureType: GestureType) {
@@ -3034,7 +3035,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         button?.let {
             if (it is AppCompatButton) {
                 it.isPressed = true
-                if (!isLongPressed && keyboardSkinId == KeyboardSkinId.DEFAULT) it.text = ""
+                if (!isLongPressed && popupSkinId == KeyboardSkinId.DEFAULT) it.text = ""
                 when (gestureType) {
                     GestureType.FlickLeft -> {
                         when (currentInputMode.value) {

@@ -9,9 +9,6 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
-import com.kazumaproject.core.ui.key_window.KeyWindowLayout
-import com.kazumaproject.core.ui.skin.PopupDirection
-import com.kazumaproject.core.ui.skin.SkinGuidePopup
 import com.kazumaproject.custom_keyboard.data.FlickDirection
 import com.kazumaproject.custom_keyboard.data.KeyAction
 import org.junit.Assert.*
@@ -79,7 +76,7 @@ class CrossFlickInputControllerPopupVisibilityTest {
         }
     }
 
-    @Test fun natureGuidesFollowSelectionAndCommitOnlyOnRelease() {
+    @Test fun illustratedSkinsUseDirectionalPopupAndLongPressGrid() {
         for (skin in listOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)) {
             fixture(skin) { button, controller, _ ->
                 val committed = mutableListOf<KeyAction>()
@@ -91,55 +88,29 @@ class CrossFlickInputControllerPopupVisibilityTest {
                 }
 
                 touch(button, MotionEvent.ACTION_DOWN)
-                val guide = field(controller, "skinGuide") as SkinGuidePopup
-                assertTrue(guide.isShowing)
-                assertEquals(PopupDirection.CENTER, selectedCell(guide).skinDirection)
+                val tap = controller.popup() as TextView
+                assertTrue(tap.isAttachedToWindow)
+                assertEquals("あ", tap.text.toString())
                 touch(button, MotionEvent.ACTION_MOVE, 50f, -100f)
-                assertEquals(PopupDirection.TOP, selectedCell(guide).skinDirection)
+                val up = controller.popup() as TextView
+                assertFalse(tap.isAttachedToWindow)
+                assertTrue(up.isAttachedToWindow)
+                assertEquals("う", up.text.toString())
                 assertTrue(committed.isEmpty())
                 touch(button, MotionEvent.ACTION_UP, 50f, -100f)
-                assertFalse(guide.isShowing)
+                assertFalse(up.isAttachedToWindow)
                 assertEquals(listOf(KeyAction.Text("う")), committed)
 
                 touch(button, MotionEvent.ACTION_DOWN)
+                shadowOf(Looper.getMainLooper()).idleFor(600, TimeUnit.MILLISECONDS)
+                val grid = field(controller, "gridPopupView") as View
+                assertTrue(grid.isAttachedToWindow)
                 touch(button, MotionEvent.ACTION_CANCEL)
-                assertFalse(guide.isShowing)
+                assertFalse(grid.isAttachedToWindow)
+                assertEquals("あ", button.text.toString())
                 assertEquals(listOf(KeyAction.Text("う")), committed)
             }
         }
-    }
-
-    @Test fun natureGuideReplacesNormalLabelsWithLongPressAlternatives() =
-        fixture(KeyboardSkinId.SUMIRE_BLOOM) { button, controller, _ ->
-            controller.attachText(button,
-                mapOf(FlickDirection.TAP to "あ", FlickDirection.UP to "う"),
-                mapOf(FlickDirection.TAP to "ぁ", FlickDirection.UP to "ぅ"))
-            touch(button, MotionEvent.ACTION_DOWN)
-            val guide = field(controller, "skinGuide") as SkinGuidePopup
-            fun selectedText() = (selectedCell(guide).getChildAt(0) as TextView).text.toString()
-            assertEquals("あ", selectedText())
-            shadowOf(Looper.getMainLooper()).idleFor(600, TimeUnit.MILLISECONDS)
-            assertTrue(guide.isShowing)
-            assertEquals("ぁ", selectedText())
-            touch(button, MotionEvent.ACTION_MOVE, 50f, -100f)
-            assertEquals("ぅ", selectedText())
-            touch(button, MotionEvent.ACTION_UP)
-            assertFalse(guide.isShowing)
-            // Flicking before the timeout cancels the long press.
-            touch(button, MotionEvent.ACTION_DOWN)
-            touch(button, MotionEvent.ACTION_MOVE, 50f, -100f)
-            assertEquals("う", selectedText())
-            shadowOf(Looper.getMainLooper()).idleFor(600, TimeUnit.MILLISECONDS)
-            assertEquals("う", selectedText())
-            touch(button, MotionEvent.ACTION_UP)
-            assertFalse(guide.isShowing)
-        }
-
-    private fun selectedCell(guide: SkinGuidePopup): KeyWindowLayout {
-        val content = SkinGuidePopup::class.java.getDeclaredField("content")
-            .apply { isAccessible = true }.get(guide) as FrameLayout
-        return (0 until content.childCount).map { content.getChildAt(it) as KeyWindowLayout }
-            .single { it.visibility == View.VISIBLE && it.skinSelected }
     }
 
     private fun fixture(

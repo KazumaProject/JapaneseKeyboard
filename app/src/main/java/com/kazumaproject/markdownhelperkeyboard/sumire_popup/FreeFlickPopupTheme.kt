@@ -13,7 +13,7 @@ internal fun PopupMapView.applyFreeFlickTheme() {
             else preferences.custom_theme_key_color.takeIf { custom },
         textColor = if (preferences.key_popup_use_custom_color) preferences.key_popup_text_color
             else preferences.custom_theme_key_text_color.takeIf { custom },
-        skinId = preferences.keyboardSkin),
+        skinId = preferences.keyboardSkin.popupSkinId),
         preferences.custom_theme_special_key_color.takeIf { custom },
         preferences.custom_theme_border_color.takeIf { custom && preferences.custom_theme_border_enable })
 }

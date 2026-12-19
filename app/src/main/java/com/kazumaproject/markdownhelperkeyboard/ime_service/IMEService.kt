@@ -20486,39 +20486,41 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         configureFlickKeyboardView(mainView.inflateCustomLayoutDefault(), mainView, isFloatingView = false)
     }
 
+    private val popupSkinId get() = keyboardSkinId.popupSkinId
+
     private fun popupBackgroundColorOrNull(): Int? =
-        KeyboardSkinRegistry.find(keyboardSkinId)?.palette?.key
+        KeyboardSkinRegistry.find(popupSkinId)?.palette?.key
             ?: if (appPreference.key_popup_use_custom_color) appPreference.key_popup_background_color else null
 
     private fun popupTextColorOrNull(): Int? =
-        KeyboardSkinRegistry.find(keyboardSkinId)?.palette?.text
+        KeyboardSkinRegistry.find(popupSkinId)?.palette?.text
             ?: if (appPreference.key_popup_use_custom_color) appPreference.key_popup_text_color else null
 
     private fun currentTenKeyPopupViewStyle(): PopupViewStyle {
         return PopupViewStyle(
-            sizeScalePercent = if (keyboardSkinId == KeyboardSkinId.DEFAULT) appPreference.tenkey_popup_size_scale_percent ?: 100 else 100,
+            sizeScalePercent = if (popupSkinId == KeyboardSkinId.DEFAULT) appPreference.tenkey_popup_size_scale_percent ?: 100 else 100,
             textSizeSp = appPreference.tenkey_popup_text_size_sp ?: 28.0f,
             backgroundColor = popupBackgroundColorOrNull(),
             textColor = popupTextColorOrNull(),
-            skinId = keyboardSkinId
+            skinId = popupSkinId
         )
     }
 
     private fun currentQwertyPopupViewStyleSet(): QwertyPopupViewStyleSet {
         return QwertyPopupViewStyleSet(
             keyPreview = PopupViewStyle(
-                sizeScalePercent = if (keyboardSkinId == KeyboardSkinId.DEFAULT) appPreference.qwerty_key_preview_popup_size_scale_percent ?: 100 else 100,
+                sizeScalePercent = if (popupSkinId == KeyboardSkinId.DEFAULT) appPreference.qwerty_key_preview_popup_size_scale_percent ?: 100 else 100,
                 textSizeSp = appPreference.qwerty_key_preview_popup_text_size_sp ?: 28.0f,
                 backgroundColor = popupBackgroundColorOrNull(),
                 textColor = popupTextColorOrNull(),
-                skinId = keyboardSkinId
+                skinId = popupSkinId
             ),
             variation = PopupViewStyle(
-                sizeScalePercent = if (keyboardSkinId == KeyboardSkinId.DEFAULT) appPreference.qwerty_variation_popup_size_scale_percent ?: 100 else 100,
+                sizeScalePercent = if (popupSkinId == KeyboardSkinId.DEFAULT) appPreference.qwerty_variation_popup_size_scale_percent ?: 100 else 100,
                 textSizeSp = appPreference.qwerty_variation_popup_text_size_sp ?: 28.0f,
                 backgroundColor = popupBackgroundColorOrNull(),
                 textColor = popupTextColorOrNull(),
-                skinId = keyboardSkinId
+                skinId = popupSkinId
             )
         )
     }
@@ -20530,7 +20532,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 ?: customThemeSpecialKeyColor.takeIf { keyboardThemeMode == "custom" },
             textColor = popupTextColorOrNull()
                 ?: customThemeSpecialKeyTextColor.takeIf { keyboardThemeMode == "custom" },
-            skinId = keyboardSkinId
+            skinId = popupSkinId
         )
         return styles.copy(keyPreview = colors(styles.keyPreview), variation = colors(styles.variation))
     }
@@ -20538,32 +20540,32 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun currentFlickPopupViewStyleSet(): FlickPopupViewStyleSet {
         return FlickPopupViewStyleSet(
             directional = PopupViewStyle(
-                sizeScalePercent = if (keyboardSkinId == KeyboardSkinId.DEFAULT) appPreference.flick_directional_popup_size_scale_percent ?: 100 else 100,
+                sizeScalePercent = if (popupSkinId == KeyboardSkinId.DEFAULT) appPreference.flick_directional_popup_size_scale_percent ?: 100 else 100,
                 textSizeSp = appPreference.flick_directional_popup_text_size_sp ?: 28.0f,
                 backgroundColor = popupBackgroundColorOrNull(),
                 textColor = popupTextColorOrNull(),
-                skinId = keyboardSkinId
+                skinId = popupSkinId
             ),
             cross = PopupViewStyle(
-                sizeScalePercent = if (keyboardSkinId == KeyboardSkinId.DEFAULT) appPreference.flick_cross_popup_size_scale_percent ?: 100 else 100,
+                sizeScalePercent = if (popupSkinId == KeyboardSkinId.DEFAULT) appPreference.flick_cross_popup_size_scale_percent ?: 100 else 100,
                 textSizeSp = appPreference.flick_cross_popup_text_size_sp ?: 18.0f,
                 backgroundColor = popupBackgroundColorOrNull(),
                 textColor = popupTextColorOrNull(),
-                skinId = keyboardSkinId
+                skinId = popupSkinId
             ),
             standard = PopupViewStyle(
-                sizeScalePercent = if (keyboardSkinId == KeyboardSkinId.DEFAULT) appPreference.flick_standard_popup_size_scale_percent ?: 100 else 100,
+                sizeScalePercent = if (popupSkinId == KeyboardSkinId.DEFAULT) appPreference.flick_standard_popup_size_scale_percent ?: 100 else 100,
                 textSizeSp = appPreference.flick_standard_popup_text_size_sp ?: 19.0f,
                 backgroundColor = popupBackgroundColorOrNull(),
                 textColor = popupTextColorOrNull(),
-                skinId = keyboardSkinId
+                skinId = popupSkinId
             ),
             tfbi = PopupViewStyle(
-                sizeScalePercent = if (keyboardSkinId == KeyboardSkinId.DEFAULT) appPreference.flick_tfbi_popup_size_scale_percent ?: 100 else 100,
+                sizeScalePercent = if (popupSkinId == KeyboardSkinId.DEFAULT) appPreference.flick_tfbi_popup_size_scale_percent ?: 100 else 100,
                 textSizeSp = appPreference.flick_tfbi_popup_text_size_sp ?: 20.0f,
                 backgroundColor = popupBackgroundColorOrNull(),
                 textColor = popupTextColorOrNull(),
-                skinId = keyboardSkinId
+                skinId = popupSkinId
             )
         )
     }

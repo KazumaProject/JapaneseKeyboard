@@ -68,14 +68,10 @@ object SkinPopupPlacement {
             }, java.lang.ref.WeakReference(window), window.elevation, window.animationStyle,
                 window.isClippingEnabled, window.isTouchable, SkinPopupWindowCompat.savedScreenLayout(window), bubble.layoutParams)
         }
-        // A single flick bubble is already the selected alternative. Nature skins use
-        // the whole cell and have no pointer inset, just like their five-cell guides.
-        val natureFlick = flick && skin is NatureSkin
-        val layout = SkinPopupGeometry.resolve(w, h, direction, flick && !natureFlick)
-        val entering = !window.isShowing || bubble.skinDirection != direction
+        val layout = SkinPopupGeometry.resolve(w, h, direction, flick)
         bubble.skinDirection = direction
         bubble.skinGuide = !flick
-        bubble.skinSelected = natureFlick || (!flick && direction == PopupDirection.CENTER)
+        bubble.skinSelected = !flick && direction == PopupDirection.CENTER
         val inset = layout.textInsets
         bubble.setPadding(inset.left, inset.top, inset.right, inset.bottom)
         bubble.elevation = 0f
@@ -88,7 +84,7 @@ object SkinPopupPlacement {
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.elevation = 0f
         window.animationStyle = 0
-        if (!natureFlick || entering) skin.showPopup(bubble)
+        skin.showPopup(bubble)
         if (flick) {
             // Keep the same fixed surface used by the normal Cupertino flick path. Only
             // the child bubble changes direction, so ordinary flick rendering does not

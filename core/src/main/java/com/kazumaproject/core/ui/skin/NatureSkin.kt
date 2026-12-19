@@ -3,14 +3,10 @@ package com.kazumaproject.core.ui.skin
 import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.drawable.Drawable
-import android.view.Gravity
-import android.view.View
-import android.widget.TextView
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.FIREFLY_NIGHT
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.RAMUNE_GUMMY
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.SUMIRE_BLOOM
-import kotlin.math.roundToInt
 
 internal class NatureSkin(override val id: KeyboardSkinId) : KeyboardSkin {
     override val palette = when (id) {
@@ -35,39 +31,10 @@ internal class NatureSkin(override val id: KeyboardSkinId) : KeyboardSkin {
 
     override val hasActionKey = true
     override val drawsKeyboardBackdrop = true
-    override val prefersFlickGuide = true
-    override val popupReleaseAnimationMillis = 65L
 
     override fun keyboardDrawable(resources: Resources, floating: Boolean): Drawable =
         NatureBackdrop(id, resources.displayMetrics.density, floating)
 
     override fun keyDrawable(resources: Resources, qwerty: Boolean, role: SkinKeyRole): Drawable =
         NatureKeyDrawable(this, resources.displayMetrics.density, qwerty, role)
-
-    override fun popupDrawable(resources: Resources, direction: PopupDirection, selected: Boolean): Drawable =
-        NaturePopupDrawable(id, palette, resources.displayMetrics.density, direction, selected, guide = false)
-
-    override fun guideDrawable(resources: Resources, direction: PopupDirection, selected: Boolean): Drawable =
-        NaturePopupDrawable(id, palette, resources.displayMetrics.density, direction, selected, guide = true)
-
-    override fun configurePopupText(view: TextView, flick: Boolean) {
-        view.gravity = Gravity.CENTER
-        view.includeFontPadding = false
-        view.textSize = if (flick) 26f else 22f
-    }
-
-    override fun configurePreviewText(view: TextView) = configurePopupText(view, true)
-
-    override fun keyPreview(
-        resources: Resources, keyWidth: Int, keyHeight: Int, keyLeft: Int, screenWidth: Int, lowerRow: Boolean,
-    ): SkinKeyPreview {
-        val size = maxOf(keyWidth, (52 * resources.displayMetrics.density).roundToInt())
-            .coerceAtMost(screenWidth)
-        val left = (keyLeft + (keyWidth - size) / 2).coerceIn(0, screenWidth - size)
-        return SkinKeyPreview(size, size, left - keyLeft, -keyHeight - size,
-            popupDrawable(resources, PopupDirection.PREVIEW))
-    }
-
-    override fun showPopup(view: View) = NaturePopupMotion.show(view, id)
-    override fun clearPopup(view: View) = NaturePopupMotion.clear(view)
 }

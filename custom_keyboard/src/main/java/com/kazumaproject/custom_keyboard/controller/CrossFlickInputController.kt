@@ -11,9 +11,7 @@ import android.view.ViewConfiguration
 import android.widget.Button
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.ui.skin.AboveKeyFlickPopup
-import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.core.ui.skin.SkinFlickFeedback
-import com.kazumaproject.core.ui.skin.SkinGuidePopup
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.domain.flick.FixedGestureSessionConfigSource
 import com.kazumaproject.core.domain.flick.FlickDirection as CoreFlickDirection
@@ -179,14 +177,14 @@ class CrossFlickInputController(
             textSizeSp = directional.textSizeSp.coerceIn(8f, 48f),
             backgroundColor = directional.backgroundColor,
             textColor = directional.textColor,
-            skinId = directional.skinId
+            skinId = directional.skinId.popupSkinId
         )
         crossPopupStyle = PopupViewStyle(
             sizeScalePercent = cross.sizeScalePercent.coerceIn(50, 200),
             textSizeSp = cross.textSizeSp.coerceIn(8f, 48f),
             backgroundColor = cross.backgroundColor,
             textColor = cross.textColor,
-            skinId = cross.skinId
+            skinId = cross.skinId.popupSkinId
         )
         actionPopupViews.values.forEach { it.applyPopupViewStyle(crossPopupStyle) }
         gridPopupView.applyPopupViewStyle(crossPopupStyle)
@@ -266,7 +264,7 @@ class CrossFlickInputController(
                 if (inputMode == InputMode.TEXT && gestureConfig.showFlickPopup) {
                     if (aboveKeyPopup?.isEnabled == true) {
                         showAboveKeyPopup(FlickDirection.TAP)
-                    } else if (!showSkinGuide(view, longPress = false)) {
+                    } else {
                         (view as? Button)?.let { button ->
                             originalKeyText = button.text
                             button.text = ""
@@ -381,11 +379,8 @@ class CrossFlickInputController(
                     restoreOriginalButtonText()
                 } else if (currentDirection == FlickDirection.TAP) {
                     dismissDirectionalPopups()
-                    val anchor = anchorView
-                    if (anchor != null && !showSkinGuide(anchor, longPress = true)) {
-                        showGridPopup()
-                        highlightGrid(currentDirection)
-                    }
+                    showGridPopup()
+                    highlightGrid(currentDirection)
                 }
                 listener?.onTextSelectionChanged(
                     resolveText(currentDirection, preferLongPress = true),
@@ -457,7 +452,6 @@ class CrossFlickInputController(
 
             InputMode.TEXT -> {
                 if (aboveKeyPopup?.isEnabled == true) showAboveKeyPopup(direction)
-                else if (skinGuide?.isShowing == true) skinGuide?.select(direction.skinDirection())
                 else showDirectionalPopup(direction)
             }
         }
@@ -479,9 +473,7 @@ class CrossFlickInputController(
 
             InputMode.TEXT -> {
                 if (!currentGestureConfig().showLongPressPopup) return
-                if (skinGuide?.isShowing == true) {
-                    skinGuide?.select(direction.skinDirection())
-                } else if (popupOverlay.isShowing(gridPopupView)) {
+                if (popupOverlay.isShowing(gridPopupView)) {
                     highlightGrid(direction)
                 } else {
                     showDirectionalPopup(direction)
@@ -781,7 +773,7 @@ class CrossFlickInputController(
         popupColorTheme?.let { popupView.setColors(it) }
         val scale = crossPopupStyle.sizeScalePercent.coerceIn(50, 200) / 100f
 
-        val actionMap = displayMap(longPress = true).mapValues { (_, text) ->
+        val actionMap = getLongPressDisplayMap().mapValues { (_, text) ->
             FlickAction.Input(text)
         }
         popupView.setCells(
@@ -806,8 +798,6 @@ class CrossFlickInputController(
         gridPopupView.highlightDirection(direction)
     }
 
-    private var skinGuide: SkinGuidePopup? = null
-
     private fun skinFeedback(view: View): SkinFlickFeedback? {
         val background = view.background
         return (if (background is LayerDrawable && background.numberOfLayers > 0)
@@ -818,21 +808,8 @@ class CrossFlickInputController(
         if (inputMode == InputMode.TEXT) anchorView?.let { skinFeedback(it)?.setFlickDirection(null) }
     }
 
-    private fun showSkinGuide(anchor: View, longPress: Boolean): Boolean {
-        val style = if (longPress) crossPopupStyle else directionalPopupStyle
-        val skin = KeyboardSkinRegistry.find(style.skinId) ?: return false
-        if (!skin.prefersFlickGuide || !anchor.isAttachedToWindow || anchor.width <= 0 || anchor.height <= 0)
-            return false
-        val labels = displayMap(longPress).mapKeys { it.key.skinDirection() }
-            .mapValues { inputTextTransform(it.value) }
-        if (labels.isEmpty()) return false
-        val guide = skinGuide ?: SkinGuidePopup(context).also { skinGuide = it }
-        guide.show(anchor, skin, labels, style.textSizeSp)
-        guide.select(currentDirection.skinDirection())
-        return true
-    }
-
-    private fun displayMap(longPress: Boolean): Map<FlickDirection, String> {
+    // グリッドポップアップに渡す表示文字マップを生成する。各方向で longPressTextMap を優先し、なければ textMap を使う。
+    private fun getLongPressDisplayMap(): Map<FlickDirection, String> {
         val directions = listOf(
             FlickDirection.TAP,
             FlickDirection.UP,
@@ -841,7 +818,7 @@ class CrossFlickInputController(
             FlickDirection.UP_RIGHT_FAR
         )
         return directions.mapNotNull { dir ->
-            val text = resolveText(dir, preferLongPress = longPress)
+            val text = resolveText(dir, preferLongPress = true)
             if (!text.isNullOrEmpty()) dir to text else null
         }.toMap()
     }
@@ -855,7 +832,6 @@ class CrossFlickInputController(
 
     // TEXT モードのポップアップ（方向ポップアップとグリッドポップアップ）をすべて閉じる。
     private fun dismissDirectionalPopups(clearCache: Boolean = false) {
-        skinGuide?.dismiss()
         currentVisibleDirectionalPopup?.let(popupOverlay::dismiss)
         currentVisibleDirectionalPopup = null
         currentVisibleDirectional = null

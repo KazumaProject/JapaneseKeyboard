@@ -13,12 +13,10 @@ import android.widget.TextView
 import android.util.TypedValue
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
-import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.key_window.KeyWindowLayout
 import com.kazumaproject.core.ui.font.KeyboardFontAware
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
-import kotlin.math.roundToInt
 
 /**
  * Draw the guide in the anchor window's overlay when it fits. Guide and keyboard labels
@@ -41,7 +39,6 @@ class SkinGuidePopup(context: Context) : KeyboardFontAware {
     }
     private var owner: ViewGroup? = null
     private var overflowWindow: PopupWindow? = null
-    private val fireflyBackground by lazy(LazyThreadSafetyMode.NONE) { FireflyGuideBackground() }
     private var skin: KeyboardSkin? = null
     private var animationGeneration = 0L
     val isShowing: Boolean get() = (owner != null && content.isAttachedToWindow) || overflowWindow?.isShowing == true
@@ -61,36 +58,24 @@ class SkinGuidePopup(context: Context) : KeyboardFontAware {
         val root = anchor.rootView as? ViewGroup ?: error("Keyboard must have a window root")
         cancelAnimation()
         removeImmediately()
-        val viewport = SkinPopupViewport.bounds(anchor)
-        val aboveKey = skin is NatureSkin
-        val density = anchor.resources.displayMetrics.density
-        // A compact square keeps the flower, orbit and bubbles round even on wide keys.
-        // Only move the artwork. Touch thresholds continue to use the original key.
-        val width = if (aboveKey) {
-            val side = minOf(anchor.width, anchor.height).coerceIn(
-                (46f * density).roundToInt(), (64f * density).roundToInt())
-            minOf(side, viewport.width() / 3, viewport.height() / 3).coerceAtLeast(1)
-        } else anchor.width
-        val height = if (aboveKey) width else anchor.height
+        val width = anchor.width
+        val height = anchor.height
         configure(width, height, skin, labels, textSizeSp, includeEmptyCenterConnector)
-        if (!aboveKey) skin.showPopup(content)
+        skin.showPopup(content)
         val anchorPosition = IntArray(2)
         val rootPosition = IntArray(2)
         anchor.getLocationOnScreen(anchorPosition)
         root.getLocationOnScreen(rootPosition)
         val visible = android.graphics.Rect()
-        if (aboveKey) visible.set(0, 0, 3 * width, 3 * height)
-        else cells.values.filter { it.visibility == View.VISIBLE }.forEach { cell ->
+        cells.values.filter { it.visibility == View.VISIBLE }.forEach { cell ->
             val params = cell.layoutParams as FrameLayout.LayoutParams
             visible.union(params.leftMargin, params.topMargin,
                 params.leftMargin + width, params.topMargin + height)
         }
-        val originX = anchorPosition[0] + (anchor.width - 3 * width) / 2
-        val originY = anchorPosition[1] - if (aboveKey) 3 * height + (8f * density).roundToInt() else height
-        visible.offset(originX, originY)
-        val fitted = SkinPopupViewport.fit(visible, viewport)
-        val screenLeft = originX + fitted.left - visible.left
-        val screenTop = originY + fitted.top - visible.top
+        visible.offset(anchorPosition[0] - width, anchorPosition[1] - height)
+        val fitted = SkinPopupViewport.fit(visible, SkinPopupViewport.bounds(anchor))
+        val screenLeft = anchorPosition[0] - width + fitted.left - visible.left
+        val screenTop = anchorPosition[1] - height + fitted.top - visible.top
         val left = screenLeft - rootPosition[0]
         val top = screenTop - rootPosition[1]
         content.measure(
@@ -98,8 +83,10 @@ class SkinGuidePopup(context: Context) : KeyboardFontAware {
             View.MeasureSpec.makeMeasureSpec(3 * height, View.MeasureSpec.EXACTLY),
         )
         content.layout(left, top, left + 3 * width, top + 3 * height)
-        val fitsRoot = fitted.left >= rootPosition[0] && fitted.top >= rootPosition[1] &&
-            fitted.right <= rootPosition[0] + root.width && fitted.bottom <= rootPosition[1] + root.height
+        val fitsRoot = cells.values.filter { it.visibility == View.VISIBLE }.all { cell ->
+            left + cell.left >= 0 && top + cell.top >= 0 &&
+                left + cell.right <= root.width && top + cell.bottom <= root.height
+        }
         if (fitsRoot) {
             root.overlay.add(content)
             owner = root
@@ -129,11 +116,7 @@ class SkinGuidePopup(context: Context) : KeyboardFontAware {
                 popup.showAtLocation(anchor, Gravity.NO_GRAVITY, position.x, position.y)
             }
         }
-        if (aboveKey) {
-            cells.values.forEach { cell ->
-                if (cell.visibility == View.VISIBLE) NaturePopupMotion.openCell(cell, skin.id)
-            }
-        } else animateIn()
+        animateIn()
         return content
     }
 
@@ -147,7 +130,6 @@ class SkinGuidePopup(context: Context) : KeyboardFontAware {
     ): View {
         check(width > 0 && height > 0)
         this.skin = skin
-        content.background = if (skin.id == KeyboardSkinId.FIREFLY_NIGHT) fireflyBackground else null
         val hasDirectionalCandidate = labels.any { (direction, text) ->
             direction != PopupDirection.CENTER && text.isNotEmpty()
         }
@@ -158,11 +140,6 @@ class SkinGuidePopup(context: Context) : KeyboardFontAware {
             skin.configurePopupText(label, false)
             KeyboardFontApplicator.apply(label, keyboardFontSnapshot)
             textSizeSp?.let { label.setTextSize(TypedValue.COMPLEX_UNIT_SP, it.coerceIn(8f, 48f)) }
-            if (skin is NatureSkin && label.text.isNotEmpty()) {
-                val scale = minOf(width * .72f / label.paint.measureText(label.text.toString()),
-                    height * .84f / (label.paint.descent() - label.paint.ascent()))
-                if (scale < 1f) label.setTextSize(TypedValue.COMPLEX_UNIT_PX, label.textSize * scale)
-            }
             val emptyCenterConnector = includeEmptyCenterConnector &&
                 hasDirectionalCandidate && direction == PopupDirection.CENTER && label.text.isEmpty()
             cell.visibility = if (label.text.isEmpty() && !emptyCenterConnector) {
@@ -181,21 +158,16 @@ class SkinGuidePopup(context: Context) : KeyboardFontAware {
     }
 
     fun select(direction: PopupDirection) {
-        val skin = skin ?: return
-        val palette = skin.palette
+        val palette = skin?.palette ?: return
         // Empty alternatives never gain a visible selection; the keyboard owns commit semantics.
         cells.forEach { (position, cell) ->
             val label = cell.getChildAt(0) as TextView
-            val selected = position == direction && label.text.isNotEmpty()
-            val changed = cell.skinSelected != selected
-            cell.skinSelected = selected
-            label.setTextColor(if (selected) palette.selectionText else palette.text)
-            if (changed && skin is NatureSkin && isShowing && cell.visibility == View.VISIBLE) {
-                NaturePopupMotion.selectCell(cell, skin.id)
-            }
+            val isEmptyCenterConnector = position == PopupDirection.CENTER && label.text.isEmpty() &&
+                cell.visibility == View.VISIBLE
+            cell.skinSelected = position == direction && !isEmptyCenterConnector
+            (cell.getChildAt(0) as TextView).setTextColor(
+                if (cell.skinSelected) palette.selectionText else palette.text)
         }
-        (content.background as? FireflyGuideBackground)?.direction =
-            direction.takeIf { cells[it]?.skinSelected == true }
     }
 
     fun dismiss(
@@ -262,7 +234,6 @@ class SkinGuidePopup(context: Context) : KeyboardFontAware {
         owner?.overlay?.remove(content)
         owner = null
         overflowWindow?.dismiss()
-        if (skin is NatureSkin) cells.values.forEach(NaturePopupMotion::clear)
         skin?.clearPopup(content)
         skin = null
         content.alpha = 1f
