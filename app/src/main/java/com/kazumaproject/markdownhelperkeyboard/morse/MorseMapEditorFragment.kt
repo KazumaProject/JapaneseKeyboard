@@ -120,7 +120,8 @@ class MorseMapEditorFragment : Fragment() {
                 is MorseOutput.LiteralText -> previewText.append(output.text)
                 is MorseOutput.Romaji -> {
                     val current = previewText.text.toString()
-                    previewText.text = converter?.convertCustomLayout(current + output.text) ?: current + output.text
+                    previewText.text = converter?.convertCustomLayoutAppend(current, output.text)
+                        ?: (current + output.text)
                 }
                 is MorseOutput.Command -> previewCommand(output.action)
             }
