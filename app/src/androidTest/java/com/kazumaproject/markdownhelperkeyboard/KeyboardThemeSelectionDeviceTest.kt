@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.InkThemePreferences
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.MainActivity
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.awaitSettingsContentReady
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_theme.KeyboardSkinSelectionFragment
@@ -69,6 +70,7 @@ class KeyboardThemeSelectionDeviceTest {
         ui.serviceInfo = ui.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
         try {
             prefs.edit().putString("keyboard_skin_preference", "default")
+                .remove(InkThemePreferences.LAST_PRESET)
                 .putString("keyboard_order_preference", "[\"TENKEY\"]")
                 .putBoolean("save_last_used_keyboard", false).commit()
             shell("ime enable $target"); shell("ime set $target")

@@ -8,8 +8,11 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId.FIREFLY_NIGHT
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.RAMUNE_GUMMY
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.SUMIRE_BLOOM
 
-internal class NatureSkin(override val id: KeyboardSkinId) : KeyboardSkin {
-    override val palette = when (id) {
+internal class NatureSkin(
+    override val id: KeyboardSkinId,
+    val customInk: InkPalette? = null,
+) : KeyboardSkin {
+    override val palette = customInk?.toSkinPalette() ?: when (id) {
         SUMIRE_BLOOM -> SkinPalette(
             background = 0xffede4fc.toInt(), key = 0xfffcf7ff.toInt(), text = 0xff372451.toInt(),
             pressed = 0xffd5b6fa.toInt(), selection = 0xff6940b0.toInt(), selectionText = Color.WHITE,
@@ -51,7 +54,7 @@ internal class NatureSkin(override val id: KeyboardSkinId) : KeyboardSkin {
     override val drawsKeyboardBackdrop = true
 
     override fun keyboardDrawable(resources: Resources, floating: Boolean): Drawable =
-        NatureBackdrop(id, resources.displayMetrics.density, floating)
+        NatureBackdrop(this, resources.displayMetrics.density, floating)
 
     override fun keyDrawable(resources: Resources, qwerty: Boolean, role: SkinKeyRole): Drawable =
         NatureKeyDrawable(this, resources.displayMetrics.density, qwerty, role)

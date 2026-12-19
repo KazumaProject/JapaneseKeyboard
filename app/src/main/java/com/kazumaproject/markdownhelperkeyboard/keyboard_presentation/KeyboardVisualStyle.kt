@@ -43,6 +43,7 @@ internal data class KeyboardVisualStyle(
     val borderWidth: Int,
     val qwertyGuideText: Int? = null,
     val standardPopupStyle: PopupViewStyle? = null,
+    val skinKeyAlpha: Int = 255,
 ) {
     fun apply(view: View) {
         // The illustrated background spans the keyboard and candidate strip in the parent.
@@ -86,7 +87,10 @@ internal data class KeyboardVisualStyle(
                 customKeyColor = key, customSpecialKeyColor = special,
                 customKeyTextColor = text, customSpecialKeyTextColor = specialText,
                 liquidGlassEnable = glass, customBorderEnable = border,
-                customBorderColor = borderColor, liquidGlassKeyAlphaEnable = keyAlpha,
+                customBorderColor = borderColor,
+                // Flick caches its render configuration. Include opacity even when only the
+                // skin drawable paints it. Other layouts apply the glass alpha directly.
+                liquidGlassKeyAlphaEnable = if (skin == KeyboardSkinId.INK_CUSTOM) skinKeyAlpha else keyAlpha,
                 borderWidth = borderWidth
             )
         }
@@ -113,7 +117,7 @@ internal data class KeyboardVisualStyle(
                 palette == null && AppPreference.custom_theme_border_enable == true,
                 AppPreference.custom_theme_border_color ?: Color.BLACK,
                 if (palette != null) 255 else AppPreference.liquid_glass_key_alpha, AppPreference.custom_theme_border_width,
-                qwertyGuideText, skin.standardPopupStyle(100, 28f),
+                qwertyGuideText, skin.standardPopupStyle(100, 28f), palette?.keyAlpha ?: 255,
             )
         }
     }

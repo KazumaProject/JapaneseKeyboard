@@ -12,8 +12,10 @@ internal class CustomThemeBackup(
     integerRanges: Map<String, IntRange>,
     stringValues: Map<String, Set<String>>,
     private val optionalKeys: Set<String> = emptySet(),
+    extensionDefaults: Map<String, Any> = emptyMap(),
 ) {
-    private val fields = preferenceDefaults.toMap()
+    private val fields = preferenceDefaults.toMap() + extensionDefaults
+    private val extensionKeys = extensionDefaults.keys
     private val integerRanges = integerRanges
     private val stringValues = stringValues
     private val gson = GsonBuilder()
@@ -25,7 +27,9 @@ internal class CustomThemeBackup(
     fun export(preferences: SharedPreferences): String {
         val stored = preferences.all
         val theme = JsonObject()
+        val includeExtension = extensionKeys.any(stored::containsKey)
         fields.forEach { (key, defaultValue) ->
+            if (!includeExtension && key in extensionKeys) return@forEach
             val value = stored[key]
             if (value == null && key in optionalKeys) return@forEach
             when (defaultValue) {
@@ -65,10 +69,13 @@ internal class CustomThemeBackup(
         val theme = requireNotNull(backup["preferences"] as? JsonObject)
         val keys = theme.keySet()
         require(keys.all { it in fields.keys })
-        require(fields.keys.all { it in keys || it in optionalKeys })
+        // An older file has no extension at all. Keep any locally saved presets in that case.
+        val legacy = extensionKeys.none(keys::contains)
+        val included = if (legacy) fields - extensionKeys else fields
+        require(included.keys.all { it in keys || it in optionalKeys })
 
         // Validate all values before writing. Null restores the preference's normal fallback.
-        val values = fields.mapValues { (key, defaultValue) ->
+        val values = included.mapValues { (key, defaultValue) ->
             val value = theme[key]
             if (value == null || value.isJsonNull) return@mapValues null
             require(value is JsonPrimitive)

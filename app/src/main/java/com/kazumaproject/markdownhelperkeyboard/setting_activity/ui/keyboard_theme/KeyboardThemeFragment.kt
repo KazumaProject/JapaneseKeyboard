@@ -25,6 +25,7 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SkinFlowSettings
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.InkThemePreferences
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,7 @@ import timber.log.Timber
 class KeyboardThemeFragment : CommonPreferenceFragment() {
 
     companion object {
+        private const val PREF_KEY_INK_SETTINGS = "keyboard_skin_ink_settings"
         private const val PREF_KEY_INK_COLOR = "keyboard_skin_ink_color"
         // System Theme Keys
         private const val PREF_KEY_DEFAULT = "theme_default"
@@ -436,23 +438,39 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         val skinPreference = Preference(context).apply {
             key = KeyboardSkinId.PREFERENCE_KEY
             title = context.getString(R.string.keyboard_skin_choose)
-            order = -2
+            order = -3
             configureClickListener {
                 findNavController().navigate(R.id.keyboardSkinSelectionFragment)
                 true
             }
         }
         screen.addPreference(skinPreference)
+        val inkSettings = Preference(context).apply {
+            key = PREF_KEY_INK_SETTINGS
+            order = -2
+            setTitle(R.string.keyboard_skin_ink_settings)
+            isVisible = appPreference.keyboardSkin.isInk
+            configureClickListener {
+                val id = appPreference.keyboardSkin
+                if (!id.isInk) return@configureClickListener false
+                val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+                showInkThemeDialog(context, id) { settings, palette ->
+                    InkThemePreferences.apply(prefs, settings, palette)
+                    updateInkPreference()
+                }
+                true
+            }
+        }
         val inkPreference = Preference(context).apply {
             key = PREF_KEY_INK_COLOR
             order = -1
             setTitle(R.string.flow_ink_color)
-            isVisible = appPreference.keyboardSkin.defaultInkColor != null
+            isVisible = appPreference.keyboardSkin.isInk
             configureClickListener {
                 val id = appPreference.keyboardSkin
-                val defaultColor = id.defaultInkColor ?: return@configureClickListener false
                 val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
                 val settings = SkinFlowSettings.read(prefs, id)
+                val defaultColor = settings.inkPreset.defaultInkColor ?: return@configureClickListener false
                 chooseInkColor(context, settings.inkColor ?: defaultColor) { color ->
                     settings.copy(inkColor = color).save(prefs)
                     updateInkPreference()
@@ -500,9 +518,12 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
                 children.filterNot { it.key == PREF_KEY_ROUND_CORNER }.forEach(::transfer)
             }
             transfer(skinPreference)
-            canonical.findPreference<CollapsiblePreferenceCategory>("settings_theme_skin")
-                ?.addPreference(inkPreference)
-            inkPreference.conditionVisible = appPreference.keyboardSkin.defaultInkColor != null
+            canonical.findPreference<CollapsiblePreferenceCategory>("settings_theme_skin")?.apply {
+                addPreference(inkSettings)
+                addPreference(inkPreference)
+            }
+            inkSettings.conditionVisible = appPreference.keyboardSkin.isInk
+            inkPreference.conditionVisible = appPreference.keyboardSkin.isInk
             transfer(localFontPreference)
             canonical.findPreference<CollapsiblePreferenceCategory>("settings_theme_skin")
                 ?.addPreference(feverSettingsPreference)
@@ -534,11 +555,15 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
     private fun updateInkPreference() {
         val pref = findPreference<Preference>(PREF_KEY_INK_COLOR) ?: return
         val id = appPreference.keyboardSkin
-        val defaultColor = id.defaultInkColor
-        pref.conditionVisible = defaultColor != null
-        if (defaultColor == null) return
+        val editor = findPreference<Preference>(PREF_KEY_INK_SETTINGS)
+        editor?.conditionVisible = id.isInk
+        pref.conditionVisible = id.isInk
+        if (!id.isInk) return
+        editor?.setSummary(id.inkPresetTitle)
         val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(requireContext())
-        val color = SkinFlowSettings.read(prefs, id).inkColor
+        val settings = SkinFlowSettings.read(prefs, id)
+        val color = settings.inkColor
+        val defaultColor = settings.inkPreset.defaultInkColor ?: return
         pref.icon = inkColorSwatch(requireContext(), color ?: defaultColor)
         pref.summary = inkColorLabel(requireContext(), color)
     }

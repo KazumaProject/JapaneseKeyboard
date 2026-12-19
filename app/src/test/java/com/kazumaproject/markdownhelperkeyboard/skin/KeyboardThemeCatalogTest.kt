@@ -10,10 +10,12 @@ import org.junit.Test
 class KeyboardThemeCatalogTest {
     @Test fun everyStoredThemeIsSelectableAndHasARenderer() {
         val options = KeyboardThemeCatalog.options
-        assertEquals(KeyboardSkinId.entries.toSet(), options.map { it.id }.toSet())
+        assertEquals(options.toSet(), KeyboardSkinId.entries.map(KeyboardThemeCatalog::find).toSet())
+        assertEquals(1, options.count { it.id.isInk })
         assertEquals(options.size, options.map { it.id }.distinct().size)
-        options.filter { it.id != KeyboardSkinId.DEFAULT }.forEach {
-            assertNotNull(KeyboardSkinRegistry.find(it.id))
+        KeyboardSkinId.entries.filterNot { it == KeyboardSkinId.DEFAULT }.forEach {
+            assertEquals(if (it.isInk) KeyboardSkinId.INDIGO_INK else it, KeyboardThemeCatalog.find(it).id)
+            assertNotNull(KeyboardSkinRegistry.find(it))
         }
     }
 }
