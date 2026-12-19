@@ -2332,10 +2332,13 @@ bool FimReranker::score_token_sequences(
             live_kv_cells_upper += std::max<int32_t>(0, sp_len - shared);
         }
 
+        // Reserve both the current spines and the slots we can promote into.
+        // Otherwise growing from two to three spines releases slot 2 during work cleanup.
+        const int32_t work_seq_base = std::max(n_live, std::min(num_seqs, kMaxCachedSpines));
         const bool use_disjoint_multi_spine =
             uses_multiple_spines &&
             (uncached_cand_nodes <= single_pass_batch_cap) &&
-            (n_live + num_seqs <= n_seq_max_ctx) &&
+            (work_seq_base + num_seqs <= n_seq_max_ctx) &&
             (live_kv_cells_upper + uncached_cand_nodes <= n_ctx);
 
         int32_t new_prefix_tokens = p_len - p_lcp;
@@ -2430,7 +2433,7 @@ bool FimReranker::score_token_sequences(
             if (is_cancelled_or_timed_out()) {
                 return false;
             }
-            const int32_t base_sid = use_disjoint_multi_spine ? n_live : 0;
+            const int32_t base_sid = use_disjoint_multi_spine ? work_seq_base : 0;
 
             if (base_sid > 0) {
                 guard.kv_dirty = true;

@@ -258,6 +258,52 @@ class NazunaLongKvCacheParityTest {
         }
     }
 
+    private val shortSeed = listOf(
+        "機会を使って作業を進めます",
+        "機械を使って作業を進めます",
+        "奇怪を使って作業を進めます",
+    )
+
+    private val warmSeed = listOf(
+        "機会を使って工場の新しい部品を正確に組み立てる作業を進めます",
+        "機械を使って工場の新しい部品を正確に組み立てる作業を進めます",
+        "奇怪を使って工場の新しい部品を正確に組み立てる作業を進めます",
+    )
+
+    @Test
+    fun growingFromTwoToThreeSpinesPreservesScoresWhenReusingTheThirdSpine() = runBlocking {
+        val gguf = resolveBundledGguf()
+        assumeTrue("Bundled Nazuna GGUF not found", gguf != null)
+        val warm = AiRuntimeProseLmScorer(defaultThreads = 2)
+        val cold = AiRuntimeProseLmScorer(defaultThreads = 2)
+        try {
+            assumeTrue(
+                "Native reranker JNI unavailable on host",
+                runCatching { warm.load(gguf!!.absolutePath, threads = 2) }.getOrDefault(false),
+            )
+            assertTrue(cold.load(gguf!!.absolutePath, threads = 2))
+
+            suspend fun AiRuntimeProseLmScorer.score(input: String, candidates: List<String>): FloatArray {
+                val result = checkNotNull(scoreCandidates("今日は朝から", "", input, candidates, "standard", 5000L))
+                assertTrue(!result.timedOut)
+                assertEquals(candidates.size, result.scores.size)
+                return result.scores
+            }
+
+            // The new third slot must survive cleanup of the temporary decode sequences.
+            warm.score("seed_short", shortSeed.take(2))
+            warm.score("seed_short", shortSeed)
+            val expected = cold.score("seed", warmSeed)
+            val actual = warm.score("seed", warmSeed)
+            for (i in warmSeed.indices) {
+                assertEquals("Score drift for spine $i", expected[i], actual[i], 0.5f)
+            }
+        } finally {
+            warm.close()
+            cold.close()
+        }
+    }
+
     @Test
     fun multiSpineCollapseIntoSubtreeChunkingPreservesPrefixAndMatchesColdScores() = runBlocking {
         val gguf = resolveBundledGguf()
@@ -283,11 +329,6 @@ class NazunaLongKvCacheParityTest {
             // 1. Populate multi-spine cache where spine 0 != spine 1:
             //    Cand 0 ("機会を使って...") goes to spine 0, while higher-scoring Cand 1 ("機械を使って...")
             //    is persisted into spine 1 (best_pref_sp = 1 on the next call!).
-            val warmSeed = listOf(
-                "機会を使って工場の新しい部品を正確に組み立てる作業を進めます",
-                "機械を使って工場の新しい部品を正確に組み立てる作業を進めます",
-                "奇怪を使って工場の新しい部品を正確に組み立てる作業を進めます",
-            )
             val seedRes = scorer.scoreCandidates("今日は朝から", "", "seed", warmSeed, "standard", 5000L)
             assertNotNull(seedRes)
             assertTrue(!seedRes!!.timedOut)
@@ -358,11 +399,6 @@ class NazunaLongKvCacheParityTest {
 
             // 3. Also test exact-cached-row spine-1 hit (diverging prefix <= 6 tokens, within
             //    kMaxExtraSpineLogitRows=8) -> 0-token prefix prefill + repeated transitions without leak.
-            val shortSeed = listOf(
-                "機会を使って作業を進めます",
-                "機械を使って作業を進めます",
-                "奇怪を使って作業を進めます",
-            )
             assertNotNull(scorer.scoreCandidates("今日は朝から", "", "seed_short", shortSeed, "standard", 5000L))
             val shortSharedFromSpine1 = "機械を使って"
             val shortLargeBatch = largeDisjointTails.map { shortSharedFromSpine1 + it }
