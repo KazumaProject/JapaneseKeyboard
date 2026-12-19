@@ -7,6 +7,7 @@ import android.view.LayoutInflater
 import android.view.View
 import androidx.core.view.isVisible
 import androidx.preference.PreferenceManager
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
@@ -20,6 +21,7 @@ import com.kazumaproject.custom_keyboard.view.AutoSizeButton
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
+import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
@@ -34,6 +36,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -55,6 +58,8 @@ import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.spy
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -177,6 +182,81 @@ class IMEServiceNumberInputFlickerRegressionTest {
         assertEquals(10, customView.columnCount)
         assertSame("Unchanged DB refresh must not trigger rebuild", firstChildBefore, customView.getChildAt(0))
         assertEquals(2, dbLoadCount.get())
+    }
+
+    @Test
+    fun restartRefreshesEditedNumberKeyOnceWithoutFlashingBuiltInLayout() = runTest(testDispatcher) {
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            repo = spy(KeyboardRepository(db.keyboardLayoutDao()))
+            service.keyboardRepository = repo
+            val name = numberLayoutMeta.name
+            val id = repo.saveLayout(createFiveColumnNumberLayout("7"), name, null)
+            val layouts = repo.getLayouts().first()
+            ReflectionHelpers.setField(service, "customLayouts", layouts)
+            val view = main.inflateCustomLayoutDefault()
+
+            callSetNumberLayoutTo(view, refreshFromDbWhenCached = true)
+            joinLatestNumberJob()
+            assertEquals("7", (view.getChildAt(0) as AutoSizeButton).text.toString())
+
+            repo.saveLayout(createFiveColumnNumberLayout("9"), name, id)
+            // The IME's distinctUntilChanged metadata observer cannot detect this edit.
+            assertEquals(layouts, repo.getLayouts().first())
+            callSetNumberLayoutTo(view, refreshFromDbWhenCached = false)
+            assertEquals(10, view.columnCount)
+            joinLatestNumberJob()
+            val edited = view.getChildAt(0) as AutoSizeButton
+            assertEquals("9", edited.text.toString())
+            val rendered = ReflectionHelpers.getField<KeyboardLayout>(view, "currentLayout")
+            assertEquals(FlickAction.Input("9"), rendered.flickKeyMaps["9"]?.first()?.get(FlickDirection.TAP))
+
+            callSetNumberLayoutTo(view, refreshFromDbWhenCached = false)
+            joinLatestNumberJob()
+            assertSame(edited, view.getChildAt(0))
+            verify(repo, times(2)).getFullLayout(id)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun restartDuringNumberKeyRefreshKeepsTheReadAndSkipsSupersededKeys() = runTest(testDispatcher) {
+        val revision = AtomicInteger()
+        val releaseOldRead = CompletableDeferred<Unit>()
+        val releaseNewRead = CompletableDeferred<Unit>()
+        val loading = CompletableDeferred<Unit>()
+        doAnswer { revision.get().toLong() }.whenever(repo).numberLayoutRevision
+        doAnswer {
+            val snapshot = revision.get()
+            flow {
+                when (snapshot) {
+                    1 -> {
+                        loading.complete(Unit)
+                        releaseOldRead.await()
+                    }
+                    2 -> releaseNewRead.await()
+                }
+                emit(createFiveColumnNumberLayout((7 + snapshot).toString()))
+            }
+        }.whenever(repo).getFullLayout(numberLayoutMeta.layoutId)
+        val view = main.inflateCustomLayoutDefault()
+        callSetNumberLayoutTo(view, refreshFromDbWhenCached = true)
+        joinLatestNumberJob()
+        revision.incrementAndGet()
+        callSetNumberLayoutTo(view, refreshFromDbWhenCached = false)
+        loading.await()
+        val inFlight = ReflectionHelpers.getField<Job>(service, "numberKeyboardRenderJob")
+        revision.incrementAndGet()
+        callSetNumberLayoutTo(view, refreshFromDbWhenCached = false)
+        assertSame(inFlight, ReflectionHelpers.getField<Job>(service, "numberKeyboardRenderJob"))
+        releaseOldRead.complete(Unit)
+        inFlight.join()
+        assertEquals("7", (view.getChildAt(0) as AutoSizeButton).text.toString())
+        releaseNewRead.complete(Unit)
+        joinLatestNumberJob()
+        assertEquals("9", (view.getChildAt(0) as AutoSizeButton).text.toString())
+        verify(repo, times(3)).getFullLayout(numberLayoutMeta.layoutId)
     }
 
     @Test

@@ -3249,6 +3249,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private data class CachedNumberCustomLayout(
         val layoutId: Long,
         val stableId: String,
+        val revision: Long,
         val layout: KeyboardLayout,
     ) {
         fun matches(candidate: CustomKeyboardLayout): Boolean {
@@ -15320,7 +15321,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     isUserDefinedCustomLayout = true
                 )
                 flickView.updateDynamicKey("enter_key", editorEnterKeyStateIndex())
-                if (refreshFromDbWhenCached) {
+                val needsEditRefresh = cached.revision != keyboardRepository.numberLayoutRevision &&
+                    numberKeyboardRenderJobs[flickView]?.isActive != true
+                if (refreshFromDbWhenCached || needsEditRefresh) {
                     setNumberCustomLayoutTo(
                         flickView = flickView,
                         layout = numberCustomLayout,
@@ -15365,6 +15368,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val viewRef = java.lang.ref.WeakReference(flickView)
         val id = layout.layoutId
         val expectedStableId = layout.stableId
+        val revision = keyboardRepository.numberLayoutRevision
         val job = scope.launch(Dispatchers.IO) {
             val launchJob = coroutineContext[Job]
             val dbLayout = try {
@@ -15416,9 +15420,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     Timber.d("setNumberCustomLayoutTo: skip stale render id=$id stableId=$expectedStableId")
                     return@withContext
                 }
+                if (revision != keyboardRepository.numberLayoutRevision) {
+                    // A save completed during the read. Keep the existing keys until the fresh read returns.
+                    setNumberCustomLayoutTo(targetView, layout, appliedCachedLayout)
+                    return@withContext
+                }
                 cachedNumberCustomLayout = CachedNumberCustomLayout(
                     layoutId = id,
                     stableId = currentNumberLayout?.stableId.orEmpty(),
+                    revision = revision,
                     layout = finalLayout,
                 )
                 if (appliedCachedLayout != null && finalLayout == appliedCachedLayout) {

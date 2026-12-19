@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import timber.log.Timber
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -129,6 +130,9 @@ fun ensureStableIdsForLayouts(
 class KeyboardRepository @Inject constructor(
     private val dao: KeyboardLayoutDao
 ) {
+    // Key-only edits leave the layout metadata observed by the IME unchanged.
+    private val numberLayoutEdits = AtomicLong()
+    internal val numberLayoutRevision: Long get() = numberLayoutEdits.get()
 
     // -----------------------------
     // Export / Import
@@ -488,6 +492,9 @@ class KeyboardRepository @Inject constructor(
             twoStepLongPressFlicksMap = parts.twoStepLongPressMap,
             spacers = parts.spacers
         )
+        if (updatedParent.usageMode == KeyboardLayoutUsageMode.Number) {
+            numberLayoutEdits.incrementAndGet()
+        }
         Timber.d(
             "updateExistingLayoutInternal: kept identity layoutId=%s stableId=%s",
             updatedParent.layoutId, updatedParent.stableId
