@@ -3253,7 +3253,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         fun matches(candidate: CustomKeyboardLayout): Boolean {
             if (layoutId != candidate.layoutId) return false
-            if (candidate.stableId.isNotBlank() && stableId != candidate.stableId) return false
+            if ((stableId.isNotBlank() || candidate.stableId.isNotBlank()) && stableId != candidate.stableId) {
+                return false
+            }
             return true
         }
     }
@@ -15379,6 +15381,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     if (cachedNumberCustomLayout?.layoutId == id) {
                         cachedNumberCustomLayout = null
                     }
+                    if (appliedCachedLayout != null &&
+                        !serviceDestroyed &&
+                        qwertyMode.value == TenKeyQWERTYMode.Number
+                    ) {
+                        viewRef.get()?.let { targetView ->
+                            applyFlickGuidePreference(
+                                targetView,
+                                mode = KeyboardInputMode.SYMBOLS,
+                                surface = FlickGuideSurface.Other
+                            )
+                            setKeyboardWithDeleteKeyFlickPreferences(
+                                targetView,
+                                KeyboardDefaultLayouts.createNumberLayout(currentDeleteKeyFlickSettings())
+                            )
+                            targetView.updateDynamicKey("enter_key", editorEnterKeyStateIndex())
+                        }
+                    }
                 }
                 return@launch
             }
@@ -19735,6 +19754,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             cancelVoiceInput(discardActiveSegment = false)
         }
         if (effectiveType != KeyboardType.CUSTOM) customKeyboardRenderJob?.cancel()
+        if (qwertyMode.value != TenKeyQWERTYMode.Number) cancelAllNumberKeyboardRenderJobs()
         if (effectiveType == KeyboardType.SPLIT) { startSplitKeyboard(); return }
         stopSplitKeyboard(restoreSurface = true)
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) resetCustomToggleState()

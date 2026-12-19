@@ -243,6 +243,82 @@ class IMEServiceNumberInputFlickerRegressionTest {
     }
 
     @Test
+    fun missingLayoutDuringCachedRefreshClearsCacheAndFallsBackToBuiltInNumberLayout() = runTest(testDispatcher) {
+        ReflectionHelpers.setField(service, "customKeymapGuidePreference", true)
+        val fiveColLayout = createFiveColumnNumberLayout(leftLabel = "L")
+        var failLoad = false
+        doAnswer {
+            if (failLoad) {
+                flow { throw NoSuchElementException("Layout deleted") }
+            } else {
+                flowOf(fiveColLayout)
+            }
+        }.whenever(repo).getFullLayout(numberLayoutMeta.layoutId)
+
+        val customView = main.inflateCustomLayoutDefault()
+        callSetNumberLayoutTo(customView, refreshFromDbWhenCached = true)
+        joinLatestNumberJob()
+        advanceUntilIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(10, customView.columnCount)
+        assertNotNull(ReflectionHelpers.getField<Any?>(service, "cachedNumberCustomLayout"))
+
+        // Simulate DB row missing during background refresh while cache is still warm.
+        failLoad = true
+        callSetNumberLayoutTo(customView, refreshFromDbWhenCached = true)
+        joinLatestNumberJob()
+        advanceUntilIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(
+            "Failed refresh must clear stale cachedNumberCustomLayout",
+            ReflectionHelpers.getField<Any?>(service, "cachedNumberCustomLayout")
+        )
+        assertEquals(
+            "Failed refresh after cached render must fall back to built-in 4-col (8 half-unit) layout",
+            8,
+            customView.columnCount
+        )
+        assertFalse(
+            "Built-in fallback must disable custom keymap guides",
+            ReflectionHelpers.getField(customView, "flickGuideEnabled")
+        )
+    }
+
+    @Test
+    fun onCustomKeyboardLayoutsChangedCancelsPendingNumberJobsForOtherViews() = runTest(testDispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        doReturn(
+            flow<KeyboardLayout> {
+                gate.await()
+            }
+        ).whenever(repo).getFullLayout(numberLayoutMeta.layoutId)
+
+        val floatingView = floating.customLayoutFloating
+        callSetNumberLayoutTo(floatingView, refreshFromDbWhenCached = true)
+        val floatingJob = ReflectionHelpers.getField<WeakHashMap<FlickKeyboardView, Job>>(
+            service,
+            "numberKeyboardRenderJobs"
+        )[floatingView]
+        assertNotNull(floatingJob)
+        assertFalse(floatingJob!!.isCancelled)
+
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "onCustomKeyboardLayoutsChanged",
+            ClassParameter.from(List::class.java, emptyList<CustomKeyboardLayout>())
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(
+            "onCustomKeyboardLayoutsChanged must cancel pending number jobs across all views",
+            floatingJob.isCancelled
+        )
+        assertNull(ReflectionHelpers.getField<Any?>(service, "cachedNumberCustomLayout"))
+        gate.cancel()
+    }
+
+    @Test
     fun resetAllFlagsAndHideAllKeyboardsPreserveNumberModeAndVisibility() = runTest(testDispatcher) {
         val pendingGate = CompletableDeferred<Unit>()
         doReturn(
