@@ -536,8 +536,12 @@ class MorseKeyboardView @JvmOverloads constructor(baseContext: Context, attrs: A
         val skin = KeyboardSkinRegistry.find(skinId)
         val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val foreground = skin?.palette?.text ?: if (dark && textColor == Color.BLACK) Color.WHITE else textColor
-        background = skin?.keyboardDrawable(resources) ?: GradientDrawable().apply {
-            setColor(if (glassKeyAlpha == null) backgroundColorValue else Color.TRANSPARENT)
+        background = when {
+            skin?.drawsKeyboardBackdrop == true -> null
+            skin != null -> skin.keyboardDrawable(resources)
+            else -> GradientDrawable().apply {
+                setColor(if (glassKeyAlpha == null) backgroundColorValue else Color.TRANSPARENT)
+            }
         }
         val accent = if (androidx.core.graphics.ColorUtils.calculateLuminance(backgroundColorValue) < .3) 0xffa7b7ff.toInt() else 0xff5267da.toInt()
         val buttons = controls + (0 until mapBar.childCount).map { mapBar.getChildAt(it) as MorseGlyphView }
@@ -545,7 +549,13 @@ class MorseKeyboardView @JvmOverloads constructor(baseContext: Context, attrs: A
             val isPad = key === dotPad || key === dashPad
             val selected = key.isSelected
             val keyAccent = if (key === dashPad) { if (dark) 0xff65d9ce.toInt() else 0xff168a83.toInt() } else accent
-            key.background = skin?.keyDrawable(resources, role = if (isPad) SkinKeyRole.CHARACTER else SkinKeyRole.MODIFIER)
+            val role = when {
+                isPad -> SkinKeyRole.CHARACTER
+                skin?.hasActionKey == true && (key.glyph == MorseGlyphView.Glyph.ENTER ||
+                    key.glyph == MorseGlyphView.Glyph.COMMIT || key.glyph == MorseGlyphView.Glyph.CLEAR) -> SkinKeyRole.ACTION
+                else -> SkinKeyRole.MODIFIER
+            }
+            key.background = skin?.keyDrawable(resources, role = role)
                 ?: android.graphics.drawable.StateListDrawable().apply {
                     fun shape(color: Int, stroke: Int, radius: Int) = GradientDrawable().apply {
                         cornerRadius = dp(radius).toFloat(); setColor(color); setStroke(dp(1).coerceAtLeast(1), stroke)
@@ -556,7 +566,8 @@ class MorseKeyboardView @JvmOverloads constructor(baseContext: Context, attrs: A
                     addState(intArrayOf(), shape(fill,if(selected) androidx.core.graphics.ColorUtils.blendARGB(fill,accent,.4f) else stroke,if(isPad) 24 else 14))
                 }
             glassKeyAlpha?.let { key.background.alpha = it }
-            key.ink = if(isPad && skin == null && !customColors) keyAccent else if(selected && !customColors) accent
+            key.ink = if (skin != null && role == SkinKeyRole.ACTION) skin.palette.actionText
+                else if(isPad && skin == null && !customColors) keyAccent else if(selected && !customColors) accent
                 else if(isPad) foreground else skin?.palette?.specialText ?: foreground
             key.elevation = if(isPad) dp(2).toFloat() else 0f
         }

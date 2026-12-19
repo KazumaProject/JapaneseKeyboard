@@ -35,6 +35,20 @@ import java.time.Duration
 class StandardFlickInputControllerSkinPopupTest {
 
     @Test
+    fun illustratedSkinsKeepStandardFlickPopup() {
+        for (skin in listOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)) {
+            val (activity, button, controller) = host(skin)
+            controller.attach(button, mapOf(FlickDirection.TAP to "あ", FlickDirection.UP to "う"), drawable())
+            button.dispatch(MotionEvent.ACTION_DOWN, 40f, 40f)
+            assertNull(guide(controller))
+            assertTrue(legacyPopup(controller).isShowing)
+            button.dispatch(MotionEvent.ACTION_CANCEL, 40f, 40f)
+            assertFalse(legacyPopup(controller).isShowing)
+            activity.finish()
+        }
+    }
+
+    @Test
     fun tapOnlyNumberDoesNotShowAnEmptyFlickGuideForLightOrDarkSkin() {
         for (skin in listOf(KeyboardSkinId.CUPERTINO_LIGHT, KeyboardSkinId.CUPERTINO_DARK)) {
             val (_, button, controller) = host(skin)

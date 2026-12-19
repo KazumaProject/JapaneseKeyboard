@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.view.View
 import com.google.android.material.color.DynamicColors
+import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
@@ -12,6 +13,17 @@ import com.kazumaproject.tenkey.TenKey
 import com.kazumaproject.gojuon_keyboard.GojuonKeyboardView
 import com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
+
+/** Keep the standard popup geometry. Explicit popup colours take precedence over the key palette. */
+internal fun KeyboardSkinId.standardPopupStyle(scale: Int, size: Float): PopupViewStyle? {
+    if (popupSkinId == this) return null
+    if (AppPreference.key_popup_use_custom_color) {
+        return PopupViewStyle(scale, size, AppPreference.key_popup_background_color, AppPreference.key_popup_text_color)
+    }
+    val palette = KeyboardSkinRegistry.find(this)?.palette ?: return null
+    return PopupViewStyle(scale, size, palette.key, palette.text,
+        selectionColor = palette.selection, selectionTextColor = palette.selectionText)
+}
 
 /** The same immutable theme parameters are used for IME surfaces and settings previews. */
 internal data class KeyboardVisualStyle(
@@ -30,12 +42,17 @@ internal data class KeyboardVisualStyle(
     val keyAlpha: Int,
     val borderWidth: Int,
     val qwertyGuideText: Int? = null,
+    val standardPopupStyle: PopupViewStyle? = null,
 ) {
     fun apply(view: View) {
+        // The illustrated background spans the keyboard and candidate strip in the parent.
+        val keyAreaBackground = if (KeyboardSkinRegistry.find(skin)?.drawsKeyboardBackdrop == true) {
+            Color.TRANSPARENT
+        } else background
         when (view) {
             is TenKey -> view.applyKeyboardTheme(
                 skinId = skin, themeMode = mode, currentNightMode = night,
-                isDynamicColorEnabled = dynamic, customBgColor = background,
+                isDynamicColorEnabled = dynamic, customBgColor = keyAreaBackground,
                 customKeyColor = key, customSpecialKeyColor = special,
                 customKeyTextColor = text, customSpecialKeyTextColor = specialText,
                 liquidGlassEnable = glass, customBorderEnable = border,
@@ -44,17 +61,17 @@ internal data class KeyboardVisualStyle(
             )
             is GojuonKeyboardView -> view.applyKeyboardTheme(
                 skinId = skin, themeMode = mode, currentNightMode = night,
-                isDynamicColorEnabled = dynamic, customBgColor = background,
+                isDynamicColorEnabled = dynamic, customBgColor = keyAreaBackground,
                 customKeyColor = key, customSpecialKeyColor = special,
                 customKeyTextColor = text, customSpecialKeyTextColor = specialText,
                 liquidGlassEnable = glass, customBorderEnable = border,
                 customBorderColor = borderColor, liquidGlassKeyAlphaEnable = keyAlpha,
                 borderWidth = borderWidth
-            )
+            ).also { view.setPopupColors(standardPopupStyle) }
             is QWERTYKeyboardView -> {
                 view.applyKeyboardTheme(
                     skinId = skin, themeMode = mode, currentNightMode = night,
-                    isDynamicColorEnabled = dynamic, customBgColor = background,
+                    isDynamicColorEnabled = dynamic, customBgColor = keyAreaBackground,
                     customKeyColor = key, customSpecialKeyColor = special,
                     customKeyTextColor = text, customSpecialKeyTextColor = specialText,
                     liquidGlassEnable = glass, customBorderEnable = border,
@@ -96,7 +113,7 @@ internal data class KeyboardVisualStyle(
                 palette == null && AppPreference.custom_theme_border_enable == true,
                 AppPreference.custom_theme_border_color ?: Color.BLACK,
                 if (palette != null) 255 else AppPreference.liquid_glass_key_alpha, AppPreference.custom_theme_border_width,
-                qwertyGuideText,
+                qwertyGuideText, skin.standardPopupStyle(100, 28f),
             )
         }
     }

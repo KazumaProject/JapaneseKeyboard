@@ -23,6 +23,7 @@ import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.color.DynamicColors
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SkinFlowSettings
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
@@ -35,6 +36,7 @@ import timber.log.Timber
 class KeyboardThemeFragment : CommonPreferenceFragment() {
 
     companion object {
+        private const val PREF_KEY_INK_COLOR = "keyboard_skin_ink_color"
         // System Theme Keys
         private const val PREF_KEY_DEFAULT = "theme_default"
         private const val PREF_KEY_ROUND_CORNER = "round_corner_keyboard_preference"
@@ -441,6 +443,23 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
             }
         }
         screen.addPreference(skinPreference)
+        val inkPreference = Preference(context).apply {
+            key = PREF_KEY_INK_COLOR
+            order = -1
+            setTitle(R.string.flow_ink_color)
+            isVisible = appPreference.keyboardSkin.defaultInkColor != null
+            configureClickListener {
+                val id = appPreference.keyboardSkin
+                val defaultColor = id.defaultInkColor ?: return@configureClickListener false
+                val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+                val settings = SkinFlowSettings.read(prefs, id)
+                chooseInkColor(context, settings.inkColor ?: defaultColor) { color ->
+                    settings.copy(inkColor = color).save(prefs)
+                    updateInkPreference()
+                }
+                true
+            }
+        }
         val feverSettingsPreference = Preference(context).apply {
             key = "fever_settings"
             isVisible = appPreference.keyboardSkin == KeyboardSkinId.FEVER
@@ -481,6 +500,9 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
                 children.filterNot { it.key == PREF_KEY_ROUND_CORNER }.forEach(::transfer)
             }
             transfer(skinPreference)
+            canonical.findPreference<CollapsiblePreferenceCategory>("settings_theme_skin")
+                ?.addPreference(inkPreference)
+            inkPreference.conditionVisible = appPreference.keyboardSkin.defaultInkColor != null
             transfer(localFontPreference)
             canonical.findPreference<CollapsiblePreferenceCategory>("settings_theme_skin")
                 ?.addPreference(feverSettingsPreference)
@@ -509,8 +531,21 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         syncSearchAvailability()
     }
 
+    private fun updateInkPreference() {
+        val pref = findPreference<Preference>(PREF_KEY_INK_COLOR) ?: return
+        val id = appPreference.keyboardSkin
+        val defaultColor = id.defaultInkColor
+        pref.conditionVisible = defaultColor != null
+        if (defaultColor == null) return
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(requireContext())
+        val color = SkinFlowSettings.read(prefs, id).inkColor
+        pref.icon = inkColorSwatch(requireContext(), color ?: defaultColor)
+        pref.summary = inkColorLabel(requireContext(), color)
+    }
+
     override fun onPreferencesResumed() {
         super.onPreferencesResumed()
+        updateInkPreference()
         val selected = appPreference.keyboardSkin
         findPreference<Preference>("fever_settings")?.conditionVisible = selected == KeyboardSkinId.FEVER
         findPreference<Preference>(KeyboardSkinId.PREFERENCE_KEY)?.summary =
@@ -538,6 +573,7 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
 
     private val dependencyListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == KeyboardSkinId.PREFERENCE_KEY) {
+            updateInkPreference()
             findPreference<Preference>("fever_settings")?.conditionVisible = appPreference.keyboardSkin == KeyboardSkinId.FEVER
         }
         if (key == "composing_guide_text_enabled") syncCrossScreenDependencies()
@@ -709,5 +745,5 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         initialColor: Int,
         onReset: (() -> Unit)? = null,
         onColorSelected: (Int) -> Unit,
-    ) = showKeyboardThemeColorPicker(requireContext(), initialColor, onReset, onColorSelected)
+    ) = showKeyboardThemeColorPicker(requireContext(), initialColor, onReset, onColorSelected = onColorSelected)
 }

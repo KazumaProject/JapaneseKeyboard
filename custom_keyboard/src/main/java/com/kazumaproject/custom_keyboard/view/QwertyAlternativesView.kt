@@ -67,12 +67,13 @@ class QwertyAlternativesView(context: Context) : View(context) {
             val top = index / layer.columns * cellHeight
             val selected = index == selectedIndex
             if (selected) {
-                paint.color = skin?.palette?.selection ?: ContextCompat.getColor(context, com.kazumaproject.core.R.color.enter_key_bg)
+                paint.color = skin?.palette?.selection ?: style.selectionColor ?: ContextCompat.getColor(context, com.kazumaproject.core.R.color.enter_key_bg)
                 canvas.drawRoundRect(left + 2f, top + 2f, left + cellWidth - 2f,
                     top + cellHeight - 2f, radius, radius, paint)
             }
-            textPaint.color = if (selected && skin != null) skin.palette.selectionText else
-                style.textColor ?: skin?.palette?.text ?: ContextCompat.getColor(context, com.kazumaproject.core.R.color.keyboard_icon_color)
+            val selectedText = skin?.palette?.selectionText ?: style.selectionTextColor
+            textPaint.color = selectedText.takeIf { selected } ?: style.textColor ?: skin?.palette?.text
+                ?: ContextCompat.getColor(context, com.kazumaproject.core.R.color.keyboard_icon_color)
             val label = TextUtils.ellipsize(slot.displayLabel.replace('\n', ' '), textPaint,
                 (cellWidth - 8f).coerceAtLeast(1f), TextUtils.TruncateAt.END).toString()
             canvas.drawText(label, left + cellWidth / 2,

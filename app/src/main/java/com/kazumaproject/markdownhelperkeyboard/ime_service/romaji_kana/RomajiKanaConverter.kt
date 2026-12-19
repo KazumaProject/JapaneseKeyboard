@@ -1,7 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana
 
 import android.view.KeyEvent
-import com.kazumaproject.convertFullWidthToHalfWidth
+import com.kazumaproject.core.domain.extensions.toHankaku
 import com.kazumaproject.core.domain.extensions.toZenkaku
 import timber.log.Timber
 
@@ -369,45 +369,56 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
     }
 
     /**
-     * romajiToKanaのキーをすべて半角に変換したキャッシュ用のマップ。
+     * romajiToKanaのキーをASCII範囲のみ半角に変換したキャッシュ用のマップ。
      * lazyを使っているので、最初にアクセスされた時に一度だけ変換処理が実行される。
      */
     private val halfWidthRomajiToKana: Map<String, Pair<String, Int>> by lazy {
-        romajiToKana.mapKeys { (key, _) -> key.convertFullWidthToHalfWidth() }
+        romajiToKana.mapKeys { (key, _) ->
+            buildString(key.length) {
+                for (ch in key) append(ch.toHankaku())
+            }
+        }
     }
+
+    /**
+     * 2文字以上のローマ字ルールを構成しうる真のプレフィックス集合（末尾継続判定用）。
+     */
+    private val customLayoutMultiCharPrefixes: Set<String> by lazy {
+        halfWidthRomajiToKana.keys
+            .asSequence()
+            .filter { it.length >= 2 }
+            .flatMap { key -> (1 until key.length).asSequence().map { key.substring(0, it) } }
+            .toSet()
+    }
+
+    private fun Char.toRomajiLookupChar(): Char =
+        if (this in 'ａ'..'ｚ') (code - 0xFEE0).toChar() else this
 
     /**
      * Converts a given Romaji string into Hiragana/symbols based on a set of rules.
      *
-     * This function adheres to the following conversion logic:
-     *
-     * 1.  **Longest Match First**: Prioritizes longer Romaji combinations (e.g., "shi" over "s").
-     * 2.  **Sokuon (っ)**: Handles double consonants like "kk", "tt", "pp" by converting them to a "っ" followed by the next character's conversion (e.g., "chotto" -> "ちょっと").
-     * 3.  **Hatsuon (ん)**: Treats an 'n' as "ん" if it is not followed by a vowel (a, i, u, e, o), 'y', or another 'n' (e.g., "kantan" -> "かんたん").
-     * 4.  **Width Insensitive**: Processes both full-width and half-width Romaji characters by normalizing them to half-width internally.
+     * Only lowercase full-width Latin letters (`ａ`..`ｚ`) are normalized for lookup;
+     * all other characters (including `…`, full-width punctuation such as `：`/`！`/`？`,
+     * and half-width katakana such as `ｰ`) are preserved as-is when unmatched.
      *
      * @param text The Romaji string to be converted.
      * @return The resulting Hiragana/symbol string.
-     *
-     * Example Usage:
-     * convertCustomLayout("konnichiwa") // returns "こんにちは"
-     * convertCustomLayout("chotto")     // returns "ちょっと"
-     * convertCustomLayout("kantan")     // returns "かんたん"
-     * convertCustomLayout("ｇｒｅａｔ")   // returns "ぐれあt" (assuming "g" and "r" are mapped)
      */
     fun convertCustomLayout(text: String): String {
-        val result = StringBuilder()
+        val result = StringBuilder(text.length)
+        val lookupText = buildString(text.length) {
+            for (ch in text) append(ch.toRomajiLookupChar())
+        }
         var i = 0
-        val normalizedText = text.convertFullWidthToHalfWidth() // Normalize the entire string once
 
-        while (i < normalizedText.length) {
-            val currentChar = normalizedText[i]
+        while (i < text.length) {
+            val currentChar = lookupText[i]
 
             // Rule 2: Special handling for double consonants (Sokuon)
             // Check if the current character is a consonant and is followed by the same one.
-            if (i + 1 < normalizedText.length &&
-                currentChar == normalizedText[i + 1] &&
-                currentChar in "kstcpbdfghjmqrvwz" // Consonants that can form a sokuon
+            if (i + 1 < text.length &&
+                currentChar == lookupText[i + 1] &&
+                currentChar in CUSTOM_LAYOUT_SOKUON_CONSONANTS
             ) {
                 result.append("っ")
                 i++ // Consume one of the double consonants, the loop will handle the next one
@@ -418,27 +429,59 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
             var matched = false
             // Iterate from the longest possible key length down to 1
             for (len in maxKeyLength downTo 1) {
-                if (i + len > normalizedText.length) continue
+                if (i + len > text.length) continue
 
-                val segment = normalizedText.substring(i, i + len)
+                val segment = lookupText.substring(i, i + len)
                 val mapping = halfWidthRomajiToKana[segment] // Use the cached, half-width map
 
                 if (mapping != null) {
                     val (kana, consume) = mapping
                     result.append(kana)
-                    i += consume
+                    i += consume.coerceIn(1, text.length - i)
                     matched = true
                     break // Exit the inner loop once the longest match is found
                 }
             }
 
-            // If no match was found in the map, append the character as is
+            // If no match was found in the map, preserve the original character verbatim.
             if (!matched) {
-                result.append(normalizedText[i])
+                result.append(text[i])
                 i++
             }
         }
         return result.toString()
+    }
+
+    /**
+     * Appends [newText] to [existingInput] and converts only the trailing incomplete Romaji
+     * suffix plus [newText], preventing already-entered symbols (such as `- ` or shifted `-`)
+     * from being retroactively rewritten by subsequent keystrokes.
+     */
+    fun convertCustomLayoutAppend(existingInput: String, newText: String): String {
+        if (existingInput.isEmpty()) return convertCustomLayout(newText)
+        if (newText.isEmpty()) return existingInput
+
+        val maxCarry = minOf(existingInput.length, maxOf(maxKeyLength - 1, 1))
+        var carryLength = 0
+        for (len in maxCarry downTo 1) {
+            val suffixLookup = buildString(len) {
+                val start = existingInput.length - len
+                for (idx in start until existingInput.length) {
+                    append(existingInput[idx].toRomajiLookupChar())
+                }
+            }
+            if (
+                suffixLookup in customLayoutMultiCharPrefixes ||
+                (len == 1 && suffixLookup[0] in CUSTOM_LAYOUT_SOKUON_CONSONANTS)
+            ) {
+                carryLength = len
+                break
+            }
+        }
+
+        val preservedPrefix = existingInput.dropLast(carryLength)
+        val activeSegment = existingInput.takeLast(carryLength) + newText
+        return preservedPrefix + convertCustomLayout(activeSegment)
     }
 
     /**
@@ -577,6 +620,10 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
         return result.toString()
     }
 
+    // カスタム配列とモールスでは、既定のローマ字表で半角・全角どちらの n も入力できる。
+    fun flushCustomLayout(string: String): String =
+        if (string.endsWith('ｎ')) flushZenkaku(string).first else flush(string).first
+
     /**
      * バッファに残っている未確定文字列を確定させ、UIに表示すべき文字列を返します。
      * 末尾の 'n' は 'ん' に変換します。
@@ -588,7 +635,7 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
             return Pair("", 0)
         }
 
-        // バッファの末尾が "n" なら "ん" に変換し、そうでなければバッファの文字をそのまま確定
+        // 物理キーボードのユーザー変換表では全角 ｎ は変換済みの出力になり得る。
         val toCommit = if (string.endsWith("n")) {
             // "n" より前の部分と "ん" を結合する (例: "ろn" -> "ろ" + "ん")
             string.dropLast(1) + "ん"
@@ -632,4 +679,16 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
         buffer.clear()
         surface.clear()
     }
+
+    private companion object {
+        const val CUSTOM_LAYOUT_SOKUON_CONSONANTS = "kstcpbdfghjmqrvwz"
+    }
+}
+
+internal fun shouldConvertCustomMultiCharInRomajiMode(
+    text: String,
+    isShiftOrCapsActive: Boolean,
+): Boolean {
+    if (isShiftOrCapsActive || text.isEmpty()) return false
+    return text.all { it in 'a'..'z' || it in 'ａ'..'ｚ' }
 }

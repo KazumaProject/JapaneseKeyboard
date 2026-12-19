@@ -1,13 +1,19 @@
 package com.kazumaproject.custom_keyboard.controller
 
 import android.app.Activity
+import android.graphics.drawable.GradientDrawable
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.TextView
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
+import com.kazumaproject.custom_keyboard.data.FlickDirection
+import com.kazumaproject.custom_keyboard.data.KeyAction
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,7 +21,6 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import com.kazumaproject.custom_keyboard.data.FlickDirection
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -74,7 +79,75 @@ class CrossFlickInputControllerPopupVisibilityTest {
         }
     }
 
-    private fun fixture(test: (Button, CrossFlickInputController, FrameLayout) -> Unit) {
+    @Test fun standardGridMovesBothSelectionColorsWhenFlicking() = fixture(KeyboardSkinId.DEFAULT) { button, controller, _ ->
+        val palette = requireNotNull(KeyboardSkinRegistry.find(KeyboardSkinId.FIREFLY_NIGHT)).palette
+        val style = PopupViewStyle(100, 18f, palette.key, palette.text,
+            selectionColor = palette.selection, selectionTextColor = palette.selectionText)
+        controller.applyPopupViewStyleSet(style.copy(textSizeSp = 28f), style)
+        touch(button, MotionEvent.ACTION_DOWN)
+        assertEquals(palette.text, (controller.popup() as TextView).currentTextColor)
+        shadowOf(Looper.getMainLooper()).idleFor(600, TimeUnit.MILLISECONDS)
+        val grid = field(controller, "gridPopupView") as ViewGroup
+        val cells = grid.getChildAt(0) as ViewGroup
+        fun checkSelection(selected: String) {
+            val labels = (0 until cells.childCount).mapNotNull { index ->
+                val cell = cells.getChildAt(index) as? ViewGroup ?: return@mapNotNull null
+                val label = cell.getChildAt(0) as TextView
+                val active = label.text.toString() == selected
+                assertEquals(if (active) palette.selection else palette.key,
+                    (cell.background as GradientDrawable).color!!.defaultColor)
+                assertEquals(if (active) palette.selectionText else palette.text, label.currentTextColor)
+                label.text.toString()
+            }
+            assertEquals(setOf("あ", "う"), labels.toSet())
+        }
+        checkSelection("あ")
+        touch(button, MotionEvent.ACTION_MOVE, 50f, -100f)
+        checkSelection("う")
+        touch(button, MotionEvent.ACTION_CANCEL)
+    }
+
+    @Test fun illustratedSkinsUseDirectionalPopupAndLongPressGrid() {
+        for (skin in listOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)) {
+            fixture(skin) { button, controller, _ ->
+                val committed = mutableListOf<KeyAction>()
+                controller.listener = object : CrossFlickInputController.CrossFlickListener {
+                    override fun onPress(action: KeyAction) = Unit
+                    override fun onFlick(action: KeyAction, isFlick: Boolean) { committed.add(action) }
+                    override fun onFlickLongPress(action: KeyAction) = Unit
+                    override fun onFlickUpAfterLongPress(action: KeyAction, isFlick: Boolean) = Unit
+                }
+
+                touch(button, MotionEvent.ACTION_DOWN)
+                val tap = controller.popup() as TextView
+                assertTrue(tap.isAttachedToWindow)
+                assertEquals("あ", tap.text.toString())
+                touch(button, MotionEvent.ACTION_MOVE, 50f, -100f)
+                val up = controller.popup() as TextView
+                assertFalse(tap.isAttachedToWindow)
+                assertTrue(up.isAttachedToWindow)
+                assertEquals("う", up.text.toString())
+                assertTrue(committed.isEmpty())
+                touch(button, MotionEvent.ACTION_UP, 50f, -100f)
+                assertFalse(up.isAttachedToWindow)
+                assertEquals(listOf(KeyAction.Text("う")), committed)
+
+                touch(button, MotionEvent.ACTION_DOWN)
+                shadowOf(Looper.getMainLooper()).idleFor(600, TimeUnit.MILLISECONDS)
+                val grid = field(controller, "gridPopupView") as View
+                assertTrue(grid.isAttachedToWindow)
+                touch(button, MotionEvent.ACTION_CANCEL)
+                assertFalse(grid.isAttachedToWindow)
+                assertEquals("あ", button.text.toString())
+                assertEquals(listOf(KeyAction.Text("う")), committed)
+            }
+        }
+    }
+
+    private fun fixture(
+        skin: KeyboardSkinId = KeyboardSkinId.FEVER,
+        test: (Button, CrossFlickInputController, FrameLayout) -> Unit,
+    ) {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         activity.setTheme(com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar)
         val host = FrameLayout(activity)
@@ -86,7 +159,7 @@ class CrossFlickInputControllerPopupVisibilityTest {
         button.layout(150, 150, 250, 210)
         val controller = CrossFlickInputController(activity, flickSensitivity = 50)
         controller.setPopupOverlayHostProvider { host }
-        controller.applyPopupViewStyleSet(PopupViewStyle(100, 28f, skinId = KeyboardSkinId.FEVER), PopupViewStyle(100, 18f, skinId = KeyboardSkinId.FEVER))
+        controller.applyPopupViewStyleSet(PopupViewStyle(100, 28f, skinId = skin), PopupViewStyle(100, 18f, skinId = skin))
         controller.attachText(button, mapOf(FlickDirection.TAP to "あ", FlickDirection.UP to "う"))
         try { test(button, controller, host) } finally { controller.cancel(); activity.finish() }
     }

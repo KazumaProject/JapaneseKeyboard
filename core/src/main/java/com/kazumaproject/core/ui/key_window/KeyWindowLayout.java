@@ -25,10 +25,15 @@ public class KeyWindowLayout extends FrameLayout {
     public void setSkinGuide(boolean value) { if (skinGuide != value) { skinGuide = value; skinDrawable = null; invalidate(); } }
     private android.graphics.drawable.Drawable skinDrawable;
     public com.kazumaproject.core.domain.skin.KeyboardSkinId getSkinId() { return skinId; }
-    public void setSkinId(com.kazumaproject.core.domain.skin.KeyboardSkinId value) { if (skinId != value) {
+    public void setSkinId(com.kazumaproject.core.domain.skin.KeyboardSkinId value) {
+        value = value.getPopupSkinId();
+        if (skinId == value) return;
         if (value == com.kazumaproject.core.domain.skin.KeyboardSkinId.DEFAULT)
             com.kazumaproject.core.ui.skin.SkinPopupPlacement.restoreLegacy(this);
-        skinId = value; skinDrawable = null; invalidate(); } }
+        skinId = value;
+        skinDrawable = null;
+        invalidate();
+    }
     public com.kazumaproject.core.ui.skin.PopupDirection getSkinDirection() { return skinDirection; }
     public void setSkinDirection(com.kazumaproject.core.ui.skin.PopupDirection value) { if (skinDirection != value) { skinDirection = value; skinDrawable = null; invalidate(); } }
     public boolean getSkinSelected() { return skinSelected; }

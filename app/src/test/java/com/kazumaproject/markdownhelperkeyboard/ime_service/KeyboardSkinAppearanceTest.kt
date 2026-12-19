@@ -3,7 +3,11 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service
 import android.content.Context
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.core.data.popup.FlickPopupViewStyleSet
+import com.kazumaproject.core.data.popup.PopupViewStyle
+import com.kazumaproject.core.data.popup.QwertyPopupViewStyleSet
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import org.junit.Assert.*
 import org.junit.Before
@@ -19,6 +23,60 @@ class KeyboardSkinAppearanceTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         PreferenceManager.getDefaultSharedPreferences(context).edit().clear().commit()
         AppPreference.init(context)
+    }
+
+    @Test fun illustratedSkinsTintStandardPopupsAndRespectManualColorsAndSizes() {
+        val service = IMEService().apply { appPreference = AppPreference }
+        fun select(skin: KeyboardSkinId) {
+            IMEService::class.java.getDeclaredField("keyboardSkinId").apply {
+                isAccessible = true
+                set(service, skin)
+            }
+        }
+        fun read(name: String) = IMEService::class.java.getDeclaredMethod(name)
+            .apply { isAccessible = true }.invoke(service)
+        fun styles(): List<PopupViewStyle> {
+            val flick = read("currentFlickPopupViewStyleSet") as FlickPopupViewStyleSet
+            val qwerty = read("currentQwertyPopupViewStyleSet") as QwertyPopupViewStyleSet
+            val custom = read("currentCustomQwertyPopupViewStyleSet") as QwertyPopupViewStyleSet
+            assertEquals(137, flick.cross.sizeScalePercent)
+            assertEquals(23f, flick.cross.textSizeSp, 0f)
+            return listOf(read("currentTenKeyPopupViewStyle") as PopupViewStyle,
+                flick.directional, flick.cross, flick.standard, flick.tfbi,
+                qwerty.keyPreview, qwerty.variation, custom.keyPreview, custom.variation)
+        }
+        AppPreference.flick_cross_popup_size_scale_percent = 137
+        AppPreference.flick_cross_popup_text_size_sp = 23f
+        AppPreference.key_popup_background_color = 0xff123456.toInt()
+        AppPreference.key_popup_text_color = 0xfffedcba.toInt()
+        for (id in KeyboardSkinId.entries.filter { it.hasFlow }) {
+            select(id)
+            val palette = requireNotNull(KeyboardSkinRegistry.find(id)).palette
+            AppPreference.key_popup_use_custom_color = false
+            styles().forEach {
+                assertEquals(KeyboardSkinId.DEFAULT, it.skinId)
+                assertEquals(palette.key, it.backgroundColor)
+                assertEquals(palette.text, it.textColor)
+                assertEquals(palette.selection, it.selectionColor)
+                assertEquals(palette.selectionText, it.selectionTextColor)
+            }
+            AppPreference.key_popup_use_custom_color = true
+            styles().forEach {
+                assertEquals(KeyboardSkinId.DEFAULT, it.skinId)
+                assertEquals(AppPreference.key_popup_background_color, it.backgroundColor)
+                assertEquals(AppPreference.key_popup_text_color, it.textColor)
+                assertNull(it.selectionColor)
+                assertNull(it.selectionTextColor)
+            }
+        }
+        select(KeyboardSkinId.DEFAULT)
+        AppPreference.key_popup_use_custom_color = false
+        styles().forEach { assertNull(it.backgroundColor); assertNull(it.textColor) }
+        select(KeyboardSkinId.CUPERTINO_LIGHT)
+        val legacy = (read("currentFlickPopupViewStyleSet") as FlickPopupViewStyleSet).cross
+        assertEquals(KeyboardSkinId.CUPERTINO_LIGHT, legacy.skinId)
+        assertEquals(100, legacy.sizeScalePercent)
+        assertNull(legacy.selectionColor)
     }
 
     @Test fun generatedCopyFitsDexArgumentWordLimit() {

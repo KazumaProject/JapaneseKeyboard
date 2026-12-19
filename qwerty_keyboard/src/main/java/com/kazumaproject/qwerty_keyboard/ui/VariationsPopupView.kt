@@ -39,8 +39,7 @@ class VariationsPopupView(context: Context) : View(context), KeyboardFontAware {
     private var itemHeight = 0f
     private var numColumns = 1
     private var numRows = 1
-    private var popupBackgroundColor: Int? = null
-    private var popupTextColor: Int? = null
+    private var popupStyle = PopupViewStyle(100, 28f)
 
     // ■■■ FLATモード用 (元のコードの変数) ■■■
     private val flatTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -92,8 +91,7 @@ class VariationsPopupView(context: Context) : View(context), KeyboardFontAware {
     fun applyPopupViewStyle(style: PopupViewStyle) {
         skinBackground = null
         skinId = style.skinId
-        popupBackgroundColor = style.backgroundColor
-        popupTextColor = style.textColor
+        popupStyle = style
         val textSizePx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
             style.textSizeSp.coerceIn(8f, 48f),
@@ -104,6 +102,10 @@ class VariationsPopupView(context: Context) : View(context), KeyboardFontAware {
         style.backgroundColor?.let { backgroundColor ->
             flatBackgroundPaint.color = backgroundColor
             neuBackgroundPaint.color = backgroundColor
+        }
+        style.selectionColor?.let {
+            flatSelectionPaint.color = it
+            neuSelectedFillPaint.color = it
         }
         style.textColor?.let { textColor ->
             flatTextPaint.color = textColor
@@ -121,9 +123,9 @@ class VariationsPopupView(context: Context) : View(context), KeyboardFontAware {
         // モードを自動的にニューモーフィズムに切り替え
         currentStyle = PopupStyle.NEUMORPHISM
 
-        neuBackgroundPaint.color = popupBackgroundColor ?: bgColor
-        neuTextPaint.color = popupTextColor ?: textColor
-        neuSelectedFillPaint.color = selectedColor
+        neuBackgroundPaint.color = popupStyle.backgroundColor ?: bgColor
+        neuTextPaint.color = popupStyle.textColor ?: textColor
+        neuSelectedFillPaint.color = popupStyle.selectionColor ?: selectedColor
 
         // 影の色を計算
         val shadowLight = manipulateColor(selectedColor, 1.15f)
@@ -222,7 +224,10 @@ class VariationsPopupView(context: Context) : View(context), KeyboardFontAware {
                 if (currentStyle == PopupStyle.NEUMORPHISM) neuTextPaint else flatTextPaint
             val cx = left + itemWidth / 2f
             val cy = top + (itemHeight / 2f) - ((targetPaint.descent() + targetPaint.ascent()) / 2f)
+            val normalColor = targetPaint.color
+            if (index == selectedIndex) popupStyle.selectionTextColor?.let { targetPaint.color = it }
             canvas.drawText(char.toString(), cx, cy, targetPaint)
+            targetPaint.color = normalColor
         }
     }
 
