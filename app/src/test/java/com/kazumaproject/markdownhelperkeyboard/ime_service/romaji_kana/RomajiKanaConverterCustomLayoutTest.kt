@@ -214,14 +214,14 @@ class RomajiKanaConverterCustomLayoutTest {
     }
 
     @Test
-    fun flush_handlesBothHalfWidthAndFullWidthLowercaseNWithoutCorruptingSymbols() {
+    fun flushCustomLayout_handlesBothHalfWidthAndFullWidthLowercaseNWithoutCorruptingSymbols() {
         val converter = defaultZenkakuKeyedConverter
-        assertEquals("かん", converter.flush("かn").first)
-        assertEquals("かん", converter.flush("かｎ").first)
-        assertEquals("かN", converter.flush("かN").first)
-        assertEquals("かＮ", converter.flush("かＮ").first)
-        assertEquals("…", converter.flush("…").first)
-        assertEquals("ｰ ", converter.flush("ｰ ").first)
+        assertEquals("かん", converter.flushCustomLayout("かn"))
+        assertEquals("かん", converter.flushCustomLayout("かｎ"))
+        assertEquals("かN", converter.flushCustomLayout("かN"))
+        assertEquals("かＮ", converter.flushCustomLayout("かＮ"))
+        assertEquals("…", converter.flushCustomLayout("…"))
+        assertEquals("ｰ ", converter.flushCustomLayout("ｰ "))
     }
 
     @Test

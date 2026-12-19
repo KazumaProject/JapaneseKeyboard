@@ -773,7 +773,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val before = inputString.value
         val after = when {
             !isDefaultRomajiHenkanMap -> customRomajiScreenConverter?.flush(before) ?: before
-            isCustomRomaji -> romajiConverter?.flush(before)?.first ?: before
+            isCustomRomaji -> romajiConverter?.flushCustomLayout(before) ?: before
             else -> return
         }
         if (after != before) {
@@ -16125,7 +16125,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun flushMorseRomaji() {
         if (!morseRomajiComposition || isHenkan.get()) return
         val before = inputString.value
-        val after = if (isDefaultRomajiHenkanMap) romajiConverter?.flush(before)?.first ?: before
+        val after = if (isDefaultRomajiHenkanMap) romajiConverter?.flushCustomLayout(before) ?: before
             else customRomajiScreenConverter?.flush(before) ?: before
         if (before != after) { _inputString.value = after; setComposingText(after + stringInTail.get(), 1) }
         morseRomajiComposition = false
@@ -38355,7 +38355,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     InputMode.ModeJapanese -> {
                         val insertStringEndWithN = if (isDefaultRomajiHenkanMap) {
                             if (qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode) {
-                                romajiConverter?.flush(insertString)?.first
+                                romajiConverter?.flushCustomLayout(insertString)
                             } else {
                                 romajiConverter?.flushZenkaku(insertString)?.first
                             }

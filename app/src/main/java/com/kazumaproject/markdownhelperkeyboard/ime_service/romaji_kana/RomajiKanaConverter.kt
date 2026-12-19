@@ -620,6 +620,10 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
         return result.toString()
     }
 
+    // カスタム配列とモールスでは、既定のローマ字表で半角・全角どちらの n も入力できる。
+    fun flushCustomLayout(string: String): String =
+        if (string.endsWith('ｎ')) flushZenkaku(string).first else flush(string).first
+
     /**
      * バッファに残っている未確定文字列を確定させ、UIに表示すべき文字列を返します。
      * 末尾の 'n' は 'ん' に変換します。
@@ -631,8 +635,8 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
             return Pair("", 0)
         }
 
-        // バッファの末尾が "n" / "ｎ" なら "ん" に変換し、そうでなければバッファの文字をそのまま確定
-        val toCommit = if (string.endsWith("n") || string.endsWith("ｎ")) {
+        // 物理キーボードのユーザー変換表では全角 ｎ は変換済みの出力になり得る。
+        val toCommit = if (string.endsWith("n")) {
             // "n" より前の部分と "ん" を結合する (例: "ろn" -> "ろ" + "ん")
             string.dropLast(1) + "ん"
         } else {
