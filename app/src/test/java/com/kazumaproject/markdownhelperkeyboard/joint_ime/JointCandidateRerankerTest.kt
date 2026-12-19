@@ -119,7 +119,10 @@ class JointCandidateRerankerTest {
             layerBVerified = layerB,
         )
 
-        assertTrue("Pool size must be <= 12, got ${pool.size}", pool.size <= JointCandidatePoolBuilder.MAX_POOL_SIZE)
+        assertTrue(
+            "Pool size must be <= ${JointCandidatePoolBuilder.MAX_POOL_SIZE}, got ${pool.size}",
+            pool.size <= JointCandidatePoolBuilder.MAX_POOL_SIZE,
+        )
         assertTrue("Partial candidate must be excluded", pool.none { it.surface == "部分候補" })
         assertTrue("Prefix prediction must not hijack exact conversions in pool", pool.none { it.surface == "ログイン後" })
         assertTrue("Synthetic Int.MIN_VALUE Layer B candidate in layerACandidates must be excluded", pool.none { it.surface == "汚染候補" })
@@ -1902,7 +1905,190 @@ class JointCandidateRerankerTest {
             cand("数奇", 8713, "さっき", 3),
         )
         assertFalse(
+            "Distant kanji homophones beyond explicitStyleMaxViterbiDeltaUnits (+2000) must not trigger skip bypass.",
             JointCandidateFusion.hasExplicitStyleScriptPairInTopCandidates(distantKanjiCands, "formal", "さっき", limit = 5),
         )
+    }
+
+    @Test
+    fun tokenBudgetedPoolAdmitsManyShortHomophonesWhileBoundingDisjointLongSentences() {
+        // 1. Short 2-char homophones (`こうしょう`): 24 words fit comfortably inside INLINE_TRIE_CHAR_BUDGET=64.
+        val homophones = listOf(
+            "交渉", "校章", "高尚", "考証", "公称", "公証", "口承", "口証",
+            "鉱床", "厚相", "工匠", "交涉", "高商", "高唱", "高翔", "好尚",
+            "校商", "光章", "功賞", "公商", "咬傷", "哄笑", "工省", "康正",
+        ).mapIndexed { idx, s -> cand(s, 3000 + idx * 100, yomi = "こうしょう", length = 5) }
+
+        val shortPool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "こうしょう",
+            layerACandidates = homophones,
+            maxPoolSize = 24,
+            maxTrieCharBudget = JointCandidatePoolBuilder.INLINE_TRIE_CHAR_BUDGET,
+        )
+        assertEquals(
+            "All 24 short homophones should fit within 64-char inline trie budget",
+            24,
+            shortPool.size,
+        )
+
+        // 2. Shared-prefix sentences: common prefix is paid once so >= 12 variants enter within 64 chars.
+        val sharedSentences = (1..20).map { i ->
+            cand("私の名前は候補${'あ' + (i - 1)}です", 5000 + i * 50, yomi = "わたしのなまえはこうほです", length = 13)
+        }
+        val sharedPool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "わたしのなまえはこうほです",
+            layerACandidates = sharedSentences,
+            maxPoolSize = 20,
+            maxTrieCharBudget = JointCandidatePoolBuilder.INLINE_TRIE_CHAR_BUDGET,
+        )
+        assertTrue(
+            "Shared-prefix sentences should admit >= 12 candidates under inline trie budget, got ${sharedPool.size}",
+            sharedPool.size >= 12,
+        )
+
+        // 3. Disjoint 12-char sentences: capped at MIN_GUARANTEED_POOL_SIZE (8) under 64-char budget,
+        //    except a UserDict exact candidate which is never dropped by budget.
+        val disjointLong = (1..16).map { i ->
+            val lead = ('亜'.code + i * 7).toChar()
+            cand("${lead}別の長い文章候補テスト${i}", 5000 + i * 50, yomi = "べつのながいぶんしょうてすと", length = 14)
+        } + cand(
+            "独自ユーザー辞書語彙登録",
+            9999,
+            yomi = "べつのながいぶんしょうてすと",
+            length = 14,
+            type = CANDIDATE_TYPE_USER_DICTIONARY,
+        )
+        val disjointPool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "べつのながいぶんしょうてすと",
+            layerACandidates = disjointLong,
+            maxPoolSize = 16,
+            maxTrieCharBudget = JointCandidatePoolBuilder.INLINE_TRIE_CHAR_BUDGET,
+        )
+        assertEquals(
+            "Disjoint 12-char sentences should stop at guaranteed 8 plus protected UserDict entry",
+            JointCandidatePoolBuilder.MIN_GUARANTEED_POOL_SIZE + 1,
+            disjointPool.size,
+        )
+        assertTrue(
+            "Protected UserDict exact candidate must bypass trie char budget",
+            disjointPool.any { it.surface == "独自ユーザー辞書語彙登録" },
+        )
+
+        // 4. Long shared-prefix sentence (> 64 chars) with small tail homophone diffs must NOT
+        //    exhaust INLINE_TRIE_CHAR_BUDGET on Candidate 0's shared spine alone.
+        val longSharedPrefix = "これは非常に長い共有接頭辞を持つ日本語の文章であって先頭から六十文字以上が完全に一致しており末尾の同音異義語だけがわずかに異なる検証用ケースの"
+        assertTrue(longSharedPrefix.length > JointCandidatePoolBuilder.INLINE_TRIE_CHAR_BUDGET)
+        val longSharedCands = listOf(
+            "交渉", "校章", "高尚", "考証", "公称", "公証", "口承", "口証",
+            "鉱床", "厚相", "工匠", "高商", "高唱", "高翔", "好尚", "光章",
+        ).mapIndexed { idx, tail ->
+            cand(longSharedPrefix + tail, 5000 + idx * 50, yomi = "ながいぶんしょうてすと", length = 60)
+        }
+        val longSharedPool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "ながいぶんしょうてすと",
+            layerACandidates = longSharedCands,
+            maxPoolSize = 16,
+            maxTrieCharBudget = JointCandidatePoolBuilder.INLINE_TRIE_CHAR_BUDGET,
+        )
+        assertEquals(
+            "Long shared-prefix variants with 2-char tail diffs should admit all 16 candidates",
+            16,
+            longSharedPool.size,
+        )
+
+        // 5. Admitting beamCandidates must be strictly additive and never evict Layer A rank #5..#8
+        //    when maxTrieCharBudget is finite on disjoint long sentences.
+        val beamExtras = listOf(
+            cand("新ビーム候補アルファ一二三四", 5200, yomi = "べつのながいぶんしょうてすと", length = 14),
+            cand("新ビーム候補ベータ一二三四五", 5300, yomi = "べつのながいぶんしょうてすと", length = 14),
+            cand("新ビーム候補ガンマー一二三四", 5400, yomi = "べつのながいぶんしょうてすと", length = 14),
+        )
+        val disjointWithBeam = JointCandidatePoolBuilder.buildPool(
+            rawInput = "べつのながいぶんしょうてすと",
+            layerACandidates = disjointLong.take(16),
+            beamCandidates = beamExtras,
+            maxPoolSize = 16,
+            maxTrieCharBudget = JointCandidatePoolBuilder.INLINE_TRIE_CHAR_BUDGET,
+        )
+        for (idx in 0 until JointCandidatePoolBuilder.MIN_GUARANTEED_POOL_SIZE) {
+            val expectedSurface = disjointLong[idx].string
+            assertTrue(
+                "Layer A rank #${idx + 1} ('$expectedSurface') must not be evicted by beam candidates",
+                disjointWithBeam.any { it.surface == expectedSurface },
+            )
+        }
+        assertEquals(
+            "All 3 beam candidates plus guaranteed 8 Layer A candidates must coexist",
+            JointCandidatePoolBuilder.MIN_GUARANTEED_POOL_SIZE + beamExtras.size,
+            disjointWithBeam.size,
+        )
+    }
+
+    @Test
+    fun beamDecoderForwardsExpectedRevisionForCooperativeCancellation() = runBlocking {
+        val observedRevisions = ArrayList<Long>()
+        val scorer = object : ProseLmScorer {
+            override val isLoaded: Boolean = true
+            override val isProseMode: Boolean = true
+
+            override suspend fun scoreCandidates(
+                leftContext: String,
+                rightContext: String,
+                rawInput: String,
+                candidates: List<String>,
+                style: String,
+                timeoutMs: Long,
+            ): ProseScoreResult {
+                error("Revision-aware overload should be invoked by BunsetsuNazunaBeamDecoder")
+            }
+
+            override suspend fun scoreCandidates(
+                leftContext: String,
+                rightContext: String,
+                rawInput: String,
+                candidates: List<String>,
+                style: String,
+                timeoutMs: Long,
+                expectedRevision: Long,
+            ): ProseScoreResult {
+                observedRevisions.add(expectedRevision)
+                return ProseScoreResult(
+                    scores = FloatArray(candidates.size) { -2.0f - it * 0.5f },
+                    elapsedMs = 1.0,
+                    timedOut = false,
+                )
+            }
+        }
+        val c0 = listOf(
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("機会を", "きかいを", 2000, 1, 1, 0, 0, emptySet(), false, false),
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("機械を", "きかいを", 2100, 1, 1, 0, 0, emptySet(), false, false),
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("奇怪を", "きかいを", 2200, 1, 1, 0, 0, emptySet(), false, false),
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("棋界を", "きかいを", 2300, 1, 1, 0, 0, emptySet(), false, false),
+        )
+        val c1 = listOf(
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("購入します", "こうにゅうします", 2000, 1, 1, 0, 0, emptySet(), false, false),
+            com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("購入し増す", "こうにゅうします", 2500, 1, 1, 0, 0, emptySet(), false, false),
+        )
+        val lattice = com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice(
+            length = 12,
+            tailPredActive = false,
+            chunks = listOf(c0, c1),
+            bosCosts = intArrayOf(100, 100, 100, 100),
+            eosCosts = intArrayOf(100, 100),
+            boundaryCosts = arrayOf(IntArray(8) { 50 }),
+        )
+
+        val result = BunsetsuNazunaBeamDecoder.decode(
+            scorer = scorer,
+            lattice = lattice,
+            leftContext = "工場で",
+            rightContext = "",
+            rawInput = "きかいをこうにゅうします",
+            expectedRevision = 42L,
+        )
+        assertFalse(result.timedOut)
+        assertTrue(result.candidates.isNotEmpty())
+        assertTrue("Expected >= 2 beam scoring calls, got $observedRevisions", observedRevisions.size >= 2)
+        assertTrue("All beam scoring calls must receive expectedRevision=42", observedRevisions.all { it == 42L })
     }
 }

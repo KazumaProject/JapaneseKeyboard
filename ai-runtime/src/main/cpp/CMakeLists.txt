@@ -54,6 +54,23 @@ endif()
 find_program(Vulkan_GLSLC_EXECUTABLE NAMES glslc
     HINTS "${CMAKE_ANDROID_NDK}/shader-tools/${shader_host}" REQUIRED)
 add_subdirectory(llama.cpp)
+if (ANDROID_ABI STREQUAL "arm64-v8a" AND TARGET ggml-cpu)
+    # Replace scalar ARM64 Q8_K quantization in ggml-cpu with bit-exact NEON kernels
+    # tracked in this repo (keeps the llama.cpp submodule 100% clean).
+    get_target_property(_ggml_cpu_sources ggml-cpu SOURCES)
+    set(_arm_repack_shim "${CMAKE_CURRENT_SOURCE_DIR}/reranker/arm_q8_k_repack_shim.cpp")
+    list(TRANSFORM _ggml_cpu_sources REPLACE "^(.*/)?ggml-cpu/repack\\.cpp$" "${_arm_repack_shim}")
+    if (NOT "${_arm_repack_shim}" IN_LIST _ggml_cpu_sources)
+        message(FATAL_ERROR "Failed to locate ggml-cpu/repack.cpp in ggml-cpu SOURCES: ${_ggml_cpu_sources}")
+    endif()
+    set_target_properties(ggml-cpu PROPERTIES SOURCES "${_ggml_cpu_sources}")
+    target_sources(ggml-cpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/reranker/arm_q8_k_neon.cpp")
+    set_source_files_properties(
+        "${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp/ggml/src/ggml-cpu/arch/arm/quants.c"
+        DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp/ggml/src"
+        PROPERTIES COMPILE_DEFINITIONS "quantize_row_q8_K=quantize_row_q8_K_scalar_unused"
+    )
+endif()
 target_link_libraries(ggml-vulkan PRIVATE SPIRV-Headers::SPIRV-Headers)
 add_library(keyboard_ai SHARED
     ai_bridge.cpp

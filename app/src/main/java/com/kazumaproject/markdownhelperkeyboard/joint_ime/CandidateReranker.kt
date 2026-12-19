@@ -3,7 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.joint_ime
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 
-/** Provenance bucket inside the unified Layer A + Layer B candidate pool (max K=12). */
+/** Provenance bucket inside the unified Layer A + Layer B candidate pool (scalable K up to 32). */
 enum class CandidatePoolBucket {
     LAYER_A_BASE,
     LAYER_A_TAIL_PREDICTION,
@@ -189,6 +189,7 @@ interface CandidateReranker {
         style: String = "",
         chunkLattice: ChunkLattice?,
         timeoutMs: Long = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
+        expectedRevision: Long = 0L,
     ): List<Candidate> = emptyList()
 
     /**
@@ -202,6 +203,7 @@ interface CandidateReranker {
         style: String = "",
         chunkLattice: ChunkLattice?,
         timeoutMs: Long = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
+        expectedRevision: Long = 0L,
     ): BunsetsuNazunaBeamDecoder.BeamDecodeResult = BunsetsuNazunaBeamDecoder.BeamDecodeResult(
         candidates = decodeChunkLattice(
             leftContext = leftContext,
@@ -210,6 +212,7 @@ interface CandidateReranker {
             style = style,
             chunkLattice = chunkLattice,
             timeoutMs = timeoutMs,
+            expectedRevision = expectedRevision,
         ),
         elapsedMs = 0.0,
         timedOut = false,
@@ -593,6 +596,7 @@ class ProseBayesianCandidateReranker(
         style: String,
         chunkLattice: ChunkLattice?,
         timeoutMs: Long,
+        expectedRevision: Long,
     ): List<Candidate> = decodeChunkLatticeWithScores(
         leftContext = leftContext,
         rightContext = rightContext,
@@ -600,6 +604,7 @@ class ProseBayesianCandidateReranker(
         style = style,
         chunkLattice = chunkLattice,
         timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
     ).candidates
 
     override suspend fun decodeChunkLatticeWithScores(
@@ -609,6 +614,7 @@ class ProseBayesianCandidateReranker(
         style: String,
         chunkLattice: ChunkLattice?,
         timeoutMs: Long,
+        expectedRevision: Long,
     ): BunsetsuNazunaBeamDecoder.BeamDecodeResult {
         if (!scorer.isLoaded || chunkLattice == null) {
             return BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
@@ -621,6 +627,7 @@ class ProseBayesianCandidateReranker(
             rawInput = rawInput,
             style = style,
             timeoutMs = timeoutMs,
+            expectedRevision = expectedRevision,
         )
     }
 }

@@ -380,6 +380,47 @@ object CandidateRerankerProvider {
         }
         return if (resolved.size == candidates.size) resolved else null
     }
+
+    internal fun buildBeamCacheKey(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        chunkLattice: ChunkLattice,
+    ): String {
+        val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
+        val clippedRight = CandidateReranker.clipRightContext(rightContext)
+        val normalizedStyle = style.ifEmpty { "standard" }
+        return buildString(clippedLeft.length + clippedRight.length + rawInput.length + 128) {
+            append(normalizedStyle).append('\u001F')
+            append(clippedLeft).append('\u001F')
+            append(clippedRight).append('\u001F')
+            append(rawInput).append('\u001F')
+            append(if (chunkLattice.tailPredActive) '1' else '0').append('\u001F')
+            for (c in chunkLattice.bosCosts) append(c).append(',')
+            append('\u001F')
+            for (c in chunkLattice.eosCosts) append(c).append(',')
+            append('\u001F')
+            for (chunk in chunkLattice.chunks) {
+                for (opt in chunk) {
+                    append(opt.surface).append('\u001D')
+                    append(opt.yomi).append('\u001D')
+                    append(opt.internalCost).append('\u001D')
+                    append(opt.leftId).append('\u001D')
+                    append(opt.rightId).append('\u001D')
+                    append(opt.correctionMask).append('\u001D')
+                    append(opt.sourceMask).append('\u001D')
+                    append(if (opt.isTailPred) '1' else '0')
+                    append(if (opt.tailIncompleteSignal) '1' else '0').append('\u001C')
+                }
+                append('\u001E')
+            }
+            for (table in chunkLattice.boundaryCosts) {
+                for (c in table) append(c).append(',')
+                append('\u001E')
+            }
+        }
+    }
 }
 
 /**
@@ -453,6 +494,18 @@ private class LazyAiRuntimeCandidateReranker(
             eldest: MutableMap.MutableEntry<String, List<CandidateRerankerProvider.CachedRerankSelection>>?,
         ): Boolean = size > 64
     }
+    private val beamDecodeCache = object : LinkedHashMap<String, BunsetsuNazunaBeamDecoder.BeamDecodeResult>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, BunsetsuNazunaBeamDecoder.BeamDecodeResult>?,
+        ): Boolean = size > 16
+    }
+
+    private fun clearAllCaches() {
+        synchronized(cacheLock) {
+            rerankCache.clear()
+            beamDecodeCache.clear()
+        }
+    }
 
     @Volatile
     private var missingModelLogged: Boolean = false
@@ -500,7 +553,7 @@ private class LazyAiRuntimeCandidateReranker(
                 disableGeneration.incrementAndGet()
                 seq to scorer.detachForUnload(markClosed = false)
             }
-            synchronized(cacheLock) { rerankCache.clear() }
+            clearAllCaches()
             if (prevHandle != 0L) {
                 Timber.i("JointReranker: unloading model")
                 scorer.finishUnload(prevHandle, offloadIfMainThread = true)
@@ -518,7 +571,7 @@ private class LazyAiRuntimeCandidateReranker(
                     scorer.finishUnload(residual, offloadIfMainThread = true)
                 }
                 if (stateSeq.get() == mySeq) {
-                    synchronized(cacheLock) { rerankCache.clear() }
+                    clearAllCaches()
                 }
             }
             missingModelLogged = false
@@ -589,7 +642,7 @@ private class LazyAiRuntimeCandidateReranker(
                 return@withLock true
             }
             missingModelLogged = false
-            synchronized(cacheLock) { rerankCache.clear() }
+            clearAllCaches()
             val t0 = System.nanoTime()
             val ok = withContext(Dispatchers.IO) {
                 callerContext.ensureActive()
@@ -653,7 +706,7 @@ private class LazyAiRuntimeCandidateReranker(
             disableGeneration.incrementAndGet()
             scorer.detachForUnload(markClosed = false)
         }
-        synchronized(cacheLock) { rerankCache.clear() }
+        clearAllCaches()
         if (prevHandle != 0L) {
             Timber.i("JointReranker: unloading model")
             scorer.finishUnload(prevHandle, offloadIfMainThread = true)
@@ -667,7 +720,7 @@ private class LazyAiRuntimeCandidateReranker(
             disableGeneration.incrementAndGet()
             scorer.detachForUnload(markClosed = true)
         }
-        synchronized(cacheLock) { rerankCache.clear() }
+        clearAllCaches()
         if (prevHandle != 0L) {
             Timber.i("JointReranker: closing model")
             scorer.finishUnload(prevHandle, offloadIfMainThread = true)
@@ -706,6 +759,7 @@ private class LazyAiRuntimeCandidateReranker(
         if (!isReady || candidates.size <= 1) return null
         val effectiveStyle = style.ifEmpty { "standard" }
         getCachedRerank(leftContext, rightContext, rawInput, effectiveStyle, candidates)?.let { return it }
+        val startGen = disableGeneration.get()
         val t0 = System.nanoTime()
         val beforeTop1 = candidates.firstOrNull()?.surface
         val reranked = delegate.rerankWithPrecomputedScores(
@@ -722,7 +776,9 @@ private class LazyAiRuntimeCandidateReranker(
         if (reranked != null) {
             val key = buildCacheKey(leftContext, rightContext, rawInput, effectiveStyle, candidates)
             synchronized(cacheLock) {
-                rerankCache[key] = CandidateRerankerProvider.encodeRerankCacheSelection(reranked, candidates)
+                if (!closed && disableGeneration.get() == startGen && scorer.isLoaded) {
+                    rerankCache[key] = CandidateRerankerProvider.encodeRerankCacheSelection(reranked, candidates)
+                }
             }
             Timber.d(
                 "JointReranker: K=%d %.1fms style=%s left='%s'(%d) '%s' -> '%s' (was '%s')",
@@ -756,6 +812,7 @@ private class LazyAiRuntimeCandidateReranker(
         style: String,
         chunkLattice: ChunkLattice?,
         timeoutMs: Long,
+        expectedRevision: Long,
     ): List<Candidate> = decodeChunkLatticeWithScores(
         leftContext = leftContext,
         rightContext = rightContext,
@@ -763,6 +820,7 @@ private class LazyAiRuntimeCandidateReranker(
         style = style,
         chunkLattice = chunkLattice,
         timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
     ).candidates
 
     override suspend fun decodeChunkLatticeWithScores(
@@ -772,18 +830,37 @@ private class LazyAiRuntimeCandidateReranker(
         style: String,
         chunkLattice: ChunkLattice?,
         timeoutMs: Long,
+        expectedRevision: Long,
     ): BunsetsuNazunaBeamDecoder.BeamDecodeResult {
         if (!isReady || chunkLattice == null) {
             return BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
         }
         val effectiveStyle = style.ifEmpty { "standard" }
-        return delegate.decodeChunkLatticeWithScores(
+        val key = CandidateRerankerProvider.buildBeamCacheKey(
+            leftContext = leftContext,
+            rightContext = rightContext,
+            rawInput = rawInput,
+            style = effectiveStyle,
+            chunkLattice = chunkLattice,
+        )
+        synchronized(cacheLock) { beamDecodeCache[key] }?.let { return it }
+        val startGen = disableGeneration.get()
+        val res = delegate.decodeChunkLatticeWithScores(
             leftContext = leftContext,
             rightContext = rightContext,
             rawInput = rawInput,
             style = effectiveStyle,
             chunkLattice = chunkLattice,
             timeoutMs = timeoutMs,
+            expectedRevision = expectedRevision,
         )
+        if (!res.timedOut) {
+            synchronized(cacheLock) {
+                if (!closed && disableGeneration.get() == startGen && scorer.isLoaded) {
+                    beamDecodeCache[key] = res
+                }
+            }
+        }
+        return res
     }
 }

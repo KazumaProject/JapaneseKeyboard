@@ -22,7 +22,7 @@ import kotlin.math.max
 object BunsetsuNazunaBeamDecoder {
 
     const val DEFAULT_BEAM_WIDTH: Int = 3
-    const val DEFAULT_MAX_BRANCHES_PER_STEP: Int = 8
+    const val DEFAULT_MAX_BRANCHES_PER_STEP: Int = 12
     const val DEFAULT_TIMEOUT_MS: Long = 140L
 
     data class BeamDecodeResult(
@@ -52,6 +52,7 @@ object BunsetsuNazunaBeamDecoder {
         maxBranchesPerStep: Int = DEFAULT_MAX_BRANCHES_PER_STEP,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
         betaVit: Float = 0.75f,
+        expectedRevision: Long = 0L,
     ): BeamDecodeResult {
         if (!scorer.isLoaded || rawInput.length < 8 || !lattice.hasMultiChunkAmbiguity()) {
             return BeamDecodeResult(emptyList(), 0.0, false)
@@ -161,6 +162,7 @@ object BunsetsuNazunaBeamDecoder {
                 candidates = surfaces,
                 style = style,
                 timeoutMs = max(5L, remainingMs),
+                expectedRevision = expectedRevision,
             )
             if (scoreRes == null || scoreRes.timedOut || scoreRes.scores.size != branches.size) {
                 val elapsed = (System.nanoTime() - tStartNs) / 1e6

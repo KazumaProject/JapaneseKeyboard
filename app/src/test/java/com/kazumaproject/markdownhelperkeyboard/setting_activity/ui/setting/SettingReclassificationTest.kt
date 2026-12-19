@@ -194,6 +194,23 @@ class SettingReclassificationTest {
         assertFalse(length.isEnabled)
         assertEquals(10, AppPreference.live_conversion_start_length_preference)
     }
+
+    @Test fun nazunaMaxCandidatesPreferenceDefaultsTo16AndSupportsUpTo32() {
+        assertEquals(16, AppPreference.joint_ime_reranker_max_candidates_preference)
+        for (xml in listOf(R.xml.pref_nazuna, R.xml.pref_conversion_engine)) {
+            val screen = inflate(xml)
+            val pref = screen.findPreference<androidx.preference.ListPreference>("joint_ime_reranker_max_candidates_preference")!!
+            assertEquals("16", pref.value)
+            val values = pref.entryValues.map { it.toString() }
+            assertEquals(listOf("5", "8", "12", "16", "24", "32"), values)
+        }
+        AppPreference.joint_ime_reranker_max_candidates_preference = 24
+        assertEquals(24, AppPreference.joint_ime_reranker_max_candidates_preference)
+        AppPreference.joint_ime_reranker_max_candidates_preference = 99
+        assertEquals(32, AppPreference.joint_ime_reranker_max_candidates_preference)
+        AppPreference.joint_ime_reranker_max_candidates_preference = 1
+        assertEquals(2, AppPreference.joint_ime_reranker_max_candidates_preference)
+    }
 }
 
 // A search opens the owning screen and highlights the row. Tapping a link there opens its editor.
