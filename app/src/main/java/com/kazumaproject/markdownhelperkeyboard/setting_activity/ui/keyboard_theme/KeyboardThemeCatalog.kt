@@ -23,6 +23,12 @@ object KeyboardThemeCatalog {
             R.string.keyboard_skin_classic_description),
         KeyboardThemeOption(KeyboardSkinId.FEVER, R.string.keyboard_skin_fever,
             R.string.keyboard_skin_fever_description),
+        KeyboardThemeOption(KeyboardSkinId.SUMIRE_BLOOM, R.string.keyboard_skin_sumire_bloom,
+            R.string.keyboard_skin_sumire_bloom_description),
+        KeyboardThemeOption(KeyboardSkinId.FIREFLY_NIGHT, R.string.keyboard_skin_firefly_night,
+            R.string.keyboard_skin_firefly_night_description),
+        KeyboardThemeOption(KeyboardSkinId.RAMUNE_GUMMY, R.string.keyboard_skin_ramune_gummy,
+            R.string.keyboard_skin_ramune_gummy_description),
     )
 
     fun find(id: KeyboardSkinId): KeyboardThemeOption = options.first { it.id == id }

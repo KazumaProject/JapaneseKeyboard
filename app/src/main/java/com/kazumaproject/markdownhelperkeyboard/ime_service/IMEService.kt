@@ -8068,9 +8068,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         KeyboardSkinRegistry.find(keyboardSkinId)?.let { skin ->
             floatingView.root.background = skin.keyboardDrawable(resources, floating = true)
-            floatingView.suggestionViewParent.background = if (keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC) {
-                com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CupertinoClassicCandidateChrome.panelBackground()
-            } else skin.keyboardDrawable(resources)
+            floatingView.suggestionViewParent.background = when {
+                skin.drawsKeyboardBackdrop -> null
+                keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC ->
+                    com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CupertinoClassicCandidateChrome.panelBackground()
+                else -> skin.keyboardDrawable(resources)
+            }
             return
         }
         val isDynamic = DynamicColors.isDynamicColorAvailable()

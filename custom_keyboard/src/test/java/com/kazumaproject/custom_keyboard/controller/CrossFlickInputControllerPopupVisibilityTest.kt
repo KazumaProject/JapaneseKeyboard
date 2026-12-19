@@ -6,8 +6,14 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.TextView
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.key_window.KeyWindowLayout
+import com.kazumaproject.core.ui.skin.PopupDirection
+import com.kazumaproject.core.ui.skin.SkinGuidePopup
+import com.kazumaproject.custom_keyboard.data.FlickDirection
+import com.kazumaproject.custom_keyboard.data.KeyAction
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,7 +21,6 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import com.kazumaproject.custom_keyboard.data.FlickDirection
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -74,7 +79,73 @@ class CrossFlickInputControllerPopupVisibilityTest {
         }
     }
 
-    private fun fixture(test: (Button, CrossFlickInputController, FrameLayout) -> Unit) {
+    @Test fun natureGuidesFollowSelectionAndCommitOnlyOnRelease() {
+        for (skin in listOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)) {
+            fixture(skin) { button, controller, _ ->
+                val committed = mutableListOf<KeyAction>()
+                controller.listener = object : CrossFlickInputController.CrossFlickListener {
+                    override fun onPress(action: KeyAction) = Unit
+                    override fun onFlick(action: KeyAction, isFlick: Boolean) { committed.add(action) }
+                    override fun onFlickLongPress(action: KeyAction) = Unit
+                    override fun onFlickUpAfterLongPress(action: KeyAction, isFlick: Boolean) = Unit
+                }
+
+                touch(button, MotionEvent.ACTION_DOWN)
+                val guide = field(controller, "skinGuide") as SkinGuidePopup
+                assertTrue(guide.isShowing)
+                assertEquals(PopupDirection.CENTER, selectedCell(guide).skinDirection)
+                touch(button, MotionEvent.ACTION_MOVE, 50f, -100f)
+                assertEquals(PopupDirection.TOP, selectedCell(guide).skinDirection)
+                assertTrue(committed.isEmpty())
+                touch(button, MotionEvent.ACTION_UP, 50f, -100f)
+                assertFalse(guide.isShowing)
+                assertEquals(listOf(KeyAction.Text("う")), committed)
+
+                touch(button, MotionEvent.ACTION_DOWN)
+                touch(button, MotionEvent.ACTION_CANCEL)
+                assertFalse(guide.isShowing)
+                assertEquals(listOf(KeyAction.Text("う")), committed)
+            }
+        }
+    }
+
+    @Test fun natureGuideReplacesNormalLabelsWithLongPressAlternatives() =
+        fixture(KeyboardSkinId.SUMIRE_BLOOM) { button, controller, _ ->
+            controller.attachText(button,
+                mapOf(FlickDirection.TAP to "あ", FlickDirection.UP to "う"),
+                mapOf(FlickDirection.TAP to "ぁ", FlickDirection.UP to "ぅ"))
+            touch(button, MotionEvent.ACTION_DOWN)
+            val guide = field(controller, "skinGuide") as SkinGuidePopup
+            fun selectedText() = (selectedCell(guide).getChildAt(0) as TextView).text.toString()
+            assertEquals("あ", selectedText())
+            shadowOf(Looper.getMainLooper()).idleFor(600, TimeUnit.MILLISECONDS)
+            assertTrue(guide.isShowing)
+            assertEquals("ぁ", selectedText())
+            touch(button, MotionEvent.ACTION_MOVE, 50f, -100f)
+            assertEquals("ぅ", selectedText())
+            touch(button, MotionEvent.ACTION_UP)
+            assertFalse(guide.isShowing)
+            // Flicking before the timeout cancels the long press.
+            touch(button, MotionEvent.ACTION_DOWN)
+            touch(button, MotionEvent.ACTION_MOVE, 50f, -100f)
+            assertEquals("う", selectedText())
+            shadowOf(Looper.getMainLooper()).idleFor(600, TimeUnit.MILLISECONDS)
+            assertEquals("う", selectedText())
+            touch(button, MotionEvent.ACTION_UP)
+            assertFalse(guide.isShowing)
+        }
+
+    private fun selectedCell(guide: SkinGuidePopup): KeyWindowLayout {
+        val content = SkinGuidePopup::class.java.getDeclaredField("content")
+            .apply { isAccessible = true }.get(guide) as FrameLayout
+        return (0 until content.childCount).map { content.getChildAt(it) as KeyWindowLayout }
+            .single { it.visibility == View.VISIBLE && it.skinSelected }
+    }
+
+    private fun fixture(
+        skin: KeyboardSkinId = KeyboardSkinId.FEVER,
+        test: (Button, CrossFlickInputController, FrameLayout) -> Unit,
+    ) {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         activity.setTheme(com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar)
         val host = FrameLayout(activity)
@@ -86,7 +157,7 @@ class CrossFlickInputControllerPopupVisibilityTest {
         button.layout(150, 150, 250, 210)
         val controller = CrossFlickInputController(activity, flickSensitivity = 50)
         controller.setPopupOverlayHostProvider { host }
-        controller.applyPopupViewStyleSet(PopupViewStyle(100, 28f, skinId = KeyboardSkinId.FEVER), PopupViewStyle(100, 18f, skinId = KeyboardSkinId.FEVER))
+        controller.applyPopupViewStyleSet(PopupViewStyle(100, 28f, skinId = skin), PopupViewStyle(100, 18f, skinId = skin))
         controller.attachText(button, mapOf(FlickDirection.TAP to "あ", FlickDirection.UP to "う"))
         try { test(button, controller, host) } finally { controller.cancel(); activity.finish() }
     }

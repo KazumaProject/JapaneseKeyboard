@@ -3,6 +3,7 @@ package com.kazumaproject.custom_keyboard.controller
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PointF
+import android.graphics.drawable.LayerDrawable
 import android.view.MotionEvent
 import android.view.View
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryMath
@@ -10,6 +11,9 @@ import android.view.ViewConfiguration
 import android.widget.Button
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.ui.skin.AboveKeyFlickPopup
+import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
+import com.kazumaproject.core.ui.skin.SkinFlickFeedback
+import com.kazumaproject.core.ui.skin.SkinGuidePopup
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.domain.flick.FixedGestureSessionConfigSource
 import com.kazumaproject.core.domain.flick.FlickDirection as CoreFlickDirection
@@ -25,6 +29,7 @@ import com.kazumaproject.custom_keyboard.data.KeyIconType
 import com.kazumaproject.custom_keyboard.data.KeyIconBuiltInDrawable
 import com.kazumaproject.custom_keyboard.view.DirectionalKeyPopupView
 import com.kazumaproject.custom_keyboard.view.CrossFlickPopupView
+import com.kazumaproject.custom_keyboard.view.skinDirection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -201,6 +206,7 @@ class CrossFlickInputController(
 
     // コントローラを破棄する。ビューのデタッチやキーボードビューの再構築時に FlickKeyboardView から呼ばれる。
     fun cancel() {
+        clearSkinFeedback()
         longPressJob?.cancel()
         longPressJob = null
         controllerScope.cancel()
@@ -260,7 +266,7 @@ class CrossFlickInputController(
                 if (inputMode == InputMode.TEXT && gestureConfig.showFlickPopup) {
                     if (aboveKeyPopup?.isEnabled == true) {
                         showAboveKeyPopup(FlickDirection.TAP)
-                    } else {
+                    } else if (!showSkinGuide(view, longPress = false)) {
                         (view as? Button)?.let { button ->
                             originalKeyText = button.text
                             button.text = ""
@@ -301,6 +307,9 @@ class CrossFlickInputController(
 
                 if (newDirection != currentDirection) {
                     currentDirection = newDirection
+                    if (inputMode == InputMode.TEXT) {
+                        skinFeedback(view)?.setFlickDirection(newDirection.skinDirection())
+                    }
                     if (isLongPressMode) {
                         updateLongPressHighlight(newDirection)
                     } else {
@@ -321,6 +330,7 @@ class CrossFlickInputController(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                clearSkinFeedback()
                 view.isPressed = false
                 longPressJob?.cancel()
                 longPressJob = null
@@ -371,8 +381,11 @@ class CrossFlickInputController(
                     restoreOriginalButtonText()
                 } else if (currentDirection == FlickDirection.TAP) {
                     dismissDirectionalPopups()
-                    showGridPopup()
-                    highlightGrid(currentDirection)
+                    val anchor = anchorView
+                    if (anchor != null && !showSkinGuide(anchor, longPress = true)) {
+                        showGridPopup()
+                        highlightGrid(currentDirection)
+                    }
                 }
                 listener?.onTextSelectionChanged(
                     resolveText(currentDirection, preferLongPress = true),
@@ -444,6 +457,7 @@ class CrossFlickInputController(
 
             InputMode.TEXT -> {
                 if (aboveKeyPopup?.isEnabled == true) showAboveKeyPopup(direction)
+                else if (skinGuide?.isShowing == true) skinGuide?.select(direction.skinDirection())
                 else showDirectionalPopup(direction)
             }
         }
@@ -465,7 +479,9 @@ class CrossFlickInputController(
 
             InputMode.TEXT -> {
                 if (!currentGestureConfig().showLongPressPopup) return
-                if (popupOverlay.isShowing(gridPopupView)) {
+                if (skinGuide?.isShowing == true) {
+                    skinGuide?.select(direction.skinDirection())
+                } else if (popupOverlay.isShowing(gridPopupView)) {
                     highlightGrid(direction)
                 } else {
                     showDirectionalPopup(direction)
@@ -765,7 +781,7 @@ class CrossFlickInputController(
         popupColorTheme?.let { popupView.setColors(it) }
         val scale = crossPopupStyle.sizeScalePercent.coerceIn(50, 200) / 100f
 
-        val actionMap = getLongPressDisplayMap().mapValues { (_, text) ->
+        val actionMap = displayMap(longPress = true).mapValues { (_, text) ->
             FlickAction.Input(text)
         }
         popupView.setCells(
@@ -790,8 +806,33 @@ class CrossFlickInputController(
         gridPopupView.highlightDirection(direction)
     }
 
-    // グリッドポップアップに渡す表示文字マップを生成する。各方向で longPressTextMap を優先し、なければ textMap を使う。
-    private fun getLongPressDisplayMap(): Map<FlickDirection, String> {
+    private var skinGuide: SkinGuidePopup? = null
+
+    private fun skinFeedback(view: View): SkinFlickFeedback? {
+        val background = view.background
+        return (if (background is LayerDrawable && background.numberOfLayers > 0)
+            background.getDrawable(0) else background) as? SkinFlickFeedback
+    }
+
+    private fun clearSkinFeedback() {
+        if (inputMode == InputMode.TEXT) anchorView?.let { skinFeedback(it)?.setFlickDirection(null) }
+    }
+
+    private fun showSkinGuide(anchor: View, longPress: Boolean): Boolean {
+        val style = if (longPress) crossPopupStyle else directionalPopupStyle
+        val skin = KeyboardSkinRegistry.find(style.skinId) ?: return false
+        if (!skin.prefersFlickGuide || !anchor.isAttachedToWindow || anchor.width <= 0 || anchor.height <= 0)
+            return false
+        val labels = displayMap(longPress).mapKeys { it.key.skinDirection() }
+            .mapValues { inputTextTransform(it.value) }
+        if (labels.isEmpty()) return false
+        val guide = skinGuide ?: SkinGuidePopup(context).also { skinGuide = it }
+        guide.show(anchor, skin, labels, style.textSizeSp)
+        guide.select(currentDirection.skinDirection())
+        return true
+    }
+
+    private fun displayMap(longPress: Boolean): Map<FlickDirection, String> {
         val directions = listOf(
             FlickDirection.TAP,
             FlickDirection.UP,
@@ -800,7 +841,7 @@ class CrossFlickInputController(
             FlickDirection.UP_RIGHT_FAR
         )
         return directions.mapNotNull { dir ->
-            val text = resolveText(dir, preferLongPress = true)
+            val text = resolveText(dir, preferLongPress = longPress)
             if (!text.isNullOrEmpty()) dir to text else null
         }.toMap()
     }
@@ -814,6 +855,7 @@ class CrossFlickInputController(
 
     // TEXT モードのポップアップ（方向ポップアップとグリッドポップアップ）をすべて閉じる。
     private fun dismissDirectionalPopups(clearCache: Boolean = false) {
+        skinGuide?.dismiss()
         currentVisibleDirectionalPopup?.let(popupOverlay::dismiss)
         currentVisibleDirectionalPopup = null
         currentVisibleDirectional = null

@@ -42,6 +42,7 @@ import com.google.android.material.R
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.KeyFaceDrawable
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
+import com.kazumaproject.core.ui.skin.SkinKeyRole
 import com.kazumaproject.core.ui.geometry.KeyboardGeometry
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryGroup
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryItem
@@ -811,8 +812,13 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     private fun resolveKeyVisualPalette(keyData: KeyData): KeyVisualPalette {
         val skin = KeyboardSkinRegistry.find(keyboardSkinId)
-        if (skin != null && skinKeyRole(keyData) == com.kazumaproject.core.ui.skin.SkinKeyRole.SPACE) {
-            return KeyVisualPalette(false, skin.palette.spaceKey, skin.palette.spaceText, skin.palette.pressed)
+        if (skin != null) {
+            val palette = skin.palette
+            when (skinKeyRole(keyData)) {
+                SkinKeyRole.SPACE -> return KeyVisualPalette(false, palette.spaceKey, palette.spaceText, palette.pressed)
+                SkinKeyRole.ACTION -> return KeyVisualPalette(true, palette.actionKey, palette.actionText, palette.pressed)
+                else -> Unit
+            }
         }
         val usesSpecialSurface = KeyVisualStyleResolver.usesSpecialSurface(keyData)
         return if (usesSpecialSurface) {
@@ -832,10 +838,11 @@ class FlickKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun skinKeyRole(keyData: KeyData): com.kazumaproject.core.ui.skin.SkinKeyRole =
+    private fun skinKeyRole(keyData: KeyData): SkinKeyRole =
         KeyVisualStyleResolver.resolveSkinKeyRole(
             keyData,
-            useModifierSurfaceForSpecialSpaceKeys = keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC
+            useModifierSurfaceForSpecialSpaceKeys = keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC,
+            useActionSurface = KeyboardSkinRegistry.find(keyboardSkinId)?.hasActionKey == true
         )
 
     private fun defaultKeyBackgroundDrawable(keyData: KeyData, isDarkTheme: Boolean): Drawable? {
@@ -2379,6 +2386,7 @@ class FlickKeyboardView @JvmOverloads constructor(
                             )
 
                             segmentedDrawable = SegmentedBackgroundDrawable(
+                                skinFeedback = neumorphDrawable as? com.kazumaproject.core.ui.skin.SkinFlickFeedback,
                                 label = label,
                                 baseColor = Color.TRANSPARENT,
                                 highlightColor = KeyboardSkinRegistry.find(keyboardSkinId)?.palette?.pressed ?: manipulateColor(customKeyColor, 1.2f),

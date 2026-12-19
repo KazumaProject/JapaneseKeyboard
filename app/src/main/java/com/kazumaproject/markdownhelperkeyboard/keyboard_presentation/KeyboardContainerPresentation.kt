@@ -58,7 +58,8 @@ internal class KeyboardContainerPresentation(private val context: Context, priva
                 mainView.candidateTabLayout.background = chrome.tabsBackground()
                 mainView.shortcutToolbarRecyclerview.background = chrome.toolbarBackground(resources)
             } else {
-                mainView.suggestionViewParent.background = skin.keyboardDrawable(resources)
+                mainView.suggestionViewParent.background =
+                    if (skin.drawsKeyboardBackdrop) null else skin.keyboardDrawable(resources)
                 mainView.candidateTabLayout.setBackgroundColor(skin.palette.background)
                 mainView.shortcutToolbarRecyclerview.background = null
             }

@@ -992,6 +992,11 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 keySpace.background = skin.keyDrawable(resources, qwerty = true,
                     role = com.kazumaproject.core.ui.skin.SkinKeyRole.SPACE)
                 keySpace.setTextColor(skin.palette.spaceText)
+                if (skin.hasActionKey) {
+                    keyReturn.background = skin.keyDrawable(resources, qwerty = true,
+                        role = com.kazumaproject.core.ui.skin.SkinKeyRole.ACTION)
+                    keyReturn.setTextColor(skin.palette.actionText)
+                }
             }
         }
     }

@@ -9,6 +9,9 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId
 interface KeyboardSkin {
     val id: KeyboardSkinId
     val palette: SkinPalette
+    val hasActionKey: Boolean get() = false
+    val drawsKeyboardBackdrop: Boolean get() = false
+    val prefersFlickGuide: Boolean get() = false
     fun keyboardDrawable(resources: Resources, floating: Boolean = false): Drawable
     fun keyDrawable(resources: Resources, qwerty: Boolean = false,
                     role: SkinKeyRole = SkinKeyRole.CHARACTER): Drawable
@@ -60,9 +63,16 @@ data class SkinPalette(
     val specialText: Int = text,
     val spaceKey: Int = key,
     val spaceText: Int = text,
+    val actionKey: Int = specialKey,
+    val actionText: Int = specialText,
 )
 
-enum class SkinKeyRole { CHARACTER, MODIFIER, SPACE }
+enum class SkinKeyRole { CHARACTER, MODIFIER, SPACE, ACTION }
+
+/** Standard flick keys paint their own labels and do not always set View.isPressed. */
+interface SkinFlickFeedback {
+    fun setFlickDirection(direction: PopupDirection?)
+}
 
 enum class PopupDirection { CENTER, LEFT, TOP, RIGHT, BOTTOM, PREVIEW }
 
@@ -73,6 +83,9 @@ object KeyboardSkinRegistry {
         CupertinoSkin(KeyboardSkinId.CUPERTINO_DARK),
         CupertinoClassicSkin(),
         FeverSkin(),
+        NatureSkin(KeyboardSkinId.SUMIRE_BLOOM),
+        NatureSkin(KeyboardSkinId.FIREFLY_NIGHT),
+        NatureSkin(KeyboardSkinId.RAMUNE_GUMMY),
     ).associateBy { it.id }
 
     @JvmStatic fun find(id: KeyboardSkinId): KeyboardSkin? = skins[id]

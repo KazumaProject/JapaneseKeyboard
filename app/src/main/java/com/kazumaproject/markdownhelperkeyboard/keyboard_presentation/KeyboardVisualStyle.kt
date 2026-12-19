@@ -32,10 +32,14 @@ internal data class KeyboardVisualStyle(
     val qwertyGuideText: Int? = null,
 ) {
     fun apply(view: View) {
+        // The illustrated background spans the keyboard and candidate strip in the parent.
+        val keyAreaBackground = if (KeyboardSkinRegistry.find(skin)?.drawsKeyboardBackdrop == true) {
+            Color.TRANSPARENT
+        } else background
         when (view) {
             is TenKey -> view.applyKeyboardTheme(
                 skinId = skin, themeMode = mode, currentNightMode = night,
-                isDynamicColorEnabled = dynamic, customBgColor = background,
+                isDynamicColorEnabled = dynamic, customBgColor = keyAreaBackground,
                 customKeyColor = key, customSpecialKeyColor = special,
                 customKeyTextColor = text, customSpecialKeyTextColor = specialText,
                 liquidGlassEnable = glass, customBorderEnable = border,
@@ -44,7 +48,7 @@ internal data class KeyboardVisualStyle(
             )
             is GojuonKeyboardView -> view.applyKeyboardTheme(
                 skinId = skin, themeMode = mode, currentNightMode = night,
-                isDynamicColorEnabled = dynamic, customBgColor = background,
+                isDynamicColorEnabled = dynamic, customBgColor = keyAreaBackground,
                 customKeyColor = key, customSpecialKeyColor = special,
                 customKeyTextColor = text, customSpecialKeyTextColor = specialText,
                 liquidGlassEnable = glass, customBorderEnable = border,
@@ -54,7 +58,7 @@ internal data class KeyboardVisualStyle(
             is QWERTYKeyboardView -> {
                 view.applyKeyboardTheme(
                     skinId = skin, themeMode = mode, currentNightMode = night,
-                    isDynamicColorEnabled = dynamic, customBgColor = background,
+                    isDynamicColorEnabled = dynamic, customBgColor = keyAreaBackground,
                     customKeyColor = key, customSpecialKeyColor = special,
                     customKeyTextColor = text, customSpecialKeyTextColor = specialText,
                     liquidGlassEnable = glass, customBorderEnable = border,

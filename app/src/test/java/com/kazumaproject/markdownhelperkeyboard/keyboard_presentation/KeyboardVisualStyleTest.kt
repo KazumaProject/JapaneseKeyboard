@@ -10,6 +10,8 @@ import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferencesSnapshot
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,6 +79,18 @@ class KeyboardVisualStyleTest {
             0xffabcdef.toInt(),
             KeyboardVisualStyle.read(context, KeyboardSkinId.DEFAULT).qwertyGuideText
         )
+    }
+
+    @Test fun illustratedSkinsShareOneBackdropWithCandidates() {
+        val themed = KeyboardPresentationContext.create(context, KeyboardSkinId.FIREFLY_NIGHT)
+        val binding = MainLayoutBinding.inflate(LayoutInflater.from(themed))
+        for (id in listOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)) {
+            KeyboardContainerPresentation(themed, id).apply(binding)
+            assertNotNull(binding.root.background)
+            assertNull(binding.suggestionViewParent.background)
+        }
+        KeyboardContainerPresentation(themed, KeyboardSkinId.CUPERTINO_LIGHT).apply(binding)
+        assertNotNull(binding.suggestionViewParent.background)
     }
 
     @Test fun glassOpacityAppliesToTheBackgroundWithoutFadingTheKeysOrLayeringCandidateBackgrounds() {

@@ -1368,6 +1368,11 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                     role = spaceConvertStyle.role)
                 ImageViewCompat.setImageTintList(keySpace,
                     ColorStateList.valueOf(spaceConvertStyle.textColor))
+                if (skin.hasActionKey) {
+                    keyEnter.background = skin.keyDrawable(resources,
+                        role = com.kazumaproject.core.ui.skin.SkinKeyRole.ACTION)
+                    ImageViewCompat.setImageTintList(keyEnter, ColorStateList.valueOf(skin.palette.actionText))
+                }
             }
         }
     }

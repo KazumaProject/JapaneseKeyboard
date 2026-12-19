@@ -14,4 +14,10 @@
     <string name="keyboard_skin_dark_description">Dark keys with clear, light lettering.</string>
     <string name="keyboard_skin_classic_description">Bevelled keys on a cool-toned background.</string>
     <string name="keyboard_skin_preview_note">Each preview applies the theme to your current keyboard layout.</string>
+    <string name="keyboard_skin_sumire_bloom">Sumire Bloom</string>
+    <string name="keyboard_skin_sumire_bloom_description">Soft violet keys with petals that open in the direction of your flick.</string>
+    <string name="keyboard_skin_firefly_night">Firefly Night</string>
+    <string name="keyboard_skin_firefly_night_description">Fireflies drift up from the keys over moonlit water as you lift your finger.</string>
+    <string name="keyboard_skin_ramune_gummy">Ramune Gummy</string>
+    <string name="keyboard_skin_ramune_gummy_description">Soda-blue gummy keys bounce back when you lift your finger.</string>
 </resources>

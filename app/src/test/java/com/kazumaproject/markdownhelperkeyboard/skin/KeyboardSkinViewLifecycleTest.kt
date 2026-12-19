@@ -8,10 +8,14 @@ import android.graphics.Color
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.core.widget.ImageViewCompat
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.input_mode_witch.InputModeSwitch
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
+import com.kazumaproject.core.ui.skin.SkinKeyRole
 import com.kazumaproject.gojuon_keyboard.GojuonKeyboardView
 import com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView
 import com.kazumaproject.tenkey.TenKey
@@ -54,6 +58,35 @@ class KeyboardSkinViewLifecycleTest {
     @Test fun skinCanBeAppliedOnFirstCreationBeforeAnyLegacyPopupExists() {
         views().forEach { apply(it, KeyboardSkinId.CUPERTINO_DARK) }
     }
+
+    @Test fun enterUsesActionSurfaceAndInkAndReturnsToModifierStyle() {
+        val skins = listOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT,
+            KeyboardSkinId.RAMUNE_GUMMY, KeyboardSkinId.CUPERTINO_LIGHT)
+        for (view in views()) {
+            val enter = view.findViewById<View>(when (view) {
+                is TenKey -> com.kazumaproject.tenkey.R.id.key_enter
+                is GojuonKeyboardView -> com.kazumaproject.gojuon_keyboard.R.id.key_enter
+                else -> com.kazumaproject.qwerty_keyboard.R.id.key_return
+            })
+            for (id in skins) {
+                apply(view, id)
+                val skin = requireNotNull(KeyboardSkinRegistry.find(id))
+                val role = if (id == KeyboardSkinId.CUPERTINO_LIGHT) SkinKeyRole.MODIFIER else SkinKeyRole.ACTION
+                val expected = skin.keyDrawable(view.resources, qwerty = view is QWERTYKeyboardView, role = role)
+                val actual = requireNotNull(enter.background)
+                fun render(drawable: android.graphics.drawable.Drawable) =
+                    Bitmap.createBitmap(144, 96, Bitmap.Config.ARGB_8888).also {
+                        drawable.setBounds(0, 0, it.width, it.height)
+                        drawable.draw(Canvas(it))
+                    }
+                val message = "$id ${view.javaClass.simpleName}"
+                assertTrue(message, render(expected).sameAs(render(actual)))
+                val ink = if (enter is ImageView) ImageViewCompat.getImageTintList(enter)?.defaultColor
+                    else (enter as TextView).currentTextColor
+                assertEquals(message, skin.palette.actionText, ink)
+            }
+        }
+    }
     @Test fun roundTripPreservesKeyBoundsAndRestoresLegacyRendering() {
         views().forEach { view ->
             apply(view, KeyboardSkinId.DEFAULT)
@@ -65,6 +98,10 @@ class KeyboardSkinViewLifecycleTest {
             assertEquals(view.javaClass.simpleName, bounds, geometry(view))
             apply(view, KeyboardSkinId.CUPERTINO_CLASSIC)
             assertEquals(view.javaClass.simpleName, bounds, geometry(view))
+            for (id in listOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)) {
+                apply(view, id)
+                assertEquals("$id ${view.javaClass.simpleName}", bounds, geometry(view))
+            }
             apply(view, KeyboardSkinId.DEFAULT)
             assertTrue("Legacy pixels differ: ${view.javaClass.simpleName}", before.sameAs(pixels(view)))
         }
