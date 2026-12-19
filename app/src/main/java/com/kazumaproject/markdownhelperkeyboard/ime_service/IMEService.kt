@@ -3247,10 +3247,75 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var keyboardOrder: List<KeyboardType> = emptyList()
     private var candidateTabOrder: List<CandidateTab> = emptyList()
 
+    private data class CachedNumberCustomLayout(
+        val layoutId: Long,
+        val stableId: String,
+        val revision: Long,
+        val layout: KeyboardLayout,
+    ) {
+        fun matches(candidate: CustomKeyboardLayout): Boolean {
+            if (layoutId != candidate.layoutId) return false
+            if ((stableId.isNotBlank() || candidate.stableId.isNotBlank()) && stableId != candidate.stableId) {
+                return false
+            }
+            return true
+        }
+    }
+
     private var customLayouts: List<CustomKeyboardLayout> = emptyList()
     private var currentCustomKeyboardStableId: String? = null
     private var customKeyboardRenderJob: Job? = null
     private var numberKeyboardRenderJob: Job? = null
+    private val numberKeyboardRenderJobs = java.util.WeakHashMap<FlickKeyboardView, Job>()
+    private val activeNumberKeyboardRenderJobs =
+        java.util.Collections.synchronizedSet(mutableSetOf<Job>())
+    private var cachedNumberCustomLayout: CachedNumberCustomLayout? = null
+
+    private fun cancelNumberKeyboardRenderJob(flickView: FlickKeyboardView) {
+        val previous = numberKeyboardRenderJobs.remove(flickView)
+        previous?.cancel()
+        if (previous != null) {
+            activeNumberKeyboardRenderJobs.remove(previous)
+            if (numberKeyboardRenderJob === previous) {
+                numberKeyboardRenderJob = null
+            }
+        }
+    }
+
+    private fun cancelAllNumberKeyboardRenderJobs() {
+        val jobs = LinkedHashSet<Job>()
+        jobs.addAll(numberKeyboardRenderJobs.values)
+        numberKeyboardRenderJobs.clear()
+        synchronized(activeNumberKeyboardRenderJobs) {
+            jobs.addAll(activeNumberKeyboardRenderJobs)
+            activeNumberKeyboardRenderJobs.clear()
+        }
+        numberKeyboardRenderJob?.let(jobs::add)
+        numberKeyboardRenderJob = null
+        jobs.forEach { it.cancel() }
+    }
+
+    private fun clearNumberKeyboardRenderJobIfCurrent(
+        viewRef: java.lang.ref.WeakReference<FlickKeyboardView>,
+        job: Job?,
+    ) {
+        if (job == null) return
+        viewRef.get()?.let { view ->
+            if (numberKeyboardRenderJobs[view] === job) {
+                numberKeyboardRenderJobs.remove(view)
+            }
+        }
+        if (numberKeyboardRenderJob === job) {
+            numberKeyboardRenderJob = null
+        }
+    }
+
+    private fun isSplitKeyboardSelectedForInputStart(): Boolean =
+        resolveKeyboardDisplay(
+            requested = null,
+            keyboardOrder = keyboardOrder,
+            savedPosition = if (enableShowLastShownKeyboardInRestart == true) lastSavedKeyboardPosition else null
+        ).resolvedKeyboard == KeyboardType.SPLIT
 
     private var currentNightMode: Int = 0
 
@@ -3968,7 +4033,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingKeyboardView?.dismiss()
         releaseFloatingKeyboardBackgroundVideoPlayer()
         customKeyboardRenderJob?.cancel()
-        numberKeyboardRenderJob?.cancel()
+        cancelAllNumberKeyboardRenderJobs()
         savedSingleFloatingBinding = floatingKeyboardBinding
         savedSingleFloatingMode = isKeyboardFloatingMode
         isKeyboardFloatingMode = true
@@ -5611,7 +5676,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         Timber.d("onUpdate onStartInput called $restarting ${attribute?.imeOptions}")
         isTablet = resources.getBoolean(com.kazumaproject.core.R.bool.isTablet)
         clearZeroQueryAllState(refresh = false)
-        resetAllFlags()
+        val incomingInputType = attribute?.let(::getCurrentInputTypeForIME2)
+        val incomingIsNumberInputType = incomingInputType != null && incomingInputType in numberTypes
+        resetAllFlags(
+            preserveNumberMode = incomingIsNumberInputType &&
+                splitController == null &&
+                splitLoadingJob?.isActive != true
+        )
         shortcutToolbarHiddenForCandidates = false
         physicalKeyboardPopupPositions.reset()
         modeSwitchAwaitingCursorPosition = false
@@ -5673,7 +5744,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             applyCandidateAppearance()
             applySymbolKeyboardAppearance()
         }
-        resetKeyboard()
+        if (incomingIsNumberInputType &&
+            !isSplitKeyboardSelectedForInputStart() &&
+            splitController == null &&
+            splitLoadingJob?.isActive != true
+        ) {
+            currentInputType = incomingInputType
+            currentInputModeForSession = InputMode.ModeNumber
+            customKeyboardMode = KeyboardInputMode.SYMBOLS
+            _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Number }
+            refreshBaselineInputBehaviorForCurrentKeyboard("start input number mode")
+        } else {
+            resetKeyboard()
+        }
         warmUpEnglishEngineForCurrentMode(attribute)
         refreshClipboardPreviewSnapshot()
         syncCustomKeyboardSuggestionPreference()
@@ -8227,10 +8310,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             false
         }
 
-        val splitSelected = resolveKeyboardDisplay(
-            requested = null, keyboardOrder = keyboardOrder,
-            savedPosition = if (enableShowLastShownKeyboardInRestart == true) lastSavedKeyboardPosition else null
-        ).resolvedKeyboard == KeyboardType.SPLIT
+        val splitSelected = isSplitKeyboardSelectedForInputStart()
+        var refreshNumberCustomLayoutFromDb = true
         if (splitSelected) {
             resetKeyboard()
         } else if (currentInputType in passwordTypesWithOutNumber) {
@@ -8265,7 +8346,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         } else if (isNumberInputType) {
             Timber.d("current input type in OnStartView number: [$currentInputType] [$restarting]")
-            showNumberKeyboardForCurrentInputType()
+            refreshNumberCustomLayoutFromDb = !(restarting && qwertyMode.value == TenKeyQWERTYMode.Number)
+            showNumberKeyboardForCurrentInputType(restarting = restarting)
         } else {
             Timber.d("current input type in OnStartView not password: [$currentInputType] [$restarting]")
             resetKeyboard()
@@ -8277,28 +8359,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 splitLoadingJob?.isActive != true
         if (singleFloatingActive) {
             ensureFloatingKeyboardBinding()
-            val isPortrait =
-                resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-            val screenWidth = resources.displayMetrics.widthPixels
-
-            val widthPref = if (isPortrait) {
-                tenkeyWidthPreferenceValue ?: 100
-            } else {
-                tenkeyWidthLandScapePreferenceValue ?: 100
+            val targetFloatingWidthPx = resolveFloatingKeyboardUpdateWidthPx(qwertyMode.value)
+            if (floatingKeyboardView?.isShowing != true || floatingKeyboardView?.width != targetFloatingWidthPx) {
+                changeFloatingKeyboardSize(
+                    newWidthDp = targetFloatingWidthPx
+                )
             }
-
-            val widthPx = when {
-                widthPref == 100 -> {
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                }
-
-                else -> {
-                    (screenWidth * (widthPref / 100f)).toInt()
-                }
-            }
-            changeFloatingKeyboardSize(
-                newWidthDp = widthPx
-            )
 
             floatingKeyboardBinding?.let { floatingKeyboardLayoutBinding ->
                 com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle.read(this@IMEService, keyboardSkinId).apply(floatingKeyboardLayoutBinding.keyboardViewFloating)
@@ -8404,7 +8470,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (!hasPhysicalKeyboard) {
                     if (isKeyboardFloatingMode == true) {
                         if (singleFloatingActive) {
-                            applyFloatingModeState(true)
+                            applyFloatingModeState(
+                                isFloatingMode = true,
+                                refreshNumberCustomLayoutFromDb = refreshNumberCustomLayoutFromDb
+                            )
                         }
                     } else {
                         setKeyboardSizeSwitchKeyboard(mainView)
@@ -11379,6 +11448,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floating: FloatingKeyboardLayoutBinding?,
     ) {
         if (main == null && floating == null) return
+        cancelAllNumberKeyboardRenderJobs()
+        cachedNumberCustomLayout = null
         clearGemmaFloating()
         floatingCursor?.stop()
         gemmaHandwritingController?.unbindView()
@@ -14248,7 +14319,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * フローティングモードの状態に応じて、キーボードの表示/非表示やレイアウトを適用します。
      * @param isFloatingMode フローティングモードが有効かどうかのフラグ
      */
-    private fun applyFloatingModeState(isFloatingMode: Boolean) {
+    private fun applyFloatingModeState(isFloatingMode: Boolean) =
+        applyFloatingModeState(isFloatingMode, refreshNumberCustomLayoutFromDb = true)
+
+    private fun applyFloatingModeState(
+        isFloatingMode: Boolean,
+        refreshNumberCustomLayoutFromDb: Boolean,
+    ) {
         keyboardContainer?.post { refreshFever() }
         if (splitController != null || splitLoadingJob?.isActive == true) { splitController?.refresh(); return }
         val mainView = mainLayoutBinding ?: return
@@ -14313,7 +14390,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 applyFloatingKeyboardBackgroundIfNeeded(floatingView)
             }
             setupSuminagashiInkEffect(mainView, floatingKeyboardBinding)
-            syncFloatingKeyboardContentForMode(qwertyMode.value)
+            syncFloatingKeyboardContentForMode(
+                qwertyMode.value,
+                refreshFromDbWhenCached = refreshNumberCustomLayoutFromDb
+            )
             // Floating mode ON に切り替えた直後は、通常 QWERTY が持っている
             // QWERTYMode / Shift / CapsLock / Romaji 等の現在状態を Floating 側に反映する。
             // syncFloatingKeyboardContentForMode は ensureFloatingQwertyConfigured のみを行い、
@@ -15219,7 +15299,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flickView.setKeyboard(createSumireKeyboardLayout(mode), KeyHitTestMode.NEAREST_KEY, KeyboardLayoutOrigin.BUILT_IN)
     }
 
-    private fun setNumberLayoutTo(flickView: FlickKeyboardView) {
+    private fun setNumberLayoutTo(flickView: FlickKeyboardView) =
+        setNumberLayoutTo(flickView, refreshFromDbWhenCached = true)
+
+    private fun setNumberLayoutTo(
+        flickView: FlickKeyboardView,
+        refreshFromDbWhenCached: Boolean,
+    ) {
         flickView.setKeyCharacterCase(KeyCharacterCase.AS_DEFINED)
         val numberCustomLayout = numberUsageCustomKeyboardLayoutOrNull()
         applyFlickGuidePreference(
@@ -15228,6 +15314,25 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             surface = if (numberCustomLayout != null) FlickGuideSurface.Custom else FlickGuideSurface.Other
         )
         if (numberCustomLayout != null) {
+            val cached = cachedNumberCustomLayout?.takeIf { it.matches(numberCustomLayout) }
+            if (cached != null) {
+                setKeyboardWithDeleteKeyFlickPreferences(
+                    flickView,
+                    cached.layout,
+                    isUserDefinedCustomLayout = true
+                )
+                flickView.updateDynamicKey("enter_key", editorEnterKeyStateIndex())
+                val needsEditRefresh = cached.revision != keyboardRepository.numberLayoutRevision &&
+                    numberKeyboardRenderJobs[flickView]?.isActive != true
+                if (refreshFromDbWhenCached || needsEditRefresh) {
+                    setNumberCustomLayoutTo(
+                        flickView = flickView,
+                        layout = numberCustomLayout,
+                        appliedCachedLayout = cached.layout
+                    )
+                }
+                return
+            }
             setKeyboardWithDeleteKeyFlickPreferences(
                 flickView,
                 KeyboardDefaultLayouts.createNumberLayout(currentDeleteKeyFlickSettings())
@@ -15236,7 +15341,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setNumberCustomLayoutTo(flickView, numberCustomLayout)
             return
         }
-        numberKeyboardRenderJob?.cancel()
+        cachedNumberCustomLayout = null
+        cancelAllNumberKeyboardRenderJobs()
         setKeyboardWithDeleteKeyFlickPreferences(
             flickView,
             KeyboardDefaultLayouts.createNumberLayout(currentDeleteKeyFlickSettings())
@@ -15252,25 +15358,61 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun setNumberCustomLayoutTo(
         flickView: FlickKeyboardView,
-        layout: CustomKeyboardLayout
+        layout: CustomKeyboardLayout,
+        appliedCachedLayout: KeyboardLayout? = null,
     ) {
         splitInputs.values.firstOrNull { it.binding.customLayoutFloating === flickView }?.let { state ->
             loadSplitCustomLayout(state, layout)
             return
         }
-        numberKeyboardRenderJob = scope.launch(Dispatchers.IO) {
-            val id = layout.layoutId
-            val expectedStableId = layout.stableId
-            val dbLayout = runCatching { keyboardRepository.getFullLayout(id).first() }
-                .getOrElse {
-                    Timber.w(
-                        it,
-                        "setNumberCustomLayoutTo: layout disappeared id=$id stableId=$expectedStableId"
-                    )
-                    return@launch
+        cancelNumberKeyboardRenderJob(flickView)
+        val viewRef = java.lang.ref.WeakReference(flickView)
+        val id = layout.layoutId
+        val expectedStableId = layout.stableId
+        val revision = keyboardRepository.numberLayoutRevision
+        val job = scope.launch(Dispatchers.IO) {
+            val launchJob = coroutineContext[Job]
+            val dbLayout = try {
+                keyboardRepository.getFullLayout(id).first()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                Timber.w(
+                    t,
+                    "setNumberCustomLayoutTo: layout disappeared id=$id stableId=$expectedStableId"
+                )
+                withContext(Dispatchers.Main) {
+                    clearNumberKeyboardRenderJobIfCurrent(viewRef, launchJob)
+                    if (cachedNumberCustomLayout?.layoutId == id) {
+                        cachedNumberCustomLayout = null
+                    }
+                    if (appliedCachedLayout != null &&
+                        !serviceDestroyed &&
+                        qwertyMode.value == TenKeyQWERTYMode.Number
+                    ) {
+                        viewRef.get()?.let { targetView ->
+                            applyFlickGuidePreference(
+                                targetView,
+                                mode = KeyboardInputMode.SYMBOLS,
+                                surface = FlickGuideSurface.Other
+                            )
+                            setKeyboardWithDeleteKeyFlickPreferences(
+                                targetView,
+                                KeyboardDefaultLayouts.createNumberLayout(currentDeleteKeyFlickSettings())
+                            )
+                            targetView.updateDynamicKey("enter_key", editorEnterKeyStateIndex())
+                        }
+                    }
                 }
+                return@launch
+            }
             val finalLayout = keyboardRepository.convertLayout(dbLayout)
             withContext(Dispatchers.Main) {
+                clearNumberKeyboardRenderJobIfCurrent(viewRef, launchJob)
+                if (serviceDestroyed) {
+                    return@withContext
+                }
+                val targetView = viewRef.get() ?: return@withContext
                 val currentNumberLayout = numberUsageCustomKeyboardLayoutOrNull()
                 val stillNumberLayout = qwertyMode.value == TenKeyQWERTYMode.Number &&
                         currentNumberLayout?.layoutId == id &&
@@ -15279,16 +15421,39 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     Timber.d("setNumberCustomLayoutTo: skip stale render id=$id stableId=$expectedStableId")
                     return@withContext
                 }
+                if (revision != keyboardRepository.numberLayoutRevision) {
+                    // A save completed during the read. Keep the existing keys until the fresh read returns.
+                    setNumberCustomLayoutTo(targetView, layout, appliedCachedLayout)
+                    return@withContext
+                }
+                cachedNumberCustomLayout = CachedNumberCustomLayout(
+                    layoutId = id,
+                    stableId = currentNumberLayout?.stableId.orEmpty(),
+                    revision = revision,
+                    layout = finalLayout,
+                )
+                if (appliedCachedLayout != null && finalLayout == appliedCachedLayout) {
+                    return@withContext
+                }
                 setKeyboardWithDeleteKeyFlickPreferences(
-                    flickView,
+                    targetView,
                     finalLayout,
                     isUserDefinedCustomLayout = true
                 )
+                targetView.updateDynamicKey("enter_key", editorEnterKeyStateIndex())
             }
         }
+        numberKeyboardRenderJobs[flickView] = job
+        activeNumberKeyboardRenderJobs.add(job)
+        job.invokeOnCompletion { activeNumberKeyboardRenderJobs.remove(job) }
+        numberKeyboardRenderJob = job
     }
 
-    private fun showNumberKeyboardForCurrentInputType() {
+    private fun showNumberKeyboardForCurrentInputType() =
+        showNumberKeyboardForCurrentInputType(restarting = false)
+
+    private fun showNumberKeyboardForCurrentInputType(restarting: Boolean) {
+        val refreshFromDbWhenCached = !(restarting && qwertyMode.value == TenKeyQWERTYMode.Number)
         customKeyboardRenderJob?.cancel()
         customKeyboardRenderJob = null
         customKeyboardMode = KeyboardInputMode.SYMBOLS
@@ -15296,15 +15461,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Number }
         suggestionAdapter?.updateState(TenKeyQWERTYMode.Number, emptyList())
         mainLayoutBinding?.apply {
-            hideAllKeyboards()
             val customView = ensureMainCustomLayout(this)
+            hideAllKeyboards(except = customView)
             customView.isVisible = true
             qwertyViewOrNull?.setRomajiEnglishSwitchKeyVisibility(false)
-            setNumberLayoutTo(customView)
+            setNumberLayoutTo(customView, refreshFromDbWhenCached = refreshFromDbWhenCached)
             suggestionRecyclerView.isVisible = true
             refreshCandidateStripContent()
         }
-        syncFloatingKeyboardContentForMode(TenKeyQWERTYMode.Number)
+        syncFloatingKeyboardContentForMode(
+            TenKeyQWERTYMode.Number,
+            refreshFromDbWhenCached = refreshFromDbWhenCached
+        )
         renderCurrentKeyboardStateOnActiveSurface()
         updateFloatingKeyboardSizeForMode(TenKeyQWERTYMode.Number)
     }
@@ -15447,7 +15615,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         syncFloatingKeyboardContentForMode(qwertyMode.value)
     }
 
-    private fun syncFloatingKeyboardContentForMode(mode: TenKeyQWERTYMode) {
+    private fun syncFloatingKeyboardContentForMode(mode: TenKeyQWERTYMode) =
+        syncFloatingKeyboardContentForMode(mode, refreshFromDbWhenCached = true)
+
+    private fun syncFloatingKeyboardContentForMode(
+        mode: TenKeyQWERTYMode,
+        refreshFromDbWhenCached: Boolean,
+    ) {
         if (splitController != null) {
             val state = activeSplitSlot?.let(splitInputs::get) ?: return
             if (state.presentedMode != mode) {
@@ -15518,7 +15692,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     mainView,
                     isFloatingView = true
                 )
-                setNumberLayoutTo(floatingView.customLayoutFloating)
+                setNumberLayoutTo(
+                    floatingView.customLayoutFloating,
+                    refreshFromDbWhenCached = refreshFromDbWhenCached
+                )
             }
         }
     }
@@ -19477,16 +19654,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     /**
      * 全てのキーボードビューを確実に非表示にする
      */
-    private fun hideAllKeyboards() {
+    private fun hideAllKeyboards() = hideAllKeyboards(except = null)
+
+    private fun hideAllKeyboards(except: View?) {
         mainLayoutBinding?.apply {
-            keyboardViewOrNull?.isVisible = false
-            qwertyViewOrNull?.isVisible = false
-            gojuonViewOrNull?.isVisible = false
-            morseViewOrNull?.isVisible = false
-            voiceViewOrNull?.isVisible = false
-            customLayoutDefaultOrNull?.isVisible = false
-            gemmaHandwritingKeyboardOrNull?.isVisible = false
-            keyboardSymbolViewOrNull?.isVisible = false
+            keyboardViewOrNull?.takeIf { it !== except }?.isVisible = false
+            qwertyViewOrNull?.takeIf { it !== except }?.isVisible = false
+            gojuonViewOrNull?.takeIf { it !== except }?.isVisible = false
+            morseViewOrNull?.takeIf { it !== except }?.isVisible = false
+            voiceViewOrNull?.takeIf { it !== except }?.isVisible = false
+            customLayoutDefaultOrNull?.takeIf { it !== except }?.isVisible = false
+            gemmaHandwritingKeyboardOrNull?.takeIf { it !== except }?.isVisible = false
+            keyboardSymbolViewOrNull?.takeIf { it !== except }?.isVisible = false
             candidatesRowView.isVisible = false
         }
     }
@@ -19590,6 +19769,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             cancelVoiceInput(discardActiveSegment = false)
         }
         if (effectiveType != KeyboardType.CUSTOM) customKeyboardRenderJob?.cancel()
+        if (qwertyMode.value != TenKeyQWERTYMode.Number) cancelAllNumberKeyboardRenderJobs()
         if (effectiveType == KeyboardType.SPLIT) { startSplitKeyboard(); return }
         stopSplitKeyboard(restoreSurface = true)
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) resetCustomToggleState()
@@ -20323,6 +20503,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun onCustomKeyboardLayoutsChanged(newLayouts: List<CustomKeyboardLayout>) {
+        cachedNumberCustomLayout = null
+        cancelAllNumberKeyboardRenderJobs()
         if (splitController != null) {
             customLayouts = newLayouts
             val active = activeSplitSlot
@@ -20622,7 +20804,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             keyHeightScalePercent = appPreference.flick_key_height_scale_percent ?: 160,
             iconScalePercent = appPreference.flick_key_icon_scale_percent ?: 80,
             textSizeSp = appPreference.flick_key_text_size_sp ?: 16.0f,
-            specialKeyTextSizeSp = appPreference.flick_special_key_text_size_sp ?: 16.0f
+            specialKeyTextSizeSp = appPreference.flick_special_key_text_size_sp ?: 12f
         )
         flickView.applyPopupViewStyleSet(currentFlickPopupViewStyleSet())
         flickView.setQwertyPopupSettings(appPreference.custom_keyboard_show_key_preview, currentCustomQwertyPopupViewStyleSet())
@@ -35148,7 +35330,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun resetAllFlags() {
+    private fun resetAllFlags() = resetAllFlags(preserveNumberMode = false)
+
+    private fun resetAllFlags(preserveNumberMode: Boolean) {
         Timber.d("onUpdate resetAllFlags called")
         clearSelectionActionSession(clearSuggestions = true)
         cancelActiveCandidateTranslation()
@@ -35166,9 +35350,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         deferredLiveComposingInput = null
         customKeyboardRenderJob?.cancel()
         customKeyboardRenderJob = null
+        if (!preserveNumberMode) {
+            cancelAllNumberKeyboardRenderJobs()
+        }
         clearFunctionKeyConversionSource()
         clearPreeditAndConversionState()
-        _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Default }
+        if (!(preserveNumberMode && qwertyMode.value == TenKeyQWERTYMode.Number)) {
+            _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Default }
+        }
         clearZenzLiveSlot("resetAllFlags")
         setSuggestionAdapterSuggestionsOnMain(emptyList())
         isPrivateMode = false
@@ -35320,6 +35509,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun actionInDestroy() {
         cancelPrelaunchedCoreQuery()
+        cancelAllNumberKeyboardRenderJobs()
+        cachedNumberCustomLayout = null
         teardownKeyboardViews(mainLayoutBinding, floatingKeyboardBinding)
         mainLayoutBinding = null
         floatingKeyboardBinding = null
