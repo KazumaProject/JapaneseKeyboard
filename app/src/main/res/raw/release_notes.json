@@ -1,5 +1,30 @@
 [
   {
+    "versionName": "1.7.196",
+    "versionCode": 981,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.196",
+    "summary": "Six new themes bring ink, petals and other effects to your fingertips.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "Choose Indigo Ink, Night Sakura, Jade Ink, Sumire Bloom, Firefly Night or Ramune Gummy in Theme. Adjust the area and intensity of each effect, and customize colors for ink themes."
+      },
+      {
+        "type": "fix",
+        "text": "Custom romaji layouts now preserve symbols such as “…”. Physical keyboards also preserve a final full-width “ｎ” produced by a custom mapping."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed flicker and a disappearing left column during numeric input. Edited number keys now take effect when you resume typing."
+      },
+      {
+        "type": "performance",
+        "text": "In the Full edition, Nazuna can rerank up to 32 candidates with faster scoring. Fixed an issue that could change the ranking when the candidate count changed."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.195",
     "versionCode": 978,
     "date": "2026-12",
@@ -30,31 +55,6 @@
       {
         "type": "fix",
         "text": "Fixed an issue that prevented a long press on Delete from canceling conversion on the voice keyboard."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.193",
-    "versionCode": 972,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.193",
-    "summary": "Fixed issues with Japanese conversion on physical keyboards and with voice input.",
-    "items": [
-      {
-        "type": "fix",
-        "text": "When a conversion segment cannot be resized, pressing Shift plus the left or right arrow no longer commits the text. You can still press Esc to restore the original reading."
-      },
-      {
-        "type": "fix",
-        "text": "Switching from Japanese to English while listening now commits the selected conversion. Late partial results are ignored when you stop voice input."
-      },
-      {
-        "type": "fix",
-        "text": "On physical keyboards, the previous selection is now cleared when no kanji conversion candidates remain."
-      },
-      {
-        "type": "fix",
-        "text": "Key previews now close when the keyboard is hidden while you are holding a key on the 12-key layout."
       }
     ]
   }
