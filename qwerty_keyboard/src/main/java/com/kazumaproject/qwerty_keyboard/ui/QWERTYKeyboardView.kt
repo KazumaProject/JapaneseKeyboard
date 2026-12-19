@@ -3689,21 +3689,9 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     }
 
     fun applyPopupViewStyleSet(styleSet: QwertyPopupViewStyleSet) {
-        keyPreviewPopupStyle = PopupViewStyle(
-            sizeScalePercent = styleSet.keyPreview.sizeScalePercent.coerceIn(50, 200),
-            textSizeSp = styleSet.keyPreview.textSizeSp.coerceIn(8f, 48f),
-            backgroundColor = styleSet.keyPreview.backgroundColor,
-            textColor = styleSet.keyPreview.textColor,
-            skinId = styleSet.keyPreview.skinId.popupSkinId
-        )
+        keyPreviewPopupStyle = styleSet.keyPreview.clamped()
         invalidateKeyPreviewPool()
-        variationPopupStyle = PopupViewStyle(
-            sizeScalePercent = styleSet.variation.sizeScalePercent.coerceIn(50, 200),
-            textSizeSp = styleSet.variation.textSizeSp.coerceIn(8f, 48f),
-            backgroundColor = styleSet.variation.backgroundColor,
-            textColor = styleSet.variation.textColor,
-            skinId = styleSet.variation.skinId.popupSkinId
-        )
+        variationPopupStyle = styleSet.variation.clamped()
         variationPopupView?.applyPopupViewStyle(variationPopupStyle)
     }
 

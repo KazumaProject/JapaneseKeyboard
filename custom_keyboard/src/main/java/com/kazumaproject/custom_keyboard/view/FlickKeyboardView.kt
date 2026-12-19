@@ -206,7 +206,7 @@ class FlickKeyboardView @JvmOverloads constructor(
     private var qwertyPopupStyle = QwertyPopupViewStyleSet(PopupViewStyle(100, 28f), PopupViewStyle(100, 28f))
 
     fun setQwertyPopupSettings(showPreview: Boolean, style: QwertyPopupViewStyleSet) {
-        val normalized = QwertyPopupViewStyleSet(clampPopupStyle(style.keyPreview), clampPopupStyle(style.variation))
+        val normalized = QwertyPopupViewStyleSet(style.keyPreview.clamped(), style.variation.clamped())
         if (showQwertyPreview == showPreview && qwertyPopupStyle == normalized) return
         cancelTrackedTouchState()
         cancelInputControllers()
@@ -546,15 +546,15 @@ class FlickKeyboardView @JvmOverloads constructor(
             cancelInputControllers()
         }
         popupViewStyleSet = FlickPopupViewStyleSet(
-            directional = clampPopupStyle(styleSet.directional),
-            cross = clampPopupStyle(styleSet.cross),
-            standard = clampPopupStyle(styleSet.standard),
-            tfbi = clampPopupStyle(styleSet.tfbi)
+            directional = styleSet.directional.clamped(),
+            cross = styleSet.cross.clamped(),
+            standard = styleSet.standard.clamped(),
+            tfbi = styleSet.tfbi.clamped()
         )
         crossFlickControllers.forEach {
             it.applyPopupViewStyleSet(popupViewStyleSet.directional, popupViewStyleSet.cross)
         }
-        flickControllers.forEach { it.applyPopupViewStyle(popupViewStyleSet.directional) }
+        flickControllers.forEach { it.applyCircularPopupStyle() }
         centerGuideFlickControllers.forEach { it.applyPopupViewStyle(popupViewStyleSet.tfbi) }
         standardFlickControllers.forEach { it.applyPopupViewStyle(popupViewStyleSet.standard) }
         tfbiControllers.forEach { it.applyPopupViewStyle(popupViewStyleSet.tfbi) }
@@ -564,14 +564,24 @@ class FlickKeyboardView @JvmOverloads constructor(
         restoreInputControllersIfNeeded()
     }
 
-    private fun clampPopupStyle(style: PopupViewStyle): PopupViewStyle {
-        return PopupViewStyle(
-            sizeScalePercent = style.sizeScalePercent.coerceIn(50, 200),
-            textSizeSp = style.textSizeSp.coerceIn(8f, 48f),
-            backgroundColor = style.backgroundColor,
-            textColor = style.textColor,
-            skinId = style.skinId.popupSkinId
-        )
+    private fun CustomAngleFlickController.applyCircularPopupStyle() {
+        val style = popupViewStyleSet.directional
+        applyPopupViewStyle(style)
+        if (keyboardSkinId == keyboardSkinId.popupSkinId) return
+        val background = style.backgroundColor ?: return
+        val text = style.textColor ?: return
+        val selected = style.selectionColor ?: background
+        setPopupColors(FlickPopupColorTheme(
+            segmentColor = background,
+            segmentHighlightGradientStartColor = selected,
+            segmentHighlightGradientEndColor = selected,
+            centerGradientStartColor = background,
+            centerGradientEndColor = background,
+            centerHighlightGradientStartColor = selected,
+            centerHighlightGradientEndColor = selected,
+            separatorColor = text,
+            textColor = text
+        ))
     }
 
     fun setIndependentMultiTouchEnabled(enabled: Boolean) {
@@ -2021,7 +2031,7 @@ class FlickKeyboardView @JvmOverloads constructor(
                         }
 
                         setPopupColors(dynamicColorTheme)
-                        applyPopupViewStyle(popupViewStyleSet.directional)
+                        applyCircularPopupStyle()
 
                         this.listener = object : CustomAngleFlickController.FlickListener {
                             override fun onPress(action: FlickAction?) {

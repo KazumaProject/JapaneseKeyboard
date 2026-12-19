@@ -53,8 +53,8 @@ class TfbiFlickPopupView(context: Context) : View(context), KeyboardFontAware {
         textAlign = Paint.Align.CENTER
         textSize = spToPx(20f)
     }
-    private var popupBackgroundColor: Int? = null
-    private var popupTextColor: Int? = null
+    private var popupStyle = PopupViewStyle(100, 20f)
+    private var configuredHighlightColor = highlightBgPaint.color
     private var inputTextTransform: (String) -> String = { it }
     private var presentationMode = PresentationMode.FLICK
 
@@ -91,7 +91,7 @@ class TfbiFlickPopupView(context: Context) : View(context), KeyboardFontAware {
      */
     fun setColors(backgroundColor: Int, highlightedBackgroundColor: Int, textColor: Int) {
         bgPaint.color = backgroundColor
-        highlightBgPaint.color = highlightedBackgroundColor
+        configuredHighlightColor = highlightedBackgroundColor
         strokePaint.color = textColor
         textPaint.color = textColor
         applyPopupColorOverrides()
@@ -127,16 +127,16 @@ class TfbiFlickPopupView(context: Context) : View(context), KeyboardFontAware {
 
     fun applyPopupViewStyle(style: PopupViewStyle) {
         skinId = style.skinId
-        popupBackgroundColor = style.backgroundColor
-        popupTextColor = style.textColor
+        popupStyle = style
         textPaint.textSize = spToPx(style.textSizeSp.coerceIn(8f, 48f))
         applyPopupColorOverrides()
         invalidate()
     }
 
     private fun applyPopupColorOverrides() {
-        popupBackgroundColor?.let { bgPaint.color = it }
-        popupTextColor?.let { textColor ->
+        popupStyle.backgroundColor?.let { bgPaint.color = it }
+        highlightBgPaint.color = popupStyle.selectionColor ?: configuredHighlightColor
+        popupStyle.textColor?.let { textColor ->
             textPaint.color = textColor
             strokePaint.color = textColor
         }
@@ -173,22 +173,19 @@ class TfbiFlickPopupView(context: Context) : View(context), KeyboardFontAware {
             return
         }
 
-        rects[TfbiFlickDirection.TAP]?.let { rect ->
-            val paint =
-                if (highlightedDirection == TfbiFlickDirection.TAP) highlightBgPaint else bgPaint
+        val normalText = textPaint.color
+        fun drawCell(direction: TfbiFlickDirection, label: String) {
+            val rect = rects[direction] ?: return
+            val selected = highlightedDirection == direction
+            val paint = if (selected) highlightBgPaint else bgPaint
             canvas.drawRoundRect(rect, cornerRadius, cornerRadius, paint)
             canvas.drawRoundRect(rect, cornerRadius, cornerRadius, strokePaint)
-            drawTextCentered(canvas, inputTextTransform(tapCharacter), rect)
+            textPaint.color = popupStyle.selectionTextColor.takeIf { selected } ?: normalText
+            drawTextCentered(canvas, inputTextTransform(label), rect)
         }
-
-        for ((direction, char) in petalCharacters) {
-            rects[direction]?.let { rect ->
-                val paint = if (highlightedDirection == direction) highlightBgPaint else bgPaint
-                canvas.drawRoundRect(rect, cornerRadius, cornerRadius, paint)
-                canvas.drawRoundRect(rect, cornerRadius, cornerRadius, strokePaint)
-                drawTextCentered(canvas, inputTextTransform(char), rect)
-            }
-        }
+        drawCell(TfbiFlickDirection.TAP, tapCharacter)
+        for ((direction, char) in petalCharacters) drawCell(direction, char)
+        textPaint.color = normalText
     }
 
     /**

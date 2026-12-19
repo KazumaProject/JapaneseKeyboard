@@ -7,6 +7,7 @@ import android.widget.FrameLayout
 import com.google.android.material.color.DynamicColors
 import com.kazumaproject.core.data.popup.FlickPopupViewStyleSet
 import com.kazumaproject.core.data.popup.PopupViewStyle
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.standardPopupStyle
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.custom_keyboard.data.*
 import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
@@ -83,7 +84,7 @@ internal class FreeFlickKeyboardPreview(context: Context) : FrameLayout(context)
             p.sumire_show_long_press_popup_preference,
             p.sumireFlickPopupAboveKey
         )
-        fun style(scale: Int, size: Float) = PopupViewStyle(
+        fun style(scale: Int, size: Float) = p.keyboardSkin.standardPopupStyle(scale, size) ?: PopupViewStyle(
             if (p.keyboardSkin.popupSkinId == KeyboardSkinId.DEFAULT) scale else 100, size,
             p.key_popup_background_color.takeIf { p.key_popup_use_custom_color },
             p.key_popup_text_color.takeIf { p.key_popup_use_custom_color }, p.keyboardSkin.popupSkinId

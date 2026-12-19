@@ -42,12 +42,7 @@ class PopupStylePreviewView @JvmOverloads constructor(
         }
 
     fun applyStyle(style: PopupViewStyle) {
-        this.style = PopupViewStyle(
-            style.sizeScalePercent.coerceIn(50, 200),
-            style.textSizeSp.coerceIn(8f, 48f),
-            backgroundColor = style.backgroundColor,
-            textColor = style.textColor
-        )
+        this.style = style.clamped()
         invalidate()
     }
 
@@ -141,12 +136,7 @@ class FlickPopupStylePreviewView @JvmOverloads constructor(
 
     fun applyStyle(target: Target, style: PopupViewStyle) {
         this.target = target
-        this.style = PopupViewStyle(
-            style.sizeScalePercent.coerceIn(50, 200),
-            style.textSizeSp.coerceIn(8f, 48f),
-            backgroundColor = style.backgroundColor,
-            textColor = style.textColor
-        )
+        this.style = style.clamped()
         invalidate()
     }
 
@@ -172,7 +162,7 @@ class FlickPopupStylePreviewView @JvmOverloads constructor(
         super.onDraw(canvas)
         canvas.drawColor(bgPaint.color)
         popupPaint.color = style.backgroundColor ?: defaultPopupColor
-        highlightPaint.color = style.backgroundColor ?: defaultHighlightColor
+        highlightPaint.color = style.selectionColor ?: style.backgroundColor ?: defaultHighlightColor
         val resolvedTextColor = style.textColor ?: defaultTextColor
         textPaint.color = resolvedTextColor
         strokePaint.color = resolvedTextColor
@@ -235,7 +225,7 @@ class FlickPopupStylePreviewView @JvmOverloads constructor(
                 )
                 canvas.drawRoundRect(rect, dpToPx(10f), dpToPx(10f), if (index == 4) highlightPaint else popupPaint)
                 canvas.drawRoundRect(rect, dpToPx(10f), dpToPx(10f), strokePaint)
-                labels[index]?.let { drawCenteredText(canvas, it, rect) }
+                labels[index]?.let { drawCenteredText(canvas, it, rect, selected = index == 4) }
             }
         }
     }
@@ -264,7 +254,7 @@ class FlickPopupStylePreviewView @JvmOverloads constructor(
                 )
                 canvas.drawRoundRect(rect, dpToPx(8f), dpToPx(8f), if (row == 1 && col == 1) highlightPaint else popupPaint)
                 canvas.drawRoundRect(rect, dpToPx(8f), dpToPx(8f), strokePaint)
-                if (row == 1 && col == 1) drawCenteredText(canvas, "あ", rect)
+                if (row == 1 && col == 1) drawCenteredText(canvas, "あ", rect, selected = true)
             }
         }
     }
@@ -296,7 +286,7 @@ class FlickPopupStylePreviewView @JvmOverloads constructor(
             strokeWidth = dpToPx(1f)
         }
         val active = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = defaultHighlightColor
+            color = this@FlickPopupStylePreviewView.style.selectionColor ?: defaultHighlightColor
         }
         canvas.drawRoundRect(panel, dpToPx(4f), dpToPx(4f), guideBackground)
         canvas.drawRoundRect(panel, dpToPx(4f), dpToPx(4f), guideLine)
@@ -322,10 +312,10 @@ class FlickPopupStylePreviewView @JvmOverloads constructor(
             dpToPx(8f),
             active
         )
-        drawGuideText(canvas, "き", current, Color.WHITE, MAIN_TEXT_SCALE)
-        drawGuideText(canvas, "ゅ", cell(0, 1), Color.DKGRAY, OPTION_TEXT_SCALE)
-        drawGuideText(canvas, "ゃ", cell(1, 2), Color.DKGRAY, OPTION_TEXT_SCALE)
-        drawGuideText(canvas, "ょ", cell(2, 1), Color.DKGRAY, OPTION_TEXT_SCALE)
+        drawGuideText(canvas, "き", current, style.selectionTextColor ?: Color.WHITE, MAIN_TEXT_SCALE)
+        drawGuideText(canvas, "ゅ", cell(0, 1), style.textColor ?: Color.DKGRAY, OPTION_TEXT_SCALE)
+        drawGuideText(canvas, "ゃ", cell(1, 2), style.textColor ?: Color.DKGRAY, OPTION_TEXT_SCALE)
+        drawGuideText(canvas, "ょ", cell(2, 1), style.textColor ?: Color.DKGRAY, OPTION_TEXT_SCALE)
 
         val key = RectF(
             width / 2f - dpToPx(76f),
@@ -385,7 +375,8 @@ class FlickPopupStylePreviewView @JvmOverloads constructor(
         )
     }
 
-    private fun drawCenteredText(canvas: Canvas, text: String, rect: RectF) {
+    private fun drawCenteredText(canvas: Canvas, text: String, rect: RectF, selected: Boolean = false) {
+        textPaint.color = style.selectionTextColor.takeIf { selected } ?: style.textColor ?: defaultTextColor
         val y = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
         canvas.drawText(text, rect.centerX(), y, textPaint)
     }

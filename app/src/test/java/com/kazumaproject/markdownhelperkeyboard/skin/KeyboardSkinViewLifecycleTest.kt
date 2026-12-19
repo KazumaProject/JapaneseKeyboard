@@ -14,6 +14,9 @@ import androidx.core.widget.ImageViewCompat
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.input_mode_witch.InputModeSwitch
+import com.kazumaproject.core.ui.key_window.KeyWindowLayout
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.core.ui.skin.SkinKeyRole
 import com.kazumaproject.gojuon_keyboard.GojuonKeyboardView
@@ -54,6 +57,34 @@ class KeyboardSkinViewLifecycleTest {
         if (view is ViewGroup) for (i in 0 until view.childCount) addAll(geometry(view.getChildAt(i)))
     }
     private fun pixels(view: View): Bitmap = Bitmap.createBitmap(1080,640,Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+
+    @Test fun standardBubblesUseThemedNormalAndActiveColorsUnlessOverridden() {
+        val views = views().filter { it is TenKey || it is GojuonKeyboardView }
+        AppPreference.init(ApplicationProvider.getApplicationContext())
+        AppPreference.key_popup_background_color = Color.DKGRAY
+        AppPreference.key_popup_text_color = Color.CYAN
+        for (id in listOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)) {
+            val palette = requireNotNull(KeyboardSkinRegistry.find(id)).palette
+            for (manual in listOf(false, true)) {
+                AppPreference.key_popup_use_custom_color = manual
+                for (view in views) {
+                    val style = KeyboardVisualStyle.read(view.context, id)
+                    style.apply(view)
+                    if (view is TenKey) view.applyPopupViewStyle(requireNotNull(style.standardPopupStyle))
+                    fun field(name: String) = view.javaClass.getDeclaredField(name).apply {
+                        isAccessible = true
+                    }.get(view)
+                    val normal = field("bubbleViewLeft") as KeyWindowLayout
+                    val active = field("bubbleViewActive") as KeyWindowLayout
+                    assertEquals(KeyboardSkinId.DEFAULT, active.skinId)
+                    assertEquals(if (manual) Color.DKGRAY else palette.key, normal.bubbleColor)
+                    assertEquals(if (manual) Color.CYAN else palette.text, (field("popTextLeft") as TextView).currentTextColor)
+                    assertEquals(if (manual) Color.DKGRAY else palette.selection, active.bubbleColor)
+                    assertEquals(if (manual) Color.CYAN else palette.selectionText, (field("popTextActive") as TextView).currentTextColor)
+                }
+            }
+        }
+    }
 
     @Test fun skinCanBeAppliedOnFirstCreationBeforeAnyLegacyPopupExists() {
         views().forEach { apply(it, KeyboardSkinId.CUPERTINO_DARK) }

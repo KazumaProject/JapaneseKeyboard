@@ -188,6 +188,7 @@ class CustomAngleFlickPopupView @JvmOverloads constructor(
     }
 
     private var skinId = KeyboardSkinId.DEFAULT
+    private var selectedTextColor: Int? = null
     private var cachedSkinId: KeyboardSkinId? = null
     private var cachedNormalCellDrawable: android.graphics.drawable.Drawable? = null
     private var cachedSelectedCellDrawable: android.graphics.drawable.Drawable? = null
@@ -200,6 +201,7 @@ class CustomAngleFlickPopupView @JvmOverloads constructor(
             cachedSelectedCellDrawable = null
         }
         skinId = style.skinId
+        selectedTextColor = style.selectionTextColor
         invalidate()
     }
 
@@ -254,6 +256,7 @@ class CustomAngleFlickPopupView @JvmOverloads constructor(
                     canvas.drawPath(path, paint)
                     canvas.drawPath(path, separatorPaint)
 
+                    textPaint.color = selectedTextColor.takeIf { isSelected } ?: colorTheme.textColor
                     val text = characterMap[direction].toDisplayLabel()
                     val pos = targetPositions[direction] ?: centerPoint
                     if (direction == mapSwitchDirection && showMapSwitchLabel) {
@@ -274,6 +277,7 @@ class CustomAngleFlickPopupView @JvmOverloads constructor(
         val centerPaint = if (isCenterSelected) centerHighlightPaint else centerCirclePaint
         canvas.drawCircle(centerPoint.x, centerPoint.y, centerCircleRadius, centerPaint)
 
+        textPaint.color = selectedTextColor.takeIf { isCenterSelected } ?: colorTheme.textColor
         val centerText = characterMap[currentFlickDirection].toDisplayLabel()
             .ifEmpty { characterMap[CircularFlickDirection.TAP].toDisplayLabel() }
         drawCenteredText(canvas, centerText, centerPoint.x, centerPoint.y)

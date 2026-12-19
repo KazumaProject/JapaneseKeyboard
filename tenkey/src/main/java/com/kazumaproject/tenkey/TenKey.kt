@@ -865,13 +865,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     }
 
     fun applyPopupViewStyle(style: PopupViewStyle) {
-        popupViewStyle = PopupViewStyle(
-            sizeScalePercent = style.sizeScalePercent.coerceIn(50, 200),
-            textSizeSp = style.textSizeSp.coerceIn(8f, 48f),
-            backgroundColor = style.backgroundColor,
-            textColor = style.textColor,
-            skinId = style.skinId
-        )
+        popupViewStyle = style.clamped()
         applyPopupTextSize()
         applyPopupColors()
     }
@@ -919,6 +913,8 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 textView.setTextColor(textColor)
             }
         }
+        popupViewStyle.selectionColor?.let { bubbleViewActive.setBubbleColor(it) }
+        popupViewStyle.selectionTextColor?.let { popTextActive.setTextColor(it) }
     }
 
     fun setLanguageEnableKeyState(state: Boolean) {
