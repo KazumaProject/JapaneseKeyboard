@@ -223,4 +223,68 @@ class RomajiKanaConverterCustomLayoutTest {
         assertEquals("…", converter.flush("…").first)
         assertEquals("ｰ ", converter.flush("ｰ ").first)
     }
+
+    @Test
+    fun convertCustomLayoutAppend_matchesFullConversionAcrossAll312RulesAndGemination() {
+        val inputs = defaultHalfWidthRules.keys.flatMap { key ->
+            val wideKey = buildString(key.length) {
+                for (ch in key) append(if (ch in 'a'..'z') (ch.code + 0xFEE0).toChar() else ch)
+            }
+            buildList {
+                add(key)
+                add(wideKey)
+                if (key.first() in "kstcpbdfghjmqrvwz") {
+                    add(key.first() + key)
+                }
+            }
+        }
+        for ((label, converter) in bothConverters) {
+            for (input in inputs) {
+                var fullState = ""
+                var appendState = ""
+                for ((idx, ch) in input.withIndex()) {
+                    val s = ch.toString()
+                    fullState = converter.convertCustomLayout(fullState + s)
+                    appendState = converter.convertCustomLayoutAppend(appendState, s)
+                    assertEquals("$label: parity mismatch on [$input] at index $idx", fullState, appendState)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun customRomajiScreenConverter_convertAppendMatchesFullConvertAcrossAllSettingsAndRules() {
+        val sampleKeys = defaultHalfWidthRules.keys.flatMap { key ->
+            buildList {
+                add(key)
+                if (key.first() in "kstcpbdfghljmqrvwxyz") {
+                    add(key.first() + key)
+                    add("n$key")
+                }
+            }
+        }
+        for (autoSokuon in listOf(false, true)) {
+            for (autoN in listOf(false, true)) {
+                val converter = CustomRomajiScreenConverter(
+                    rules = defaultHalfWidthRules,
+                    autoSokuon = autoSokuon,
+                    autoN = autoN,
+                )
+                for (input in sampleKeys) {
+                    var fullState = ""
+                    var appendState = ""
+                    for ((idx, ch) in input.withIndex()) {
+                        val s = ch.toString()
+                        fullState = converter.convert(fullState + s)
+                        appendState = converter.convertAppend(appendState, s)
+                        assertEquals(
+                            "sokuon=$autoSokuon n=$autoN parity mismatch on [$input] at index $idx",
+                            fullState,
+                            appendState,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

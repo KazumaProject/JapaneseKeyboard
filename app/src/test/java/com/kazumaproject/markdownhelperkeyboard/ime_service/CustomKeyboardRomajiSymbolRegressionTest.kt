@@ -165,4 +165,16 @@ class CustomKeyboardRomajiSymbolRegressionTest {
         assertEquals("あ…- ", inputFlow(service).value)
         assertEquals("い", tail.get())
     }
+
+    @Test
+    fun nullRomajiConverterFallback_neverDropsInputCharacters() {
+        val service = createService(isDefaultMap = true)
+        ReflectionHelpers.setField(service, "romajiConverter", null)
+
+        service.applyCustomLayoutRomajiInput(text = "…", shiftedText = "…", isMultiChar = false)
+        assertEquals("…", inputFlow(service).value)
+
+        service.applyCustomLayoutRomajiInput(text = "a", shiftedText = "a", isMultiChar = false)
+        assertEquals("…a", inputFlow(service).value)
+    }
 }

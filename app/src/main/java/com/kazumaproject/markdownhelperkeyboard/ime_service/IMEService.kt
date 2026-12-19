@@ -22533,13 +22533,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val inputToConvert = if (isMultiChar) shiftedText else text
         val nextInput = if (isDefaultRomajiHenkanMap) {
             romajiConverter?.convertCustomLayoutAppend(insertString, inputToConvert)
+                ?: (insertString + inputToConvert)
         } else {
             customRomajiScreenConverter?.convertAppend(insertString, inputToConvert)
                 ?: (insertString + inputToConvert)
         }
-        if (nextInput != null) {
-            _inputString.update { nextInput }
-        }
+        _inputString.update { nextInput }
     }
 
     private fun handleCustomKeyboardText(
