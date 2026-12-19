@@ -65,6 +65,8 @@ data class SkinPalette(
     val spaceText: Int = text,
     val actionKey: Int = specialKey,
     val actionText: Int = specialText,
+    /** Opacity of the key surface only. Labels, candidates and popups remain opaque. */
+    val keyAlpha: Int = 255,
 )
 
 /** Per-keyboard values shared with drawable callbacks before the press is dispatched. */
@@ -97,5 +99,15 @@ object KeyboardSkinRegistry {
         NatureSkin(KeyboardSkinId.JADE_INK),
     ).associateBy { it.id }
 
-    @JvmStatic fun find(id: KeyboardSkinId): KeyboardSkin? = skins[id]
+    @Volatile private var customSkin = NatureSkin(KeyboardSkinId.INK_CUSTOM, InkPalette.fromPreset())
+
+    fun setCustomInk(palette: InkPalette) {
+        if (customSkin.customInk != palette) customSkin = NatureSkin(KeyboardSkinId.INK_CUSTOM, palette)
+    }
+
+    /** An unsaved preview must not recolor the running IME. */
+    fun previewInk(palette: InkPalette): KeyboardSkin = NatureSkin(KeyboardSkinId.INK_CUSTOM, palette)
+
+    @JvmStatic fun find(id: KeyboardSkinId): KeyboardSkin? =
+        if (id == KeyboardSkinId.INK_CUSTOM) customSkin else skins[id]
 }

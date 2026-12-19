@@ -12,14 +12,14 @@ enum class KeyboardSkinId(val preferenceValue: String) {
     RAMUNE_GUMMY("ramune_gummy"),
     INDIGO_INK("indigo_ink"),
     NIGHT_SAKURA("night_sakura"),
-    JADE_INK("jade_ink");
+    JADE_INK("jade_ink"),
+    INK_CUSTOM("ink_custom");
+
+    val isInk: Boolean
+        get() = this == INDIGO_INK || this == NIGHT_SAKURA || this == JADE_INK || this == INK_CUSTOM
 
     val hasFlow: Boolean
-        get() = when (this) {
-            SUMIRE_BLOOM, FIREFLY_NIGHT, RAMUNE_GUMMY,
-            INDIGO_INK, NIGHT_SAKURA, JADE_INK -> true
-            else -> false
-        }
+        get() = isInk || this == SUMIRE_BLOOM || this == FIREFLY_NIGHT || this == RAMUNE_GUMMY
 
     /** Illustrated keyboards keep the normal popup renderer and its user settings. */
     val popupSkinId: KeyboardSkinId get() = if (hasFlow) DEFAULT else this

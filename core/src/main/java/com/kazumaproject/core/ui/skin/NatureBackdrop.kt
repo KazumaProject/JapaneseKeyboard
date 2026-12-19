@@ -12,16 +12,18 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.PathParser
 import androidx.core.graphics.withSave
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 
 /** One backdrop spans the keyboard and its candidate strip. */
 internal class NatureBackdrop(
-    private val id: KeyboardSkinId,
+    private val skin: NatureSkin,
     private val density: Float,
     private val floating: Boolean,
 ) : Drawable() {
+    private val id = skin.id
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val layer = Paint()
     private val outline = Path()
@@ -48,6 +50,9 @@ internal class NatureBackdrop(
             KeyboardSkinId.INDIGO_INK -> colors(0xfff6f3eb, 0xffb3d4d7, 0xff124668)
             KeyboardSkinId.NIGHT_SAKURA -> colors(0xff121829, 0xff42243f, 0xff913a66)
             KeyboardSkinId.JADE_INK -> colors(0xffeff6eb, 0xffb8e0cc, 0xff087464)
+            KeyboardSkinId.INK_CUSTOM -> with(skin.palette) {
+                intArrayOf(background, ColorUtils.blendARGB(background, specialKey, .2f))
+            }
             else -> error("Unsupported nature skin $id")
         }
         // Keep the gradient stable on shorter previews.

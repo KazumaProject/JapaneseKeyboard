@@ -44,10 +44,18 @@
     <string name="flow_low">控えめ</string>
     <string name="flow_medium">標準</string>
     <string name="flow_high">強め</string>
+    <string name="keyboard_skin_ink">インク</string>
+    <string name="keyboard_skin_ink_description">指の動きに沿ってインクがにじみ、色が混ざります。</string>
+    <string name="keyboard_skin_ink_settings">配色とエフェクト</string>
+    <string name="keyboard_skin_ink_preset">インク · %1$s</string>
     <string name="keyboard_skin_indigo_ink">藍流し</string>
-    <string name="keyboard_skin_indigo_ink_description">藍と青緑のインクが指先からにじみ、重なって混ざります。</string>
     <string name="keyboard_skin_night_sakura">夜桜</string>
-    <string name="keyboard_skin_night_sakura_description">夜空に桜色のインクが渦を描きます。</string>
     <string name="keyboard_skin_jade_ink">翡翠</string>
-    <string name="keyboard_skin_jade_ink_description">翡翠色の波紋がフリックの方向へ広がります。</string>
+    <string name="ink_editor_palette">配色</string>
+    <string name="ink_editor_background">背景</string>
+    <string name="ink_editor_keys">通常キー</string>
+    <string name="ink_editor_special">特殊キー</string>
+    <string name="ink_editor_text">文字</string>
+    <string name="ink_editor_transparency">キーの透明度 · %1$d%%</string>
+    <string name="ink_editor_apply">適用</string>
 </resources>

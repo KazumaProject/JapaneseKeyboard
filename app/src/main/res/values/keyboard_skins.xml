@@ -44,10 +44,18 @@
     <string name="flow_low">Low</string>
     <string name="flow_medium">Medium</string>
     <string name="flow_high">High</string>
+    <string name="keyboard_skin_ink">Ink</string>
+    <string name="keyboard_skin_ink_description">Ink follows your fingers and blends as you type.</string>
+    <string name="keyboard_skin_ink_settings">Colors and effects</string>
+    <string name="keyboard_skin_ink_preset">Ink · %1$s</string>
     <string name="keyboard_skin_indigo_ink">Indigo Ink</string>
-    <string name="keyboard_skin_indigo_ink_description">Indigo and teal ink bleed together under your fingers.</string>
     <string name="keyboard_skin_night_sakura">Night Sakura</string>
-    <string name="keyboard_skin_night_sakura_description">Rose ink swirls across a dark background.</string>
     <string name="keyboard_skin_jade_ink">Jade Ink</string>
-    <string name="keyboard_skin_jade_ink_description">Jade ripples follow your flicks.</string>
+    <string name="ink_editor_palette">Palette</string>
+    <string name="ink_editor_background">Background</string>
+    <string name="ink_editor_keys">Keys</string>
+    <string name="ink_editor_special">Special keys</string>
+    <string name="ink_editor_text">Text</string>
+    <string name="ink_editor_transparency">Key transparency · %1$d%%</string>
+    <string name="ink_editor_apply">Apply</string>
 </resources>

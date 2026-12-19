@@ -28,14 +28,14 @@ internal class SkinInkField(private val settings: SkinFlowSettings, private val 
             ColorUtils.blendARGB(color, Color.WHITE, .1f),
             ColorUtils.blendARGB(color, Color.BLACK, .24f)
         )
-    } ?: when (settings.id) {
+    } ?: when (settings.inkPreset) {
         KeyboardSkinId.NIGHT_SAKURA -> intArrayOf(0xf17796, 0xbb88d8, 0xffa071, 0xf54d86, 0x8891ff)
         KeyboardSkinId.JADE_INK -> intArrayOf(0x068273, 0x1964a7, 0x8eae3e, 0x0ea794, 0x166271)
         else -> intArrayOf(0x0a3062, 0x009eac, 0x464596, 0x1966b1, 0x7350a3)
     }
     private val deep = settings.inkColor?.let {
         ColorUtils.blendARGB(it, Color.BLACK, .32f)
-    } ?: when (settings.id) {
+    } ?: when (settings.inkPreset) {
         KeyboardSkinId.NIGHT_SAKURA -> 0xffdecf
         KeyboardSkinId.JADE_INK -> 0x01392f
         else -> 0x061d38

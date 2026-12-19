@@ -21,6 +21,8 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.viewpager2.widget.ViewPager2
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.InkThemePreferences
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_theme.KeyboardThemeCatalog
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -280,6 +282,7 @@ class KeyboardPreviewProductDeviceTest {
             AppPreference.save_last_used_keyboard_enable_preference = true
             AppPreference.save_last_used_keyboard_position_preference = 0
             AppPreference.keyboardSkin = KeyboardSkinId.DEFAULT
+            prefs.edit().remove(InkThemePreferences.LAST_PRESET).commit()
             shell("ime enable $ime"); shell("ime set $ime")
             ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
                 scenario.awaitSettingsContentReady()
@@ -328,7 +331,7 @@ class KeyboardPreviewProductDeviceTest {
                 }
                 shot("candidate-height-with-real-conversion")
                 ins.runOnMainSync { assertTrue(nav().popBackStack()); nav().navigate(R.id.keyboardSkinSelectionFragment) }
-                for (position in KeyboardSkinId.entries.indices) {
+                for ((position, option) in KeyboardThemeCatalog.options.withIndex()) {
                     ins.runOnMainSync { activity!!.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.keyboard_theme_list).scrollToPosition(position) }
                     await("The theme picker did not render the selected QWERTY layout") {
                         val list = activity!!.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.keyboard_theme_list)
@@ -339,7 +342,7 @@ class KeyboardPreviewProductDeviceTest {
                         }
                     }
                     ins.runOnMainSync {
-                        val skin = KeyboardSkinId.entries[position]
+                        val skin = option.id
                         val palette = com.kazumaproject.core.ui.skin.KeyboardSkinRegistry.find(skin)?.palette
                         if (palette != null) {
                             val holder = activity!!.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.keyboard_theme_list)
@@ -349,7 +352,7 @@ class KeyboardPreviewProductDeviceTest {
                             assertEquals("Theme picker must apply the offered skin palette: $skin", palette.text, letter.currentTextColor)
                         }
                     }
-                    shot("theme-picker-${KeyboardSkinId.entries[position].name.lowercase()}")
+                    shot("theme-picker-${option.id.name.lowercase()}")
                 }
                 ins.runOnMainSync {
                     assertEquals("Previewing themes changed the selected theme", KeyboardSkinId.DEFAULT, AppPreference.keyboardSkin)

@@ -1197,6 +1197,7 @@ object AppPreference {
                 migrateGojuonKeyboardTypeIfNeeded(context)
                 migrateSumirePreferenceIfNeeded()
                 removeRetiredFlickPreferences()
+                InkThemePreferences.restorePalette(preferences, startup = true)
                 initialized = true
                 initialization.complete(Unit)
             } catch (failure: Throwable) {
@@ -3644,6 +3645,10 @@ object AppPreference {
             preferences.getString(KeyboardSkinId.PREFERENCE_KEY, null)
         )
         set(value) = preferences.edit {
+            val current = keyboardSkin
+            if (current.isInk && !value.isInk) {
+                it.putString(InkThemePreferences.LAST_PRESET, current.preferenceValue)
+            }
             it.putString(KeyboardSkinId.PREFERENCE_KEY, value.preferenceValue)
         }
 
@@ -5812,11 +5817,12 @@ object AppPreference {
                 KEYBOARD_CORNER_RADIUS_DP_PREFERENCE.first to 0..64,
                 LIQUID_GLASS_BLUR_RADIUS.first to 0..255,
                 LIQUID_GLASS_KEY_ALPHA.first to 0..255,
-            ),
+            ) + InkThemePreferences.backupRanges,
             stringValues = mapOf(
                 KEYBOARD_THEME_MODE.first to setOf("default", "light", "dark", "custom"),
                 KeyboardSkinId.PREFERENCE_KEY to KeyboardSkinId.entries.map { it.preferenceValue }.toSet(),
-            ),
+            ) + InkThemePreferences.backupValues,
+            extensionDefaults = InkThemePreferences.backupFields,
             optionalKeys = setOf(
                 CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR.first,
             ),
@@ -5825,7 +5831,10 @@ object AppPreference {
 
     internal fun exportCustomThemeToJson(): String = customThemeBackup.export(preferences)
 
-    internal fun importCustomThemeFromJson(input: InputStream) = customThemeBackup.restore(input, preferences)
+    internal fun importCustomThemeFromJson(input: InputStream) {
+        customThemeBackup.restore(input, preferences)
+        InkThemePreferences.restorePalette(preferences)
+    }
 
     /**
      * SharedPreferences 全体を JSON として書き出す（将来キーが増えても自動対応）
@@ -5900,6 +5909,7 @@ object AppPreference {
         migrateLearningStrengthPreferenceIfNeeded(isFreshStore = false)
         CustomQwertyPopupPreferences.migrate(preferences)
         com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizePreferences.migrate(preferences)
+        InkThemePreferences.restorePalette(preferences)
         return backup.shortcutIds
     }
 

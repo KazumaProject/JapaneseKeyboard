@@ -22,6 +22,7 @@ import com.google.android.material.textview.MaterialTextView
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.InkThemePreferences
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -45,6 +46,15 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
     }
 
     private inner class ThemeAdapter : RecyclerView.Adapter<ThemeHolder>() {
+        private val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
+        private var inkPreviewHeight = 0
+
+        private fun refreshSelection(previous: KeyboardSkinId, position: Int) {
+            val old = KeyboardThemeCatalog.options.indexOf(KeyboardThemeCatalog.find(previous))
+            if (old != position) notifyItemChanged(old)
+            notifyItemChanged(position)
+        }
+
         override fun getItemCount() = KeyboardThemeCatalog.options.size
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ThemeHolder {
             val card = MaterialCardView(parent.context).apply {
@@ -67,10 +77,15 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
 
         override fun onBindViewHolder(holder: ThemeHolder, position: Int) {
             val option = KeyboardThemeCatalog.options[position]
-            val selected = appPreference.keyboardSkin == option.id
+            val current = appPreference.keyboardSkin
+            val id = if (option.id.isInk) InkThemePreferences.preset(prefs, current) else option.id
+            val selected = current == id
             val context = holder.card.context
             holder.content.removeAllViews()
-            holder.content.addView(KeyboardThemePreviewView(context, option.id), LinearLayout.LayoutParams(
+            val preview = KeyboardThemePreviewView(context, id)
+            // While the current layout reloads, keep the Ink card at its measured height.
+            if (id.isInk) preview.minimumHeight = inkPreviewHeight
+            holder.content.addView(preview, LinearLayout.LayoutParams(
                 if (landscape) dp(200) else ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             val details = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -85,7 +100,9 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
                 textSize = size
                 setPadding(0, dp(8), 0, 0)
             }
-            details.addView(label(getString(option.titleRes), 18f))
+            val title = if (id.isInk) getString(R.string.keyboard_skin_ink_preset, getString(id.inkPresetTitle))
+                else getString(option.titleRes)
+            details.addView(label(title, 18f))
             details.addView(label(getString(option.descriptionRes), 14f))
             details.addView(label("✓ ${getString(R.string.keyboard_skin_selected)}", 14f).apply {
                 visibility = if (selected) View.VISIBLE else View.INVISIBLE
@@ -93,9 +110,18 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
             })
             if (option.id.hasFlow) {
                 details.addView(MaterialButton(context).apply {
-                    setText(R.string.flow_effects)
-                    contentDescription = "${getString(option.titleRes)} ${text}"
-                    setOnClickListener { showFlowSettings(option) }
+                    setText(if (id.isInk) R.string.keyboard_skin_ink_settings else R.string.flow_effects)
+                    contentDescription = "$title $text"
+                    setOnClickListener {
+                        if (id.isInk) {
+                            showInkThemeDialog(context, id) { settings, palette ->
+                                val previous = appPreference.keyboardSkin
+                                inkPreviewHeight = preview.height
+                                InkThemePreferences.apply(prefs, settings, palette)
+                                refreshSelection(previous, position)
+                            }
+                        } else showFlowSettings(option)
+                    }
                 })
             }
             holder.card.strokeWidth = dp(if (selected) 2 else 1)
@@ -105,11 +131,11 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
             holder.card.contentDescription = "${getString(option.titleRes)}。${getString(option.descriptionRes)}"
             ViewCompat.setStateDescription(holder.card, if (selected) getString(R.string.keyboard_skin_selected) else null)
             holder.card.setOnClickListener {
-                val oldIndex = KeyboardThemeCatalog.options.indexOfFirst { it.id == appPreference.keyboardSkin }
-                if (appPreference.keyboardSkin != option.id) {
-                    appPreference.keyboardSkin = option.id
-                    if (oldIndex >= 0) notifyItemChanged(oldIndex)
-                    notifyItemChanged(position)
+                val previous = appPreference.keyboardSkin
+                if (previous != id) {
+                    if (id.isInk) inkPreviewHeight = preview.height
+                    appPreference.keyboardSkin = id
+                    refreshSelection(previous, position)
                 }
             }
         }
@@ -143,24 +169,6 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
         }
         val inside = toggle(R.string.flow_inside, settings.inside)
         val outside = toggle(R.string.flow_outside, settings.outside)
-        var inkColor = settings.inkColor
-        val inkButton = option.id.defaultInkColor?.let { defaultColor ->
-            MaterialButton(context).apply {
-                iconTint = null
-                fun refreshColor() {
-                    icon = inkColorSwatch(context, inkColor ?: defaultColor)
-                    text = getString(R.string.flow_ink_color_value, inkColorLabel(context, inkColor))
-                }
-                refreshColor()
-                setOnClickListener {
-                    chooseInkColor(context, inkColor ?: defaultColor) {
-                        inkColor = it
-                        refreshColor()
-                    }
-                }
-                panel.addView(this)
-            }
-        }
         val motion = when (option.id) {
             KeyboardSkinId.SUMIRE_BLOOM -> choices(R.string.flow_petals, settings.motion,
                 R.string.flow_scatter, R.string.flow_twirl, R.string.flow_bloom)
@@ -168,14 +176,12 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
                 R.string.flow_drift, R.string.flow_orbit, R.string.flow_pulse)
             KeyboardSkinId.RAMUNE_GUMMY -> choices(R.string.flow_bubbles, settings.motion,
                 R.string.flow_float, R.string.flow_swirl, R.string.flow_pop)
-            else -> choices(R.string.flow_motion, settings.motion,
-                R.string.flow_bleed, R.string.flow_swirl, R.string.flow_ripples)
+            else -> return
         }
         val strength = choices(R.string.flow_strength, settings.strength, R.string.flow_low,
             R.string.flow_medium, R.string.flow_high)
         fun updateChoices() {
             val enabled = inside.isChecked || outside.isChecked
-            inkButton?.isEnabled = enabled
             motion.isEnabled = enabled
             strength.isEnabled = enabled
         }
@@ -192,7 +198,6 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
                     outside = outside.isChecked,
                     motion = motion.selectedItemPosition,
                     strength = strength.selectedItemPosition,
-                    inkColor = inkColor,
                 ).save(prefs)
             }.show()
     }

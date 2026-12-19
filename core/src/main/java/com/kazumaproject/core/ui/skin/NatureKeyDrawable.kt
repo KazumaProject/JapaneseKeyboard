@@ -15,8 +15,6 @@ import android.graphics.drawable.Drawable
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.withSave
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.FIREFLY_NIGHT
-import com.kazumaproject.core.domain.skin.KeyboardSkinId.INDIGO_INK
-import com.kazumaproject.core.domain.skin.KeyboardSkinId.JADE_INK
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.NIGHT_SAKURA
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.RAMUNE_GUMMY
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.SUMIRE_BLOOM
@@ -43,7 +41,8 @@ internal class NatureKeyDrawable(
         }
     }
     private val depth = when {
-        night -> 0f
+        // An edge under a translucent cap would composite its color twice.
+        night || skin.customInk != null -> 0f
         qwerty -> dp
         gummy -> 2.4f * dp
         else -> 1.5f * dp
@@ -55,11 +54,8 @@ internal class NatureKeyDrawable(
     private var viewPressed = false
     private var selected = false
     private var flick: PopupDirection? = null
-    private val spring = when (skin.id) {
-        RAMUNE_GUMMY, INDIGO_INK, NIGHT_SAKURA, JADE_INK -> NatureKeySpring(this, dp, gummy)
-        else -> null
-    }
-    private var opacity = 255
+    private val spring = if (gummy || skin.id.isInk) NatureKeySpring(this, dp, gummy) else null
+    private var drawableAlpha = 255
     private val down get() = flick != null || viewPressed
 
     override fun onBoundsChange(bounds: Rect) {
@@ -76,8 +72,11 @@ internal class NatureKeyDrawable(
         outline.rewind()
         outline.addRoundRect(face, radius, radius, Path.Direction.CW)
         surface = gradient(baseColor)
-        activeSurface = gradient(if (action) ColorUtils.blendARGB(baseColor, Color.BLACK, .13f)
-            else skin.palette.pressed)
+        activeSurface = gradient(when {
+            skin.customInk != null -> ColorUtils.blendARGB(baseColor, skin.palette.text, .18f)
+            action -> ColorUtils.blendARGB(baseColor, Color.BLACK, .13f)
+            else -> skin.palette.pressed
+        })
     }
 
     private fun gradient(color: Int): Shader {
@@ -85,11 +84,13 @@ internal class NatureKeyDrawable(
             gummy && action -> 0xffff796f.toInt()
             gummy -> ColorUtils.blendARGB(color, Color.WHITE, .62f)
             night && !action -> color
+            skin.customInk != null -> ColorUtils.blendARGB(color, Color.WHITE, .10f)
             else -> ColorUtils.blendARGB(color, Color.WHITE, .27f)
         }
         val bottom = when {
             gummy && !action -> ColorUtils.blendARGB(color, 0xff239bd8.toInt(), .28f)
             skin.id == FIREFLY_NIGHT && action -> 0xff70e4d6.toInt()
+            skin.customInk != null -> ColorUtils.blendARGB(color, Color.BLACK, .075f)
             else -> ColorUtils.blendARGB(color, if (night) Color.BLACK else 0xff7b4bbd.toInt(), .075f)
         }
         return LinearGradient(0f, face.top, 0f, face.bottom, intArrayOf(top, color, bottom),
@@ -126,6 +127,7 @@ internal class NatureKeyDrawable(
     }
 
     override fun draw(canvas: Canvas) {
+        val opacity = (drawableAlpha * skin.palette.keyAlpha + 127) / 255
         if (face.isEmpty || opacity == 0) return
         val active = down || selected
         canvas.withSave {
@@ -197,8 +199,8 @@ internal class NatureKeyDrawable(
         override fun getChangingConfigurations() = 0
     }
 
-    override fun getAlpha() = opacity
-    override fun setAlpha(alpha: Int) { opacity = alpha; invalidateSelf() }
+    override fun getAlpha() = drawableAlpha
+    override fun setAlpha(alpha: Int) { drawableAlpha = alpha; invalidateSelf() }
     override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter; invalidateSelf() }
     @Deprecated("Deprecated in Java")
     override fun getOpacity() = PixelFormat.TRANSLUCENT
