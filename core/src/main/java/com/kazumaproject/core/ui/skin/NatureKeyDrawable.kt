@@ -1,6 +1,5 @@
 package com.kazumaproject.core.ui.skin
 
-import android.animation.ValueAnimator
 import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Color
@@ -13,11 +12,11 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
-import android.view.View
-import android.view.animation.LinearInterpolator
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.withSave
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.FIREFLY_NIGHT
+import com.kazumaproject.core.domain.skin.KeyboardSkinId.INDIGO_INK
+import com.kazumaproject.core.domain.skin.KeyboardSkinId.JADE_INK
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.NIGHT_SAKURA
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.RAMUNE_GUMMY
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.SUMIRE_BLOOM
@@ -56,8 +55,10 @@ internal class NatureKeyDrawable(
     private var viewPressed = false
     private var selected = false
     private var flick: PopupDirection? = null
-    private var spring: ValueAnimator? = null
-    private var squash = 0f
+    private val spring = when (skin.id) {
+        RAMUNE_GUMMY, INDIGO_INK, NIGHT_SAKURA, JADE_INK -> NatureKeySpring(this, dp, gummy)
+        else -> null
+    }
     private var opacity = 255
     private val down get() = flick != null || viewPressed
 
@@ -103,7 +104,7 @@ internal class NatureKeyDrawable(
         viewPressed = android.R.attr.state_pressed in state
         selected = android.R.attr.state_selected in state
         if (wasDown == down && oldSelection == selected) return false
-        if (wasDown != down) updatePress()
+        if (wasDown != down) spring?.press(down)
         invalidateSelf()
         return true
     }
@@ -111,60 +112,28 @@ internal class NatureKeyDrawable(
     override fun setFlickDirection(direction: PopupDirection?) {
         val wasDown = down
         flick = direction
-        if (wasDown != down) updatePress()
+        if (wasDown != down) spring?.press(down)
+        if (direction != null) spring?.flick(direction)
         invalidateSelf()
     }
 
-    private fun updatePress() {
-        jumpToCurrentState()
-        if (down || !isVisible) return
-        // Custom keys place a separate label drawable above this one in a LayerDrawable.
-        var owner = callback
-        while (owner is Drawable) owner = owner.callback
-        val key = owner as? View ?: return
-        if (!key.isAttachedToWindow || !key.isShown) return
-        if (gummy) {
-            spring = ValueAnimator.ofFloat(.11f, -.085f, .035f, -.014f, 0f).apply {
-                duration = 260
-                interpolator = LinearInterpolator()
-                addUpdateListener {
-                    squash = it.animatedValue as Float
-                    invalidateSelf()
-                }
-                start()
-            }
-        }
+    override fun setHotspot(x: Float, y: Float) {
+        if (down && gummy) spring?.move(x, y)
     }
 
     override fun jumpToCurrentState() {
-        spring?.cancel()
-        spring = null
-        squash = 0f
+        spring?.finish(down)
     }
 
     override fun draw(canvas: Canvas) {
         if (face.isEmpty || opacity == 0) return
         val active = down || selected
-        val cx = face.centerX()
-        val cy = face.centerY()
         canvas.withSave {
-            if (gummy && down) {
-                when (flick) {
-                    PopupDirection.LEFT, PopupDirection.RIGHT -> {
-                        translate(face.width() * if (flick == PopupDirection.LEFT) -.04f else .04f, 0f)
-                        scale(1.04f, .84f, cx, cy)
-                    }
-                    PopupDirection.TOP, PopupDirection.BOTTOM -> {
-                        translate(0f, face.height() * if (flick == PopupDirection.TOP) -.04f else .04f)
-                        scale(.85f, 1.05f, cx, cy)
-                    }
-                    else -> scale(1.03f, .87f, cx, cy)
-                }
-            } else if (gummy && squash != 0f) {
-                scale(1f + squash, 1f - squash, cx, cy)
+            if (spring != null) {
+                spring.transform(this, face, depth)
             } else if (down) {
                 translate(0f, depth)
-                scale(.94f, .94f, cx, cy)
+                scale(.94f, .94f, face.centerX(), face.centerY())
             }
 
             paint.style = Paint.Style.FILL
@@ -176,7 +145,13 @@ internal class NatureKeyDrawable(
                     radius, radius, paint)
             }
             if (night && role == SkinKeyRole.CHARACTER && !active) {
-                // Keep the moonlit background visible through the letter grid.
+                // Fade the pressed cap back to the transparent night grid as it springs up.
+                val glow = spring?.releaseOpacity ?: 0f
+                if (glow > 0f) {
+                    paint.color = skin.palette.pressed
+                    paint.alpha = (opacity * glow).toInt()
+                    drawRoundRect(face, radius, radius, paint)
+                }
                 paint.color = 0xff9de7eb.toInt()
                 paint.alpha = opacity / 3
                 drawCircle(face.right, face.bottom, dp, paint)

@@ -10,6 +10,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.PopupWindow
 import androidx.preference.PreferenceManager
+import com.kazumaproject.core.R as CoreR
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
 import kotlin.math.hypot
@@ -46,6 +47,7 @@ internal class SkinFlowController(private val host: View) {
                 return
             }
             val settings = SkinFlowSettings.read(prefs, id)
+            host.rootView.setTag(CoreR.id.skin_key_feedback, settings)
             if (settings != flow?.settings) dismiss()
             if (!settings.enabled || !host.isAttachedToWindow) return
             val keys = host.findViewById<View>(R.id.keyboard_background_container)
@@ -54,7 +56,9 @@ internal class SkinFlowController(private val host: View) {
             board.set(origin[0], origin[1], origin[0] + keys.width, origin[1] + keys.height)
             if (!board.contains(event.rawX.toInt(), event.rawY.toInt())) return
             if (flow == null) {
-                val layer = SkinFlowView(host.context, settings)
+                val layer = SkinFlowView(host.context, settings) {
+                    if (points.size() == 0) host.post(clear)
+                }
                 val metrics = host.resources.displayMetrics
                 val window = PopupWindow(layer, metrics.widthPixels, metrics.heightPixels, false).apply {
                     isTouchable = false
@@ -82,19 +86,20 @@ internal class SkinFlowController(private val host: View) {
             val start = i == index && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)
             if (start) {
                 if (!board.contains(x.toInt(), y.toInt())) continue
+                host.removeCallbacks(clear)
                 points.put(id, floatArrayOf(x, y))
             }
             val point = points[id] ?: continue
             val distance = hypot(x - point[0], y - point[1])
-            if (start || distance >= 14 * host.resources.displayMetrics.density) {
-                layer.add(x, y, board, start)
+            val end = i == index && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
+            if (start || end || distance >= 14 * host.resources.displayMetrics.density) {
+                layer.add(x, y, board, start, id, end)
                 point[0] = x
                 point[1] = y
-                host.removeCallbacks(clear)
-                host.postDelayed(clear, 2400L + host.resources.configuration.screenHeightDp * 3L)
             }
-            if (i == index && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)) {
+            if (end) {
                 points.remove(id)
+                if (points.size() == 0) host.postDelayed(clear, layer.lifetimeMs + 100L)
             }
         }
     }

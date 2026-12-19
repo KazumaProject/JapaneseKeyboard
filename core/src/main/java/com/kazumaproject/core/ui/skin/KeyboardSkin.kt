@@ -67,6 +67,12 @@ data class SkinPalette(
     val actionText: Int = specialText,
 )
 
+/** Per-keyboard values shared with drawable callbacks before the press is dispatched. */
+interface SkinKeyFeedback {
+    val inside: Boolean
+    val strength: Int
+}
+
 enum class SkinKeyRole { CHARACTER, MODIFIER, SPACE, ACTION }
 
 /** Standard flick keys paint their own labels and do not always set View.isPressed. */

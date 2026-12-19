@@ -28,6 +28,17 @@
     <string name="flow_bleed">にじみ</string>
     <string name="flow_swirl">渦</string>
     <string name="flow_ripples">波紋</string>
+    <string name="flow_petals">花びら</string>
+    <string name="flow_scatter">花吹雪</string>
+    <string name="flow_twirl">くるり</string>
+    <string name="flow_bloom">花ひらく</string>
+    <string name="flow_fireflies">蛍</string>
+    <string name="flow_drift">ゆらぎ</string>
+    <string name="flow_orbit">旋回</string>
+    <string name="flow_pulse">明滅</string>
+    <string name="flow_bubbles">泡</string>
+    <string name="flow_float">浮かぶ</string>
+    <string name="flow_pop">はじける</string>
     <string name="flow_low">控えめ</string>
     <string name="flow_medium">標準</string>
     <string name="flow_high">強め</string>

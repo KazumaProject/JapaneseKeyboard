@@ -3,14 +3,15 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.skin.SkinKeyFeedback
 
 internal data class SkinFlowSettings(
     val id: KeyboardSkinId,
-    val inside: Boolean = true,
+    override val inside: Boolean = true,
     val outside: Boolean = true,
     val motion: Int = defaultMotion(id),
-    val strength: Int = 1,
-) {
+    override val strength: Int = 1,
+) : SkinKeyFeedback {
     val enabled get() = id.hasFlow && (inside || outside)
 
     fun save(prefs: SharedPreferences) {

@@ -28,6 +28,17 @@
     <string name="flow_bleed">Bleed</string>
     <string name="flow_swirl">Swirl</string>
     <string name="flow_ripples">Ripples</string>
+    <string name="flow_petals">Petals</string>
+    <string name="flow_scatter">Scatter</string>
+    <string name="flow_twirl">Twirl</string>
+    <string name="flow_bloom">Bloom</string>
+    <string name="flow_fireflies">Fireflies</string>
+    <string name="flow_drift">Drift</string>
+    <string name="flow_orbit">Orbit</string>
+    <string name="flow_pulse">Pulse</string>
+    <string name="flow_bubbles">Bubbles</string>
+    <string name="flow_float">Float</string>
+    <string name="flow_pop">Pop</string>
     <string name="flow_low">Low</string>
     <string name="flow_medium">Medium</string>
     <string name="flow_high">High</string>

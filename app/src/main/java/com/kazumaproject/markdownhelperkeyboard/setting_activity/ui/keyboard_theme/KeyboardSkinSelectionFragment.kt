@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.textview.MaterialTextView
+import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import dagger.hilt.android.AndroidEntryPoint
@@ -142,10 +143,26 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
         }
         val inside = toggle(R.string.flow_inside, settings.inside)
         val outside = toggle(R.string.flow_outside, settings.outside)
-        val motion = choices(R.string.flow_motion, settings.motion, R.string.flow_bleed,
-            R.string.flow_swirl, R.string.flow_ripples)
+        val motion = when (option.id) {
+            KeyboardSkinId.SUMIRE_BLOOM -> choices(R.string.flow_petals, settings.motion,
+                R.string.flow_scatter, R.string.flow_twirl, R.string.flow_bloom)
+            KeyboardSkinId.FIREFLY_NIGHT -> choices(R.string.flow_fireflies, settings.motion,
+                R.string.flow_drift, R.string.flow_orbit, R.string.flow_pulse)
+            KeyboardSkinId.RAMUNE_GUMMY -> choices(R.string.flow_bubbles, settings.motion,
+                R.string.flow_float, R.string.flow_swirl, R.string.flow_pop)
+            else -> choices(R.string.flow_motion, settings.motion,
+                R.string.flow_bleed, R.string.flow_swirl, R.string.flow_ripples)
+        }
         val strength = choices(R.string.flow_strength, settings.strength, R.string.flow_low,
             R.string.flow_medium, R.string.flow_high)
+        fun updateChoices() {
+            val enabled = inside.isChecked || outside.isChecked
+            motion.isEnabled = enabled
+            strength.isEnabled = enabled
+        }
+        inside.setOnCheckedChangeListener { _, _ -> updateChoices() }
+        outside.setOnCheckedChangeListener { _, _ -> updateChoices() }
+        updateChoices()
         MaterialAlertDialogBuilder(context)
             .setTitle(option.titleRes)
             .setView(android.widget.ScrollView(context).apply { addView(panel) })
