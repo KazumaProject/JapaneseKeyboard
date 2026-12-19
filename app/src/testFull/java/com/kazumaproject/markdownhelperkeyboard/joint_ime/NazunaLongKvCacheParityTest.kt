@@ -257,4 +257,168 @@ class NazunaLongKvCacheParityTest {
             scorer.close()
         }
     }
+
+    private val shortSeed = listOf(
+        "機会を使って作業を進めます",
+        "機械を使って作業を進めます",
+        "奇怪を使って作業を進めます",
+    )
+
+    private val warmSeed = listOf(
+        "機会を使って工場の新しい部品を正確に組み立てる作業を進めます",
+        "機械を使って工場の新しい部品を正確に組み立てる作業を進めます",
+        "奇怪を使って工場の新しい部品を正確に組み立てる作業を進めます",
+    )
+
+    @Test
+    fun growingFromTwoToThreeSpinesPreservesScoresWhenReusingTheThirdSpine() = runBlocking {
+        val gguf = resolveBundledGguf()
+        assumeTrue("Bundled Nazuna GGUF not found", gguf != null)
+        val warm = AiRuntimeProseLmScorer(defaultThreads = 2)
+        val cold = AiRuntimeProseLmScorer(defaultThreads = 2)
+        try {
+            assumeTrue(
+                "Native reranker JNI unavailable on host",
+                runCatching { warm.load(gguf!!.absolutePath, threads = 2) }.getOrDefault(false),
+            )
+            assertTrue(cold.load(gguf!!.absolutePath, threads = 2))
+
+            suspend fun AiRuntimeProseLmScorer.score(input: String, candidates: List<String>): FloatArray {
+                val result = checkNotNull(scoreCandidates("今日は朝から", "", input, candidates, "standard", 5000L))
+                assertTrue(!result.timedOut)
+                assertEquals(candidates.size, result.scores.size)
+                return result.scores
+            }
+
+            // The new third slot must survive cleanup of the temporary decode sequences.
+            warm.score("seed_short", shortSeed.take(2))
+            warm.score("seed_short", shortSeed)
+            val expected = cold.score("seed", warmSeed)
+            val actual = warm.score("seed", warmSeed)
+            for (i in warmSeed.indices) {
+                assertEquals("Score drift for spine $i", expected[i], actual[i], 0.5f)
+            }
+        } finally {
+            warm.close()
+            cold.close()
+        }
+    }
+
+    @Test
+    fun multiSpineCollapseIntoSubtreeChunkingPreservesPrefixAndMatchesColdScores() = runBlocking {
+        val gguf = resolveBundledGguf()
+        assumeTrue("Bundled Nazuna GGUF not found", gguf != null && gguf.isFile)
+
+        val scorer = AiRuntimeProseLmScorer(
+            defaultThreads = 2,
+            preferredMode = ImeRerankerEngine.MODE_AUTO,
+            defaultStyle = "standard",
+        )
+        assumeTrue(
+            "Native reranker JNI unavailable on host",
+            runCatching { scorer.load(gguf!!.absolutePath, threads = 2) }.getOrDefault(false),
+        )
+        val coldScorer = AiRuntimeProseLmScorer(
+            defaultThreads = 2,
+            preferredMode = ImeRerankerEngine.MODE_AUTO,
+            defaultStyle = "standard",
+        )
+        assertTrue(runCatching { coldScorer.load(gguf!!.absolutePath, threads = 2) }.getOrDefault(false))
+
+        try {
+            // 1. Populate multi-spine cache where spine 0 != spine 1:
+            //    Cand 0 ("機会を使って...") goes to spine 0, while higher-scoring Cand 1 ("機械を使って...")
+            //    is persisted into spine 1 (best_pref_sp = 1 on the next call!).
+            val seedRes = scorer.scoreCandidates("今日は朝から", "", "seed", warmSeed, "standard", 5000L)
+            assertNotNull(seedRes)
+            assertTrue(!seedRes!!.timedOut)
+
+            // 2. Now score a large K=24 batch (> 60 uncached trie nodes -> triggers subtree chunking
+            //    fallback AFTER single-spine collapse) whose shared prefix matches spine 1 ("機械を使って...").
+            val sharedFromSpine1 = "機械を使って工場の新しい部品を正確に組み立てる"
+            val largeDisjointTails = listOf(
+                "作業を丁寧に進めていきます",
+                "工程を最初から見直しました",
+                "手順を全員で共有しています",
+                "計画を来週までにまとめます",
+                "資料を会議の前に確認します",
+                "報告を部長へ早めに送ります",
+                "検査を二度に分けて行います",
+                "調整を慎重に繰り返しました",
+                "準備を午前中に終わらせます",
+                "検証を現場で直接実施します",
+                "改善を少しずつ取り入れます",
+                "記録を毎日欠かさず残します",
+                "指導を新人に向けて始めます",
+                "運用を安全に継続しています",
+                "管理を徹底して続けています",
+                "評価を客観的にまとめました",
+                "試作を複数回くり返しました",
+                "設計を大幅に刷新しています",
+                "導入を段階的に進めています",
+                "点検を定期的に実施しました",
+                "修理を専門家に依頼しました",
+                "開発を順調に推進しています",
+                "製造を国内工場で行いました",
+                "出荷を明日中に完了させます",
+            )
+            val largeBatch = largeDisjointTails.map { sharedFromSpine1 + it }
+
+            val warmLarge = scorer.scoreCandidates("今日は朝から", "", "large24", largeBatch, "standard", 5000L)
+            assertNotNull(warmLarge)
+            assertTrue("Warm multi-spine -> subtree chunking must not time out", !warmLarge!!.timedOut)
+            assertEquals(largeBatch.size, warmLarge.scores.size)
+
+            val coldLarge = coldScorer.scoreCandidates("今日は朝から", "", "large24", largeBatch, "standard", 5000L)
+            assertNotNull(coldLarge)
+            assertTrue(!coldLarge!!.timedOut)
+
+            var maxDiffCold = 0f
+            for (i in largeBatch.indices) {
+                val dc = abs(warmLarge.scores[i] - coldLarge.scores[i])
+                if (dc > maxDiffCold) maxDiffCold = dc
+            }
+            val warmOrder = largeBatch.indices.sortedByDescending { warmLarge.scores[it] }
+            val coldOrder = largeBatch.indices.sortedByDescending { coldLarge.scores[it] }
+            // Repeat on the SAME scorer: root_row + seq0 KV are already hot, must match warmLarge bit-for-bit!
+            val warmRepeat = scorer.scoreCandidates("今日は朝から", "", "large24", largeBatch, "standard", 5000L)!!
+            var maxRepeatDiff = 0f
+            for (i in largeBatch.indices) {
+                val diff = abs(warmLarge.scores[i] - warmRepeat.scores[i])
+                if (diff > maxRepeatDiff) maxRepeatDiff = diff
+            }
+            assertTrue("Repeat must match bit-for-bit: maxRepeatDiff=$maxRepeatDiff", maxRepeatDiff < 0.001f)
+            assertEquals("Top-5 ranking must match cold reference", coldOrder.take(5), warmOrder.take(5))
+            // Non-contiguous KV cell reuse after spine-1 promotion changes FP16/F32 attention sum
+            // order by ~1e-7..6e-4, which can flip Q8_K activation rounding boundaries across 6 layers
+            // by <= ~0.7 nats over an 8-token tail without perturbing rankings.
+            assertTrue(
+                "Multi-spine collapse into subtree chunking drifted too far from cold: maxDiffCold=$maxDiffCold",
+                maxDiffCold < 1.0f,
+            )
+
+            // 3. Also test exact-cached-row spine-1 hit (diverging prefix <= 6 tokens, within
+            //    kMaxExtraSpineLogitRows=8) -> 0-token prefix prefill + repeated transitions without leak.
+            assertNotNull(scorer.scoreCandidates("今日は朝から", "", "seed_short", shortSeed, "standard", 5000L))
+            val shortSharedFromSpine1 = "機械を使って"
+            val shortLargeBatch = largeDisjointTails.map { shortSharedFromSpine1 + it }
+            val warmShortLarge = scorer.scoreCandidates("今日は朝から", "", "short_large24", shortLargeBatch, "standard", 5000L)!!
+            val coldShortLarge = coldScorer.scoreCandidates("今日は朝から", "", "short_large24", shortLargeBatch, "standard", 5000L)!!
+            var maxShortDiff = 0f
+            for (i in shortLargeBatch.indices) {
+                val diff = abs(warmShortLarge.scores[i] - coldShortLarge.scores[i])
+                if (diff > maxShortDiff) maxShortDiff = diff
+            }
+            val warmShortOrder = shortLargeBatch.indices.sortedByDescending { warmShortLarge.scores[it] }
+            val coldShortOrder = shortLargeBatch.indices.sortedByDescending { coldShortLarge.scores[it] }
+            assertEquals("Short spine-1 Top-5 ranking must match cold reference", coldShortOrder.take(5), warmShortOrder.take(5))
+            assertTrue(
+                "Exact-row spine-1 collapse into subtree chunking drifted too far: maxShortDiff=$maxShortDiff",
+                maxShortDiff < 0.5f,
+            )
+        } finally {
+            scorer.close()
+            coldScorer.close()
+        }
+    }
 }

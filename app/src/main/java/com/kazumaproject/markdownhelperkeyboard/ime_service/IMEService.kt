@@ -2458,10 +2458,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
             }
         }
+    private data class ChunkLatticeSnapshot(
+        val input: String,
+        val lattice: ChunkLattice,
+    )
     @Volatile
-    private var latestChunkLatticeInput: String = ""
-    @Volatile
-    private var latestChunkLattice: ChunkLattice? = null
+    private var latestChunkLatticeSnapshot: ChunkLatticeSnapshot? = null
     private val kanaTypoCorrectorLock = Any()
     @Volatile
     private var idleMemoryReleaseJob: Job? = null
@@ -2681,6 +2683,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         preservePreEditOnNextSelectionUpdate = null
         romajiConverter?.clear()
         latestBunsetsuConversionSnapshot = null
+        latestChunkLatticeSnapshot = null
         bunsetsuPositionList = emptyList()
         bunsetsuSplitPatterns = emptyList()
         preeditState.clear {
@@ -8913,6 +8916,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         synchronized(kanaTypoCacheLock) {
             kanaTypoCache.clear()
         }
+        latestChunkLatticeSnapshot = null
         if (AppVariantConfig.hasZenz) {
             runCatching { zenzRuntimeClient.close() }
         }
@@ -8960,6 +8964,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             candidateRerankerInstance = CandidateReranker.NO_OP
             current
         }
+        latestChunkLatticeSnapshot = null
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewSelection.publish(null)
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardLayoutInflation.clear(this)
         kanaKanjiEngineLoadJob?.cancel()
@@ -24618,10 +24623,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val startSuggestionClickNum = suggestionClickNum
         val startHighlightIndex = currentHighlightIndex
         if (!candidateReranker.syncEnabled(true)) return
+        if (nazunaDeepConversionRequestToken != startToken || inputString.value != displayInput) return
         candidateReranker.setThreads(appPreference.joint_ime_reranker_threads_preference)
         val rerankerStyle = appPreference.joint_ime_reranker_style_preference
         val (lc, rc) = readRerankerContext(displayInput)
 
+        val deepTargetK = maxOf(appPreference.joint_ime_reranker_max_candidates_preference, 24)
+        val deepExpectedRevision = currentConversionCancelRevision()
         val existingDisplayed = suggestionAdapter?.suggestions.orEmpty()
             .withoutZenzLiveSlot(displayInput)
         val deepQuery = withContext(kanaKanjiConversionDispatcher) {
@@ -24629,14 +24637,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 input = displayInput,
                 mode = CandidateQueryMode.CONVERSION,
                 learnRepository = learnedRepositoryForSuggestion(),
-                minNBestOverride = 16,
+                minNBestOverride = deepTargetK,
                 collectChunkLatticeOverride = displayInput.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH,
+                expectedRevision = deepExpectedRevision,
             )
         }
-        if (inputString.value != displayInput) return
+        if (nazunaDeepConversionRequestToken != startToken || inputString.value != displayInput) return
 
         val beamResult = if (deepQuery.chunkLattice != null) {
-            runCatching {
+            try {
                 candidateReranker.decodeChunkLatticeWithScores(
                     leftContext = lc,
                     rightContext = rc,
@@ -24644,15 +24653,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     style = rerankerStyle,
                     chunkLattice = deepQuery.chunkLattice,
                     timeoutMs = 300L,
+                    expectedRevision = deepExpectedRevision,
                 )
-            }.getOrElse {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
                 BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
             }
         } else {
             BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
         }
         val beamCandidates = beamResult.candidates
-        if (inputString.value != displayInput) return
+        if (nazunaDeepConversionRequestToken != startToken || inputString.value != displayInput) return
 
         val baseCandidates = if (deepQuery.candidates.isNotEmpty()) {
             (existingDisplayed + deepQuery.candidates).distinctBy { it.string }
@@ -24663,13 +24675,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             rawInput = displayInput,
             layerACandidates = baseCandidates,
             layerBVerified = emptyList(),
-            maxPoolSize = 12,
+            maxPoolSize = deepTargetK,
             beamCandidates = beamCandidates,
             learningStrength = learningStrength,
             hasExternalContext = JointCandidateFusion.hasEffectiveExternalContext(lc, rc),
+            maxTrieCharBudget = JointCandidatePoolBuilder.DEEP_TRIE_CHAR_BUDGET,
         )
         val reranked = if (deepPool.size > 1) {
-            runCatching {
+            try {
                 candidateReranker.rerankWithPrecomputedScores(
                     leftContext = lc,
                     rightContext = rc,
@@ -24678,8 +24691,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     candidates = deepPool,
                     precomputedLmScores = beamResult.finalStepLmScores,
                     timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
+                    expectedRevision = deepExpectedRevision,
                 )
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
         } else {
             null
         }
@@ -26265,9 +26283,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !hasStyleSensitiveTopPair &&
             baseDisplayedCandidates.firstOrNull()?.let { it.correctionMask == 0 } == true
 
-        // Single-paint inline Layer C (Option 1): run Nazuna BEFORE drawing the candidate strip
-        // using user-configured threads & K (default threads=2, K=5) so candidates are painted
-        // ONCE in their final order with ZERO post-display rewriting/shuffling.
+        // Single-paint inline Layer C: run optional fast ChunkLattice beam decode (multi-clause
+        // inputs >= 8 chars) + token-budgeted adaptive Nazuna reranking (default K=16) BEFORE
+        // painting the candidate strip so candidates are painted ONCE with zero post-display shuffle.
         val rerankerMaxK = appPreference.joint_ime_reranker_max_candidates_preference
         val rerankerThreads = appPreference.joint_ime_reranker_threads_preference
         if (jointRerankerEnabled) {
@@ -26282,24 +26300,60 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !isZeroContextShortClean &&
             candidateReranker.isReady
         ) {
+            val activeChunkLattice = if (insertString.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH) {
+                latestChunkLatticeSnapshot?.takeIf {
+                    it.input == insertString && it.lattice.hasMultiChunkAmbiguity()
+                }?.lattice
+            } else {
+                null
+            }
+            val inlineBeamResult = if (activeChunkLattice != null) {
+                val res = try {
+                    candidateReranker.decodeChunkLatticeWithScores(
+                        leftContext = lc,
+                        rightContext = rc,
+                        rawInput = insertString,
+                        style = rerankerStyle,
+                        chunkLattice = activeChunkLattice,
+                        timeoutMs = 70L,
+                        expectedRevision = expectedRevision,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
+                }
+                if (!shouldApplyCandidateResult(insertString, token)) {
+                    return null
+                }
+                res
+            } else {
+                BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
+            }
+            val remainingInlineTimeoutMs = (
+                CandidateReranker.INLINE_TIMEOUT_MS - inlineBeamResult.elapsedMs.toLong()
+            ).coerceAtLeast(40L)
             val basePool = JointCandidatePoolBuilder.buildPool(
                 rawInput = insertString,
                 layerACandidates = baseDisplayedCandidates,
                 layerBVerified = resolvedVerified,
                 maxPoolSize = rerankerMaxK,
+                beamCandidates = inlineBeamResult.candidates,
                 learningStrength = learningStrength,
                 hasExternalContext = hasEffectiveContext,
+                maxTrieCharBudget = JointCandidatePoolBuilder.INLINE_TRIE_CHAR_BUDGET,
             )
             if (basePool.size > 1) {
                 candidateReranker.getCachedRerank(lc, rc, insertString, rerankerStyle, basePool)
                     ?: try {
-                        candidateReranker.rerank(
+                        candidateReranker.rerankWithPrecomputedScores(
                             leftContext = lc,
                             rightContext = rc,
                             rawInput = insertString,
                             style = rerankerStyle,
                             candidates = basePool,
-                            timeoutMs = CandidateReranker.INLINE_TIMEOUT_MS,
+                            precomputedLmScores = inlineBeamResult.finalStepLmScores,
+                            timeoutMs = remainingInlineTimeoutMs,
                             expectedRevision = expectedRevision,
                         )
                     } catch (e: CancellationException) {
@@ -28738,6 +28792,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun shouldCollectInlineChunkLattice(
+        input: String,
+        mode: CandidateQueryMode,
+    ): Boolean = isNazunaRerankerActive() &&
+        candidateRerankerInstance?.isReady == true &&
+        currentInputModeForSession == InputMode.ModeJapanese &&
+        currentInputType !in passwordTypes &&
+        mode != CandidateQueryMode.EISUKANA &&
+        stringInTail.get().isEmpty() &&
+        input.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH
+
     private fun maybePrelaunchCoreQuery(
         req: CandidateRefreshRequest,
         input: String,
@@ -28763,11 +28828,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (mode == CandidateQueryMode.EISUKANA) return
         if (canRunBest1LivePreviewFastPath(input, mode)) return
         val learnRepo = learnedRepositoryForSuggestion()
+        val collectLattice = shouldCollectInlineChunkLattice(input, mode)
         val deferred = scope.async(kanaKanjiConversionDispatcher) {
             queryKanaKanjiCore(
                 input = input,
                 mode = mode,
                 learnRepository = learnRepo,
+                collectChunkLatticeOverride = collectLattice,
                 expectedRevision = req.cancelRevision,
             )
         }
@@ -28805,11 +28872,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 pre.deferred.cancel()
             }
         }
+        val collectLattice = shouldCollectInlineChunkLattice(input, mode)
         return withContext(kanaKanjiConversionDispatcher) {
             queryKanaKanjiCore(
                 input = input,
                 mode = mode,
                 learnRepository = learnRepository,
+                collectChunkLatticeOverride = collectLattice,
                 expectedRevision = expectedRevision,
             )
         }
@@ -29155,11 +29224,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private suspend fun queryBunsetsuConversion(input: String): KanaKanjiQueryResult {
         // Query the converter directly: suggestion lookup also mutates the whole-input split state.
+        val minNBest = if (isNazunaRerankerActive()) {
+            maxOf(appPreference.joint_ime_reranker_max_candidates_preference, 24)
+        } else {
+            0
+        }
         val result = withContext(kanaKanjiConversionDispatcher) {
             queryKanaKanjiCore(
                 input = input,
                 mode = CandidateQueryMode.CONVERSION,
                 learnRepository = learnedRepositoryForSuggestion(),
+                minNBestOverride = minNBest,
             )
         }
         val romajiCandidates = if (conversionCandidatesRomajiEnablePreference == true) {
@@ -29238,13 +29313,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val segRight = session.segments.drop(segmentIndex + 1).joinToString("") { it.displayText } +
                 session.tailText + editorRight
             val style = appPreference.joint_ime_reranker_style_preference
+            val segmentMaxPool = maxOf(appPreference.joint_ime_reranker_max_candidates_preference, 24)
             val pool = JointCandidatePoolBuilder.buildPool(
                 rawInput = targetSegment.reading,
                 layerACandidates = candidates,
                 layerBVerified = emptyList(),
-                maxPoolSize = appPreference.joint_ime_reranker_max_candidates_preference,
+                maxPoolSize = segmentMaxPool,
                 learningStrength = learningStrength,
                 hasExternalContext = JointCandidateFusion.hasEffectiveExternalContext(segLeft, segRight),
+                maxTrieCharBudget = JointCandidatePoolBuilder.DEEP_TRIE_CHAR_BUDGET,
             )
             if (pool.size > 1) {
                 val reranked = candidateReranker.getCachedRerank(segLeft, segRight, targetSegment.reading, style, pool)
@@ -37579,7 +37656,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 CandidateRerankerProvider.isSupported &&
                 appPreference.enable_joint_ime_reranker_preference
             ) {
-                maxOf(nBest ?: 4, appPreference.joint_ime_reranker_max_candidates_preference, 8)
+                maxOf(nBest ?: 4, appPreference.joint_ime_reranker_max_candidates_preference, 20)
             } else {
                 nBest ?: 4
             }
@@ -37623,8 +37700,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         FlickLatencyTelemetry.lastSessionQueryNs = sessionQueryDoneNs - sessionQueryStartNs
         FlickLatencyTelemetry.lastResidentExactHit = session.lastResidentExactHit()
         FlickLatencyTelemetry.lastEngineDoneNs = sessionQueryDoneNs
-        latestChunkLatticeInput = input
-        latestChunkLattice = result.chunkLattice
+        if (collectChunkLatticeOverride) {
+            latestChunkLatticeSnapshot = result.chunkLattice?.let { ChunkLatticeSnapshot(input, it) }
+        }
         if (BuildConfig.DEBUG) {
             session.performanceSnapshot()?.let { snapshot ->
                 Timber.d(

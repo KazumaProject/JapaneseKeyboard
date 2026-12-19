@@ -478,22 +478,20 @@
     </string-array>
 
     <string-array name="joint_ime_reranker_max_candidates_entries">
-        <item>@string/joint_ime_reranker_max_candidates_2</item>
-        <item>@string/joint_ime_reranker_max_candidates_3</item>
-        <item>@string/joint_ime_reranker_max_candidates_4</item>
         <item>@string/joint_ime_reranker_max_candidates_5</item>
-        <item>@string/joint_ime_reranker_max_candidates_6</item>
         <item>@string/joint_ime_reranker_max_candidates_8</item>
-        <item>@string/joint_ime_reranker_max_candidates_10</item>
+        <item>@string/joint_ime_reranker_max_candidates_12</item>
+        <item>@string/joint_ime_reranker_max_candidates_16</item>
+        <item>@string/joint_ime_reranker_max_candidates_24</item>
+        <item>@string/joint_ime_reranker_max_candidates_32</item>
     </string-array>
 
     <string-array name="joint_ime_reranker_max_candidates_values">
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
         <item>5</item>
-        <item>6</item>
         <item>8</item>
-        <item>10</item>
+        <item>12</item>
+        <item>16</item>
+        <item>24</item>
+        <item>32</item>
     </string-array>
 </resources>

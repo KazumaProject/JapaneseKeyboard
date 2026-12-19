@@ -36,6 +36,9 @@ class NazunaLifecycleLeakRegressionTest {
         val duplicateUnloads = AtomicInteger(0)
         val loadCalls = AtomicInteger(0)
         val effectiveModeCalls = AtomicInteger(0)
+        val scoreCalls = AtomicInteger(0)
+        @Volatile var failNextScoreWithNull: Boolean = false
+        val observedExpectedRevisions: MutableList<Long> = Collections.synchronizedList(ArrayList())
 
         override fun load(ggufPath: String, threads: Int, mode: Int, defaultStyle: String): Long {
             loadCalls.incrementAndGet()
@@ -66,7 +69,19 @@ class NazunaLifecycleLeakRegressionTest {
             timeoutMs: Double,
             style: String,
             expectedRevision: Long,
-        ): ImeRerankerEngine.NativeScoreOutput? = null
+        ): ImeRerankerEngine.NativeScoreOutput? {
+            scoreCalls.incrementAndGet()
+            observedExpectedRevisions.add(expectedRevision)
+            if (failNextScoreWithNull) {
+                failNextScoreWithNull = false
+                return null
+            }
+            return ImeRerankerEngine.NativeScoreOutput(
+                scores = FloatArray(candidates.size) { -2.0f - it * 0.5f },
+                elapsedMs = 1.0,
+                timedOut = false,
+            )
+        }
 
         override fun unload(handle: Long) {
             unloadedHandles.add(handle)
@@ -387,5 +402,142 @@ class NazunaLifecycleLeakRegressionTest {
             singleThread.shutdownNow()
             reranker.close()
         }
+    }
+
+    @Test
+    fun beamDecodeCacheHitsOnRepeatAndClearsOnUnloadAndSyncDisable() = runBlocking {
+        val bridge = FakeNativeBridge()
+        val scorer = AiRuntimeProseLmScorer(
+            defaultThreads = 2,
+            nativeBridge = bridge,
+            skipFileCheckForTest = true,
+        )
+        val virtualFile = File("/virtual/nazuna_beam_cache.gguf")
+        val mockPrefs = Mockito.mock(android.content.SharedPreferences::class.java)
+        Mockito.`when`(mockPrefs.getString(Mockito.anyString(), Mockito.any())).thenReturn("")
+        val mockContext = Mockito.mock(Context::class.java)
+        Mockito.`when`(mockContext.packageName).thenReturn("com.kazumaproject.markdownhelperkeyboard")
+        Mockito.`when`(mockContext.getSharedPreferences(Mockito.anyString(), Mockito.anyInt())).thenReturn(mockPrefs)
+        val mockAssets = Mockito.mock(android.content.res.AssetManager::class.java)
+        Mockito.`when`(mockAssets.list(Mockito.anyString())).thenReturn(emptyArray())
+        Mockito.`when`(mockContext.assets).thenReturn(mockAssets)
+
+        val reranker = CandidateRerankerProvider.createForTest(
+            context = mockContext,
+            scorer = scorer,
+            findModel = { virtualFile },
+            ensureModel = { virtualFile },
+        )
+        try {
+            assertTrue(reranker.syncEnabled(true))
+            val c0 = listOf(
+                com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("機会を", "きかいを", 2000, 1, 1, 0, 0, emptySet(), false, false),
+                com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("機械を", "きかいを", 2100, 1, 1, 0, 0, emptySet(), false, false),
+                com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("奇怪を", "きかいを", 2200, 1, 1, 0, 0, emptySet(), false, false),
+                com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("棋界を", "きかいを", 2300, 1, 1, 0, 0, emptySet(), false, false),
+            )
+            val c1 = listOf(
+                com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("購入します", "こうにゅうします", 2000, 1, 1, 0, 0, emptySet(), false, false),
+                com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate("購入し増す", "こうにゅうします", 2500, 1, 1, 0, 0, emptySet(), false, false),
+            )
+            val lattice = com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice(
+                length = 12,
+                tailPredActive = false,
+                chunks = listOf(c0, c1),
+                bosCosts = intArrayOf(100, 100, 100, 100),
+                eosCosts = intArrayOf(100, 100),
+                boundaryCosts = arrayOf(IntArray(8) { 50 }),
+            )
+
+            // 1. First decode invokes native score and forwards expectedRevision.
+            val first = reranker.decodeChunkLatticeWithScores(
+                leftContext = "工場で",
+                rightContext = "",
+                rawInput = "きかいをこうにゅうします",
+                style = "standard",
+                chunkLattice = lattice,
+                expectedRevision = 77L,
+            )
+            assertTrue(first.candidates.isNotEmpty())
+            val callsAfterFirst = bridge.scoreCalls.get()
+            assertTrue(callsAfterFirst >= 2)
+            assertTrue(bridge.observedExpectedRevisions.all { it == 77L })
+
+            // 2. Identical repeat hits LRU beam cache with 0 native score calls and 0.0ms elapsedMs
+            //    so callers never subtract stale first-run latency from remaining inline timeout.
+            val second = reranker.decodeChunkLatticeWithScores(
+                leftContext = "工場で",
+                rightContext = "",
+                rawInput = "きかいをこうにゅうします",
+                style = "standard",
+                chunkLattice = lattice,
+                expectedRevision = 78L,
+            )
+            assertEquals(first.candidates, second.candidates)
+            assertEquals("Cache hit must report 0.0ms elapsedMs", 0.0, second.elapsedMs, 0.0)
+            assertEquals("Repeat beam decode must hit cache", callsAfterFirst, bridge.scoreCalls.get())
+
+            // 2b. Transient native null/error result must NOT poison beamDecodeCache.
+            reranker.unload()
+            assertTrue(reranker.syncEnabled(true))
+            val callsBeforeTransientFail = bridge.scoreCalls.get()
+            bridge.failNextScoreWithNull = true
+            val failed = reranker.decodeChunkLatticeWithScores(
+                leftContext = "工場で",
+                rightContext = "",
+                rawInput = "きかいをこうにゅうします",
+                style = "standard",
+                chunkLattice = lattice,
+                expectedRevision = 781L,
+            )
+            assertTrue("Transient native error should return empty candidates", failed.candidates.isEmpty())
+            assertFalse("Transient null is not a timeout", failed.timedOut)
+            val callsAfterTransientFail = bridge.scoreCalls.get()
+            assertTrue(callsAfterTransientFail > callsBeforeTransientFail)
+            val retried = reranker.decodeChunkLatticeWithScores(
+                leftContext = "工場で",
+                rightContext = "",
+                rawInput = "きかいをこうにゅうします",
+                style = "standard",
+                chunkLattice = lattice,
+                expectedRevision = 782L,
+            )
+            assertTrue("Retry after transient error must not hit poisoned empty cache", retried.candidates.isNotEmpty())
+            assertTrue(bridge.scoreCalls.get() > callsAfterTransientFail)
+
+            // 3. unload() clears beam cache so subsequent reload + decode re-scores cleanly (no retained entries).
+            val callsBeforeUnload = bridge.scoreCalls.get()
+            reranker.unload()
+            assertTrue(reranker.syncEnabled(true))
+            val third = reranker.decodeChunkLatticeWithScores(
+                leftContext = "工場で",
+                rightContext = "",
+                rawInput = "きかいをこうにゅうします",
+                style = "standard",
+                chunkLattice = lattice,
+                expectedRevision = 79L,
+            )
+            assertTrue(third.candidates.isNotEmpty())
+            assertTrue("Cache must be cleared on unload()", bridge.scoreCalls.get() > callsBeforeUnload)
+
+            // 4. syncEnabled(false) also clears beam cache and releases native handles.
+            val callsBeforeDisable = bridge.scoreCalls.get()
+            assertFalse(reranker.syncEnabled(false))
+            assertTrue(bridge.liveHandles.isEmpty())
+            assertTrue(reranker.syncEnabled(true))
+            reranker.decodeChunkLatticeWithScores(
+                leftContext = "工場で",
+                rightContext = "",
+                rawInput = "きかいをこうにゅうします",
+                style = "standard",
+                chunkLattice = lattice,
+                expectedRevision = 80L,
+            )
+            assertTrue("Cache must be cleared on syncEnabled(false)", bridge.scoreCalls.get() > callsBeforeDisable)
+        } finally {
+            reranker.close()
+        }
+        assertTrue(bridge.liveHandles.isEmpty())
+        assertEquals(0, bridge.duplicateUnloads.get())
     }
 }

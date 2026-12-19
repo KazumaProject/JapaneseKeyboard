@@ -20,23 +20,28 @@ import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerif
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 
 /**
- * Extracts and deduplicates the unified candidate pool (max K=12) across:
+ * Extracts and deduplicates the unified candidate pool (default max K=24, scalable up to 32) across:
  *  - Layer A non-prediction candidates (guaranteed up to [MAX_PER_BUCKET] = 4)
  *  - Layer A Tail Lattice Prediction candidates (guaranteed up to [MAX_PER_BUCKET] = 4)
  *  - Layer B Neural verified candidates (guaranteed up to [MAX_PER_BUCKET] = 4)
+ *  - Phase 1b Nazuna chunk-lattice beam candidates (guaranteed up to [MAX_PER_BUCKET] = 4)
  *
  * Excludes display-only echo/utility candidates (literal hiragana, katakana, half-width katakana,
  * partial, single kanji, emoji, symbols) whose synthetic constant scores (e.g. 6000) would distort
- * z-score normalization; those remain preserved via [mergeRerankedWithRemainder].
+ * scoring; those remain preserved via [mergeRerankedWithRemainder].
  *
- * When a bucket contributes fewer than [MAX_PER_BUCKET] candidates (e.g. no Layer B hits),
- * remaining slots up to [MAX_POOL_SIZE] are filled round-robin from extra Layer A tail & base
- * candidates so homophone variants further down the N-best list still reach Layer C.
+ * When [maxTrieCharBudget] is finite, admission beyond [MIN_GUARANTEED_POOL_SIZE] tracks the exact
+ * incremental non-shared prefix-trie character cost against already-admitted surfaces: short
+ * homophones (16-32 words) and shared-prefix sentences enter freely while completely disjoint long
+ * sentences stay latency-bounded.
  */
 object JointCandidatePoolBuilder {
 
-    const val MAX_POOL_SIZE: Int = 12
+    const val MAX_POOL_SIZE: Int = 24
     const val MAX_PER_BUCKET: Int = 4
+    const val MIN_GUARANTEED_POOL_SIZE: Int = 8
+    const val INLINE_TRIE_CHAR_BUDGET: Int = 64
+    const val DEEP_TRIE_CHAR_BUDGET: Int = 128
 
     private const val SYNTHETIC_KANA_ECHO_SCORE: Int = 6000
     private const val MAX_PER_SKELETON_DIVERSE_PASS: Int = 1
@@ -152,6 +157,7 @@ object JointCandidatePoolBuilder {
         beamCandidates: List<Candidate> = emptyList(),
         learningStrength: LearningStrength = LearningStrength.HIGH,
         hasExternalContext: Boolean = false,
+        maxTrieCharBudget: Int = Int.MAX_VALUE,
     ): List<RerankCandidateInput> {
         if (rawInput.isEmpty() || maxPoolSize <= 0) return emptyList()
 
@@ -230,9 +236,30 @@ object JointCandidatePoolBuilder {
         val bySurface = LinkedHashMap<String, RerankCandidateInput>(maxPoolSize * 2)
         val skeletonCounts = HashMap<String, Int>(maxPoolSize * 2)
         val deferredVariants = ArrayList<RerankCandidateInput>(maxPoolSize * 2)
+        var guaranteedMinSlots = minOf(maxPoolSize, MIN_GUARANTEED_POOL_SIZE)
+        var estimatedTrieChars = 0
+
+        fun incrementalTrieCharDelta(surface: String): Int {
+            // Candidate 0 is the mandatory base spine (hoisted into prefix_tokens by reranker.cpp);
+            // only incremental non-shared branching characters beyond admitted surfaces count toward
+            // the branching budget so long shared-prefix sentences are not prematurely clamped to 8.
+            if (bySurface.isEmpty()) return 0
+            var bestLcp = 0
+            for (admitted in bySurface.keys) {
+                val lim = minOf(surface.length, admitted.length)
+                var i = 0
+                while (i < lim && surface[i] == admitted[i]) i++
+                if (i > bestLcp) bestLcp = i
+            }
+            return (surface.length - bestLcp).coerceAtLeast(1)
+        }
 
         val pinLearnedExact = shouldPinLearnedExactInReranker(learningStrength, hasExternalContext)
-        fun offer(rawItem: RerankCandidateInput, enforceDiversity: Boolean): Boolean {
+        fun offer(
+            rawItem: RerankCandidateInput,
+            enforceDiversity: Boolean,
+            bypassCharBudget: Boolean = false,
+        ): Boolean {
             val item = if (!pinLearnedExact && rawItem.isLearnedExactOnly) {
                 rawItem.copy(isUserOrLearnedExact = false)
             } else {
@@ -241,6 +268,19 @@ object JointCandidatePoolBuilder {
             val existing = bySurface[item.surface]
             if (existing == null) {
                 if (bySurface.size >= maxPoolSize) return false
+                val deltaChars = if (maxTrieCharBudget < Int.MAX_VALUE) {
+                    incrementalTrieCharDelta(item.surface)
+                } else {
+                    0
+                }
+                if (!bypassCharBudget &&
+                    !item.isUserOrLearnedExact &&
+                    maxTrieCharBudget < Int.MAX_VALUE &&
+                    bySurface.size >= guaranteedMinSlots &&
+                    estimatedTrieChars + deltaChars > maxTrieCharBudget
+                ) {
+                    return false
+                }
                 val skel = orthographySkeleton(item.surface)
                 if (enforceDiversity && !item.isUserOrLearnedExact && !item.isStandaloneUnigram) {
                     val count = skeletonCounts[skel] ?: 0
@@ -251,6 +291,7 @@ object JointCandidatePoolBuilder {
                 }
                 bySurface[item.surface] = item
                 skeletonCounts[skel] = (skeletonCounts[skel] ?: 0) + 1
+                estimatedTrieChars += deltaChars
                 return true
             } else {
                 val mergedProtected = existing.isUserOrLearnedExact || item.isUserOrLearnedExact
@@ -334,26 +375,26 @@ object JointCandidatePoolBuilder {
         // clean parse (`きょうはあさからあめがふっていま` -> `今日は朝から雨が降っています`).
         var tailAdded = 0
         if (layerATopIsTail) {
-            if (offer(fromLayerACandidate(rawInput, layerATopCandidate!!, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION), enforceDiversity = true)) {
+            if (offer(fromLayerACandidate(rawInput, layerATopCandidate!!, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION), enforceDiversity = true, bypassCharBudget = true)) {
                 tailAdded++
             }
         }
         var baseAdded = 0
         for (cand in allLayerABase) {
             if (baseAdded >= maxPerBucket || bySurface.size >= pass1CapBeforeLayerB) break
-            if (offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_BASE), enforceDiversity = true)) {
+            if (offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_BASE), enforceDiversity = true, bypassCharBudget = true)) {
                 baseAdded++
             }
         }
         for (cand in allLayerATail) {
             if (tailAdded >= maxPerBucket || bySurface.size >= pass1CapBeforeLayerB) break
-            if (offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION), enforceDiversity = true)) {
+            if (offer(fromLayerACandidate(rawInput, cand, CandidatePoolBucket.LAYER_A_TAIL_PREDICTION), enforceDiversity = true, bypassCharBudget = true)) {
                 tailAdded++
             }
         }
         for (vc in layerB) {
             if (bySurface.size >= maxPoolSize && vc.candidate.string !in bySurface) continue
-            offer(fromLayerBVerified(rawInput, vc), enforceDiversity = true)
+            offer(fromLayerBVerified(rawInput, vc), enforceDiversity = true, bypassCharBudget = true)
         }
         // Admit Phase 1b Nazuna chunk-beam candidates (preserving exact correctionMask bucket so
         // JointCandidateFusion enforces identical clean-input & typo-channel safeguards).
@@ -368,10 +409,13 @@ object JointCandidatePoolBuilder {
             } else {
                 CandidatePoolBucket.LAYER_A_BASE
             }
-            if (offer(fromLayerACandidate(rawInput, cand, bucket), enforceDiversity = true)) {
+            if (offer(fromLayerACandidate(rawInput, cand, bucket), enforceDiversity = true, bypassCharBudget = true)) {
                 beamAdded++
             }
         }
+        // Beam candidates augment the pool and must never evict Layer A rank #5..#8 out of the
+        // guaranteed floor when maxTrieCharBudget is finite.
+        guaranteedMinSlots = minOf(maxPoolSize, MIN_GUARANTEED_POOL_SIZE + beamAdded)
 
         // Pass 2: fill remaining capacity with additional diverse Layer A tail & base candidates.
         if (bySurface.size < maxPoolSize) {

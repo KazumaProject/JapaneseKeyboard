@@ -68,6 +68,58 @@ internal fun syncNazunaThreadsPreference(
     }
 }
 
+internal fun normalizeNazunaMaxCandidatesEntryValue(raw: String?): String {
+    val parsed = raw?.toIntOrNull() ?: return "16"
+    return when {
+        parsed <= 5 -> "5"
+        parsed <= 9 -> "8"
+        parsed <= 13 -> "12"
+        parsed <= 19 -> "16"
+        parsed <= 27 -> "24"
+        else -> "32"
+    }
+}
+
+internal fun syncNazunaMaxCandidatesPreference(
+    preference: ListPreference?,
+    preferences: SharedPreferences,
+) {
+    preference ?: return
+    val defaultValue = "16"
+    preference.setDefaultValue(defaultValue)
+    val stored = runCatching { preferences.getString(preference.key, null) }.getOrNull()
+    if (stored == null) {
+        if (preference.value != defaultValue) {
+            val wasPersistent = preference.isPersistent
+            preference.isPersistent = false
+            preference.value = defaultValue
+            preference.isPersistent = wasPersistent
+        }
+        return
+    }
+    val validValues = preference.entryValues?.map { it.toString() }?.toSet().orEmpty()
+    if (stored in validValues) {
+        if (preference.value != stored) {
+            val wasPersistent = preference.isPersistent
+            preference.isPersistent = false
+            preference.value = stored
+            preference.isPersistent = wasPersistent
+        }
+        return
+    }
+    // Migrate legacy persisted values (e.g. 2, 3, 4, 6, 10 from older releases) to the nearest
+    // valid option so ListPreference never displays "Not set" and AppPreference stays in sync.
+    val normalized = normalizeNazunaMaxCandidatesEntryValue(stored)
+    val effective = if (validValues.isEmpty() || normalized in validValues) normalized else defaultValue
+    preferences.edit().putString(preference.key, effective).apply()
+    if (preference.value != effective) {
+        val wasPersistent = preference.isPersistent
+        preference.isPersistent = false
+        preference.value = effective
+        preference.isPersistent = wasPersistent
+    }
+}
+
 private fun resolveNazunaRerankerSummary(context: Context): String {
     val model = CandidateRerankerProvider.findInstalledModel(context)
     if (model != null) {
@@ -245,9 +297,10 @@ class NazunaPreferenceFragment : CommonPreferenceFragment() {
             isEnabled = rerankOn
             syncNazunaThreadsPreference(this, preferences)
         }
-        findPreference<Preference>("joint_ime_reranker_max_candidates_preference")?.apply {
+        findPreference<ListPreference>("joint_ime_reranker_max_candidates_preference")?.apply {
             conditionVisible = supported
             isEnabled = rerankOn
+            syncNazunaMaxCandidatesPreference(this, preferences)
         }
         findPreference<Preference>("nazuna_model_select_preference")?.apply {
             conditionVisible = supported
@@ -519,9 +572,10 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
             isEnabled = preferences.getBoolean("enable_joint_ime_reranker_preference", true)
             syncNazunaThreadsPreference(this, preferences)
         }
-        findPreference<Preference>("joint_ime_reranker_max_candidates_preference")?.apply {
+        findPreference<ListPreference>("joint_ime_reranker_max_candidates_preference")?.apply {
             conditionVisible = CandidateRerankerProvider.isSupported
             isEnabled = preferences.getBoolean("enable_joint_ime_reranker_preference", true)
+            syncNazunaMaxCandidatesPreference(this, preferences)
         }
         findPreference<Preference>("conversion_key_long_press_ai_conversion_preference")?.apply {
             val nazunaOn = CandidateRerankerProvider.isSupported &&
