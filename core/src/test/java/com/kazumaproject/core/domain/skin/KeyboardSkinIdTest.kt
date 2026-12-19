@@ -5,7 +5,8 @@ import org.junit.Test
 
 class KeyboardSkinIdTest {
     @Test fun onlyTheIllustratedSkinsShareTheDefaultPopupSettings() {
-        val illustrated = setOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)
+        val illustrated = setOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY,
+            KeyboardSkinId.INDIGO_INK, KeyboardSkinId.NIGHT_SAKURA, KeyboardSkinId.JADE_INK)
         for (id in KeyboardSkinId.entries) {
             assertEquals(if (id in illustrated) KeyboardSkinId.DEFAULT else id, id.popupSkinId)
         }

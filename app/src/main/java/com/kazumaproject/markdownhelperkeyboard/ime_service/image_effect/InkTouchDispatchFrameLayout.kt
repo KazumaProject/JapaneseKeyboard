@@ -13,6 +13,18 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
+    private val skinFlow = SkinFlowController(this)
+
+    override fun onDetachedFromWindow() {
+        skinFlow.dismiss()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != View.VISIBLE) skinFlow.dismiss()
+    }
+
     private var keyboardTouchEffectMotionEventListener: ((MotionEvent) -> Unit)? = null
     private var fallbackTouchTarget: View? = null
     private var excludedTouchSequence = false
@@ -66,6 +78,7 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
         if (!suppressTouchEffectMotionEvents) {
             runCatching {
                 keyboardTouchEffectMotionEventListener?.invoke(ev)
+                skinFlow.observe(ev)
             }.onFailure {
                 Timber.w(it, "Keyboard touch effect forwarding failed.")
             }

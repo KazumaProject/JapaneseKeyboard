@@ -33,7 +33,7 @@ class KeyboardSkinRendererTest {
 
     @Test fun natureKeysKeepPressAndFlickFeedbackLocalToTheActiveKey() {
         val backgrounds = mutableListOf<Bitmap>()
-        for (id in listOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)) {
+        for (id in KeyboardSkinId.entries.filter { it.hasFlow }) {
             val skin = requireNotNull(KeyboardSkinRegistry.find(id))
             val backdrop = bitmap(skin.keyboardDrawable(resources), 480, 300)
             assertTrue(backgrounds.none { it.sameAs(backdrop) })

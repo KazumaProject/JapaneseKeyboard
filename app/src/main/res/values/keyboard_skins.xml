@@ -20,4 +20,21 @@
     <string name="keyboard_skin_firefly_night_description">Fireflies drift up from the keys over moonlit water as you lift your finger.</string>
     <string name="keyboard_skin_ramune_gummy">Ramune Gummy</string>
     <string name="keyboard_skin_ramune_gummy_description">Soda-blue gummy keys bounce back when you lift your finger.</string>
+    <string name="flow_effects">Effects</string>
+    <string name="flow_inside">Inside keyboard</string>
+    <string name="flow_outside">Outside keyboard</string>
+    <string name="flow_motion">Motion</string>
+    <string name="flow_strength">Strength</string>
+    <string name="flow_bleed">Bleed</string>
+    <string name="flow_swirl">Swirl</string>
+    <string name="flow_ripples">Ripples</string>
+    <string name="flow_low">Low</string>
+    <string name="flow_medium">Medium</string>
+    <string name="flow_high">High</string>
+    <string name="keyboard_skin_indigo_ink">Indigo Ink</string>
+    <string name="keyboard_skin_indigo_ink_description">Indigo and teal ink bleed together under your fingers.</string>
+    <string name="keyboard_skin_night_sakura">Night Sakura</string>
+    <string name="keyboard_skin_night_sakura_description">Rose ink swirls across a dark background.</string>
+    <string name="keyboard_skin_jade_ink">Jade Ink</string>
+    <string name="keyboard_skin_jade_ink_description">Jade ripples follow your flicks.</string>
 </resources>
