@@ -25,8 +25,16 @@ object KeyVisualStyleResolver {
      */
     fun resolveSkinKeyRole(
         keyData: KeyData,
-        useModifierSurfaceForSpecialSpaceKeys: Boolean = false
+        useModifierSurfaceForSpecialSpaceKeys: Boolean = false,
+        useActionSurface: Boolean = false,
     ): SkinKeyRole {
+        if (useActionSurface && usesSpecialSurface(keyData)) {
+            when (keyData.action) {
+                KeyAction.Enter, KeyAction.Confirm, KeyAction.NewLine, KeyAction.ForceNewLine ->
+                    return SkinKeyRole.ACTION
+                else -> Unit
+            }
+        }
         val isSpaceAction = when (keyData.action) {
             KeyAction.Space, KeyAction.ForceHalfWidthSpace, KeyAction.ForceFullWidthSpace -> true
             else -> isSpaceConvertToggle(keyData)

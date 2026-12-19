@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.core.ui.skin.PopupDirection
+import com.kazumaproject.core.ui.skin.SkinFlickFeedback
 import com.kazumaproject.core.ui.skin.SkinKeyRole
 import org.junit.Assert.*
 import org.junit.Test
@@ -29,6 +30,31 @@ class KeyboardSkinRendererTest {
     }
 
     @Test fun defaultDelegatesToLegacyRenderer() { assertNull(KeyboardSkinRegistry.find(KeyboardSkinId.DEFAULT)) }
+
+    @Test fun natureKeysKeepPressAndFlickFeedbackLocalToTheActiveKey() {
+        val backgrounds = mutableListOf<Bitmap>()
+        for (id in KeyboardSkinId.entries.filter { it.hasFlow }) {
+            val skin = requireNotNull(KeyboardSkinRegistry.find(id))
+            val backdrop = bitmap(skin.keyboardDrawable(resources), 480, 300)
+            assertTrue(backgrounds.none { it.sameAs(backdrop) })
+            backgrounds.add(backdrop)
+            val key = skin.keyDrawable(resources)
+            val other = requireNotNull(key.constantState).newDrawable().mutate()
+            val idle = bitmap(key)
+            key.state = intArrayOf(android.R.attr.state_pressed)
+            assertFalse(idle.sameAs(bitmap(key)))
+            val feedback = key as SkinFlickFeedback
+            feedback.setFlickDirection(PopupDirection.LEFT)
+            val left = bitmap(key)
+            feedback.setFlickDirection(PopupDirection.TOP)
+            if (id == KeyboardSkinId.RAMUNE_GUMMY) assertFalse(left.sameAs(bitmap(key)))
+            assertTrue(idle.sameAs(bitmap(other)))
+            key.state = intArrayOf()
+            assertFalse(idle.sameAs(bitmap(key)))
+            feedback.setFlickDirection(null)
+            assertTrue(idle.sameAs(bitmap(key)))
+        }
+    }
 
     @Test fun measuredOpaqueColorsAndPressedStatesAreIndependentAcrossKeys() {
         val expected = mapOf(KeyboardSkinId.CUPERTINO_LIGHT to 0xffffffff.toInt(),

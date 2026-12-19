@@ -1,0 +1,114 @@
+package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
+import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SkinFlowViewTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val board = Rect(0, 240, 240, 400)
+    private val bitmap = Bitmap.createBitmap(240, 400, Bitmap.Config.ARGB_8888)
+    private val canvas = Canvas(bitmap)
+    private val pixels = IntArray(bitmap.width * bitmap.height)
+
+    private fun SkinFlowView.frame(ms: Long) {
+        ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
+        bitmap.eraseColor(Color.TRANSPARENT)
+        draw(canvas)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+    }
+
+    private fun visible(from: Int = 0, end: Int = bitmap.height) =
+        (from * bitmap.width until end * bitmap.width).any { Color.alpha(pixels[it]) > 0 }
+
+    @Test fun everyThemeStartsAndEndsClearAndRespectsInsideOnly() {
+        for (id in KeyboardSkinId.entries.filter { it.hasFlow }) {
+            val layer = SkinFlowView(context, SkinFlowSettings(id, outside = false))
+            layer.layout(0, 0, 240, 400)
+            layer.frame(1)
+            assertFalse(id.name, visible())
+            layer.add(120f, 270f, board, true, 3, false)
+            layer.add(120f, 270f, board, false, 3, true)
+            repeat(6) { layer.frame(32) }
+            assertTrue(id.name, visible(board.top))
+            assertFalse(id.name, visible(0, board.top))
+            layer.frame(layer.lifetimeMs)
+            assertFalse(id.name, visible())
+        }
+    }
+
+    @Test fun gummyBubblesWaitForReleaseAndTrackSeparateFingers() {
+        val layer = SkinFlowView(context, SkinFlowSettings(KeyboardSkinId.RAMUNE_GUMMY))
+        layer.layout(0, 0, 240, 400)
+        layer.add(30f, 320f, board, true, 1, false)
+        layer.add(210f, 320f, board, true, 6, false)
+        layer.frame(140)
+        assertFalse(visible())
+        layer.add(210f, 320f, board, false, 6, true)
+        layer.frame(120)
+        assertTrue(pixels.indices.any { it % bitmap.width > 120 && pixels[it] != 0 })
+        assertFalse(pixels.indices.any { it % bitmap.width < 120 && pixels[it] != 0 })
+        layer.add(30f, 320f, board, false, 1, true)
+        layer.frame(120)
+        assertTrue(pixels.indices.any { it % bitmap.width < 120 && pixels[it] != 0 })
+    }
+
+    @Test fun customInkFollowsHorizontalFlicksAndKeepsTheSelectedHue() {
+        for (direction in listOf(-1, 1)) {
+            val layer = SkinFlowView(context, SkinFlowSettings(KeyboardSkinId.INDIGO_INK, inkColor = Color.RED))
+            layer.layout(0, 0, 240, 400)
+            layer.add(120f, 310f, board, true, 1, false)
+            layer.frame(16)
+            for (step in 1..4) {
+                layer.add(120f + direction * 12f * step, 310f, board, false, 1, step == 4)
+                layer.frame(24)
+            }
+            repeat(10) { layer.frame(24) }
+            var mass = 0L
+            var moment = 0L
+            var red = 0L
+            var blue = 0L
+            for ((i, color) in pixels.withIndex()) {
+                val alpha = Color.alpha(color)
+                mass += alpha
+                moment += alpha * (i % bitmap.width - 120)
+                red += alpha * Color.red(color)
+                blue += alpha * Color.blue(color)
+            }
+            assertTrue("Ink must move with the flick", direction * moment > 8 * mass)
+            assertTrue("No residual indigo hue", red > 2 * blue)
+        }
+    }
+
+    @Test fun inkTravelsBeyondTheKeyboardEvenWithInsideDisabled() {
+        val layer = SkinFlowView(context, SkinFlowSettings(KeyboardSkinId.INDIGO_INK, inside = false))
+        layer.layout(0, 0, 240, 400)
+        layer.add(120f, 275f, board, true, 0, false)
+        layer.add(180f, 260f, board, false, 0, true)
+        var crossed = false
+        repeat(80) {
+            layer.frame(40)
+            if (visible(0, board.top)) crossed = true
+            assertFalse(visible(board.top))
+        }
+        assertTrue(crossed)
+        layer.frame(layer.lifetimeMs)
+        assertFalse(visible())
+    }
+}

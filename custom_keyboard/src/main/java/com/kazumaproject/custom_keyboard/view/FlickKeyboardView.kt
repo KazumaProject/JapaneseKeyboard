@@ -42,6 +42,7 @@ import com.google.android.material.R
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.KeyFaceDrawable
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
+import com.kazumaproject.core.ui.skin.SkinKeyRole
 import com.kazumaproject.core.ui.geometry.KeyboardGeometry
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryGroup
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryItem
@@ -205,7 +206,7 @@ class FlickKeyboardView @JvmOverloads constructor(
     private var qwertyPopupStyle = QwertyPopupViewStyleSet(PopupViewStyle(100, 28f), PopupViewStyle(100, 28f))
 
     fun setQwertyPopupSettings(showPreview: Boolean, style: QwertyPopupViewStyleSet) {
-        val normalized = QwertyPopupViewStyleSet(clampPopupStyle(style.keyPreview), clampPopupStyle(style.variation))
+        val normalized = QwertyPopupViewStyleSet(style.keyPreview.clamped(), style.variation.clamped())
         if (showQwertyPreview == showPreview && qwertyPopupStyle == normalized) return
         cancelTrackedTouchState()
         cancelInputControllers()
@@ -545,15 +546,15 @@ class FlickKeyboardView @JvmOverloads constructor(
             cancelInputControllers()
         }
         popupViewStyleSet = FlickPopupViewStyleSet(
-            directional = clampPopupStyle(styleSet.directional),
-            cross = clampPopupStyle(styleSet.cross),
-            standard = clampPopupStyle(styleSet.standard),
-            tfbi = clampPopupStyle(styleSet.tfbi)
+            directional = styleSet.directional.clamped(),
+            cross = styleSet.cross.clamped(),
+            standard = styleSet.standard.clamped(),
+            tfbi = styleSet.tfbi.clamped()
         )
         crossFlickControllers.forEach {
             it.applyPopupViewStyleSet(popupViewStyleSet.directional, popupViewStyleSet.cross)
         }
-        flickControllers.forEach { it.applyPopupViewStyle(popupViewStyleSet.directional) }
+        flickControllers.forEach { it.applyCircularPopupStyle() }
         centerGuideFlickControllers.forEach { it.applyPopupViewStyle(popupViewStyleSet.tfbi) }
         standardFlickControllers.forEach { it.applyPopupViewStyle(popupViewStyleSet.standard) }
         tfbiControllers.forEach { it.applyPopupViewStyle(popupViewStyleSet.tfbi) }
@@ -563,14 +564,24 @@ class FlickKeyboardView @JvmOverloads constructor(
         restoreInputControllersIfNeeded()
     }
 
-    private fun clampPopupStyle(style: PopupViewStyle): PopupViewStyle {
-        return PopupViewStyle(
-            sizeScalePercent = style.sizeScalePercent.coerceIn(50, 200),
-            textSizeSp = style.textSizeSp.coerceIn(8f, 48f),
-            backgroundColor = style.backgroundColor,
-            textColor = style.textColor,
-            skinId = style.skinId
-        )
+    private fun CustomAngleFlickController.applyCircularPopupStyle() {
+        val style = popupViewStyleSet.directional
+        applyPopupViewStyle(style)
+        if (keyboardSkinId == keyboardSkinId.popupSkinId) return
+        val background = style.backgroundColor ?: return
+        val text = style.textColor ?: return
+        val selected = style.selectionColor ?: background
+        setPopupColors(FlickPopupColorTheme(
+            segmentColor = background,
+            segmentHighlightGradientStartColor = selected,
+            segmentHighlightGradientEndColor = selected,
+            centerGradientStartColor = background,
+            centerGradientEndColor = background,
+            centerHighlightGradientStartColor = selected,
+            centerHighlightGradientEndColor = selected,
+            separatorColor = text,
+            textColor = text
+        ))
     }
 
     fun setIndependentMultiTouchEnabled(enabled: Boolean) {
@@ -794,7 +805,7 @@ class FlickKeyboardView @JvmOverloads constructor(
     private fun applyFreeFlickPopupStyle(controller: com.kazumaproject.custom_keyboard.controller.PopupMapInputController) {
         val style = popupViewStyleSet.tfbi
         controller.applyPopupViewStyle(
-            style.copy(skinId = keyboardSkinId,
+            style.copy(skinId = keyboardSkinId.popupSkinId,
                 backgroundColor = style.backgroundColor ?: customKeyColor.takeIf { themeMode == "custom" },
                 textColor = style.textColor ?: customKeyTextColor.takeIf { themeMode == "custom" }),
             customSpecialKeyColor.takeIf { themeMode == "custom" },
@@ -811,8 +822,13 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     private fun resolveKeyVisualPalette(keyData: KeyData): KeyVisualPalette {
         val skin = KeyboardSkinRegistry.find(keyboardSkinId)
-        if (skin != null && skinKeyRole(keyData) == com.kazumaproject.core.ui.skin.SkinKeyRole.SPACE) {
-            return KeyVisualPalette(false, skin.palette.spaceKey, skin.palette.spaceText, skin.palette.pressed)
+        if (skin != null) {
+            val palette = skin.palette
+            when (skinKeyRole(keyData)) {
+                SkinKeyRole.SPACE -> return KeyVisualPalette(false, palette.spaceKey, palette.spaceText, palette.pressed)
+                SkinKeyRole.ACTION -> return KeyVisualPalette(true, palette.actionKey, palette.actionText, palette.pressed)
+                else -> Unit
+            }
         }
         val usesSpecialSurface = KeyVisualStyleResolver.usesSpecialSurface(keyData)
         return if (usesSpecialSurface) {
@@ -832,10 +848,11 @@ class FlickKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun skinKeyRole(keyData: KeyData): com.kazumaproject.core.ui.skin.SkinKeyRole =
+    private fun skinKeyRole(keyData: KeyData): SkinKeyRole =
         KeyVisualStyleResolver.resolveSkinKeyRole(
             keyData,
-            useModifierSurfaceForSpecialSpaceKeys = keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC
+            useModifierSurfaceForSpecialSpaceKeys = keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC,
+            useActionSurface = KeyboardSkinRegistry.find(keyboardSkinId)?.hasActionKey == true
         )
 
     private fun defaultKeyBackgroundDrawable(keyData: KeyData, isDarkTheme: Boolean): Drawable? {
@@ -2014,7 +2031,7 @@ class FlickKeyboardView @JvmOverloads constructor(
                         }
 
                         setPopupColors(dynamicColorTheme)
-                        applyPopupViewStyle(popupViewStyleSet.directional)
+                        applyCircularPopupStyle()
 
                         this.listener = object : CustomAngleFlickController.FlickListener {
                             override fun onPress(action: FlickAction?) {
@@ -2379,6 +2396,7 @@ class FlickKeyboardView @JvmOverloads constructor(
                             )
 
                             segmentedDrawable = SegmentedBackgroundDrawable(
+                                skinFeedback = neumorphDrawable as? com.kazumaproject.core.ui.skin.SkinFlickFeedback,
                                 label = label,
                                 baseColor = Color.TRANSPARENT,
                                 highlightColor = KeyboardSkinRegistry.find(keyboardSkinId)?.palette?.pressed ?: manipulateColor(customKeyColor, 1.2f),

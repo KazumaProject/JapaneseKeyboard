@@ -99,17 +99,15 @@ class TfbiGuidePopupView(context: Context) : View(context), KeyboardFontAware {
     }
 
     fun applyPopupViewStyle(style: PopupViewStyle) {
-        popupStyle = PopupViewStyle(
+        // Free-layout guides can receive a palette ID directly from PopupMapGuideView.
+        popupStyle = style.copy(
             sizeScalePercent = style.sizeScalePercent.coerceIn(50, 200),
-            textSizeSp = style.textSizeSp.coerceIn(8f, 48f),
-            backgroundColor = style.backgroundColor,
-            textColor = style.textColor,
-            skinId = style.skinId
+            textSizeSp = style.textSizeSp.coerceIn(8f, 48f)
         )
         popupBackgroundColor = style.backgroundColor ?: configuredBackgroundColor
-        activeColor = configuredHighlightedColor ?: DEFAULT_ACTIVE_COLOR
+        activeColor = style.selectionColor ?: configuredHighlightedColor ?: DEFAULT_ACTIVE_COLOR
         popupTextColor = style.textColor ?: configuredTextColor ?: defaultTextColor
-        activeTextColor = readableForeground(activeColor)
+        activeTextColor = popupStyle.selectionTextColor ?: readableForeground(activeColor)
         invalidate()
     }
 
@@ -122,9 +120,9 @@ class TfbiGuidePopupView(context: Context) : View(context), KeyboardFontAware {
         configuredHighlightedColor = highlightedBackgroundColor
         configuredTextColor = textColor
         popupBackgroundColor = popupStyle.backgroundColor ?: backgroundColor
-        activeColor = highlightedBackgroundColor
+        activeColor = popupStyle.selectionColor ?: highlightedBackgroundColor
         popupTextColor = popupStyle.textColor ?: textColor
-        activeTextColor = readableForeground(activeColor)
+        activeTextColor = popupStyle.selectionTextColor ?: readableForeground(activeColor)
         invalidate()
     }
 

@@ -36,6 +36,7 @@ import androidx.core.view.isVisible
 import androidx.core.widget.ImageViewCompat
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.textview.MaterialTextView
+import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.KeyFaceDrawable
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
@@ -780,6 +781,11 @@ class GojuonKeyboardView @JvmOverloads constructor(
                     role = spaceConvertStyle.role)
                 ImageViewCompat.setImageTintList(keySpace,
                     ColorStateList.valueOf(spaceConvertStyle.textColor))
+                if (skin.hasActionKey) {
+                    keyEnter.background = skin.keyDrawable(resources,
+                        role = com.kazumaproject.core.ui.skin.SkinKeyRole.ACTION)
+                    ImageViewCompat.setImageTintList(keyEnter, ColorStateList.valueOf(skin.palette.actionText))
+                }
             }
 
         }
@@ -1055,20 +1061,30 @@ class GojuonKeyboardView @JvmOverloads constructor(
         applyPopupKeyboardFont()
     }
 
-    @SuppressLint("InflateParams")
+    private var popupStyle: PopupViewStyle? = null
+
+    fun setPopupColors(style: PopupViewStyle?) {
+        popupStyle = style
+        if (themeMode == "custom") setCustomThemePopup()
+    }
+
     private fun setCustomThemePopup() {
-        bubbleViewActive.setBubbleColor(manipulateColor(customSpecialKeyColor, 1.2f))
-        bubbleViewLeft.setBubbleColor(customKeyColor)
-        bubbleViewTop.setBubbleColor(customKeyColor)
-        bubbleViewRight.setBubbleColor(customKeyColor)
-        bubbleViewBottom.setBubbleColor(customKeyColor)
-        bubbleViewCenter.setBubbleColor(customKeyColor)
-        popTextActive.setTextColor(customSpecialKeyTextColor)
-        popTextTop.setTextColor(customKeyTextColor)
-        popTextLeft.setTextColor(customKeyTextColor)
-        popTextRight.setTextColor(customKeyTextColor)
-        popTextBottom.setTextColor(customKeyTextColor)
-        popTextCenter.setTextColor(customKeyTextColor)
+        val style = popupStyle.takeIf { keyboardSkinId.popupSkinId != keyboardSkinId }
+        val background = style?.backgroundColor ?: customKeyColor
+        val text = style?.textColor ?: customKeyTextColor
+        bubbleViewActive.setBubbleColor(style?.selectionColor ?: style?.backgroundColor
+            ?: manipulateColor(customSpecialKeyColor, 1.2f))
+        bubbleViewLeft.setBubbleColor(background)
+        bubbleViewTop.setBubbleColor(background)
+        bubbleViewRight.setBubbleColor(background)
+        bubbleViewBottom.setBubbleColor(background)
+        bubbleViewCenter.setBubbleColor(background)
+        popTextActive.setTextColor(style?.selectionTextColor ?: style?.textColor ?: customSpecialKeyTextColor)
+        popTextTop.setTextColor(text)
+        popTextLeft.setTextColor(text)
+        popTextRight.setTextColor(text)
+        popTextBottom.setTextColor(text)
+        popTextCenter.setTextColor(text)
     }
 
     fun setOnFlickListener(flickListener: FlickListener) {
@@ -1695,7 +1711,7 @@ class GojuonKeyboardView @JvmOverloads constructor(
 
     private fun showLongPressPresentation(guide: View?) {
         if (!independentMultiTouchForCurrentGesture || !longPressPresentationShown) {
-            skinLongPress.show(this, keyboardSkinId, guide)
+            skinLongPress.show(this, keyboardSkinId.popupSkinId, guide)
             longPressPresentationShown = true
         }
     }
@@ -3654,7 +3670,7 @@ class GojuonKeyboardView @JvmOverloads constructor(
                 popupWindowActive.setPopUpWindowFlickTap(
                     context, bubbleViewActive, it
                 )
-                if (keyboardSkinId == KeyboardSkinId.DEFAULT) Blur.applyBlurEffect(this, 8f)
+                if (keyboardSkinId.popupSkinId == KeyboardSkinId.DEFAULT) Blur.applyBlurEffect(this, 8f)
             }
         }
     }

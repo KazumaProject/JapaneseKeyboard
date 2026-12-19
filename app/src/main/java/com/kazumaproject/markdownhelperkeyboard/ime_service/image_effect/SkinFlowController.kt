@@ -1,0 +1,111 @@
+package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
+
+import android.animation.ValueAnimator
+import android.graphics.Rect
+import android.os.Build
+import android.util.SparseArray
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.PopupWindow
+import androidx.preference.PreferenceManager
+import com.kazumaproject.core.R as CoreR
+import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.markdownhelperkeyboard.R
+import kotlin.math.hypot
+
+/** An IME subwindow only. No focus, touch interception or overlay permission. */
+internal class SkinFlowController(private val host: View) {
+    private val prefs by lazy { PreferenceManager.getDefaultSharedPreferences(host.context) }
+    private val points = SparseArray<FloatArray>()
+    private val board = Rect()
+    private val origin = IntArray(2)
+    private var popup: PopupWindow? = null
+    private var flow: SkinFlowView? = null
+    private val clear = Runnable { dismiss() }
+
+    fun dismiss() {
+        host.removeCallbacks(clear)
+        popup?.dismiss()
+        popup = null
+        flow = null
+        points.clear()
+    }
+
+    fun observe(event: MotionEvent) {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_CANCEL) {
+            dismiss()
+            return
+        }
+        if (action == MotionEvent.ACTION_DOWN) {
+            points.clear()
+            val id = KeyboardSkinId.fromPreference(prefs.getString(KeyboardSkinId.PREFERENCE_KEY, null))
+            if (!id.hasFlow || (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled())) {
+                dismiss()
+                return
+            }
+            val settings = SkinFlowSettings.read(prefs, id)
+            host.rootView.setTag(CoreR.id.skin_key_feedback, settings)
+            if (settings != flow?.settings) dismiss()
+            if (!settings.enabled || !host.isAttachedToWindow) return
+            val keys = host.findViewById<View>(R.id.keyboard_background_container)
+                ?: host.findViewById<View>(R.id.floating_keyboard_background_container) ?: host
+            // Split panels scale the body after layout. Use the visible bounds in screen space.
+            if (!keys.getGlobalVisibleRect(board)) return
+            keys.rootView.getLocationOnScreen(origin)
+            board.offset(origin[0], origin[1])
+            if (!board.contains(event.rawX.toInt(), event.rawY.toInt())) return
+            if (flow == null) {
+                val layer = SkinFlowView(host.context, settings) {
+                    if (points.size() == 0) host.post(clear)
+                }
+                val metrics = host.resources.displayMetrics
+                val window = PopupWindow(layer, metrics.widthPixels, metrics.heightPixels, false).apply {
+                    isTouchable = false
+                    isClippingEnabled = false
+                    animationStyle = 0
+                    inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+                }
+                try {
+                    window.showAtLocation(host, Gravity.BOTTOM or Gravity.LEFT, 0, 0)
+                } catch (_: WindowManager.BadTokenException) {
+                    return // The IME was hidden during dispatch.
+                }
+                popup = window
+                flow = layer
+            }
+        }
+        val layer = flow ?: return
+        val index = event.actionIndex
+        // Pointer deltas are local to the body, including on API 24–28 without indexed raw coordinates.
+        val scaleX = host.scaleX
+        val scaleY = host.scaleY
+        val dx = event.rawX - event.x * scaleX
+        val dy = event.rawY - event.y * scaleY
+        for (i in 0 until event.pointerCount) {
+            val id = event.getPointerId(i)
+            val x = event.getX(i) * scaleX + dx
+            val y = event.getY(i) * scaleY + dy
+            val start = i == index && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)
+            if (start) {
+                if (!board.contains(x.toInt(), y.toInt())) continue
+                host.removeCallbacks(clear)
+                points.put(id, floatArrayOf(x, y))
+            }
+            val point = points[id] ?: continue
+            val distance = hypot(x - point[0], y - point[1])
+            val end = i == index && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
+            if (start || end || distance >= 6 * host.resources.displayMetrics.density) {
+                layer.add(x, y, board, start, id, end)
+                point[0] = x
+                point[1] = y
+            }
+            if (end) {
+                points.remove(id)
+                if (points.size() == 0) host.postDelayed(clear, layer.lifetimeMs + 100L)
+            }
+        }
+    }
+}

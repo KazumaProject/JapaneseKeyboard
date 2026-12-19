@@ -24,6 +24,7 @@ import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.data.popup.TfbiFlickStartPositionMode
 import com.kazumaproject.core.data.popup.TfbiPopupPresentationMode
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.standardPopupStyle
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.navigateSafely
 
@@ -388,11 +389,12 @@ private fun Fragment.styleEditorSection(
         val style = currentStyle()
         sizeLabel.second.text = "${style.sizeScalePercent}%"
         textLabel.second.text = String.format("%.1fsp", style.textSizeSp)
+        val previewStyle = AppPreference.keyboardSkin.standardPopupStyle(style.sizeScalePercent, style.textSizeSp) ?: style
         when (preview) {
-            is PopupStylePreviewView -> preview.applyStyle(style)
+            is PopupStylePreviewView -> preview.applyStyle(previewStyle)
             is FlickPopupStylePreviewView -> preview.applyStyle(
                 flickTarget?.previewTarget ?: FlickPopupStylePreviewView.Target.DIRECTIONAL,
-                style
+                previewStyle
             )
         }
         onChanged(style)

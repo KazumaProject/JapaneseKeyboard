@@ -10,6 +10,8 @@ import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import androidx.core.graphics.withClip
 import com.kazumaproject.custom_keyboard.data.FlickDirection
+import com.kazumaproject.custom_keyboard.view.skinDirection
+import com.kazumaproject.core.ui.skin.SkinFlickFeedback
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
 import kotlin.math.roundToInt
@@ -24,7 +26,8 @@ class SegmentedBackgroundDrawable(
     private val textColor: Int,
     private val cornerRadius: Float,
     private val primaryTextSizePx: Float = 60f,
-    private val secondaryTextSizePx: Float = 40f
+    private val secondaryTextSizePx: Float = 40f,
+    private val skinFeedback: SkinFlickFeedback? = null,
 ) : Drawable() {
 
     fun setKeyboardFont(snapshot: KeyboardFontSnapshot) {
@@ -37,6 +40,7 @@ class SegmentedBackgroundDrawable(
         set(value) {
             if (field != value) {
                 field = value
+                skinFeedback?.setFlickDirection(value?.skinDirection())
                 invalidateSelf()
             }
         }
@@ -75,7 +79,7 @@ class SegmentedBackgroundDrawable(
         canvas.drawRoundRect(boundsF, cornerRadius, cornerRadius, backgroundPaint)
 
         // 2. Create and draw the highlight path
-        val highlightPath = getHighlightPath(boundsF)
+        val highlightPath = if (skinFeedback == null) getHighlightPath(boundsF) else null
         if (highlightPath != null) {
             backgroundPaint.color = applyDrawableAlpha(highlightColor)
             // Clipping by the Path maintains the button's rounded corners

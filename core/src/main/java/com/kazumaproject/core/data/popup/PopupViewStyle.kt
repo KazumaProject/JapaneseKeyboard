@@ -2,13 +2,21 @@ package com.kazumaproject.core.data.popup
 
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 
-data class PopupViewStyle(
+data class PopupViewStyle @JvmOverloads constructor(
     val sizeScalePercent: Int,
     val textSizeSp: Float,
     val backgroundColor: Int? = null,
     val textColor: Int? = null,
-    val skinId: KeyboardSkinId = KeyboardSkinId.DEFAULT
-)
+    val skinId: KeyboardSkinId = KeyboardSkinId.DEFAULT,
+    val selectionColor: Int? = null,
+    val selectionTextColor: Int? = null
+) {
+    fun clamped() = copy(
+        sizeScalePercent = sizeScalePercent.coerceIn(50, 200),
+        textSizeSp = textSizeSp.coerceIn(8f, 48f),
+        skinId = skinId.popupSkinId
+    )
+}
 
 data class QwertyPopupViewStyleSet(
     val keyPreview: PopupViewStyle,

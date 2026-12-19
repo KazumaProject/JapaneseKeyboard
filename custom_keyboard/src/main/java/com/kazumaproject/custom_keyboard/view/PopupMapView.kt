@@ -38,11 +38,11 @@ open class PopupMapView(context: Context) : View(context) {
     protected val popupBackgroundColor get() = KeyboardSkinRegistry.find(popupStyle.skinId)?.palette?.key
         ?: popupStyle.backgroundColor ?: MaterialColors.getColor(this, R.attr.colorSurfaceContainerHigh)
     val popupHighlightColor get() = KeyboardSkinRegistry.find(popupStyle.skinId)?.palette?.selection
-        ?: highlightColor ?: MaterialColors.getColor(this, R.attr.colorPrimaryContainer)
+        ?: popupStyle.selectionColor ?: highlightColor ?: MaterialColors.getColor(this, R.attr.colorPrimaryContainer)
     protected val popupTextColor get() = KeyboardSkinRegistry.find(popupStyle.skinId)?.palette?.text
         ?: popupStyle.textColor ?: MaterialColors.getColor(this, R.attr.colorOnSurface)
     protected val popupSelectedTextColor get() = KeyboardSkinRegistry.find(popupStyle.skinId)?.palette?.selectionText
-        ?: popupTextColor
+        ?: popupStyle.selectionTextColor ?: popupTextColor
     protected val popupBorderColor get() = borderColor ?: ColorUtils.setAlphaComponent(popupTextColor, 150)
 
     open fun applyPopupViewStyle(style: PopupViewStyle, highlightColor: Int? = null, borderColor: Int? = null) {
