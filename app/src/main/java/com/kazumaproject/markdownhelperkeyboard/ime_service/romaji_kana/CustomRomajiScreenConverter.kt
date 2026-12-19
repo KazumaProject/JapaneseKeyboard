@@ -7,6 +7,36 @@ class CustomRomajiScreenConverter(
     private val autoN: Boolean = true,
 ) {
     private val maxKeyLength = rules.keys.maxOfOrNull { it.length } ?: 0
+    private val multiCharRulePrefixes: Set<String> = rules.keys
+        .asSequence()
+        .filter { it.length >= 2 }
+        .flatMap { key -> (1 until key.length).asSequence().map { key.substring(0, it) } }
+        .toSet()
+
+    fun convertAppend(existingInput: String, newText: String): String {
+        if (existingInput.isEmpty()) return convert(newText)
+        if (newText.isEmpty()) return existingInput
+
+        val maxCarry = minOf(existingInput.length, maxOf(maxKeyLength - 1, 1))
+        var carryLength = 0
+        for (len in maxCarry downTo 1) {
+            val suffix = existingInput.substring(existingInput.length - len)
+            val singleAscii = if (len == 1) suffix[0].asciiLetter() else null
+            if (
+                suffix in multiCharRulePrefixes ||
+                (singleAscii != null && (
+                    (autoSokuon && singleAscii in SOKUON_CONSONANTS) ||
+                    (autoN && singleAscii == 'n')
+                ))
+            ) {
+                carryLength = len
+                break
+            }
+        }
+        val preservedPrefix = existingInput.dropLast(carryLength)
+        val activeSegment = existingInput.takeLast(carryLength) + newText
+        return preservedPrefix + convert(activeSegment)
+    }
 
     fun convert(text: String): String = buildString {
         var index = 0
