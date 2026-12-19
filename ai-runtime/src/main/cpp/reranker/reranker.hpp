@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -7,10 +8,12 @@
 
 struct llama_model;
 struct llama_context;
-struct llama_batch_ext;
+struct llama_batch;
 struct ggml_threadpool;
 
 namespace ime {
+
+struct RerankerAbortState;
 
 enum class RerankMode : int32_t {
     AUTO = 0,
@@ -23,7 +26,7 @@ struct RerankerOptions {
     int32_t n_gpu_layers = 0;
     int32_t n_ctx = 384;
     int32_t n_batch = 192;
-    int32_t n_seq_max = 12;
+    int32_t n_seq_max = 32;
     int32_t max_seq_len = 192;
     int32_t max_left_chars = 64;
     int32_t max_right_chars = 32;
@@ -108,15 +111,45 @@ public:
     static std::string clip_right_utf8(const std::string & utf8_text, int32_t max_chars);
 
 private:
+    static constexpr int32_t kMaxCachedSpines = 3;
+    static constexpr size_t kMaxExtraSpineLogitRows = 8;
+
+    struct CachedLogitRow {
+        std::vector<float> logits;
+        double lse = 0.0;
+        bool valid = false;
+    };
+
+    struct CachedSpine {
+        std::vector<int32_t> tokens;
+        std::vector<CachedLogitRow> rows;
+        int32_t shared_prefix_len_with_spine0 = 0;
+    };
+
     void ensure_threadpool();
     void retire_threadpool();
     void reap_retired_threadpools();
+    llama_batch * acquire_reusable_batch(int32_t min_tokens, int32_t min_seqs);
+    void free_reusable_batch();
+    void clear_cached_spines();
+    bool score_token_sequences(
+        std::vector<int32_t> & prefix_tokens,
+        std::vector<std::vector<int32_t>> & cand_tokens,
+        float length_penalty,
+        bool allow_hoist_common_prefix,
+        RerankerAbortState & abort_state,
+        bool has_cancel_check,
+        std::vector<float> & out_scores);
 
     llama_model * model_ = nullptr;
     llama_context * ctx_ = nullptr;
-    llama_batch_ext * batch_ = nullptr;
+    llama_batch * reusable_batch_ = nullptr;
+    int32_t reusable_batch_cap_tokens_ = 0;
+    int32_t reusable_batch_cap_seqs_ = 0;
     ggml_threadpool * threadpool_ = nullptr;
     int32_t threadpool_n_threads_ = 0;
+    int32_t threadpool_effective_threads_ = 0;
+    uint64_t threadpool_allowed_mask_ = 0;
     bool threadpool_used_in_compute_ = false;
     // Detached pools whose pointer may still be cached in backend_cpu->context->threadpool
     // until the next llama_decode/llama_process overwrites it or llama_free(ctx_) destroys it.
@@ -127,15 +160,11 @@ private:
     int32_t bos_token_id_ = -1;
     int32_t unk_token_id_ = -1;
     std::vector<int32_t> byte_token_ids_;  // size 256 when byte fallback tokens exist
-    // Persistent seq_id=0 KV-cache state (prefix + candidate 0 spine) for cross-keystroke reuse,
-    // including partial-branch reuse when outlier candidates break all-K common prefix.
-    struct CachedLogitRow {
-        std::vector<float> logits;
-        double lse = 0.0;
-        bool valid = false;
-    };
-    std::vector<int32_t> cached_seq0_tokens_;
-    std::vector<CachedLogitRow> cached_seq0_rows_;
+    std::string cached_style_key_;
+    std::vector<int32_t> cached_style_tokens_;
+    // Persistent multi-spine KV-cache state (seq_id=0..kMaxCachedSpines-1) for cross-keystroke,
+    // Rank-#2 flip, and multi-beam (BunsetsuNazunaBeamDecoder) reuse.
+    std::array<CachedSpine, kMaxCachedSpines> cached_spines_;
 };
 
 }  // namespace ime

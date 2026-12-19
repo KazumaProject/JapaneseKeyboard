@@ -3,7 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.joint_ime
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 
-/** Provenance bucket inside the unified Layer A + Layer B candidate pool (max K=12). */
+/** Provenance bucket inside the unified Layer A + Layer B candidate pool (scalable K up to 32). */
 enum class CandidatePoolBucket {
     LAYER_A_BASE,
     LAYER_A_TAIL_PREDICTION,
@@ -189,6 +189,7 @@ interface CandidateReranker {
         style: String = "",
         chunkLattice: ChunkLattice?,
         timeoutMs: Long = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
+        expectedRevision: Long = 0L,
     ): List<Candidate> = emptyList()
 
     /**
@@ -202,6 +203,7 @@ interface CandidateReranker {
         style: String = "",
         chunkLattice: ChunkLattice?,
         timeoutMs: Long = BunsetsuNazunaBeamDecoder.DEFAULT_TIMEOUT_MS,
+        expectedRevision: Long = 0L,
     ): BunsetsuNazunaBeamDecoder.BeamDecodeResult = BunsetsuNazunaBeamDecoder.BeamDecodeResult(
         candidates = decodeChunkLattice(
             leftContext = leftContext,
@@ -210,6 +212,7 @@ interface CandidateReranker {
             style = style,
             chunkLattice = chunkLattice,
             timeoutMs = timeoutMs,
+            expectedRevision = expectedRevision,
         ),
         elapsedMs = 0.0,
         timedOut = false,
@@ -270,6 +273,12 @@ interface CandidateReranker {
             isProseMode: Boolean,
         ): Boolean {
             if (precomputedSurfaces.isEmpty() || candidateSurfaces.isEmpty()) return false
+            // Native PROSE two-stage right-context evaluation (`k_total >= 12`) returns exact
+            // Stage-2 scores only for the shortlisted subset and approximate fallback scores for
+            // pruned leaves, which must never enter 1-anchor offset calibration.
+            if (isProseMode && clippedRight.isNotEmpty() && precomputedSurfaces.size >= 12) {
+                return false
+            }
             var maxCandBytes = 0
             for (s in precomputedSurfaces) {
                 val b = s.toByteArray(Charsets.UTF_8).size
@@ -483,10 +492,11 @@ class ProseBayesianCandidateReranker(
                 FloatArray(candidates.size) { i -> precomputedLmScores.getValue(surfaces[i]) }
             } else if (reusedIndices.size >= 2) {
                 // `reranker.cpp` hoists each batch's shared token prefix `C` into `prefix_tokens`,
-                // shifting all scores in that batch by `-log P(C | prefix)`. Include one reused
-                // anchor surface in the missing-surfaces batch to measure the exact offset delta
-                // `shift = anchorNew - anchorOld`, preserving every pairwise score delta bit-for-bit.
-                val anchorIdx = reusedIndices[0]
+                // shifting all scores in that batch by `-log P(C | prefix)`. Include the highest-LM
+                // reused anchor surface at index 0 of the missing-surfaces batch (guaranteed to be
+                // exact even if two-stage right-context shortlisting triggers) to measure the exact
+                // offset delta `shift = anchorNew - anchorOld`.
+                val anchorIdx = reusedIndices.maxBy { idx -> precomputedLmScores.getValue(surfaces[idx]) }
                 val anchorSurface = surfaces[anchorIdx]
                 val anchorOld = precomputedLmScores.getValue(anchorSurface)
                 val querySurfaces = ArrayList<String>(missingSurfaces.size + 1).apply {
@@ -593,6 +603,7 @@ class ProseBayesianCandidateReranker(
         style: String,
         chunkLattice: ChunkLattice?,
         timeoutMs: Long,
+        expectedRevision: Long,
     ): List<Candidate> = decodeChunkLatticeWithScores(
         leftContext = leftContext,
         rightContext = rightContext,
@@ -600,6 +611,7 @@ class ProseBayesianCandidateReranker(
         style = style,
         chunkLattice = chunkLattice,
         timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
     ).candidates
 
     override suspend fun decodeChunkLatticeWithScores(
@@ -609,6 +621,7 @@ class ProseBayesianCandidateReranker(
         style: String,
         chunkLattice: ChunkLattice?,
         timeoutMs: Long,
+        expectedRevision: Long,
     ): BunsetsuNazunaBeamDecoder.BeamDecodeResult {
         if (!scorer.isLoaded || chunkLattice == null) {
             return BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
@@ -621,6 +634,7 @@ class ProseBayesianCandidateReranker(
             rawInput = rawInput,
             style = style,
             timeoutMs = timeoutMs,
+            expectedRevision = expectedRevision,
         )
     }
 }

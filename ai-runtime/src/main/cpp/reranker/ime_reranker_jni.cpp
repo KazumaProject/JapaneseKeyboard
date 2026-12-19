@@ -266,6 +266,7 @@ Java_com_kazumaproject_ai_ImeRerankerEngine_nativeUnload(
         g_handles.erase(it);
     }
     if (holder) {
+        holder->cancel_revision.store(INT64_MAX, std::memory_order_relaxed);
         std::lock_guard<std::mutex> lock(holder->mu);
         holder->reranker.unload();
     }

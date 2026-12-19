@@ -194,6 +194,73 @@ class SettingReclassificationTest {
         assertFalse(length.isEnabled)
         assertEquals(10, AppPreference.live_conversion_start_length_preference)
     }
+
+    @Test fun nazunaMaxCandidatesPreferenceDefaultsTo16AndSupportsUpTo32() {
+        assertEquals(16, AppPreference.joint_ime_reranker_max_candidates_preference)
+        for (xml in listOf(R.xml.pref_nazuna, R.xml.pref_conversion_engine)) {
+            val screen = inflate(xml)
+            val pref = screen.findPreference<androidx.preference.ListPreference>("joint_ime_reranker_max_candidates_preference")!!
+            assertEquals("16", pref.value)
+            val values = pref.entryValues.map { it.toString() }
+            assertEquals(listOf("5", "8", "12", "16", "24", "32"), values)
+        }
+        AppPreference.joint_ime_reranker_max_candidates_preference = 24
+        assertEquals(24, AppPreference.joint_ime_reranker_max_candidates_preference)
+        AppPreference.joint_ime_reranker_max_candidates_preference = 99
+        assertEquals(32, AppPreference.joint_ime_reranker_max_candidates_preference)
+        AppPreference.joint_ime_reranker_max_candidates_preference = 1
+        assertEquals(2, AppPreference.joint_ime_reranker_max_candidates_preference)
+    }
+
+    @Test fun syncNazunaMaxCandidatesPreferenceMigratesLegacyValuesWithoutNotSet() {
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        val screen = inflate(R.xml.pref_nazuna)
+        val pref = screen.findPreference<androidx.preference.ListPreference>("joint_ime_reranker_max_candidates_preference")!!
+
+        // 1. When SharedPreferences has no persisted key, sync mirrors default "16" without persisting.
+        prefs.edit().remove("joint_ime_reranker_max_candidates_preference").commit()
+        pref.isPersistent = false
+        pref.value = null
+        pref.isPersistent = true
+        syncNazunaMaxCandidatesPreference(pref, prefs)
+        assertEquals("16", pref.value)
+        assertFalse(
+            "Unset max_candidates preference must not persist default on open",
+            prefs.contains("joint_ime_reranker_max_candidates_preference"),
+        )
+        assertTrue("Entry label must resolve (never Not set)", pref.entry != null)
+
+        // 2. Legacy values from older releases (2, 3, 4, 6, 10) persisted before XML inflation
+        //    would leave ListPreference.entry == null ("Not set"); sync must migrate them cleanly.
+        val legacyExpectations = mapOf(
+            "2" to "5",
+            "3" to "5",
+            "4" to "5",
+            "6" to "8",
+            "10" to "12",
+        )
+        for ((legacy, expected) in legacyExpectations) {
+            prefs.edit().putString("joint_ime_reranker_max_candidates_preference", legacy).commit()
+            val upgradedPref = inflate(R.xml.pref_nazuna)
+                .findPreference<androidx.preference.ListPreference>("joint_ime_reranker_max_candidates_preference")!!
+            assertEquals("Pre-sync inflated legacy value", legacy, upgradedPref.value)
+            assertTrue("Pre-sync legacy value '$legacy' has no matching entry", upgradedPref.entry == null)
+            syncNazunaMaxCandidatesPreference(upgradedPref, prefs)
+            assertEquals("Legacy value '$legacy' must normalize to '$expected'", expected, upgradedPref.value)
+            assertEquals(expected, prefs.getString("joint_ime_reranker_max_candidates_preference", null))
+            assertEquals(expected.toInt(), AppPreference.joint_ime_reranker_max_candidates_preference)
+            assertTrue("Migrated value '$expected' must have a non-null entry", upgradedPref.entry != null)
+        }
+
+        // 3. Valid persisted values (including old default "5") remain untouched.
+        for (valid in listOf("5", "8", "12", "16", "24", "32")) {
+            prefs.edit().putString("joint_ime_reranker_max_candidates_preference", valid).commit()
+            syncNazunaMaxCandidatesPreference(pref, prefs)
+            assertEquals(valid, pref.value)
+            assertEquals(valid, prefs.getString("joint_ime_reranker_max_candidates_preference", null))
+            assertTrue("Valid value '$valid' must have a non-null entry", pref.entry != null)
+        }
+    }
 }
 
 // A search opens the owning screen and highlights the row. Tapping a link there opens its editor.

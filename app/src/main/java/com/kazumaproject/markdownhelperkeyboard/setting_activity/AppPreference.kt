@@ -1117,7 +1117,7 @@ object AppPreference {
         Pair("joint_ime_reranker_threads_preference", defaultNazunaThreads().toString())
 
     private val JOINT_IME_RERANKER_MAX_CANDIDATES =
-        Pair("joint_ime_reranker_max_candidates_preference", "5")
+        Pair("joint_ime_reranker_max_candidates_preference", "16")
 
     private val NAZUNA_CUSTOM_MODEL_PATH =
         Pair("nazuna_custom_model_path_preference", "")
@@ -5545,12 +5545,12 @@ object AppPreference {
                     JOINT_IME_RERANKER_MAX_CANDIDATES.second
                 )?.toIntOrNull()
             }.getOrNull() ?: runCatching {
-                preferences.getInt(JOINT_IME_RERANKER_MAX_CANDIDATES.first, 5)
-            }.getOrNull() ?: 5
-            return parsed.coerceIn(2, 10)
+                preferences.getInt(JOINT_IME_RERANKER_MAX_CANDIDATES.first, 16)
+            }.getOrNull() ?: 16
+            return parsed.coerceIn(2, 32)
         }
         set(value) = preferences.edit {
-            it.putString(JOINT_IME_RERANKER_MAX_CANDIDATES.first, value.coerceIn(2, 10).toString())
+            it.putString(JOINT_IME_RERANKER_MAX_CANDIDATES.first, value.coerceIn(2, 32).toString())
         }
 
     var nazuna_custom_model_path_preference: String

@@ -33,7 +33,7 @@
             app:useSimpleSummaryProvider="true" />
 
         <ListPreference
-            android:defaultValue="5"
+            android:defaultValue="16"
             android:dependency="enable_joint_ime_reranker_preference"
             android:dialogTitle="@string/joint_ime_reranker_max_candidates_preference_title"
             android:entries="@array/joint_ime_reranker_max_candidates_entries"
