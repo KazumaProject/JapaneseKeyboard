@@ -410,6 +410,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.models.SymbolKeyboar
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiScreenConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.PhysicalRomajiPunctuationMapper
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.shouldConvertCustomMultiCharInRomajiMode
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
@@ -772,7 +773,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val before = inputString.value
         val after = when {
             !isDefaultRomajiHenkanMap -> customRomajiScreenConverter?.flush(before) ?: before
-            isCustomRomaji -> romajiConverter?.flush(before)?.first ?: before
+            isCustomRomaji -> romajiConverter?.flushCustomLayout(before) ?: before
             else -> return
         }
         if (after != before) {
@@ -16301,7 +16302,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun flushMorseRomaji() {
         if (!morseRomajiComposition || isHenkan.get()) return
         val before = inputString.value
-        val after = if (isDefaultRomajiHenkanMap) romajiConverter?.flush(before)?.first ?: before
+        val after = if (isDefaultRomajiHenkanMap) romajiConverter?.flushCustomLayout(before) ?: before
             else customRomajiScreenConverter?.flush(before) ?: before
         if (before != after) { _inputString.value = after; setComposingText(after + stringInTail.get(), 1) }
         morseRomajiComposition = false
@@ -16352,9 +16353,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 val converter = romajiConverter ?: return false
                 setCurrentInputModeForSession(InputMode.ModeJapanese)
                 morseRomajiComposition = true
-                val next = inputString.value + output.text
-                _inputString.value = if (isDefaultRomajiHenkanMap) converter.convertCustomLayout(next)
-                    else customRomajiScreenConverter?.convert(next) ?: next
+                val existingInput = inputString.value
+                _inputString.value = if (isDefaultRomajiHenkanMap) {
+                    converter.convertCustomLayoutAppend(existingInput, output.text)
+                } else {
+                    customRomajiScreenConverter?.convertAppend(existingInput, output.text)
+                        ?: (existingInput + output.text)
+                }
             }
             is MorseOutput.LiteralText -> {
                 if (inputString.value.isNotEmpty()) {
@@ -21812,30 +21817,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 if (text.length == 1) {
                                     if (isCustomLayoutRomajiMode) {
                                         if (isHenkan.get()) commitCurrentHenkanForNewInput()
-                                        val insertString = inputString.value
-                                        val sb = StringBuilder()
-                                        romajiConverter?.let { converter ->
-                                            if (!isCustomLayoutShiftPressed && !isCustomLayoutCapLock) {
-                                                sb.append(insertString).append(text)
-                                                if (isDefaultRomajiHenkanMap) {
-                                                    _inputString.update {
-                                                        converter.convertCustomLayout(
-                                                            sb.toString()
-                                                        )
-                                                    }
-                                                } else {
-                                                    _inputString.update {
-                                                        customRomajiScreenConverter?.convert(sb.toString())
-                                                            ?: sb.toString()
-                                                    }
-                                                }
-                                            } else {
-                                                sb.append(insertString).append(shiftedText)
-                                                _inputString.update {
-                                                    sb.toString()
-                                                }
-                                            }
-                                        }
+                                        applyCustomLayoutRomajiInput(
+                                            text = text,
+                                            shiftedText = shiftedText,
+                                            isMultiChar = false
+                                        )
                                     } else {
                                         handleCustomKeyboardText(
                                             shiftedText,
@@ -21851,26 +21837,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     } else {
                                         if (isHenkan.get()) commitCurrentHenkanForNewInput()
                                         if (isCustomLayoutRomajiMode) {
-                                            val insertString = inputString.value
-                                            val sb = StringBuilder()
-                                            sb.append(insertString).append(shiftedText)
-                                            romajiConverter?.let { converter ->
-                                                if (isDefaultRomajiHenkanMap) {
-                                                    _inputString.update {
-                                                        converter.convertCustomLayout(sb.toString())
-                                                    }
-                                                } else {
-                                                    _inputString.update {
-                                                        customRomajiScreenConverter?.convert(sb.toString())
-                                                            ?: sb.toString()
-                                                    }
-                                                }
-                                            }
+                                            applyCustomLayoutRomajiInput(
+                                                text = text,
+                                                shiftedText = shiftedText,
+                                                isMultiChar = true
+                                            )
                                         } else {
                                             val insertString = inputString.value
-                                            val sb = StringBuilder()
-                                            sb.append(insertString).append(shiftedText)
-                                            _inputString.update { sb.toString() }
+                                            _inputString.update { insertString + shiftedText }
                                         }
                                     }
                                 }
@@ -22720,6 +22694,33 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         scheduleCustomToggleFinalize()
+    }
+
+    internal fun applyCustomLayoutRomajiInput(
+        text: String,
+        shiftedText: String,
+        isMultiChar: Boolean,
+    ) {
+        val insertString = inputString.value
+        val isShiftOrCapsActive = isCustomLayoutShiftPressed || isCustomLayoutCapLock
+        val shouldConvert = if (isMultiChar) {
+            shouldConvertCustomMultiCharInRomajiMode(shiftedText, isShiftOrCapsActive)
+        } else {
+            !isShiftOrCapsActive
+        }
+        if (!shouldConvert) {
+            _inputString.update { insertString + shiftedText }
+            return
+        }
+        val inputToConvert = if (isMultiChar) shiftedText else text
+        val nextInput = if (isDefaultRomajiHenkanMap) {
+            romajiConverter?.convertCustomLayoutAppend(insertString, inputToConvert)
+                ?: (insertString + inputToConvert)
+        } else {
+            customRomajiScreenConverter?.convertAppend(insertString, inputToConvert)
+                ?: (insertString + inputToConvert)
+        }
+        _inputString.update { nextInput }
     }
 
     private fun handleCustomKeyboardText(
@@ -28660,10 +28661,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun isCustomRomajiPendingLatinInput(input: String): Boolean =
+    internal fun isCustomRomajiPendingLatinInput(input: String): Boolean =
         qwertyMode.value == TenKeyQWERTYMode.Custom &&
             isCustomLayoutRomajiMode &&
-            input.lastOrNull()?.isLatinAlphabet() == true
+            input.lastOrNull()?.let { it.isLatinAlphabet() || it in 'ａ'..'ｚ' } == true
 
     private fun shouldStartLiveConversion(input: String): Boolean {
         if (isCustomRomajiPendingLatinInput(input)) return false
@@ -38545,7 +38546,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     InputMode.ModeJapanese -> {
                         val insertStringEndWithN = if (isDefaultRomajiHenkanMap) {
                             if (qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode) {
-                                romajiConverter?.flush(insertString)?.first
+                                romajiConverter?.flushCustomLayout(insertString)
                             } else {
                                 romajiConverter?.flushZenkaku(insertString)?.first
                             }
