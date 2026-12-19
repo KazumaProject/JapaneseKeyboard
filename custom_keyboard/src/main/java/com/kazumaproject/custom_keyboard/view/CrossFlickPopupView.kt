@@ -207,8 +207,7 @@ class CrossFlickPopupView(context: Context) : FrameLayout(context), KeyboardFont
     private var colorTheme: FlickPopupColorTheme? = null
     private var highlightedDirection: FlickDirection? = null
     private var popupTextSizeSp: Float = 18f
-    private var popupBackgroundColor: Int? = null
-    private var popupTextColor: Int? = null
+    private var popupStyle = PopupViewStyle(100, 18f)
     private var inputTextTransform: (String) -> String = { it }
 
     init {
@@ -225,8 +224,7 @@ class CrossFlickPopupView(context: Context) : FrameLayout(context), KeyboardFont
     fun applyPopupViewStyle(style: PopupViewStyle) {
         skinId = style.skinId
         popupTextSizeSp = style.textSizeSp.coerceIn(8f, 48f)
-        popupBackgroundColor = style.backgroundColor
-        popupTextColor = style.textColor
+        popupStyle = style
         updateCellTextSizes()
         updateCellColors()
         invalidate()
@@ -256,22 +254,6 @@ class CrossFlickPopupView(context: Context) : FrameLayout(context), KeyboardFont
             val cell = CellView(context).apply {
                 setContent(action, inputTextTransform, keyboardFontSnapshot)
                 applyTextSize(popupTextSizeSp)
-                val theme = colorTheme
-                if (theme != null) {
-                    applyColors(
-                        theme,
-                        direction == highlightedDirection,
-                        popupBackgroundColor,
-                        popupTextColor
-                    )
-                } else {
-                    applyFallbackColors(
-                        context,
-                        direction == highlightedDirection,
-                        popupBackgroundColor,
-                        popupTextColor
-                    )
-                }
             }
             cell.layoutParams = params
             gridLayout.addView(cell)
@@ -308,22 +290,6 @@ class CrossFlickPopupView(context: Context) : FrameLayout(context), KeyboardFont
                 val cell = CellView(context).apply {
                     setContent(action, inputTextTransform, keyboardFontSnapshot)
                     applyTextSize(popupTextSizeSp)
-                    val theme = colorTheme
-                    if (theme != null) {
-                        applyColors(
-                            theme,
-                            direction == highlightedDirection,
-                            popupBackgroundColor,
-                            popupTextColor
-                        )
-                    } else {
-                        applyFallbackColors(
-                            context,
-                            direction == highlightedDirection,
-                            popupBackgroundColor,
-                            popupTextColor
-                        )
-                    }
                 }
                 cell.layoutParams = params
                 gridLayout.addView(cell)
@@ -358,19 +324,22 @@ class CrossFlickPopupView(context: Context) : FrameLayout(context), KeyboardFont
                 return@forEach
             }
             cell.background = cell.backgroundShape
+            val selected = dir == highlightedDirection
+            val background = popupStyle.selectionColor.takeIf { selected } ?: popupStyle.backgroundColor
+            val text = popupStyle.selectionTextColor.takeIf { selected } ?: popupStyle.textColor
             if (theme != null) {
                 cell.applyColors(
                     theme,
-                    dir == highlightedDirection,
-                    popupBackgroundColor,
-                    popupTextColor
+                    selected,
+                    background,
+                    text
                 )
             } else {
                 cell.applyFallbackColors(
                     context,
-                    dir == highlightedDirection,
-                    popupBackgroundColor,
-                    popupTextColor
+                    selected,
+                    background,
+                    text
                 )
             }
         }

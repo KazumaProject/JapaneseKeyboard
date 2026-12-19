@@ -1,12 +1,28 @@
 package com.kazumaproject.custom_keyboard.data
 
 import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
+import com.kazumaproject.core.ui.skin.SkinKeyRole
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyVisualStyleResolverTest {
+
+    @Test
+    fun enterActionsUseAccentOnlyForOptedInSkinsAndSpecialKeys() {
+        val key = KeyboardDefaultLayouts.createNumberLayout().keys.single { it.keyId == "enter_key" }
+        listOf(KeyAction.Enter, KeyAction.Confirm, KeyAction.NewLine, KeyAction.ForceNewLine).forEach { action ->
+            val current = key.copy(action = action)
+            assertEquals(SkinKeyRole.MODIFIER, KeyVisualStyleResolver.resolveSkinKeyRole(current))
+            assertEquals(SkinKeyRole.ACTION, KeyVisualStyleResolver.resolveSkinKeyRole(current, useActionSurface = true))
+            val normal = current.copy(specialKeyColorStyle = SpecialKeyColorStyle.NORMAL)
+            assertEquals(SkinKeyRole.CHARACTER, KeyVisualStyleResolver.resolveSkinKeyRole(normal, useActionSurface = true))
+        }
+        assertEquals(SkinKeyRole.MODIFIER, KeyVisualStyleResolver.resolveSkinKeyRole(
+            key.copy(action = KeyAction.Convert), useActionSurface = true
+        ))
+    }
 
     @Test
     fun specialKeyWithSpecialColorStyleUsesSpecialSurface() {

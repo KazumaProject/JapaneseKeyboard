@@ -3,6 +3,7 @@ package com.kazumaproject.custom_keyboard.controller
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PointF
+import android.graphics.drawable.LayerDrawable
 import android.view.MotionEvent
 import android.view.View
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryMath
@@ -10,6 +11,7 @@ import android.view.ViewConfiguration
 import android.widget.Button
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.ui.skin.AboveKeyFlickPopup
+import com.kazumaproject.core.ui.skin.SkinFlickFeedback
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.domain.flick.FixedGestureSessionConfigSource
 import com.kazumaproject.core.domain.flick.FlickDirection as CoreFlickDirection
@@ -25,6 +27,7 @@ import com.kazumaproject.custom_keyboard.data.KeyIconType
 import com.kazumaproject.custom_keyboard.data.KeyIconBuiltInDrawable
 import com.kazumaproject.custom_keyboard.view.DirectionalKeyPopupView
 import com.kazumaproject.custom_keyboard.view.CrossFlickPopupView
+import com.kazumaproject.custom_keyboard.view.skinDirection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -169,20 +172,8 @@ class CrossFlickInputController(
         directional: PopupViewStyle,
         cross: PopupViewStyle
     ) {
-        directionalPopupStyle = PopupViewStyle(
-            sizeScalePercent = directional.sizeScalePercent.coerceIn(50, 200),
-            textSizeSp = directional.textSizeSp.coerceIn(8f, 48f),
-            backgroundColor = directional.backgroundColor,
-            textColor = directional.textColor,
-            skinId = directional.skinId
-        )
-        crossPopupStyle = PopupViewStyle(
-            sizeScalePercent = cross.sizeScalePercent.coerceIn(50, 200),
-            textSizeSp = cross.textSizeSp.coerceIn(8f, 48f),
-            backgroundColor = cross.backgroundColor,
-            textColor = cross.textColor,
-            skinId = cross.skinId
-        )
+        directionalPopupStyle = directional.clamped()
+        crossPopupStyle = cross.clamped()
         actionPopupViews.values.forEach { it.applyPopupViewStyle(crossPopupStyle) }
         gridPopupView.applyPopupViewStyle(crossPopupStyle)
         invalidateDirectionalPopupCache()
@@ -201,6 +192,7 @@ class CrossFlickInputController(
 
     // コントローラを破棄する。ビューのデタッチやキーボードビューの再構築時に FlickKeyboardView から呼ばれる。
     fun cancel() {
+        clearSkinFeedback()
         longPressJob?.cancel()
         longPressJob = null
         controllerScope.cancel()
@@ -301,6 +293,9 @@ class CrossFlickInputController(
 
                 if (newDirection != currentDirection) {
                     currentDirection = newDirection
+                    if (inputMode == InputMode.TEXT) {
+                        skinFeedback(view)?.setFlickDirection(newDirection.skinDirection())
+                    }
                     if (isLongPressMode) {
                         updateLongPressHighlight(newDirection)
                     } else {
@@ -321,6 +316,7 @@ class CrossFlickInputController(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                clearSkinFeedback()
                 view.isPressed = false
                 longPressJob?.cancel()
                 longPressJob = null
@@ -788,6 +784,16 @@ class CrossFlickInputController(
     // グリッドポップアップ内の対応セルをハイライトする。長押し中の指移動で呼ばれる。
     private fun highlightGrid(direction: FlickDirection) {
         gridPopupView.highlightDirection(direction)
+    }
+
+    private fun skinFeedback(view: View): SkinFlickFeedback? {
+        val background = view.background
+        return (if (background is LayerDrawable && background.numberOfLayers > 0)
+            background.getDrawable(0) else background) as? SkinFlickFeedback
+    }
+
+    private fun clearSkinFeedback() {
+        if (inputMode == InputMode.TEXT) anchorView?.let { skinFeedback(it)?.setFlickDirection(null) }
     }
 
     // グリッドポップアップに渡す表示文字マップを生成する。各方向で longPressTextMap を優先し、なければ textMap を使う。

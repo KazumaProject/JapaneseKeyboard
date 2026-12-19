@@ -4,6 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class KeyboardSkinIdTest {
+    @Test fun onlyTheIllustratedSkinsShareTheDefaultPopupSettings() {
+        val illustrated = setOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)
+        for (id in KeyboardSkinId.entries) {
+            assertEquals(if (id in illustrated) KeyboardSkinId.DEFAULT else id, id.popupSkinId)
+        }
+    }
+
     @Test fun missingOrUnavailableSkinKeepsLegacyKeyboard() {
         listOf(null, "", "removed_skin", "custom", "CUPERTINO_LIGHT").forEach {
             assertEquals(KeyboardSkinId.DEFAULT, KeyboardSkinId.fromPreference(it))
@@ -14,6 +21,6 @@ class KeyboardSkinIdTest {
         KeyboardSkinId.entries.forEach {
             assertEquals(it, KeyboardSkinId.fromPreference(it.preferenceValue))
         }
-        assertEquals(5, KeyboardSkinId.entries.map { it.preferenceValue }.toSet().size)
+        assertEquals(KeyboardSkinId.entries.size, KeyboardSkinId.entries.map { it.preferenceValue }.toSet().size)
     }
 }

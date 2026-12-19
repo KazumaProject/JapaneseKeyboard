@@ -27,7 +27,7 @@ internal class FeverSkin : KeyboardSkin {
     override fun keyDrawable(resources: Resources, qwerty: Boolean, role: SkinKeyRole): Drawable {
         val color = when (role) {
             SkinKeyRole.CHARACTER -> palette.key
-            SkinKeyRole.MODIFIER -> palette.specialKey
+            SkinKeyRole.MODIFIER, SkinKeyRole.ACTION -> palette.specialKey
             SkinKeyRole.SPACE -> palette.spaceKey
         }
         return FeverKeyDrawable(StateListDrawable().apply {
