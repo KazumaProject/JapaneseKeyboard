@@ -1,0 +1,46 @@
+package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
+
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import com.kazumaproject.core.domain.skin.KeyboardSkinId
+
+internal data class SkinFlowSettings(
+    val id: KeyboardSkinId,
+    val inside: Boolean = true,
+    val outside: Boolean = true,
+    val motion: Int = defaultMotion(id),
+    val strength: Int = 1,
+) {
+    val enabled get() = id.hasFlow && (inside || outside)
+
+    fun save(prefs: SharedPreferences) {
+        val key = prefix(id)
+        prefs.edit {
+            putBoolean(key + "inside", inside)
+            putBoolean(key + "outside", outside)
+            putInt(key + "motion", motion)
+            putInt(key + "strength", strength)
+        }
+    }
+
+    companion object {
+        private fun prefix(id: KeyboardSkinId) = "skin_flow_${id.preferenceValue}_"
+
+        private fun defaultMotion(id: KeyboardSkinId) = when (id) {
+            KeyboardSkinId.NIGHT_SAKURA -> 1
+            KeyboardSkinId.JADE_INK -> 2
+            else -> 0
+        }
+
+        fun read(prefs: SharedPreferences, id: KeyboardSkinId): SkinFlowSettings {
+            val key = prefix(id)
+            return SkinFlowSettings(
+                id,
+                prefs.getBoolean(key + "inside", true),
+                prefs.getBoolean(key + "outside", true),
+                prefs.getInt(key + "motion", defaultMotion(id)).coerceIn(0, 2),
+                prefs.getInt(key + "strength", 1).coerceIn(0, 2),
+            )
+        }
+    }
+}

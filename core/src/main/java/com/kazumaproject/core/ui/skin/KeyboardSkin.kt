@@ -86,6 +86,9 @@ object KeyboardSkinRegistry {
         NatureSkin(KeyboardSkinId.SUMIRE_BLOOM),
         NatureSkin(KeyboardSkinId.FIREFLY_NIGHT),
         NatureSkin(KeyboardSkinId.RAMUNE_GUMMY),
+        NatureSkin(KeyboardSkinId.INDIGO_INK),
+        NatureSkin(KeyboardSkinId.NIGHT_SAKURA),
+        NatureSkin(KeyboardSkinId.JADE_INK),
     ).associateBy { it.id }
 
     @JvmStatic fun find(id: KeyboardSkinId): KeyboardSkin? = skins[id]

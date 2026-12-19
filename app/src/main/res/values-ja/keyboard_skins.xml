@@ -20,4 +20,21 @@
     <string name="keyboard_skin_firefly_night_description">月明かりの水辺。キーから指を離すと蛍が舞い上がります。</string>
     <string name="keyboard_skin_ramune_gummy">ラムネグミ</string>
     <string name="keyboard_skin_ramune_gummy_description">ラムネ色のグミのようなキーが、指を離すとぷるんと弾みます。</string>
+    <string name="flow_effects">エフェクト</string>
+    <string name="flow_inside">キーボード内</string>
+    <string name="flow_outside">キーボード外</string>
+    <string name="flow_motion">動き</string>
+    <string name="flow_strength">強さ</string>
+    <string name="flow_bleed">にじみ</string>
+    <string name="flow_swirl">渦</string>
+    <string name="flow_ripples">波紋</string>
+    <string name="flow_low">控えめ</string>
+    <string name="flow_medium">標準</string>
+    <string name="flow_high">強め</string>
+    <string name="keyboard_skin_indigo_ink">藍流し</string>
+    <string name="keyboard_skin_indigo_ink_description">藍と青緑のインクが指先からにじみ、重なって混ざります。</string>
+    <string name="keyboard_skin_night_sakura">夜桜</string>
+    <string name="keyboard_skin_night_sakura_description">夜空に桜色のインクが渦を描きます。</string>
+    <string name="keyboard_skin_jade_ink">翡翠</string>
+    <string name="keyboard_skin_jade_ink_description">翡翠色の波紋がフリックの方向へ広がります。</string>
 </resources>

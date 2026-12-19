@@ -18,6 +18,7 @@ import android.view.animation.LinearInterpolator
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.withSave
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.FIREFLY_NIGHT
+import com.kazumaproject.core.domain.skin.KeyboardSkinId.NIGHT_SAKURA
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.RAMUNE_GUMMY
 import com.kazumaproject.core.domain.skin.KeyboardSkinId.SUMIRE_BLOOM
 
@@ -32,7 +33,7 @@ internal class NatureKeyDrawable(
     private val face = RectF()
     private val outline = Path()
     private val action = role == SkinKeyRole.ACTION
-    private val night = skin.id == FIREFLY_NIGHT
+    private val night = skin.id == FIREFLY_NIGHT || skin.id == NIGHT_SAKURA
     private val gummy = skin.id == RAMUNE_GUMMY
     private val baseColor = with(skin.palette) {
         when (role) {
@@ -87,7 +88,7 @@ internal class NatureKeyDrawable(
         }
         val bottom = when {
             gummy && !action -> ColorUtils.blendARGB(color, 0xff239bd8.toInt(), .28f)
-            night && action -> 0xff70e4d6.toInt()
+            skin.id == FIREFLY_NIGHT && action -> 0xff70e4d6.toInt()
             else -> ColorUtils.blendARGB(color, if (night) Color.BLACK else 0xff7b4bbd.toInt(), .075f)
         }
         return LinearGradient(0f, face.top, 0f, face.bottom, intArrayOf(top, color, bottom),
@@ -122,7 +123,6 @@ internal class NatureKeyDrawable(
         while (owner is Drawable) owner = owner.callback
         val key = owner as? View ?: return
         if (!key.isAttachedToWindow || !key.isShown) return
-        if (role == SkinKeyRole.CHARACTER) NatureRelease.show(key, skin.id, dp)
         if (gummy) {
             spring = ValueAnimator.ofFloat(.11f, -.085f, .035f, -.014f, 0f).apply {
                 duration = 260

@@ -45,6 +45,9 @@ internal class NatureBackdrop(
             KeyboardSkinId.SUMIRE_BLOOM -> colors(0xfff8f2ff, 0xffe8defa, 0xffd2bced)
             KeyboardSkinId.FIREFLY_NIGHT -> colors(0xff162d4a, 0xff0d263c, 0xff09323a)
             KeyboardSkinId.RAMUNE_GUMMY -> colors(0xffd5fbff, 0xffb4f2fc, 0xff87dce8)
+            KeyboardSkinId.INDIGO_INK -> colors(0xfff6f3eb, 0xffb3d4d7, 0xff124668)
+            KeyboardSkinId.NIGHT_SAKURA -> colors(0xff121829, 0xff42243f, 0xff913a66)
+            KeyboardSkinId.JADE_INK -> colors(0xffeff6eb, 0xffb8e0cc, 0xff087464)
             else -> error("Unsupported nature skin $id")
         }
         // Keep the gradient stable on shorter previews.
