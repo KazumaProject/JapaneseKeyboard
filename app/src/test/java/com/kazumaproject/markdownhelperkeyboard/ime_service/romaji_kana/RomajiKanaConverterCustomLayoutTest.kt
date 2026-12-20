@@ -161,8 +161,8 @@ class RomajiKanaConverterCustomLayoutTest {
     }
 
     @Test
-    fun shouldConvertCustomMultiCharInRomajiMode_onlyConvertsUnshiftedLowercaseLatin() {
-        // Multi-char symbol/spacing/punctuation outputs must NOT be routed through romaji conversion
+    fun shouldConvertCustomMultiCharInRomajiMode_allowsGodAzikAndRomajiRulesWhilePreservingLiteralSymbols() {
+        // Multi-char symbol/spacing/punctuation/uppercase/digit/URL outputs must NOT be routed through romaji conversion
         val literalOutputs = listOf(
             "",
             "- ",
@@ -176,21 +176,169 @@ class RomajiKanaConverterCustomLayoutTest {
             "...",
             "---",
             "->",
+            "です",
+            "ます",
             "こんにちは",
             "SHI",
             "Ka",
+            "Ａっ",
             "a1",
+            "a１",
             "a ",
+            "a　",
+            "- [x] ",
+            "-a",
+            "--help",
+            ".git",
+            "[a]",
+            "/usr/bin",
+            "@gmail.com",
+            "www.example.com",
+            "example.jp",
+            "foo/bar",
+            "foo-bar",
+            "（＾o＾）",
+            "（o）",
+            "https://",
+            "a+b",
+            "<!-- -->",
         )
-        for (output in literalOutputs) {
-            assertFalse("Expected literal for [$output]", shouldConvertCustomMultiCharInRomajiMode(output, isShiftOrCapsActive = false))
-            assertFalse("Expected literal with shift for [$output]", shouldConvertCustomMultiCharInRomajiMode(output, isShiftOrCapsActive = true))
+        for ((label, converter) in bothConverters) {
+            for (output in literalOutputs) {
+                assertFalse(
+                    "$label: Expected literal for [$output]",
+                    converter.shouldConvertCustomMultiChar(output, isShiftOrCapsActive = false),
+                )
+                assertFalse(
+                    "$label: Expected literal with shift for [$output]",
+                    converter.shouldConvertCustomMultiChar(output, isShiftOrCapsActive = true),
+                )
+            }
         }
 
-        // Pure lowercase Latin sequences (half- or full-width) convert only when unshifted
-        for (romaji in listOf("ka", "shi", "tsu", "ｋａ", "ｓｈｉ")) {
-            assertTrue("Expected romaji conversion for [$romaji]", shouldConvertCustomMultiCharInRomajiMode(romaji, isShiftOrCapsActive = false))
-            assertFalse("Expected shift to bypass romaji conversion for [$romaji]", shouldConvertCustomMultiCharInRomajiMode(romaji, isShiftOrCapsActive = true))
+        // Pure lowercase Latin, GodAZIK vowel+kana/prolonged-mark chords, and rule-symbol romaji convert only when unshifted
+        val convertibleOutputs = listOf(
+            "ka", "shi", "tsu", "ｋａ", "ｓｈｉ",
+            // All 20 GodAZIK vowel flick multi-char keys
+            "ai", "aっ", "aー", "aん",
+            "ii", "iっ", "iー", "iん",
+            "uu", "uっ", "uー", "uん",
+            "ei", "eっ", "eー", "eん",
+            "ou", "oっ", "oー", "oん",
+            // Full-width lowercase + kana/prolonged mark and Japanese punctuation suffixes
+            "ａっ", "ｕー", "ａん", "a、", "a。", "a！", "a？", "a…", "っa",
+            // Default 312 romaji rules containing ASCII symbols and vowel+punctuation chords
+            "t'i", "t'yu", "t'u", "d'i", "d'yu", "d'u",
+            "z.", "z,", "z-", "z/", "z[", "z]",
+            "a-", "a,", "a.", "t'iー",
+        )
+        for ((label, converter) in bothConverters) {
+            for (romaji in convertibleOutputs) {
+                assertTrue(
+                    "$label: Expected romaji conversion for [$romaji]",
+                    converter.shouldConvertCustomMultiChar(romaji, isShiftOrCapsActive = false),
+                )
+                assertFalse(
+                    "$label: Expected shift to bypass romaji conversion for [$romaji]",
+                    converter.shouldConvertCustomMultiChar(romaji, isShiftOrCapsActive = true),
+                )
+            }
+        }
+
+        // Leading ASCII symbol multi-char key converts only when continuing a valid pending prefix
+        for ((label, converter) in bothConverters) {
+            assertFalse("$label: bare 'yu must stay literal", converter.shouldConvertCustomMultiChar("'yu", false, ""))
+            assertTrue("$label: d + 'yu continues d'yu", converter.shouldConvertCustomMultiChar("'yu", false, "d"))
+            assertTrue("$label: あd + 'yuー continues d'yu", converter.shouldConvertCustomMultiChar("'yuー", false, "あd"))
+            assertFalse("$label: bare .a must stay literal", converter.shouldConvertCustomMultiChar(".a", false, ""))
+            assertTrue("$label: z + .a continues z.", converter.shouldConvertCustomMultiChar(".a", false, "z"))
+        }
+    }
+
+    @Test
+    fun godAzikVowelChords_convertCorrectlyStandaloneAndAfterConsonants() {
+        val vowelRows = listOf(
+            Triple("a", "あ", listOf("ai" to "あい", "aっ" to "あっ", "aー" to "あー", "aん" to "あん")),
+            Triple("i", "い", listOf("ii" to "いい", "iっ" to "いっ", "iー" to "いー", "iん" to "いん")),
+            Triple("u", "う", listOf("uu" to "うう", "uっ" to "うっ", "uー" to "うー", "uん" to "うん")),
+            Triple("e", "え", listOf("ei" to "えい", "eっ" to "えっ", "eー" to "えー", "eん" to "えん")),
+            Triple("o", "お", listOf("ou" to "おう", "oっ" to "おっ", "oー" to "おー", "oん" to "おん")),
+        )
+        val consonantSamples = listOf(
+            Triple("k", "aー", "かー"),
+            Triple("s", "uー", "すー"),
+            Triple("p", "aー", "ぱー"),
+            Triple("j", "aん", "じゃん"),
+            Triple("sh", "iっ", "しっ"),
+            Triple("ch", "oー", "ちょー"),
+            Triple("ky", "uん", "きゅん"),
+            Triple("ts", "uっ", "つっ"),
+            Triple("xts", "uー", "っー"),
+            Triple("n", "aっ", "なっ"),
+            Triple("n", "oん", "のん"),
+            Triple("k", "ei", "けい"),
+            Triple("t", "ou", "とう"),
+        )
+        val customConverter = CustomRomajiScreenConverter(defaultHalfWidthRules, autoSokuon = true, autoN = true)
+
+        for ((label, converter) in bothConverters) {
+            for ((_, _, chords) in vowelRows) {
+                for ((chord, expected) in chords) {
+                    assertTrue("$label: shouldConvert($chord)", converter.shouldConvertCustomMultiChar(chord, false))
+                    assertEquals("$label: standalone($chord)", expected, converter.convertCustomLayoutAppend("", chord))
+                }
+            }
+            for ((prefix, chord, expected) in consonantSamples) {
+                assertTrue("$label: shouldConvert($prefix+$chord)", converter.shouldConvertCustomMultiChar(chord, false, prefix))
+                assertEquals("$label: $prefix+$chord", expected, converter.convertCustomLayoutAppend(prefix, chord))
+            }
+        }
+
+        for ((_, _, chords) in vowelRows) {
+            for ((chord, expected) in chords) {
+                assertTrue("custom: shouldConvert($chord)", customConverter.shouldConvertCustomMultiChar(chord, false))
+                assertEquals("custom: standalone($chord)", expected, customConverter.convertAppend("", chord))
+            }
+        }
+        for ((prefix, chord, expected) in consonantSamples) {
+            assertTrue("custom: shouldConvert($prefix+$chord)", customConverter.shouldConvertCustomMultiChar(chord, false, prefix))
+            assertEquals("custom: $prefix+$chord", expected, customConverter.convertAppend(prefix, chord))
+        }
+    }
+
+    @Test
+    fun customSingleDigitOrCapitalRule_doesNotTurnMixedTextIntoARomajiKey() {
+        val rules = defaultHalfWidthRules + mapOf("1" to ("いち" to 1), "A" to ("えー" to 1))
+        val converter = CustomRomajiScreenConverter(rules)
+        for (literal in listOf("a1", "1a", "Aa", "aA")) {
+            assertFalse(literal, converter.shouldConvertCustomMultiChar(literal, false))
+        }
+    }
+
+    @Test
+    fun customRomajiScreenConverter_supportsAzikStyleSymbolRulesWhileGuardingMarkdownLiterals() {
+        val azikRules = defaultHalfWidthRules + mapOf(
+            ";" to ("っ" to 1),
+            "k;" to ("きん" to 2),
+            "--" to ("―" to 2),
+        )
+        val converter = CustomRomajiScreenConverter(azikRules, autoSokuon = true, autoN = true)
+
+        assertTrue(converter.shouldConvertCustomMultiChar("a;", false))
+        assertEquals("あっ", converter.convertAppend("", "a;"))
+
+        assertTrue(converter.shouldConvertCustomMultiChar("k;", false))
+        assertEquals("きん", converter.convertAppend("", "k;"))
+
+        assertTrue(converter.shouldConvertCustomMultiChar(";a", false))
+        assertEquals("っあ", converter.convertAppend("", ";a"))
+
+        assertTrue(converter.shouldConvertCustomMultiChar("--", false))
+        assertEquals("―", converter.convertAppend("", "--"))
+
+        // Markdown / CLI / URL literals remain untouched even with custom rules active
+        for (literal in listOf("- ", "ｰ ", "* ", "+ ", "[]", "...", "---", "-a", "--help", "@gmail.com", "https://")) {
+            assertFalse("Expected literal [$literal]", converter.shouldConvertCustomMultiChar(literal, false))
         }
     }
 

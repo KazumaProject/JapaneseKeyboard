@@ -391,6 +391,19 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
             .toSet()
     }
 
+    internal fun shouldConvertCustomMultiChar(
+        text: String,
+        isShiftOrCapsActive: Boolean,
+        existingInput: String = "",
+    ): Boolean = shouldConvertCustomMultiCharInRomajiMode(
+        text = text,
+        isShiftOrCapsActive = isShiftOrCapsActive,
+        existingInput = existingInput,
+        ruleKeys = halfWidthRomajiToKana.keys,
+        multiCharRulePrefixes = customLayoutMultiCharPrefixes,
+        maxCarryLength = maxOf(maxKeyLength - 1, 1),
+    )
+
     private fun Char.toRomajiLookupChar(): Char =
         if (this in 'ａ'..'ｚ') (code - 0xFEE0).toChar() else this
 
@@ -685,10 +698,64 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
     }
 }
 
+private fun Char.normalizeFullWidthLowercaseAscii(): Char =
+    if (this in 'ａ'..'ｚ') (code - 0xFEE0).toChar() else this
+
+private fun Char.isAsciiSymbol(): Boolean = this in '!'..'~' && !isLetterOrDigit()
+
+private fun Char.isKanaOrPunctuation(): Boolean =
+    this in 'ぁ'..'ゖ' || this in 'ァ'..'ヺ' || this in "ー、。！？…・"
+
+/**
+ * A multi-character key can be a literal snippet or a romaji chord. Match punctuation
+ * in context: a period in "a." or "z." is intentional, one in "example.com" is not.
+ * A mapped key always takes precedence, including custom rules containing symbols.
+ */
 internal fun shouldConvertCustomMultiCharInRomajiMode(
     text: String,
     isShiftOrCapsActive: Boolean,
+    existingInput: String,
+    ruleKeys: Set<String>,
+    multiCharRulePrefixes: Set<String>,
+    maxCarryLength: Int,
 ): Boolean {
     if (isShiftOrCapsActive || text.isEmpty()) return false
-    return text.all { it in 'a'..'z' || it in 'ａ'..'ｚ' }
+    val lookup = buildString(text.length) {
+        for (ch in text) append(ch.normalizeFullWidthLowercaseAscii())
+    }
+    if (text in ruleKeys || lookup in ruleKeys) return true
+    if (lookup.none { it in 'a'..'z' }) return false
+    if (lookup.all { it in 'a'..'z' || it.isKanaOrPunctuation() }) return true
+
+    val chord = lookup.trim { it.isKanaOrPunctuation() }
+    if (chord in ruleKeys) return true // e.g. t'iー
+
+    // Allow a mapped syllable followed by one mapped punctuation key, e.g. a- or a;.
+    val last = chord.last()
+    if (last.isAsciiSymbol() && last.toString() in ruleKeys && chord.dropLast(1) in ruleKeys) {
+        return true
+    }
+
+    val first = chord.first()
+    val rest = chord.drop(1)
+    if (!first.isAsciiSymbol() || rest.any { it !in 'a'..'z' }) return false
+    // Custom single-symbol shortcuts such as AZIK's ";" can precede a vowel.
+    if (first !in "-~.,[]" && first.toString() in ruleKeys) return true
+
+    // A leading symbol may also complete a pending rule (d + 'yu, z + .a).
+    if (lookup.first() != first) return false
+    fun continuesRule(prefix: String): Boolean {
+        if (prefix !in multiCharRulePrefixes) return false
+        val combined = prefix + chord
+        return combined in ruleKeys || combined in multiCharRulePrefixes ||
+            (prefix + first in ruleKeys && rest in ruleKeys)
+    }
+    for (length in minOf(existingInput.length, maxCarryLength) downTo 1) {
+        val suffix = existingInput.takeLast(length)
+        val normalized = buildString(length) {
+            for (ch in suffix) append(ch.normalizeFullWidthLowercaseAscii())
+        }
+        if (continuesRule(suffix) || (normalized != suffix && continuesRule(normalized))) return true
+    }
+    return false
 }
