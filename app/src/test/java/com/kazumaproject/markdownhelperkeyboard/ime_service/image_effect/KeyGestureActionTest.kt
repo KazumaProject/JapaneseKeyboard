@@ -22,6 +22,7 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.morse_keyboard.MorseControl
 import com.kazumaproject.morse_keyboard.MorseKeyboardView
 import com.kazumaproject.morse_keyboard.R as MorseR
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,18 +72,37 @@ class KeyGestureActionTest {
         return pixels.any { it ushr 24 != 0 }
     }
 
+    private fun morse(id: KeyboardSkinId) = MorseKeyboardView(context).apply {
+        val style = KeyboardVisualStyle.read(context, id)
+        setAppearance(id, style.background, style.key, style.text, style.special, true)
+    }
+
+    private fun MorseKeyboardView.key(label: Int) = descendants.single {
+        it.contentDescription == context.getString(label)
+    }
+
     @Test fun morseDeleteReachesBackToTheDotPadAfterTheOriginalEffectEnds() {
         for (id in skins) {
-            val keyboard = MorseKeyboardView(context)
-            val style = KeyboardVisualStyle.read(context, id)
-            keyboard.setAppearance(id, style.background, style.key, style.text, style.special, true)
-            fun key(label: Int) = keyboard.descendants.single {
-                it.contentDescription == keyboard.context.getString(label)
-            }
-            val frame = render(id, keyboard, 80L, key(MorseR.string.morse_dot),
-                key(MorseControl.DELETE.labelResource))
+            val keyboard = morse(id)
+            val frame = render(id, keyboard, 80L, keyboard.key(MorseR.string.morse_dot),
+                keyboard.key(MorseControl.DELETE.labelResource))
             // The initial dot effect has expired. The delete key is in the bottom row.
             assertTrue("$id should retract from the dot pad", frame.hasInk(0, 75, 200, 130))
+        }
+    }
+
+    @Test fun clearingAnInvalidMorseSignalRetractsInsteadOfFinishingAcrossTheBoard() {
+        for (id in skins) {
+            val keyboard = morse(id)
+            keyboard.restoreSignal("........")
+            assertTrue(keyboard.hasInvalidSignal)
+            val clear = keyboard.key(MorseR.string.morse_clear_signal)
+            val frame = render(id, keyboard, 338L, keyboard.key(MorseR.string.morse_dot), clear)
+            assertTrue("$id should retract", frame.hasInk(0, 0, 270, 280))
+            assertFalse("$id should not sweep across the right edge", frame.hasInk(270, 0, 130, 280))
+            clear.performClick()
+            assertTrue(keyboard.signal.isEmpty())
+            assertFalse(MorseKeyboardView.isDeleteKey(clear))
         }
     }
 
