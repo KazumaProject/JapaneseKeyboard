@@ -1,5 +1,22 @@
 [
   {
+    "versionName": "1.7.199",
+    "versionCode": 990,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.199",
+    "summary": "Fixed undo on custom layouts and candidate selection on the floating keyboard.",
+    "items": [
+      {
+        "type": "fix",
+        "text": "Undoing a deletion in romaji mode now preserves the endings of preset text on custom layouts."
+      },
+      {
+        "type": "fix",
+        "text": "The top-left hide button on the floating keyboard no longer covers candidates or intercepts taps on them."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.198",
     "versionCode": 987,
     "date": "2026-12",
@@ -38,31 +55,6 @@
       {
         "type": "fix",
         "text": "Fixed layout shifts after shortcuts or clipboard previews appeared in the candidate bar. Firefly Night and Ramune Gummy backgrounds now stay in place."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.196",
-    "versionCode": 981,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.196",
-    "summary": "Six new themes bring ink, petals and other effects to your fingertips.",
-    "items": [
-      {
-        "type": "feature",
-        "text": "Choose Indigo Ink, Night Sakura, Jade Ink, Sumire Bloom, Firefly Night or Ramune Gummy in Theme. Adjust the area and intensity of each effect, and customize colors for ink themes."
-      },
-      {
-        "type": "fix",
-        "text": "Custom romaji layouts now preserve symbols such as “…”. Physical keyboards also preserve a final full-width “ｎ” produced by a custom mapping."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed flicker and a disappearing left column during numeric input. Edited number keys now take effect when you resume typing."
-      },
-      {
-        "type": "performance",
-        "text": "In the Full edition, Nazuna can rerank up to 32 candidates with faster scoring. Fixed an issue that could change the ranking when the candidate count changed."
       }
     ]
   }
