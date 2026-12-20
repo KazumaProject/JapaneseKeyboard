@@ -17,6 +17,11 @@ import androidx.core.graphics.PathParser
 import androidx.core.graphics.withSave
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 
+/** Pixel height shared by the empty and populated candidate layouts, anchored at the bottom. */
+interface KeyboardSceneHost {
+    val stableSceneHeight: Int
+}
+
 /** One backdrop spans the keyboard and its candidate strip. */
 internal class NatureBackdrop(
     private val skin: NatureSkin,
@@ -30,13 +35,21 @@ internal class NatureBackdrop(
     private var radius = 0f
     private var unit = 1f
     private var base: Shader? = null
+    private var sceneTop = 0f
 
     override fun onBoundsChange(bounds: Rect) {
         if (bounds.isEmpty) return
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
-        // Keep flowers and bubbles round in portrait, landscape and reduced previews.
-        unit = minOf(density, w / 360f, h / 44f)
+        // Only the clip follows the expanding strip. Keep the gradient and the artwork
+        // in the same coordinate system as the keys, even on the first draw mid-input.
+        val sceneHeight = when (id) {
+            KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY ->
+                (callback as? KeyboardSceneHost)?.stableSceneHeight?.takeIf { it > 0 }?.toFloat() ?: h
+            else -> h
+        }
+        sceneTop = h - sceneHeight
+        unit = minOf(density, w / 360f, sceneHeight / 44f)
         radius = minOf(16f * density, w / 2, h / 2)
         val bottom = if (floating) radius else 0f
         outline.rewind()
@@ -56,7 +69,7 @@ internal class NatureBackdrop(
             else -> error("Unsupported nature skin $id")
         }
         // Keep the gradient stable on shorter previews.
-        val extent = maxOf(h, 240f * unit)
+        val extent = maxOf(sceneHeight, 240f * unit)
         base = LinearGradient(0f, 0f, extent * .35f, extent, colors, null, Shader.TileMode.CLAMP)
     }
 
@@ -74,14 +87,15 @@ internal class NatureBackdrop(
             translate(bounds.left.toFloat(), bounds.top.toFloat())
             clipPath(outline)
             if (layer.alpha < 255 || layer.colorFilter != null) saveLayer(0f, 0f, w, h, layer)
+            translate(0f, sceneTop)
             paint.alpha = 255
             paint.shader = base
-            drawRect(0f, 0f, w, h, paint)
+            drawRect(0f, -sceneTop, w, h - sceneTop, paint)
             paint.shader = null
 
             scale(unit, unit)
             val width = w / unit
-            val height = h / unit
+            val height = (h - sceneTop) / unit
             when (id) {
                 KeyboardSkinId.SUMIRE_BLOOM -> {
                     drawLeaf(width - 38, 0f, -115f, .6f, paint)
