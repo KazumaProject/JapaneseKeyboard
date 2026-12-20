@@ -143,6 +143,57 @@ internal data class CandidateYomiPresentation(
  * The list deliberately uses View rather than InlineContentView so this adapter can still be
  * loaded on Android versions earlier than API 30.
  */
+internal data class CenteredClipboardPreviewLayout(
+    val itemWidthPx: Int,
+    val centerAgainstLeadingWidthPx: Int,
+)
+
+internal fun resolveCenteredClipboardPreviewLayout(
+    stripContentWidthPx: Int,
+    leadingWidthPx: Int,
+    minContentWidthPx: Int,
+): CenteredClipboardPreviewLayout {
+    if (stripContentWidthPx <= 0) {
+        return CenteredClipboardPreviewLayout(
+            itemWidthPx = ViewGroup.LayoutParams.MATCH_PARENT,
+            centerAgainstLeadingWidthPx = 0,
+        )
+    }
+    if (leadingWidthPx <= 0) {
+        return CenteredClipboardPreviewLayout(
+            itemWidthPx = stripContentWidthPx,
+            centerAgainstLeadingWidthPx = 0,
+        )
+    }
+    val remainingWidthPx = (stripContentWidthPx - leadingWidthPx).coerceAtLeast(0)
+    if (remainingWidthPx < minContentWidthPx) {
+        return CenteredClipboardPreviewLayout(
+            itemWidthPx = ViewGroup.LayoutParams.WRAP_CONTENT,
+            centerAgainstLeadingWidthPx = 0,
+        )
+    }
+    return CenteredClipboardPreviewLayout(
+        itemWidthPx = remainingWidthPx,
+        centerAgainstLeadingWidthPx = leadingWidthPx,
+    )
+}
+
+internal fun resolveCenteredClipboardPreviewChildLeft(
+    contentLeft: Int,
+    contentWidth: Int,
+    leadingWidthPx: Int,
+    childWidth: Int,
+    isRtl: Boolean,
+): Int {
+    val maxOffset = (contentWidth - childWidth).coerceAtLeast(0)
+    val desiredOffset = if (isRtl) {
+        (contentWidth + leadingWidthPx - childWidth) / 2
+    } else {
+        (contentWidth - leadingWidthPx - childWidth) / 2
+    }
+    return contentLeft + desiredOffset.coerceIn(0, maxOffset)
+}
+
 internal data class InlineSuggestionStripState(
     val views: List<View> = emptyList(),
     val showInlineSuggestions: Boolean = false,
@@ -215,6 +266,9 @@ class SuggestionAdapter internal constructor(
     companion object {
         private const val FLOATING_VIEW_TYPE_OFFSET = 10000
         private const val DEFAULT_CANDIDATE_DIVIDER_VERTICAL_MARGIN_DP = 18
+        private const val SHORTCUT_ENTRY_WIDTH_DP = 56
+        private const val INLINE_SUGGESTION_TOGGLE_WIDTH_DP = 48
+        private const val MIN_CENTERED_CLIPBOARD_PREVIEW_WIDTH_DP = 120
         const val VIEW_TYPE_EMPTY = 0
         const val VIEW_TYPE_SUGGESTION = 1
         const val VIEW_TYPE_CUSTOM_LAYOUT_PICKER = 2
@@ -260,6 +314,8 @@ class SuggestionAdapter internal constructor(
         QuickActions,
         ShortcutItems,
         ShortcutEntry,
+        ExpandedShortcutEntry,
+        ClipboardPreview,
         InlineSuggestionToggle,
     }
 
@@ -272,7 +328,8 @@ class SuggestionAdapter internal constructor(
 
     internal data class StartAnchorSignature(
         val role: StartAnchorRole,
-        val quickActions: QuickActionsVisibilitySignature? = null
+        val quickActions: QuickActionsVisibilitySignature? = null,
+        val trailingRole: StartAnchorRole? = null,
     )
 
     private sealed class SuggestionDisplayItem {
@@ -346,7 +403,7 @@ class SuggestionAdapter internal constructor(
                     incognitoIconDrawable != null
     }
 
-    private data class ClipboardPreviewState(
+    internal data class ClipboardPreviewState(
         val pasteEnabled: Boolean,
         val clipboardDescriptionShown: Boolean,
         val clipboardText: String,
@@ -354,6 +411,7 @@ class SuggestionAdapter internal constructor(
         val centerInStrip: Boolean,
         val offsetForLeadingShortcutEntry: Boolean,
         val addInlineStartMargin: Boolean,
+        val leadingOccupiedWidthDp: Int = 0,
     ) {
         val hasClipboardPreview: Boolean
             get() = pasteEnabled && (clipboardBitmap != null || clipboardText.isNotBlank())
@@ -607,6 +665,20 @@ class SuggestionAdapter internal constructor(
         inlineViewLayoutListeners.clear()
         inlineSuggestionStripState = InlineSuggestionStripState()
         released = true
+        syncDisplayItems = syncDisplayItems?.map { item ->
+            when (item) {
+                is SuggestionDisplayItem.ClipboardPreviewItem ->
+                    item.copy(state = item.state.copy(clipboardBitmap = null))
+
+                is SuggestionDisplayItem.QuickActionsItem ->
+                    item.copy(state = item.state.copy(incognitoIconDrawable = null))
+
+                else -> item
+            }
+        }
+        lastSubmittedDisplayItems = emptyList()
+        currentContent = CandidateStripContent.Empty
+        clipboardBitmap = null
         onItemClickListener = null
         onItemLongClickListener = null
         onItemHelperIconClickListener = null
@@ -628,10 +700,15 @@ class SuggestionAdapter internal constructor(
      * ★新しい関数: シークレットモードのアイコンを設定します。
      * Drawableがnullでなければアイコンを表示し、nullなら非表示にします。
      */
-    fun setIncognitoIcon(drawable: android.graphics.drawable.Drawable?) {
+    fun setIncognitoIcon(
+        drawable: android.graphics.drawable.Drawable?,
+        rebuild: Boolean = true,
+    ) {
         if (incognitoIconDrawable === drawable) return
         this.incognitoIconDrawable = drawable
-        rebuildDisplayItems()
+        if (rebuild) {
+            rebuildDisplayItems()
+        }
     }
 
     fun setUndoEnabled(enabled: Boolean) {
@@ -863,23 +940,23 @@ class SuggestionAdapter internal constructor(
 
     private val displayListUpdateCallback = object : ListUpdateCallback {
         override fun onInserted(position: Int, count: Int) {
-            if (!released && syncCandidateItems == null) notifyItemRangeInserted(position, count)
+            if (!released && syncDisplayItems == null) notifyItemRangeInserted(position, count)
         }
 
         override fun onRemoved(position: Int, count: Int) {
-            if (!released && syncCandidateItems == null) notifyItemRangeRemoved(position, count)
+            if (!released && syncDisplayItems == null) notifyItemRangeRemoved(position, count)
         }
 
         override fun onMoved(fromPosition: Int, toPosition: Int) {
-            if (!released && syncCandidateItems == null) notifyItemMoved(fromPosition, toPosition)
+            if (!released && syncDisplayItems == null) notifyItemMoved(fromPosition, toPosition)
         }
 
         override fun onChanged(position: Int, count: Int, payload: Any?) {
-            if (!released && syncCandidateItems == null) notifyItemRangeChanged(position, count, payload)
+            if (!released && syncDisplayItems == null) notifyItemRangeChanged(position, count, payload)
         }
     }
 
-    private var syncCandidateItems: List<SuggestionDisplayItem.CandidateItem>? = null
+    private var syncDisplayItems: List<SuggestionDisplayItem>? = null
 
     private val differ = AsyncListDiffer(
         displayListUpdateCallback,
@@ -895,7 +972,7 @@ class SuggestionAdapter internal constructor(
     )
 
     private val displayItems: List<SuggestionDisplayItem>
-        get() = syncCandidateItems ?: differ.currentList
+        get() = syncDisplayItems ?: differ.currentList
 
     var suggestions: List<Candidate>
         get() = candidateSuggestions
@@ -1003,19 +1080,19 @@ class SuggestionAdapter internal constructor(
 
             val newStartAnchorSignature = startAnchorSignatureFor(newItems)
             val generation = ++displayGeneration
-            if (newItems.isNotEmpty() && newItems.all { it is SuggestionDisplayItem.CandidateItem }) {
-                @Suppress("UNCHECKED_CAST")
-                val nextCandidates = newItems as List<SuggestionDisplayItem.CandidateItem>
-                val previousSync = syncCandidateItems
+            if (shouldCommitSynchronously(currentContent, newItems)) {
+                val previousSync = syncDisplayItems
                 if (previousSync != null) {
-                    syncCandidateItems = nextCandidates
-                    dispatchPositionalCandidateUpdates(previousSync, nextCandidates)
+                    syncDisplayItems = newItems
+                    dispatchSyncDisplayItemUpdates(previousSync, newItems)
                 } else {
-                    // Cancel any pending background diff and synchronously clear non-candidate items
-                    // before installing candidates in the same main-thread frame (no extra VSYNC hop).
+                    // Cancel any pending background diff and synchronously clear async items
+                    // before installing the new items in the same main-thread frame.
                     differ.submitList(null)
-                    syncCandidateItems = nextCandidates
-                    notifyItemRangeInserted(0, nextCandidates.size)
+                    syncDisplayItems = newItems
+                    if (newItems.isNotEmpty()) {
+                        notifyItemRangeInserted(0, newItems.size)
+                    }
                 }
                 if (released || generation != displayGeneration) return@measureDebugSection
                 val previousStartAnchorSignature = committedStartAnchorSignature
@@ -1030,9 +1107,9 @@ class SuggestionAdapter internal constructor(
                 }
                 return@measureDebugSection
             }
-            val previousSync = syncCandidateItems
+            val previousSync = syncDisplayItems
             if (previousSync != null) {
-                syncCandidateItems = null
+                syncDisplayItems = null
                 if (previousSync.isNotEmpty()) {
                     notifyItemRangeRemoved(0, previousSync.size)
                 }
@@ -1051,6 +1128,58 @@ class SuggestionAdapter internal constructor(
                 }
             }
         }
+    }
+
+    private fun shouldCommitSynchronously(
+        content: CandidateStripContent,
+        items: List<SuggestionDisplayItem>,
+    ): Boolean {
+        if (inlineSuggestionStripState.showInlineSuggestions &&
+            inlineSuggestionStripState.views.isNotEmpty()
+        ) {
+            return false
+        }
+        if (items.isNotEmpty() && items.all { it is SuggestionDisplayItem.CandidateItem }) {
+            return true
+        }
+        return (content is CandidateStripContent.Candidates && items.isNotEmpty()) ||
+            content is CandidateStripContent.EmptyState ||
+            content is CandidateStripContent.ExpandedShortcutEntry
+    }
+
+    private fun dispatchSyncDisplayItemUpdates(
+        oldItems: List<SuggestionDisplayItem>,
+        newItems: List<SuggestionDisplayItem>,
+    ) {
+        val oldAllCandidates = oldItems.isNotEmpty() && oldItems.all { it is SuggestionDisplayItem.CandidateItem }
+        val newAllCandidates = newItems.isNotEmpty() && newItems.all { it is SuggestionDisplayItem.CandidateItem }
+        if (oldAllCandidates && newAllCandidates) {
+            @Suppress("UNCHECKED_CAST")
+            dispatchPositionalCandidateUpdates(
+                oldItems as List<SuggestionDisplayItem.CandidateItem>,
+                newItems as List<SuggestionDisplayItem.CandidateItem>,
+            )
+            return
+        }
+        if (oldAllCandidates || newAllCandidates) {
+            if (oldItems.isNotEmpty()) {
+                notifyItemRangeRemoved(0, oldItems.size)
+            }
+            if (newItems.isNotEmpty()) {
+                notifyItemRangeInserted(0, newItems.size)
+            }
+            return
+        }
+        val diffResult = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldItems.size
+            override fun getNewListSize(): Int = newItems.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                displayItemCallback.areItemsTheSame(oldItems[oldItemPosition], newItems[newItemPosition])
+
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                displayItemCallback.areContentsTheSame(oldItems[oldItemPosition], newItems[newItemPosition])
+        }, false)
+        diffResult.dispatchUpdatesTo(this)
     }
 
     private fun dispatchPositionalCandidateUpdates(
@@ -1200,6 +1329,9 @@ class SuggestionAdapter internal constructor(
                 add(SuggestionDisplayItem.QuickActionsItem(quickActionsState))
             }
             content.clipboardPreview?.let { preview ->
+                val leadingOccupiedWidthDp =
+                    (if (content.inlineSuggestionToggle != null) INLINE_SUGGESTION_TOGGLE_WIDTH_DP else 0) +
+                        (if (content.showShortcutEntry) SHORTCUT_ENTRY_WIDTH_DP else 0)
                 add(
                     SuggestionDisplayItem.ClipboardPreviewItem(
                         ClipboardPreviewState(
@@ -1210,7 +1342,8 @@ class SuggestionAdapter internal constructor(
                             centerInStrip = content.shouldCenterClipboardPreview(),
                             offsetForLeadingShortcutEntry =
                                 content.shouldOffsetCenteredClipboardPreview(),
-                            addInlineStartMargin = content.shouldAddClipboardPreviewStartMargin()
+                            addInlineStartMargin = content.shouldAddClipboardPreviewStartMargin(),
+                            leadingOccupiedWidthDp = leadingOccupiedWidthDp,
                         )
                     )
                 )
@@ -1358,12 +1491,11 @@ class SuggestionAdapter internal constructor(
         }
 
     private fun startAnchorSignatureFor(items: List<SuggestionDisplayItem>): StartAnchorSignature? {
-        return when (
-            val first = items.firstOrNull {
-                it !is SuggestionDisplayItem.ZeroQueryCloseItem &&
-                    it !is SuggestionDisplayItem.ZeroQueryToggleItem
-            }
-        ) {
+        val visibleItems = items.filter {
+            it !is SuggestionDisplayItem.ZeroQueryCloseItem &&
+                it !is SuggestionDisplayItem.ZeroQueryToggleItem
+        }
+        return when (val first = visibleItems.firstOrNull()) {
             is SuggestionDisplayItem.QuickActionsItem ->
                 StartAnchorSignature(
                     role = StartAnchorRole.QuickActions,
@@ -1376,13 +1508,62 @@ class SuggestionAdapter internal constructor(
                 )
 
             SuggestionDisplayItem.ShortcutEntryItem ->
-                StartAnchorSignature(role = StartAnchorRole.ShortcutEntry)
+                StartAnchorSignature(
+                    role = if (currentContent is CandidateStripContent.ExpandedShortcutEntry) {
+                        StartAnchorRole.ExpandedShortcutEntry
+                    } else {
+                        StartAnchorRole.ShortcutEntry
+                    }
+                )
 
             is SuggestionDisplayItem.ShortcutItem ->
                 StartAnchorSignature(role = StartAnchorRole.ShortcutItems)
 
-            is SuggestionDisplayItem.InlineSuggestionToggleItem ->
-                StartAnchorSignature(role = StartAnchorRole.InlineSuggestionToggle)
+            is SuggestionDisplayItem.ClipboardPreviewItem ->
+                StartAnchorSignature(role = StartAnchorRole.ClipboardPreview)
+
+            is SuggestionDisplayItem.InlineSuggestionToggleItem -> {
+                val trailing = visibleItems.getOrNull(1)
+                val trailingSignature = when (trailing) {
+                    is SuggestionDisplayItem.QuickActionsItem ->
+                        StartAnchorSignature(
+                            role = StartAnchorRole.InlineSuggestionToggle,
+                            quickActions = QuickActionsVisibilitySignature(
+                                incognitoVisible = trailing.state.incognitoIconDrawable != null,
+                                undoVisible = trailing.state.undoEnabled,
+                                redoVisible = trailing.state.redoEnabled,
+                                reconvertVisible = trailing.state.reconvertEnabled,
+                            ),
+                            trailingRole = StartAnchorRole.QuickActions,
+                        )
+
+                    SuggestionDisplayItem.ShortcutEntryItem ->
+                        StartAnchorSignature(
+                            role = StartAnchorRole.InlineSuggestionToggle,
+                            trailingRole = if (currentContent is CandidateStripContent.ExpandedShortcutEntry) {
+                                StartAnchorRole.ExpandedShortcutEntry
+                            } else {
+                                StartAnchorRole.ShortcutEntry
+                            },
+                        )
+
+                    is SuggestionDisplayItem.ShortcutItem ->
+                        StartAnchorSignature(
+                            role = StartAnchorRole.InlineSuggestionToggle,
+                            trailingRole = StartAnchorRole.ShortcutItems,
+                        )
+
+                    is SuggestionDisplayItem.ClipboardPreviewItem ->
+                        StartAnchorSignature(
+                            role = StartAnchorRole.InlineSuggestionToggle,
+                            trailingRole = StartAnchorRole.ClipboardPreview,
+                        )
+
+                    else ->
+                        StartAnchorSignature(role = StartAnchorRole.InlineSuggestionToggle)
+                }
+                trailingSignature
+            }
 
             else -> null
         }
@@ -2212,15 +2393,7 @@ class SuggestionAdapter internal constructor(
     ) {
         val isDynamicColorEnable = DynamicColors.isDynamicColorAvailable()
         Timber.d("SuggestionAdapter onBindClipboardPreviewViewHolder: ${state.clipboardText} ${state.pasteEnabled}")
-        holder.itemView.translationX = if (state.offsetForLeadingShortcutEntry) {
-            -holder.itemView.resources.displayMetrics.density * 28f
-        } else {
-            0f
-        }
-        holder.itemView.updateClipboardPreviewLayout(
-            centerInStrip = state.centerInStrip,
-            addInlineStartMargin = state.addInlineStartMargin
-        )
+        applyClipboardPreviewLayout(holder.itemView, state)
         holder.apply {
             pasteIconParent?.apply {
                 isEnabled = state.pasteEnabled
@@ -2276,21 +2449,32 @@ class SuggestionAdapter internal constructor(
         return !shouldCenterClipboardPreview() && (quickActions.hasAnyAction || showZeroQueryToggle)
     }
 
-    private fun View.updateClipboardPreviewLayout(
-        centerInStrip: Boolean,
-        addInlineStartMargin: Boolean,
+    private fun applyClipboardPreviewLayout(
+        itemView: View,
+        state: ClipboardPreviewState,
     ) {
-        val targetWidth = if (centerInStrip) {
+        val density = itemView.resources.displayMetrics.density
+        if (itemView.translationX != 0f) {
+            itemView.translationX = 0f
+        }
+        val useSinglePassCenteredStrip =
+            state.centerInStrip && floatingPanelWidth <= 0 && !sideCandidateVerticalText
+        (itemView as? ClipboardPreviewContainerView)?.configureCenteredStripLayout(
+            centerInStrip = useSinglePassCenteredStrip,
+            leadingOccupiedWidthPx = (state.leadingOccupiedWidthDp * density).toInt(),
+            minCenteredContentWidthPx = (MIN_CENTERED_CLIPBOARD_PREVIEW_WIDTH_DP * density).toInt(),
+        )
+        val targetWidth = if (state.centerInStrip) {
             ViewGroup.LayoutParams.MATCH_PARENT
         } else {
             ViewGroup.LayoutParams.WRAP_CONTENT
         }
-        val targetStartMargin = if (addInlineStartMargin) {
-            (resources.displayMetrics.density * 8f).toInt()
+        val targetStartMargin = if (!state.centerInStrip && state.addInlineStartMargin) {
+            (density * 8f).toInt()
         } else {
             0
         }
-        val currentLayoutParams = layoutParams ?: return
+        val currentLayoutParams = itemView.layoutParams ?: return
         var changed = false
         if (currentLayoutParams.width != targetWidth) {
             currentLayoutParams.width = targetWidth
@@ -2304,7 +2488,7 @@ class SuggestionAdapter internal constructor(
             changed = true
         }
         if (changed) {
-            layoutParams = currentLayoutParams
+            itemView.layoutParams = currentLayoutParams
         }
     }
 
@@ -2656,7 +2840,7 @@ class SuggestionAdapter internal constructor(
         applyCandidateItemBackground(holder.itemView)
         holder.itemView.layoutParams?.let { params ->
             val targetHeight = when {
-                !item.zeroQueryVisible -> (56f * density).toInt()
+                !item.zeroQueryVisible -> (58f * density).toInt()
                 params is androidx.recyclerview.widget.GridLayoutManager.LayoutParams ->
                     ViewGroup.LayoutParams.MATCH_PARENT
                 else -> ViewGroup.LayoutParams.WRAP_CONTENT
