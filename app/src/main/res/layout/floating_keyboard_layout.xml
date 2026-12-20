@@ -119,11 +119,11 @@
                 android:layout_height="58dp"
                 android:clipToPadding="false"
                 android:paddingStart="0dp"
-                android:paddingTop="6dp"
-                android:paddingEnd="16dp"
+                android:paddingTop="0dp"
+                android:paddingEnd="0dp"
                 android:visibility="visible"
                 app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintEnd_toStartOf="@+id/suggestion_visibility"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/voice_input_bar_container" />
 

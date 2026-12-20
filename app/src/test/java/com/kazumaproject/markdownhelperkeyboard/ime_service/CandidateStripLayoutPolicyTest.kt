@@ -102,6 +102,36 @@ class CandidateStripLayoutPolicyTest {
         )
     }
 
+    @Test
+    fun emptyStateAndExpandedShortcutEntryUseLinearHorizontalLayout() {
+        assertTrue(
+            CandidateStripLayoutPolicy.shouldUseLinearHorizontalLayout(
+                CandidateStripContent.EmptyState(
+                    showShortcutEntry = true,
+                    quickActions = QuickActionsState(
+                        incognitoVisible = false,
+                        undoEnabled = false,
+                        redoEnabled = false,
+                        reconvertEnabled = false,
+                        undoText = "",
+                        redoText = "",
+                    ),
+                    clipboardPreview = null,
+                    shortcutItems = listOf(ShortcutType.SETTINGS, ShortcutType.EMOJI),
+                    showIntegratedShortcuts = true,
+                    showZeroQueryToggle = false,
+                )
+            )
+        )
+        assertTrue(
+            CandidateStripLayoutPolicy.shouldUseLinearHorizontalLayout(
+                CandidateStripContent.ExpandedShortcutEntry(
+                    shortcutItems = listOf(ShortcutType.SETTINGS, ShortcutType.EMOJI)
+                )
+            )
+        )
+    }
+
     private fun candidate(string: String): Candidate {
         return Candidate(
             string = string,
