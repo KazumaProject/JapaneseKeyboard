@@ -172,6 +172,7 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
         }
 
         val handledNormally = super.dispatchTouchEvent(ev)
+        if (handledNormally || ev.actionMasked != MotionEvent.ACTION_DOWN) skinFlow.observeKeys(ev)
         if (handledNormally) {
             if (target != null && isInsideCurrentTarget) {
                 rememberStableTarget(
@@ -210,7 +211,11 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
             source.rawY - source.y - fallbackTargetScreenY
         )
         val handled = try {
-            target.dispatchTouchEvent(transformed)
+            target.dispatchTouchEvent(transformed).also { accepted ->
+                if (accepted || source.actionMasked != MotionEvent.ACTION_DOWN) {
+                    skinFlow.observeKeys(transformed, target)
+                }
+            }
         } finally {
             transformed.recycle()
         }

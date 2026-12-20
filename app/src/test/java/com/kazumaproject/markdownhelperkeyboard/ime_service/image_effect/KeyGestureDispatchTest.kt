@@ -164,6 +164,36 @@ class KeyGestureDispatchTest {
         assertTrue(middle.toString(), !middle.isEmpty && middle.centerX() < board.centerX())
     }
 
+    @Test fun candidateAndKeyRoutingAgreeWithVisualsWhenWindowOriginChanges() {
+        attach(KeyboardSkinId.ISSEN)
+        val origin = IntArray(2)
+        host.getLocationOnScreen(origin)
+        val candidates = mutableListOf<Int>()
+        host.findViewById<View>(R.id.suggestionView_parent).setOnTouchListener { _, event ->
+            candidates += event.actionMasked
+            true
+        }
+        host.fallbackTouchTargetProvider = { host.getChildAt(host.childCount - 1) }
+        host.fallbackTouchExclusion = { _, y -> y < origin[1] + board.top }
+
+        fun tap(y: Float, staleOffset: Float) {
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(now, now, action, origin[0] + first.first, origin[1] + y, 0)
+                event.offsetLocation(-origin[0].toFloat(), staleOffset - origin[1])
+                try { assertTrue(host.dispatchTouchEvent(event)) } finally { event.recycle() }
+            }
+        }
+
+        tap(22f, 70f)
+        assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), candidates)
+        assertTrue(actions.isEmpty())
+        assertTrue(drawnBounds().isEmpty)
+        tap(first.second, -70f)
+        assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), actions)
+        assertFalse(drawnBounds().isEmpty)
+    }
+
     @Test fun switchingEffectsOffRemovesAnActiveCutOnTheNextPress() {
         attach(KeyboardSkinId.ISSEN)
         send(MotionEvent.ACTION_DOWN, first)

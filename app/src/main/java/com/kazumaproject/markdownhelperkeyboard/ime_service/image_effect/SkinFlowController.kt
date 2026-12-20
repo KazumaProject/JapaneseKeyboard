@@ -26,6 +26,17 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
     private var flow: SkinFlowView? = null
     private var gestures: KeyGestureEffects? = null
 
+    // The root decides whether this event belongs to the keys or to an overlapping
+    // candidate strip. A fallback event is already local to its actual input target.
+    fun observeKeys(event: MotionEvent, target: View? = null) {
+        val effect = gestures ?: return
+        if (host.suppressTouchEffectMotionEvents) return
+        runCatching { effect.observe(event, target) }.onFailure {
+            dismiss()
+            timber.log.Timber.w(it, "Keyboard gesture forwarding failed.")
+        }
+    }
+
     fun drawKeyGestures(canvas: Canvas) {
         gestures?.draw(canvas)
     }
@@ -64,7 +75,6 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
                 if (settings != gestures?.settings) dismiss()
                 if (!settings.enabled || !host.isAttachedToWindow) return
                 if (gestures == null) gestures = KeyGestureEffects(host, settings)
-                gestures?.observe(event)
                 return
             }
             if (settings != flow?.settings) dismiss()
@@ -95,10 +105,6 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
                 popup = window
                 flow = layer
             }
-        }
-        gestures?.let {
-            it.observe(event)
-            return
         }
         val layer = flow ?: return
         val index = event.actionIndex

@@ -73,7 +73,7 @@ internal class KeyGestureEffects(
 
     // Back to front, in the same coordinate space as dispatchDraw. A split pane's
     // scale is already accounted for by Android's local MotionEvent coordinates.
-    private fun findKey(group: ViewGroup, x: Float, y: Float, event: MotionEvent): KeyGesture? {
+    private fun findKey(group: ViewGroup, x: Float, y: Float): View? {
         for (i in group.childCount - 1 downTo 0) {
             val child = group.getChildAt(i)
             if (child.visibility != View.VISIBLE || child.alpha == 0f) continue
@@ -83,12 +83,10 @@ internal class KeyGestureEffects(
             if (face != null) {
                 if (!child.isEnabled) return null
                 if (group !== host) host.offsetDescendantRectToMyCoords(group, rect)
-                val bounds = RectF(rect).also { it.offset(-surface.x, -surface.y) }
-                return KeyGesture(bounds, keyKind(child, face), face.flavor,
-                    event.getX(event.actionIndex) - surface.x, event.getY(event.actionIndex) - surface.y, event.eventTime)
+                return child
             }
             if (child is ViewGroup) {
-                findKey(child, x + group.scrollX - rect.left, y + group.scrollY - rect.top, event)
+                findKey(child, x + group.scrollX - rect.left, y + group.scrollY - rect.top)
                     ?.let { return it }
             }
         }
@@ -110,16 +108,26 @@ internal class KeyGestureEffects(
         }
     }
 
-    fun observe(event: MotionEvent) {
+    fun observe(event: MotionEvent, target: View?) {
         if (!updateBoard()) return
+        if (target != null) {
+            target.getDrawingRect(rect)
+            host.offsetDescendantRectToMyCoords(target, rect)
+        }
+        val originX = if (target == null) 0f else rect.left.toFloat()
+        val originY = if (target == null) 0f else rect.top.toFloat()
         val action = event.actionMasked
         val index = event.actionIndex
         if (action == MotionEvent.ACTION_DOWN) fingers.clear()
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-            val x = event.getX(index)
-            val y = event.getY(index)
+            val x = event.getX(index) + originX
+            val y = event.getY(index) + originY
             if (!board.contains(x - surface.x, y - surface.y)) return
-            val key = findKey(host, x, y, event) ?: return
+            val view = findKey(host, x, y) ?: return
+            val face = GestureKeyFace.find(view.background) ?: return
+            val bounds = RectF(rect).also { it.offset(-surface.x, -surface.y) }
+            val key = KeyGesture(bounds, keyKind(view, face), face.flavor,
+                x - surface.x, y - surface.y, event.eventTime)
             key.pointerId = event.getPointerId(index)
             fingers.add(key)
         }
@@ -132,7 +140,8 @@ internal class KeyGestureEffects(
                 continue
             }
             val end = up && pointer == index
-            trace.move(event.getX(pointer) - surface.x, event.getY(pointer) - surface.y, event.eventTime, dp, end)
+            trace.move(event.getX(pointer) + originX - surface.x, event.getY(pointer) + originY - surface.y,
+                event.eventTime, dp, end)
             if (!end) continue
             fingers.removeAt(i)
             if (Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0) continue
