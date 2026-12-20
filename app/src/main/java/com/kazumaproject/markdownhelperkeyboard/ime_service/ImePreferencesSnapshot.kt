@@ -186,6 +186,8 @@ data class ImePreferencesSnapshot(
     val sumireJapaneseKeymapGuide: Boolean,
     val sumireEnglishKeymapGuide: Boolean,
     val sumireNumberKeymapGuide: Boolean,
+    val tenkeyEnglishShiftModePreference: Boolean,
+    val sumireEnglishShiftModePreference: Boolean,
     val customKeymapGuide: Boolean,
     val flickGuideTextSizeSp: Int,
     val flickGuideMaxCharacters: Int,
@@ -590,6 +592,10 @@ data class ImePreferencesSnapshot(
                 sumireJapaneseKeymapGuide = appPreference.sumire_keymap_guide_japanese,
                 sumireEnglishKeymapGuide = appPreference.sumire_keymap_guide_english,
                 sumireNumberKeymapGuide = appPreference.sumire_keymap_guide_number,
+                tenkeyEnglishShiftModePreference =
+                    appPreference.tenkey_english_shift_mode_preference,
+                sumireEnglishShiftModePreference =
+                    appPreference.sumire_english_shift_mode_preference,
                 customKeymapGuide = appPreference.flick_keymap_guide_layout ?: false,
                 flickGuideTextSizeSp = appPreference.flick_guide_text_size_sp_preference ?: 9,
                 flickGuideMaxCharacters =

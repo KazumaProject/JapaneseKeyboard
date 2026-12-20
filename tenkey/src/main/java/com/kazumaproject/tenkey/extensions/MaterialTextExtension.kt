@@ -280,8 +280,14 @@ fun MaterialTextView.setTextTapJapanese(
     }
 }
 
+private fun Char.toEnglishPopupString(uppercase: Boolean): String {
+    val transformed = if (uppercase && this in 'a'..'z') uppercaseChar() else this
+    return transformed.toString()
+}
+
 fun MaterialTextView.setTextFlickRightEnglish(
-    keyId: Int
+    keyId: Int,
+    uppercase: Boolean = false
 ){
     when(keyId){
         R.id.key_1 -> {
@@ -303,13 +309,13 @@ fun MaterialTextView.setTextFlickRightEnglish(
             text = EMPTY_STRING
         }
         R.id.key_7 -> {
-            text = ENGLISH_SMALL_CHAR[18].toString()
+            text = ENGLISH_SMALL_CHAR[18].toEnglishPopupString(uppercase)
         }
         R.id.key_8 -> {
             text = EMPTY_STRING
         }
         R.id.key_9 -> {
-            text = ENGLISH_SMALL_CHAR[25].toString()
+            text = ENGLISH_SMALL_CHAR[25].toEnglishPopupString(uppercase)
         }
         R.id.key_11 -> {
             text = ENGLISH_KEY11_CHAR[3].toString()
@@ -321,35 +327,36 @@ fun MaterialTextView.setTextFlickRightEnglish(
 }
 
 fun MaterialTextView.setTextFlickLeftEnglish(
-    keyId: Int
+    keyId: Int,
+    uppercase: Boolean = false
 ){
     when(keyId){
         R.id.key_1 -> {
             text = ENGLISH_KEY1_CHAR[1].toString()
         }
         R.id.key_2 -> {
-            text = ENGLISH_SMALL_CHAR[1].toString()
+            text = ENGLISH_SMALL_CHAR[1].toEnglishPopupString(uppercase)
         }
         R.id.key_3 -> {
-            text = ENGLISH_SMALL_CHAR[4].toString()
+            text = ENGLISH_SMALL_CHAR[4].toEnglishPopupString(uppercase)
         }
         R.id.key_4 -> {
-            text = ENGLISH_SMALL_CHAR[7].toString()
+            text = ENGLISH_SMALL_CHAR[7].toEnglishPopupString(uppercase)
         }
         R.id.key_5 -> {
-            text = ENGLISH_SMALL_CHAR[10].toString()
+            text = ENGLISH_SMALL_CHAR[10].toEnglishPopupString(uppercase)
         }
         R.id.key_6 -> {
-            text = ENGLISH_SMALL_CHAR[13].toString()
+            text = ENGLISH_SMALL_CHAR[13].toEnglishPopupString(uppercase)
         }
         R.id.key_7 -> {
-            text = ENGLISH_SMALL_CHAR[16].toString()
+            text = ENGLISH_SMALL_CHAR[16].toEnglishPopupString(uppercase)
         }
         R.id.key_8 -> {
-            text = ENGLISH_SMALL_CHAR[20].toString()
+            text = ENGLISH_SMALL_CHAR[20].toEnglishPopupString(uppercase)
         }
         R.id.key_9 -> {
-            text = ENGLISH_SMALL_CHAR[23].toString()
+            text = ENGLISH_SMALL_CHAR[23].toEnglishPopupString(uppercase)
         }
         R.id.key_11 -> {
             text = ENGLISH_KEY11_CHAR[1].toString()
@@ -401,35 +408,36 @@ fun MaterialTextView.setTextFlickBottomEnglish(
 }
 
 fun MaterialTextView.setTextFlickTopEnglish(
-    keyId: Int
+    keyId: Int,
+    uppercase: Boolean = false
 ){
     when(keyId){
         R.id.key_1 -> {
             text = ENGLISH_KEY1_CHAR[2].toString()
         }
         R.id.key_2 -> {
-            text = ENGLISH_SMALL_CHAR[2].toString()
+            text = ENGLISH_SMALL_CHAR[2].toEnglishPopupString(uppercase)
         }
         R.id.key_3 -> {
-            text = ENGLISH_SMALL_CHAR[5].toString()
+            text = ENGLISH_SMALL_CHAR[5].toEnglishPopupString(uppercase)
         }
         R.id.key_4 -> {
-            text = ENGLISH_SMALL_CHAR[8].toString()
+            text = ENGLISH_SMALL_CHAR[8].toEnglishPopupString(uppercase)
         }
         R.id.key_5 -> {
-            text = ENGLISH_SMALL_CHAR[11].toString()
+            text = ENGLISH_SMALL_CHAR[11].toEnglishPopupString(uppercase)
         }
         R.id.key_6 -> {
-            text = ENGLISH_SMALL_CHAR[14].toString()
+            text = ENGLISH_SMALL_CHAR[14].toEnglishPopupString(uppercase)
         }
         R.id.key_7 -> {
-            text = ENGLISH_SMALL_CHAR[17].toString()
+            text = ENGLISH_SMALL_CHAR[17].toEnglishPopupString(uppercase)
         }
         R.id.key_8 -> {
-            text = ENGLISH_SMALL_CHAR[21].toString()
+            text = ENGLISH_SMALL_CHAR[21].toEnglishPopupString(uppercase)
         }
         R.id.key_9 -> {
-            text = ENGLISH_SMALL_CHAR[24].toString()
+            text = ENGLISH_SMALL_CHAR[24].toEnglishPopupString(uppercase)
         }
         R.id.key_11 -> {
             text = ENGLISH_KEY11_CHAR[2].toString()
@@ -441,35 +449,36 @@ fun MaterialTextView.setTextFlickTopEnglish(
 }
 
 fun MaterialTextView.setTextTapEnglish(
-    keyId: Int
+    keyId: Int,
+    uppercase: Boolean = false
 ){
     when(keyId){
         R.id.key_1 -> {
             text = ENGLISH_KEY1_CHAR[0].toString()
         }
         R.id.key_2 -> {
-            text = ENGLISH_SMALL_CHAR[0].toString()
+            text = ENGLISH_SMALL_CHAR[0].toEnglishPopupString(uppercase)
         }
         R.id.key_3 -> {
-            text = ENGLISH_SMALL_CHAR[3].toString()
+            text = ENGLISH_SMALL_CHAR[3].toEnglishPopupString(uppercase)
         }
         R.id.key_4 -> {
-            text = ENGLISH_SMALL_CHAR[6].toString()
+            text = ENGLISH_SMALL_CHAR[6].toEnglishPopupString(uppercase)
         }
         R.id.key_5 -> {
-            text = ENGLISH_SMALL_CHAR[9].toString()
+            text = ENGLISH_SMALL_CHAR[9].toEnglishPopupString(uppercase)
         }
         R.id.key_6 -> {
-            text = ENGLISH_SMALL_CHAR[12].toString()
+            text = ENGLISH_SMALL_CHAR[12].toEnglishPopupString(uppercase)
         }
         R.id.key_7 -> {
-            text = ENGLISH_SMALL_CHAR[15].toString()
+            text = ENGLISH_SMALL_CHAR[15].toEnglishPopupString(uppercase)
         }
         R.id.key_8 -> {
-            text = ENGLISH_SMALL_CHAR[18].toString()
+            text = ENGLISH_SMALL_CHAR[19].toEnglishPopupString(uppercase)
         }
         R.id.key_9 -> {
-            text = ENGLISH_SMALL_CHAR[21].toString()
+            text = ENGLISH_SMALL_CHAR[22].toEnglishPopupString(uppercase)
         }
         R.id.key_11 -> {
             text = ENGLISH_KEY11_CHAR[0].toString()

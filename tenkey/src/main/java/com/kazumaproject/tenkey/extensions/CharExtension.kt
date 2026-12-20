@@ -1,6 +1,13 @@
 package com.kazumaproject.tenkey.extensions
 
+private val capsLockCycles = arrayOf("ABC2", "DEF3", "GHI4", "JKL5", "MNO6", "PQRS7", "TUV8", "WXYZ9")
+
 fun Char.getNextInputChar(charAtInsertPosition: Char): Char? {
+    if (charAtInsertPosition in 'A'..'Z') {
+        val cycle = capsLockCycles.firstOrNull { it.first() == charAtInsertPosition } ?: return null
+        val index = cycle.indexOf(this)
+        return if (index < 0) null else cycle[(index + 1) % cycle.length]
+    }
     return when {
         this == 'あ' && charAtInsertPosition == 'あ' -> 'い'
         this == 'い' && charAtInsertPosition == 'あ' -> 'う'
@@ -167,7 +174,13 @@ fun Char.getNextInputChar(charAtInsertPosition: Char): Char? {
     }
 }
 
-fun Char.getNextReturnInputChar(): Char? {
+fun Char.getNextReturnInputChar(capsLock: Boolean = false): Char? {
+    if (capsLock) {
+        for (cycle in capsLockCycles) {
+            val index = cycle.indexOf(this)
+            if (index >= 0) return cycle[if (index == 0) cycle.lastIndex else index - 1]
+        }
+    }
     return when (this) {
         'あ' -> 'ぉ'
         'い' -> 'あ'

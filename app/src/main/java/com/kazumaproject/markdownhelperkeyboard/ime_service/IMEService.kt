@@ -7,6 +7,7 @@ import com.kazumaproject.markdownhelperkeyboard.gemma.floating.GemmaFloatingInpu
 import com.kazumaproject.markdownhelperkeyboard.gemma.floating.GemmaFloatingCoordinator
 import com.kazumaproject.markdownhelperkeyboard.gemma.floating.GemmaFloatingWindow
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.*
+import com.kazumaproject.tenkey.TenKeyEnglishShiftState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryKeyboard
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryCandidatePlacement
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryCandidateHost
@@ -79,6 +80,7 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.Window
@@ -1253,9 +1255,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.TENKEY_KEYMAP_GUIDE_NUMBER_KEY,
         AppPreference.TENKEY_USE_THREE_STATE_KEY,
         AppPreference.TENKEY_NUMBER_SYMBOL_KEY_GAP_KEY,
+        AppPreference.TENKEY_ENGLISH_SHIFT_MODE_KEY,
         AppPreference.SUMIRE_KEYMAP_GUIDE_JAPANESE_KEY,
         AppPreference.SUMIRE_KEYMAP_GUIDE_ENGLISH_KEY,
         AppPreference.SUMIRE_KEYMAP_GUIDE_NUMBER_KEY,
+        AppPreference.SUMIRE_ENGLISH_SHIFT_MODE_KEY,
+        AppPreference.HIDE_CANDIDATE_PASSWORD_KEY,
         AppPreference.CUSTOM_KEYMAP_GUIDE_KEY,
         AppPreference.CUSTOM_KEYBOARD_INPUT_IN_EMPTY_AREAS_KEY,
         AppPreference.CUSTOM_DIRECT_INPUT_REPLACE_COMPOSING_KEY,
@@ -3151,6 +3156,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var qwertyShowKeymapSymbolsPreference: Boolean? = false
     private var qwertyRomajiShiftConversionPreference: Boolean? = false
     private var showCandidateInPasswordPreference: Boolean? = true
+    private var tenkeyEnglishShiftModePreference: Boolean = false
+    private var sumireEnglishShiftModePreference: Boolean = false
     private var isVibration: Boolean? = true
     private var vibrationTimingStr: String? = "both"
     private var isKeySoundEnabled: Boolean? = false
@@ -4059,6 +4066,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         var romaji: Boolean,
         var customMode: KeyboardInputMode = KeyboardInputMode.HIRAGANA,
         var shift: CustomKeyboardShiftState = CustomKeyboardShiftState.OFF,
+        var tenkeyEnglishShift: CustomKeyboardShiftState = CustomKeyboardShiftState.OFF,
+        var sumireEnglishShift: CustomKeyboardShiftState = CustomKeyboardShiftState.OFF,
         var customRomaji: Boolean = false,
         var customDirect: Boolean = false,
         var previousMode: TenKeyQWERTYMode? = null,
@@ -4114,6 +4123,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             romaji = currentQwertyRomajiModeForSession
             customMode = customKeyboardMode
             shift = customKeyboardShiftState
+            tenkeyEnglishShift = tenkeyEnglishShiftState
+            sumireEnglishShift = sumireEnglishShiftState
             customRomaji = isCustomLayoutRomajiMode
             customDirect = isCustomLayoutDirectMode
             previousMode = previousTenKeyQWERTYMode
@@ -4160,6 +4171,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentQwertyRomajiModeForSession = state.romaji
         customKeyboardMode = state.customMode
         customKeyboardShiftState = state.shift
+        tenkeyEnglishShiftState = state.tenkeyEnglishShift
+        tenkeyEnglishShiftPromoter.reset()
+        sumireEnglishShiftState = state.sumireEnglishShift
         isCustomLayoutRomajiMode = state.customRomaji
         isCustomLayoutDirectMode = state.customDirect
         previousTenKeyQWERTYMode = state.previousMode
@@ -4447,11 +4461,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     else -> cachedArrowRightDrawable
                 }
             }
+            val paneTenkeyEnglishShiftState = resolveTenkeyEnglishShiftPresentationState(
+                shift = if (active) tenkeyEnglishShiftState else state.tenkeyEnglishShift,
+                behavior = behavior,
+            )
             renderSplitKeyboardPresentation(state.binding, mode, presentation,
                 SplitKeyboardDrawables(cachedKanaDrawable, cachedEnglishDrawable, cachedSpaceDrawable,
                     cachedHenkanDrawable, cachedReturnDrawable, enterDrawable),
                 EditorEnterPolicy.label(enterAction, useJapaneseQwertyKeyLabels(presentation.japanese)),
-                useJapaneseKeyLabelsInEnglish = qwertyEnglishJapaneseKeyLabelsPreference)
+                useJapaneseKeyLabelsInEnglish = qwertyEnglishJapaneseKeyLabelsPreference,
+                tenkeyEnglishShiftState = paneTenkeyEnglishShiftState)
             val paneQwertyView = state.binding.qwertyViewFloating
             val paneGlideEnabled = !forceDirect &&
                 behavior != ResolvedInputBehavior.DIRECT_COMMIT &&
@@ -4467,6 +4486,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     if (active) customKeyboardShiftState else state.shift,
                     if (active) isCustomLayoutDirectMode else state.customDirect,
                     if (active) isCustomLayoutRomajiMode else state.customRomaji)
+            } else if (mode == TenKeyQWERTYMode.Sumire) {
+                val paneMode = if (active) customKeyboardMode else state.customMode
+                val paneSumireShift = if (active) sumireEnglishShiftState else state.sumireEnglishShift
+                val wantShiftKey = isSumireEnglishShiftModeActive(paneMode, behavior)
+                if (paneMode == KeyboardInputMode.ENGLISH &&
+                    state.binding.customLayoutFloating.hasSumireEnglishShiftKey() != wantShiftKey
+                ) {
+                    setSumireLayoutTo(state.binding.customLayoutFloating, paneMode, behavior, paneSumireShift)
+                } else {
+                    syncSumireEnglishShiftPresentation(
+                        state.binding.customLayoutFloating,
+                        paneMode,
+                        paneSumireShift,
+                        behavior,
+                    )
+                }
             }
         }
     }
@@ -5784,6 +5819,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         backspaceHistoryCoordinator.cancel()
         deletedBuffer.clear()
         if (!restarting) resetSoftwareModifiers()
+        resetEnglish12KeyShiftStates(syncPresentation = false)
         cancelMorseInputs(clearPattern = true)
         fever.stop()
         restoreFeverWindow()
@@ -6163,6 +6199,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val latestSumireModeKeyHighlight = appPreference.sumire_mode_key_highlight_preference
         val sumireModeKeyHighlightChanged = sumireModeKeyHighlight != latestSumireModeKeyHighlight
         sumireModeKeyHighlight = latestSumireModeKeyHighlight
+        val latestHideCandidatePassword = appPreference.show_candidates_password ?: true
+        val hideCandidatePasswordChanged = showCandidateInPasswordPreference != latestHideCandidatePassword
+        showCandidateInPasswordPreference = latestHideCandidatePassword
+        if (hideCandidatePasswordChanged) {
+            suppressSuggestions = showCandidateInPasswordPreference == true && currentInputType.isPassword()
+        }
+        val latestTenkeyEnglishShiftMode = appPreference.tenkey_english_shift_mode_preference
+        val tenkeyEnglishShiftModeChanged = tenkeyEnglishShiftModePreference != latestTenkeyEnglishShiftMode
+        tenkeyEnglishShiftModePreference = latestTenkeyEnglishShiftMode
+        val latestSumireEnglishShiftMode = appPreference.sumire_english_shift_mode_preference
+        val sumireEnglishShiftModeChanged = sumireEnglishShiftModePreference != latestSumireEnglishShiftMode
+        sumireEnglishShiftModePreference = latestSumireEnglishShiftMode
 
         flickSensitivityPreferenceValue = sensitivity
         flickThresholdShapePreferenceValue = thresholdShape
@@ -6272,8 +6320,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         syncQwertyEnglishJapaneseKeyLabelsPreference()
         applyIndependentMultiTouchPreference()
         syncCustomKeyboardHitTestPreference()
-        if (sumireModeKeyHighlightChanged || sumireFlickRotationChanged) {
-            refreshSumireLayouts(hiraganaOnly = !sumireModeKeyHighlightChanged)
+        if (tenkeyEnglishShiftModeChanged || hideCandidatePasswordChanged) {
+            clearTenkeyEnglishShiftStates()
+            syncTenkeyEnglishShiftPresentationOnAvailableSurfaces()
+        }
+        if (sumireEnglishShiftModeChanged || hideCandidatePasswordChanged) {
+            clearSumireEnglishShiftStates()
+        }
+        if (sumireModeKeyHighlightChanged || sumireFlickRotationChanged || sumireEnglishShiftModeChanged || hideCandidatePasswordChanged) {
+            refreshSumireLayouts(
+                hiraganaOnly = !sumireModeKeyHighlightChanged &&
+                    !sumireEnglishShiftModeChanged &&
+                    !hideCandidatePasswordChanged
+            )
         }
     }
 
@@ -6524,6 +6583,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyRomajiHankakuSymbolPreference = preferences.qwertyRomajiHankakuSymbolPreference
         qwertyShowKutoutenButtonsPreference = preferences.qwertyShowKutoutenButtonsPreference
         showCandidateInPasswordPreference = preferences.showCandidateInPasswordPreference
+        tenkeyEnglishShiftModePreference = preferences.tenkeyEnglishShiftModePreference
+        sumireEnglishShiftModePreference = preferences.sumireEnglishShiftModePreference
         applyInlineSuggestionEnabled(preferences.inlineSuggestionEnabled)
         qwertyShowKeymapSymbolsPreference = preferences.qwertyShowKeymapSymbolsPreference
         qwertyRomajiShiftConversionPreference = preferences.qwertyRomajiShiftConversionPreference
@@ -8408,6 +8469,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         anchorPos = -1
         _selectMode.update { false }
         _cursorMoveMode.update { false }
+        resetEnglish12KeyShiftStates(syncPresentation = false)
         val hasPhysicalKeyboard = inputManager.inputDeviceIds.any { deviceId ->
             isDevicePhysicalKeyboard(inputManager.getInputDevice(deviceId))
         }
@@ -8771,6 +8833,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         backspaceHistoryCoordinator.cancel()
         deletedBuffer.clear()
         resetSoftwareModifiers()
+        resetEnglish12KeyShiftStates(syncPresentation = false)
         cancelMorseInputs(clearPattern = true)
         clearGemmaFloating()
         fever.stop()
@@ -8815,6 +8878,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearEnglishCorrection()
         backspaceHistoryCoordinator.cancel()
         resetSoftwareModifiers()
+        resetEnglish12KeyShiftStates(syncPresentation = false)
         cancelMorseInputs(clearPattern = true)
         clearGemmaFloating()
         fever.stop()
@@ -8903,6 +8967,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearSelectionActionSession(clearSuggestions = true)
         cancelActiveCandidateTranslation()
         clearEnglishCorrection()
+        resetEnglish12KeyShiftStates(syncPresentation = false)
         cancelMorseInputs(clearPattern = true)
         clearGemmaFloating()
         fever.stop()
@@ -9161,6 +9226,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
             .releaseAllSystemDictionaries()
         clearEnglishCorrection()
+        resetEnglish12KeyShiftStates(syncPresentation = false)
         cancelMorseInputs(clearPattern = true)
         gemmaFloatingCoordinator?.destroy()
         gemmaFloatingWindow?.clear()
@@ -9368,6 +9434,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyShowKutoutenButtonsPreference = null
         qwertyShowKeymapSymbolsPreference = null
         showCandidateInPasswordPreference = null
+        tenkeyEnglishShiftModePreference = false
+        sumireEnglishShiftModePreference = false
+        resetEnglish12KeyShiftStates(syncPresentation = false)
         isVibration = null
         isKeySoundEnabled = null
         keySoundVolumePercent = null
@@ -14929,6 +14998,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             TenKeyQWERTYMode.Default
         }
         rememberTenkeyTwoStateQwertyNumberReturnTarget()
+        // The QWERTY number shortcut bypasses TenKey's input-mode listener.
+        if (sourceMode == TenKeyQWERTYMode.Default) clearActiveTenkeyEnglishShift()
         qwertyNumberOpenedFromTenkeyTwoStateNumberKey = true
         setQwertySwitchNumberKeyReturnSource(
             if (sourceMode == TenKeyQWERTYMode.Gojuon) {
@@ -15348,7 +15419,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun createSumireKeyboardLayout(): KeyboardLayout =
         createSumireKeyboardLayout(customKeyboardMode)
 
-    private fun createSumireKeyboardLayout(mode: KeyboardInputMode): KeyboardLayout =
+    private fun createSumireKeyboardLayout(
+        mode: KeyboardInputMode,
+        useEnglishShiftKey: Boolean = isSumireEnglishShiftModeActive(mode),
+    ): KeyboardLayout =
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.SumireLayoutPresentation.create(
             this, mode, mapOf(
                 "enter_key" to currentEnterKeyIndex,
@@ -15356,6 +15430,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 "katakana_toggle_key" to currentKatakanaKeyIndex,
                 "space_convert_key" to currentSpaceKeyIndex,
             ), sumireSpecialKeyActionOverrides, sumireSpecialKeyPlacementOverrides,
+            useEnglishShiftKey = useEnglishShiftKey,
         )
 
 
@@ -15466,18 +15541,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun setSumireLayoutTo(flickView: FlickKeyboardView) =
         setSumireLayoutTo(flickView, customKeyboardMode)
 
-    private fun setSumireLayoutTo(flickView: FlickKeyboardView, mode: KeyboardInputMode) {
+    private fun setSumireLayoutTo(
+        flickView: FlickKeyboardView,
+        mode: KeyboardInputMode,
+        behavior: ResolvedInputBehavior = currentInputBehavior,
+        shift: CustomKeyboardShiftState = sumireEnglishShiftState,
+    ) {
         applySumirePopupVisibility(flickView)
         applySumireModeSizing(flickView, mode)
         val layoutType = sumireInputKeyLayoutType ?: "toggle"
-        flickView.setKeyCharacterCase(KeyCharacterCase.AS_DEFINED)
+        val shiftModeActive = isSumireEnglishShiftModeActive(mode, behavior)
+        flickView.setKeyCharacterCase(shift.english12KeyCharacterCase(shiftModeActive))
         applyFlickGuidePreference(flickView, mode, FlickGuideSurface.Sumire)
         flickView.setSumireSpecialKeyActionResolver(
             resolver = SumireSpecialKeyActionResolver(sumireSpecialKeyActionOverrides)::resolve,
             layoutType = layoutType,
             inputMode = mode.name
         )
-        flickView.setKeyboard(createSumireKeyboardLayout(mode), KeyHitTestMode.NEAREST_KEY, KeyboardLayoutOrigin.BUILT_IN)
+        flickView.setKeyboard(
+            createSumireKeyboardLayout(mode, useEnglishShiftKey = shiftModeActive),
+            KeyHitTestMode.NEAREST_KEY,
+            KeyboardLayoutOrigin.BUILT_IN
+        )
+        syncSumireEnglishShiftPresentation(flickView, mode, shift, behavior)
     }
 
     private fun setNumberLayoutTo(flickView: FlickKeyboardView) =
@@ -15823,6 +15909,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         when (mode) {
             TenKeyQWERTYMode.Default -> {
                 configureFloatingTenKeyView(floatingView)
+                floatingView.keyboardViewFloating.setEnglishShiftState(
+                    resolveTenkeyEnglishShiftPresentationState()
+                )
                 floatingView.keyboardViewFloating.setCurrentMode(currentInputModeForSession)
             }
 
@@ -16061,6 +16150,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setOnInputModeChangedListener { inputMode ->
                 finishActiveBunsetsuSessionForModeSwitch()
                 currentInputModeForSession = inputMode
+                clearActiveTenkeyEnglishShift()
+                syncTenkeyEnglishShiftPresentationOnAvailableSurfaces()
                 val mainView = mainLayoutBinding
                 if (mainView != null && switchTenkeyEnglishToQwertyIfNeeded(inputMode, mainView)) {
                     return@setOnInputModeChangedListener
@@ -16284,6 +16375,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         finishActiveBunsetsuSessionForModeSwitch()
         currentInputModeForSession = inputMode
+        clearActiveTenkeyEnglishShift()
+        syncTenkeyEnglishShiftPresentationOnAvailableSurfaces()
         if (switchTenkeyEnglishToQwertyIfNeeded(inputMode, mainView)) return
         if (inputMode == InputMode.ModeEnglish) {
             warmUpEnglishEngineForCurrentMode(currentInputEditorInfo)
@@ -17408,6 +17501,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             clearDeletedBufferWithoutResetLayout()
             refreshEditHistoryUi()
         }
+        if (key != Key.KeyDakutenSmall && key != Key.NotSelected) {
+            tenkeyEnglishShiftPromoter.reset()
+        }
         when (key) {
             Key.NotSelected -> {}
             Key.SideKeyEnter -> {
@@ -17494,15 +17590,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             Key.SideKeyPreviousChar -> {
-                when (currentTenkeyInputMode(mainView)) {
-                    is InputMode.ModeNumber -> {
-
-                    }
-
-                    else -> {
-                        if (!isFlick) setNextReturnInputCharacter(insertString)
-                    }
-                }
+                if (!isFlick) setNextReturnInputCharacter(insertString, currentTenkeyInputMode(mainView))
             }
 
             Key.SideKeySpace -> {
@@ -17569,10 +17657,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                     }
                 } else {
-                    if (isFlick) {
-                        handleFlick(char, insertString, sb, mainView)
+                    val activeInputMode = currentTenkeyInputMode(mainView)
+                    val englishShiftActive = isTenkeyEnglishShiftModeActive(activeInputMode)
+                    val effectiveChar = if (englishShiftActive && char != null) {
+                        tenkeyEnglishShiftState.transformAsciiLetters(char.toString()).first()
                     } else {
-                        handleTap(char, insertString, sb, mainView)
+                        char
+                    }
+                    if (isFlick) {
+                        handleFlick(effectiveChar, insertString, sb, mainView)
+                    } else {
+                        handleTap(effectiveChar, insertString, sb, mainView)
+                    }
+                    if (englishShiftActive && effectiveChar != null) {
+                        consumeTenkeyEnglishOneShotShift()
                     }
                 }
             }
@@ -17604,6 +17702,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else if (deletedBuffer.isNotEmpty() && selectMode.value && key == Key.SideKeySpace) {
             clearDeletedBufferWithoutResetLayout()
             refreshEditHistoryUi()
+        }
+        if (key != Key.KeyDakutenSmall && key != Key.NotSelected) {
+            tenkeyEnglishShiftPromoter.reset()
         }
         when (key) {
             Key.NotSelected -> {}
@@ -17693,9 +17794,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             Key.SideKeyPreviousChar -> {
-                when (currentFloatingKanaInputMode(floatingKeyboardLayoutBinding)) {
-                    is InputMode.ModeNumber -> Unit
-                    else -> if (!isFlick) setNextReturnInputCharacter(insertString)
+                if (!isFlick) {
+                    setNextReturnInputCharacter(insertString, currentFloatingKanaInputMode(floatingKeyboardLayoutBinding))
                 }
             }
 
@@ -17769,10 +17869,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                     }
                 } else {
-                    if (isFlick) {
-                        handleFlickFloating(char, insertString, sb, floatingKeyboardLayoutBinding)
+                    val activeInputMode = currentFloatingKanaInputMode(floatingKeyboardLayoutBinding)
+                    val englishShiftActive = isTenkeyEnglishShiftModeActive(activeInputMode)
+                    val effectiveChar = if (englishShiftActive && char != null) {
+                        tenkeyEnglishShiftState.transformAsciiLetters(char.toString()).first()
                     } else {
-                        handleTapFloating(char, insertString, sb, floatingKeyboardLayoutBinding)
+                        char
+                    }
+                    if (isFlick) {
+                        handleFlickFloating(effectiveChar, insertString, sb, floatingKeyboardLayoutBinding)
+                    } else {
+                        handleTapFloating(effectiveChar, insertString, sb, floatingKeyboardLayoutBinding)
+                    }
+                    if (englishShiftActive && effectiveChar != null) {
+                        consumeTenkeyEnglishOneShotShift()
                     }
                 }
             }
@@ -19981,12 +20091,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     if (qwertyMode.value != TenKeyQWERTYMode.Number) {
                         clearQwertySwitchNumberKeyReturnSource()
                         _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Default }
+                        clearActiveTenkeyEnglishShift()
                         val tenKey = ensureMainTenKey(this)
                         tenKey.isVisible = true
+                        tenKey.setEnglishShiftState(resolveTenkeyEnglishShiftPresentationState())
                         tenKey.setCurrentMode(currentInputModeForSession)
                         if (isKeyboardFloatingMode == true && splitController == null) {
                             setInputModeOnActiveSurface(currentInputModeForSession)
                         }
+                        syncTenkeyEnglishShiftPresentationOnAvailableSurfaces()
                         gojuonViewOrNull?.isVisible = false
                         switchTenkeyEnglishToQwertyIfNeeded(currentInputModeForSession, this)
                     } else {
@@ -20142,14 +20255,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                         val customView = ensureMainCustomLayout(this)
                         customView.isVisible = true
-                        if (!isNumberMode) {
-                            setSumireLayoutTo(customView)
-                        } else {
-                            setNumberLayoutTo(customView)
-                        }
-                        qwertyViewOrNull?.isVisible = false
-                        keyboardViewOrNull?.isVisible = false
-
                         customKeyboardMode = when (currentInputModeForSession) {
                             InputMode.ModeJapanese -> {
                                 KeyboardInputMode.HIRAGANA
@@ -20163,6 +20268,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 KeyboardInputMode.SYMBOLS
                             }
                         }
+                        sumireEnglishShiftState = CustomKeyboardShiftState.OFF
+                        if (!isNumberMode) {
+                            setSumireLayoutTo(customView)
+                        } else {
+                            setNumberLayoutTo(customView)
+                        }
+                        qwertyViewOrNull?.isVisible = false
+                        keyboardViewOrNull?.isVisible = false
                     }
                 }
 
@@ -20369,6 +20482,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun switchFlickKeyboardInputMode(mode: KeyboardInputMode) {
         finishActiveBunsetsuSessionForModeSwitch()
         customKeyboardMode = mode
+        sumireEnglishShiftState = CustomKeyboardShiftState.OFF
         setCurrentInputModeForSession(
             when (mode) {
                 KeyboardInputMode.HIRAGANA -> InputMode.ModeJapanese
@@ -20392,6 +20506,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var isCustomLayoutRomajiMode = false
     private var isCustomLayoutDirectMode = false
     private var customKeyboardShiftState = CustomKeyboardShiftState.OFF
+    private var tenkeyEnglishShiftState = CustomKeyboardShiftState.OFF
+    private var sumireEnglishShiftState = CustomKeyboardShiftState.OFF
+    private val tenkeyEnglishShiftPromoter by lazy {
+        EnglishShiftDoubleTapPromoter(ViewConfiguration.getDoubleTapTimeout().toLong())
+    }
     private var softwareModifiers = SoftwareModifiers()
     private val modifierToggleInputState = CustomToggleInputState()
     private val customToggleInputState = CustomToggleInputState()
@@ -22022,9 +22141,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             }
 
                             TenKeyQWERTYMode.Sumire -> {
-                                Timber.d("TenKeyQWERTYMode.Sumire: $text $isFlick")
-                                handleOnKeyForSumire(text, mainView, isFlick)
+                                val shiftModeActive = isSumireEnglishShiftModeActive(customKeyboardMode)
+                                val effectiveText = if (shiftModeActive && !caseResolved) {
+                                    sumireEnglishShiftState.transformAsciiLetters(text)
+                                } else {
+                                    text
+                                }
+                                Timber.d("TenKeyQWERTYMode.Sumire: $effectiveText $isFlick")
+                                handleOnKeyForSumire(effectiveText, mainView, isFlick)
                                 updateSumireDakutenKeyForCurrentInput()
+                                if (shiftModeActive && effectiveText.isNotEmpty()) {
+                                    consumeSumireEnglishOneShotShift()
+                                }
                             }
 
                             TenKeyQWERTYMode.Number -> {
@@ -22544,13 +22672,196 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return true
     }
 
+    private fun isTenkeyEnglishShiftModeEnabledForBehavior(
+        behavior: ResolvedInputBehavior = currentInputBehavior,
+    ): Boolean = English12KeyShiftModePolicy.shouldUseShiftMode(
+        preferenceEnabled = tenkeyEnglishShiftModePreference,
+        inputType = currentInputType,
+        hideCandidatesInPassword = showCandidateInPasswordPreference == true,
+        inputBehavior = behavior,
+    )
+
+    private fun isTenkeyEnglishShiftModeActive(
+        inputMode: InputMode,
+        behavior: ResolvedInputBehavior = currentInputBehavior,
+    ): Boolean = inputMode == InputMode.ModeEnglish &&
+        !isGojuonSurface() &&
+        isTenkeyEnglishShiftModeEnabledForBehavior(behavior)
+
+    private fun resolveTenkeyEnglishShiftPresentationState(
+        shift: CustomKeyboardShiftState = tenkeyEnglishShiftState,
+        behavior: ResolvedInputBehavior = currentInputBehavior,
+    ): TenKeyEnglishShiftState {
+        if (!isTenkeyEnglishShiftModeEnabledForBehavior(behavior)) {
+            return TenKeyEnglishShiftState.DISABLED
+        }
+        return when (shift) {
+            CustomKeyboardShiftState.OFF -> TenKeyEnglishShiftState.OFF
+            CustomKeyboardShiftState.ONE_SHOT -> TenKeyEnglishShiftState.ONE_SHOT
+            CustomKeyboardShiftState.LOCKED -> TenKeyEnglishShiftState.LOCKED
+        }
+    }
+
+    private fun isSumireEnglishShiftModeActive(
+        mode: KeyboardInputMode = customKeyboardMode,
+        behavior: ResolvedInputBehavior = currentInputBehavior,
+    ): Boolean = mode == KeyboardInputMode.ENGLISH &&
+        English12KeyShiftModePolicy.shouldUseShiftMode(
+            preferenceEnabled = sumireEnglishShiftModePreference,
+            inputType = currentInputType,
+            hideCandidatesInPassword = showCandidateInPasswordPreference == true,
+            inputBehavior = behavior,
+        )
+
+    private fun syncTenkeyEnglishShiftPresentationOnAvailableSurfaces() {
+        if (splitController != null) {
+            scheduleSplitPresentation()
+            return
+        }
+        val state = resolveTenkeyEnglishShiftPresentationState()
+        mainLayoutBinding?.keyboardViewOrNull?.setEnglishShiftState(state)
+        floatingKeyboardBinding?.keyboardViewFloating?.setEnglishShiftState(state)
+    }
+
+    private fun syncSumireEnglishShiftPresentation(
+        flickView: FlickKeyboardView,
+        mode: KeyboardInputMode = customKeyboardMode,
+        shift: CustomKeyboardShiftState = sumireEnglishShiftState,
+        behavior: ResolvedInputBehavior = currentInputBehavior,
+    ) {
+        renderSumireEnglishShiftPresentation(
+            flickView = flickView,
+            mode = mode,
+            shiftModeActive = isSumireEnglishShiftModeActive(mode, behavior),
+            shift = shift,
+        )
+    }
+
+    private fun syncSumireEnglishShiftPresentationOnAvailableSurfaces() {
+        if (splitController != null) {
+            scheduleSplitPresentation()
+            return
+        }
+        if (qwertyMode.value != TenKeyQWERTYMode.Sumire) return
+        getNormalKeyboardSurface()?.customLayout?.let {
+            syncSumireEnglishShiftPresentation(it, customKeyboardMode, sumireEnglishShiftState)
+        }
+        getFloatingKeyboardSurface()?.customLayout?.let {
+            syncSumireEnglishShiftPresentation(it, customKeyboardMode, sumireEnglishShiftState)
+        }
+    }
+
+    private fun clearActiveTenkeyEnglishShift() {
+        tenkeyEnglishShiftState = CustomKeyboardShiftState.OFF
+        tenkeyEnglishShiftPromoter.reset()
+    }
+
+    private fun clearTenkeyEnglishShiftStates() {
+        clearActiveTenkeyEnglishShift()
+        splitInputs.values.forEach { it.tenkeyEnglishShift = CustomKeyboardShiftState.OFF }
+    }
+
+    private fun clearSumireEnglishShiftStates() {
+        sumireEnglishShiftState = CustomKeyboardShiftState.OFF
+        splitInputs.values.forEach { it.sumireEnglishShift = CustomKeyboardShiftState.OFF }
+    }
+
+    private fun resetEnglish12KeyShiftStates(syncPresentation: Boolean = true) {
+        clearTenkeyEnglishShiftStates()
+        clearSumireEnglishShiftStates()
+        if (syncPresentation) {
+            syncTenkeyEnglishShiftPresentationOnAvailableSurfaces()
+            syncSumireEnglishShiftPresentationOnAvailableSurfaces()
+        }
+    }
+
+    private fun handleTenkeyEnglishShiftTap() {
+        if (onKeyboardSwitchLongPressUp) {
+            tenkeyEnglishShiftPromoter.reset()
+            return
+        }
+        tenkeyEnglishShiftState = tenkeyEnglishShiftPromoter.onShiftTap(
+            currentState = tenkeyEnglishShiftState,
+            nowMillis = SystemClock.uptimeMillis()
+        )
+        isContinuousTapInputEnabled.set(true)
+        lastFlickConvertedNextHiragana.set(true)
+        syncTenkeyEnglishShiftPresentationOnAvailableSurfaces()
+    }
+
+    private fun consumeTenkeyEnglishOneShotShift() {
+        val consumedState = tenkeyEnglishShiftState.consumeOneShot()
+        if (consumedState == tenkeyEnglishShiftState) return
+        tenkeyEnglishShiftState = consumedState
+        syncTenkeyEnglishShiftPresentationOnAvailableSurfaces()
+    }
+
+    private fun handleSumireEnglishShiftTap() {
+        if (!isSumireEnglishShiftModeActive(customKeyboardMode)) return
+        sumireEnglishShiftState = sumireEnglishShiftState.onShiftTap()
+        isContinuousTapInputEnabled.set(true)
+        lastFlickConvertedNextHiragana.set(true)
+        syncSumireEnglishShiftPresentationOnAvailableSurfaces()
+    }
+
+    private fun handleSumireEnglishCapsLockTap() {
+        if (!isSumireEnglishShiftModeActive(customKeyboardMode)) return
+        sumireEnglishShiftState = sumireEnglishShiftState.onCapsLockTap()
+        isContinuousTapInputEnabled.set(true)
+        lastFlickConvertedNextHiragana.set(true)
+        syncSumireEnglishShiftPresentationOnAvailableSurfaces()
+    }
+
+    private fun consumeSumireEnglishOneShotShift() {
+        val consumedState = sumireEnglishShiftState.consumeOneShot()
+        if (consumedState == sumireEnglishShiftState) return
+        sumireEnglishShiftState = consumedState
+        syncSumireEnglishShiftPresentationOnAvailableSurfaces()
+    }
+
+    private fun syncEnglish12KeyShiftLayoutsAfterBehaviorChange() {
+        // A transient Shift key can disappear when the direct-input shortcut is turned off.
+        // Discard its modifiers in every pane, retaining those still enabled by preference.
+        if (!isTenkeyEnglishShiftModeEnabledForBehavior()) clearTenkeyEnglishShiftStates()
+        if (!isSumireEnglishShiftModeActive(KeyboardInputMode.ENGLISH)) clearSumireEnglishShiftStates()
+        syncTenkeyEnglishShiftPresentationOnAvailableSurfaces()
+        if (splitController != null) {
+            scheduleSplitPresentation()
+            return
+        }
+        if (qwertyMode.value == TenKeyQWERTYMode.Sumire && customKeyboardMode == KeyboardInputMode.ENGLISH) {
+            val wantShiftKey = isSumireEnglishShiftModeActive(KeyboardInputMode.ENGLISH)
+            val activeCustomLayout = getActiveKeyboardSurface()?.customLayout
+            var rebuilt = false
+            if (activeCustomLayout != null) {
+                if (activeCustomLayout.hasSumireEnglishShiftKey() != wantShiftKey) {
+                    setSumireLayoutTo(activeCustomLayout, KeyboardInputMode.ENGLISH)
+                    rebuilt = true
+                } else {
+                    syncSumireEnglishShiftPresentation(activeCustomLayout, KeyboardInputMode.ENGLISH)
+                }
+            }
+            if (rebuilt) {
+                renderDynamicKeysOnActiveSurface()
+            }
+        }
+    }
+
     private fun handleCustomKeyboardShiftTap() {
+        if (qwertyMode.value == TenKeyQWERTYMode.Sumire) {
+            handleSumireEnglishShiftTap()
+            return
+        }
         customKeyboardShiftState = customKeyboardShiftState.onShiftTap()
         if (splitController != null) scheduleSplitPresentation()
         else Handler(mainLooper).post(::syncCustomKeyboardTogglePresentationOnAvailableSurfaces)
     }
 
     private fun handleCustomKeyboardCapsLockTap() {
+        if (qwertyMode.value == TenKeyQWERTYMode.Sumire) {
+            handleSumireEnglishCapsLockTap()
+            return
+        }
         customKeyboardShiftState = customKeyboardShiftState.onCapsLockTap()
         if (splitController != null) scheduleSplitPresentation()
         else Handler(mainLooper).post(::syncCustomKeyboardTogglePresentationOnAvailableSurfaces)
@@ -30329,6 +30640,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             qwertyGlideInputCoordinator?.cancelPending()
         }
         updateQwertyGlideInputModeOnActiveSurface()
+        syncEnglish12KeyShiftLayoutsAfterBehaviorChange()
         updateShortcutActiveStates()
     }
 
@@ -40634,7 +40946,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
 
                     InputMode.ModeEnglish -> {
-                        smallBigLetterConversionEnglish(sb, insertString)
+                        if (isTenkeyEnglishShiftModeActive(InputMode.ModeEnglish)) {
+                            handleTenkeyEnglishShiftTap()
+                        } else {
+                            smallBigLetterConversionEnglish(sb, insertString)
+                        }
                     }
 
                     InputMode.ModeNumber -> {
@@ -40681,7 +40997,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
 
                 InputMode.ModeEnglish -> {
-                    smallBigLetterConversionEnglishFloating(sb, insertString)
+                    if (isTenkeyEnglishShiftModeActive(InputMode.ModeEnglish)) {
+                        handleTenkeyEnglishShiftTap()
+                    } else {
+                        smallBigLetterConversionEnglishFloating(sb, insertString)
+                    }
                 }
 
                 InputMode.ModeNumber -> {
@@ -41035,13 +41355,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         setComposingText(spannableString, 1)
     }
 
-    private fun setNextReturnInputCharacter(insertString: String) {
+    private fun setNextReturnInputCharacter(insertString: String, inputMode: InputMode) {
+        if (inputMode == InputMode.ModeNumber) return
         _dakutenPressed.value = true
         englishSpaceKeyPressed.set(false)
         val activeSession = bunsetsuConversionSession.takeIf { isBunsetsuCursorMoveSessionActive() }
         val baseInput = activeSession?.conversionInput ?: insertString
         if (baseInput.isEmpty()) return
-        val charForReturn = baseInput.last().getNextReturnInputChar() ?: return
+        val capsLock = tenkeyEnglishShiftState == CustomKeyboardShiftState.LOCKED &&
+            isTenkeyEnglishShiftModeActive(inputMode)
+        val charForReturn = baseInput.last().getNextReturnInputChar(capsLock) ?: return
         val wasConversionActive = activeSession != null ||
             isHenkan.get() ||
             physicalCandidateCompositionSession != null

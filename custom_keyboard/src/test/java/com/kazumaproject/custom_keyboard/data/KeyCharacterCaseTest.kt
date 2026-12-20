@@ -26,4 +26,19 @@ class KeyCharacterCaseTest {
 
         assertSame(canonical, KeyCharacterCase.UPPERCASE.transformAsciiLetters(canonical))
     }
+
+    @Test
+    fun lowercase_transformsOnlyUppercaseAsciiLetters() {
+        assertEquals(
+            "abc xyz-123 あİß",
+            KeyCharacterCase.LOWERCASE.transformAsciiLetters("AbC XYZ-123 あİß")
+        )
+    }
+
+    @Test
+    fun lowercase_withoutUppercaseAscii_returnsCanonicalInstance() {
+        val canonical = "abc 123 あいう"
+
+        assertSame(canonical, KeyCharacterCase.LOWERCASE.transformAsciiLetters(canonical))
+    }
 }
