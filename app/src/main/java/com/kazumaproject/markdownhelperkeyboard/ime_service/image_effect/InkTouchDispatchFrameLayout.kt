@@ -1,7 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
 
 import android.content.Context
-import android.content.res.Configuration
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -24,7 +23,8 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
             val body = findViewById<View>(R.id.keyboard_touch_effect_container) ?: return 0
             val bodyHeight = body.layoutParams.height
             if (bodyHeight <= 0) return 0
-            val stripDp = if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
+            val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+            val stripDp = if (portrait) {
                 minOf(AppPreference.candidate_view_empty_height_dp ?: 60,
                     AppPreference.candidate_view_height_dp ?: 60)
             } else {

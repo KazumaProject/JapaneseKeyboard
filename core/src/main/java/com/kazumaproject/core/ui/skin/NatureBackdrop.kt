@@ -44,8 +44,11 @@ internal class NatureBackdrop(
         // Only the clip follows the expanding strip. Keep the gradient and the artwork
         // in the same coordinate system as the keys, even on the first draw mid-input.
         val sceneHeight = when (id) {
-            KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY ->
-                (callback as? KeyboardSceneHost)?.stableSceneHeight?.takeIf { it > 0 }?.toFloat() ?: h
+            KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY -> {
+                // A detached candidate strip leaves only the keys and bottom inset in these bounds.
+                val stable = (callback as? KeyboardSceneHost)?.stableSceneHeight ?: 0
+                if (stable > 0) minOf(h, stable.toFloat()) else h
+            }
             else -> h
         }
         sceneTop = h - sceneHeight
