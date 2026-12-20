@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.GuideHandle
+import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryCandidateHost
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.Before
@@ -36,8 +37,10 @@ class FloatingKeyboardPanelTest {
     }
 
     private fun tap(panel: FloatingKeyboardPanel, target: View) {
-        val x = (target.left + target.right) / 2f
-        val y = (target.top + target.bottom) / 2f
+        val bounds = android.graphics.Rect(0, 0, target.width, target.height)
+        panel.offsetDescendantRectToMyCoords(target, bounds)
+        val x = bounds.exactCenterX()
+        val y = bounds.exactCenterY()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
             val event = MotionEvent.obtain(0, 0, action, x, y, 0)
             panel.dispatchTouchEvent(event)
@@ -99,6 +102,12 @@ class FloatingKeyboardPanelTest {
         val recyclerBounds = android.graphics.Rect(0, 0, recycler.width, recycler.height)
         panel.offsetDescendantRectToMyCoords(recycler, recyclerBounds)
         assertTrue(hide.right <= recyclerBounds.left)
+        val first = requireNotNull(recycler.findViewHolderForAdapterPosition(0)).itemView
+        var selected = false
+        first.setOnClickListener { selected = true }
+        tap(panel, first)
+        assertTrue(selected)
+        assertEquals(0, hides)
         recycler.scrollBy(128, 0)
         assertTrue((recycler.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition() > 0)
         layout(panel)
@@ -106,6 +115,39 @@ class FloatingKeyboardPanelTest {
         tap(panel, hide)
         assertEquals(1, hides)
         context.finish()
+    }
+
+    @Test
+    @Config(qualifiers = "mdpi")
+    fun returnedRtlSuggestionsKeepTheExpandButtonClearOfTheTopLeftButton() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        activity.setTheme(R.style.Theme_MarkdownKeyboard)
+        val binding = FloatingKeyboardLayoutBinding.inflate(LayoutInflater.from(activity))
+        val panel = FloatingKeyboardPanel(binding, {}, { _, _, _ -> })
+        binding.suggestionViewParent.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        val recycler = binding.suggestionRecyclerView
+        val expand = binding.suggestionVisibility
+        expand.visibility = View.VISIBLE
+        activity.setContentView(panel)
+        layout(panel)
+        val originalWidth = recycler.width
+        val host = GeometryCandidateHost(binding.floatingKeyboardContainer, recycler, panel::refreshChromeSettings)
+        host.show(android.graphics.Rect(0, 0, 120, 200))
+        val prefs = PreferenceManager.getDefaultSharedPreferences(activity)
+        prefs.edit().putString(FloatingKeyboardChromeSettings.HIDE_BUTTON_POSITION, "top_left").commit()
+        assertTrue(host.detach())
+        layout(panel)
+        val hide = binding.floatingHideKeyboardBtn
+        assertSame(binding.suggestionViewParent, recycler.parent)
+        assertEquals(hide.width, expand.left)
+        assertEquals(expand.right, recycler.left)
+        assertEquals(originalWidth - hide.width, recycler.width)
+
+        prefs.edit().putString(FloatingKeyboardChromeSettings.HIDE_BUTTON_POSITION, "bottom_left").commit()
+        layout(panel)
+        assertEquals(0, expand.left)
+        assertEquals(originalWidth, recycler.width)
+        activity.finish()
     }
 
     @Test
