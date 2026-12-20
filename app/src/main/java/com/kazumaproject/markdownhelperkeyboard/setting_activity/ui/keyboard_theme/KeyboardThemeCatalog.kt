@@ -31,6 +31,10 @@ object KeyboardThemeCatalog {
             R.string.keyboard_skin_ramune_gummy_description),
         KeyboardThemeOption(KeyboardSkinId.INDIGO_INK, R.string.keyboard_skin_ink,
             R.string.keyboard_skin_ink_description),
+        KeyboardThemeOption(KeyboardSkinId.ISSEN, R.string.keyboard_skin_issen,
+            R.string.keyboard_skin_issen_description),
+        KeyboardThemeOption(KeyboardSkinId.HIKIAME, R.string.keyboard_skin_hikiame,
+            R.string.keyboard_skin_hikiame_description),
     )
 
     /** The stored skin IDs double as presets, including for installs predating the Ink card. */

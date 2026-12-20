@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
 
 import android.animation.ValueAnimator
+import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Build
 import android.util.SparseArray
@@ -15,17 +16,28 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
 import kotlin.math.hypot
 
-/** An IME subwindow only. No focus, touch interception or overlay permission. */
-internal class SkinFlowController(private val host: View) {
+/** Observes touches for in-keyboard drawing or an IME subwindow without intercepting input. */
+internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout) {
     private val prefs by lazy { PreferenceManager.getDefaultSharedPreferences(host.context) }
     private val points = SparseArray<FloatArray>()
     private val board = Rect()
     private val origin = IntArray(2)
     private var popup: PopupWindow? = null
     private var flow: SkinFlowView? = null
+    private var gestures: KeyGestureEffects? = null
+
+    fun drawKeyGestures(canvas: Canvas) {
+        gestures?.draw(canvas)
+    }
+
     private val clear = Runnable { dismiss() }
 
     fun dismiss() {
+        if (gestures != null) {
+            gestures?.dispose()
+            gestures = null
+            host.invalidate()
+        }
         host.removeCallbacks(clear)
         popup?.dismiss()
         popup = null
@@ -42,12 +54,19 @@ internal class SkinFlowController(private val host: View) {
         if (action == MotionEvent.ACTION_DOWN) {
             points.clear()
             val id = KeyboardSkinId.fromPreference(prefs.getString(KeyboardSkinId.PREFERENCE_KEY, null))
-            if (!id.hasFlow || (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled())) {
+            if ((!id.hasFlow && !id.isKeyGesture) || (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled())) {
                 dismiss()
                 return
             }
             val settings = SkinFlowSettings.read(prefs, id)
             host.rootView.setTag(CoreR.id.skin_key_feedback, settings)
+            if (id.isKeyGesture) {
+                if (settings != gestures?.settings) dismiss()
+                if (!settings.enabled || !host.isAttachedToWindow) return
+                if (gestures == null) gestures = KeyGestureEffects(host, settings)
+                gestures?.observe(event)
+                return
+            }
             if (settings != flow?.settings) dismiss()
             if (!settings.enabled || !host.isAttachedToWindow) return
             val keys = host.findViewById<View>(R.id.keyboard_background_container)
@@ -76,6 +95,10 @@ internal class SkinFlowController(private val host: View) {
                 popup = window
                 flow = layer
             }
+        }
+        gestures?.let {
+            it.observe(event)
+            return
         }
         val layer = flow ?: return
         val index = event.actionIndex

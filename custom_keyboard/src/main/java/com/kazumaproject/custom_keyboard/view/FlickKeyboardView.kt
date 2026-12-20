@@ -346,6 +346,13 @@ class FlickKeyboardView @JvmOverloads constructor(
     private var liquidGlassEnable: Boolean = false
 
     private val keyInfos = mutableListOf<KeyInfo>()
+
+    /** Let visual feedback follow a remapped delete key without relying on its label or position. */
+    fun isDeleteKey(view: View): Boolean = when (keyInfos.firstOrNull { it.view === view }?.keyData?.action) {
+        KeyAction.Delete, KeyAction.Backspace -> true
+        else -> false
+    }
+
     private val dynamicKeyMap = mutableMapOf<String, KeyInfo>()
     private val viewToDynamicKeyInfo = java.util.IdentityHashMap<View, KeyInfo>()
     private val canonicalGuideLabels =

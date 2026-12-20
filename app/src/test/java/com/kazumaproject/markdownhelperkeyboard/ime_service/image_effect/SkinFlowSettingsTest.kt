@@ -28,6 +28,24 @@ class SkinFlowSettingsTest {
         assertEquals(custom.copy(inkColor = null), SkinFlowSettings.read(prefs, indigo))
     }
 
+    @Test fun gestureThemesAreIndependentAndNeverUseTheOutsideWindow() {
+        val slash = KeyboardSkinId.ISSEN
+        val candy = KeyboardSkinId.HIKIAME
+        prefs.edit().putBoolean(SkinFlowSettings.prefix(slash) + "outside", true).apply()
+        val initial = SkinFlowSettings.read(prefs, slash)
+        assertTrue(initial.enabled && initial.inside)
+        assertFalse(initial.outside)
+        assertEquals(1, initial.strength)
+        val muted = initial.copy(inside = false, strength = 0)
+        muted.save(prefs)
+        assertFalse(muted.copy(outside = true).enabled)
+        assertEquals(SkinFlowSettings(candy), SkinFlowSettings.read(prefs, candy))
+        val strong = SkinFlowSettings(candy, strength = 2)
+        strong.save(prefs)
+        assertEquals(muted, SkinFlowSettings.read(prefs, slash))
+        assertEquals(strong, SkinFlowSettings.read(prefs, candy))
+    }
+
     @Test fun optionsAreIndependentAndOutsideStartsEnabled() {
         for (id in KeyboardSkinId.entries.filter { it.hasFlow }) {
             val defaults = SkinFlowSettings.read(prefs, id)

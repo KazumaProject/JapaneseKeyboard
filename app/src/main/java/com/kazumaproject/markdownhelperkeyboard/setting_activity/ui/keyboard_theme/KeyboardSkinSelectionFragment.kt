@@ -108,7 +108,7 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
                 visibility = if (selected) View.VISIBLE else View.INVISIBLE
                 setTextColor(MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary))
             })
-            if (option.id.hasFlow) {
+            if (option.id.hasFlow || option.id.isKeyGesture) {
                 details.addView(MaterialButton(context).apply {
                     setText(if (id.isInk) R.string.keyboard_skin_ink_settings else R.string.flow_effects)
                     contentDescription = "$title $text"
@@ -168,7 +168,7 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
             return field
         }
         val inside = toggle(R.string.flow_inside, settings.inside)
-        val outside = toggle(R.string.flow_outside, settings.outside)
+        val outside = if (option.id.isKeyGesture) null else toggle(R.string.flow_outside, settings.outside)
         val motion = when (option.id) {
             KeyboardSkinId.SUMIRE_BLOOM -> choices(R.string.flow_petals, settings.motion,
                 R.string.flow_scatter, R.string.flow_twirl, R.string.flow_bloom)
@@ -176,17 +176,24 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
                 R.string.flow_drift, R.string.flow_orbit, R.string.flow_pulse)
             KeyboardSkinId.RAMUNE_GUMMY -> choices(R.string.flow_bubbles, settings.motion,
                 R.string.flow_float, R.string.flow_swirl, R.string.flow_pop)
+            KeyboardSkinId.ISSEN, KeyboardSkinId.HIKIAME -> null
             else -> return
         }
         val strength = choices(R.string.flow_strength, settings.strength, R.string.flow_low,
             R.string.flow_medium, R.string.flow_high)
+        if (option.id.isKeyGesture) {
+            panel.addView(MaterialTextView(context).apply {
+                setText(if (option.id == KeyboardSkinId.ISSEN) R.string.keyboard_skin_issen_strength
+                    else R.string.keyboard_skin_hikiame_strength)
+            })
+        }
         fun updateChoices() {
-            val enabled = inside.isChecked || outside.isChecked
-            motion.isEnabled = enabled
+            val enabled = inside.isChecked || outside?.isChecked == true
+            motion?.isEnabled = enabled
             strength.isEnabled = enabled
         }
         inside.setOnCheckedChangeListener { _, _ -> updateChoices() }
-        outside.setOnCheckedChangeListener { _, _ -> updateChoices() }
+        outside?.setOnCheckedChangeListener { _, _ -> updateChoices() }
         updateChoices()
         MaterialAlertDialogBuilder(context)
             .setTitle(option.titleRes)
@@ -195,8 +202,8 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 settings.copy(
                     inside = inside.isChecked,
-                    outside = outside.isChecked,
-                    motion = motion.selectedItemPosition,
+                    outside = outside?.isChecked == true,
+                    motion = motion?.selectedItemPosition ?: settings.motion,
                     strength = strength.selectedItemPosition,
                 ).save(prefs)
             }.show()

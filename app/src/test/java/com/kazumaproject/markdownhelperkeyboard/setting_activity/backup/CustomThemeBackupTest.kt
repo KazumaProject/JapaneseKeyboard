@@ -8,6 +8,7 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.google.gson.JsonParser
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SkinFlowSettings
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.CustomThemeColorPreferenceKeys
 import org.junit.Assert.assertEquals
@@ -74,6 +75,60 @@ class CustomThemeBackupTest {
         assertEquals(KeyboardSkinId.DEFAULT, AppPreference.keyboardSkin)
         assertEquals(8, AppPreference.custom_theme_border_width)
         assertEquals(160, AppPreference.liquid_glass_key_alpha)
+    }
+
+    @Test
+    fun gestureEffectsRoundTripIndependentlyOfOtherThemesAndOlderInkFiles() {
+        val ink = SkinFlowSettings(KeyboardSkinId.JADE_INK, outside = false, motion = 1)
+        val issen = SkinFlowSettings(KeyboardSkinId.ISSEN, inside = false, strength = 2)
+        val hikiame = SkinFlowSettings(KeyboardSkinId.HIKIAME, strength = 0)
+
+        AppPreference.keyboardSkin = ink.id
+        ink.save(preferences)
+        val inkOnly = AppPreference.exportCustomThemeToJson()
+        preferences.edit().clear().apply()
+        AppPreference.keyboardSkin = issen.id
+        issen.save(preferences)
+        val issenOnly = AppPreference.exportCustomThemeToJson()
+
+        preferences.edit().clear().apply()
+        hikiame.save(preferences)
+        AppPreference.importCustomThemeFromJson(issenOnly.byteInputStream())
+        assertEquals(issen.id, AppPreference.keyboardSkin)
+        assertEquals(issen, SkinFlowSettings.read(preferences, issen.id))
+        assertEquals(hikiame, SkinFlowSettings.read(preferences, hikiame.id))
+
+        AppPreference.importCustomThemeFromJson(inkOnly.byteInputStream())
+        assertEquals(ink.id, AppPreference.keyboardSkin)
+        assertEquals(issen, SkinFlowSettings.read(preferences, issen.id))
+        assertEquals(hikiame, SkinFlowSettings.read(preferences, hikiame.id))
+        AppPreference.keyboardSkin = hikiame.id
+        val all = AppPreference.exportCustomThemeToJson()
+        preferences.edit().clear().apply()
+        AppPreference.importCustomThemeFromJson(all.byteInputStream())
+        assertEquals(hikiame.id, AppPreference.keyboardSkin)
+        for (settings in listOf(ink, issen, hikiame)) {
+            assertEquals(settings, SkinFlowSettings.read(preferences, settings.id))
+        }
+    }
+
+    @Test
+    fun rejectsIncompleteGestureSettingsAndOutOfRangeStrengthBeforeWriting() {
+        for (id in listOf(KeyboardSkinId.ISSEN, KeyboardSkinId.HIKIAME)) {
+            SkinFlowSettings(id, inside = false).save(preferences)
+            val exported = JsonParser.parseString(AppPreference.exportCustomThemeToJson()).asJsonObject
+            preferences.edit().clear().apply()
+            val key = SkinFlowSettings.prefix(id) + "strength"
+            for (value in listOf(-1, 3, null)) {
+                val invalid = exported.deepCopy()
+                val theme = invalid.getAsJsonObject("preferences")
+                if (value == null) theme.remove(key) else theme.addProperty(key, value)
+                assertThrows(IllegalArgumentException::class.java) {
+                    AppPreference.importCustomThemeFromJson(invalid.toString().byteInputStream())
+                }
+                assertEquals(emptyMap<String, Any>(), preferences.all)
+            }
+        }
     }
 
     @Test

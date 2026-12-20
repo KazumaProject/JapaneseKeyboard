@@ -20,6 +20,12 @@
     <string name="keyboard_skin_firefly_night_description">Fireflies drift up from the keys over moonlit water as you lift your finger.</string>
     <string name="keyboard_skin_ramune_gummy">Ramune Gummy</string>
     <string name="keyboard_skin_ramune_gummy_description">Soda-blue gummy keys bounce back when you lift your finger.</string>
+    <string name="keyboard_skin_issen">Issen</string>
+    <string name="keyboard_skin_issen_description">Flick faster for a longer silver slash.</string>
+    <string name="keyboard_skin_issen_strength">Adjust blade length and the number of sparks.</string>
+    <string name="keyboard_skin_hikiame">Hikiame</string>
+    <string name="keyboard_skin_hikiame_description">Stretch a ribbon of candy and let go to watch it spring back.</string>
+    <string name="keyboard_skin_hikiame_strength">Adjust candy thickness, bounce and the number of droplets.</string>
     <string name="flow_effects">Effects</string>
     <string name="flow_ink_color">Ink color</string>
     <string name="flow_ink_color_value">Ink color · %1$s</string>

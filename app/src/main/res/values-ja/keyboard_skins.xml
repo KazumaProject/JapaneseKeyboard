@@ -20,6 +20,12 @@
     <string name="keyboard_skin_firefly_night_description">月明かりの水辺。キーから指を離すと蛍が舞い上がります。</string>
     <string name="keyboard_skin_ramune_gummy">ラムネグミ</string>
     <string name="keyboard_skin_ramune_gummy_description">ラムネ色のグミのようなキーが、指を離すとぷるんと弾みます。</string>
+    <string name="keyboard_skin_issen">一閃</string>
+    <string name="keyboard_skin_issen_description">フリックの速さに合わせて白銀の刃が走ります。</string>
+    <string name="keyboard_skin_issen_strength">刃の長さと火花の量を調整します。</string>
+    <string name="keyboard_skin_hikiame">引き飴</string>
+    <string name="keyboard_skin_hikiame_description">指先まで伸びた飴が、離すと弾んで戻ります。</string>
+    <string name="keyboard_skin_hikiame_strength">飴の太さと弾み、粒の数を調整します。</string>
     <string name="flow_effects">エフェクト</string>
     <string name="flow_ink_color">インクの色</string>
     <string name="flow_ink_color_value">インクの色 · %1$s</string>

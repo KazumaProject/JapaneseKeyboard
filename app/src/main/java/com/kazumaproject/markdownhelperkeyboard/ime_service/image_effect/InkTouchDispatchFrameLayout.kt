@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
 
 import android.content.Context
+import android.graphics.Canvas
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -14,6 +15,11 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
     private val skinFlow = SkinFlowController(this)
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        skinFlow.drawKeyGestures(canvas)
+    }
 
     override fun onDetachedFromWindow() {
         skinFlow.dismiss()
