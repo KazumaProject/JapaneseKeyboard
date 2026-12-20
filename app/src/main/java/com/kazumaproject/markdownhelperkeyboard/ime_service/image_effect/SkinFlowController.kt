@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Build
+import android.os.SystemClock
 import android.util.SparseArray
 import android.view.Gravity
 import android.view.MotionEvent
@@ -25,6 +26,7 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
     private var popup: PopupWindow? = null
     private var flow: SkinFlowView? = null
     private var gestures: KeyGestureEffects? = null
+    private var lastInkTime = 0L
 
     // The root decides whether this event belongs to the keys or to an overlapping
     // candidate strip. A fallback event is already local to its actual input target.
@@ -53,6 +55,7 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
         popup?.dismiss()
         popup = null
         flow = null
+        lastInkTime = 0L
         points.clear()
     }
 
@@ -107,7 +110,28 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
             }
         }
         val layer = flow ?: return
+        val now = SystemClock.uptimeMillis()
+        if (!layer.settings.id.isInk) return sample(event, layer, now)
+
+        // A single batched MOVE can include a complete turn. Keep the real sample
+        // times for velocity, but don't replay a backlog after the UI thread stalls.
+        val oldest = maxOf(1L, now - 100L)
+        val time = if (event.eventTime in oldest..now) maxOf(event.eventTime, lastInkTime) else now
+        val count = event.historySize
+        for (h in maxOf(0, count - 8) until count) {
+            val t = event.getHistoricalEventTime(h)
+            if (t < oldest || t <= lastInkTime || t >= time) continue
+            sample(event, layer, t, h)
+            lastInkTime = t
+        }
+        sample(event, layer, time)
+        lastInkTime = time
+    }
+
+    private fun sample(event: MotionEvent, layer: SkinFlowView, time: Long, history: Int = -1) {
+        val action = if (history < 0) event.actionMasked else MotionEvent.ACTION_MOVE
         val index = event.actionIndex
+        val spacing = (if (layer.settings.id.isInk) 4f else 6f) * host.resources.displayMetrics.density
         // Pointer deltas are local to the body, including on API 24–28 without indexed raw coordinates.
         val scaleX = host.scaleX
         val scaleY = host.scaleY
@@ -115,8 +139,8 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
         val dy = event.rawY - event.y * scaleY
         for (i in 0 until event.pointerCount) {
             val id = event.getPointerId(i)
-            val x = event.getX(i) * scaleX + dx
-            val y = event.getY(i) * scaleY + dy
+            val x = (if (history < 0) event.getX(i) else event.getHistoricalX(i, history)) * scaleX + dx
+            val y = (if (history < 0) event.getY(i) else event.getHistoricalY(i, history)) * scaleY + dy
             val start = i == index && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)
             if (start) {
                 if (!board.contains(x.toInt(), y.toInt())) continue
@@ -126,8 +150,8 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
             val point = points[id] ?: continue
             val distance = hypot(x - point[0], y - point[1])
             val end = i == index && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
-            if (start || end || distance >= 6 * host.resources.displayMetrics.density) {
-                layer.add(x, y, board, start, id, end)
+            if (start || end || distance >= spacing) {
+                layer.add(x, y, board, start, id, end, time)
                 point[0] = x
                 point[1] = y
             }

@@ -16,11 +16,9 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
-/** A single wet sheet per input burst. Pigment and concentration travel together. */
-internal class SkinInkField(private val settings: SkinFlowSettings, private val dp: Float) {
-    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val strength = when (settings.strength) { 0 -> .7f; 2 -> 1.26f; else -> 1f }
-    private val palette = settings.inkColor?.let { color ->
+internal class SkinInkPalette(settings: SkinFlowSettings) {
+    val strength = when (settings.strength) { 0 -> .7f; 2 -> 1.26f; else -> 1f }
+    val palette = settings.inkColor?.let { color ->
         // Keep even the rim and flick highlights in the chosen hue family.
         intArrayOf(
             color, ColorUtils.blendARGB(color, Color.WHITE, .22f),
@@ -33,13 +31,22 @@ internal class SkinInkField(private val settings: SkinFlowSettings, private val 
         KeyboardSkinId.JADE_INK -> intArrayOf(0x068273, 0x1964a7, 0x8eae3e, 0x0ea794, 0x166271)
         else -> intArrayOf(0x0a3062, 0x009eac, 0x464596, 0x1966b1, 0x7350a3)
     }
-    private val deep = settings.inkColor?.let {
+    val deep = settings.inkColor?.let {
         ColorUtils.blendARGB(it, Color.BLACK, .32f)
     } ?: when (settings.inkPreset) {
         KeyboardSkinId.NIGHT_SAKURA -> 0xffdecf
         KeyboardSkinId.JADE_INK -> 0x01392f
         else -> 0x061d38
     }
+}
+
+/** A single wet sheet per input burst. Pigment and concentration travel together. */
+internal class SkinInkField(private val settings: SkinFlowSettings, private val dp: Float) {
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val colors = SkinInkPalette(settings)
+    private val strength = colors.strength
+    private val palette = colors.palette
+    private val deep = colors.deep
 
     private class Stroke(
         var x: Float, var y: Float, var sampled: Long,
