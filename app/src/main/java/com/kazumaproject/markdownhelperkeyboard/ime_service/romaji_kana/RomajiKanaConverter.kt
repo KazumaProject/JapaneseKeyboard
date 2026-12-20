@@ -391,6 +391,37 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
             .toSet()
     }
 
+    /**
+     * 2文字以上のローマ字ルールキー集合（複数文字カスタムキーの変換要否判定用）。
+     */
+    private val customLayoutMultiCharRuleKeys: Set<String> by lazy {
+        halfWidthRomajiToKana.keys
+            .asSequence()
+            .filter { it.length >= 2 }
+            .toSet()
+    }
+
+    /**
+     * ローマ字ルールキーに出現する ASCII 非英数字記号集合。
+     */
+    private val customLayoutRuleAsciiSymbols: Set<Char> by lazy {
+        extractRuleAsciiSymbols(halfWidthRomajiToKana.keys)
+    }
+
+    internal fun shouldConvertCustomMultiChar(
+        text: String,
+        isShiftOrCapsActive: Boolean,
+        existingInput: String = "",
+    ): Boolean = shouldConvertCustomMultiCharInRomajiMode(
+        text = text,
+        isShiftOrCapsActive = isShiftOrCapsActive,
+        existingInput = existingInput,
+        multiCharRuleKeys = customLayoutMultiCharRuleKeys,
+        multiCharRulePrefixes = customLayoutMultiCharPrefixes,
+        ruleAsciiSymbols = customLayoutRuleAsciiSymbols,
+        maxCarryLength = maxOf(maxKeyLength - 1, 1),
+    )
+
     private fun Char.toRomajiLookupChar(): Char =
         if (this in 'ａ'..'ｚ') (code - 0xFEE0).toChar() else this
 
@@ -685,10 +716,118 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
     }
 }
 
+internal val DEFAULT_CUSTOM_ROMAJI_RULE_ASCII_SYMBOLS: Set<Char> =
+    setOf('-', '~', '.', ',', '[', ']', '\'', '/')
+
+internal val DEFAULT_CUSTOM_ROMAJI_PUNCTUATION_ASCII_SYMBOLS: Set<Char> =
+    setOf('-', '~', '.', ',', '[', ']')
+
+internal fun extractRuleAsciiSymbols(ruleKeys: Iterable<String>): Set<Char> = buildSet {
+    for (key in ruleKeys) {
+        for (ch in key) {
+            if (
+                ch.code <= 0x7F &&
+                !ch.isWhitespace() &&
+                !ch.isISOControl() &&
+                ch !in 'a'..'z' &&
+                ch !in 'A'..'Z' &&
+                ch !in '0'..'9'
+            ) {
+                add(ch)
+            }
+        }
+    }
+}
+
+private fun Char.normalizeFullWidthLowercaseAscii(): Char =
+    if (this in 'ａ'..'ｚ') (code - 0xFEE0).toChar() else this
+
+private fun canContinueMultiCharPrefixWithLeadingSymbol(
+    existingInput: String,
+    leadingSymbol: Char,
+    multiCharRuleKeys: Set<String>,
+    multiCharRulePrefixes: Set<String>,
+    maxCarryLength: Int,
+): Boolean {
+    if (existingInput.isEmpty() || multiCharRulePrefixes.isEmpty()) return false
+    val maxPrevLen = minOf(existingInput.length, maxOf(maxCarryLength, 1))
+    for (prevLen in maxPrevLen downTo 1) {
+        val rawSuffix = existingInput.substring(existingInput.length - prevLen)
+        val normalizedSuffix = buildString(prevLen) {
+            for (ch in rawSuffix) append(ch.normalizeFullWidthLowercaseAscii())
+        }
+        val candidates = if (rawSuffix == normalizedSuffix) {
+            listOf(rawSuffix)
+        } else {
+            listOf(rawSuffix, normalizedSuffix)
+        }
+        for (suffix in candidates) {
+            if (suffix !in multiCharRulePrefixes) continue
+            val combined = suffix + leadingSymbol
+            if (combined in multiCharRuleKeys || combined in multiCharRulePrefixes) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+/**
+ * カスタムキーボードのローマ字入力モードで、2文字以上の出力テキストをローマ字変換へ通すべきか判定する。
+ *
+ * - Shift / CapsLock 中、空文字、空白・制御文字・英大文字・数字を含む文字列はリテラル保持（false）。
+ * - 文字列全体が使用中マップの複数文字ルールキーに一致する場合は変換対象（true）。
+ * - 英小文字（半角/全角）を1文字以上含み、残りがすべて非ASCII文字（かな・長音符「ー」・句読点等、
+ *   NFKC廃止後のコンバータで安全にそのまま保持される文字）または使用中マップのルールキーに出現する
+ *   ASCII記号のみで構成される場合は変換対象（true）。例: GodAZIK の "aっ", "uー", "aん", "ei", "t'i", "z.", "a-"。
+ * - 英小文字を含まない記号・空白キー（"- ", "ｰ ", "[]", "...", "---", "->" 等）や、
+ *   ルール外のASCII記号を含む文字列（"@gmail.com", "https://", "a+b" 等）、
+ *   先頭が未継続のASCII記号で始まる文字列（"-a", "--help", ".git", "[a]" 等）はリテラル保持（false）。
+ */
 internal fun shouldConvertCustomMultiCharInRomajiMode(
     text: String,
     isShiftOrCapsActive: Boolean,
+    existingInput: String = "",
+    multiCharRuleKeys: Set<String> = emptySet(),
+    multiCharRulePrefixes: Set<String> = emptySet(),
+    ruleAsciiSymbols: Set<Char> = DEFAULT_CUSTOM_ROMAJI_RULE_ASCII_SYMBOLS,
+    customRuleStartAsciiSymbols: Set<Char> = emptySet(),
+    maxCarryLength: Int = 3,
 ): Boolean {
     if (isShiftOrCapsActive || text.isEmpty()) return false
-    return text.all { it in 'a'..'z' || it in 'ａ'..'ｚ' }
+
+    val normalizedLookup = buildString(text.length) {
+        for (ch in text) append(ch.normalizeFullWidthLowercaseAscii())
+    }
+    if (text in multiCharRuleKeys || normalizedLookup in multiCharRuleKeys) return true
+
+    var hasLowercaseLatin = false
+    for (ch in text) {
+        when {
+            ch in 'a'..'z' || ch in 'ａ'..'ｚ' -> hasLowercaseLatin = true
+            ch.isWhitespace() || ch.isISOControl() -> return false
+            ch in 'A'..'Z' || ch in 'Ａ'..'Ｚ' -> return false
+            ch in '0'..'9' || ch in '０'..'９' -> return false
+            ch.code > 0x7F -> Unit
+            ch in ruleAsciiSymbols -> Unit
+            else -> return false
+        }
+    }
+
+    if (!hasLowercaseLatin) return false
+
+    val first = text[0]
+    if (first.code <= 0x7F && first !in 'a'..'z') {
+        if (first in customRuleStartAsciiSymbols) return true
+        val canContinue = canContinueMultiCharPrefixWithLeadingSymbol(
+            existingInput = existingInput,
+            leadingSymbol = first,
+            multiCharRuleKeys = multiCharRuleKeys,
+            multiCharRulePrefixes = multiCharRulePrefixes,
+            maxCarryLength = maxCarryLength,
+        )
+        if (!canContinue) return false
+    }
+
+    return true
 }

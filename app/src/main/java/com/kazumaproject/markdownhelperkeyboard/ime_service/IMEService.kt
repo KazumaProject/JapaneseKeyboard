@@ -413,7 +413,6 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.models.SymbolKeyboar
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiScreenConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.PhysicalRomajiPunctuationMapper
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
-import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.shouldConvertCustomMultiCharInRomajiMode
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
@@ -23185,7 +23184,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val insertString = inputString.value
         val isShiftOrCapsActive = isCustomLayoutShiftPressed || isCustomLayoutCapLock
         val shouldConvert = if (isMultiChar) {
-            shouldConvertCustomMultiCharInRomajiMode(shiftedText, isShiftOrCapsActive)
+            if (isDefaultRomajiHenkanMap) {
+                romajiConverter?.shouldConvertCustomMultiChar(
+                    text = shiftedText,
+                    isShiftOrCapsActive = isShiftOrCapsActive,
+                    existingInput = insertString,
+                ) ?: false
+            } else {
+                customRomajiScreenConverter?.shouldConvertCustomMultiChar(
+                    text = shiftedText,
+                    isShiftOrCapsActive = isShiftOrCapsActive,
+                    existingInput = insertString,
+                ) ?: false
+            }
         } else {
             !isShiftOrCapsActive
         }

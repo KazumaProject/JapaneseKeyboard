@@ -7,11 +7,47 @@ class CustomRomajiScreenConverter(
     private val autoN: Boolean = true,
 ) {
     private val maxKeyLength = rules.keys.maxOfOrNull { it.length } ?: 0
+    private val multiCharRuleKeys: Set<String> = rules.keys
+        .asSequence()
+        .filter { it.length >= 2 }
+        .toSet()
     private val multiCharRulePrefixes: Set<String> = rules.keys
         .asSequence()
         .filter { it.length >= 2 }
         .flatMap { key -> (1 until key.length).asSequence().map { key.substring(0, it) } }
         .toSet()
+    private val ruleAsciiSymbols: Set<Char> = extractRuleAsciiSymbols(rules.keys)
+    private val customRuleStartAsciiSymbols: Set<Char> = buildSet {
+        for (key in rules.keys) {
+            val first = key.firstOrNull() ?: continue
+            if (
+                first.code <= 0x7F &&
+                !first.isWhitespace() &&
+                !first.isISOControl() &&
+                first !in 'a'..'z' &&
+                first !in 'A'..'Z' &&
+                first !in '0'..'9' &&
+                first !in DEFAULT_CUSTOM_ROMAJI_PUNCTUATION_ASCII_SYMBOLS
+            ) {
+                add(first)
+            }
+        }
+    }
+
+    internal fun shouldConvertCustomMultiChar(
+        text: String,
+        isShiftOrCapsActive: Boolean,
+        existingInput: String = "",
+    ): Boolean = shouldConvertCustomMultiCharInRomajiMode(
+        text = text,
+        isShiftOrCapsActive = isShiftOrCapsActive,
+        existingInput = existingInput,
+        multiCharRuleKeys = multiCharRuleKeys,
+        multiCharRulePrefixes = multiCharRulePrefixes,
+        ruleAsciiSymbols = ruleAsciiSymbols,
+        customRuleStartAsciiSymbols = customRuleStartAsciiSymbols,
+        maxCarryLength = maxOf(maxKeyLength - 1, 1),
+    )
 
     fun convertAppend(existingInput: String, newText: String): String {
         if (existingInput.isEmpty()) return convert(newText)
