@@ -198,8 +198,11 @@
     <string name="candidate_view_height_title">変換候補の高さ</string>
     <string name="candidate_view_height_summary">変換候補を表示する View の高さの設定</string>
     <string name="hide_candidate_password_title">パスワード入力中は候補を表示しない</string>
-    <string name="hide_candidate_password_summary_on">パスワード入力中は変換候補を表示しません</string>
+    <string name="hide_candidate_password_summary_on">パスワード入力中は変換候補を表示せず、直接入力します</string>
     <string name="hide_candidate_password_summary_off">パスワード入力中に変換候補を表示します</string>
+    <string name="english_shift_mode_title">英語入力でシフトキーを使う</string>
+    <string name="english_shift_mode_summary_on">普段は小文字で表示し、シフトキーのタップで1文字大文字・ダブルタップで大文字固定（CapsLock）にします</string>
+    <string name="english_shift_mode_summary_off">従来方式：入力した未確定文字を a/A キーで大文字・小文字に切り替えます（パスワード等の直接入力時は自動でシフト動作になります）</string>
     <string name="inline_suggestion_settings_category_title">インライン候補</string>
     <string name="inline_suggestion_enabled_title">インライン候補（自動入力）を使用</string>
     <string name="inline_suggestion_enabled_summary_on">Android 11（API 30）以降の Inline Suggestions API を使い、自動入力サービスから提供された候補をキーボード上部に表示します。自動入力サービスと対象の入力欄もこの API に対応している必要があります。</string>

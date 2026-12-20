@@ -14,8 +14,10 @@ import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
+import com.kazumaproject.markdownhelperkeyboard.ime_service.CustomKeyboardShiftState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -118,6 +120,36 @@ class SplitKeyboardServiceSyncTest {
             }
         }
     }
+    @Test fun switchingBackToComposingClearsOnlyThePanesWithAutomaticShift() {
+        install(SplitSlot.MAIN, TenKeyQWERTYMode.Default)
+        install(SplitSlot.SUB, TenKeyQWERTYMode.Sumire)
+        select(SplitSlot.MAIN, TenKeyQWERTYMode.Default)
+        val main = inputs.getValue(SplitSlot.MAIN)
+        val sub = inputs.getValue(SplitSlot.SUB)
+        Reflect.setField(service, "currentInputModeForSession", InputMode.ModeEnglish)
+        Reflect.setField(main, "inputMode", InputMode.ModeEnglish)
+        Reflect.setField(sub, "inputMode", InputMode.ModeEnglish)
+        Reflect.setField(sub, "customMode", KeyboardInputMode.ENGLISH)
+        Reflect.setField(sub, "selection", SplitKeyboardSelection(KeyboardType.SUMIRE))
+        Reflect.setField(service, "tenkeyEnglishShiftModePreference", true)
+        Reflect.setField(service, "sumireEnglishShiftModePreference", false)
+        Reflect.setField(service, "tenkeyEnglishShiftState", CustomKeyboardShiftState.LOCKED)
+        Reflect.setField(main, "tenkeyEnglishShift", CustomKeyboardShiftState.LOCKED)
+        Reflect.setField(sub, "sumireEnglishShift", CustomKeyboardShiftState.ONE_SHOT)
+        fun sync(behavior: ResolvedInputBehavior) {
+            Reflect.setField(service, "currentInputBehavior", behavior)
+            Reflect.setField(service, "shortcutInputBehaviorOverride", behavior)
+            call("syncEnglish12KeyShiftLayoutsAfterBehaviorChange")
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        sync(ResolvedInputBehavior.DIRECT_COMMIT)
+        assertEquals(CustomKeyboardShiftState.ONE_SHOT, Reflect.getField(sub, "sumireEnglishShift"))
+        sync(ResolvedInputBehavior.COMPOSING_TEXT)
+        assertEquals(CustomKeyboardShiftState.OFF, Reflect.getField(sub, "sumireEnglishShift"))
+        assertEquals(CustomKeyboardShiftState.LOCKED, Reflect.getField(main, "tenkeyEnglishShift"))
+        assertEquals(CustomKeyboardShiftState.LOCKED, Reflect.getField(service, "tenkeyEnglishShiftState"))
+    }
+
     @Test fun queuedUpdateReadsLatestTextAndDefersThePaneUnderTheFinger() {
         install(SplitSlot.MAIN, TenKeyQWERTYMode.Default)
         install(SplitSlot.SUB, TenKeyQWERTYMode.TenKeyQWERTYRomaji)

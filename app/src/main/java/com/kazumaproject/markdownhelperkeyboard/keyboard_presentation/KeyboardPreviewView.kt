@@ -268,6 +268,13 @@ internal class KeyboardPreviewView(
         val actualBody: View = when (bodyType) {
             KeyboardType.TENKEY -> binding.inflateKeyboardView().apply {
                 style.apply(this); KeyboardKeyPresentation.tenkey(this)
+                setEnglishShiftState(
+                    if (AppPreference.tenkey_english_shift_mode_preference) {
+                        com.kazumaproject.tenkey.TenKeyEnglishShiftState.OFF
+                    } else {
+                        com.kazumaproject.tenkey.TenKeyEnglishShiftState.DISABLED
+                    }
+                )
                 setCurrentMode(inputMode)
                 setKeyboardGeometry(geometry.geometry, height, onGeometryHeight)
                 setSideKeyEnterDrawable(ContextCompat.getDrawable(ctx, com.kazumaproject.core.R.drawable.baseline_keyboard_return_24))
@@ -298,7 +305,11 @@ internal class KeyboardPreviewView(
                     KeyboardDefaultLayouts.DeleteKeyFlickSettings(AppPreference.delete_key_left_flick_preference,
                         AppPreference.delete_key_up_flick_preference, true))
                 resolvedLayout = layout
-                setKeyCharacterCase(KeyCharacterCase.AS_DEFINED)
+                val sumireEnglishShiftPreview =
+                    sumire && flickMode == KeyboardInputMode.ENGLISH && AppPreference.sumire_english_shift_mode_preference
+                setKeyCharacterCase(
+                    if (sumireEnglishShiftPreview) KeyCharacterCase.LOWERCASE else KeyCharacterCase.AS_DEFINED
+                )
                 setKeyboard(layout, if (sumire) KeyHitTestMode.NEAREST_KEY else KeyHitTestMode.KEY_BOUNDS,
                     if (sumire) KeyboardLayoutOrigin.BUILT_IN else KeyboardLayoutOrigin.CUSTOM)
                 if (sumire) setSumireGeometry(geometry.geometry, height, onGeometryHeight)

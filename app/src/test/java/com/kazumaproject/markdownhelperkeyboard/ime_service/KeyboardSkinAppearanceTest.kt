@@ -49,7 +49,7 @@ class KeyboardSkinAppearanceTest {
         AppPreference.flick_cross_popup_text_size_sp = 23f
         AppPreference.key_popup_background_color = 0xff123456.toInt()
         AppPreference.key_popup_text_color = 0xfffedcba.toInt()
-        for (id in KeyboardSkinId.entries.filter { it.hasFlow }) {
+        for (id in KeyboardSkinId.entries.filter { it.hasFlow || it.isKeyGesture }) {
             select(id)
             val palette = requireNotNull(KeyboardSkinRegistry.find(id)).palette
             AppPreference.key_popup_use_custom_color = false

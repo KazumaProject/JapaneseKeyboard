@@ -208,4 +208,58 @@ class SplitKeyboardPresentationTest {
         }
     }
 
+    @Test fun splitTenkeyAndSumireKeepIndependentEnglishShiftPresentation() {
+        val tenkeyPane = binding()
+        tenkeyPane.keyboardViewFloating.setCurrentMode(InputMode.ModeEnglish)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        val tenkeyPres = SplitKeyboardPresentation.resolve(
+            TenKeyQWERTYMode.Default, InputMode.ModeEnglish, "a", false, false, true, 3
+        )
+        renderSplitKeyboardPresentation(
+            tenkeyPane,
+            TenKeyQWERTYMode.Default,
+            tenkeyPres,
+            colors,
+            "search",
+            tenkeyEnglishShiftState = com.kazumaproject.tenkey.TenKeyEnglishShiftState.LOCKED,
+        )
+        assertEquals(
+            com.kazumaproject.core.R.drawable.caps_lock,
+            org.robolectric.Shadows.shadowOf(
+                tenkeyPane.keyboardViewFloating.findViewById<ImageView>(com.kazumaproject.tenkey.R.id.key_small_letter).drawable
+            ).createdFromResId
+        )
+
+        val sumirePane = binding()
+        sumirePane.customLayoutFloating.setKeyboard(
+            KeyboardDefaultLayouts.createFinalLayout(
+                KeyboardInputMode.ENGLISH, emptyMap(), "flick", "default", useEnglishShiftKey = true
+            )
+        )
+        renderSumireEnglishShiftPresentation(
+            sumirePane.customLayoutFloating,
+            KeyboardInputMode.ENGLISH,
+            shiftModeActive = true,
+            shift = com.kazumaproject.markdownhelperkeyboard.ime_service.CustomKeyboardShiftState.OFF,
+        )
+        val hasLowercaseAbc = (0 until sumirePane.customLayoutFloating.childCount)
+            .mapNotNull { sumirePane.customLayoutFloating.getChildAt(it) as? com.kazumaproject.custom_keyboard.view.AutoSizeButton }
+            .any { it.text.toString() == "abc" }
+        assertTrue(hasLowercaseAbc)
+
+        renderSumireEnglishShiftPresentation(
+            sumirePane.customLayoutFloating,
+            KeyboardInputMode.ENGLISH,
+            shiftModeActive = true,
+            shift = com.kazumaproject.markdownhelperkeyboard.ime_service.CustomKeyboardShiftState.ONE_SHOT,
+        )
+        val shiftBtn = (0 until sumirePane.customLayoutFloating.childCount)
+            .mapNotNull { sumirePane.customLayoutFloating.getChildAt(it) as? ImageView }
+            .first { it.contentDescription?.toString() == "Shift" }
+        val resId = (shiftBtn.drawable as? com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable)?.resourceId
+            ?: org.robolectric.Shadows.shadowOf(shiftBtn.drawable).createdFromResId
+        assertEquals(com.kazumaproject.core.R.drawable.shift_fill_24px, resId)
+    }
+
 }

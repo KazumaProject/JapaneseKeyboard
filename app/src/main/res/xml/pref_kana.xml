@@ -45,6 +45,12 @@
             app:summary="@string/kana_input_qwerty_preference_summary" />
         <SwitchPreferenceCompat
             android:defaultValue="false"
+            android:key="tenkey_english_shift_mode_preference"
+            android:summaryOff="@string/english_shift_mode_summary_off"
+            android:summaryOn="@string/english_shift_mode_summary_on"
+            android:title="@string/english_shift_mode_title" />
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
             android:key="tenkey_restore_input_mode_on_restart_preference"
             android:title="@string/tenkey_restore_input_mode_on_restart_title"
             app:summary="@string/tenkey_restore_input_mode_on_restart_summary" />

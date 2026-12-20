@@ -199,8 +199,10 @@ class FullscreenCandidateStripRegressionTest {
             shortcutToolbarVisible = true,
             shortcutToolbarIntegrated = shortcutToolbarIntegrated,
         )
+        assertFalse(harness.binding.suggestionVisibility.isVisible)
         publishComposingCandidates(harness)
 
+        assertTrue(harness.binding.suggestionVisibility.isVisible)
         assertTrue(harness.binding.suggestionRecyclerView.isVisible)
         assertFalse(harness.binding.candidatesRowView.isVisible)
 
@@ -254,8 +256,10 @@ class FullscreenCandidateStripRegressionTest {
     fun floatingFullscreen_preservesTopAndExpandedCandidates() {
         val harness = createHarness(floatingMode = true)
         val floating = harness.floatingBinding!!
+        assertFalse(floating.suggestionVisibility.isVisible)
         publishComposingCandidates(harness)
 
+        assertTrue(floating.suggestionVisibility.isVisible)
         assertTrue(floating.suggestionRecyclerView.isVisible)
         assertFalse(floating.candidatesRowView.isVisible)
 
@@ -275,6 +279,17 @@ class FullscreenCandidateStripRegressionTest {
         )
         assertEquals(sampleCandidates().size, harness.stripAdapter.itemCount)
         assertEquals(sampleCandidates().size, harness.fullAdapter.itemCount)
+    }
+
+    @Test
+    fun publishingCandidatesKeepsDisabledFullscreenButtonHidden() {
+        for (floating in listOf(false, true)) {
+            val harness = createHarness(floatingMode = floating)
+            invokeMethod(harness.service, "applyCandidateFullscreenButtonVisibility", false)
+            publishComposingCandidates(harness)
+            val button = harness.floatingBinding?.suggestionVisibility ?: harness.binding.suggestionVisibility
+            assertFalse(button.isVisible)
+        }
     }
 
     @Test

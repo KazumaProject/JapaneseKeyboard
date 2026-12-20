@@ -314,6 +314,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     private var isJapaneseFlickGuideEnabled: Boolean = false
     private var isEnglishFlickGuideEnabled: Boolean = false
     private var isNumberFlickGuideEnabled: Boolean = false
+    private var englishShiftState: TenKeyEnglishShiftState = TenKeyEnglishShiftState.DISABLED
     private var popupViewStyle = PopupViewStyle(100, 28f)
     private var showFlickPopup = true
     private var showLongPressPopup = true
@@ -433,6 +434,27 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         get() = KeyboardFontGlyphDrawable.create(
             context, com.kazumaproject.core.R.drawable.english_small, keyboardFontSnapshot
         )
+
+    private val cachedShiftDrawable: Drawable? by lazy {
+        ContextCompat.getDrawable(
+            context,
+            com.kazumaproject.core.R.drawable.shift_24px
+        )
+    }
+
+    private val cachedShiftFillDrawable: Drawable? by lazy {
+        ContextCompat.getDrawable(
+            context,
+            com.kazumaproject.core.R.drawable.shift_fill_24px
+        )
+    }
+
+    private val cachedCapsLockDrawable: Drawable? by lazy {
+        ContextCompat.getDrawable(
+            context,
+            com.kazumaproject.core.R.drawable.caps_lock
+        )
+    }
 
 
     // Map each Key enum to its corresponding View (Button/ImageButton/Switch)
@@ -919,6 +941,57 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
 
     fun setLanguageEnableKeyState(state: Boolean) {
         this.isLanguageIconEnabled = state
+    }
+
+    fun getEnglishShiftState(): TenKeyEnglishShiftState = englishShiftState
+
+    /**
+     * Updates TenKey English pre-input Shift / CapsLock presentation and character output case.
+     */
+    fun setEnglishShiftState(state: TenKeyEnglishShiftState) {
+        val stateChanged = englishShiftState != state
+        englishShiftState = state
+        if (currentInputMode.value == InputMode.ModeEnglish &&
+            !isCursorMode &&
+            binding.key11.visibility == View.VISIBLE
+        ) {
+            if (stateChanged) {
+                refreshCharacterButtonLabelsForCurrentMode()
+            }
+            applyEnglishSmallLetterKeyPresentation()
+        }
+    }
+
+    private fun englishShiftSmallLetterDrawable(): Drawable? = when (englishShiftState) {
+        TenKeyEnglishShiftState.DISABLED -> null
+        TenKeyEnglishShiftState.OFF -> cachedShiftDrawable
+        TenKeyEnglishShiftState.ONE_SHOT -> cachedShiftFillDrawable
+        TenKeyEnglishShiftState.LOCKED -> cachedCapsLockDrawable
+    }
+
+    private fun applyEnglishShiftSmallLetterKeyIfActive(): Boolean {
+        if (currentInputMode.value != InputMode.ModeEnglish || !englishShiftState.isShiftModeEnabled) {
+            return false
+        }
+        binding.keySmallLetter.setImageDrawable(englishShiftSmallLetterDrawable())
+        return true
+    }
+
+    private fun applyEnglishSmallLetterKeyPresentation() {
+        if (englishShiftState.isShiftModeEnabled) {
+            binding.keySmallLetter.setImageDrawable(englishShiftSmallLetterDrawable())
+            return
+        }
+        if (isLanguageIconEnabled) {
+            binding.keySmallLetter.setImageDrawable(cachedLanguageDrawable)
+        } else {
+            KeyboardFontGlyphDrawable.setImageDrawable(
+                binding.keySmallLetter,
+                cachedEnglishDrawable,
+                keyboardFontSnapshot
+            )
+            applySmallLetterKeySize()
+        }
     }
 
     /** Applies independent center/guide overrides, retaining legacy sizes for missing modes. */
@@ -2415,14 +2488,16 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 keyInfo = keyInfo,
                 delta = keySizeDelta,
                 modeTheme = themeMode,
-                colorTextInt = customKeyTextColor
+                colorTextInt = customKeyTextColor,
+                uppercase = englishShiftState.isUppercase
             )
         } else {
             button.setTenKeyTextEnglish(
                 button.id,
                 delta = keySizeDelta,
                 modeTheme = themeMode,
-                colorTextInt = customKeyTextColor
+                colorTextInt = customKeyTextColor,
+                lowercase = englishShiftState.isLowercaseLabels
             )
         }
         applyModeLetterSize(button, InputMode.ModeEnglish)
@@ -2608,6 +2683,14 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         return resolveTextSelection(keyInfo, gestureType)
     }
 
+    private fun transformCharForCurrentMode(char: Char): Char {
+        return if (currentInputMode.value == InputMode.ModeEnglish) {
+            englishShiftState.transformAsciiLetter(char)
+        } else {
+            char
+        }
+    }
+
     private fun resolveTextSelection(
         keyInfo: KeyInfo,
         gestureType: GestureType,
@@ -2622,7 +2705,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 GestureType.Null,
                 GestureType.Down -> null
             }
-        }
+        }?.let(::transformCharForCurrentMode)
         return FlickTextSelection(
             text = character?.toString(),
             isFlick = gestureType != GestureType.Tap
@@ -2663,11 +2746,11 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                                     deltaX = lastGestureDeltaX,
                                     deltaY = lastGestureDeltaY,
                                     thresholdPx = flickThresholdPx,
-                                    tapChar = keyInfo.tap,
-                                    leftChar = keyInfo.flickLeft,
-                                    topChar = keyInfo.flickTop,
-                                    rightChar = keyInfo.flickRight,
-                                    bottomChar = keyInfo.flickBottom,
+                                    tapChar = keyInfo.tap?.let(::transformCharForCurrentMode),
+                                    leftChar = keyInfo.flickLeft?.let(::transformCharForCurrentMode),
+                                    topChar = keyInfo.flickTop?.let(::transformCharForCurrentMode),
+                                    rightChar = keyInfo.flickRight?.let(::transformCharForCurrentMode),
+                                    bottomChar = keyInfo.flickBottom?.let(::transformCharForCurrentMode),
                                     committedChar = committed,
                                     adjacentKeyChar = firstAdj?.first,
                                     adjacentBoundaryWeight = firstAdj?.second ?: 0f,
@@ -2841,11 +2924,12 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                     }
 
                     InputMode.ModeEnglish -> {
-                        popTextTop.setTextFlickTopEnglish(it.id)
-                        popTextLeft.setTextFlickLeftEnglish(it.id)
+                        val uppercase = englishShiftState.isUppercase
+                        popTextTop.setTextFlickTopEnglish(it.id, uppercase)
+                        popTextLeft.setTextFlickLeftEnglish(it.id, uppercase)
                         popTextBottom.setTextFlickBottomEnglish(it.id)
-                        popTextRight.setTextFlickRightEnglish(it.id)
-                        popTextActive.setTextTapEnglish(it.id)
+                        popTextRight.setTextFlickRightEnglish(it.id, uppercase)
+                        popTextActive.setTextTapEnglish(it.id, uppercase)
                     }
 
                     InputMode.ModeNumber -> {
@@ -2981,8 +3065,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                     }
 
                     InputMode.ModeEnglish -> {
-                        it.setTenKeyTextWhenTapEnglish(it.id)
-                        if (showLongPressGuide) popTextActive.setTextTapEnglish(it.id)
+                        val uppercase = englishShiftState.isUppercase
+                        it.setTenKeyTextWhenTapEnglish(it.id, uppercase)
+                        if (showLongPressGuide) popTextActive.setTextTapEnglish(it.id, uppercase)
                     }
 
                     InputMode.ModeNumber -> {
@@ -3041,8 +3126,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                             }
 
                             InputMode.ModeEnglish -> {
-                                popTextActive.setTextFlickLeftEnglish(it.id)
-                                if (isLongPressed) popTextCenter.setTextTapEnglish(it.id)
+                                val uppercase = englishShiftState.isUppercase
+                                popTextActive.setTextFlickLeftEnglish(it.id, uppercase)
+                                if (isLongPressed) popTextCenter.setTextTapEnglish(it.id, uppercase)
                             }
 
                             InputMode.ModeNumber -> {
@@ -3071,8 +3157,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                             }
 
                             InputMode.ModeEnglish -> {
-                                popTextActive.setTextFlickTopEnglish(it.id)
-                                if (isLongPressed) popTextCenter.setTextTapEnglish(it.id)
+                                val uppercase = englishShiftState.isUppercase
+                                popTextActive.setTextFlickTopEnglish(it.id, uppercase)
+                                if (isLongPressed) popTextCenter.setTextTapEnglish(it.id, uppercase)
                             }
 
                             InputMode.ModeNumber -> {
@@ -3101,8 +3188,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                             }
 
                             InputMode.ModeEnglish -> {
-                                popTextActive.setTextFlickRightEnglish(it.id)
-                                if (isLongPressed) popTextCenter.setTextTapEnglish(it.id)
+                                val uppercase = englishShiftState.isUppercase
+                                popTextActive.setTextFlickRightEnglish(it.id, uppercase)
+                                if (isLongPressed) popTextCenter.setTextTapEnglish(it.id, uppercase)
                             }
 
                             InputMode.ModeNumber -> {
@@ -3136,8 +3224,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                             }
 
                             InputMode.ModeEnglish -> {
+                                val uppercase = englishShiftState.isUppercase
                                 popTextActive.setTextFlickBottomEnglish(it.id)
-                                if (isLongPressed) popTextCenter.setTextTapEnglish(it.id)
+                                if (isLongPressed) popTextCenter.setTextTapEnglish(it.id, uppercase)
                             }
 
                             InputMode.ModeNumber -> {
@@ -3263,6 +3352,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     fun setBackgroundSmallLetterKey(
         drawable: Drawable? = cachedLanguageDrawable
     ) {
+        if (applyEnglishShiftSmallLetterKeyIfActive()) return
         KeyboardFontGlyphDrawable.setImageDrawable(binding.keySmallLetter, drawable, keyboardFontSnapshot)
         applySmallLetterKeySize()
     }
@@ -3272,6 +3362,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         isLanguageEnable: Boolean,
         isEnglish: Boolean
     ) {
+        if (applyEnglishShiftSmallLetterKeyIfActive()) return
         if (isLanguageEnable) {
             KeyboardFontGlyphDrawable.setImageDrawable(binding.keySmallLetter, cachedLanguageDrawable, keyboardFontSnapshot)
         } else {
@@ -3533,12 +3624,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             keySoftLeft.setImageDrawable(
                 cachedArrowLeftDrawable
             )
-            if (isLanguageIconEnabled) {
-                keySmallLetter.setImageDrawable(cachedLanguageDrawable)
-            } else {
-                KeyboardFontGlyphDrawable.setImageDrawable(keySmallLetter, cachedEnglishDrawable, keyboardFontSnapshot)
-                applySmallLetterKeySize()
-            }
+            applyEnglishSmallLetterKeyPresentation()
             keyDelete.setImageDrawable(cachedBackSpaceDrawable)
         }
     }

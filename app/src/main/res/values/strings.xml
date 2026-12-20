@@ -197,8 +197,11 @@
     <string name="candidate_view_height_title">Height of conversion candidates</string>
     <string name="candidate_view_height_summary">Setting for the height of the View that displays conversion candidates.</string>
     <string name="hide_candidate_password_title">Conversion candidates for passwords</string>
-    <string name="hide_candidate_password_summary_on">Don\'t show conversion candidates while typing a password</string>
+    <string name="hide_candidate_password_summary_on">Don\'t show conversion candidates and commit text directly while typing a password</string>
     <string name="hide_candidate_password_summary_off">Show conversion candidates while typing a password</string>
+    <string name="english_shift_mode_title">Use Shift key for English input</string>
+    <string name="english_shift_mode_summary_on">Show lowercase letters by default; tap Shift for one uppercase letter or double-tap for Caps Lock</string>
+    <string name="english_shift_mode_summary_off">Classic mode: toggle the case of the previous pre-edit letter with a/A (direct input fields such as passwords automatically use Shift)</string>
     <string name="inline_suggestion_settings_category_title">Inline Suggestions</string>
     <string name="inline_suggestion_enabled_title">Use inline autofill suggestions</string>
     <string name="inline_suggestion_enabled_summary_on">Use Android Inline Suggestions API on Android 11 (API 30) or later to show suggestions supplied by an autofill service above the keyboard. The autofill service and the target input field must also support the API.</string>

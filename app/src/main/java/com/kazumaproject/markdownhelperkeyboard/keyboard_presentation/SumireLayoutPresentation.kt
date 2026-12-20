@@ -23,6 +23,7 @@ internal object SumireLayoutPresentation {
         dynamicStates: Map<String, Int>,
         actionOverrides: List<SumireSpecialKeyActionOverrideEntity>,
         placementOverrides: List<SumireSpecialKeyPlacementOverrideEntity>,
+        useEnglishShiftKey: Boolean = AppPreference.sumire_english_shift_mode_preference,
     ): KeyboardLayout {
         val prefs = AppPreference
         val layoutType = prefs.sumire_input_method
@@ -34,6 +35,7 @@ internal object SumireLayoutPresentation {
                 prefs.delete_key_up_flick_preference, prefs.delete_key_down_flick_preference),
             tfbiFlickRotation = prefs.sumire_flick_rotation_preference,
             highlightSelectedMode = prefs.sumire_mode_key_highlight_preference,
+            useEnglishShiftKey = useEnglishShiftKey,
         )
         val circular = CircularSlotActionApplier.apply(base, mode, prefs.getCircularSlotActionSettings())
         val repository = com.kazumaproject.markdownhelperkeyboard.sumire_popup.SumirePopupRepository(context)

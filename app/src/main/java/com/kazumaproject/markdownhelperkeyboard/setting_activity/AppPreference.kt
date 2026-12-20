@@ -34,6 +34,7 @@ import com.kazumaproject.markdownhelperkeyboard.learning.LearningMode
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectType
+import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SkinFlowSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SprayPaintSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
@@ -214,6 +215,7 @@ object AppPreference {
     const val TENKEY_KEYMAP_GUIDE_JAPANESE_KEY = "tenkey_keymap_guide"
     const val TENKEY_KEYMAP_GUIDE_ENGLISH_KEY = "tenkey_keymap_guide_english"
     const val TENKEY_KEYMAP_GUIDE_NUMBER_KEY = "tenkey_keymap_guide_number"
+    const val TENKEY_ENGLISH_SHIFT_MODE_KEY = "tenkey_english_shift_mode_preference"
     const val TENKEY_USE_THREE_STATE_KEY = "tenkey_use_three_state_keyboard_preference"
     const val TENKEY_NUMBER_SYMBOL_KEY_GAP_KEY = "tenkey_number_symbol_key_gap_preference"
     const val TENKEY_SPECIAL_KEY_LABEL_SCALE_KEY = "tenkey_special_key_label_scale_percent"
@@ -226,6 +228,7 @@ object AppPreference {
     const val SUMIRE_KEYMAP_GUIDE_JAPANESE_KEY = "sumire_keymap_guide_japanese"
     const val SUMIRE_KEYMAP_GUIDE_ENGLISH_KEY = "sumire_keymap_guide_english"
     const val SUMIRE_KEYMAP_GUIDE_NUMBER_KEY = "sumire_keymap_guide_number"
+    const val SUMIRE_ENGLISH_SHIFT_MODE_KEY = "sumire_english_shift_mode_preference"
     const val STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY = "stabilize_candidate_strip_height_preference"
     const val CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY =
         "candidate_fullscreen_button_visibility_preference"
@@ -244,6 +247,7 @@ object AppPreference {
     const val KEY_SOUND_VOLUME_PERCENT_KEY = "key_sound_volume_percent_preference"
     const val ALLOW_FULLSCREEN_MODE_KEY = "allow_fullscreen_mode_preference"
     const val INLINE_SUGGESTION_ENABLED_KEY = "inline_suggestion_enabled_preference"
+    const val HIDE_CANDIDATE_PASSWORD_KEY = "hide_candidate_password_preference"
     const val QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY =
         "qwerty_english_japanese_key_labels_preference"
     internal const val CANDIDATE_HEIGHT_DEFAULTS_MIGRATION_VERSION_KEY =
@@ -412,6 +416,8 @@ object AppPreference {
         Pair(TENKEY_KEYMAP_GUIDE_ENGLISH_KEY, false)
     private val TENKEY_KEYMAP_GUIDE_NUMBER_PREFERENCE =
         Pair(TENKEY_KEYMAP_GUIDE_NUMBER_KEY, false)
+    private val TENKEY_ENGLISH_SHIFT_MODE_PREFERENCE =
+        Pair(TENKEY_ENGLISH_SHIFT_MODE_KEY, false)
 
     private val FLICK_KEYMAP_GUIDE_PREFERENCE =
         Pair(CUSTOM_KEYMAP_GUIDE_KEY, false)
@@ -421,6 +427,8 @@ object AppPreference {
         Pair(SUMIRE_KEYMAP_GUIDE_ENGLISH_KEY, false)
     private val SUMIRE_KEYMAP_GUIDE_NUMBER_PREFERENCE =
         Pair(SUMIRE_KEYMAP_GUIDE_NUMBER_KEY, false)
+    private val SUMIRE_ENGLISH_SHIFT_MODE_PREFERENCE =
+        Pair(SUMIRE_ENGLISH_SHIFT_MODE_KEY, false)
     private const val SUMIRE_KEYMAP_GUIDE_MIGRATION_KEY =
         "sumire_keymap_guide_modes_migrated"
     private val FLICK_GUIDE_TEXT_SIZE_SP_PREFERENCE =
@@ -519,7 +527,7 @@ object AppPreference {
     private val QWERTY_VARIATION_POPUP_TEXT_SIZE_SP =
         Pair("qwerty_variation_popup_text_size_sp_preference", 28.0f)
 
-    private val CANDIDATE_IN_PASSWORD = Pair("hide_candidate_password_preference", true)
+    private val CANDIDATE_IN_PASSWORD = Pair(HIDE_CANDIDATE_PASSWORD_KEY, true)
 
     private val CANDIDATE_IN_PASSWORD_COMPOSE = Pair("password_compose_preference", false)
 
@@ -1625,6 +1633,15 @@ object AppPreference {
             it.putBoolean(TENKEY_KEYMAP_GUIDE_NUMBER_PREFERENCE.first, value)
         }
 
+    var tenkey_english_shift_mode_preference: Boolean
+        get() = preferences.getBoolean(
+            TENKEY_ENGLISH_SHIFT_MODE_PREFERENCE.first,
+            TENKEY_ENGLISH_SHIFT_MODE_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(TENKEY_ENGLISH_SHIFT_MODE_PREFERENCE.first, value)
+        }
+
     var flick_keymap_guide_layout: Boolean?
         get() = preferences.getBoolean(
             FLICK_KEYMAP_GUIDE_PREFERENCE.first, FLICK_KEYMAP_GUIDE_PREFERENCE.second
@@ -1658,6 +1675,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(SUMIRE_KEYMAP_GUIDE_NUMBER_PREFERENCE.first, value)
+        }
+
+    var sumire_english_shift_mode_preference: Boolean
+        get() = preferences.getBoolean(
+            SUMIRE_ENGLISH_SHIFT_MODE_PREFERENCE.first,
+            SUMIRE_ENGLISH_SHIFT_MODE_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(SUMIRE_ENGLISH_SHIFT_MODE_PREFERENCE.first, value)
         }
 
     var flick_guide_text_size_sp_preference: Int?
@@ -5775,6 +5801,7 @@ object AppPreference {
     }
 
     private val customThemeBackup by lazy {
+        val gesturePrefixes = KeyboardSkinId.entries.filter { it.isKeyGesture }.map { SkinFlowSettings.prefix(it) }
         CustomThemeBackup(
             preferenceDefaults = listOf(
                 KEYBOARD_THEME_MODE,
@@ -5817,12 +5844,14 @@ object AppPreference {
                 KEYBOARD_CORNER_RADIUS_DP_PREFERENCE.first to 0..64,
                 LIQUID_GLASS_BLUR_RADIUS.first to 0..255,
                 LIQUID_GLASS_KEY_ALPHA.first to 0..255,
-            ) + InkThemePreferences.backupRanges,
+            ) + InkThemePreferences.backupRanges + gesturePrefixes.associate { it + "strength" to 0..2 },
             stringValues = mapOf(
                 KEYBOARD_THEME_MODE.first to setOf("default", "light", "dark", "custom"),
                 KeyboardSkinId.PREFERENCE_KEY to KeyboardSkinId.entries.map { it.preferenceValue }.toSet(),
             ) + InkThemePreferences.backupValues,
-            extensionDefaults = InkThemePreferences.backupFields,
+            extensionGroups = listOf(InkThemePreferences.backupFields) + gesturePrefixes.map { prefix ->
+                mapOf(prefix + "inside" to true, prefix + "strength" to 1)
+            },
             optionalKeys = setOf(
                 CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR.first,
             ),

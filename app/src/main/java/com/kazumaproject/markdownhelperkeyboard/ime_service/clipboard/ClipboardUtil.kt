@@ -36,7 +36,46 @@ class ClipboardUtil(private val context: Context) {
     data class PrimaryClipSnapshot(
         val item: ClipboardItem,
         val isSensitive: Boolean,
+        val metadataSignature: PrimaryClipMetadataSignature? = null,
     )
+
+    data class PrimaryClipMetadataSignature(
+        val timestamp: Long,
+        val mimeTypes: List<String>,
+        val label: String?,
+        val isSensitive: Boolean,
+        val clipToken: Long?,
+    ) {
+        fun hasReliableIdentity(): Boolean = timestamp > 0L || clipToken != null
+    }
+
+    /**
+     * クリップボード本体を読み出さずにメタデータのみから軽量な変更検知シグネチャを返します。
+     * クリップボードが空の場合は null を返します。
+     */
+    fun getPrimaryClipMetadataSignature(): PrimaryClipMetadataSignature? {
+        if (!clipboard.hasPrimaryClip()) return null
+        val description = clipboard.primaryClipDescription ?: return null
+        return buildMetadataSignature(description)
+    }
+
+    private fun buildMetadataSignature(description: ClipDescription): PrimaryClipMetadataSignature {
+        val timestamp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            description.timestamp
+        } else {
+            0L
+        }
+        val mimeTypes = List(description.mimeTypeCount) { index ->
+            description.getMimeType(index)
+        }
+        return PrimaryClipMetadataSignature(
+            timestamp = timestamp,
+            mimeTypes = mimeTypes,
+            label = description.label?.toString(),
+            isSensitive = isClipDescriptionSensitive(description),
+            clipToken = getClipToken(description),
+        )
+    }
 
     /**
      * クリップボードの主要なコンテンツとセンシティブフラグを同一の [ClipData] から原子的に取得します。
@@ -51,7 +90,13 @@ class ClipboardUtil(private val context: Context) {
             return PrimaryClipSnapshot(ClipboardItem.Empty, isSensitive = false)
         }
         val clipData = clipboard.primaryClip
-            ?: return PrimaryClipSnapshot(ClipboardItem.Empty, isSensitive = isPrimaryClipSensitive())
+            ?: return PrimaryClipSnapshot(
+                item = ClipboardItem.Empty,
+                isSensitive = isPrimaryClipSensitive(),
+                // Leave metadataSignature null when primaryClip is unreadable (e.g. Android 10+
+                // before IME window focus) so callers do not cache Empty under the real clip's signature.
+                metadataSignature = null,
+            )
         return extractPrimaryClipSnapshot(
             clipData = clipData,
             maxImageDimension = maxImageDimension,
@@ -71,7 +116,9 @@ class ClipboardUtil(private val context: Context) {
         maxImageDimension: Int? = null,
         sensitiveImageMaxDimension: Int? = null,
     ): PrimaryClipSnapshot {
-        val isSensitive = isClipDescriptionSensitive(clipData.description)
+        val description = clipData.description
+        val metadataSignature = description?.let(::buildMetadataSignature)
+        val isSensitive = metadataSignature?.isSensitive ?: isClipDescriptionSensitive(description)
         val effectiveMaxDimension = if (isSensitive && sensitiveImageMaxDimension != null) {
             maxImageDimension?.let { minOf(it, sensitiveImageMaxDimension) } ?: sensitiveImageMaxDimension
         } else {
@@ -83,6 +130,7 @@ class ClipboardUtil(private val context: Context) {
             return PrimaryClipSnapshot(
                 item = ClipboardItem.Image(id = 0, bitmap = bitmap),
                 isSensitive = isSensitive,
+                metadataSignature = metadataSignature,
             )
         }
 
@@ -91,11 +139,16 @@ class ClipboardUtil(private val context: Context) {
             return PrimaryClipSnapshot(
                 item = ClipboardItem.Text(id = 0, text = text),
                 isSensitive = isSensitive,
+                metadataSignature = metadataSignature,
             )
         }
 
         // 3. 画像も有効なテキストも見つからなかった場合
-        return PrimaryClipSnapshot(ClipboardItem.Empty, isSensitive = isSensitive)
+        return PrimaryClipSnapshot(
+            item = ClipboardItem.Empty,
+            isSensitive = isSensitive,
+            metadataSignature = metadataSignature,
+        )
     }
 
     /**
@@ -323,8 +376,11 @@ class ClipboardUtil(private val context: Context) {
         return nextClipToken
     }
 
-    private fun getPrimaryClipToken(): Long? {
-        val extras = clipboard.primaryClipDescription?.extras ?: return null
+    private fun getPrimaryClipToken(): Long? =
+        getClipToken(clipboard.primaryClipDescription)
+
+    private fun getClipToken(description: ClipDescription?): Long? {
+        val extras = description?.extras ?: return null
         if (!extras.containsKey(APP_CLIP_TOKEN_KEY)) {
             return null
         }
