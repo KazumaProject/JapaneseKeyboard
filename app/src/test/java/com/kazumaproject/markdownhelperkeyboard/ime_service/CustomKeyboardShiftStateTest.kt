@@ -38,4 +38,28 @@ class CustomKeyboardShiftStateTest {
             CustomKeyboardShiftState.OFF.transformAsciiLetters("aBc-あ1")
         )
     }
+
+    @Test
+    fun english12KeyCharacterCase_andShiftIconResId_matchShiftStates() {
+        assertEquals(
+            com.kazumaproject.custom_keyboard.data.KeyCharacterCase.AS_DEFINED,
+            CustomKeyboardShiftState.OFF.english12KeyCharacterCase(shiftModeEnabled = false)
+        )
+        assertEquals(
+            com.kazumaproject.custom_keyboard.data.KeyCharacterCase.LOWERCASE,
+            CustomKeyboardShiftState.OFF.english12KeyCharacterCase(shiftModeEnabled = true)
+        )
+        assertEquals(
+            com.kazumaproject.custom_keyboard.data.KeyCharacterCase.UPPERCASE,
+            CustomKeyboardShiftState.ONE_SHOT.english12KeyCharacterCase(shiftModeEnabled = true)
+        )
+        assertEquals(
+            com.kazumaproject.custom_keyboard.data.KeyCharacterCase.UPPERCASE,
+            CustomKeyboardShiftState.LOCKED.english12KeyCharacterCase(shiftModeEnabled = true)
+        )
+
+        assertEquals(com.kazumaproject.core.R.drawable.shift_24px, CustomKeyboardShiftState.OFF.shiftIconResId)
+        assertEquals(com.kazumaproject.core.R.drawable.shift_fill_24px, CustomKeyboardShiftState.ONE_SHOT.shiftIconResId)
+        assertEquals(com.kazumaproject.core.R.drawable.caps_lock, CustomKeyboardShiftState.LOCKED.shiftIconResId)
+    }
 }

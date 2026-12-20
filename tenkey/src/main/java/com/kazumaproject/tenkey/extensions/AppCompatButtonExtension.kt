@@ -325,11 +325,34 @@ fun AppCompatButton.setTenKeyTextJapaneseWithFlickGuide(
     }
 }
 
+private fun Char.toTenKeyCaseString(uppercase: Boolean): String {
+    val transformed = if (uppercase && this in 'a'..'z') uppercaseChar() else this
+    return transformed.toString()
+}
+
+private fun String.toAsciiLowercase(): String {
+    var hasUpper = false
+    for (i in 0 until length) {
+        if (this[i] in 'A'..'Z') {
+            hasUpper = true
+            break
+        }
+    }
+    if (!hasUpper) return this
+    return buildString(length) {
+        for (i in 0 until this@toAsciiLowercase.length) {
+            val c = this@toAsciiLowercase[i]
+            append(if (c in 'A'..'Z') c.lowercaseChar() else c)
+        }
+    }
+}
+
 fun AppCompatButton.setTenKeyTextWithFlickGuide(
     keyInfo: KeyInfo.KeyTapFlickInfo,
     delta: Int,
     modeTheme: String,
-    colorTextInt: Int
+    colorTextInt: Int,
+    uppercase: Boolean = false
 ) {
     prepareLabelLayout(3)
     textSize = 11f + delta
@@ -345,11 +368,11 @@ fun AppCompatButton.setTenKeyTextWithFlickGuide(
     }
 
     text = createFlickSpannable(
-        center = keyInfo.tap?.toString().orEmpty(),
-        left = keyInfo.flickLeft?.toString(),
-        top = keyInfo.flickTop?.toString(),
-        right = keyInfo.flickRight?.toString(),
-        bottom = keyInfo.flickBottom?.toString(),
+        center = keyInfo.tap?.toTenKeyCaseString(uppercase).orEmpty(),
+        left = keyInfo.flickLeft?.toTenKeyCaseString(uppercase),
+        top = keyInfo.flickTop?.toTenKeyCaseString(uppercase),
+        right = keyInfo.flickRight?.toTenKeyCaseString(uppercase),
+        bottom = keyInfo.flickBottom?.toTenKeyCaseString(uppercase),
         sideScale = 0.6f
     )
 }
@@ -358,7 +381,8 @@ fun AppCompatButton.setTenKeyTextEnglish(
     keyId: Int,
     delta: Int,
     modeTheme: String,
-    colorTextInt: Int
+    colorTextInt: Int,
+    lowercase: Boolean = false
 ) {
     prepareLabelLayout(1)
     textSize = KEY_ENGLISH_SIZE + delta
@@ -387,7 +411,7 @@ fun AppCompatButton.setTenKeyTextEnglish(
         }
     }
 
-    text = when (keyId) {
+    val rawLabel = when (keyId) {
         R.id.key_1 -> context.getString(com.kazumaproject.core.R.string.string_key1_english)
         R.id.key_2 -> context.getString(com.kazumaproject.core.R.string.string_key2_english)
         R.id.key_3 -> context.getString(com.kazumaproject.core.R.string.string_key3_english)
@@ -401,6 +425,7 @@ fun AppCompatButton.setTenKeyTextEnglish(
         R.id.key_12 -> context.getString(com.kazumaproject.core.R.string.string_key12_english)
         else -> ""
     }
+    text = if (lowercase) rawLabel.toAsciiLowercase() else rawLabel
 }
 
 fun AppCompatButton.setTenKeyTextNumber(
@@ -485,18 +510,19 @@ fun AppCompatButton.setTenKeyTextWhenTapJapanese(
 }
 
 fun AppCompatButton.setTenKeyTextWhenTapEnglish(
-    keyId: Int
+    keyId: Int,
+    uppercase: Boolean = false
 ) {
     when (keyId) {
         R.id.key_1 -> this.text = "@"
-        R.id.key_2 -> this.text = "a"
-        R.id.key_3 -> this.text = "d"
-        R.id.key_4 -> this.text = "g"
-        R.id.key_5 -> this.text = "j"
-        R.id.key_6 -> this.text = "m"
-        R.id.key_7 -> this.text = "p"
-        R.id.key_8 -> this.text = "t"
-        R.id.key_9 -> this.text = "w"
+        R.id.key_2 -> this.text = if (uppercase) "A" else "a"
+        R.id.key_3 -> this.text = if (uppercase) "D" else "d"
+        R.id.key_4 -> this.text = if (uppercase) "G" else "g"
+        R.id.key_5 -> this.text = if (uppercase) "J" else "j"
+        R.id.key_6 -> this.text = if (uppercase) "M" else "m"
+        R.id.key_7 -> this.text = if (uppercase) "P" else "p"
+        R.id.key_8 -> this.text = if (uppercase) "T" else "t"
+        R.id.key_9 -> this.text = if (uppercase) "W" else "w"
         R.id.key_11 -> this.text = "\'"
         R.id.key_12 -> this.text = "."
     }

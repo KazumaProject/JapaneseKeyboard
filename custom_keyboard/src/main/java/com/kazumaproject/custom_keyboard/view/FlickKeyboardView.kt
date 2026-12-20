@@ -1151,6 +1151,11 @@ class FlickKeyboardView @JvmOverloads constructor(
         }
     }
 
+    fun hasSumireEnglishShiftKey(): Boolean =
+        currentLayout?.keys?.any {
+            it.keyId == com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts.SUMIRE_ENGLISH_SHIFT_KEY_ID
+        } == true
+
     fun updateKeyIconByAction(action: KeyAction, @DrawableRes drawableResId: Int) {
         dynamicKeyMap.values
             .filter { it.keyData.action == action }
@@ -1158,8 +1163,10 @@ class FlickKeyboardView @JvmOverloads constructor(
             .forEach { info ->
                 if (info.view is AppCompatImageButton) {
                     (info.view as AppCompatImageButton).apply {
+                        val updatedKeyData = info.keyData.copy(drawableResId = drawableResId)
                         KeyboardFontGlyphDrawable.setImageResource(this, drawableResId, keyboardFontSnapshot)
-                        applyImageButtonTint(this, info.keyData.copy(drawableResId = drawableResId))
+                        applyImageButtonTint(this, updatedKeyData)
+                        updateImageButtonMatrix(this, updatedKeyData)
                     }
                 }
             }
@@ -3169,13 +3176,14 @@ class FlickKeyboardView @JvmOverloads constructor(
         }
         val textAction = action as? KeyAction.Text
         if (textAction != null && canPreviewText(keyData, textAction)) {
+            val previewText = transformInputTextForDisplay(textAction.text)
             if (independentMultiTouchForCurrentGesture && previewKeyData != keyData) {
                 previewKeyData = keyData
-                flickTextPreviewEmitter.begin(FlickTextSelection(textAction.text, isFlick))
+                flickTextPreviewEmitter.begin(FlickTextSelection(previewText, isFlick))
             }
             independentTextPreviews.remove(keyData)
             flickTextPreviewEmitter.commit(
-                FlickTextSelection(textAction.text, isFlick),
+                FlickTextSelection(previewText, isFlick),
                 dispatch
             )
             previewKeyData = null
@@ -3220,13 +3228,14 @@ class FlickKeyboardView @JvmOverloads constructor(
     }
 
     private fun beginTextPreview(keyData: KeyData, selection: FlickTextSelection) {
+        val displayed = selection.copy(text = selection.text?.let(::transformInputTextForDisplay))
         previewKeyData = keyData
-        if (independentMultiTouchForCurrentGesture) independentTextPreviews[keyData] = selection
-        flickTextPreviewEmitter.begin(selection)
+        if (independentMultiTouchForCurrentGesture) independentTextPreviews[keyData] = displayed
+        flickTextPreviewEmitter.begin(displayed)
     }
 
     private fun updateTextPreview(keyData: KeyData, character: String?, isFlick: Boolean) {
-        val selection = FlickTextSelection(character, isFlick)
+        val selection = FlickTextSelection(character?.let(::transformInputTextForDisplay), isFlick)
         if (independentMultiTouchForCurrentGesture) {
             if (!independentTextPreviews.containsKey(keyData)) return
             independentTextPreviews.remove(keyData)

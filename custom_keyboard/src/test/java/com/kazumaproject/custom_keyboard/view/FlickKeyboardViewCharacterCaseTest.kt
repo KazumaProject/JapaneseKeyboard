@@ -127,6 +127,91 @@ class FlickKeyboardViewCharacterCaseTest {
         assertNotNull(keyboard.findButtonWithText("a"))
     }
 
+    @Test
+    fun sumireEnglishShiftMode_usesLowercaseLabels_preservesModeSwitchABC_andSwapsShiftIcons() {
+        val layoutTypes = listOf("toggle", "flick", "switch-mode-effective")
+        val styles = listOf("default", "circle", "center-guide-flick", "sumire")
+
+        layoutTypes.forEach { layoutType ->
+            styles.forEach { style ->
+                val layout = KeyboardDefaultLayouts.createFinalLayout(
+                    mode = KeyboardInputMode.ENGLISH,
+                    dynamicKeyStates = emptyMap(),
+                    inputLayoutType = layoutType,
+                    inputStyle = style,
+                    useEnglishShiftKey = true
+                )
+                val shiftKey = layout.keys.firstOrNull {
+                    it.keyId == KeyboardDefaultLayouts.SUMIRE_ENGLISH_SHIFT_KEY_ID
+                }
+                assertNotNull("Expected shift key for $layoutType/$style", shiftKey)
+                assertEquals(KeyAction.ShiftKey, shiftKey!!.action)
+                assertEquals(KeyAction.CapLockKey, shiftKey.doubleTapBinding?.action)
+                assertEquals(
+                    com.kazumaproject.custom_keyboard.data.DoubleTapPolicy.PROMOTE,
+                    shiftKey.doubleTapBinding?.policy
+                )
+                assertEquals(
+                    com.kazumaproject.custom_keyboard.data.SpecialKeyColorStyle.NORMAL,
+                    shiftKey.specialKeyColorStyle
+                )
+                assertEquals(null, layout.keys.firstOrNull { it.action == KeyAction.ToggleCase })
+            }
+        }
+
+        val keyboard = createView()
+        val shiftLayout = KeyboardDefaultLayouts.createFinalLayout(
+            mode = KeyboardInputMode.ENGLISH,
+            dynamicKeyStates = emptyMap(),
+            inputLayoutType = "flick",
+            inputStyle = "default",
+            useEnglishShiftKey = true
+        )
+        keyboard.setKeyCharacterCase(KeyCharacterCase.LOWERCASE)
+        keyboard.setKeyboard(shiftLayout)
+
+        assertEquals(true, keyboard.hasSumireEnglishShiftKey())
+        assertNotNull(keyboard.findButtonWithText("abc"))
+        assertNotNull(keyboard.findButtonWithText("wxyz"))
+        // Mode-switch button "ABC" must not be lowercased.
+        assertNotNull(keyboard.findButtonWithText("ABC"))
+
+        val shiftImageButton = (0 until keyboard.childCount)
+            .map { keyboard.getChildAt(it) }
+            .filterIsInstance<androidx.appcompat.widget.AppCompatImageButton>()
+            .firstOrNull { it.contentDescription?.toString() == "Shift" }
+        assertNotNull(shiftImageButton)
+
+        keyboard.setKeyCharacterCase(KeyCharacterCase.UPPERCASE)
+        keyboard.updateKeyIconByAction(KeyAction.ShiftKey, com.kazumaproject.core.R.drawable.shift_fill_24px)
+        assertNull(keyboard.findButtonWithText("abc"))
+        assertNotNull(keyboard.findButtonWithText("WXYZ"))
+        assertEquals(
+            com.kazumaproject.core.R.drawable.shift_fill_24px,
+            (shiftImageButton!!.drawable as? com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable)?.resourceId
+                ?: org.robolectric.Shadows.shadowOf(shiftImageButton.drawable).createdFromResId
+        )
+
+        keyboard.updateKeyIconByAction(KeyAction.ShiftKey, com.kazumaproject.core.R.drawable.caps_lock)
+        assertEquals(
+            com.kazumaproject.core.R.drawable.caps_lock,
+            (shiftImageButton.drawable as? com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable)?.resourceId
+                ?: org.robolectric.Shadows.shadowOf(shiftImageButton.drawable).createdFromResId
+        )
+
+        val classicLayout = KeyboardDefaultLayouts.createFinalLayout(
+            mode = KeyboardInputMode.ENGLISH,
+            dynamicKeyStates = emptyMap(),
+            inputLayoutType = "flick",
+            inputStyle = "default",
+            useEnglishShiftKey = false
+        )
+        keyboard.setKeyCharacterCase(KeyCharacterCase.AS_DEFINED)
+        keyboard.setKeyboard(classicLayout)
+        assertEquals(false, keyboard.hasSumireEnglishShiftKey())
+        assertNotNull(keyboard.findButtonWithText("a/A"))
+    }
+
     private fun createView(): FlickKeyboardView {
         val context = ApplicationProvider.getApplicationContext<Context>()
         return FlickKeyboardView(
