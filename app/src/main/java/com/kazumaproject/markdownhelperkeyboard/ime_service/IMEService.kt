@@ -34466,7 +34466,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun clearPendingReconversionEntry() {
-        clearZeroQueryAllState(refresh = false)
+        // The caller clears zero-query state so it can refresh the strip even without reconversion.
         pendingReconversionEntry = null
         refreshReconversionUi()
     }

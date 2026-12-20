@@ -12,12 +12,14 @@ import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.android.flexbox.FlexboxLayoutManager
 import com.kazumaproject.core.data.clipboard.ClipboardItem
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -32,9 +34,11 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.ClipboardP
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.InlineSuggestionToggle
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.QuickActionsState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.clipboard.ClipboardUtil
+import com.kazumaproject.markdownhelperkeyboard.ime_service.floating_dictionary.FloatingDictionaryEditText
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryCandidateHost
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
+import com.kazumaproject.markdownhelperkeyboard.zeroquery.ZERO_QUERY_CANDIDATE_TYPE
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -404,6 +408,63 @@ class CandidateStripShiftRegressionTest {
             ),
         )
         assertEquals(5, anchorCount.get())
+        adapter.release()
+    }
+
+    @Test
+    fun zeroQueryTapInDictionaryRestoresShortcuts() {
+        checkZeroQueryTapInDictionary(normalStyle = false)
+    }
+
+    @Test
+    fun normalStyleZeroQueryTapInDictionaryRestoresShortcuts() {
+        checkZeroQueryTapInDictionary(normalStyle = true)
+    }
+
+    private fun checkZeroQueryTapInDictionary(normalStyle: Boolean) {
+        val (service, container, binding, adapter) = createDockedHarness(
+            clipboardText = "",
+            reconversionEnabled = false,
+        )
+        // Local dictionary edits do not receive the app's onUpdateSelection callback.
+        val editor = FloatingDictionaryEditText(binding.root.context).apply {
+            setText("日本語")
+            setSelection(length())
+            onSelectionChangedListener = { view, start, end ->
+                invokeMethod(service, "onDictionaryEditorSelectionChanged", view, start, end)
+            }
+        }
+        val info = EditorInfo()
+        val connection = ImeLocalInputConnection(editor.onCreateInputConnection(info)!!, editor) { true }
+        setField(service, "dictionaryInputConnection", connection)
+        setField(service, "dictionaryInputEditor", editor)
+        setField(service, "dictionaryEditorInfo", info)
+        setField(service, "isVibration", false)
+        setField(service, "zeroQuerySuggestionPreference", true)
+        setField(service, "zeroQueryDisplayAsNormalCandidate", normalStyle)
+        invokeMethod(service, "setSuggestionRecyclerView", binding, FlexboxLayoutManager(editor.context))
+        val candidate = Candidate(string = "です", type = ZERO_QUERY_CANDIDATE_TYPE, length = 2u, score = 0)
+        setField(service, "zeroQueryVisible", true)
+        setField(service, "zeroQueryCandidates", listOf(candidate))
+        invokeMethod(service, "refreshCandidateStripContent", false, false, false)
+        layoutContainer(container, binding)
+
+        val candidateType = if (normalStyle) {
+            SuggestionAdapter.VIEW_TYPE_SUGGESTION
+        } else {
+            SuggestionAdapter.VIEW_TYPE_ZERO_QUERY_CANDIDATE
+        }
+        val position = (0 until adapter.itemCount).single { adapter.getItemViewType(it) == candidateType }
+        val rv = binding.suggestionRecyclerView
+        assertTrue(rv.findViewHolderForAdapterPosition(position)!!.itemView.performClick())
+        layoutContainer(container, binding)
+
+        assertEquals("日本語です", editor.text.toString())
+        assertTrue(adapter.itemCount > 0)
+        for (index in 0 until adapter.itemCount) {
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(index))
+        }
+        connection.closeConnection()
         adapter.release()
     }
 
