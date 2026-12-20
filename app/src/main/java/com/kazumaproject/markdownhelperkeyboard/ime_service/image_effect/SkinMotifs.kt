@@ -36,12 +36,11 @@ internal class SkinMotifs(
     }
     private val sprites = arrayOfNulls<Bitmap>(palette.size)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    val lifetimeMs = if (settings.outside) 4000L else 1500L
+    val lifetimeMs = 4000L
 
     // Keep the gesture itself with its particles. A subsequent touch can reuse a pointer ID
     // without redirecting the previous tap's petals, fireflies or bubbles.
-    private class Touch(var x: Float, val originY: Float, val color: Int, var sample: Long) {
-        var y = originY
+    private class Touch(var x: Float, var y: Float, val color: Int, var sample: Long) {
         var travel = 0f
         var trail = 0f
         var vx = 0f
@@ -137,7 +136,7 @@ internal class SkinMotifs(
         val top = bounds.top / dp
         val left = bounds.left / dp + 6f
         val right = bounds.right / dp - 6f
-        val bottom = if (settings.inside) bounds.bottom / dp else top
+        val bottom = bounds.bottom / dp
         canvas.withSave {
             scale(dp, dp)
             for (i in particles.lastIndex downTo 0) {
@@ -167,16 +166,10 @@ internal class SkinMotifs(
                 if (p.x < left) p.vx += .00044f * step
                 if (p.x > right) p.vx -= .00044f * step
 
-                // With the keyboard masked, project the contact onto its top edge. Leave
-                // space to follow a downward flick before it slips behind the keys.
                 var y = p.y
-                if (!settings.inside) {
-                    val offset = p.y - touch.originY
-                    y = top - 30f + if (offset > 0f) offset * .24f else offset
-                }
                 // Only a few companions of a stationary tap venture beyond the keys.
                 // Flicks retain their own direction, including horizontal and downward.
-                if (settings.outside && touch.releasedAt != 0L && touch.travel < 2f && p.wander) {
+                if (touch.releasedAt != 0L && touch.travel < 2f && p.wander) {
                     val distance = maxOf(0f, y - top) + 84f + 42f * cos(p.phase)
                     val driftTime = minOf(age - 180f, (now - touch.releasedAt).toFloat())
                     y -= distance * ease(driftTime / (2300f + 420f * sin(p.phase)))

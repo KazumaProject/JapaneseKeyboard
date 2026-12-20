@@ -80,7 +80,7 @@ class CustomThemeBackupTest {
     @Test
     fun gestureEffectsRoundTripIndependentlyOfOtherThemesAndOlderInkFiles() {
         val ink = SkinFlowSettings(KeyboardSkinId.JADE_INK, outside = false, motion = 1)
-        val issen = SkinFlowSettings(KeyboardSkinId.ISSEN, inside = false, strength = 2)
+        val issen = SkinFlowSettings(KeyboardSkinId.ISSEN, showMotifs = false, strength = 2)
         val hikiame = SkinFlowSettings(KeyboardSkinId.HIKIAME, strength = 0)
 
         AppPreference.keyboardSkin = ink.id
@@ -115,7 +115,7 @@ class CustomThemeBackupTest {
     @Test
     fun rejectsIncompleteGestureSettingsAndOutOfRangeStrengthBeforeWriting() {
         for (id in listOf(KeyboardSkinId.ISSEN, KeyboardSkinId.HIKIAME)) {
-            SkinFlowSettings(id, inside = false).save(preferences)
+            SkinFlowSettings(id, showMotifs = false).save(preferences)
             val exported = JsonParser.parseString(AppPreference.exportCustomThemeToJson()).asJsonObject
             preferences.edit().clear().apply()
             val key = SkinFlowSettings.prefix(id) + "strength"

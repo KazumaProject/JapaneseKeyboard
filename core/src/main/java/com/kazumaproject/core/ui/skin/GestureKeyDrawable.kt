@@ -173,7 +173,6 @@ internal class GestureKeyDrawable(
     private fun motionStrength(): Float {
         if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) return 0f
         val feedback = host()?.rootView?.getTag(R.id.skin_key_feedback) as? SkinKeyFeedback
-        if (feedback?.inside == false) return 0f
         return when (feedback?.strength) { 0 -> .58f; 2 -> 1.21f; else -> 1f }
     }
 

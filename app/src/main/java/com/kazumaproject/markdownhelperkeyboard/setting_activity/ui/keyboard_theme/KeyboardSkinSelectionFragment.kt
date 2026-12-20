@@ -1,11 +1,13 @@
 package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_theme
 
+import android.content.Context
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.Spinner
+import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceManager
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -19,6 +21,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.textview.MaterialTextView
+import com.kazumaproject.core.domain.extensions.dpToPx
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
@@ -120,7 +123,7 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
                                 InkThemePreferences.apply(prefs, settings, palette)
                                 refreshSelection(previous, position)
                             }
-                        } else showFlowSettings(option)
+                        } else showFlowSettings(context, option)
                     }
                 })
             }
@@ -141,74 +144,74 @@ class KeyboardSkinSelectionFragment : Fragment(R.layout.fragment_keyboard_skin_s
         }
     }
 
-    private fun showFlowSettings(option: KeyboardThemeOption) {
-        val context = requireContext()
-        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        val settings = SkinFlowSettings.read(prefs, option.id)
-        val panel = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(8), dp(24), dp(8))
-        }
-        fun toggle(label: Int, checked: Boolean) = MaterialSwitch(context).apply {
-            setText(label)
-            isChecked = checked
-            minimumHeight = dp(48)
-            panel.addView(this, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        fun choices(label: Int, index: Int, vararg values: Int): Spinner {
-            val field = Spinner(context).apply {
-                id = View.generateViewId()
-                minimumHeight = dp(48)
-                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item,
-                    values.map { getString(it) })
-                setSelection(index)
-            }
-            panel.addView(MaterialTextView(context).apply { setText(label); labelFor = field.id })
-            panel.addView(field, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            return field
-        }
-        val inside = toggle(R.string.flow_inside, settings.inside)
-        val outside = if (option.id.isKeyGesture) null else toggle(R.string.flow_outside, settings.outside)
-        val motion = when (option.id) {
-            KeyboardSkinId.SUMIRE_BLOOM -> choices(R.string.flow_petals, settings.motion,
-                R.string.flow_scatter, R.string.flow_twirl, R.string.flow_bloom)
-            KeyboardSkinId.FIREFLY_NIGHT -> choices(R.string.flow_fireflies, settings.motion,
-                R.string.flow_drift, R.string.flow_orbit, R.string.flow_pulse)
-            KeyboardSkinId.RAMUNE_GUMMY -> choices(R.string.flow_bubbles, settings.motion,
-                R.string.flow_float, R.string.flow_swirl, R.string.flow_pop)
-            KeyboardSkinId.ISSEN, KeyboardSkinId.HIKIAME -> null
-            else -> return
-        }
-        val strength = choices(R.string.flow_strength, settings.strength, R.string.flow_low,
-            R.string.flow_medium, R.string.flow_high)
-        if (option.id.isKeyGesture) {
-            panel.addView(MaterialTextView(context).apply {
-                setText(if (option.id == KeyboardSkinId.ISSEN) R.string.keyboard_skin_issen_strength
-                    else R.string.keyboard_skin_hikiame_strength)
-            })
-        }
-        fun updateChoices() {
-            val enabled = inside.isChecked || outside?.isChecked == true
-            motion?.isEnabled = enabled
-            strength.isEnabled = enabled
-        }
-        inside.setOnCheckedChangeListener { _, _ -> updateChoices() }
-        outside?.setOnCheckedChangeListener { _, _ -> updateChoices() }
-        updateChoices()
-        MaterialAlertDialogBuilder(context)
-            .setTitle(option.titleRes)
-            .setView(android.widget.ScrollView(context).apply { addView(panel) })
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                settings.copy(
-                    inside = inside.isChecked,
-                    outside = outside?.isChecked == true,
-                    motion = motion?.selectedItemPosition ?: settings.motion,
-                    strength = strength.selectedItemPosition,
-                ).save(prefs)
-            }.show()
-    }
-
     private class ThemeHolder(val card: MaterialCardView, val content: LinearLayout) : RecyclerView.ViewHolder(card)
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+}
+
+internal fun showFlowSettings(context: Context, option: KeyboardThemeOption): AlertDialog {
+    val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+    val settings = SkinFlowSettings.read(prefs, option.id)
+    val panel = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(context.dpToPx(24), context.dpToPx(8), context.dpToPx(24), context.dpToPx(8))
+    }
+    val (switchLabel, motions) = when (option.id) {
+        KeyboardSkinId.SUMIRE_BLOOM -> R.string.flow_show_petals to
+            intArrayOf(R.string.flow_scatter, R.string.flow_twirl, R.string.flow_bloom)
+        KeyboardSkinId.FIREFLY_NIGHT -> R.string.flow_show_fireflies to
+            intArrayOf(R.string.flow_drift, R.string.flow_orbit, R.string.flow_pulse)
+        KeyboardSkinId.RAMUNE_GUMMY -> R.string.flow_show_bubbles to
+            intArrayOf(R.string.flow_float, R.string.flow_swirl, R.string.flow_pop)
+        KeyboardSkinId.ISSEN -> R.string.flow_show_slashes to null
+        KeyboardSkinId.HIKIAME -> R.string.flow_show_candy to null
+        else -> error("Unsupported theme ${option.id}")
+    }
+    val showEffects = MaterialSwitch(context).apply {
+        setText(switchLabel)
+        isChecked = settings.enabled
+        minimumHeight = context.dpToPx(48)
+    }
+    panel.addView(showEffects, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    panel.addView(MaterialTextView(context).apply {
+        setText(when (option.id) {
+            KeyboardSkinId.RAMUNE_GUMMY -> R.string.flow_keep_gummy_bounce
+            KeyboardSkinId.ISSEN -> R.string.keyboard_skin_issen_strength
+            KeyboardSkinId.HIKIAME -> R.string.keyboard_skin_hikiame_strength
+            else -> R.string.flow_keep_key_feedback
+        })
+        setPadding(0, 0, 0, context.dpToPx(12))
+    })
+    fun choices(label: Int, index: Int, vararg values: Int): Spinner {
+        val field = Spinner(context).apply {
+            id = View.generateViewId()
+            minimumHeight = context.dpToPx(48)
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item,
+                values.map { context.getString(it) })
+            setSelection(index)
+        }
+        panel.addView(MaterialTextView(context).apply { setText(label); labelFor = field.id })
+        panel.addView(field, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        return field
+    }
+    val motion = motions?.let { choices(R.string.flow_motion, settings.motion, *it) }
+    val strength = choices(R.string.flow_strength, settings.strength, R.string.flow_low,
+        R.string.flow_medium, R.string.flow_high)
+    fun updateChoices() {
+        motion?.isEnabled = showEffects.isChecked
+        strength.isEnabled = showEffects.isChecked ||
+            option.id == KeyboardSkinId.RAMUNE_GUMMY || option.id == KeyboardSkinId.HIKIAME
+    }
+    showEffects.setOnCheckedChangeListener { _, _ -> updateChoices() }
+    updateChoices()
+    return MaterialAlertDialogBuilder(context)
+        .setTitle(option.titleRes)
+        .setView(android.widget.ScrollView(context).apply { addView(panel) })
+        .setNegativeButton(android.R.string.cancel, null)
+        .setPositiveButton(android.R.string.ok) { _, _ ->
+            settings.copy(
+                showMotifs = showEffects.isChecked,
+                motion = motion?.selectedItemPosition ?: settings.motion,
+                strength = strength.selectedItemPosition,
+            ).save(prefs)
+        }.show()
 }

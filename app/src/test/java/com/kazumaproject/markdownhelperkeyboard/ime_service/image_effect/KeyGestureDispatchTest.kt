@@ -194,12 +194,38 @@ class KeyGestureDispatchTest {
         assertFalse(drawnBounds().isEmpty)
     }
 
+    @Test fun issenKeepsThePressedFaceWithSlashesOff() = checkKeyFeedback(KeyboardSkinId.ISSEN)
+
+    @Test fun hikiameKeepsThePressedFaceAndReboundWithRibbonsOff() = checkKeyFeedback(KeyboardSkinId.HIKIAME)
+
+    private fun checkKeyFeedback(id: KeyboardSkinId) {
+        attach(id)
+        val key = (host.getChildAt(host.childCount - 1) as FrameLayout).getChildAt(0)
+        fun drawKey() = Bitmap.createBitmap(key.width, key.height, Bitmap.Config.ARGB_8888).also {
+            key.draw(Canvas(it))
+        }
+        val idle = drawKey()
+        for (enabled in listOf(false, true)) {
+            SkinFlowSettings(id, showMotifs = enabled).save(prefs)
+            send(MotionEvent.ACTION_DOWN, first)
+            key.isPressed = true
+            assertFalse(idle.sameAs(drawKey()))
+            send(MotionEvent.ACTION_MOVE, 120f to 92f)
+            send(MotionEvent.ACTION_UP, 120f to 92f)
+            key.isPressed = false
+            assertEquals(enabled, !drawnBounds(90).isEmpty)
+            assertEquals(id == KeyboardSkinId.HIKIAME, !idle.sameAs(drawKey()))
+            assertTrue(drawnBounds(1300).isEmpty)
+            assertTrue(idle.sameAs(drawKey()))
+        }
+    }
+
     @Test fun switchingEffectsOffRemovesAnActiveCutOnTheNextPress() {
         attach(KeyboardSkinId.ISSEN)
         send(MotionEvent.ACTION_DOWN, first)
         send(MotionEvent.ACTION_UP, first)
         assertFalse(drawnBounds().isEmpty)
-        SkinFlowSettings(KeyboardSkinId.ISSEN, inside = false).save(prefs)
+        SkinFlowSettings(KeyboardSkinId.ISSEN, showMotifs = false).save(prefs)
         send(MotionEvent.ACTION_DOWN, second)
         send(MotionEvent.ACTION_UP, second)
         assertTrue(drawnBounds().isEmpty)
