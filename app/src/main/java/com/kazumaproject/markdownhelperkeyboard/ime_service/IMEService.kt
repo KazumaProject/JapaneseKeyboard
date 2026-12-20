@@ -1713,6 +1713,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             floatingKeyboardBinding?.suggestionVisibility?.takeIf { it.visibility != View.GONE }?.let { button ->
                 animateSuggestionImageViewVisibility(button, false)
             }
+        } else if (effectiveCandidatesShown && content is CandidateStripContent.Candidates) {
+            // Candidates can arrive without a new Idle -> Updating transition after the strip was cleared.
+            showCandidateFullscreenButtonIfNeeded()
         }
         val inlineSuggestionState = InlineSuggestionStripState(
             views = currentInlineSuggestionViews,
@@ -28423,31 +28426,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             return
         }
-        if (!changed || !isInputViewActive || suppressSuggestions) return
+        if (changed) showCandidateFullscreenButtonIfNeeded()
+    }
+
+    private fun showCandidateFullscreenButtonIfNeeded() {
+        if (!isInputViewActive || suppressSuggestions) return
+        val button = if (isKeyboardFloatingMode == true) {
+            floatingKeyboardBinding?.suggestionVisibility
+        } else {
+            mainLayoutBinding?.suggestionVisibility
+        }
+        if (button == null || button.isVisible) return
         val softwareKeyboardVisible = physicalKeyboardEnable.replayCache.firstOrNull() != true
         if (!softwareKeyboardVisible) return
         val shouldShow = CandidateFullscreenButtonPolicy.shouldShow(
-            buttonEnabled = true,
+            buttonEnabled = candidateFullscreenButtonVisibility,
             floatingCandidateSurfaceActive = floatingCandidateSurfaceActive,
             hasExpandableCandidates = hasExpandableCandidateStripContent(),
         )
         if (!shouldShow) return
-        if (isKeyboardFloatingMode == true) {
-            floatingKeyboardBinding?.suggestionVisibility?.let { button ->
-                animateSuggestionImageViewVisibility(button, true)
-            }
-        } else {
-            mainLayoutBinding?.let { binding ->
-                if (binding.keyboardViewOrNull?.isVisible == true ||
-                    binding.morseViewOrNull?.isVisible == true ||
-                    binding.voiceViewOrNull?.isVisible == true ||
-                    binding.gojuonViewOrNull?.isVisible == true ||
-                    binding.qwertyViewOrNull?.isVisible == true ||
-                    binding.customLayoutDefaultOrNull?.isVisible == true
-                ) {
-                    animateSuggestionImageViewVisibility(binding.suggestionVisibility, true)
-                }
-            }
+        val binding = mainLayoutBinding
+        if (isKeyboardFloatingMode == true ||
+            binding?.keyboardViewOrNull?.isVisible == true ||
+            binding?.morseViewOrNull?.isVisible == true ||
+            binding?.voiceViewOrNull?.isVisible == true ||
+            binding?.gojuonViewOrNull?.isVisible == true ||
+            binding?.qwertyViewOrNull?.isVisible == true ||
+            binding?.customLayoutDefaultOrNull?.isVisible == true
+        ) {
+            animateSuggestionImageViewVisibility(button, true)
         }
     }
 
