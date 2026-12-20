@@ -1,5 +1,22 @@
 [
   {
+    "versionName": "1.7.198",
+    "versionCode": 987,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.198",
+    "summary": "Custom layouts handle mixed romaji and kana keys more accurately. Ink effects now move more smoothly.",
+    "items": [
+      {
+        "type": "fix",
+        "text": "With automatic commit for multi-character keys off, type s followed by uー to enter すー in romaji mode. Domain names and emoticons on preset keys stay intact."
+      },
+      {
+        "type": "fix",
+        "text": "Ink now follows sharp turns in your flicks and keeps flowing after you lift your finger."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.197",
     "versionCode": 984,
     "date": "2026-12",
@@ -46,23 +63,6 @@
       {
         "type": "performance",
         "text": "In the Full edition, Nazuna can rerank up to 32 candidates with faster scoring. Fixed an issue that could change the ranking when the candidate count changed."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.195",
-    "versionCode": 978,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.195",
-    "summary": "Tap Delete to cancel Japanese conversion after voice input.",
-    "items": [
-      {
-        "type": "fix",
-        "text": "Fixed an issue where tapping Delete could leave you in conversion mode after starting voice input from the shortcut bar."
-      },
-      {
-        "type": "improvement",
-        "text": "After this update, tapping Delete once restores the original text and keeps it editable. To go back one candidate instead, search settings for “Tapping Delete during conversion” and select “Go to the previous candidate” again."
       }
     ]
   }
