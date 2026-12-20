@@ -118,6 +118,7 @@ class CrossFlickInputController(
     private var inputMode: InputMode = InputMode.ACTION
     private var anchorView: View? = null
     private var initialTouchPoint = PointF(0f, 0f)
+    private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop
     private var currentDirection = FlickDirection.TAP
     private var activeGestureConfig: GestureSessionConfig? = null
 
@@ -272,9 +273,7 @@ class CrossFlickInputController(
             MotionEvent.ACTION_MOVE -> {
                 view.drawableHotspotChanged(event.x, event.y)
 
-                val (dx, dy) = KeyboardGeometryMath.localDelta(
-                    event.rawX - initialTouchPoint.x, event.rawY - initialTouchPoint.y, anchorView?.rotation ?: 0f
-                )
+                val (dx, dy) = touchDelta(event)
 
                 if (inputMode == InputMode.TEXT && !isLongPressMode) {
                     val cancelThreshold = currentFlickThreshold() * 0.5f
@@ -322,6 +321,10 @@ class CrossFlickInputController(
                 longPressJob = null
 
                 if (event.action == MotionEvent.ACTION_UP) {
+                    if (inputMode == InputMode.TEXT && !isLongPressMode) {
+                        val (dx, dy) = touchDelta(event)
+                        currentDirection = calculateDirection(dx, dy)
+                    }
                     longPressSelection = null
                     commitAction()
                 } else {
@@ -418,6 +421,8 @@ class CrossFlickInputController(
                         currentDirection,
                         isLongPressMode,
                     )
+                } else {
+                    listener?.onCanceled()
                 }
             }
         }
@@ -481,22 +486,26 @@ class CrossFlickInputController(
         }
     }
 
+    private fun touchDelta(event: MotionEvent) = KeyboardGeometryMath.localDelta(
+        event.rawX - initialTouchPoint.x,
+        event.rawY - initialTouchPoint.y,
+        anchorView?.rotation ?: 0f
+    )
+
     // 初期タッチ位置からの直線距離と主軸を FlickDirection に変換する。
     // LEFT は UP_LEFT_FAR、RIGHT は UP_RIGHT_FAR で表現する（フォールバック候補は getDirectionCandidates が担う）。
     private fun calculateDirection(dx: Float, dy: Float): FlickDirection {
-        return when (
-            FlickGestureMath.cardinalDirection(
-                deltaX = dx,
-                deltaY = dy,
-                thresholdPx = currentFlickThreshold(),
-                thresholdShape = currentGestureConfig().flickThresholdShape
-            )
-        ) {
-            CoreFlickDirection.Tap -> FlickDirection.TAP
-            CoreFlickDirection.Left -> FlickDirection.UP_LEFT_FAR
-            CoreFlickDirection.Top -> FlickDirection.UP
-            CoreFlickDirection.Right -> FlickDirection.UP_RIGHT_FAR
-            CoreFlickDirection.Bottom -> FlickDirection.DOWN
+        return resolveTextFlickDirection(
+            dx, dy, currentGestureConfig(), currentDirection,
+            touchSlopPx = if (inputMode == InputMode.TEXT && !isLongPressMode) touchSlopPx else 0
+        ) { direction ->
+            when (direction) {
+                CoreFlickDirection.Tap -> FlickDirection.TAP
+                CoreFlickDirection.Left -> FlickDirection.UP_LEFT_FAR
+                CoreFlickDirection.Top -> FlickDirection.UP
+                CoreFlickDirection.Right -> FlickDirection.UP_RIGHT_FAR
+                CoreFlickDirection.Bottom -> FlickDirection.DOWN
+            }
         }
     }
 
