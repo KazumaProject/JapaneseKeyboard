@@ -3193,6 +3193,7 @@ class ConversionRangeAndTailStateRegressionTest {
             service,
             "setNextReturnInputCharacter",
             ClassParameter.from(String::class.java, "ニホン"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
         )
         assertTrue("Unmapped return char must NOT clear active isHenkan", isHenkanRef.get())
         assertEquals("日本", editorState.composing.toString())
