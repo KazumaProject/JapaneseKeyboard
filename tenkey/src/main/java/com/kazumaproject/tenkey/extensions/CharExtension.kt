@@ -1,6 +1,13 @@
 package com.kazumaproject.tenkey.extensions
 
+private val capsLockCycles = arrayOf("ABC2", "DEF3", "GHI4", "JKL5", "MNO6", "PQRS7", "TUV8", "WXYZ9")
+
 fun Char.getNextInputChar(charAtInsertPosition: Char): Char? {
+    if (charAtInsertPosition in 'A'..'Z') {
+        val cycle = capsLockCycles.firstOrNull { it.first() == charAtInsertPosition } ?: return null
+        val index = cycle.indexOf(this)
+        return if (index < 0) null else cycle[(index + 1) % cycle.length]
+    }
     return when {
         this == 'あ' && charAtInsertPosition == 'あ' -> 'い'
         this == 'い' && charAtInsertPosition == 'あ' -> 'う'
@@ -151,48 +158,6 @@ fun Char.getNextInputChar(charAtInsertPosition: Char): Char? {
         this == 'Z' && charAtInsertPosition == 'w' -> '9'
         this == '9' && charAtInsertPosition == 'w' -> 'w'
 
-        this == 'A' && charAtInsertPosition == 'A' -> 'B'
-        this == 'B' && charAtInsertPosition == 'A' -> 'C'
-        this == 'C' && charAtInsertPosition == 'A' -> '2'
-        this == '2' && charAtInsertPosition == 'A' -> 'A'
-
-        this == 'D' && charAtInsertPosition == 'D' -> 'E'
-        this == 'E' && charAtInsertPosition == 'D' -> 'F'
-        this == 'F' && charAtInsertPosition == 'D' -> '3'
-        this == '3' && charAtInsertPosition == 'D' -> 'D'
-
-        this == 'G' && charAtInsertPosition == 'G' -> 'H'
-        this == 'H' && charAtInsertPosition == 'G' -> 'I'
-        this == 'I' && charAtInsertPosition == 'G' -> '4'
-        this == '4' && charAtInsertPosition == 'G' -> 'G'
-
-        this == 'J' && charAtInsertPosition == 'J' -> 'K'
-        this == 'K' && charAtInsertPosition == 'J' -> 'L'
-        this == 'L' && charAtInsertPosition == 'J' -> '5'
-        this == '5' && charAtInsertPosition == 'J' -> 'J'
-
-        this == 'M' && charAtInsertPosition == 'M' -> 'N'
-        this == 'N' && charAtInsertPosition == 'M' -> 'O'
-        this == 'O' && charAtInsertPosition == 'M' -> '6'
-        this == '6' && charAtInsertPosition == 'M' -> 'M'
-
-        this == 'P' && charAtInsertPosition == 'P' -> 'Q'
-        this == 'Q' && charAtInsertPosition == 'P' -> 'R'
-        this == 'R' && charAtInsertPosition == 'P' -> 'S'
-        this == 'S' && charAtInsertPosition == 'P' -> '7'
-        this == '7' && charAtInsertPosition == 'P' -> 'P'
-
-        this == 'T' && charAtInsertPosition == 'T' -> 'U'
-        this == 'U' && charAtInsertPosition == 'T' -> 'V'
-        this == 'V' && charAtInsertPosition == 'T' -> '8'
-        this == '8' && charAtInsertPosition == 'T' -> 'T'
-
-        this == 'W' && charAtInsertPosition == 'W' -> 'X'
-        this == 'X' && charAtInsertPosition == 'W' -> 'Y'
-        this == 'Y' && charAtInsertPosition == 'W' -> 'Z'
-        this == 'Z' && charAtInsertPosition == 'W' -> '9'
-        this == '9' && charAtInsertPosition == 'W' -> 'W'
-
         this == '\'' && charAtInsertPosition == '\'' -> '\"'
         this == '\"' && charAtInsertPosition == '\'' -> ':'
         this == ':' && charAtInsertPosition == '\'' -> ';'
@@ -209,7 +174,13 @@ fun Char.getNextInputChar(charAtInsertPosition: Char): Char? {
     }
 }
 
-fun Char.getNextReturnInputChar(): Char? {
+fun Char.getNextReturnInputChar(capsLock: Boolean = false): Char? {
+    if (capsLock) {
+        for (cycle in capsLockCycles) {
+            val index = cycle.indexOf(this)
+            if (index >= 0) return cycle[if (index == 0) cycle.lastIndex else index - 1]
+        }
+    }
     return when (this) {
         'あ' -> 'ぉ'
         'い' -> 'あ'

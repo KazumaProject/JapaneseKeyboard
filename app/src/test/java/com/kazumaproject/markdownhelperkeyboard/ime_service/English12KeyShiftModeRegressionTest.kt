@@ -23,6 +23,7 @@ import com.kazumaproject.custom_keyboard.view.AutoSizeButton
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
@@ -135,6 +136,7 @@ class English12KeyShiftModeRegressionTest {
                 ClassParameter.from(Context::class.java, context),
             )
             it.appPreference = AppPreference
+            Reflect.setField(it, "runtimeInputSharedPreferences", PreferenceManager.getDefaultSharedPreferences(context))
             it.zenzRuntimeClient = mock()
             Reflect.setField(it, "listAdapter", mock<FloatingCandidateListAdapter>())
             Reflect.setField(it, "isFlickOnlyMode", true)
@@ -335,6 +337,117 @@ class English12KeyShiftModeRegressionTest {
         assertEquals("aAA", inputFlow().value)
         dispatchTenKey(Key.KeyKA, 'A', isFlick = false)
         assertEquals("aAB", inputFlow().value)
+    }
+
+    @Test
+    fun tenkeyCapsLock_previousKeyReversesTheUppercaseCycle() {
+        val keyboard = setupTenKeyEnglish(prefEnabled = true, flickOnlyMode = false)
+        Reflect.callInstanceMethod<Unit>(
+            service, "setTenKeyListeners",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(TenKey::class.java, keyboard),
+        )
+        checkCapsLockReverseCycle(keyboard)
+    }
+
+    @Test
+    fun floatingTenkeyCapsLock_previousKeyReversesTheUppercaseCycle() {
+        checkCapsLockReverseCycle(setupFloatingTenKeyEnglish())
+    }
+
+    @Test
+    fun tenkeyTwoStateQwertyNumber_returningToEnglishDiscardsPendingShift() {
+        Reflect.setField(service, "tenkeyUseThreeStateKeyboard", false)
+        Reflect.setField(service, "tenkeySwitchNumberToQwertyNumberPreference", true)
+        val keyboard = setupFloatingTenKeyEnglish()
+        keyboard.tap(Key.KeyDakutenSmall)
+        assertEquals(TenKeyEnglishShiftState.ONE_SHOT, keyboard.getEnglishShiftState())
+        keyboard.tap(Key.SideKeyNumberMode)
+        assertEquals(InputMode.ModeNumber, keyboard.currentInputMode.value)
+        Reflect.callInstanceMethod<Unit>(
+            service, "returnTenkeyFromTwoStateQwertyNumber",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(String::class.java, ""),
+        )
+        assertEquals(InputMode.ModeEnglish, keyboard.currentInputMode.value)
+        keyboard.tap(Key.KeyKA)
+        assertEquals("a", inputFlow().value)
+    }
+
+    private fun setupFloatingTenKeyEnglish(): TenKey {
+        setupTenKeyEnglish(prefEnabled = true, flickOnlyMode = false)
+        val floating = FloatingKeyboardLayoutBinding.inflate(LayoutInflater.from(context))
+        Reflect.setField(service, "isKeyboardFloatingMode", true)
+        Reflect.setField(service, "floatingKeyboardBinding", floating)
+        Reflect.callInstanceMethod<Unit>(
+            service, "configureFloatingTenKeyView",
+            ClassParameter.from(FloatingKeyboardLayoutBinding::class.java, floating),
+        )
+        floating.keyboardViewFloating.setCurrentMode(InputMode.ModeEnglish)
+        Reflect.callInstanceMethod<Unit>(service, "syncTenkeyEnglishShiftPresentationOnAvailableSurfaces")
+        return floating.keyboardViewFloating
+    }
+
+    private fun TenKey.tap(key: Key) {
+        ShadowSystemClock.advanceBy(Duration.ofMillis(100))
+        Reflect.callInstanceMethod<Unit>(
+            this, "dispatchResolvedGesture",
+            ClassParameter.from(Key::class.java, key),
+            ClassParameter.from(GestureType::class.java, GestureType.Tap),
+        )
+    }
+
+    private fun checkCapsLockReverseCycle(keyboard: TenKey) {
+        repeat(2) { keyboard.tap(Key.KeyDakutenSmall) }
+        assertEquals(TenKeyEnglishShiftState.LOCKED, keyboard.getEnglishShiftState())
+        for (expected in "ABC2A") {
+            keyboard.tap(Key.KeyKA)
+            assertEquals(expected.toString(), inputFlow().value)
+        }
+        for (expected in "2CBA") {
+            keyboard.tap(Key.SideKeyPreviousChar)
+            assertEquals(expected.toString(), inputFlow().value)
+        }
+        assertEquals(TenKeyEnglishShiftState.LOCKED, keyboard.getEnglishShiftState())
+    }
+
+    private fun toggleInputBehavior() {
+        Reflect.callInstanceMethod<Unit>(service, "toggleRuntimeInputBehaviorFromShortcut")
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun tenkeyDirectShortcut_disablingShiftDiscardsThePendingOneShot() {
+        val keyboard = setupTenKeyEnglish(prefEnabled = false)
+        toggleInputBehavior()
+        dispatchTenKey(Key.KeyDakutenSmall, null)
+        assertEquals(TenKeyEnglishShiftState.ONE_SHOT, keyboard.getEnglishShiftState())
+        toggleInputBehavior()
+        assertEquals(TenKeyEnglishShiftState.DISABLED, keyboard.getEnglishShiftState())
+        dispatchTenKey(Key.KeyKA, 'a')
+        assertEquals("a", inputFlow().value)
+        dispatchTenKey(Key.SideKeyDelete, null)
+        toggleInputBehavior()
+        assertEquals(TenKeyEnglishShiftState.OFF, keyboard.getEnglishShiftState())
+        dispatchTenKey(Key.KeySA, 'd')
+        assertEquals("d", editorState.committed)
+    }
+
+    @Test
+    fun sumireDirectShortcut_disablingShiftDiscardsThePendingOneShot() {
+        val (keyboard, listener) = setupSumireEnglish(prefEnabled = false)
+        toggleInputBehavior()
+        listener.onAction(KeyAction.ShiftKey, isFlick = false)
+        assertEquals(CustomKeyboardShiftState.ONE_SHOT, Reflect.getField(service, "sumireEnglishShiftState"))
+        toggleInputBehavior()
+        assertFalse(keyboard.hasSumireEnglishShiftKey())
+        listener.onAction(KeyAction.Text("a"), isFlick = false)
+        assertEquals("a", inputFlow().value)
+        listener.onAction(KeyAction.Delete, isFlick = false)
+        toggleInputBehavior()
+        assertTrue(keyboard.hasSumireEnglishShiftKey())
+        listener.onAction(KeyAction.Text("d"), isFlick = false)
+        assertEquals("d", editorState.committed)
     }
 
     @Test

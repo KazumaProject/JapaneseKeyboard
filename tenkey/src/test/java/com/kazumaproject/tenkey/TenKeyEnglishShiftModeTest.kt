@@ -12,6 +12,7 @@ import com.kazumaproject.core.domain.key.Key
 import com.kazumaproject.core.domain.state.GestureType
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.tenkey.extensions.getNextInputChar
+import com.kazumaproject.tenkey.extensions.getNextReturnInputChar
 import com.kazumaproject.tenkey.extensions.setTextFlickLeftEnglish
 import com.kazumaproject.tenkey.extensions.setTextFlickRightEnglish
 import com.kazumaproject.tenkey.extensions.setTextFlickTopEnglish
@@ -191,6 +192,21 @@ class TenKeyEnglishShiftModeTest {
         assertEquals('b', 'a'.getNextInputChar('a'))
         assertEquals('B', 'A'.getNextInputChar('a'))
         assertEquals('C', 'B'.getNextInputChar('a'))
+    }
+
+    @Test
+    fun previousCharacter_reversesEachCapsLockCycleWithoutChangingClassicOrKanaInput() {
+        for (cycle in listOf("ABC2", "DEF3", "GHI4", "JKL5", "MNO6", "PQRS7", "TUV8", "WXYZ9")) {
+            for (index in cycle.indices) {
+                val next = cycle[(index + 1) % cycle.length]
+                assertEquals(next, cycle[index].getNextInputChar(cycle.first()))
+                assertEquals(cycle[index], next.getNextReturnInputChar(capsLock = true))
+            }
+        }
+        assertEquals('c', 'A'.getNextReturnInputChar())
+        assertEquals('2', 'a'.getNextReturnInputChar())
+        assertEquals('あ', 'い'.getNextReturnInputChar())
+        assertEquals('_', '1'.getNextReturnInputChar(capsLock = true))
     }
 
     private fun resolveSelectionText(tenKey: TenKey, key: Key, gestureType: GestureType): String? {
