@@ -18,6 +18,11 @@ import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.core.ui.skin.SkinKeyRole
 
 class MorseKeyboardView @JvmOverloads constructor(baseContext: Context, attrs: AttributeSet? = null) : LinearLayout(localizedMorseContext(baseContext), attrs) {
+    companion object {
+        fun isDeleteKey(view: View): Boolean =
+            view is MorseGlyphView && view.glyph == MorseGlyphView.Glyph.DELETE
+    }
+
     var guideAnchor: View? = null
     var guideAvoidView: () -> View? = { null }
     var guideAllowed: () -> Boolean = { false }

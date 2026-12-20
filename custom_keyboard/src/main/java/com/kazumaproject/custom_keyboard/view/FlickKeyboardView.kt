@@ -347,8 +347,13 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     private val keyInfos = mutableListOf<KeyInfo>()
 
-    /** Let visual feedback follow a remapped delete key without relying on its label or position. */
-    fun isDeleteKey(view: View): Boolean = when (keyInfos.firstOrNull { it.view === view }?.keyData?.action) {
+    // A key's selected colour is independent of its current action.
+    private fun actionForKey(view: View): KeyAction? =
+        (viewToDynamicKeyInfo[view] ?: keyInfos.firstOrNull { it.view === view })?.keyData?.action
+
+    fun isEnterKey(view: View): Boolean = KeyVisualStyleResolver.isEnterAction(actionForKey(view))
+
+    fun isDeleteKey(view: View): Boolean = when (actionForKey(view)) {
         KeyAction.Delete, KeyAction.Backspace -> true
         else -> false
     }

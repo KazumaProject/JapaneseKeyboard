@@ -7,6 +7,11 @@ object KeyVisualStyleResolver {
         keyData.isSpecialKey &&
                 keyData.specialKeyColorStyle == SpecialKeyColorStyle.SPECIAL
 
+    fun isEnterAction(action: KeyAction?): Boolean = when (action) {
+        KeyAction.Enter, KeyAction.Confirm, KeyAction.NewLine, KeyAction.ForceNewLine -> true
+        else -> false
+    }
+
     /** Space/Convert is one physical toggle key in several layouts. */
     fun isSpaceConvertToggle(keyData: KeyData): Boolean {
         if (!usesSpecialSurface(keyData)) return false
@@ -28,12 +33,8 @@ object KeyVisualStyleResolver {
         useModifierSurfaceForSpecialSpaceKeys: Boolean = false,
         useActionSurface: Boolean = false,
     ): SkinKeyRole {
-        if (useActionSurface && usesSpecialSurface(keyData)) {
-            when (keyData.action) {
-                KeyAction.Enter, KeyAction.Confirm, KeyAction.NewLine, KeyAction.ForceNewLine ->
-                    return SkinKeyRole.ACTION
-                else -> Unit
-            }
+        if (useActionSurface && usesSpecialSurface(keyData) && isEnterAction(keyData.action)) {
+            return SkinKeyRole.ACTION
         }
         val isSpaceAction = when (keyData.action) {
             KeyAction.Space, KeyAction.ForceHalfWidthSpace, KeyAction.ForceFullWidthSpace -> true

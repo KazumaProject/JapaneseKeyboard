@@ -14,6 +14,7 @@ import com.kazumaproject.core.ui.skin.GestureKeyFace
 import com.kazumaproject.core.ui.skin.SkinKeyRole
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.morse_keyboard.MorseKeyboardView
 import com.kazumaproject.tenkey.R as TenKeyR
 
 /** Draw directly on the keyboard. No effect window, hit target, or editor access. */
@@ -63,12 +64,15 @@ internal class KeyGestureEffects(
         return true
     }
 
-    private fun keyKind(view: View, face: GestureKeyFace): KeyGestureKind = when {
-        face.role == SkinKeyRole.ACTION -> KeyGestureKind.COMMIT
-        view.id == TenKeyR.id.key_delete ||
-            (view.parent as? FlickKeyboardView)?.isDeleteKey(view) == true -> KeyGestureKind.DELETE
-        face.role == SkinKeyRole.CHARACTER -> KeyGestureKind.INPUT
-        else -> KeyGestureKind.CONTROL
+    private fun keyKind(view: View, face: GestureKeyFace): KeyGestureKind {
+        val custom = view.parent as? FlickKeyboardView
+        return when {
+            view.id == TenKeyR.id.key_delete || MorseKeyboardView.isDeleteKey(view) ||
+                custom?.isDeleteKey(view) == true -> KeyGestureKind.DELETE
+            face.role == SkinKeyRole.ACTION || custom?.isEnterKey(view) == true -> KeyGestureKind.COMMIT
+            face.role == SkinKeyRole.CHARACTER -> KeyGestureKind.INPUT
+            else -> KeyGestureKind.CONTROL
+        }
     }
 
     // Back to front, in the same coordinate space as dispatchDraw. A split pane's
@@ -98,7 +102,7 @@ internal class KeyGestureEffects(
             val child = group.getChildAt(i)
             if (child.visibility != View.VISIBLE || child.alpha == 0f) continue
             val face = GestureKeyFace.find(child.background)
-            if (face != null && face.role == SkinKeyRole.CHARACTER) {
+            if (face != null && keyKind(child, face) == KeyGestureKind.INPUT) {
                 child.getHitRect(rect)
                 if (group !== host) host.offsetDescendantRectToMyCoords(group, rect)
                 val delay = 480 * (1f - (rect.exactCenterX() - surface.x) / board.width()) +
