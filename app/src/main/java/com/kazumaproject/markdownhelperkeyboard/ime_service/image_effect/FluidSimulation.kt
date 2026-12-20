@@ -8,8 +8,18 @@ import kotlin.math.max
 import kotlin.math.min
 
 internal class FluidSimulation(
-    private val gridResolver: FluidSimulationGridResolver = FluidSimulationGridResolver()
+    private val gridResolver: FluidSimulationGridResolver = FluidSimulationGridResolver(),
+    private val layers: PigmentLayers? = null
 ) {
+    /** Optional material for a finer dye grid. Both paths share the velocity and pressure solver. */
+    interface PigmentLayers {
+        val dyeScale: Int
+        val transportShader: String
+        val compositeShader: String
+        fun bindTransport(program: Int, dye: Boolean)
+        fun bindComposite(program: Int)
+    }
+
     internal data class FluidRenderTargetFormat(
         val internalFormat: Int,
         val type: Int,
@@ -327,7 +337,8 @@ internal class FluidSimulation(
 
         grid = nextGrid
         velocity = createDoubleTarget(grid.width, grid.height, signedField = true)
-        dye = createDoubleTarget(grid.width, grid.height, signedField = false)
+        val scale = layers?.dyeScale ?: 1
+        dye = createDoubleTarget(grid.width * scale, grid.height * scale, signedField = false)
         pressure = createDoubleTarget(grid.width, grid.height, signedField = true)
         divergence = createTarget(grid.width, grid.height, signedField = true)
         curl = createTarget(grid.width, grid.height, signedField = true)
@@ -440,6 +451,7 @@ internal class FluidSimulation(
         uniformEncoding(advectProgram, "uSourceEncoded", source)
         uniformEncoding(advectProgram, "uOutputEncoded", destination)
         uniform1f(advectProgram, "uSignedRange", SIGNED_FIELD_RANGE)
+        layers?.bindTransport(advectProgram, dye = !source.signedField)
         drawQuad()
     }
 
@@ -564,7 +576,9 @@ internal class FluidSimulation(
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
         GLES30.glUseProgram(compositeProgram)
         bindTexture(0, dye.texture, compositeProgram, "uDye")
+        layers?.bindComposite(compositeProgram)
         drawQuad()
+        if (layers != null) GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
     }
 
     private fun copyTextureToTarget(texture: Int, target: RenderTarget?) {
@@ -717,14 +731,14 @@ internal class FluidSimulation(
     private fun createPrograms() {
         copyProgram = createProgram(COPY_FRAGMENT_SHADER)
         splatProgram = createProgram(SPLAT_FRAGMENT_SHADER)
-        advectProgram = createProgram(ADVECT_FRAGMENT_SHADER)
+        advectProgram = createProgram(layers?.transportShader ?: ADVECT_FRAGMENT_SHADER)
         velocityDiffusionProgram = createProgram(VELOCITY_DIFFUSION_FRAGMENT_SHADER)
         divergenceProgram = createProgram(DIVERGENCE_FRAGMENT_SHADER)
         curlProgram = createProgram(CURL_FRAGMENT_SHADER)
         vorticityProgram = createProgram(VORTICITY_FRAGMENT_SHADER)
         pressureProgram = createProgram(PRESSURE_FRAGMENT_SHADER)
         gradientSubtractProgram = createProgram(GRADIENT_SUBTRACT_FRAGMENT_SHADER)
-        compositeProgram = createProgram(COMPOSITE_FRAGMENT_SHADER)
+        compositeProgram = createProgram(layers?.compositeShader ?: COMPOSITE_FRAGMENT_SHADER)
     }
 
     private fun createProgram(fragmentShaderSource: String): Int {

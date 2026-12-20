@@ -304,7 +304,7 @@ internal class FluidInkRenderer(
         egl = null
     }
 
-    private class EglEnvironment(surfaceTexture: SurfaceTexture) {
+    class EglEnvironment(surfaceTexture: SurfaceTexture) {
         private val surface = Surface(surfaceTexture)
         private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
         private var context: EGLContext = EGL14.EGL_NO_CONTEXT

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Looper
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -90,6 +91,36 @@ class SkinFlowDispatchTest {
         val layer = window.contentView as SkinFlowView
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(layer.lifetimeMs + 200))
         assertFalse(window.isShowing)
+    }
+
+    private fun inkBoundsAfterBatchedTurn(delayMs: Long): Rect {
+        attach(KeyboardSkinId.INDIGO_INK)
+        assertTrue(send(MotionEvent.ACTION_DOWN, 16f to 40f))
+        val start = SystemClock.uptimeMillis()
+        ShadowSystemClock.advanceBy(Duration.ofMillis(delayMs))
+        // Only the historical coordinate reaches the far side of the scaled panel.
+        val y = origin[1] + 40f
+        val move = MotionEvent.obtain(start, start + 8L, MotionEvent.ACTION_MOVE, origin[0] + 94f, y, 0)
+        try {
+            move.addBatch(start + 16L, origin[0] + 16f, y, 1f, 1f, 0)
+            move.offsetLocation(-origin[0].toFloat(), -origin[1].toFloat())
+            assertTrue(split.dispatchTouchEvent(move))
+        } finally {
+            move.recycle()
+        }
+        assertTrue(send(MotionEvent.ACTION_UP, 16f to 40f))
+        return drawnBounds()
+    }
+
+    @Test fun inkFollowsTheTurnWithinABatchedMove() {
+        val bounds = inkBoundsAfterBatchedTurn(16L)
+        assertTrue(bounds.toString(), bounds.contains(94, 40))
+    }
+
+    @Test fun inkSkipsStaleHistoryAfterADispatchDelay() {
+        val bounds = inkBoundsAfterBatchedTurn(200L)
+        assertTrue(bounds.toString(), bounds.contains(16, 40))
+        assertFalse(bounds.toString(), bounds.contains(94, 40))
     }
 
     @Test fun hiddenMotifsLeavePressFeedbackAndGummyReboundWithoutAnEffectWindow() {
