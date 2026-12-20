@@ -555,6 +555,7 @@ import java.io.IOException
 import java.text.BreakIterator
 import java.text.SimpleDateFormat
 import java.util.ArrayDeque
+import java.util.BitSet
 import java.util.Calendar
 import kotlin.math.roundToInt
 import java.util.Locale
@@ -3914,12 +3915,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             override val previewText: String = deletedText
         }
 
-        data class CompositionChange(
+        data class CompositionChange @JvmOverloads constructor(
             val beforeInput: String,
             val beforeTail: String,
             val afterInput: String,
             val afterTail: String,
-            override val previewText: String
+            override val previewText: String,
+            val beforeLiterals: BitSet? = null,
+            val afterLiterals: BitSet? = null,
         ) : EditHistoryEntry
 
         data class ReplaceCommittedText(
@@ -4041,6 +4044,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private data class DeleteHistoryBatch(
         val initialInput: String,
         val initialTail: String,
+        val initialLiterals: BitSet?,
         val deletesCommittedText: Boolean,
         val deletedText: StringBuilder = StringBuilder()
     )
@@ -35004,6 +35008,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         beforeTail: String,
         afterInput: String,
         afterTail: String,
+        beforeLiterals: BitSet?,
         previewText: String = removedSuffixFromComposition(beforeInput, afterInput)
     ): EditHistoryEntry.CompositionChange? {
         if (beforeInput == afterInput && beforeTail == afterTail) return null
@@ -35015,7 +35020,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             beforeTail = beforeTail,
             afterInput = afterInput,
             afterTail = afterTail,
-            previewText = normalizedPreview
+            previewText = normalizedPreview,
+            beforeLiterals = beforeLiterals,
+            afterLiterals = customRomajiLiterals.snapshot(),
         )
     }
 
@@ -35031,7 +35038,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         conversionLearningSession.cancel()
     }
 
-    private fun restoreCompositionState(input: String, tail: String) {
+    @JvmOverloads
+    private fun restoreCompositionState(input: String, tail: String, literals: BitSet? = null) {
         clearZeroQueryAllState(refresh = false)
         val previousInput = inputString.value
         val previousTail = stringInTail.get()
@@ -35039,6 +35047,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         try {
             preeditState.transition(nextInput = input, nextTail = tail) {
                 resetHistoryInteractionFlags()
+                customRomajiLiterals.restore(literals, input.length + tail.length)
             }
             if (input.isEmpty() && tail.isEmpty()) {
                 setComposingText("", 0)
@@ -35135,7 +35144,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (inputString.value != entry.afterInput || stringInTail.get() != entry.afterTail) {
                     false
                 } else {
-                    restoreCompositionState(entry.beforeInput, entry.beforeTail)
+                    restoreCompositionState(entry.beforeInput, entry.beforeTail, entry.beforeLiterals)
                     true
                 }
             }
@@ -35206,7 +35215,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (inputString.value != entry.beforeInput || stringInTail.get() != entry.beforeTail) {
                     false
                 } else {
-                    restoreCompositionState(entry.afterInput, entry.afterTail)
+                    restoreCompositionState(entry.afterInput, entry.afterTail, entry.afterLiterals)
                     true
                 }
             }
@@ -38673,12 +38682,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         if (insertString.isNotEmpty()) {
             val beforeTail = stringInTail.get()
+            val recordUndo = isConfiguredDeleteUndoAvailable()
+            val beforeLiterals = if (recordUndo) customRomajiLiterals.snapshot() else null
             clearPreeditAndConversionState()
             setComposingText("", 0)
             finishComposingText()
-            if (isConfiguredDeleteUndoAvailable()) {
-                createCompositionHistoryEntry(insertString, beforeTail, inputString.value, stringInTail.get())
-                    ?.let(::pushEditHistoryEntry)
+            if (recordUndo) {
+                createCompositionHistoryEntry(
+                    insertString, beforeTail, inputString.value, stringInTail.get(), beforeLiterals
+                )?.let(::pushEditHistoryEntry)
             }
         } else {
             val startMutationRev = editorMutationRevision.current()
@@ -38803,6 +38815,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         activeDeleteHistoryBatch = DeleteHistoryBatch(
             initialInput = inputString.value,
             initialTail = stringInTail.get(),
+            initialLiterals = customRomajiLiterals.snapshot(),
             deletesCommittedText = inputString.value.isEmpty()
         )
         val historyGroup = ++nextBackspaceHistoryGroup
@@ -38810,8 +38823,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         fun recordCompositionBatch() {
             val batch = activeDeleteHistoryBatch ?: return
             if (compositionRecorded || batch.deletesCommittedText || !isConfiguredDeleteUndoAvailable()) return
-            createCompositionHistoryEntry(batch.initialInput, batch.initialTail, inputString.value, stringInTail.get())
-                ?.let(::pushEditHistoryEntry)
+            createCompositionHistoryEntry(
+                batch.initialInput, batch.initialTail, inputString.value, stringInTail.get(), batch.initialLiterals
+            )?.let(::pushEditHistoryEntry)
             compositionRecorded = true
         }
         deleteLongPressJob = scope.launch {
@@ -39051,11 +39065,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 } else {
                     val beforeTail = stringInTail.get()
+                    val recordUndo = isConfiguredDeleteUndoAvailable()
+                    val beforeLiterals = if (recordUndo) customRomajiLiterals.snapshot() else null
                     deleteStringCommon(insertString)
                     resetFlagsDeleteKey()
-                    if (isConfiguredDeleteUndoAvailable()) {
-                        createCompositionHistoryEntry(insertString, beforeTail, inputString.value, stringInTail.get())
-                            ?.let(::pushEditHistoryEntry)
+                    if (recordUndo) {
+                        createCompositionHistoryEntry(
+                            insertString, beforeTail, inputString.value, stringInTail.get(), beforeLiterals
+                        )?.let(::pushEditHistoryEntry)
                     }
                 }
             }
@@ -40036,6 +40053,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         consumePendingTailPromotionAsSuppressedCleanup()
         tailPromotedDuringCommit = false
         deferredLiveComposingInput = null
+        val beforeLiterals = customRomajiLiterals.snapshot()
         preeditState.transition(nextInput = beforeInput, nextTail = afterTail)
         if (beforeInput.isEmpty() && afterTail.isEmpty()) {
             if (!hadUnwrittenPendingTail) {
@@ -40076,6 +40094,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             beforeTail = beforeTail,
             afterInput = beforeInput,
             afterTail = afterTail,
+            beforeLiterals = beforeLiterals,
             previewText = deletedText,
         )?.let(::pushEditHistoryEntry)
     }
