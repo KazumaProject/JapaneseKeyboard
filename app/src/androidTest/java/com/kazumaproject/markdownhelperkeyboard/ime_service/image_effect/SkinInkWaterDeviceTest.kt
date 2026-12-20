@@ -66,6 +66,30 @@ class SkinInkWaterDeviceTest {
         }
     }
 
+    @Test fun inkFollowsANearRightAngleWithinOneFrame() = withPbuffer {
+        val bounds = Rect(0, 0, screen.width(), screen.height())
+        val water = SkinInkWater(SkinFlowSettings(KeyboardSkinId.INDIGO_INK, outside = false), 1f)
+        try {
+            water.resize(bounds.width(), bounds.height())
+            water.add(10f, 40f, true, 0, false, 1000L)
+            water.add(80f, 40f, false, 0, false, 1035L)
+            water.add(103f, 40f, false, 0, false, 1045L)
+            water.add(104f, 100f, false, 0, true, 1070L)
+            assertTrue(water.draw(bounds, bounds, 1072L, 1600L))
+
+            fun peakAlpha(x: Int, y: Int): Int {
+                GL.glReadPixels(x - 3, bounds.height() - 1 - y - 3, 7, 7, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, pixels)
+                assertEquals(GL.GL_NO_ERROR, GL.glGetError())
+                return (0 until 49).maxOf { pixels[it * 4 + 3].toInt() and 255 }
+            }
+            val corner = peakAlpha(103, 40)
+            val diagonal = peakAlpha(92, 70)
+            assertTrue("Ink cut across the bend: corner=$corner, diagonal=$diagonal", corner > diagonal)
+        } finally {
+            water.release()
+        }
+    }
+
     private fun assertFrame(clip: Rect, direction: Int = 0) {
         GL.glReadPixels(0, 0, screen.width(), screen.height(), GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, pixels)
         assertEquals(GL.GL_NO_ERROR, GL.glGetError())

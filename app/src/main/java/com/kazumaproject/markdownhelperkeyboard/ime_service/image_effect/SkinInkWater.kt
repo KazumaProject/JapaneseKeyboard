@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.opengl.GLES30 as GL
 import android.util.SparseArray
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
@@ -52,6 +53,16 @@ internal class SkinInkWater(
         fluid.resizeSurface(width, height, qualityLevel = -1, userQuality = KeyboardTouchEffectQuality.BALANCED)
     }
 
+    private fun Segment.canExtendTo(nextX: Float, nextY: Float): Boolean {
+        val dx = toX - x
+        val dy = toY - y
+        val stepX = nextX - toX
+        val stepY = nextY - toY
+        if (dx * stepX + dy * stepY <= 0f || hypot(dx, dy) >= 24f * dp) return false
+        // Only drop the middle sample if it lies within 1 dp of the combined segment.
+        return abs(dx * stepY - dy * stepX) <= dp * hypot(nextX - x, nextY - y)
+    }
+
     fun add(x: Float, y: Float, start: Boolean, pointerId: Int, end: Boolean, now: Long) {
         val stroke = if (start) {
             Stroke(x, y, now, turn++).also { fingers.put(pointerId, it) }
@@ -60,10 +71,7 @@ internal class SkinInkWater(
         if (start || hypot(x - stroke.x, y - stroke.y) > dp) {
             // Join collinear samples within one frame, keeping bends and reversals intact.
             val prev = segments.lastOrNull()
-            if (!start && prev != null && !prev.tap && prev.stroke === stroke &&
-                (prev.toX - prev.x) * (x - prev.toX) + (prev.toY - prev.y) * (y - prev.toY) > 0 &&
-                hypot(prev.toX - prev.x, prev.toY - prev.y) < 24f * dp
-            ) {
+            if (!start && prev != null && !prev.tap && prev.stroke === stroke && prev.canExtendTo(x, y)) {
                 prev.toX = x
                 prev.toY = y
                 prev.endTime = now
