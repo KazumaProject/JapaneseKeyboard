@@ -1,5 +1,30 @@
 [
   {
+    "versionName": "1.7.197",
+    "versionCode": 984,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.197",
+    "summary": "Try two new themes, Issen and Hikiame. You can turn off visual effects and still see each key respond to your touch.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "Toggle effects in Issen, Hikiame, Sumire Bloom, Firefly Night and Ramune Gummy. Ink colors are now grouped in one theme."
+      },
+      {
+        "type": "feature",
+        "text": "In TenKey and Sumire 12-key English layouts, use Shift for one capital letter or Caps Lock for several."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed an issue in Sumire and custom kana layouts where lifting your finger could change a flick back to a tap."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed layout shifts after shortcuts or clipboard previews appeared in the candidate bar. Firefly Night and Ramune Gummy backgrounds now stay in place."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.196",
     "versionCode": 981,
     "date": "2026-12",
@@ -38,23 +63,6 @@
       {
         "type": "improvement",
         "text": "After this update, tapping Delete once restores the original text and keeps it editable. To go back one candidate instead, search settings for “Tapping Delete during conversion” and select “Go to the previous candidate” again."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.194",
-    "versionCode": 975,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.194",
-    "summary": "Updated how Delete works during Japanese conversion.",
-    "items": [
-      {
-        "type": "improvement",
-        "text": "By default, tapping Delete now cancels conversion and keeps the original text editable. If you saved the setting to return to the previous candidate, that choice is preserved."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed an issue that prevented a long press on Delete from canceling conversion on the voice keyboard."
       }
     ]
   }
