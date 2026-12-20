@@ -97,6 +97,8 @@ object KeyboardSkinRegistry {
         NatureSkin(KeyboardSkinId.INDIGO_INK),
         NatureSkin(KeyboardSkinId.NIGHT_SAKURA),
         NatureSkin(KeyboardSkinId.JADE_INK),
+        GestureSkin(KeyboardSkinId.ISSEN),
+        GestureSkin(KeyboardSkinId.HIKIAME),
     ).associateBy { it.id }
 
     @Volatile private var customSkin = NatureSkin(KeyboardSkinId.INK_CUSTOM, InkPalette.fromPreset())

@@ -49,7 +49,8 @@ internal class NatureKeySpring(
             2 -> 1.18f
             else -> 1f
         }
-        if (feedback?.inside == false || (down && !gummy)) return
+        // Gummy keys rebound independently of bubble visibility and legacy clipping settings.
+        if (!gummy && (down || feedback?.inside == false)) return
         if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) return
         val motion = animator ?: ValueAnimator.ofFloat(0f, 1f).apply {
             interpolator = LinearInterpolator()

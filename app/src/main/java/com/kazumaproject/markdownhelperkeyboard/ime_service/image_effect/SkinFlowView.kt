@@ -62,11 +62,16 @@ internal class SkinFlowView(
         var active = false
         canvas.withSave {
             translate(-screen.left.toFloat(), -screen.top.toFloat())
-            clipRect(
-                board.left, if (settings.outside) screen.top else board.top,
-                board.right, if (settings.inside) board.bottom else board.top
-            )
-            active = motifs?.draw(this, board, now) ?: ink!!.draw(this, screen, board, now, lifetimeMs)
+            active = if (motifs != null) {
+                clipRect(board.left, screen.top, board.right, board.bottom)
+                motifs.draw(this, board, now)
+            } else {
+                clipRect(
+                    board.left, if (settings.outside) screen.top else board.top,
+                    board.right, if (settings.inside) board.bottom else board.top
+                )
+                ink!!.draw(this, screen, board, now, lifetimeMs)
+            }
         }
         // Touch samples always request the next frame. Between samples, leave alternate
         // vsyncs for the IME on fast displays and during the slow drift after typing.

@@ -12,10 +12,9 @@ internal class CustomThemeBackup(
     integerRanges: Map<String, IntRange>,
     stringValues: Map<String, Set<String>>,
     private val optionalKeys: Set<String> = emptySet(),
-    extensionDefaults: Map<String, Any> = emptyMap(),
+    private val extensionGroups: List<Map<String, Any>> = emptyList(),
 ) {
-    private val fields = preferenceDefaults.toMap() + extensionDefaults
-    private val extensionKeys = extensionDefaults.keys
+    private val baseFields = preferenceDefaults.toMap()
     private val integerRanges = integerRanges
     private val stringValues = stringValues
     private val gson = GsonBuilder()
@@ -24,12 +23,19 @@ internal class CustomThemeBackup(
         .setPrettyPrinting()
         .create()
 
+    // Each extension is optional as a whole. Importing an older file must leave
+    // locally saved effects for themes missing from that file intact.
+    private fun includedFields(savedKeys: Set<String>): Map<String, Any> = buildMap {
+        putAll(baseFields)
+        for (group in extensionGroups) {
+            if (group.keys.any(savedKeys::contains)) putAll(group)
+        }
+    }
+
     fun export(preferences: SharedPreferences): String {
         val stored = preferences.all
         val theme = JsonObject()
-        val includeExtension = extensionKeys.any(stored::containsKey)
-        fields.forEach { (key, defaultValue) ->
-            if (!includeExtension && key in extensionKeys) return@forEach
+        includedFields(stored.keys).forEach { (key, defaultValue) ->
             val value = stored[key]
             if (value == null && key in optionalKeys) return@forEach
             when (defaultValue) {
@@ -68,10 +74,8 @@ internal class CustomThemeBackup(
         require(version?.isNumber == true && version.asString.toIntOrNull() == VERSION)
         val theme = requireNotNull(backup["preferences"] as? JsonObject)
         val keys = theme.keySet()
-        require(keys.all { it in fields.keys })
-        // An older file has no extension at all. Keep any locally saved presets in that case.
-        val legacy = extensionKeys.none(keys::contains)
-        val included = if (legacy) fields - extensionKeys else fields
+        val included = includedFields(keys)
+        require(keys.all { it in included })
         require(included.keys.all { it in keys || it in optionalKeys })
 
         // Validate all values before writing. Null restores the preference's normal fallback.
