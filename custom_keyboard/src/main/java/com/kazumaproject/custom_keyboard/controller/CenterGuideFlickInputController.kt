@@ -7,7 +7,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.ui.skin.AboveKeyFlickPopup
-import com.kazumaproject.core.domain.flick.FlickGestureMath
+import com.kazumaproject.core.domain.flick.FlickDirection as CoreFlickDirection
 import com.kazumaproject.core.domain.flick.FixedGestureSessionConfigSource
 import com.kazumaproject.core.domain.flick.GestureSessionConfig
 import com.kazumaproject.core.domain.flick.GestureSessionConfigSource
@@ -66,6 +66,7 @@ class CenterGuideFlickInputController(
     private var isTouchActive = false
     private var initialTouchX = 0f
     private var initialTouchY = 0f
+    private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop
     private var currentDirection = TfbiFlickDirection.TAP
 
     private val popupHost = TfbiGuidePopupHost(context) {
@@ -138,17 +139,31 @@ class CenterGuideFlickInputController(
                 return true
             }
 
-            MotionEvent.ACTION_MOVE -> {
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
                 if (!isTouchActive) return true
-                view.drawableHotspotChanged(event.x, event.y)
 
                 val deltaX = event.x - initialTouchX
                 val deltaY = event.y - initialTouchY
                 val newDirection = resolveCenterGuideDirection(
                     deltaX = deltaX,
                     deltaY = deltaY,
-                    config = currentGestureConfig()
+                    config = currentGestureConfig(),
+                    previous = currentDirection,
+                    touchSlopPx = touchSlopPx
                 )
+                if (event.actionMasked == MotionEvent.ACTION_UP) {
+                    view.isPressed = false
+                    val character = resolveText(newDirection)
+                    if (character.isNotEmpty()) {
+                        listener?.onCommit(character, isFlick = newDirection != TfbiFlickDirection.TAP)
+                    } else {
+                        listener?.onCanceled()
+                    }
+                    finishGesture()
+                    return true
+                }
+
+                view.drawableHotspotChanged(event.x, event.y)
                 val directionChanged = newDirection != currentDirection
                 currentDirection = newDirection
 
@@ -165,20 +180,6 @@ class CenterGuideFlickInputController(
                         newDirection != TfbiFlickDirection.TAP
                     )
                 }
-                return true
-            }
-
-            MotionEvent.ACTION_UP -> {
-                if (!isTouchActive) return true
-                view.isPressed = false
-                val character = resolveText(currentDirection)
-                if (character.isNotEmpty()) {
-                    listener?.onCommit(
-                        character = character,
-                        isFlick = currentDirection != TfbiFlickDirection.TAP
-                    )
-                }
-                finishGesture()
                 return true
             }
 
@@ -283,21 +284,18 @@ private fun TfbiFlickDirection.toLegacyFlickDirection(): FlickDirection? {
 internal fun resolveCenterGuideDirection(
     deltaX: Float,
     deltaY: Float,
-    config: GestureSessionConfig
-): TfbiFlickDirection {
-    return when (
-        FlickGestureMath.cardinalDirection(
-            deltaX = deltaX,
-            deltaY = deltaY,
-            thresholdPx = config.flickThresholdPx,
-            thresholdShape = config.flickThresholdShape
-        )
-    ) {
-        com.kazumaproject.core.domain.flick.FlickDirection.Tap -> TfbiFlickDirection.TAP
-        com.kazumaproject.core.domain.flick.FlickDirection.Left -> TfbiFlickDirection.LEFT
-        com.kazumaproject.core.domain.flick.FlickDirection.Top -> TfbiFlickDirection.UP
-        com.kazumaproject.core.domain.flick.FlickDirection.Right -> TfbiFlickDirection.RIGHT
-        com.kazumaproject.core.domain.flick.FlickDirection.Bottom -> TfbiFlickDirection.DOWN
+    config: GestureSessionConfig,
+    previous: TfbiFlickDirection = TfbiFlickDirection.TAP,
+    touchSlopPx: Int = 0
+): TfbiFlickDirection = resolveTextFlickDirection(
+    deltaX, deltaY, config, previous, touchSlopPx
+) { direction ->
+    when (direction) {
+        CoreFlickDirection.Tap -> TfbiFlickDirection.TAP
+        CoreFlickDirection.Left -> TfbiFlickDirection.LEFT
+        CoreFlickDirection.Top -> TfbiFlickDirection.UP
+        CoreFlickDirection.Right -> TfbiFlickDirection.RIGHT
+        CoreFlickDirection.Bottom -> TfbiFlickDirection.DOWN
     }
 }
 
