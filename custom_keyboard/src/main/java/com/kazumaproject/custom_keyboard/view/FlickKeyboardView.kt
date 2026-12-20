@@ -346,6 +346,18 @@ class FlickKeyboardView @JvmOverloads constructor(
     private var liquidGlassEnable: Boolean = false
 
     private val keyInfos = mutableListOf<KeyInfo>()
+
+    // A key's selected colour is independent of its current action.
+    private fun actionForKey(view: View): KeyAction? =
+        (viewToDynamicKeyInfo[view] ?: keyInfos.firstOrNull { it.view === view })?.keyData?.action
+
+    fun isEnterKey(view: View): Boolean = KeyVisualStyleResolver.isEnterAction(actionForKey(view))
+
+    fun isDeleteKey(view: View): Boolean = when (actionForKey(view)) {
+        KeyAction.Delete, KeyAction.Backspace -> true
+        else -> false
+    }
+
     private val dynamicKeyMap = mutableMapOf<String, KeyInfo>()
     private val viewToDynamicKeyInfo = java.util.IdentityHashMap<View, KeyInfo>()
     private val canonicalGuideLabels =

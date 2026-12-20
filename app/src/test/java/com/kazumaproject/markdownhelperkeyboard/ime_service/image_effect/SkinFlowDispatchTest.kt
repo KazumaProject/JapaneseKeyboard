@@ -7,9 +7,11 @@ import android.graphics.Rect
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import androidx.preference.PreferenceManager
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitKeyboardBody
 import org.junit.After
@@ -22,6 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
 
@@ -40,7 +43,7 @@ class SkinFlowDispatchTest {
     private fun attach(skin: KeyboardSkinId, clickable: Boolean = true) {
         val prefs = PreferenceManager.getDefaultSharedPreferences(activity)
         prefs.edit().putString(KeyboardSkinId.PREFERENCE_KEY, skin.preferenceValue).apply()
-        SkinFlowSettings(skin, outside = false).save(prefs)
+        SkinFlowSettings(skin, outside = !skin.isInk).save(prefs)
         val body = InkTouchDispatchFrameLayout(activity)
         body.addView(View(activity).apply {
             id = R.id.floating_keyboard_background_container
@@ -87,6 +90,39 @@ class SkinFlowDispatchTest {
         val layer = window.contentView as SkinFlowView
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(layer.lifetimeMs + 200))
         assertFalse(window.isShowing)
+    }
+
+    @Test fun hiddenMotifsLeavePressFeedbackAndGummyReboundWithoutAnEffectWindow() {
+        attach(KeyboardSkinId.RAMUNE_GUMMY)
+        // Drive frames manually after layout so the rebound does not finish in a single idle().
+        ShadowChoreographer.setPaused(true)
+        val main = shadowOf(Looper.getMainLooper())
+        val prefs = PreferenceManager.getDefaultSharedPreferences(activity)
+        val key = split.findViewById<View>(R.id.floating_keyboard_background_container)
+        fun render() = Bitmap.createBitmap(key.width, key.height, Bitmap.Config.ARGB_8888).also {
+            key.draw(Canvas(it))
+        }
+        for (id in listOf(KeyboardSkinId.RAMUNE_GUMMY, KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT)) {
+            prefs.edit().putString(KeyboardSkinId.PREFERENCE_KEY, id.preferenceValue).apply()
+            SkinFlowSettings(id, showMotifs = false).save(prefs)
+            key.background = requireNotNull(KeyboardSkinRegistry.find(id)).keyDrawable(activity.resources)
+            val idle = render()
+            assertTrue(send(MotionEvent.ACTION_DOWN, 60f to 40f))
+            // The test panel is a ViewGroup that defers its child's pressed state.
+            main.idleFor(Duration.ofMillis(ViewConfiguration.getTapTimeout().toLong()))
+            assertTrue(id.name, key.isPressed)
+            assertFalse(popup?.isShowing == true)
+            assertFalse(id.name, idle.sameAs(render()))
+            assertTrue(send(MotionEvent.ACTION_UP, 60f to 40f))
+            repeat(10) { main.idleFor(Duration.ofMillis(16)) }
+            assertFalse(popup?.isShowing == true)
+            assertFalse(key.isPressed)
+            if (id == KeyboardSkinId.RAMUNE_GUMMY) {
+                assertFalse("Gummy rebound", idle.sameAs(render()))
+                repeat(40) { main.idleFor(Duration.ofMillis(16)) }
+            }
+            assertTrue(id.name, idle.sameAs(render()))
+        }
     }
 
     @Test fun secondFingerReboundAppearsAtItsScaledScreenPosition() {

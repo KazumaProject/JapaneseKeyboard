@@ -37,8 +37,8 @@ class SkinFlowViewTest {
     private fun visible(from: Int = 0, end: Int = bitmap.height) =
         (from * bitmap.width until end * bitmap.width).any { Color.alpha(pixels[it]) > 0 }
 
-    @Test fun everyThemeStartsAndEndsClearAndRespectsInsideOnly() {
-        for (id in KeyboardSkinId.entries.filter { it.hasFlow }) {
+    @Test fun inkStartsAndEndsClearAndRespectsInsideOnly() {
+        for (id in KeyboardSkinId.entries.filter { it.isInk }) {
             val layer = SkinFlowView(context, SkinFlowSettings(id, outside = false))
             layer.layout(0, 0, 240, 400)
             layer.frame(1)
@@ -48,6 +48,27 @@ class SkinFlowViewTest {
             repeat(6) { layer.frame(32) }
             assertTrue(id.name, visible(board.top))
             assertFalse(id.name, visible(0, board.top))
+            layer.frame(layer.lifetimeMs)
+            assertFalse(id.name, visible())
+        }
+    }
+
+    @Test fun motifsStartOnKeysAndTravelAboveThem() {
+        for (id in listOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)) {
+            val layer = SkinFlowView(context, SkinFlowSettings(id))
+            layer.layout(0, 0, 240, 400)
+            layer.frame(1)
+            assertFalse(id.name, visible())
+            layer.add(120f, 300f, board, true, 0, false)
+            layer.add(120f, 300f, board, false, 0, true)
+            layer.frame(120)
+            assertTrue(id.name, visible(board.top))
+            var crossed = false
+            repeat(75) {
+                layer.frame(40)
+                if (visible(0, board.top)) crossed = true
+            }
+            assertTrue(id.name, crossed)
             layer.frame(layer.lifetimeMs)
             assertFalse(id.name, visible())
         }

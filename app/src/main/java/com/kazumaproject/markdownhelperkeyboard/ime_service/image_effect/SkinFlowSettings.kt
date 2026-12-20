@@ -8,14 +8,15 @@ import com.kazumaproject.core.ui.skin.SkinKeyFeedback
 internal data class SkinFlowSettings(
     val id: KeyboardSkinId,
     override val inside: Boolean = true,
-    val outside: Boolean = true,
+    val outside: Boolean = !id.isKeyGesture,
     val motion: Int = defaultMotion(id),
     override val strength: Int = 1,
     val inkColor: Int? = null,
     // A custom keyboard keeps the multi-colour ink of the preset it was made from.
     val inkPreset: KeyboardSkinId = if (id == KeyboardSkinId.INK_CUSTOM) KeyboardSkinId.INDIGO_INK else id,
+    val showMotifs: Boolean = true,
 ) : SkinKeyFeedback {
-    val enabled get() = id.hasFlow && (inside || outside)
+    val enabled get() = if (id.isInk) inside || outside else (id.hasFlow || id.isKeyGesture) && showMotifs
 
     fun save(prefs: SharedPreferences) = prefs.edit { writeTo(this) }
 
@@ -23,10 +24,21 @@ internal data class SkinFlowSettings(
         val key = prefix(id)
         with(editor) {
             if (id == KeyboardSkinId.INK_CUSTOM) putString(INK_PRESET, inkPreset.preferenceValue)
-            putBoolean(key + "inside", inside)
-            putBoolean(key + "outside", outside)
-            putInt(key + "motion", motion)
             putInt(key + "strength", strength)
+            if (id.isKeyGesture) {
+                // Keep the original gesture switch key for existing preferences and theme backups.
+                putBoolean(key + "inside", showMotifs)
+                return
+            }
+            if (id.isInk) {
+                putBoolean(key + "inside", inside)
+                putBoolean(key + "outside", outside)
+            } else if (id.hasFlow) {
+                putBoolean(key + "show_motifs", showMotifs)
+                remove(key + "inside")
+                remove(key + "outside")
+            }
+            putInt(key + "motion", motion)
             if (inkColor == null) remove(key + "ink_color") else putInt(key + "ink_color", inkColor)
         }
     }
@@ -45,10 +57,17 @@ internal data class SkinFlowSettings(
         fun read(prefs: SharedPreferences, id: KeyboardSkinId): SkinFlowSettings {
             val key = prefix(id)
             val colorKey = key + "ink_color"
+            // Old motif settings only decide whether effects were completely off.
+            val showMotifs = when {
+                id.isKeyGesture -> prefs.getBoolean(key + "inside", true)
+                id.isInk || !id.hasFlow -> true
+                prefs.contains(key + "show_motifs") -> prefs.getBoolean(key + "show_motifs", true)
+                else -> prefs.getBoolean(key + "inside", true) || prefs.getBoolean(key + "outside", true)
+            }
             return SkinFlowSettings(
                 id,
-                prefs.getBoolean(key + "inside", true),
-                prefs.getBoolean(key + "outside", true),
+                !id.isInk || prefs.getBoolean(key + "inside", true),
+                !id.isKeyGesture && (!id.isInk || prefs.getBoolean(key + "outside", true)),
                 prefs.getInt(key + "motion", defaultMotion(id)).coerceIn(0, 2),
                 prefs.getInt(key + "strength", 1).coerceIn(0, 2),
                 if (prefs.contains(colorKey)) prefs.getInt(colorKey, 0) else null,
@@ -56,6 +75,7 @@ internal data class SkinFlowSettings(
                     KeyboardSkinId.fromPreference(prefs.getString(INK_PRESET, null))
                         .takeIf { it.isInk && it != KeyboardSkinId.INK_CUSTOM } ?: KeyboardSkinId.INDIGO_INK
                 } else id,
+                showMotifs = showMotifs,
             )
         }
     }

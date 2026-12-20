@@ -28,11 +28,16 @@ class KeyboardSkinPreferenceTest {
         AppPreference.theme_mode = "custom"
         AppPreference.custom_theme_bg_color = 0xff123456.toInt()
         AppPreference.custom_theme_key_color = 0xff654321.toInt()
-        val before = preferences.all.toMap()
+        val expected = preferences.all.toMutableMap()
         KeyboardSkinId.entries.forEach { skin ->
+            // Leaving Ink records the preset for its card when another theme is selected.
+            val previous = AppPreference.keyboardSkin
+            if (previous.isInk && !skin.isInk) {
+                expected[InkThemePreferences.LAST_PRESET] = previous.preferenceValue
+            }
             AppPreference.keyboardSkin = skin
             assertEquals(skin, AppPreference.keyboardSkin)
-            assertEquals(before, preferences.all.filterKeys { it != KeyboardSkinId.PREFERENCE_KEY })
+            assertEquals(expected, preferences.all.filterKeys { it != KeyboardSkinId.PREFERENCE_KEY })
         }
     }
 

@@ -34,6 +34,7 @@ import com.kazumaproject.markdownhelperkeyboard.learning.LearningMode
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.learning.SpecialCandidateKind
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectType
+import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SkinFlowSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SprayPaintSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
@@ -5775,6 +5776,7 @@ object AppPreference {
     }
 
     private val customThemeBackup by lazy {
+        val gesturePrefixes = KeyboardSkinId.entries.filter { it.isKeyGesture }.map { SkinFlowSettings.prefix(it) }
         CustomThemeBackup(
             preferenceDefaults = listOf(
                 KEYBOARD_THEME_MODE,
@@ -5817,12 +5819,14 @@ object AppPreference {
                 KEYBOARD_CORNER_RADIUS_DP_PREFERENCE.first to 0..64,
                 LIQUID_GLASS_BLUR_RADIUS.first to 0..255,
                 LIQUID_GLASS_KEY_ALPHA.first to 0..255,
-            ) + InkThemePreferences.backupRanges,
+            ) + InkThemePreferences.backupRanges + gesturePrefixes.associate { it + "strength" to 0..2 },
             stringValues = mapOf(
                 KEYBOARD_THEME_MODE.first to setOf("default", "light", "dark", "custom"),
                 KeyboardSkinId.PREFERENCE_KEY to KeyboardSkinId.entries.map { it.preferenceValue }.toSet(),
             ) + InkThemePreferences.backupValues,
-            extensionDefaults = InkThemePreferences.backupFields,
+            extensionGroups = listOf(InkThemePreferences.backupFields) + gesturePrefixes.map { prefix ->
+                mapOf(prefix + "inside" to true, prefix + "strength" to 1)
+            },
             optionalKeys = setOf(
                 CUSTOM_THEME_QWERTY_SYMBOL_KEYMAP_TEXT_COLOR.first,
             ),

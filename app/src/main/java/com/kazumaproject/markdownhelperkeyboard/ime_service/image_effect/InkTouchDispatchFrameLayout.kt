@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
 
 import android.content.Context
+import android.graphics.Canvas
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -35,6 +36,11 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
         }
 
     private val skinFlow = SkinFlowController(this)
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        skinFlow.drawKeyGestures(canvas)
+    }
 
     override fun onDetachedFromWindow() {
         skinFlow.dismiss()
@@ -187,6 +193,7 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
         }
 
         val handledNormally = super.dispatchTouchEvent(ev)
+        if (handledNormally || ev.actionMasked != MotionEvent.ACTION_DOWN) skinFlow.observeKeys(ev)
         if (handledNormally) {
             if (target != null && isInsideCurrentTarget) {
                 rememberStableTarget(
@@ -225,7 +232,11 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
             source.rawY - source.y - fallbackTargetScreenY
         )
         val handled = try {
-            target.dispatchTouchEvent(transformed)
+            target.dispatchTouchEvent(transformed).also { accepted ->
+                if (accepted || source.actionMasked != MotionEvent.ACTION_DOWN) {
+                    skinFlow.observeKeys(transformed, target)
+                }
+            }
         } finally {
             transformed.recycle()
         }
