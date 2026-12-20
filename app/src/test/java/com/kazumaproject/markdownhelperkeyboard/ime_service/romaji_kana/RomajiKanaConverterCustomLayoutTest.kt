@@ -193,6 +193,12 @@ class RomajiKanaConverterCustomLayoutTest {
             "[a]",
             "/usr/bin",
             "@gmail.com",
+            "www.example.com",
+            "example.jp",
+            "foo/bar",
+            "foo-bar",
+            "（＾o＾）",
+            "（o）",
             "https://",
             "a+b",
             "<!-- -->",
@@ -297,6 +303,15 @@ class RomajiKanaConverterCustomLayoutTest {
         for ((prefix, chord, expected) in consonantSamples) {
             assertTrue("custom: shouldConvert($prefix+$chord)", customConverter.shouldConvertCustomMultiChar(chord, false, prefix))
             assertEquals("custom: $prefix+$chord", expected, customConverter.convertAppend(prefix, chord))
+        }
+    }
+
+    @Test
+    fun customSingleDigitOrCapitalRule_doesNotTurnMixedTextIntoARomajiKey() {
+        val rules = defaultHalfWidthRules + mapOf("1" to ("いち" to 1), "A" to ("えー" to 1))
+        val converter = CustomRomajiScreenConverter(rules)
+        for (literal in listOf("a1", "1a", "Aa", "aA")) {
+            assertFalse(literal, converter.shouldConvertCustomMultiChar(literal, false))
         }
     }
 

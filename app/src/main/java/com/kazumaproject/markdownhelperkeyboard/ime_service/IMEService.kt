@@ -410,6 +410,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_layout_edit
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_layout_edit.NormalKeyboardLayoutEditSurface
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.SymbolKeyboardState
+import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiLiterals
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiScreenConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.PhysicalRomajiPunctuationMapper
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
@@ -767,6 +768,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (isDefaultRomajiHenkanMap) converter.convertQWERTYZenkaku(text)
         else customRomajiScreenConverter?.convert(text) ?: text
 
+    private fun flushCustomLayoutRomaji(input: String): String? = when {
+        input.length == customRomajiLiterals.endBefore(input.length) -> input
+        isDefaultRomajiHenkanMap -> romajiConverter?.flushCustomLayout(input)
+        else -> customRomajiScreenConverter?.flush(input)
+    }
+
     private fun flushCustomScreenComposition() {
         if (isHenkan.get() || currentInputModeForSession != InputMode.ModeJapanese) return
         val isCustomRomaji = qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode
@@ -774,8 +781,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!screenRomaji) return
         val before = inputString.value
         val after = when {
+            isCustomRomaji -> flushCustomLayoutRomaji(before) ?: before
             !isDefaultRomajiHenkanMap -> customRomajiScreenConverter?.flush(before) ?: before
-            isCustomRomaji -> romajiConverter?.flushCustomLayout(before) ?: before
             else -> return
         }
         if (after != before) {
@@ -2749,34 +2756,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var isInputViewActive: Boolean = false
     private val voiceInputEditObserver = AtomicReference<(() -> Unit)?>(null)
     private val backingInputString = MutableStateFlow("")
+    private val customRomajiLiterals = CustomRomajiLiterals()
+
+    private fun beforeInputStringChange(next: String) {
+        val current = backingInputString.value
+        // The tail can be cleared or shortened even when the focused input is unchanged.
+        customRomajiLiterals.onEdit(current, next, stringInTail.get().length)
+        if (current != next) voiceInputEditObserver.get()?.invoke()
+    }
+
     private val _inputString: MutableStateFlow<String> = object : MutableStateFlow<String> by backingInputString {
         override var value: String
             get() = backingInputString.value
             set(value) {
-                if (backingInputString.value != value) {
-                    voiceInputEditObserver.get()?.invoke()
-                }
+                beforeInputStringChange(value)
                 backingInputString.value = value
             }
 
         override fun compareAndSet(expect: String, update: String): Boolean {
-            if (expect != update && backingInputString.value == expect) {
-                voiceInputEditObserver.get()?.invoke()
-            }
+            if (backingInputString.value == expect) beforeInputStringChange(update)
             return backingInputString.compareAndSet(expect, update)
         }
 
         override fun tryEmit(value: String): Boolean {
-            if (backingInputString.value != value) {
-                voiceInputEditObserver.get()?.invoke()
-            }
+            beforeInputStringChange(value)
             return backingInputString.tryEmit(value)
         }
 
         override suspend fun emit(value: String) {
-            if (backingInputString.value != value) {
-                voiceInputEditObserver.get()?.invoke()
-            }
+            beforeInputStringChange(value)
             backingInputString.emit(value)
         }
     }
@@ -23181,38 +23189,42 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         shiftedText: String,
         isMultiChar: Boolean,
     ) {
-        val insertString = inputString.value
+        val input = inputString.value
+        val literalEnd = customRomajiLiterals.endBefore(input.length)
+        val pending = input.drop(literalEnd)
         val isShiftOrCapsActive = isCustomLayoutShiftPressed || isCustomLayoutCapLock
         val shouldConvert = if (isMultiChar) {
             if (isDefaultRomajiHenkanMap) {
                 romajiConverter?.shouldConvertCustomMultiChar(
                     text = shiftedText,
                     isShiftOrCapsActive = isShiftOrCapsActive,
-                    existingInput = insertString,
+                    existingInput = pending,
                 ) ?: false
             } else {
                 customRomajiScreenConverter?.shouldConvertCustomMultiChar(
                     text = shiftedText,
                     isShiftOrCapsActive = isShiftOrCapsActive,
-                    existingInput = insertString,
+                    existingInput = pending,
                 ) ?: false
             }
         } else {
             !isShiftOrCapsActive
         }
         if (!shouldConvert) {
-            _inputString.update { insertString + shiftedText }
+            val literal = input + shiftedText
+            preeditState.transition(nextInput = literal) {
+                customRomajiLiterals.insert(input.length, literal.length, stringInTail.get().length)
+            }
             return
         }
         val inputToConvert = if (isMultiChar) shiftedText else text
-        val nextInput = if (isDefaultRomajiHenkanMap) {
-            romajiConverter?.convertCustomLayoutAppend(insertString, inputToConvert)
-                ?: (insertString + inputToConvert)
+        val converted = if (isDefaultRomajiHenkanMap) {
+            romajiConverter?.convertCustomLayoutAppend(pending, inputToConvert)
         } else {
-            customRomajiScreenConverter?.convertAppend(insertString, inputToConvert)
-                ?: (insertString + inputToConvert)
-        }
-        _inputString.update { nextInput }
+            customRomajiScreenConverter?.convertAppend(pending, inputToConvert)
+        } ?: (pending + inputToConvert)
+        val nextInput = if (literalEnd == 0) converted else input.take(literalEnd) + converted
+        preeditState.transition(nextInput = nextInput)
     }
 
     private fun handleCustomKeyboardText(
@@ -39201,14 +39213,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainView.apply {
                 when (currentInputModeForSession) {
                     InputMode.ModeJapanese -> {
-                        val insertStringEndWithN = if (isDefaultRomajiHenkanMap) {
-                            if (qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode) {
-                                romajiConverter?.flushCustomLayout(insertString)
-                            } else {
-                                romajiConverter?.flushZenkaku(insertString)?.first
-                            }
-                        } else {
-                            customRomajiScreenConverter?.flush(insertString)
+                        val insertStringEndWithN = when {
+                            qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode ->
+                                flushCustomLayoutRomaji(insertString)
+                            isDefaultRomajiHenkanMap -> romajiConverter?.flushZenkaku(insertString)?.first
+                            else -> customRomajiScreenConverter?.flush(insertString)
                         }
                         if (insertStringEndWithN == null ||
                             (isDefaultRomajiHenkanMap && (insertStringEndWithN == insertString || isHenkan.get()))
@@ -40027,7 +40036,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         consumePendingTailPromotionAsSuppressedCleanup()
         tailPromotedDuringCommit = false
         deferredLiveComposingInput = null
-        stringInTail.set(afterTail)
+        preeditState.transition(nextInput = beforeInput, nextTail = afterTail)
         if (beforeInput.isEmpty() && afterTail.isEmpty()) {
             if (!hadUnwrittenPendingTail) {
                 clearStyledComposingTextAfterFinalDelete(beforeTail)

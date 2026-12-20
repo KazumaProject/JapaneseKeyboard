@@ -7,6 +7,7 @@ import com.kazumaproject.core.domain.extensions.toZenkaku
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiScreenConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.state.PreeditCompositionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +17,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.mock
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
@@ -302,12 +304,134 @@ class CustomKeyboardRomajiSymbolRegressionTest {
             service.applyCustomLayoutRomajiInput(text = "'yu", shiftedText = "'yu", isMultiChar = true)
             assertEquals("defaultMap=$isDefaultMap: d + 'yu", "でゅ", inputFlow(service).value)
 
-            // Non-romaji CLI / URL / email / checkbox literals stay untouched
-            for (literal in listOf("-a", "--help", ".git", "[a]", "/usr/bin", "@gmail.com", "https://", "- [x] ")) {
+            val literals = listOf(
+                "-a", "--help", ".git", "[a]", "/usr/bin", "@gmail.com", "https://", "- [x] ",
+                "www.example.com", "（＾o＾）",
+            )
+            for (literal in literals) {
                 inputFlow(service).value = ""
                 service.applyCustomLayoutRomajiInput(text = literal, shiftedText = literal, isMultiChar = true)
                 assertEquals("defaultMap=$isDefaultMap: literal [$literal]", literal, inputFlow(service).value)
             }
+        }
+    }
+
+    @Test
+    fun godAzikVowelChords_preserveLiteralEndingsAndCombineWithPendingConsonants() {
+        val cases = listOf(
+            Triple("@gmail.com", "aっ", "@gmail.comあっ"),
+            Triple("m", "aっ", "まっ"),
+            Triple(".git", "aー", ".gitあー"),
+            Triple("t", "aー", "たー"),
+        )
+        for (isDefaultMap in listOf(true, false)) {
+            val service = createService(isDefaultMap = isDefaultMap)
+            val input = inputFlow(service)
+            for ((prefix, chord, expected) in cases) {
+                input.value = ""
+                service.applyCustomLayoutRomajiInput(prefix, prefix, isMultiChar = prefix.length > 1)
+                assertEquals(prefix, input.value)
+                service.applyCustomLayoutRomajiInput(chord, chord, isMultiChar = true)
+                assertEquals("defaultMap=$isDefaultMap: [$prefix] + [$chord]", expected, input.value)
+            }
+        }
+    }
+
+    @Test
+    fun literalBoundary_survivesPendingInputAndDeletionAndResetsOnClear() {
+        for (isDefaultMap in listOf(true, false)) {
+            val service = createService(isDefaultMap)
+            val input = inputFlow(service)
+            fun key(text: String) = service.applyCustomLayoutRomajiInput(text, text, text.length > 1)
+
+            key("@gmail.com")
+            key("y")
+            key("aっ")
+            assertEquals("@gmail.comやっ", input.value)
+
+            input.value = input.value.dropLast(2)
+            key("a")
+            assertEquals("@gmail.comあ", input.value)
+
+            input.value = ""
+            key("m")
+            key("a")
+            assertEquals("ま", input.value)
+        }
+    }
+
+    @Test
+    fun movingAcrossLiteralOrDeletingIt_restoresTheRightPendingConsonant() {
+        for (isDefaultMap in listOf(true, false)) {
+            val service = createService(isDefaultMap)
+            val input = inputFlow(service)
+            val state = ReflectionHelpers.getField<PreeditCompositionState>(service, "preeditState")
+            fun key(text: String) = service.applyCustomLayoutRomajiInput(text, text, text.length > 1)
+
+            key("@gmail.com")
+            state.shrinkLeft()
+            state.extendRight()
+            key("aっ")
+            assertEquals("@gmail.comあっ", input.value)
+
+            state.clear()
+            key("m")
+            key("- ")
+            input.value = input.value.dropLast(2)
+            key("a")
+            assertEquals("ま", input.value)
+        }
+    }
+
+    @Test
+    fun clearingWithOnlyATail_doesNotProtectTheNextComposition() {
+        val service = createService()
+        val state = ReflectionHelpers.getField<PreeditCompositionState>(service, "preeditState")
+        service.applyCustomLayoutRomajiInput(".git", ".git", isMultiChar = true)
+        repeat(4) { state.shrinkLeft() }
+        assertEquals(".git", state.snapshot().tail)
+        state.clear()
+        service.applyCustomLayoutRomajiInput("m", "m", isMultiChar = false)
+        service.applyCustomLayoutRomajiInput("aっ", "aっ", isMultiChar = true)
+        assertEquals("まっ", inputFlow(service).value)
+    }
+
+    @Test
+    fun leadingPeriodInLiteral_isNotAContinuationOfPendingZ() {
+        val service = createService()
+        service.applyCustomLayoutRomajiInput("z", "z", isMultiChar = false)
+        service.applyCustomLayoutRomajiInput(".git", ".git", isMultiChar = true)
+        assertEquals("z.git", inputFlow(service).value)
+    }
+
+    @Test
+    fun forwardDeleteBeforePendingM_keepsItAvailableForConversion() {
+        val service = createService()
+        service.appPreference = mock()
+        val state = ReflectionHelpers.getField<PreeditCompositionState>(service, "preeditState")
+        service.applyCustomLayoutRomajiInput(".git", ".git", isMultiChar = true)
+        service.applyCustomLayoutRomajiInput("m", "m", isMultiChar = false)
+        repeat(2) { state.shrinkLeft() }
+        val before = state.snapshot()
+        assertEquals("tm", before.tail)
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service, "deleteAfterCursorInComposition",
+            ClassParameter.from(String::class.java, before.input),
+            ClassParameter.from(String::class.java, before.tail),
+        )
+        assertEquals("m", state.snapshot().tail)
+        state.extendRight()
+        service.applyCustomLayoutRomajiInput("aっ", "aっ", isMultiChar = true)
+        assertEquals(".giまっ", inputFlow(service).value)
+    }
+
+    @Test
+    fun flushCustomScreenComposition_preservesLiteralFinalN() {
+        for (isDefaultMap in listOf(true, false)) {
+            val service = createService(isDefaultMap)
+            service.applyCustomLayoutRomajiInput("/usr/bin", "/usr/bin", isMultiChar = true)
+            ReflectionHelpers.callInstanceMethod<Unit>(service, "flushCustomScreenComposition")
+            assertEquals("/usr/bin", inputFlow(service).value)
         }
     }
 

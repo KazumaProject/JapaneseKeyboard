@@ -1,5 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana
 
+import java.util.BitSet
+
 /** Software input only. Physical input keeps using RomajiKanaConverter unchanged. */
 class CustomRomajiScreenConverter(
     private val rules: Map<String, Pair<String, Int>>,
@@ -7,32 +9,11 @@ class CustomRomajiScreenConverter(
     private val autoN: Boolean = true,
 ) {
     private val maxKeyLength = rules.keys.maxOfOrNull { it.length } ?: 0
-    private val multiCharRuleKeys: Set<String> = rules.keys
-        .asSequence()
-        .filter { it.length >= 2 }
-        .toSet()
     private val multiCharRulePrefixes: Set<String> = rules.keys
         .asSequence()
         .filter { it.length >= 2 }
         .flatMap { key -> (1 until key.length).asSequence().map { key.substring(0, it) } }
         .toSet()
-    private val ruleAsciiSymbols: Set<Char> = extractRuleAsciiSymbols(rules.keys)
-    private val customRuleStartAsciiSymbols: Set<Char> = buildSet {
-        for (key in rules.keys) {
-            val first = key.firstOrNull() ?: continue
-            if (
-                first.code <= 0x7F &&
-                !first.isWhitespace() &&
-                !first.isISOControl() &&
-                first !in 'a'..'z' &&
-                first !in 'A'..'Z' &&
-                first !in '0'..'9' &&
-                first !in DEFAULT_CUSTOM_ROMAJI_PUNCTUATION_ASCII_SYMBOLS
-            ) {
-                add(first)
-            }
-        }
-    }
 
     internal fun shouldConvertCustomMultiChar(
         text: String,
@@ -42,10 +23,8 @@ class CustomRomajiScreenConverter(
         text = text,
         isShiftOrCapsActive = isShiftOrCapsActive,
         existingInput = existingInput,
-        multiCharRuleKeys = multiCharRuleKeys,
+        ruleKeys = rules.keys,
         multiCharRulePrefixes = multiCharRulePrefixes,
-        ruleAsciiSymbols = ruleAsciiSymbols,
-        customRuleStartAsciiSymbols = customRuleStartAsciiSymbols,
         maxCarryLength = maxOf(maxKeyLength - 1, 1),
     )
 
@@ -111,5 +90,49 @@ class CustomRomajiScreenConverter(
     private companion object {
         // Same set as the default software QWERTY converter; n is deliberately excluded.
         const val SOKUON_CONSONANTS = "kstcpbdfghljmqrvwxyz"
+    }
+}
+
+/**
+ * Literal key positions in the complete preedit (input + tail), without retaining editor text.
+ * A cursor move changes the split but keeps the positions. An edit shifts the remaining tail.
+ */
+internal class CustomRomajiLiterals {
+    private val positions = BitSet()
+    private var length = 0
+
+    fun endBefore(cursor: Int): Int = positions.previousSetBit(cursor - 1) + 1
+
+    fun insert(start: Int, end: Int, tailLength: Int) {
+        resize(end, tailLength)
+        positions.set(start, end)
+    }
+
+    fun onEdit(current: String, next: String, tailLength: Int) {
+        if (positions.isEmpty) return
+        val prefix = minOf(current.length, next.length, endBefore(current.length))
+        if (!current.regionMatches(0, next, 0, prefix)) {
+            positions.clear()
+            return
+        }
+        resize(next.length, tailLength)
+    }
+
+    private fun resize(cursor: Int, tailLength: Int) {
+        val nextLength = cursor + tailLength
+        if (length == nextLength) return
+        if (!positions.isEmpty) {
+            val oldTail = (length - tailLength).coerceAtLeast(0)
+            val tail = if (tailLength > 0) positions.get(oldTail, length) else null
+            positions.clear(minOf(cursor, oldTail), length)
+            if (tail != null) {
+                var index = tail.nextSetBit(0)
+                while (index >= 0) {
+                    positions.set(cursor + index)
+                    index = tail.nextSetBit(index + 1)
+                }
+            }
+        }
+        length = nextLength
     }
 }
