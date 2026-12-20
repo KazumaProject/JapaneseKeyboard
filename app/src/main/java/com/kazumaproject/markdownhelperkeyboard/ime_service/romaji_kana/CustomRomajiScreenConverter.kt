@@ -103,6 +103,15 @@ internal class CustomRomajiLiterals {
 
     fun endBefore(cursor: Int): Int = positions.previousSetBit(cursor - 1) + 1
 
+    // History owns a copy. Subsequent edits must not change an undo or redo entry.
+    fun snapshot(): BitSet? = if (positions.isEmpty) null else positions.clone() as BitSet
+
+    fun restore(snapshot: BitSet?, textLength: Int) {
+        positions.clear()
+        if (snapshot != null) positions.or(snapshot)
+        length = textLength
+    }
+
     fun insert(start: Int, end: Int, tailLength: Int) {
         resize(end, tailLength)
         positions.set(start, end)

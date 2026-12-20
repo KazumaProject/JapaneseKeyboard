@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitKeyboardBody
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.view.updatePadding
 import androidx.preference.PreferenceManager
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.*
@@ -83,16 +84,11 @@ internal class FloatingKeyboardPanel(
         setHeaderVisible(chromeSettings.showEditButton || editing)
         // Reserve a full touch target at the bottom; the keyboard keys keep their height.
         setMoveBandHeight(if (atTop) FloatingPanelFrame.MOVE_BAND_DP else 48)
-        binding.suggestionViewParent.minimumHeight = if (atTop) dp(48) else 0
-        val suggestions = binding.suggestionRecyclerView
-        (suggestions.layoutParams as? ConstraintLayout.LayoutParams)?.apply {
-            startToStart = ConstraintLayout.LayoutParams.UNSET
-            endToEnd = ConstraintLayout.LayoutParams.UNSET
-            leftToLeft = ConstraintLayout.LayoutParams.PARENT_ID
-            rightToRight = ConstraintLayout.LayoutParams.PARENT_ID
-            leftMargin = if (atTop) dp(48) else 0
-            suggestions.layoutParams = this
-        }
+        // The button stays on the physical left in both layout directions. Reserve its
+        // space on the row so the list keeps its end constraint to the expand button.
+        val button = binding.floatingHideKeyboardBtn.layoutParams
+        binding.suggestionViewParent.minimumHeight = if (atTop) button.height else 0
+        binding.suggestionViewParent.updatePadding(left = if (atTop) button.width else 0)
         binding.floatingHideKeyboardBtn.imageTintList = ColorStateList.valueOf(colors.icon)
         requestLayout()
         if (isAttachedToWindow) binding.suggestionViewParent.post { onChromeChanged() }

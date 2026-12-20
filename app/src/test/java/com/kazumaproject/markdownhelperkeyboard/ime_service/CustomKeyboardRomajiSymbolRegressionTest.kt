@@ -1,10 +1,19 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
 import android.content.Context
+import android.view.ContextThemeWrapper
+import android.view.LayoutInflater
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import androidx.test.core.app.ApplicationProvider
 import com.google.gson.JsonParser
 import com.kazumaproject.core.domain.extensions.toZenkaku
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
+import com.kazumaproject.custom_keyboard.data.KeyAction
+import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
+import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiScreenConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.PreeditCompositionState
@@ -18,6 +27,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
@@ -76,6 +86,32 @@ class CustomKeyboardRomajiSymbolRegressionTest {
 
     private fun inputFlow(service: IMEService): MutableStateFlow<String> =
         ReflectionHelpers.getField(service, "_inputString")
+
+    private fun withDeleteHistory(test: IMEService.() -> Unit) {
+        // Backspace needs a configured undo key, and history updates refresh the candidate strip.
+        val context = ContextThemeWrapper(ApplicationProvider.getApplicationContext(), R.style.Theme_MarkdownKeyboard)
+        val binding = MainLayoutBinding.inflate(LayoutInflater.from(context))
+        val keyboard = mock<FlickKeyboardView>()
+        whenever(keyboard.hasConfiguredAction(KeyAction.UndoLastDelete)).thenReturn(true)
+        binding.lazyHolderOrNull()!!.customLayoutDefault = keyboard
+        for (isDefaultMap in listOf(true, false)) {
+            val service = createService(isDefaultMap)
+            service.appPreference = mock()
+            whenever(service.appPreference.undo_enable_preference).thenReturn(true)
+            val connection = EditText(context).onCreateInputConnection(EditorInfo())
+            ReflectionHelpers.setField(service, "mStartedInputConnection", connection)
+            ReflectionHelpers.setField(service, "mainLayoutBinding", binding)
+            service.test()
+        }
+    }
+
+    private fun IMEService.backspace() = ReflectionHelpers.callInstanceMethod<Unit>(
+        this, "handleDeleteKeyTap",
+        ClassParameter.from(String::class.java, inputFlow(this).value),
+        ClassParameter.from(List::class.java, emptyList<Candidate>()),
+    )
+
+    private fun IMEService.undoDelete() = ReflectionHelpers.callInstanceMethod<Unit>(this, "undoLastDeleteEntry")
 
     @Test
     fun singleCharSymbols_remainIntactAsComposingTextInDefaultRomajiMode() {
@@ -381,6 +417,73 @@ class CustomKeyboardRomajiSymbolRegressionTest {
             key("a")
             assertEquals("ま", input.value)
         }
+    }
+
+    @Test
+    fun undoBackspace_preservesLiteralEndingBeforeVowelChord() = withDeleteHistory {
+        applyCustomLayoutRomajiInput("@gmail.com", "@gmail.com", isMultiChar = true)
+        backspace()
+        assertEquals("@gmail.co", inputFlow(this).value)
+        undoDelete()
+        assertEquals("@gmail.com", inputFlow(this).value)
+        applyCustomLayoutRomajiInput("aっ", "aっ", isMultiChar = true)
+        assertEquals("@gmail.comあっ", inputFlow(this).value)
+    }
+
+    @Test
+    fun undoBackspace_preservesLiteralFinalNOnFlush() = withDeleteHistory {
+        applyCustomLayoutRomajiInput("/usr/bin", "/usr/bin", isMultiChar = true)
+        backspace()
+        assertEquals("/usr/bi", inputFlow(this).value)
+        undoDelete()
+        ReflectionHelpers.callInstanceMethod<Unit>(this, "flushCustomScreenComposition")
+        assertEquals("/usr/bin", inputFlow(this).value)
+    }
+
+    @Test
+    fun undoForwardDelete_preservesLiteralBeforeCursorAndRestoresTail() = withDeleteHistory {
+        val state = ReflectionHelpers.getField<PreeditCompositionState>(this, "preeditState")
+        applyCustomLayoutRomajiInput(".git", ".git", isMultiChar = true)
+        repeat(2) { state.shrinkLeft() }
+        val before = state.snapshot()
+        ReflectionHelpers.callInstanceMethod<Unit>(this, "handleDeleteAfterCursor")
+        assertEquals("t", state.snapshot().tail)
+        undoDelete()
+        assertEquals(before, state.snapshot())
+        applyCustomLayoutRomajiInput("aっ", "aっ", isMultiChar = true)
+        assertEquals(".gあっ", state.snapshot().input)
+        assertEquals("it", state.snapshot().tail)
+        repeat(2) { state.extendRight() }
+        applyCustomLayoutRomajiInput("aっ", "aっ", isMultiChar = true)
+        assertEquals(".gあっitあっ", state.snapshot().input)
+    }
+
+    @Test
+    fun undoWordDelete_restoresLiteralAfterClearingComposition() = withDeleteHistory {
+        applyCustomLayoutRomajiInput("@gmail.com", "@gmail.com", isMultiChar = true)
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            this, "deleteWordOrSymbolsBeforeCursor",
+            ClassParameter.from(String::class.java, inputFlow(this).value),
+        )
+        assertEquals("", inputFlow(this).value)
+        undoDelete()
+        assertEquals("@gmail.com", inputFlow(this).value)
+        applyCustomLayoutRomajiInput("aっ", "aっ", isMultiChar = true)
+        assertEquals("@gmail.comあっ", inputFlow(this).value)
+    }
+
+    @Test
+    fun redoAfterTwoUndos_preservesLiteralWhenDeletingPendingConsonant() = withDeleteHistory {
+        applyCustomLayoutRomajiInput("@gmail.com", "@gmail.com", isMultiChar = true)
+        applyCustomLayoutRomajiInput("y", "y", isMultiChar = false)
+        repeat(2) { backspace() }
+        assertEquals("@gmail.co", inputFlow(this).value)
+        repeat(2) { undoDelete() }
+        assertEquals("@gmail.comy", inputFlow(this).value)
+        ReflectionHelpers.callInstanceMethod<Unit>(this, "redoLastHistoryEntry")
+        assertEquals("@gmail.com", inputFlow(this).value)
+        applyCustomLayoutRomajiInput("aっ", "aっ", isMultiChar = true)
+        assertEquals("@gmail.comあっ", inputFlow(this).value)
     }
 
     @Test
