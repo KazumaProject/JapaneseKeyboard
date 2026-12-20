@@ -208,4 +208,52 @@ class SplitKeyboardPresentationTest {
         }
     }
 
+    @Test fun suppressedSuggestionsKeepSpaceKeyOutOfConvertModeWhilePreservingConfirmAndSmallKey() {
+        val tenkeyPane = binding()
+        val romajiPane = binding()
+        val sumirePane = binding()
+
+        val jpTenkey = SplitKeyboardPresentation.resolve(
+            TenKeyQWERTYMode.Default, InputMode.ModeJapanese, "か", false, false, true, 3,
+            suppressSuggestions = true,
+        )
+        assertEquals(0, jpTenkey.space)
+        assertEquals(5, jpTenkey.enter)
+        assertEquals(SplitKeyboardPresentation.SmallKey.KANA, jpTenkey.smallKey)
+        renderSplitKeyboardPresentation(tenkeyPane, TenKeyQWERTYMode.Default, jpTenkey, colors, "検索")
+        assertSame(colors.space, tenkeyPane.keyboardViewFloating.findViewById<ImageView>(com.kazumaproject.tenkey.R.id.key_space).drawable)
+        assertSame(colors.confirm, tenkeyPane.keyboardViewFloating.findViewById<ImageView>(com.kazumaproject.tenkey.R.id.key_enter).drawable)
+        assertSame(colors.kana, tenkeyPane.keyboardViewFloating.findViewById<ImageView>(com.kazumaproject.tenkey.R.id.key_small_letter).drawable)
+
+        val enTenkey = SplitKeyboardPresentation.resolve(
+            TenKeyQWERTYMode.Default, InputMode.ModeEnglish, "a", false, false, true, 3,
+            suppressSuggestions = true,
+        )
+        assertEquals(0, enTenkey.space)
+        assertEquals(5, enTenkey.enter)
+        assertEquals(SplitKeyboardPresentation.SmallKey.ENGLISH, enTenkey.smallKey)
+        renderSplitKeyboardPresentation(tenkeyPane, TenKeyQWERTYMode.Default, enTenkey, colors, "検索")
+        assertSame(colors.english, tenkeyPane.keyboardViewFloating.findViewById<ImageView>(com.kazumaproject.tenkey.R.id.key_small_letter).drawable)
+
+        val jpRomaji = SplitKeyboardPresentation.resolve(
+            TenKeyQWERTYMode.TenKeyQWERTYRomaji, InputMode.ModeJapanese, "か", false, false, true, 3,
+            suppressSuggestions = true,
+        )
+        renderSplitKeyboardPresentation(romajiPane, TenKeyQWERTYMode.TenKeyQWERTYRomaji, jpRomaji, colors, "検索")
+        val romajiState = romajiPane.qwertyViewFloating.snapshotUiState()
+        assertEquals("空白", romajiState.spaceKeyText)
+        assertEquals("確定", romajiState.enterKeyText)
+
+        val jpSumire = SplitKeyboardPresentation.resolve(
+            TenKeyQWERTYMode.Sumire, InputMode.ModeJapanese, "か", false, false, true, 3,
+            suppressSuggestions = true,
+        )
+        assertEquals(0, jpSumire.space)
+        assertEquals(5, jpSumire.enter)
+        assertEquals(1, jpSumire.dakuten)
+        renderSplitKeyboardPresentation(sumirePane, TenKeyQWERTYMode.Sumire, jpSumire, colors, "検索")
+        assertEquals(KeyAction.Space, key(sumirePane.customLayoutFloating, "space_convert_key").action)
+        assertEquals("確定", key(sumirePane.customLayoutFloating, "enter_key").label)
+    }
+
 }

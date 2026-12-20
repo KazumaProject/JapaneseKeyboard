@@ -391,6 +391,8 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.Direc
 import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.DirectCommitTransition
 import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.InputBehaviorResolver
 import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.KeyInputBehaviorDispatcher
+import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.PasswordCharInputMode
+import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.PasswordInputComposingPolicy
 import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.QwertyEnglishDirectInputPolicy
 import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior
 import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.RuntimeInputBehaviorPolicy
@@ -1104,8 +1106,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             canDelete = { isConfiguredDeleteUndoAvailable() && !hasCursorPreedit() },
             delete = { if (!dispatchDirectBackspaceIfNeeded()) deleteLastGraphemeOrSelection() },
             record = { text, group ->
-                deletedBuffer.pushDeletedText(text, group)
-                refreshEditHistoryUi()
+                if (!currentInputType.isPassword()) {
+                    deletedBuffer.pushDeletedText(text, group)
+                    refreshEditHistoryUi()
+                }
             },
             selectionRevision = { horizontalCursorSelectionRevision.get() },
             latestSelection = {
@@ -1214,6 +1218,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val runtimeInputPreferenceKeys = setOf(
         AppPreference.LIVE_CONVERSION_CANDIDATE_YOMI_SIZE_KEY,
         AppPreference.INLINE_SUGGESTION_ENABLED_KEY,
+        AppPreference.HIDE_CANDIDATE_PASSWORD_KEY,
+        AppPreference.PASSWORD_COMPOSE_KEY,
         AppPreference.QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY,
         AppPreference.STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY,
         AppPreference.CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY,
@@ -3003,6 +3009,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var qwertyShowKeymapSymbolsPreference: Boolean? = false
     private var qwertyRomajiShiftConversionPreference: Boolean? = false
     private var showCandidateInPasswordPreference: Boolean? = true
+    private var passwordComposePreference: Boolean = true
     private var isVibration: Boolean? = true
     private var vibrationTimingStr: String? = "both"
     private var isKeySoundEnabled: Boolean? = false
@@ -4288,7 +4295,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 EditorEnterAction.Enter else EditorEnterPolicy.resolve(currentInputEditorInfo)
             val presentation = SplitKeyboardPresentation.resolve(mode, inputMode, text,
                 stringInTail.get().isNotEmpty(), isHenkan.get(), tenkeyShowIMEButtonPreference != false,
-                EditorEnterPolicy.keyStateIndex(enterAction))
+                EditorEnterPolicy.keyStateIndex(enterAction), suppressSuggestions = suppressSuggestions)
             val enterDrawable = when (enterAction) {
                 EditorEnterAction.Enter, EditorEnterAction.Newline -> cachedReturnDrawable
                 is EditorEnterAction.Action -> when (enterAction.id) {
@@ -6026,6 +6033,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             DeleteLongPressConversionBehavior.fromPreferenceValue(
                 appPreference.delete_long_press_conversion_behavior
             )
+        showCandidateInPasswordPreference = appPreference.show_candidates_password ?: true
+        passwordComposePreference = appPreference.show_candidates_password_compose ?: true
+        val nextSuppressSuggestions =
+            showCandidateInPasswordPreference == true && currentInputType.isPassword()
+        val suppressSuggestionsChanged = suppressSuggestions != nextSuppressSuggestions
+        suppressSuggestions = nextSuppressSuggestions
+        if (
+            currentInputType in passwordTypes &&
+            resolvePasswordCharInputMode() == PasswordCharInputMode.DIRECT_COMMIT &&
+            (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty())
+        ) {
+            finishActiveComposingAndClearPreedit()
+        }
+        if (suppressSuggestionsChanged && isInputViewActive) {
+            refreshCandidateStripContent()
+        }
         isVibration = appPreference.vibration_preference ?: true
         vibrationTimingStr = appPreference.vibration_timing_preference ?: "both"
         isKeySoundEnabled = appPreference.key_sound_preference ?: false
@@ -6376,6 +6399,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyRomajiHankakuSymbolPreference = preferences.qwertyRomajiHankakuSymbolPreference
         qwertyShowKutoutenButtonsPreference = preferences.qwertyShowKutoutenButtonsPreference
         showCandidateInPasswordPreference = preferences.showCandidateInPasswordPreference
+        passwordComposePreference = preferences.passwordComposePreference
         applyInlineSuggestionEnabled(preferences.inlineSuggestionEnabled)
         qwertyShowKeymapSymbolsPreference = preferences.qwertyShowKeymapSymbolsPreference
         qwertyRomajiShiftConversionPreference = preferences.qwertyRomajiShiftConversionPreference
@@ -9196,6 +9220,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyShowKutoutenButtonsPreference = null
         qwertyShowKeymapSymbolsPreference = null
         showCandidateInPasswordPreference = null
+        passwordComposePreference = true
         isVibration = null
         isKeySoundEnabled = null
         keySoundVolumePercent = null
@@ -28396,14 +28421,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 refreshReconversionUi()
                 return
             }
-            if (deleteLongPressConversionGate.shouldRenderRawComposing(string)) {
-                Timber.d("deleteLongPress: render raw composing input=[%s]", string)
-                applyRawComposingFallback(string)
+            if (suppressSuggestions) {
+                setComposingText(string + stringInTail.get(), 1)
+                syncSuppressedComposingKeyboardUi(mainView, string)
                 refreshReconversionUi()
                 return
             }
-            if (suppressSuggestions) {
-                setComposingText(string + stringInTail.get(), 1)
+            if (deleteLongPressConversionGate.shouldRenderRawComposing(string)) {
+                Timber.d("deleteLongPress: render raw composing input=[%s]", string)
+                applyRawComposingFallback(string)
                 refreshReconversionUi()
                 return
             }
@@ -28472,6 +28498,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             floatingKeyboardLayoutBinding
                         )
                     }
+                }
+                if (suppressSuggestions) {
+                    resetSuppressedComposingKeyboardUi()
                 }
                 onLeftKeyLongPressUp.set(true)
                 onRightKeyLongPressUp.set(true)
@@ -34383,6 +34412,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun pushEditHistoryEntry(entry: EditHistoryEntry) {
+        if (currentInputType.isPassword()) return
         if (!isDeleteHistoryRecordingEnabled()) return
         if (!isEditHistoryEnabled() && appPreference.delete_key_down_flick_preference != true &&
             entry !is EditHistoryEntry.DeleteCommittedText && entry !is EditHistoryEntry.CompositionChange
@@ -35197,7 +35227,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun isLearningWriteEnabled(): Boolean =
-        isLearnDictionaryMode == true && learningStrength.isEnabled && !isPrivateMode && !learningPausedForSession && dictionaryInputConnection == null
+        isLearnDictionaryMode == true && learningStrength.isEnabled && !isPrivateMode && !learningPausedForSession && !currentInputType.isPassword() && dictionaryInputConnection == null
 
     private fun recordCandidateLearning(
         currentInputMode: InputMode,
@@ -35888,7 +35918,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 when (currentInputMode.get()) {
                     is InputMode.ModeJapanese -> {
                         setSideKeySpaceDrawable(
-                            if (isComposing) cachedHenkanDrawable else cachedSpaceDrawable
+                            if (isComposing && !suppressSuggestions) cachedHenkanDrawable else cachedSpaceDrawable
                         )
                         setSideKeyPreviousState(true)
                     }
@@ -35914,7 +35944,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     is InputMode.ModeJapanese -> {
                         setSideKeyPreviousState(true)
                         setSideKeySpaceDrawable(
-                            if (isComposing) cachedHenkanDrawable else cachedSpaceDrawable
+                            if (isComposing && !suppressSuggestions) cachedHenkanDrawable else cachedSpaceDrawable
                         )
                         if (insertString.isNotEmpty() && insertString.last().isHiragana()) {
                             setBackgroundSmallLetterKey(cachedKanaDrawable)
@@ -35960,7 +35990,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 when (currentInputMode.get()) {
                     InputMode.ModeJapanese -> {
                         setSideKeySpaceDrawable(
-                            if (isComposing) cachedHenkanDrawable else cachedSpaceDrawable
+                            if (isComposing && !suppressSuggestions) cachedHenkanDrawable else cachedSpaceDrawable
                         )
                         setSideKeyPreviousState(true)
                     }
@@ -35982,7 +36012,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 is InputMode.ModeJapanese -> {
                     setSideKeyPreviousState(true)
                     setSideKeySpaceDrawable(
-                        if (isComposing) cachedHenkanDrawable else cachedSpaceDrawable
+                        if (isComposing && !suppressSuggestions) cachedHenkanDrawable else cachedSpaceDrawable
                     )
                     if (insertString.isNotEmpty() && insertString.last().isHiragana()) {
                         setBackgroundSmallLetterKey(cachedKanaDrawable)
@@ -36016,9 +36046,54 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun syncSuppressedComposingKeyboardUi(mainView: MainLayoutBinding, insertString: String) {
+        if (isKeyboardFloatingMode == true) {
+            floatingKeyboardBinding?.let { floatingKeyboard ->
+                updateUIinHenkanFloating(floatingKeyboard, insertString)
+            }
+        } else {
+            updateUIinHenkan(mainView, insertString)
+        }
+        if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji && currentInputModeForSession == InputMode.ModeJapanese) {
+            updateQwertyOnActiveSurface {
+                setSpaceKeyText("空白")
+                setReturnKeyText("確定")
+            }
+        } else if (
+            (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) &&
+            currentInputModeForSession == InputMode.ModeEnglish
+        ) {
+            val confirmLabel = if (useJapaneseQwertyKeyLabels(japanese = false)) "確定" else "done"
+            updateQwertyOnActiveSurface { setReturnKeyText(confirmLabel) }
+        }
+        if (getActiveKeyboardSurface()?.customLayout?.isVisible == true) {
+            setSumireKeyboardEnterKey(5)
+        }
+    }
+
+    private fun resetSuppressedComposingKeyboardUi() {
+        if (getActiveKeyboardSurface()?.customLayout?.isVisible == true) {
+            resetSumireKeyboardDakutenMode()
+        }
+        if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji && currentInputModeForSession == InputMode.ModeJapanese) {
+            updateQwertyOnActiveSurface {
+                setSpaceKeyText("空白")
+                setReturnKeyText(editorEnterLabel(japanese = true))
+            }
+        } else if (
+            (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) &&
+            currentInputModeForSession == InputMode.ModeEnglish
+        ) {
+            updateQwertyOnActiveSurface { setReturnKeyText(editorEnterLabel(japanese = false)) }
+        }
+    }
+
     private fun updateUIinHenkan(mainView: MainLayoutBinding, insertString: String) {
         mainView.voiceViewOrNull?.setEnterDrawable(cachedReturnDrawable)
         mainView.voiceViewOrNull?.setSpaceConversionMode(isVoiceSpaceConversionActive())
+        val japaneseSpaceDrawable = if (suppressSuggestions) cachedSpaceDrawable else cachedHenkanDrawable
         if (isGojuonSurface()) {
             mainView.gojuonViewOrNull?.apply {
                 setSideKeyEnterDrawable(
@@ -36027,7 +36102,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 when (currentInputMode.get()) {
                     InputMode.ModeJapanese -> {
                         setSideKeySpaceDrawable(
-                            cachedHenkanDrawable
+                            japaneseSpaceDrawable
                         )
                     }
 
@@ -36062,7 +36137,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             )
                         }
                         setSideKeySpaceDrawable(
-                            cachedHenkanDrawable
+                            japaneseSpaceDrawable
                         )
                     }
 
@@ -36100,12 +36175,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingKeyboardLayoutBinding.voiceViewFloating.setEnterDrawable(cachedReturnDrawable)
         floatingKeyboardLayoutBinding.voiceViewFloating.setSpaceConversionMode(isVoiceSpaceConversionActive())
         if (splitController != null) { scheduleSplitPresentation(); return }
+        val japaneseSpaceDrawable = if (suppressSuggestions) cachedSpaceDrawable else cachedHenkanDrawable
         if (isGojuonSurface()) {
             floatingKeyboardLayoutBinding.gojuonViewFloating.apply {
                 setSideKeyEnterDrawable(cachedReturnDrawable)
                 setSideKeySpaceDrawable(
                     if (currentInputMode.get() == InputMode.ModeJapanese) {
-                        cachedHenkanDrawable
+                        japaneseSpaceDrawable
                     } else {
                         cachedSpaceDrawable
                     }
@@ -36130,7 +36206,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         )
                     }
                     setSideKeySpaceDrawable(
-                        cachedHenkanDrawable
+                        japaneseSpaceDrawable
                     )
                 }
 
@@ -39385,7 +39461,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearSuggestionStateAfterCommit()
         resetFlagsEnterKeyNotHenkan()
         clearEnglishCorrection()
-        if (finished && showEnglishContinuations) {
+        if (finished && showEnglishContinuations && !currentInputType.isPassword()) {
             rememberZeroQueryKeyAfterCommit(committedText)
             consumePendingZeroQueryAfterCommit()
         }
@@ -39959,32 +40035,45 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             in passwordTypes -> {
-                if (showCandidateInPasswordPreference == true) {
-                    sendKeyChar(charToSend)
-                } else {
-                    setCurrentInputCharacterContinuous(
-                        charToSend, insertString, sb
-                    )
+                when (resolvePasswordCharInputMode()) {
+                    PasswordCharInputMode.DIRECT_COMMIT -> sendKeyChar(charToSend)
+                    PasswordCharInputMode.COMPOSING_EDITABLE -> {
+                        sendComposingCharTap(charToSend, insertString, sb)
+                    }
                 }
             }
 
             else -> {
-                if (isFlickOnlyMode == true) {
-                    sendCharFlick(charToSend, insertString, sb)
-                    isContinuousTapInputEnabled.set(true)
-                    lastFlickConvertedNextHiragana.set(true)
-                } else {
-                    if (isContinuousTapInputEnabled.get() && lastFlickConvertedNextHiragana.get()) {
-                        setCurrentInputCharacterContinuous(
-                            charToSend, insertString, sb
-                        )
-                        lastFlickConvertedNextHiragana.set(false)
-                    } else {
-                        setKeyTouch(
-                            charToSend, insertString, sb
-                        )
-                    }
-                }
+                sendComposingCharTap(charToSend, insertString, sb)
+            }
+        }
+    }
+
+    private fun resolvePasswordCharInputMode(): PasswordCharInputMode {
+        return PasswordInputComposingPolicy.resolveCharInputMode(
+            inputType = currentInputType,
+            hideCandidatesInPassword = showCandidateInPasswordPreference == true,
+            allowComposingWhenCandidatesHidden = passwordComposePreference,
+        )
+    }
+
+    private fun sendComposingCharTap(
+        charToSend: Char, insertString: String, sb: StringBuilder
+    ) {
+        if (isFlickOnlyMode == true) {
+            sendCharFlick(charToSend, insertString, sb)
+            isContinuousTapInputEnabled.set(true)
+            lastFlickConvertedNextHiragana.set(true)
+        } else {
+            if (isContinuousTapInputEnabled.get() && lastFlickConvertedNextHiragana.get()) {
+                setCurrentInputCharacterContinuous(
+                    charToSend, insertString, sb
+                )
+                lastFlickConvertedNextHiragana.set(false)
+            } else {
+                setKeyTouch(
+                    charToSend, insertString, sb
+                )
             }
         }
     }
@@ -40008,12 +40097,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             in passwordTypes -> {
-                if (showCandidateInPasswordPreference == true) {
-                    sendKeyChar(charToSend)
-                } else {
-                    setCurrentInputCharacterContinuous(
-                        charToSend, insertString, sb
-                    )
+                when (resolvePasswordCharInputMode()) {
+                    PasswordCharInputMode.DIRECT_COMMIT -> sendKeyChar(charToSend)
+                    PasswordCharInputMode.COMPOSING_EDITABLE -> {
+                        setCurrentInputCharacterContinuous(
+                            charToSend, insertString, sb
+                        )
+                    }
                 }
             }
 

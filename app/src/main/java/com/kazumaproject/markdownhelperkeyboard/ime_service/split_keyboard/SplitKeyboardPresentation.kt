@@ -26,7 +26,7 @@ internal data class SplitKeyboardPresentation(
     companion object {
         fun resolve(mode: TenKeyQWERTYMode, inputMode: InputMode, text: String,
                     hasTail: Boolean, converting: Boolean, showIme: Boolean,
-                    editorEnter: Int): SplitKeyboardPresentation {
+                    editorEnter: Int, suppressSuggestions: Boolean = false): SplitKeyboardPresentation {
             val composing = text.isNotEmpty() || hasTail || converting
             val japanese = inputMode == InputMode.ModeJapanese
             val last = text.lastOrNull()
@@ -42,7 +42,7 @@ internal data class SplitKeyboardPresentation(
                 },
                 if (mode != TenKeyQWERTYMode.Number && japanese && last?.getDakutenSmallChar() != null) 1 else 0,
                 if (composing && japanese) 1 else 0,
-                if (composing && japanese) 1 else 0,
+                if (composing && japanese && !suppressSuggestions) 1 else 0,
                 if (composing) 5 else editorEnter,
             )
         }
@@ -64,7 +64,7 @@ internal fun renderSplitKeyboardPresentation(
 ) {
     val p = presentation
     val enter = if (p.composing) drawables.confirm else drawables.enter
-    val space = if (p.composing && p.japanese) drawables.convert else drawables.space
+    val space = if (p.space == 1) drawables.convert else drawables.space
     when (mode) {
         TenKeyQWERTYMode.Default -> binding.keyboardViewFloating.apply {
             setSideKeyEnterDrawable(enter)
@@ -84,7 +84,7 @@ internal fun renderSplitKeyboardPresentation(
         }
         TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji -> binding.qwertyViewFloating.apply {
             val useJapaneseLabels = p.japanese || useJapaneseKeyLabelsInEnglish
-            setSpaceKeyText(if (p.japanese) { if (p.composing) "変換" else "空白" } else if (useJapaneseLabels) "空白" else "space")
+            setSpaceKeyText(if (p.japanese) { if (p.space == 1) "変換" else "空白" } else if (useJapaneseLabels) "空白" else "space")
             setReturnKeyText(if (p.composing) { if (useJapaneseLabels) "確定" else "done" } else enterLabel)
         }
         else -> binding.customLayoutFloating.apply {

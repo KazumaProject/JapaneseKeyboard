@@ -206,9 +206,9 @@
     <string name="inline_suggestion_unsupported_summary">Inline Suggestions requires Android 11 (API 30) or later and support from the autofill service and target input field.</string>
     <string name="inline_suggestion_show_normal_candidates_content_description">Show normal conversion candidates</string>
     <string name="inline_suggestion_show_inline_candidates_content_description">Show inline autofill suggestions</string>
-    <string name="password_compose_title">Text settings during password input</string>
-    <string name="password_compose_summary_on">Treat as pre-edit text during password input.</string>
-    <string name="password_compose_summary_off">Treat as committed text during password input.</string>
+    <string name="password_compose_title">Allow editing pre-edit text for passwords</string>
+    <string name="password_compose_summary_on">Keep hiding candidates while typing as pre-edit text (enables 12-key case toggle and multi-tap input)</string>
+    <string name="password_compose_summary_off">Commit characters directly without pre-edit text (no confirmation needed, but 12-key case toggle is unavailable)</string>
     <string name="type_null_input_behavior_title">TYPE_NULL input field behavior</string>
     <string name="type_null_input_behavior_summary">Choose whether key input is sent directly or handled with normal ComposingText when the target app uses InputType.TYPE_NULL. Usually keep the default.</string>
     <string name="type_null_input_behavior_default">Default (direct input)</string>

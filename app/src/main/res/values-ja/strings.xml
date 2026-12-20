@@ -207,9 +207,9 @@
     <string name="inline_suggestion_unsupported_summary">Inline Suggestions は Android 11（API 30）以降で、自動入力サービスと対象の入力欄が対応している場合に利用できます。</string>
     <string name="inline_suggestion_show_normal_candidates_content_description">通常の変換候補を表示</string>
     <string name="inline_suggestion_show_inline_candidates_content_description">インライン自動入力候補を表示</string>
-    <string name="password_compose_title">パスワード入力中の文字列の設定</string>
-    <string name="password_compose_summary_on">パスワード入力中に未確定文字として扱います。</string>
-    <string name="password_compose_summary_off">パスワード入力中に確定文字として扱います。</string>
+    <string name="password_compose_title">パスワード入力中も未確定文字として編集する</string>
+    <string name="password_compose_summary_on">候補を表示せず、未確定文字として入力します（12キーでの大文字変換やトグル入力が使えます）</string>
+    <string name="password_compose_summary_off">未確定文字を使わず直接入力します（確定操作は不要ですが、12キーでの大文字変換などは使えません）</string>
     <string name="type_null_input_behavior_title">TYPE_NULL 入力欄の動作</string>
     <string name="type_null_input_behavior_summary">対象アプリが InputType.TYPE_NULL を指定した入力欄で、キー入力を直接送信するか、通常の ComposingText を使うかを選択します。通常はデフォルトのまま使用してください。</string>
     <string name="type_null_input_behavior_default">デフォルト（直接入力）</string>

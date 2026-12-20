@@ -244,6 +244,8 @@ object AppPreference {
     const val KEY_SOUND_VOLUME_PERCENT_KEY = "key_sound_volume_percent_preference"
     const val ALLOW_FULLSCREEN_MODE_KEY = "allow_fullscreen_mode_preference"
     const val INLINE_SUGGESTION_ENABLED_KEY = "inline_suggestion_enabled_preference"
+    const val HIDE_CANDIDATE_PASSWORD_KEY = "hide_candidate_password_preference"
+    const val PASSWORD_COMPOSE_KEY = "password_compose_preference"
     const val QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY =
         "qwerty_english_japanese_key_labels_preference"
     internal const val CANDIDATE_HEIGHT_DEFAULTS_MIGRATION_VERSION_KEY =
@@ -519,9 +521,9 @@ object AppPreference {
     private val QWERTY_VARIATION_POPUP_TEXT_SIZE_SP =
         Pair("qwerty_variation_popup_text_size_sp_preference", 28.0f)
 
-    private val CANDIDATE_IN_PASSWORD = Pair("hide_candidate_password_preference", true)
+    private val CANDIDATE_IN_PASSWORD = Pair(HIDE_CANDIDATE_PASSWORD_KEY, true)
 
-    private val CANDIDATE_IN_PASSWORD_COMPOSE = Pair("password_compose_preference", false)
+    private val CANDIDATE_IN_PASSWORD_COMPOSE = Pair(PASSWORD_COMPOSE_KEY, true)
 
     private val TYPE_NULL_INPUT_BEHAVIOR = Pair("type_null_input_behavior_preference", "default")
 
@@ -1972,7 +1974,7 @@ object AppPreference {
             CANDIDATE_IN_PASSWORD_COMPOSE.first, CANDIDATE_IN_PASSWORD_COMPOSE.second
         )
         set(value) = preferences.edit {
-            it.putBoolean(CANDIDATE_IN_PASSWORD_COMPOSE.first, value ?: false)
+            it.putBoolean(CANDIDATE_IN_PASSWORD_COMPOSE.first, value ?: true)
         }
 
     var type_null_input_behavior_preference: String?

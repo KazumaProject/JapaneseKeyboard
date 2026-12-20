@@ -54,6 +54,7 @@ object SettingSearchIndex {
         "morse_beginner_guide" to "初心者ガイドの開閉キー",
         "morse_sound" to "モールス音",
         "omission_search_preference" to "修飾キー省略入力",
+        "password_compose_preference" to "パスワード入力中の未確定文字編集",
         "proverb_prediction_enable_preference" to "ことわざ辞書",
         "qwerty_english_space_flick_preference" to "スペースキーのフリック",
         "qwerty_glide_input_preference" to "英語 QWERTY のグライド入力 β",
