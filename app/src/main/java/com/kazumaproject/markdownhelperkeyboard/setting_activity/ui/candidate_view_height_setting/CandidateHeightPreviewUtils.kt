@@ -88,6 +88,7 @@ internal fun renderCandidateKeyboardPreview(
             onReady = {
                 views.container.post {
                     val height = displayHeightForWidth(views.container.width.coerceAtLeast(1))
+                    views.container.setTag(com.kazumaproject.markdownhelperkeyboard.R.id.candidate_preview_natural_height_tag, height)
                     views.container.layoutParams = views.container.layoutParams.apply { this.height = height }
                     onPreviewLayoutChanged()
                 }
@@ -97,5 +98,14 @@ internal fun renderCandidateKeyboardPreview(
     }
 }
 
-internal fun candidateKeyboardPreviewHeightPx(container: FrameLayout): Int =
-    container.layoutParams.height.takeIf { it > 0 } ?: (220 * container.resources.displayMetrics.density).toInt()
+internal fun candidateKeyboardPreviewHeightPx(container: FrameLayout): Int {
+    val tagged = (container.getTag(com.kazumaproject.markdownhelperkeyboard.R.id.candidate_preview_natural_height_tag) as? Int)
+        ?.takeIf { it > 0 }
+    if (tagged != null) return tagged
+    val initialFromLayout = container.layoutParams?.height?.takeIf { it > 0 }
+    if (initialFromLayout != null) {
+        container.setTag(com.kazumaproject.markdownhelperkeyboard.R.id.candidate_preview_natural_height_tag, initialFromLayout)
+        return initialFromLayout
+    }
+    return (220 * container.resources.displayMetrics.density).toInt()
+}

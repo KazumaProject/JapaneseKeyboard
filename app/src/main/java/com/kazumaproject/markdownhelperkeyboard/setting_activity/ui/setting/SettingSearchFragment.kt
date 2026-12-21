@@ -51,6 +51,7 @@ class SettingSearchFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        ResponsiveSettingsLayout.applyCenteredMaxWidth(binding.settingSearchRoot)
         val editorController = SettingCardEditorController(requireContext())
         settingCardEditorController = editorController
         val adapterInstance = SettingSearchAdapter(
@@ -102,6 +103,7 @@ class SettingSearchFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        ResponsiveSettingsLayout.detach(_binding?.settingSearchRoot)
         searchJob?.cancel()
         searchJob = null
         searchableDestinations = null
