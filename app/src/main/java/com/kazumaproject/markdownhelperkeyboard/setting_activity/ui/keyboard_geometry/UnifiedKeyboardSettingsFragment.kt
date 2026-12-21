@@ -117,6 +117,7 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
     private var editMode: SizeEditMode? = null
     private var pendingEditMode: SizeEditMode? = null
     private var actionBarWasVisible = false
+    private var navContainerWasVisible = false
     private var backCallback: OnBackPressedCallback? = null
     private var initialized = false
     private var draftMode = false
@@ -187,9 +188,18 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         }
         val top = createSection()
         if (!dedicated) {
-            top.addView(label(R.string.keyboard_layout_type))
-            val types = radio(listOf(1 to R.string.keyboard_layout_tenkey, 2 to R.string.keyboard_layout_qwerty,
-                3 to R.string.keyboard_layout_sumire, 4 to R.string.keyboard_layout_romaji, 5 to R.string.keyboard_layout_morse), vertical = true)
+            top.addView(label(R.string.keyboard_layout_type, compact = isHostLandscape))
+            val types = radio(
+                listOf(
+                    1 to R.string.keyboard_layout_tenkey,
+                    2 to R.string.keyboard_layout_qwerty,
+                    3 to R.string.keyboard_layout_sumire,
+                    4 to R.string.keyboard_layout_romaji,
+                    5 to R.string.keyboard_layout_morse,
+                ),
+                vertical = true,
+                compact = isHostLandscape,
+            )
             types.id = R.id.keyboard_layout_type_selector
             types.check(when (type) { PreviewKeyboard.QWERTY -> 2; PreviewKeyboard.SUMIRE -> 3; PreviewKeyboard.ROMAJI -> 4; PreviewKeyboard.MORSE -> 5; else -> 1 })
             top.addView(types)
@@ -198,7 +208,10 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
                 loadValues(); rebuildPreview(); buildBody()
             }
         }
-        val orientation = radio(listOf(1 to R.string.keyboard_geometry_portrait, 2 to R.string.keyboard_geometry_landscape))
+        val orientation = radio(
+            listOf(1 to R.string.keyboard_geometry_portrait, 2 to R.string.keyboard_geometry_landscape),
+            compact = isHostLandscape,
+        )
         orientation.id = R.id.keyboard_layout_orientation_selector
         orientation.check(if (landscape) 2 else 1); top.addView(orientation)
         orientation.setOnCheckedChangeListener { _, id ->
@@ -340,6 +353,10 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
 
     override fun onDestroyView() {
         if (editMode != null && actionBarWasVisible) (activity as? AppCompatActivity)?.supportActionBar?.show()
+        if (editMode != null && navContainerWasVisible) {
+            activity?.findViewById<View>(R.id.nav_view_container)?.isVisible = true
+        }
+        navContainerWasVisible = false
         editMode = null; editLayer = null; initialized = false; loadJob?.cancel(); backCallback = null
         applyDraftButton = null; discardDraftButton = null
         draftFooter = null
@@ -357,11 +374,28 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         return com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.keyboardPresentationWidth(
             requireContext(), requireActivity().window.decorView, landscape)
     }
-    private fun label(res: Int) = TextView(requireContext()).apply { setText(res); textSize = 16f; setPadding(0, dp(10), 0, dp(3)) }
-    private fun radio(options: List<Pair<Int, Int>>, vertical: Boolean = false) = RadioGroup(requireContext()).apply {
+    private fun label(res: Int, compact: Boolean = false) = TextView(requireContext()).apply {
+        setText(res)
+        textSize = if (compact) 14f else 16f
+        setPadding(0, dp(if (compact) 4 else 10), 0, dp(2))
+    }
+
+    private fun radio(options: List<Pair<Int, Int>>, vertical: Boolean = false, compact: Boolean = false) = RadioGroup(requireContext()).apply {
         orientation = if (vertical) RadioGroup.VERTICAL else RadioGroup.HORIZONTAL
-        options.forEach { (key, text) -> addView(RadioButton(context).apply { id = key; setText(text) },
-            if (vertical) RadioGroup.LayoutParams(-1, -2) else RadioGroup.LayoutParams(0, -2, 1f)) }
+        options.forEach { (key, text) ->
+            addView(
+                RadioButton(context).apply {
+                    id = key
+                    setText(text)
+                    if (compact) {
+                        minHeight = dp(34)
+                        minimumHeight = dp(34)
+                        setPadding(paddingLeft, dp(2), paddingRight, dp(2))
+                    }
+                },
+                if (vertical) RadioGroup.LayoutParams(-1, -2) else RadioGroup.LayoutParams(0, -2, 1f),
+            )
+        }
     }
     private fun target() = when (type) {
         PreviewKeyboard.QWERTY -> KeyboardSurfaceSizeTarget.QWERTY
@@ -518,6 +552,9 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         val actionBar = (activity as? AppCompatActivity)?.supportActionBar
         actionBarWasVisible = actionBar?.isShowing == true
         if (actionBarWasVisible) actionBar?.hide()
+        val navContainer = activity?.findViewById<View>(R.id.nav_view_container)
+        navContainerWasVisible = navContainer?.isVisible == true
+        if (navContainerWasVisible) navContainer?.isVisible = false
         previewHolder.removeView(previewFrame)
         normalScroll.isVisible = false
         val layer = FrameLayout(ctx)
@@ -551,6 +588,10 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         draftFooter?.isVisible = true
         if (actionBarWasVisible) (activity as? AppCompatActivity)?.supportActionBar?.show()
         actionBarWasVisible = false
+        if (navContainerWasVisible) {
+            activity?.findViewById<View>(R.id.nav_view_container)?.isVisible = true
+        }
+        navContainerWasVisible = false
         buildBody(); updatePreview()
     }
     private fun updateWarning() {
@@ -756,12 +797,16 @@ private class KeyboardPositionCanvas(context: android.content.Context, private v
         // navigation *frame* inset, which may be taller than an activity's inset.
         val imeInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && navigationInset > 0 && frameId != 0)
             max(navigationInset, resources.getDimensionPixelSize(frameId)) else navigationInset
+        val windowManager = context.getSystemService(WindowManager::class.java)
         @Suppress("DEPRECATION")
-        val displaySize = Point().also { context.getSystemService(WindowManager::class.java).defaultDisplay.getRealSize(it) }
+        val displaySize = Point().also { windowManager.defaultDisplay.getRealSize(it) }
+        val safeArea = com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide
+            .FloatingWindowCoordinates(windowManager)
+            .safeArea(this)
         val location = IntArray(2); getLocationOnScreen(location)
         val bottomOffset = (location[1] + height - (displaySize.y - imeInset)).coerceAtLeast(0)
         availableHeight = (height - bottomOffset).coerceAtLeast(0)
-        val screenLeft = -location[0]
+        val screenLeft = safeArea.left - location[0]
         keyboard.layout(screenLeft, height - bottomOffset - keyboard.measuredHeight,
             screenLeft + screenWidth, height - bottomOffset)
     }

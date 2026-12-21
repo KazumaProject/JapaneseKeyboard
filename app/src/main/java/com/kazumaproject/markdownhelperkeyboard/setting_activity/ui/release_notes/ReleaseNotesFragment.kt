@@ -28,6 +28,7 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.release_notes.R
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.release_notes.ReleaseNoteType
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.release_notes.ReleaseNotesRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CommonPreferenceFragment
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingDestinations
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingSearchIndex
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadStage
@@ -66,6 +67,7 @@ class ReleaseNotesFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        ResponsiveSettingsLayout.applyCenteredMaxWidth(binding.releaseNotesScroll)
         isNavigatingToSetting = false
         val ctx = requireContext()
         loadJob?.cancel()
@@ -93,6 +95,7 @@ class ReleaseNotesFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        ResponsiveSettingsLayout.detach(_binding?.releaseNotesScroll)
         loadJob?.cancel()
         loadJob = null
         super.onDestroyView()

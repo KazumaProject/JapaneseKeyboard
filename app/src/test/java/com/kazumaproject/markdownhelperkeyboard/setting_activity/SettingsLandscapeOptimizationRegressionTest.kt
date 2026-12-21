@@ -136,6 +136,14 @@ class SettingsLandscapeOptimizationRegressionTest {
             binding.navViewContainer.addView(inflated)
             val rail = (inflated as? NavigationBarView) ?: inflated.findViewById(R.id.nav_view)
             assertTrue("Landscape navigation view must be NavigationRailView", rail is NavigationRailView)
+            assertEquals(context.dpToPx(88), rail.layoutParams.width)
+
+            val drawer = com.kazumaproject.markdownhelperkeyboard.setting_activity.navigation
+                .SettingsNavigationDrawer(context, SettingsNavigationStore(context)) {}
+            drawer.findViewById<View>(R.id.settings_navigation_edit).performClick()
+            measureAndLayout(drawer, widthPx = context.dpToPx(320), heightPx = context.dpToPx(315))
+            val addBtn = drawer.findViewById<View>(R.id.settings_navigation_add)
+            assertTrue("Drawer add button must sit in horizontal footer row in edit mode", addBtn.isVisible && addBtn.width < context.dpToPx(200))
 
             val store = SettingsNavigationStore(context)
             store.save(

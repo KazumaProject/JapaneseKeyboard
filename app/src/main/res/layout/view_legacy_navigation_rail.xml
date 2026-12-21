@@ -9,13 +9,15 @@
 
     <com.google.android.material.navigationrail.NavigationRailView
         android:id="@+id/nav_view"
-        android:layout_width="80dp"
+        android:layout_width="88dp"
         android:layout_height="wrap_content"
         android:background="?android:attr/windowBackground"
         app:itemIconTint="@color/main_text_color"
         app:itemMinHeight="48dp"
         app:itemPaddingBottom="4dp"
         app:itemPaddingTop="2dp"
+        app:itemTextAppearanceActive="@style/TextAppearance.Material3.LabelSmall"
+        app:itemTextAppearanceInactive="@style/TextAppearance.Material3.LabelSmall"
         app:itemTextColor="@color/main_text_color"
         app:labelVisibilityMode="labeled"
         app:menu="@menu/bottom_nav_menu"
