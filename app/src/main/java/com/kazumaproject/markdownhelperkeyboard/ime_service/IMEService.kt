@@ -3654,6 +3654,27 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         bottom = systemBottomInset,
     )
 
+    private fun refreshImeWindowSafeInsetsFromRoot(
+        anchor: View? = keyboardContainer ?: mainLayoutBinding?.root,
+    ) {
+        val target = anchor ?: return
+        ViewCompat.getRootWindowInsets(target)?.let { rootWindowInsets ->
+            val raw = rootWindowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout()
+            )
+            val normalized = ImeWindowSafeInsetsPolicy.normalizeInsets(
+                supportsNavbarExtension = supportsNavbarExtension,
+                rawLeft = raw.left,
+                rawRight = raw.right,
+                rawBottom = raw.bottom,
+            )
+            systemLeftInset = normalized.left
+            systemRightInset = normalized.right
+            systemBottomInset = normalized.bottom
+        }
+    }
+
     private fun resolveImeContainerOuterWidthPx(containerOverride: View? = keyboardContainer): Int =
         ImeWindowSafeInsetsPolicy.resolveContainerOuterWidthPx(
             containerWidthPx = containerOverride?.width,
@@ -9920,14 +9941,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         lastKeyboardLayoutRootView = null
         lastKeyboardLayoutOrientation = null
+        lastKeyboardLayoutContainerOuterWidthPx = -1
+        refreshImeWindowSafeInsetsFromRoot()
         refreshKeyboardForCurrentOrientation()
         mainLayoutBinding?.let { mainView ->
+            if (mainView.root.isAttachedToWindow) {
+                ViewCompat.requestApplyInsets(mainView.root)
+            }
             rebindMainKeyboardInputListeners(mainView)
             scheduleMainKeyboardInputListenerRebind(mainView)
             mainView.root.post {
                 if (mainLayoutBinding?.root === mainView.root) {
                     lastKeyboardLayoutRootView = null
                     lastKeyboardLayoutOrientation = null
+                    lastKeyboardLayoutContainerOuterWidthPx = -1
+                    refreshImeWindowSafeInsetsFromRoot(mainView.root)
                     if (isKeyboardFloatingMode == true ||
                         physicalKeyboardEnable.replayCache.firstOrNull() == true
                     ) {
@@ -11930,21 +11958,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         keyboardContainer?.let { container ->
             container.removeOnLayoutChangeListener(keyboardContainerLayoutListener)
             container.addOnLayoutChangeListener(keyboardContainerLayoutListener)
-            ViewCompat.getRootWindowInsets(container)?.let { rootWindowInsets ->
-                val raw = rootWindowInsets.getInsets(
-                    WindowInsetsCompat.Type.systemBars() or
-                        WindowInsetsCompat.Type.displayCutout()
-                )
-                val normalized = ImeWindowSafeInsetsPolicy.normalizeInsets(
-                    supportsNavbarExtension = supportsNavbarExtension,
-                    rawLeft = raw.left,
-                    rawRight = raw.right,
-                    rawBottom = raw.bottom,
-                )
-                systemLeftInset = normalized.left
-                systemRightInset = normalized.right
-                systemBottomInset = normalized.bottom
-            }
+            refreshImeWindowSafeInsetsFromRoot(container)
             fever.stop()
             container.removeAllViews()
             mainLayoutBinding?.root?.let { newRootView ->
@@ -28219,12 +28233,30 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun syncRoundedOutlineCandidateStripHorizontalPadding(mainView: MainLayoutBinding) {
+        val density = resources.displayMetrics.density
+        val shortcutPaddingPx = ImeWindowSafeInsetsPolicy.resolveRoundedOutlineCandidateHorizontalPaddingPx(
+            clipToOutline = mainView.root.clipToOutline,
+            floatingCandidateSurfaceActive = false,
+            geometrySideAttached = false,
+            density = density,
+        )
+        mainView.shortcutToolbarRecyclerview.let { toolbar ->
+            toolbar.clipToPadding = false
+            if (toolbar.paddingLeft != shortcutPaddingPx || toolbar.paddingRight != shortcutPaddingPx) {
+                toolbar.setPadding(
+                    shortcutPaddingPx,
+                    toolbar.paddingTop,
+                    shortcutPaddingPx,
+                    toolbar.paddingBottom,
+                )
+            }
+        }
         val adapter = suggestionAdapter ?: return
         val paddingPx = ImeWindowSafeInsetsPolicy.resolveRoundedOutlineCandidateHorizontalPaddingPx(
             clipToOutline = mainView.root.clipToOutline,
             floatingCandidateSurfaceActive = floatingCandidateSurfaceActive,
             geometrySideAttached = dockedGeometryCandidateHost?.attached == true,
-            density = resources.displayMetrics.density,
+            density = density,
         )
         adapter.setBaseHorizontalPadding(mainView.suggestionRecyclerView, paddingPx)
     }

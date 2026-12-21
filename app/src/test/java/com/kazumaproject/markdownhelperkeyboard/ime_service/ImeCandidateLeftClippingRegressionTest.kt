@@ -333,6 +333,16 @@ class ImeCandidateLeftClippingRegressionTest {
         layoutContainer(harness.container, harness.binding, widthPx = 1080, heightPx = 900)
         assertEquals(expectedRoundedPadding, recycler.paddingLeft)
         assertEquals(expectedRoundedPadding, recycler.paddingRight)
+        assertEquals(expectedRoundedPadding, harness.binding.shortcutToolbarRecyclerview.paddingLeft)
+        assertEquals(expectedRoundedPadding, harness.binding.shortcutToolbarRecyclerview.paddingRight)
+
+        // Turning off rounded outline resets independent shortcut toolbar and candidate strip horizontal padding.
+        harness.binding.root.clipToOutline = false
+        invokeMethod(harness.service, "syncRoundedOutlineCandidateStripHorizontalPadding", harness.binding)
+        assertEquals(0, recycler.paddingLeft)
+        assertEquals(0, harness.binding.shortcutToolbarRecyclerview.paddingLeft)
+        harness.binding.root.clipToOutline = true
+        invokeMethod(harness.service, "syncRoundedOutlineCandidateStripHorizontalPadding", harness.binding)
 
         // Attaching GeometryCandidateHost clears top-bar rounded padding; detaching restores it.
         val host = GeometryCandidateHost(harness.binding.root, recycler) {
