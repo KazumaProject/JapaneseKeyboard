@@ -178,7 +178,7 @@
 
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/inspector_bottom_sheet"
-            android:layout_width="296dp"
+            android:layout_width="332dp"
             android:layout_height="0dp"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
@@ -290,7 +290,9 @@
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
                                 android:checkable="true"
-                                android:text="@string/candidate_height_preview_candidates" />
+                                android:paddingHorizontal="8dp"
+                                android:text="@string/candidate_height_preview_candidates"
+                                android:textSize="12sp" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/candidate_preview_empty_button"
@@ -299,7 +301,9 @@
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
                                 android:checkable="true"
-                                android:text="@string/candidate_height_preview_empty" />
+                                android:paddingHorizontal="8dp"
+                                android:text="@string/candidate_height_preview_empty"
+                                android:textSize="12sp" />
                         </com.google.android.material.button.MaterialButtonToggleGroup>
 
                         <LinearLayout

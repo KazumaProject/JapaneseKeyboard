@@ -16,13 +16,14 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="0.58"
-            android:fillViewport="true">
+            android:fillViewport="true"
+            android:scrollbars="none">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="12dp">
+                android:padding="8dp">
 
                 <TextView
                     android:id="@+id/preview_output_text"
@@ -39,13 +40,13 @@
                 <com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.view.EditableFlickKeyboardView
                     android:id="@+id/flick_keyboard_view"
                     android:layout_width="match_parent"
-                    android:layout_height="208dp" />
+                    android:layout_height="164dp" />
 
                 <LinearLayout
                     android:id="@+id/edit_mode_panel"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="4dp"
                     android:gravity="center"
                     android:orientation="vertical">
 
@@ -255,67 +256,95 @@
                         </LinearLayout>
                     </HorizontalScrollView>
 
-                    <LinearLayout
-                        android:id="@+id/row_controls_group"
-                        android:layout_width="wrap_content"
+                    <HorizontalScrollView
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:orientation="horizontal">
+                        android:layout_marginTop="4dp"
+                        android:fillViewport="false"
+                        android:scrollbars="none">
 
-                        <TextView
-                            android:layout_width="64dp"
-                            android:layout_height="wrap_content"
-                            android:layout_gravity="center_vertical"
-                            android:layout_marginEnd="8dp"
-                            android:gravity="end"
-                            android:text="@string/label_rows" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/button_add_row"
-                            style="?attr/materialButtonOutlinedStyle"
+                        <LinearLayout
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="@string/btn_add" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
 
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/button_remove_row"
-                            style="?attr/materialButtonOutlinedStyle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:text="@string/btn_remove" />
-                    </LinearLayout>
+                            <LinearLayout
+                                android:id="@+id/row_controls_group"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
 
-                    <LinearLayout
-                        android:id="@+id/column_controls_group"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:orientation="horizontal">
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:text="@string/label_rows" />
 
-                        <TextView
-                            android:layout_width="64dp"
-                            android:layout_height="wrap_content"
-                            android:layout_gravity="center_vertical"
-                            android:layout_marginEnd="8dp"
-                            android:gravity="end"
-                            android:text="@string/label_columns" />
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/button_add_row"
+                                    style="?attr/materialButtonOutlinedStyle"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="38dp"
+                                    android:insetTop="0dp"
+                                    android:insetBottom="0dp"
+                                    android:minWidth="48dp"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="@string/btn_add" />
 
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/button_add_col"
-                            style="?attr/materialButtonOutlinedStyle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="@string/btn_add" />
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/button_remove_row"
+                                    style="?attr/materialButtonOutlinedStyle"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="38dp"
+                                    android:layout_marginStart="6dp"
+                                    android:insetTop="0dp"
+                                    android:insetBottom="0dp"
+                                    android:minWidth="48dp"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="@string/btn_remove" />
+                            </LinearLayout>
 
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/button_remove_col"
-                            style="?attr/materialButtonOutlinedStyle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:text="@string/btn_remove" />
-                    </LinearLayout>
+                            <LinearLayout
+                                android:id="@+id/column_controls_group"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="14dp"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:text="@string/label_columns" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/button_add_col"
+                                    style="?attr/materialButtonOutlinedStyle"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="38dp"
+                                    android:insetTop="0dp"
+                                    android:insetBottom="0dp"
+                                    android:minWidth="48dp"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="@string/btn_add" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/button_remove_col"
+                                    style="?attr/materialButtonOutlinedStyle"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="38dp"
+                                    android:layout_marginStart="6dp"
+                                    android:insetTop="0dp"
+                                    android:insetBottom="0dp"
+                                    android:minWidth="48dp"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="@string/btn_remove" />
+                            </LinearLayout>
+                        </LinearLayout>
+                    </HorizontalScrollView>
 
                 </LinearLayout>
             </LinearLayout>

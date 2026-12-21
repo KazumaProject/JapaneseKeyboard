@@ -136,7 +136,7 @@ class SettingsLandscapeOptimizationRegressionTest {
             binding.navViewContainer.addView(inflated)
             val rail = (inflated as? NavigationBarView) ?: inflated.findViewById(R.id.nav_view)
             assertTrue("Landscape navigation view must be NavigationRailView", rail is NavigationRailView)
-            assertEquals(context.dpToPx(88), rail.layoutParams.width)
+            assertEquals(context.dpToPx(98), rail.layoutParams.width)
 
             val drawer = com.kazumaproject.markdownhelperkeyboard.setting_activity.navigation
                 .SettingsNavigationDrawer(context, SettingsNavigationStore(context)) {}
@@ -291,6 +291,10 @@ class SettingsLandscapeOptimizationRegressionTest {
         measureAndLayout(editorBinding.root, widthPx = widthPx, heightPx = heightPx)
         assertTrue(editorBinding.flickKeyboardView.width > 0)
         assertTrue(editorBinding.keyboardNameEdittext.width > 0)
+        assertTrue(
+            "Landscape KeyboardEditor row and column controls must sit side-by-side so buttons are not clipped at the bottom fold",
+            editorBinding.columnControlsGroup.left >= editorBinding.rowControlsGroup.right,
+        )
     }
 
     @Test
