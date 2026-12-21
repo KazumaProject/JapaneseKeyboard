@@ -319,6 +319,56 @@ class ImeCandidateLeftClippingRegressionTest {
         val firstView = recycler.findViewHolderForAdapterPosition(0)?.itemView
         assertNotNull("First zero-query candidate must be visible at position 0", firstView)
         assertEquals(recycler.paddingLeft, firstView!!.left)
+
+        // Round 3 check: Floating keyboard mode's suggestion strip must also snap back to position 0
+        // when updateMainCandidateStripAfterListUpdated() fires after an async differ commit.
+        val floatingBinding = com.kazumaproject.markdownhelperkeyboard.databinding
+            .FloatingKeyboardLayoutBinding.inflate(LayoutInflater.from(harness.context))
+        val floatingAdapter = SuggestionAdapter().apply {
+            submitContent(
+                CandidateStripContent.ZeroQuerySuggestions(
+                    candidates = (1..16).map { idx ->
+                        Candidate(
+                            string = "フローティング後続候補$idx",
+                            type = ZERO_QUERY_CANDIDATE_TYPE,
+                            length = 10u,
+                            score = idx,
+                        )
+                    },
+                    useNormalCandidateStyle = true,
+                    showToggle = false,
+                ),
+                InlineSuggestionStripState(),
+            )
+        }
+        floatingBinding.suggestionRecyclerView.layoutManager =
+            LinearLayoutManager(harness.context, LinearLayoutManager.HORIZONTAL, false)
+        floatingBinding.suggestionRecyclerView.adapter = floatingAdapter
+        val floatingContainer = FrameLayout(harness.context).apply {
+            addView(floatingBinding.root, FrameLayout.LayoutParams(260, 600))
+        }
+        fun layoutFloating() {
+            shadowOf(Looper.getMainLooper()).idle()
+            floatingContainer.measure(
+                View.MeasureSpec.makeMeasureSpec(260, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY),
+            )
+            floatingContainer.layout(0, 0, 260, 600)
+        }
+        layoutFloating()
+        floatingBinding.suggestionRecyclerView.scrollBy(220, 0)
+        layoutFloating()
+        assertTrue(floatingBinding.suggestionRecyclerView.computeHorizontalScrollOffset() > 0)
+
+        setField(harness.service, "isKeyboardFloatingMode", true)
+        setField(harness.service, "floatingKeyboardBinding", floatingBinding)
+        invokeMethod(harness.service, "updateMainCandidateStripAfterListUpdated")
+        layoutFloating()
+        val firstFloatingItem = floatingBinding.suggestionRecyclerView.findViewHolderForAdapterPosition(0)?.itemView
+        assertNotNull(firstFloatingItem)
+        assertEquals(floatingBinding.suggestionRecyclerView.paddingLeft, firstFloatingItem!!.left)
+        setField(harness.service, "floatingKeyboardBinding", null)
+        setField(harness.service, "isKeyboardFloatingMode", false)
     }
 
     @Test

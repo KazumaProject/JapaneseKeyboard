@@ -31676,7 +31676,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun updateMainCandidateStripAfterListUpdated() {
         assertMainThread("updateMainCandidateStripAfterListUpdated")
-        if (isKeyboardFloatingMode == true && !floatingCandidateSurfaceActive) return
+        if (isKeyboardFloatingMode == true && !floatingCandidateSurfaceActive) {
+            scrollSuggestionStripToStart(floatingKeyboardBinding?.suggestionRecyclerView)
+            return
+        }
         val binding = mainLayoutBinding ?: return
         measureDebugSection("IMEService.updateMainCandidateStripAfterListUpdated") {
             measureDebugSection("IMEService.scrollToPosition0") {
