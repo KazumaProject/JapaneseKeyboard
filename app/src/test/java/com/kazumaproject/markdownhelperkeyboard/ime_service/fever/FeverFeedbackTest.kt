@@ -79,5 +79,30 @@ class FeverFeedbackTest {
         assertTrue(files.none(File::exists))
     }
 
+    @Test fun api31PayloadsUseUsageTouchAndPlayAndCancelCleanly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val audio = context.getSystemService(AudioManager::class.java)
+        audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        val payloadsClass = Class.forName(
+            "com.kazumaproject.markdownhelperkeyboard.ime_service.fever.FeverFeedback\$Api31Payloads"
+        )
+        val attrs = payloadsClass.getDeclaredField("touchAttributes").apply { isAccessible = true }
+            .get(null) as android.os.VibrationAttributes
+        assertEquals(android.os.VibrationAttributes.USAGE_TOUCH, attrs.usage)
+
+        val feedback = FeverFeedback(context)
+        try {
+            feedback.playEvent(FeverEvent(3), FeverSettings(sound = false, vibration = true), true)
+            feedback.playEvent(
+                FeverEvent(10, FeverAward.JACKPOT),
+                FeverSettings(sound = false, vibration = true),
+                true,
+            )
+            feedback.stop()
+        } finally {
+            feedback.release()
+        }
+    }
+
     private fun field(target: Any, name: String): Any? = target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
 }

@@ -56,15 +56,11 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.CombinedVibration
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.ResultReceiver
 import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -360,6 +356,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHalf
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.toFullWidth
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHiraganaWithSymbols
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isPassword
+import com.kazumaproject.markdownhelperkeyboard.ime_service.feedback.KeyVibrationFeedbackController
 import com.kazumaproject.markdownhelperkeyboard.ime_service.feedback.VibrationFeedbackMoment
 import com.kazumaproject.markdownhelperkeyboard.ime_service.feedback.VibrationTimingPolicy
 import com.kazumaproject.markdownhelperkeyboard.ime_service.floating_view.BubbleTextView
@@ -1386,7 +1383,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (key == null || key.startsWith(com.kazumaproject.markdownhelperkeyboard.sumire_popup.SumirePopupRepository.PREFIX)) {
                 runOnMainThread { refreshSumireLayouts(hiraganaOnly = true) }
             }
-            if (key != null && key in runtimeInputPreferenceKeys) {
+            if (key == null || key in runtimeInputPreferenceKeys) {
                 runOnMainThread {
                     syncRuntimeInputPreferences()
                 }
@@ -4550,6 +4547,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             it.binding.keyboardViewFloating.cancelTenKeyScope()
             it.binding.floatingSymbolKeyboard.release()
+            it.binding.voiceViewFloating.listener = null
+            it.binding.morseViewFloating.clearCallbacks()
             it.adapter.release()
         }
         floatingKeyboardBinding = savedSingleFloatingBinding
@@ -6235,6 +6234,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
         isVibration = appPreference.vibration_preference ?: true
         vibrationTimingStr = appPreference.vibration_timing_preference ?: "both"
+        syncVoiceKeyboardVibrationEnabled()
         isKeySoundEnabled = appPreference.key_sound_preference ?: false
         keySoundVolumePercent =
             (appPreference.key_sound_volume_percent_preference ?: 0).coerceIn(0, 100)
@@ -6607,6 +6607,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         userDictionaryPrefixMatchNumber = preferences.userDictionaryPrefixMatchNumber
         isVibration = preferences.isVibration
         vibrationTimingStr = preferences.vibrationTimingStr
+        syncVoiceKeyboardVibrationEnabled()
         isKeySoundEnabled = preferences.isKeySoundEnabled
         keySoundVolumePercent = preferences.keySoundVolumePercent
         sumireInputKeyType = preferences.sumireInputKeyType
@@ -8442,6 +8443,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearZeroQueryAllState(refresh = false)
         // The input view can restart without onStartInput() after returning from settings.
         // Re-read preferences that may change while the existing input session is retained.
+        keyVibrationFeedbackController.invalidateSnapshotCache()
         syncRuntimeInputPreferences()
         mainLayoutBinding?.morseViewOrNull?.let(::configureMorseView)
         floatingKeyboardBinding?.morseViewFloating?.let(::configureMorseView)
@@ -11747,6 +11749,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 .CupertinoClassicCandidateChrome.restoreTabs(candidateTabLayout)
             keyboardViewOrNull?.cancelTenKeyScope()
             keyboardSymbolViewOrNull?.release()
+            voiceViewOrNull?.listener = null
+            morseViewOrNull?.clearCallbacks()
             ViewCompat.setOnApplyWindowInsetsListener(root, null)
             root.fallbackTouchTargetProvider = null
         }
@@ -11757,6 +11761,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             candidatesRowView.layoutManager = null
             keyboardViewFloating.cancelTenKeyScope()
             floatingSymbolKeyboard.release()
+            voiceViewFloating.listener = null
+            morseViewFloating.clearCallbacks()
             (root as? InkTouchDispatchFrameLayout)?.inputDispatchObserver = null
         }
         lastSuggestionLayoutKey = null
@@ -16567,6 +16573,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         view.inputAllowed = { !isKeyboardLayoutEditModeActive() }
         view.onInteraction = { activateSplitView(view); view.refreshGuide() }
+        view.onVibrate = {
+            if (!isKeyboardLayoutEditModeActive()) {
+                dispatchKeyVibration()
+            }
+            true
+        }
         view.onMapSelected = { id ->
             if (keyboardTrialTarget == null) preferences.selectedMapId = id
             setCurrentInputModeForSession(if (id == MorsePresets.ENGLISH) InputMode.ModeEnglish else InputMode.ModeJapanese)
@@ -17014,6 +17026,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 showResolvedKeyboard(target)
                 mainLayoutBinding?.let(::setKeyboardSizeSwitchKeyboard)
             }
+
+            override fun onPerformHapticFeedback(feedbackConstant: Int): Boolean {
+                vibrate()
+                return true
+            }
         }
         renderVoiceKeyboardView(view, resolveVoiceInputPalette())
     }
@@ -17265,7 +17282,25 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun allVoiceKeyboardViews(): List<VoiceKeyboardView> {
+        return (
+            listOfNotNull(
+                mainLayoutBinding?.voiceViewOrNull,
+                floatingKeyboardBinding?.voiceViewFloating,
+                savedSingleFloatingBinding?.voiceViewFloating,
+            ) + splitInputs.values.map { it.binding.voiceViewFloating }
+            ).distinct()
+    }
+
+    private fun syncVoiceKeyboardVibrationEnabled() {
+        val enabled = isVibration != false
+        allVoiceKeyboardViews().forEach { view ->
+            view.setKeyVibrationEnabled(enabled)
+        }
+    }
+
     private fun applyVoiceKeyboardPreferences(view: VoiceKeyboardView) {
+        view.setKeyVibrationEnabled(isVibration != false)
         view.setDeleteLeftFlickEnabled(isDeleteLeftFlickPreference ?: true)
         view.setDeleteUpFlickEnabled(isDeleteUpFlickPreference ?: true)
         view.setDeleteDownFlickEnabled(isDeleteDownFlickPreference ?: true)
@@ -17293,10 +17328,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         palette: VoiceInputPalette = resolveVoiceInputPalette(),
     ) {
         val state = buildVoiceKeyboardRenderState()
-        listOfNotNull(
-            mainLayoutBinding?.voiceViewOrNull,
-            floatingKeyboardBinding?.voiceViewFloating,
-        ).distinct().forEach { view ->
+        allVoiceKeyboardViews().forEach { view ->
             view.applyPalette(palette)
             applyVoiceKeyboardPreferences(view)
             view.render(state)
@@ -41433,15 +41465,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private val vibratorManager by lazy {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-        } else null
-    }
-    private val vibrator by lazy {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        } else null
+    private val keyVibrationFeedbackController by lazy {
+        KeyVibrationFeedbackController(this)
     }
     private val audioManager by lazy {
         getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -41481,22 +41506,27 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun resolveAttachedImeWindowRootView(): View? {
+        if (serviceDestroyed) return null
+        mainLayoutBinding?.root?.takeIf { it.isAttachedToWindow }?.let { return it }
+        return runCatching {
+            window?.window?.peekDecorView()?.takeIf { it.isAttachedToWindow }
+        }.getOrNull()
+    }
+
+    private fun dispatchKeyVibration() {
+        if (serviceDestroyed) return
+        keyVibrationFeedbackController.vibrateKey(
+            imeWindowViewProvider = ::resolveAttachedImeWindowRootView,
+            postBackground = ::postKeyFeedback,
+            runOnMain = ::runOnMainThread,
+        )
+    }
+
     private fun vibrate() {
         if (isKeyboardLayoutEditModeActive()) return
         if (isVibration == false) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vm = vibratorManager ?: return
-            postKeyFeedback {
-                val vibrationEffect = VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
-                val combinedVibration = CombinedVibration.createParallel(vibrationEffect)
-                vm.vibrate(combinedVibration)
-            }
-        } else {
-            val v = vibrator ?: return
-            postKeyFeedback {
-                @Suppress("DEPRECATION") v.vibrate(2)
-            }
-        }
+        dispatchKeyVibration()
     }
 
     private fun handleKeyPressFeedback(keySoundType: KeySoundType) {

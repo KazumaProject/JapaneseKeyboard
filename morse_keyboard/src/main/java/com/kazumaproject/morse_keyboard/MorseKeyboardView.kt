@@ -57,6 +57,7 @@ class MorseKeyboardView @JvmOverloads constructor(baseContext: Context, attrs: A
     var onControlMove: ((MorseControl, Int) -> Unit)? = null
     var onControlSwap: ((MorseControl, MorseControl) -> Unit)? = null
     var onMapSelected: (String) -> Unit = {}
+    var onVibrate: (() -> Boolean)? = null
     private var maps = MorsePresets.maps(resources.configuration.locales[0].language == "ja")
     private var settings = MorseSettings()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -104,7 +105,11 @@ class MorseKeyboardView @JvmOverloads constructor(baseContext: Context, attrs: A
         onOutput(output).also { accepted -> if (accepted) markGuideDecoded() }
     }, onPattern = { updatePreview() }, onTone = { on ->
         tone.set(on, settings)
-        if (on && settings.vibration) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (on && settings.vibration) {
+            if (onVibrate?.invoke() != true) {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            }
+        }
     })
 
     val signal: String get() = engine.pattern
@@ -592,6 +597,23 @@ class MorseKeyboardView @JvmOverloads constructor(baseContext: Context, attrs: A
         super.onVisibilityChanged(changedView, visibility)
         if (visibility != VISIBLE && ready) cancelInput()
     }
+    fun clearCallbacks() {
+        cancelInput()
+        guideAnchor = null
+        guideAvoidView = { null }
+        guideAllowed = { false }
+        onDeleteRepeat = {}
+        inputAllowed = { true }
+        onOutput = { false }
+        onCommand = {}
+        onInteraction = {}
+        onControlSelected = null
+        onControlMove = null
+        onControlSwap = null
+        onMapSelected = {}
+        onVibrate = null
+    }
+
     override fun onDetachedFromWindow() { cancelInput(); super.onDetachedFromWindow() }
     private fun localString(id: Int) = localizedMorseContext(context).getString(id)
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()

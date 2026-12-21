@@ -352,6 +352,7 @@
 
     <string name="vibration_title">バイブレーションの有無</string>
     <string name="vibration_summary_on">キーをタップすると振動します</string>
+    <string name="vibration_summary_on_suppressed_by_system">キーをタップすると振動します（※端末のバイブレーション設定またはバッテリーセーバーにより抑制されています）</string>
     <string name="vibration_summary_off">キーをタップしても振動しません</string>
     <string name="vibration_timing_title">バイブレーションのタイミング</string>
     <string name="vibration_timing_summary">バイブレーションを発生させるタイミングを選択</string>

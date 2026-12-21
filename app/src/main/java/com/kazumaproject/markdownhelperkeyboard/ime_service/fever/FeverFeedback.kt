@@ -5,15 +5,36 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
 import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
+import android.os.CombinedVibration
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.annotation.RequiresApi
 import java.io.File
 
 internal class FeverFeedback(context: Context) {
     private val audio = context.getSystemService(AudioManager::class.java)
-    private val vibrator = context.getSystemService(Vibrator::class.java)
+    private val vibratorManager: VibratorManager? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(VibratorManager::class.java)
+        } else {
+            null
+        }
+    private val vibrator: Vibrator? =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            context.getSystemService(Vibrator::class.java)
+        } else {
+            null
+        }
+    private val hapticAudioAttributes: AudioAttributes by lazy {
+        AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+    }
     private val pool = SoundPool.Builder().setMaxStreams(3).setAudioAttributes(AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
     private val ready = mutableSetOf<Int>()
@@ -73,23 +94,102 @@ internal class FeverFeedback(context: Context) {
                 }
             }
         }
-        if (settings.vibration && vibrationAllowed && audio.ringerMode != AudioManager.RINGER_MODE_SILENT && vibrator?.hasVibrator() == true) {
+        if (settings.vibration && vibrationAllowed && audio.ringerMode != AudioManager.RINGER_MODE_SILENT && hasHardwareVibrator()) {
             if (event.award != null) {
-                val timings = longArrayOf(0, 8, 145, 22, 280, 12)
-                if (Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createWaveform(timings, intArrayOf(0, 70, 0, 180, 0, 100), -1))
-                else @Suppress("DEPRECATION") vibrator.vibrate(timings, -1)
+                vibrateAward()
             } else if (event.cue == null) {
-                if (Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createOneShot(5, 55))
-                else @Suppress("DEPRECATION") vibrator.vibrate(5)
+                vibrateComboTap()
             }
         }
     }
+
+    private fun hasHardwareVibrator(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            vibratorManager?.defaultVibrator?.hasVibrator() == true
+        } else {
+            vibrator?.hasVibrator() == true
+        }
+    }
+
+    private fun vibrateAward() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            vibratorManager?.let(Api31Payloads::vibrateAward)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vibrator?.let { Api26Payloads.vibrateAward(it, hapticAudioAttributes) }
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator?.vibrate(AWARD_TIMINGS, -1, hapticAudioAttributes)
+        }
+    }
+
+    private fun vibrateComboTap() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            vibratorManager?.let(Api31Payloads::vibrateComboTap)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vibrator?.let { Api26Payloads.vibrateComboTap(it, hapticAudioAttributes) }
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator?.vibrate(COMBO_TAP_DURATION_MS, hapticAudioAttributes)
+        }
+    }
+
     fun stop() {
         accents.forEach(handler::removeCallbacks); accents.clear()
-        streams.forEach(pool::stop); streams.clear(); vibrator?.cancel()
+        streams.forEach(pool::stop); streams.clear()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            vibratorManager?.cancel()
+        } else {
+            vibrator?.cancel()
+        }
     }
     fun release() {
         released = true; stop(); pool.release(); ready.clear()
         pendingFiles.values.forEach(File::delete); pendingFiles.clear()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private object Api31Payloads {
+        private val touchAttributes: VibrationAttributes = VibrationAttributes.Builder()
+            .setUsage(VibrationAttributes.USAGE_TOUCH)
+            .build()
+        private val awardCombined: CombinedVibration = CombinedVibration.createParallel(
+            VibrationEffect.createWaveform(AWARD_TIMINGS, AWARD_AMPLITUDES, -1)
+        )
+        private val comboTapCombined: CombinedVibration = CombinedVibration.createParallel(
+            VibrationEffect.createOneShot(COMBO_TAP_DURATION_MS, COMBO_TAP_AMPLITUDE)
+        )
+
+        fun vibrateAward(vm: VibratorManager) {
+            vm.vibrate(awardCombined, touchAttributes)
+        }
+
+        fun vibrateComboTap(vm: VibratorManager) {
+            vm.vibrate(comboTapCombined, touchAttributes)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private object Api26Payloads {
+        private val awardEffect: VibrationEffect =
+            VibrationEffect.createWaveform(AWARD_TIMINGS, AWARD_AMPLITUDES, -1)
+        private val comboTapEffect: VibrationEffect =
+            VibrationEffect.createOneShot(COMBO_TAP_DURATION_MS, COMBO_TAP_AMPLITUDE)
+
+        fun vibrateAward(vibrator: Vibrator, attrs: AudioAttributes) {
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(awardEffect, attrs)
+        }
+
+        fun vibrateComboTap(vibrator: Vibrator, attrs: AudioAttributes) {
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(comboTapEffect, attrs)
+        }
+    }
+
+    companion object {
+        private val AWARD_TIMINGS = longArrayOf(0, 8, 145, 22, 280, 12)
+        private val AWARD_AMPLITUDES = intArrayOf(0, 70, 0, 180, 0, 100)
+        private const val COMBO_TAP_DURATION_MS = 5L
+        private const val COMBO_TAP_AMPLITUDE = 55
     }
 }
