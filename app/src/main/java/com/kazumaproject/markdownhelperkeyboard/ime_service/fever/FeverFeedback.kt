@@ -16,16 +16,17 @@ import androidx.annotation.RequiresApi
 import java.io.File
 
 internal class FeverFeedback(context: Context) {
-    private val audio = context.getSystemService(AudioManager::class.java)
+    private val appContext: Context = context.applicationContext ?: context
+    private val audio: AudioManager? = appContext.getSystemService(AudioManager::class.java)
     private val vibratorManager: VibratorManager? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            context.getSystemService(VibratorManager::class.java)
+            appContext.getSystemService(VibratorManager::class.java)
         } else {
             null
         }
     private val vibrator: Vibrator? =
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            context.getSystemService(Vibrator::class.java)
+            appContext.getSystemService(Vibrator::class.java)
         } else {
             null
         }
@@ -54,7 +55,7 @@ internal class FeverFeedback(context: Context) {
         fun load(sample: FeverSoundSample): Int {
             // SoundPool decodes files asynchronously. Keep only a private temporary WAV until
             // decoding completes, then retain the decoded sample in memory for this session.
-            val file = try { File.createTempFile("fever-", ".wav", context.cacheDir) }
+            val file = try { File.createTempFile("fever-", ".wav", appContext.cacheDir) }
                 catch (_: java.io.IOException) { return 0 }
             return try {
                 file.outputStream().buffered().use(sample::writeWave)
@@ -73,7 +74,7 @@ internal class FeverFeedback(context: Context) {
     fun playEvent(event: FeverEvent, settings: FeverSettings, vibrationAllowed: Boolean) {
         val volume = settings.volume.coerceIn(0, 100) / 100f
         fun sound(sample: Int, gain: Float, pitch: Float) {
-            if (released || sample !in ready || audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+            if (released || sample !in ready || audio?.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
             if (streams.size >= 3) pool.stop(streams.removeAt(0))
             streams.add(pool.play(sample, volume * gain, volume * gain, 1, 0, pitch))
         }
@@ -94,7 +95,7 @@ internal class FeverFeedback(context: Context) {
                 }
             }
         }
-        if (settings.vibration && vibrationAllowed && audio.ringerMode != AudioManager.RINGER_MODE_SILENT && hasHardwareVibrator()) {
+        if (settings.vibration && vibrationAllowed && audio != null && audio.ringerMode != AudioManager.RINGER_MODE_SILENT && hasHardwareVibrator()) {
             if (event.award != null) {
                 vibrateAward()
             } else if (event.cue == null) {

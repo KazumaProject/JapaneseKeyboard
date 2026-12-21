@@ -374,6 +374,12 @@ class ImeServiceInvariantContractTest {
                 teardownBody.contains("morseViewFloating.clearCallbacks()"),
         )
 
+        val onWindowShownBody = extractFunctionBody(imeSource, "override fun onWindowShown()")
+        assertTrue(
+            "onWindowShown must invalidate keyVibrationFeedbackController snapshot cache for Quick Settings changes",
+            onWindowShownBody.contains("keyVibrationFeedbackController.invalidateSnapshotCache()"),
+        )
+
         val stopSplitBody = extractFunctionBody(imeSource, "private fun stopSplitKeyboard(")
         assertTrue(
             "stopSplitKeyboard must clear split voiceView listeners and morseView callbacks",

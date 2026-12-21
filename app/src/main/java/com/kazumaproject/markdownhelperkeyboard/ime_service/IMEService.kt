@@ -8821,6 +8821,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun onWindowShown() {
         super.onWindowShown()
+        keyVibrationFeedbackController.invalidateSnapshotCache()
         cancelIdleMemoryReleaseAndPrewarm()
         if (!hasLoadedClipboardPreviewSnapshot) {
             refreshClipboardPreviewSnapshot()
@@ -11764,6 +11765,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             voiceViewFloating.listener = null
             morseViewFloating.clearCallbacks()
             (root as? InkTouchDispatchFrameLayout)?.inputDispatchObserver = null
+        }
+        if (savedSingleFloatingBinding != null && savedSingleFloatingBinding !== floating) {
+            savedSingleFloatingBinding?.apply {
+                voiceViewFloating.listener = null
+                morseViewFloating.clearCallbacks()
+            }
         }
         lastSuggestionLayoutKey = null
         mainSuggestionGridSpacingDecoration = null

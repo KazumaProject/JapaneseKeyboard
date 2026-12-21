@@ -104,5 +104,29 @@ class FeverFeedbackTest {
         }
     }
 
+    @Test fun doesNotRetainCallerContextInSystemServices() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val (feedback, wrapperRef) = createWithTransientContext(appContext)
+        try {
+            repeat(8) {
+                if (wrapperRef.get() == null) return@repeat
+                System.gc()
+                System.runFinalization()
+                Thread.sleep(15)
+            }
+            assertNull("FeverFeedback must scope system services to applicationContext", wrapperRef.get())
+        } finally {
+            feedback.release()
+        }
+    }
+
+    private fun createWithTransientContext(
+        appContext: Context,
+    ): Pair<FeverFeedback, java.lang.ref.WeakReference<Context>> {
+        val wrapper = object : android.content.ContextWrapper(appContext) {}
+        val ref = java.lang.ref.WeakReference<Context>(wrapper)
+        return FeverFeedback(wrapper) to ref
+    }
+
     private fun field(target: Any, name: String): Any? = target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
 }
