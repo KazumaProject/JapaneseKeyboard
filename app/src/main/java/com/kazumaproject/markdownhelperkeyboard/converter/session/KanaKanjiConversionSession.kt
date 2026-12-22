@@ -195,23 +195,34 @@ class KanaKanjiConversionSession(
     suspend fun queryBest1LivePreview(request: KanaKanjiQueryRequest): Candidate? = mutex.withLock {
         currentCoroutineContext().ensureActive()
         if (closed) return@withLock null
-        engine.queryBest1LivePreview(
-            input = request.input,
-            incrementalSessionState = incrementalState,
-            userDictionaryRepository = request.userDictionaryRepository,
-            learnRepository = request.learnRepository,
-            learningStrength = request.learningStrength,
-            enabledDictionaryCategories = request.enabledDictionaryCategories,
-            isOmissionSearchEnable = request.omissionSearchEnabled,
-            enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
-            typoCorrectionOffsetScore = request.typoCorrectionOffsetScore,
-            omissionSearchOffsetScore = request.omissionSearchOffsetScore,
-            beamWidth = request.beamWidth,
-            bunsetsuSeparation = request.bunsetsuSeparation,
-            predictionConfig = request.predictionConfig,
-            spatialPriors = request.spatialPriors,
-            expectedRevision = request.expectedRevision,
-        )
+        for (attempt in 0..1) {
+            try {
+                return@withLock engine.queryBest1LivePreview(
+                    input = request.input,
+                    incrementalSessionState = incrementalState,
+                    userDictionaryRepository = request.userDictionaryRepository,
+                    learnRepository = request.learnRepository,
+                    learningStrength = request.learningStrength,
+                    enabledDictionaryCategories = request.enabledDictionaryCategories,
+                    isOmissionSearchEnable = request.omissionSearchEnabled,
+                    enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
+                    typoCorrectionOffsetScore = request.typoCorrectionOffsetScore,
+                    omissionSearchOffsetScore = request.omissionSearchOffsetScore,
+                    beamWidth = request.beamWidth,
+                    bunsetsuSeparation = request.bunsetsuSeparation,
+                    predictionConfig = request.predictionConfig,
+                    spatialPriors = request.spatialPriors,
+                    expectedRevision = request.expectedRevision,
+                )
+            } catch (_: com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix.DictionaryReloadedException) {
+                incrementalState?.reset()
+                currentCoroutineContext().ensureActive()
+                if (closed || attempt >= 1) {
+                    return@withLock null
+                }
+            }
+        }
+        null
     }
 
     internal fun setAfterForwardDpForTest(callback: (() -> Unit)?) {
@@ -279,20 +290,21 @@ class KanaKanjiConversionSession(
                 )
                 incrementalState?.commitQueryTransaction()
                 return@withLock composedResult
-            } catch (cancellation: CancellationException) {
-                // A completed graph has its own staged commit. Keep that newest frontier when only the
-                // later path search was cancelled; an incomplete append still rolls back entirely.
-                incrementalState?.rollbackQueryTransaction()
-                throw cancellation
             } catch (reloaded: com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix.DictionaryReloadedException) {
                 // Dictionary override swapped the ConnectionMatrix mid-query without cancelling the
                 // caller coroutine: reset incremental state and retry once against the new snapshot.
+                // Must precede catch (CancellationException) since DictionaryReloadedException extends it.
                 incrementalState?.reset()
                 currentCoroutineContext().ensureActive()
                 if (closed || attempt >= 1) {
                     throw reloaded
                 }
                 attempt++
+            } catch (cancellation: CancellationException) {
+                // A completed graph has its own staged commit. Keep that newest frontier when only the
+                // later path search was cancelled; an incomplete append still rolls back entirely.
+                incrementalState?.rollbackQueryTransaction()
+                throw cancellation
             } catch (throwable: Throwable) {
                 // Unexpected engine/repository failures may violate invariants outside the tracked
                 // append delta. Prefer a clean rebuild for those rare failures.

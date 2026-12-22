@@ -441,6 +441,14 @@ object ConverterNativeBridge {
         var released: Boolean = false
     }
 
+    internal class SessionHandleRef(
+        owner: NativeResidentSession,
+        val handle: Long,
+        queue: ReferenceQueue<NativeResidentSession>,
+    ) : WeakReference<NativeResidentSession>(owner, queue) {
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
+    }
+
     private class CachedDictHandle(
         val tokenArray: TokenArray,
         val tangoTrie: LOUDS,
@@ -463,6 +471,8 @@ object ConverterNativeBridge {
     private val ownedHandleLock = Any()
     private val ownedHandleRefQueue = ReferenceQueue<Any>()
     private val liveOwnedHandleRefs = HashSet<OwnedNativeHandleRef>()
+    private val sessionHandleRefQueue = ReferenceQueue<NativeResidentSession>()
+    private val liveSessionHandleRefs = HashSet<SessionHandleRef>()
     private val systemDictMmapOpeners = WeakHashMap<LOUDSWithTermId, () -> Long>()
     private val retiredSystemDicts = java.util.Collections.newSetFromMap(WeakHashMap<LOUDSWithTermId, Boolean>())
     internal class Kds2LiveInfo(
@@ -743,7 +753,71 @@ object ConverterNativeBridge {
         return true
     }
 
+    private fun trackSessionHandle(owner: NativeResidentSession, handle: Long): SessionHandleRef? {
+        if (handle == 0L) return null
+        return synchronized(ownedHandleLock) {
+            SessionHandleRef(owner, handle, sessionHandleRefQueue).also {
+                liveSessionHandleRefs.add(it)
+            }
+        }
+    }
+
+    private fun releaseSessionHandleDirect(ref: SessionHandleRef?): Boolean {
+        if (ref == null) return false
+        synchronized(ownedHandleLock) {
+            liveSessionHandleRefs.remove(ref)
+        }
+        ref.clear()
+        if (!ref.released.compareAndSet(false, true) || ref.handle == 0L) return false
+        if (loaded) {
+            runCatching { nativeReleaseConversionSession(ref.handle) }
+        }
+        return true
+    }
+
+    internal fun drainExpiredSessionHandles(fullScan: Boolean = false): Int {
+        val expired = synchronized(ownedHandleLock) {
+            val toFree = ArrayList<SessionHandleRef>()
+            while (true) {
+                val ref = sessionHandleRefQueue.poll() as? SessionHandleRef ?: break
+                liveSessionHandleRefs.remove(ref)
+                if (!ref.released.get() && ref.handle != 0L) {
+                    toFree.add(ref)
+                }
+            }
+            if (fullScan && liveSessionHandleRefs.isNotEmpty()) {
+                val it = liveSessionHandleRefs.iterator()
+                while (it.hasNext()) {
+                    val ref = it.next()
+                    if (ref.get() == null) {
+                        it.remove()
+                        if (!ref.released.get() && ref.handle != 0L) {
+                            toFree.add(ref)
+                        }
+                    }
+                }
+            }
+            toFree
+        }
+        if (expired.isEmpty()) return 0
+        var released = 0
+        for (ref in expired) {
+            ref.clear()
+            if (ref.released.compareAndSet(false, true) && ref.handle != 0L) {
+                if (loaded) {
+                    runCatching { nativeReleaseConversionSession(ref.handle) }
+                }
+                released++
+            }
+        }
+        return released
+    }
+
+    internal fun liveSessionHandleCountForTest(): Int =
+        synchronized(ownedHandleLock) { liveSessionHandleRefs.count { !it.released.get() } }
+
     private fun drainExpiredOwnedNativeHandlesLocked(): Int {
+        val sessionReleased = drainExpiredSessionHandles(fullScan = true)
         val expired = synchronized(ownedHandleLock) {
             val toFree = ArrayList<OwnedNativeHandleRef>()
             while (true) {
@@ -765,8 +839,8 @@ object ConverterNativeBridge {
             }
             toFree
         }
-        if (expired.isEmpty()) return 0
-        var released = 0
+        if (expired.isEmpty()) return sessionReleased
+        var released = sessionReleased
         systemDictGeneration.incrementAndGet()
         for (ref in expired) {
             if (releaseOwnedHandleRefLocked(ref)) {
@@ -849,8 +923,10 @@ object ConverterNativeBridge {
         }
     }
 
-    internal fun drainExpiredSystemDictHandlesForTest(): Int =
-        systemDictLock.write { drainExpiredSystemDictHandlesLocked() }
+    internal fun drainExpiredSystemDictHandlesForTest(): Int {
+        val sessions = drainExpiredSessionHandles(fullScan = true)
+        return sessions + systemDictLock.write { drainExpiredSystemDictHandlesLocked() }
+    }
 
     internal fun liveSystemDictHandleCountForTest(): Int =
         systemDictLock.read { liveSystemDictRefs.size }
@@ -1454,6 +1530,7 @@ object ConverterNativeBridge {
         // Strict lock order: mutatorLock -> handleLock -> systemDictLock -> systemDictMapLock.
         private val mutatorLock = Any()
         private val handleLock = ReentrantReadWriteLock()
+        private var sessionHandleRef: SessionHandleRef? = trackSessionHandle(this, handle)
 
         val isValid: Boolean
             get() = handle != 0L && isAvailable && systemDictGeneration.get() == dictGeneration
@@ -2353,9 +2430,13 @@ object ConverterNativeBridge {
             setCancelRevision(Long.MAX_VALUE)
             synchronized(mutatorLock) {
                 handleLock.write {
+                    val ref = sessionHandleRef
+                    sessionHandleRef = null
                     val h = handle
                     handle = 0L
-                    if (h != 0L && loaded) {
+                    if (ref != null) {
+                        releaseSessionHandleDirect(ref)
+                    } else if (h != 0L && loaded) {
                         nativeReleaseConversionSession(h)
                     }
                 }
@@ -2385,6 +2466,7 @@ object ConverterNativeBridge {
         mozcSegmenter: com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter? = null,
     ): NativeResidentSession? {
         if (!isAvailable || connectionMatrix.isNativeHandleReleased) return null
+        drainExpiredSessionHandles(fullScan = false)
         val dictHandle = getOrCreateSystemDictionaryHandle(
             yomiTrie = yomiTrie,
             tangoTrie = tangoTrie,

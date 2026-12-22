@@ -7,7 +7,7 @@ import java.nio.ByteOrder
 import kotlin.math.sqrt
 
 object ConnectionMatrix {
-    class DictionaryReloadedException(message: String) : RuntimeException(message)
+    class DictionaryReloadedException(message: String) : java.util.concurrent.CancellationException(message)
 
     interface CostTable {
         val matrixSize: Int

@@ -1087,4 +1087,84 @@ class NativeConversionMemoryLeakRegressionTest {
             store.removeAllOverrides()
         }
     }
+
+    private fun allocateTransientEngineAndAbandonedSession(
+        userDict: UserDictionaryRepository,
+        baselineSessions: Int,
+    ): Pair<WeakReference<KanaKanjiEngine>, WeakReference<ConverterNativeBridge.NativeResidentSession>> = runBlocking {
+        val transientEngine = TestEngineFactory.create()
+        val weakEngineRef = WeakReference(transientEngine)
+
+        // 1. Stateless query allocates a NativeResidentSession inside statelessScratchSessions
+        val statelessCands = transientEngine.getCandidates(
+            input = "きょうは",
+            n = 4,
+            userDictionaryRepository = userDict,
+            learnRepository = null,
+            isOmissionSearchEnable = false,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+        )
+        assertTrue(statelessCands.isNotEmpty())
+
+        // 2. Stateful IncrementalSessionState intentionally abandoned WITHOUT calling close()
+        val abandonedState = transientEngine.createIncrementalSessionState()
+        val statefulCands = transientEngine.getCandidates(
+            input = "あしたも",
+            n = 4,
+            userDictionaryRepository = userDict,
+            learnRepository = null,
+            isOmissionSearchEnable = false,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+            incrementalSessionState = abandonedState,
+        )
+        assertTrue(statefulCands.isNotEmpty())
+        val resField = KanaKanjiEngine.IncrementalSessionState::class.java
+            .getDeclaredField("residentSession")
+            .apply { isAccessible = true }
+        val weakSessionRef = WeakReference(resField.get(abandonedState) as ConverterNativeBridge.NativeResidentSession)
+
+        assertTrue(
+            "Expected >= 2 newly allocated native resident sessions before GC",
+            ConverterNativeBridge.liveSessionHandleCountForTest() >= baselineSessions + 2,
+        )
+        weakEngineRef to weakSessionRef
+    }
+
+    @Test
+    fun unclosedEngineStatelessScratchAndUnclosedSessionStateReclaimNativeSessionsOnGc() {
+        assumeTrue("Host libconverter_native not built", ConverterNativeBridge.isAvailable)
+
+        repeat(4) {
+            System.gc()
+            Thread.sleep(15)
+        }
+        ConverterNativeBridge.drainExpiredSystemDictHandlesForTest()
+        val baselineSessions = ConverterNativeBridge.liveSessionHandleCountForTest()
+        val userDict = createFastEmptyUserDict()
+
+        val (weakEngineRef, weakSessionRef) =
+            allocateTransientEngineAndAbandonedSession(userDict, baselineSessions)
+
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (System.nanoTime() < deadline) {
+            System.gc()
+            Thread.sleep(20)
+            ConverterNativeBridge.drainExpiredSystemDictHandlesForTest()
+            if (weakEngineRef.get() == null &&
+                weakSessionRef.get() == null &&
+                ConverterNativeBridge.liveSessionHandleCountForTest() <= baselineSessions
+            ) {
+                break
+            }
+        }
+        assertTrue("Transient KanaKanjiEngine must be GC-reclaimable", weakEngineRef.get() == null)
+        assertTrue("Abandoned NativeResidentSession must be GC-reclaimable", weakSessionRef.get() == null)
+        assertEquals(
+            "All GC'd stateless scratch and abandoned NativeResidentSession C++ handles must be freed",
+            baselineSessions,
+            ConverterNativeBridge.liveSessionHandleCountForTest(),
+        )
+    }
 }

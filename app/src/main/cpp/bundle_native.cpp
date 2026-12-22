@@ -155,6 +155,7 @@ void NativeKdc1ClassifiedBundle::releaseMmap() {
     }
     mmap_addr_ = nullptr;
     mmap_len_ = 0;
+    std::memset(has_mapped_, 0, sizeof(has_mapped_));
 }
 
 bool NativeKdc1ClassifiedBundle::load(

@@ -1133,11 +1133,13 @@ class KanaKanjiEngine {
         dictionary: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary,
         singleState: ByteArray,
         pairMayMatchCache: HashMap<Long, Boolean>,
+        standaloneOnly: Boolean = false,
     ): Boolean {
         if (dictionary.ruleCount == 0 || realNodes.isEmpty()) return false
         if (realNodes.size == 1 && dictionary.matchesStandaloneNode(realNodes[0], originalInput)) {
             return true
         }
+        if (standaloneOnly) return false
         val size = realNodes.size
         for (i in 0 until size) {
             val n0 = realNodes[i]
@@ -1487,8 +1489,8 @@ class KanaKanjiEngine {
                                     realNodes.add(cached.second)
                                     nodeIds[localIdx] = cached.first
                                 } else {
-                                    val segYomi = if (segCount == 1 && sp >= 0 && ep <= input.length && sp <= ep) {
-                                        input.substring(sp, ep)
+                                    val segYomi = if (segCount == 1) {
+                                        yomi
                                     } else {
                                         ""
                                     }
@@ -1521,7 +1523,16 @@ class KanaKanjiEngine {
                             } else {
                                 ByteArray(nextUniqueNodeId)
                             }
-                            if (matchResidentSystemNgram(realNodes, nodeIds, input, sysNgram, stateBuf, pairMayMatchCache)) {
+                            if (matchResidentSystemNgram(
+                                    realNodes = realNodes,
+                                    nodeIds = nodeIds,
+                                    originalInput = input,
+                                    dictionary = sysNgram,
+                                    singleState = stateBuf,
+                                    pairMayMatchCache = pairMayMatchCache,
+                                    standaloneOnly = !bunsetsuSeparation,
+                                )
+                            ) {
                                 sysHit = true
                                 (systemNgramMatched as MutableSet<String>).add(surface)
                             }
@@ -3102,6 +3113,7 @@ class KanaKanjiEngine {
         )
         systemUserPredictionDictionary = dictionary
         systemUserDictGeneration.incrementAndGet()
+        closeAllStatelessScratchSessionStates()
         if (previousTrie != null) {
             com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
                 .releaseDictionaryResources(yomiTrie = previousTrie, connectionMatrix = null)

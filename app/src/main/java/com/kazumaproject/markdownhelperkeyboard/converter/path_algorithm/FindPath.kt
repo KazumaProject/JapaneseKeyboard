@@ -1332,7 +1332,7 @@ class FindPath(
         ) {
             val nativeCandidates = ConverterNativeBridge.withNativeReadLock {
                 if (connectionMatrix.isNativeHandleReleased) {
-                    throw java.util.concurrent.CancellationException(
+                    throw ConnectionMatrix.DictionaryReloadedException(
                         "ConnectionMatrix released during dictionary reload"
                     )
                 }
@@ -2655,7 +2655,7 @@ class FindPath(
         ) {
             val nativeBunsetsu = ConverterNativeBridge.withNativeReadLock {
                 if (connectionMatrix.isNativeHandleReleased) {
-                    throw java.util.concurrent.CancellationException(
+                    throw ConnectionMatrix.DictionaryReloadedException(
                         "ConnectionMatrix released during dictionary reload"
                     )
                 }

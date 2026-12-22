@@ -1344,6 +1344,28 @@ class UnifiedNativeDictionaryParityTest {
                 )
             }
 
+            // 1b. Exercise Kotlin SystemNgram post-filter fallback on resident results
+            //     (disableNativeSystemNgramForTest = true with n = 4 < 8): verifies 1-node
+            //     typo/omission yomi != input and standaloneOnly = !bunsetsuSeparation parity.
+            ConverterNativeBridge.disableNativeSystemNgramForTest = true
+            try {
+                for (q in listOf("きょう", "きよう", "わたし", "わだし", "きょうは")) {
+                    assertAllSixEntrypointsMatch(
+                        label = "round2-kotlin-sysngram-fallback",
+                        kotlinEngine = kotlinEngine,
+                        nativeEngine = nativeEngine,
+                        input = q,
+                        n = 4,
+                        userDict = tailSaturatedUserDict,
+                        omission = true,
+                        flickTypo = true,
+                        predictionConfig = PredictionConfig(japanesePredictionEnabled = false),
+                    )
+                }
+            } finally {
+                ConverterNativeBridge.disableNativeSystemNgramForTest = false
+            }
+
             // 2. Overridden SYSTEM dictionary (fd = -1, kds2Handle != 0L, hasMappedPos = false)
             //    + KDC1 classified dictionary enabled: KDC1 MUST still use zero-copy mmap via
             //    reader.loadBundledPosTable() and match pure Kotlin bit-exactly.
