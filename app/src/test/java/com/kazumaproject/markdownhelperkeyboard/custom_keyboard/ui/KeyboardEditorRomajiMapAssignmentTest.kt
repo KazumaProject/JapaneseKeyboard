@@ -104,6 +104,29 @@ class KeyboardEditorRomajiMapAssignmentTest {
         val staleState = plainState.copy(isRomaji = true, romajiMapId = 999L)
         applyKeyboardEditorRomajiMapSelector(binding, staleState, options)
         assertEquals(options.first().label, binding.romajiMapSpinner.text.toString())
+
+        // 4) Layout with SwitchRomajiEnglish assigned on longPressAction also reveals selector
+        val longPressSwitchLayout = KeyboardLayout(
+            keys = listOf(
+                KeyData(
+                    label = "Space",
+                    row = 0,
+                    column = 0,
+                    isFlickable = false,
+                    keyType = KeyType.NORMAL,
+                    isSpecialKey = true,
+                    keyId = "space-long-switch",
+                    action = KeyAction.Space,
+                    longPressAction = KeyAction.SwitchRomajiEnglish
+                )
+            ),
+            flickKeyMaps = emptyMap(),
+            columnCount = 1,
+            rowCount = 1,
+            isRomaji = false
+        )
+        applyKeyboardEditorRomajiMapSelector(binding, plainState.copy(layout = longPressSwitchLayout), options)
+        assertTrue(binding.romajiMapLayout.isVisible)
     }
 
     private fun awaitMainIdle(condition: () -> Boolean) {

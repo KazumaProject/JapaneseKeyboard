@@ -266,12 +266,17 @@ class CustomKeyboardRomajiMapPersistenceTest {
             assertEquals(mapOf("qa" to ("くぁ" to 2)), createdRenamedMap.mapData)
             assertFalse(createdRenamedMap.autoN)
 
-            // Re-importing the exact same backup reuses the existing "AZIK" map instead of creating duplicates
+            // Re-importing the exact same backup reuses both "AZIK" and the renamed "MyMap (1)"
+            // instead of proliferating "MyMap (2)", "MyMap (3)", etc.
             val secondParsed = (KeyboardLayoutJsonImporter.parse(exportedJson) as KeyboardLayoutImportResult.Success).layouts
             targetKbRepo.importLayouts(secondParsed)
-            assertEquals(1, targetRomajiRepo.getAllMapsOneShot().count { it.name == "AZIK" })
+            val mapsAfterSecondImport = targetRomajiRepo.getAllMapsOneShot()
+            assertEquals(1, mapsAfterSecondImport.count { it.name == "AZIK" })
+            assertEquals(1, mapsAfterSecondImport.count { it.name.startsWith("MyMap (") })
             val reimportedAzikLayout = targetKbRepo.getLayoutsNotFlow().first { it.name == "AzikLayoutA (1)" }
             assertEquals(importedAzikIdA, reimportedAzikLayout.romajiMapId)
+            val reimportedCollidingLayout = targetKbRepo.getLayoutsNotFlow().first { it.name == "CollidingMapLayout (1)" }
+            assertEquals(collidingAssignedId, reimportedCollidingLayout.romajiMapId)
         } finally {
             sourceDb.close()
             targetDb.close()

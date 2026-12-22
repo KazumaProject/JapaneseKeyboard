@@ -348,7 +348,7 @@ class KeyboardRepository internal constructor(
                 resolvedCustomCache[assigned]?.let { return it }
                 val existingMatch = knownMaps.firstOrNull { candidate ->
                     candidate.isDeletable &&
-                        candidate.name == assigned.name &&
+                        matchesImportedRomajiMapName(candidate.name, assigned.name) &&
                         candidate.mapData == assigned.mapData &&
                         candidate.autoSokuon == assigned.autoSokuon &&
                         candidate.autoN == assigned.autoN
@@ -381,6 +381,14 @@ class KeyboardRepository internal constructor(
                 insertedId
             }
         }
+    }
+
+    private fun matchesImportedRomajiMapName(candidateName: String, importedName: String): Boolean {
+        if (candidateName == importedName) return true
+        val prefix = "$importedName ("
+        if (!candidateName.startsWith(prefix) || !candidateName.endsWith(")")) return false
+        val numberPart = candidateName.substring(prefix.length, candidateName.length - 1)
+        return numberPart.toIntOrNull()?.let { it >= 1 } == true
     }
 
     private fun normalizeImportedLayoutName(layoutIndex: Int, rawName: String): String {

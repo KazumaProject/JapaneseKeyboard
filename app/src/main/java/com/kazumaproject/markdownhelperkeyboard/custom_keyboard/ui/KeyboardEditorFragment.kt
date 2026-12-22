@@ -29,6 +29,8 @@ import com.kazumaproject.custom_keyboard.data.KeyAction
 import com.kazumaproject.custom_keyboard.data.KeyItem
 import com.kazumaproject.custom_keyboard.data.KeyboardLayout
 import com.kazumaproject.custom_keyboard.data.KeyboardLayoutUsageMode
+import com.kazumaproject.custom_keyboard.data.effectiveDoubleTapBinding
+import com.kazumaproject.custom_keyboard.data.effectiveLongPressAction
 import com.kazumaproject.custom_keyboard.data.usesFlexiblePlacement
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapEntity
@@ -495,8 +497,8 @@ internal fun shouldShowRomajiMapSelector(state: EditorUiState): Boolean {
 private fun KeyboardLayout.hasSwitchRomajiAction(): Boolean {
     if (keys.any { key ->
             key.action == KeyAction.SwitchRomajiEnglish ||
-                key.doubleTapBinding?.action == KeyAction.SwitchRomajiEnglish ||
-                key.longPressAction == KeyAction.SwitchRomajiEnglish
+                key.effectiveDoubleTapBinding(key.action)?.action == KeyAction.SwitchRomajiEnglish ||
+                key.effectiveLongPressAction == KeyAction.SwitchRomajiEnglish
         }
     ) {
         return true

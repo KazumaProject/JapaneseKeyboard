@@ -428,4 +428,112 @@ class CustomKeyboardPerLayoutRomajiServiceTest {
         assertTrue(enginesMap.isEmpty())
         assertTrue(snapshotsMap.isEmpty())
     }
+
+    @Test
+    fun syncSnapshotReverseCandidatesAndTabSwitchToNonRomaji_respectAssignedRomajiMap() {
+        val service = createService(globalIsDefaultMap = false)
+        service.appPreference = org.mockito.kotlin.mock()
+
+        val activeAzik = RomajiMapEntity(
+            id = 70L,
+            name = "ActiveAzik",
+            mapData = mapOf("kz" to ("かん" to 2), "ka" to ("か" to 2)),
+            isActive = true,
+            isDeletable = true,
+            autoSokuon = true,
+            autoN = false
+        )
+        val altAutoN = RomajiMapEntity(
+            id = 71L,
+            name = "AltAutoN",
+            mapData = mapOf("ky" to ("き" to 2), "ka" to ("か" to 2)),
+            isActive = false,
+            isDeletable = true,
+            autoSokuon = true,
+            autoN = true
+        )
+
+        // 1) Atomic snapshot sync shares exact converter instance between global and per-layout cache
+        val syncedActive = service.syncRomajiMapsSnapshot(listOf(activeAzik, altAutoN))
+        assertEquals(activeAzik, syncedActive)
+        val globalScreenConverter = ReflectionHelpers.getField<CustomRomajiScreenConverter?>(
+            service,
+            "customRomajiScreenConverter"
+        )
+
+        val azikRomajiLayout = CustomKeyboardLayout(
+            layoutId = 1L,
+            name = "AzikRomaji",
+            columnCount = 5,
+            rowCount = 4,
+            isRomaji = true,
+            stableId = "azik-romaji",
+            romajiMapId = 70L
+        )
+        val autoNRomajiLayout = CustomKeyboardLayout(
+            layoutId = 2L,
+            name = "AutoNRomaji",
+            columnCount = 5,
+            rowCount = 4,
+            isRomaji = true,
+            stableId = "auton-romaji",
+            romajiMapId = 71L
+        )
+        val kanaFlickLayout = CustomKeyboardLayout(
+            layoutId = 3L,
+            name = "KanaFlick",
+            columnCount = 5,
+            rowCount = 4,
+            isRomaji = false,
+            stableId = "kana-flick",
+            romajiMapId = null
+        )
+        ReflectionHelpers.setField(
+            service,
+            "customLayouts",
+            listOf(azikRomajiLayout, autoNRomajiLayout, kanaFlickLayout)
+        )
+
+        ReflectionHelpers.setField(service, "currentCustomKeyboardStableId", "azik-romaji")
+        assertSame(
+            globalScreenConverter,
+            service.resolveActiveCustomLayoutRomajiEngine().customScreenConverter
+        )
+
+        // 2) Reverse kana -> romaji candidates use the active layout's assigned map ("き" -> "ky")
+        ReflectionHelpers.setField(service, "currentCustomKeyboardStableId", "auton-romaji")
+        val candidates = ReflectionHelpers.callInstanceMethod<List<com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate>>(
+            service,
+            "getRomajiCandidates",
+            ClassParameter.from(String::class.java, "き")
+        )
+        assertTrue(candidates.any { it.string == "ky" })
+
+        // 3) Switching from autoN=true romaji layout ("かn") to non-romaji flick layout flushes "n" -> "ん"
+        //    using the departing layout's map before changing selection
+        inputFlow(service).value = "かn"
+        ReflectionHelpers.setField(service, "currentCustomKeyboardPosition", 1)
+        ReflectionHelpers.setField(service, "currentCustomKeyboardStableId", "auton-romaji")
+        ReflectionHelpers.setField(service, "keyboardRepository", org.mockito.kotlin.mock<com.kazumaproject.markdownhelperkeyboard.repository.KeyboardRepository>())
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "selectCustomKeyboardTab",
+            ClassParameter.from(Int::class.javaPrimitiveType, 2),
+            ClassParameter.from(CustomKeyboardSelectionReason::class.java, CustomKeyboardSelectionReason.UserNextTab)
+        )
+        assertEquals("かん", inputFlow(service).value)
+
+        // 4) Switching from autoN=false romaji layout ("かn") to non-romaji flick layout preserves "かn"
+        ReflectionHelpers.setField(service, "isCustomLayoutRomajiMode", true)
+        ReflectionHelpers.setField(service, "currentCustomKeyboardPosition", 0)
+        ReflectionHelpers.setField(service, "currentCustomKeyboardStableId", "azik-romaji")
+        inputFlow(service).value = "かn"
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "selectCustomKeyboardTab",
+            ClassParameter.from(Int::class.javaPrimitiveType, 2),
+            ClassParameter.from(CustomKeyboardSelectionReason::class.java, CustomKeyboardSelectionReason.UserNextTab)
+        )
+        assertEquals("かn", inputFlow(service).value)
+    }
 }

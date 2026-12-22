@@ -794,6 +794,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         romajiEnginesByMapId = nextEngines
     }
 
+    internal fun syncRomajiMapsSnapshot(entities: List<RomajiMapEntity>): RomajiMapEntity? {
+        updateRomajiEnginesCache(entities)
+        val activeEntity = entities.firstOrNull { it.isActive }
+        customRomajiScreenConverter = activeEntity?.takeIf { it.isDeletable }?.let { entity ->
+            romajiEnginesByMapId[entity.id]?.customScreenConverter
+                ?: CustomRomajiScreenConverter(entity.mapData, entity.autoSokuon, entity.autoN)
+        }
+        return activeEntity
+    }
+
     private fun buildCustomLayoutRomajiEngine(entity: RomajiMapEntity): ResolvedCustomLayoutRomajiEngine {
         return if (!entity.isDeletable) {
             val zenkakuMap = entity.mapData.mapKeys { (key, _) -> key.toZenkaku() }
@@ -20815,6 +20825,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             Timber.d("selectCustomKeyboardTab: invalid index=$index, size=${customLayouts.size}, reason=$reason")
             return
         }
+        if (reason != CustomKeyboardSelectionReason.InitialDefault &&
+            qwertyMode.value == TenKeyQWERTYMode.Custom &&
+            isCustomLayoutRomajiMode
+        ) {
+            val nextRomajiMode = keyboardTrialTarget?.customRomajiMode
+                ?: runCatching {
+                    resolveInitialCustomKeyboardRomajiMode(
+                        layoutId = layout.layoutId,
+                        stableId = layout.stableId,
+                        defaultValue = layout.isRomaji
+                    )
+                }.getOrDefault(layout.isRomaji)
+            if (!nextRomajiMode) {
+                flushCustomScreenComposition()
+            }
+        }
         finishActiveBunsetsuSessionForModeSwitch()
         if (customKeyboardMode == KeyboardInputMode.SYMBOLS) {
             customKeyboardMode = KeyboardInputMode.HIRAGANA
@@ -26186,13 +26212,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         launch {
-            romajiMapRepository.getActiveMap().map { entity ->
-                // Update software settings before distinctUntilChanged. A settings-only update
-                // must not recreate/reset the existing physical keyboard converter.
-                customRomajiScreenConverter = entity?.takeIf { it.isDeletable }?.let {
-                    CustomRomajiScreenConverter(it.mapData, it.autoSokuon, it.autoN)
-                }
-                entity?.let {
+            romajiMapRepository.getAllMaps().map { entities ->
+                // Update per-layout and active software settings atomically before
+                // distinctUntilChanged. A settings-only update must not recreate/reset
+                // the existing physical keyboard converter.
+                val activeEntity = syncRomajiMapsSnapshot(entities)
+                activeEntity?.let {
                     Pair(it.mapData, it.isDeletable)
                 } ?: Pair(romajiMapRepository.getDefaultMapData(), false)
             }.distinctUntilChanged().collectLatest { (activeMapData, isDeletable) ->
@@ -26203,12 +26228,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 isDefaultRomajiHenkanMap = !isDeletable
                 romajiConverter = RomajiKanaConverter(converterMap)
-            }
-        }
-
-        launch {
-            romajiMapRepository.getAllMaps().distinctUntilChanged().collectLatest { entities ->
-                updateRomajiEnginesCache(entities)
             }
         }
 
