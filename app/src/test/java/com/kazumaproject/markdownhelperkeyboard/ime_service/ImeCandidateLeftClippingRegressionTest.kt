@@ -15,10 +15,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.android.flexbox.FlexDirection
+import com.kazumaproject.android.flexbox.FlexboxLayoutManager
 import com.kazumaproject.core.domain.extensions.dpToPx
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.InlineSuggestionStripState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
@@ -369,6 +372,58 @@ class ImeCandidateLeftClippingRegressionTest {
         assertEquals(floatingBinding.suggestionRecyclerView.paddingLeft, firstFloatingItem!!.left)
         setField(harness.service, "floatingKeyboardBinding", null)
         setField(harness.service, "isKeyboardFloatingMode", false)
+    }
+
+    @Test
+    fun floatingCandidates_afterScrollingKaAndTypingBa_showFirstKabaCandidateAtStart() {
+        val harness = createHarness()
+        val floating = FloatingKeyboardLayoutBinding.inflate(LayoutInflater.from(harness.context))
+        val width = 96
+        val height = 600
+        val container = FrameLayout(harness.context).apply {
+            addView(floating.root, FrameLayout.LayoutParams(width, height))
+        }
+        setField(harness.service, "isKeyboardFloatingMode", true)
+        setField(harness.service, "floatingKeyboardBinding", floating)
+        invokeMethod(harness.service, "configureFloatingSuggestionViews", floating)
+        invokeMethod(harness.service, "bindSuggestionAdaptersForFloatingMode", harness.binding, true)
+        val strip = floating.suggestionRecyclerView
+
+        fun layoutFloating() {
+            shadowOf(Looper.getMainLooper()).idle()
+            container.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+            )
+            container.layout(0, 0, width, height)
+        }
+
+        fun submit(input: String, vararg labels: String) {
+            val content = CandidateStripContent.Candidates(
+                candidates = labels.map { label ->
+                    Candidate(string = label, type = 1, length = input.length.toUByte(), score = 100)
+                },
+            )
+            setField(harness.service, "currentCandidateStripContent", content)
+            invokeMethod(harness.service, "setFloatingSuggestionColumn", false)
+            harness.adapter.submitContent(content, InlineSuggestionStripState())
+            layoutFloating()
+        }
+
+        // Keep the list length unchanged so RecyclerView processes a range update on the scrolled strip.
+        submit("か", "か", "化", "が", "家", "カ", "ｶ", "🉑", "🦟")
+        val manager = strip.layoutManager as FlexboxLayoutManager
+        assertEquals(FlexDirection.COLUMN, manager.flexDirection)
+        assertEquals(strip.paddingLeft, strip.findViewHolderForAdapterPosition(0)!!.itemView.left)
+        strip.scrollBy(strip.width, 0)
+        layoutFloating()
+        assertTrue("Precondition: first candidate must be off screen", manager.findFirstVisibleItemPosition() > 0)
+
+        submit("かば", "カバ", "かば", "樺", "蒲", "🦛", "ｶﾊﾞ", "加波", "河馬")
+        assertEquals("Updated candidates must start at the first item", 0, manager.findFirstVisibleItemPosition())
+        val first = strip.findViewHolderForAdapterPosition(0)?.itemView
+        assertNotNull(first)
+        assertEquals(strip.paddingLeft, first!!.left)
     }
 
     @Test
