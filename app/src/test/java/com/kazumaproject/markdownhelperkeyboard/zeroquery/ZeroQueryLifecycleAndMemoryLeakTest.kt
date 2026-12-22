@@ -5,11 +5,16 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.EditText
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase
 import com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService
-import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnBigramDao
-import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnBigramEntity
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnBigramRepository
+import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -20,6 +25,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.lang.ref.WeakReference
 
 @RunWith(RobolectricTestRunner::class)
@@ -107,7 +113,7 @@ class ZeroQueryLifecycleAndMemoryLeakTest {
     }
 
     @Test
-    fun chainingPolicy_chainsNonTerminalPhrasesAndStopsAtTerminalPredicatesOrIncognito() {
+    fun chainingPolicy_chainsNonTerminalPhrasesAndStopsAtTerminalPredicatesOrCursorMoves() {
         val service = Robolectric.buildService(IMEService::class.java).get()
         val shouldChain = IMEService::class.java.getDeclaredMethod(
             "shouldChainAfterZeroQueryCommit",
@@ -152,56 +158,48 @@ class ZeroQueryLifecycleAndMemoryLeakTest {
             isAccessible = true
         }.getBoolean(service)
         assertFalse(visibleAfterBackwardMove)
+    }
 
-        // Incognito mode (`isPrivateMode = true`) must NOT record tapped zero-query bigrams
-        val recordedRows = mutableListOf<LearnBigramEntity>()
-        val recordingRepo = LearnBigramRepository(
-            object : LearnBigramDao {
-                override suspend fun insert(entry: LearnBigramEntity) {
-                    recordedRows += entry
-                }
-                override suspend fun update(entry: LearnBigramEntity) = Unit
-                override suspend fun findExact(prevOut: String, nextInput: String, nextOut: String): LearnBigramEntity? = null
-                override suspend fun findByPrevOut(prevOut: String, limit: Int): List<LearnBigramEntity> = emptyList()
-                override suspend fun findByPrevOutAndNextInput(prevOut: String, nextInput: String, limit: Int): List<LearnBigramEntity> = emptyList()
-                override suspend fun countAll(): Int = recordedRows.size
-                override suspend fun deleteByPrevAndNextOut(prevOut: String, nextOut: String): Int = 0
-                override suspend fun deleteByNextInputAndNextOut(nextInput: String, nextOut: String): Int = 0
-                override suspend fun deleteAll() = Unit
-                override suspend fun deleteOldestLowUsage(limit: Int): Int = 0
-            }
-        )
-        IMEService::class.java.getDeclaredField("learnBigramRepository").apply {
-            isAccessible = true
-            set(service, recordingRepo)
-        }
-        IMEService::class.java.getDeclaredField("isPrivateMode").apply {
-            isAccessible = true
-            set(service, true)
-        }
-        val recordMethod = IMEService::class.java.getDeclaredMethod(
+    @Test
+    fun zeroQueryTapRespectsLearningWritesEvenWhenSavedSuggestionsAreEnabled() {
+        val service = Robolectric.buildService(IMEService::class.java).get()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val ioScope = ReflectionHelpers.getField<CoroutineScope>(service, "ioScope")
+        val record = IMEService::class.java.getDeclaredMethod(
             "recordZeroQueryTapBigramIfAllowed",
             String::class.java,
             String::class.java,
         ).apply { isAccessible = true }
-        recordMethod.invoke(service, "ご確認", "お願いします")
-        assertEquals(0, recordedRows.size)
 
-        // Even when not in private mode, tapping punctuation/emoji must NOT insert into LearnBigramRepository,
-        // and sentence-ending punctuation ('。') must reset lastCommittedTokenForBigram!
-        IMEService::class.java.getDeclaredField("isPrivateMode").apply {
-            isAccessible = true
-            set(service, false)
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val dao = db.learnBigramDao()
+            service.learnRepository = LearnRepository(db.learnDao())
+            service.learnBigramRepository = LearnBigramRepository(dao)
+            ReflectionHelpers.setField(service, "isLearnDictionaryMode", true)
+            ReflectionHelpers.setField(service, "showLearnedCandidatesInIncognitoPreference", true)
+
+            fun tap(value: String): Int = runBlocking {
+                record.invoke(service, "ご確認", value)
+                ioScope.coroutineContext.job.children.toList().joinAll()
+                dao.findExact("ご確認", "", "お願いします")?.usageCount ?: 0
+            }
+
+            ReflectionHelpers.setField(service, "isPrivateMode", true)
+            assertEquals(0, tap("お願いします"))
+            ReflectionHelpers.setField(service, "isPrivateMode", false)
+            assertEquals(1, tap("お願いします"))
+            ReflectionHelpers.setField(service, "learningPausedForSession", true)
+            assertEquals(1, tap("お願いします"))
+            ReflectionHelpers.setField(service, "learningPausedForSession", false)
+
+            tap("。")
+            assertNull(ReflectionHelpers.getField<String?>(service, "lastCommittedTokenForBigram"))
+            tap("😊")
+            assertEquals(1, runBlocking { dao.countAll() })
+        } finally {
+            db.close()
         }
-        val lastBigramField = IMEService::class.java.getDeclaredField("lastCommittedTokenForBigram").apply {
-            isAccessible = true
-            set(service, "お疲れ様です")
-        }
-        recordMethod.invoke(service, "お疲れ様です", "。")
-        assertEquals("Punctuation tap must not pollute LearnBigramRepository", 0, recordedRows.size)
-        assertNull("Sentence-ending '。' must clear conversion bigram context", lastBigramField.get(service))
-        recordMethod.invoke(service, "ありがとう", "😊")
-        assertEquals("Emoji tap must not pollute LearnBigramRepository", 0, recordedRows.size)
     }
 
     @Test

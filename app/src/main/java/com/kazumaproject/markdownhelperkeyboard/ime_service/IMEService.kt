@@ -2548,8 +2548,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) {
             return
         }
-        if (learnedRepositoryForSuggestion() == null || !learningStrength.isEnabled) return
-        if (!::learnBigramRepository.isInitialized) return
+        if (!isLearningWriteEnabled() || !::learnBigramRepository.isInitialized) return
         val nowMs = System.currentTimeMillis()
         lastCommittedTokenForBigram = trimmedSurface
         lastCommittedTokenForBigramAtMs = nowMs

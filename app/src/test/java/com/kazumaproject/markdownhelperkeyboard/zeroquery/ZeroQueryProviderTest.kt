@@ -212,6 +212,16 @@ class ZeroQueryProviderTest {
     }
 
     @Test
+    fun punctuationToggleAlsoAppliesToCuratedEntries() {
+        val p = provider()
+        val key = "お詫び申し上げます"
+        assertTrue(p.lookupContextual(key).any { it.value == "。" })
+        assertFalse(p.lookupContextual(key, includeParticlesAndPunctuation = false).any { it.value == "。" })
+        assertTrue(p.lookupContextual("ご確認", includeParticlesAndPunctuation = false)
+            .any { it.value == "お願いします" })
+    }
+
+    @Test
     fun lookupContextual_supportsGboardStyleParticlesAndPunctuationAndRespectsToggle() {
         val p = provider()
 

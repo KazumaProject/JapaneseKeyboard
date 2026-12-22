@@ -307,13 +307,11 @@ class ZeroQueryProvider(
         wordOnly: Boolean,
         includeParticlesAndPunctuation: Boolean,
     ): Boolean {
-        if (entry.kind == ZeroQueryNgramKind.ParticleOrPunct) {
-            if (!includeParticlesAndPunctuation) return false
-            if (wordOnly && !isWordLikeZeroQueryValue(entry.value)) return false
-            return true
-        }
-        if (wordOnly && !isWordLikeZeroQueryValue(entry.value)) return false
-        return true
+        // Some curated phrases also end with a standalone punctuation entry.
+        if (!includeParticlesAndPunctuation &&
+            (entry.kind == ZeroQueryNgramKind.ParticleOrPunct || isStandaloneParticleOrPunctuation(entry.value))
+        ) return false
+        return !wordOnly || isWordLikeZeroQueryValue(entry.value)
     }
 
     /**
