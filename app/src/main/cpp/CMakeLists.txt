@@ -16,12 +16,24 @@ target_include_directories(kana_typo_neon PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_library(converter_native SHARED
     converter_native.cpp
     louds_native.cpp
+    bundle_native.cpp
     session_native.cpp
     system_ngram_native.cpp
     converter_jni.cpp
 )
 
 target_include_directories(converter_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(converter_native PRIVATE
+    -fno-fast-math
+    -ffp-contract=off
+    "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=."
+    # LLD hashes debug information into the build ID before the APK is stripped (F-Droid reproducible builds).
+    "$<$<NOT:$<CONFIG:Debug>>:-fdebug-compilation-dir=.>"
+    "$<$<AND:$<BOOL:${ANDROID}>,$<NOT:$<CONFIG:Debug>>>:-fdebug-prefix-map=${CMAKE_ANDROID_NDK}=/ndk>"
+)
+if(ANDROID)
+    target_link_options(converter_native PRIVATE -Wl,--build-id=sha1)
+endif()
 
 add_library(sumire_glide SHARED
     glide/features.cpp

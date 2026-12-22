@@ -87,101 +87,112 @@ fun String.toZenkakuKatakana(): String {
     return sb.toString()
 }
 
-fun String.hiraganaToHankakuKatakana(): String {
-    val hankakuKatakanaMap = mapOf(
-        'あ' to "ｱ", 'い' to "ｲ", 'う' to "ｳ", 'え' to "ｴ", 'お' to "ｵ",
-        'か' to "ｶ", 'き' to "ｷ", 'く' to "ｸ", 'け' to "ｹ", 'こ' to "ｺ",
-        'さ' to "ｻ", 'し' to "ｼ", 'す' to "ｽ", 'せ' to "ｾ", 'そ' to "ｿ",
-        'た' to "ﾀ", 'ち' to "ﾁ", 'つ' to "ﾂ", 'て' to "ﾃ", 'と' to "ﾄ",
-        'な' to "ﾅ", 'に' to "ﾆ", 'ぬ' to "ﾇ", 'ね' to "ﾈ", 'の' to "ﾉ",
-        'は' to "ﾊ", 'ひ' to "ﾋ", 'ふ' to "ﾌ", 'へ' to "ﾍ", 'ほ' to "ﾎ",
-        'ま' to "ﾏ", 'み' to "ﾐ", 'む' to "ﾑ", 'め' to "ﾒ", 'も' to "ﾓ",
-        'や' to "ﾔ", 'ゆ' to "ﾕ", 'よ' to "ﾖ",
-        'ら' to "ﾗ", 'り' to "ﾘ", 'る' to "ﾙ", 'れ' to "ﾚ", 'ろ' to "ﾛ",
-        'わ' to "ﾜ", 'を' to "ｦ", 'ん' to "ﾝ",
-        'が' to "ｶﾞ", 'ぎ' to "ｷﾞ", 'ぐ' to "ｸﾞ", 'げ' to "ｹﾞ", 'ご' to "ｺﾞ",
-        'ざ' to "ｻﾞ", 'じ' to "ｼﾞ", 'ず' to "ｽﾞ", 'ぜ' to "ｾﾞ", 'ぞ' to "ｿﾞ",
-        'だ' to "ﾀﾞ", 'ぢ' to "ﾁﾞ", 'づ' to "ﾂﾞ", 'で' to "ﾃﾞ", 'ど' to "ﾄﾞ",
-        'ば' to "ﾊﾞ", 'び' to "ﾋﾞ", 'ぶ' to "ﾌﾞ", 'べ' to "ﾍﾞ", 'ぼ' to "ﾎﾞ",
-        'ぱ' to "ﾊﾟ", 'ぴ' to "ﾋﾟ", 'ぷ' to "ﾌﾟ", 'ぺ' to "ﾍﾟ", 'ぽ' to "ﾎﾟ",
-        'ぁ' to "ｧ", 'ぃ' to "ｨ", 'ぅ' to "ｩ", 'ぇ' to "ｪ", 'ぉ' to "ｫ",
-        'ゃ' to "ｬ", 'ゅ' to "ｭ", 'ょ' to "ｮ",
-        'っ' to "ｯ",
-        'ー' to "ｰ",
-        '、' to "､", '。' to "｡",
-        '「' to "｢", '」' to "｣"
-    )
+private object HankakuKatakanaTables {
+    const val BASE = 0x3000
+    const val LIMIT = 0x3100
+    val HIRA_LUT: Array<String?> = arrayOfNulls(LIMIT - BASE)
+    val FULL_LUT: Array<String?> = arrayOfNulls(LIMIT - BASE)
 
-    val sb = StringBuilder()
+    init {
+        val hiraPairs = arrayOf(
+            'あ' to "ｱ", 'い' to "ｲ", 'う' to "ｳ", 'え' to "ｴ", 'お' to "ｵ",
+            'か' to "ｶ", 'き' to "ｷ", 'く' to "ｸ", 'け' to "ｹ", 'こ' to "ｺ",
+            'さ' to "ｻ", 'し' to "ｼ", 'す' to "ｽ", 'せ' to "ｾ", 'そ' to "ｿ",
+            'た' to "ﾀ", 'ち' to "ﾁ", 'つ' to "ﾂ", 'て' to "ﾃ", 'と' to "ﾄ",
+            'な' to "ﾅ", 'に' to "ﾆ", 'ぬ' to "ﾇ", 'ね' to "ﾈ", 'ﾉ'.let { 'の' to "ﾉ" },
+            'は' to "ﾊ", 'ひ' to "ﾋ", 'ふ' to "ﾌ", 'へ' to "ﾍ", 'ほ' to "ﾎ",
+            'ま' to "ﾏ", 'み' to "ﾐ", 'む' to "ﾑ", 'め' to "ﾒ", 'も' to "ﾓ",
+            'や' to "ﾔ", 'ゆ' to "ﾕ", 'よ' to "ﾖ",
+            'ら' to "ﾗ", 'り' to "ﾘ", 'る' to "ﾙ", 'れ' to "ﾚ", 'ろ' to "ﾛ",
+            'わ' to "ﾜ", 'を' to "ｦ", 'ん' to "ﾝ",
+            'が' to "ｶﾞ", 'ぎ' to "ｷﾞ", 'ぐ' to "ｸﾞ", 'げ' to "ｹﾞ", 'ご' to "ｺﾞ",
+            'ざ' to "ｻﾞ", 'じ' to "ｼﾞ", 'ず' to "ｽﾞ", 'ぜ' to "ｾﾞ", 'ぞ' to "ｿﾞ",
+            'だ' to "ﾀﾞ", 'ぢ' to "ﾁﾞ", 'づ' to "ﾂﾞ", 'で' to "ﾃﾞ", 'ど' to "ﾄﾞ",
+            'ば' to "ﾊﾞ", 'び' to "ﾋﾞ", 'ぶ' to "ﾌﾞ", 'べ' to "ﾍﾞ", 'ぼ' to "ﾎﾞ",
+            'ぱ' to "ﾊﾟ", 'ぴ' to "ﾋﾟ", 'ぷ' to "ﾌﾟ", 'ぺ' to "ﾍﾟ", 'ぽ' to "ﾎﾟ",
+            'ぁ' to "ｧ", 'ぃ' to "ｨ", 'ぅ' to "ｩ", 'ぇ' to "ｪ", 'ぉ' to "ｫ",
+            'ゃ' to "ｬ", 'ゅ' to "ｭ", 'ょ' to "ｮ", 'っ' to "ｯ",
+            'ー' to "ｰ", '、' to "､", '。' to "｡", '「' to "｢", '」' to "｣",
+        )
+        for ((ch, mapped) in hiraPairs) {
+            HIRA_LUT[ch.code - BASE] = mapped
+            FULL_LUT[ch.code - BASE] = mapped
+        }
+        val kataPairs = arrayOf(
+            'ア' to "ｱ", 'イ' to "ｲ", 'ウ' to "ｳ", 'エ' to "ｴ", 'オ' to "ｵ",
+            'カ' to "ｶ", 'キ' to "ｷ", 'ク' to "ｸ", 'ケ' to "ｹ", 'コ' to "ｺ",
+            'サ' to "ｻ", 'シ' to "ｼ", 'ス' to "ｽ", 'セ' to "ｾ", 'ソ' to "ｿ",
+            'タ' to "ﾀ", 'チ' to "ﾁ", 'ツ' to "ﾂ", 'テ' to "ﾃ", 'ト' to "ﾄ",
+            'ナ' to "ﾅ", 'ニ' to "ﾆ", 'ヌ' to "ﾇ", 'ネ' to "ﾈ", 'ノ' to "ﾉ",
+            'ハ' to "ﾊ", 'ヒ' to "ﾋ", 'フ' to "ﾌ", 'ヘ' to "ﾍ", 'ホ' to "ﾎ",
+            'マ' to "ﾏ", 'ミ' to "ﾐ", 'ム' to "ﾑ", 'メ' to "ﾒ", 'モ' to "ﾓ",
+            'ヤ' to "ﾔ", 'ユ' to "ﾕ", 'ヨ' to "ﾖ",
+            'ラ' to "ﾗ", 'リ' to "ﾘ", 'ル' to "ﾙ", 'レ' to "ﾚ", 'ロ' to "ﾛ",
+            'ワ' to "ﾜ", 'ヲ' to "ｦ", 'ン' to "ﾝ", 'ヴ' to "ｳﾞ",
+            'ガ' to "ｶﾞ", 'ギ' to "ｷﾞ", 'グ' to "ｸﾞ", 'ゲ' to "ｹﾞ", 'ゴ' to "ｺﾞ",
+            'ザ' to "ｻﾞ", 'ジ' to "ｼﾞ", 'ズ' to "ｽﾞ", 'ゼ' to "ｾﾞ", 'ゾ' to "ｿﾞ",
+            'ダ' to "ﾀﾞ", 'ヂ' to "ﾁﾞ", 'ヅ' to "ﾂﾞ", 'デ' to "ﾃﾞ", 'ド' to "ﾄﾞ",
+            'バ' to "ﾊﾞ", 'ビ' to "ﾋﾞ", 'ブ' to "ﾌﾞ", 'ベ' to "ﾍﾞ", 'ボ' to "ﾎﾞ",
+            'パ' to "ﾊﾟ", 'ピ' to "ﾋﾟ", 'プ' to "ﾌﾟ", 'ペ' to "ﾍﾟ", 'ポ' to "ﾎﾟ",
+            'ァ' to "ｧ", 'ィ' to "ｨ", 'ゥ' to "ｩ", 'ェ' to "ｪ", 'ォ' to "ｫ",
+            'ャ' to "ｬ", 'ュ' to "ｭ", 'ョ' to "ｮ", 'ッ' to "ｯ",
+        )
+        for ((ch, mapped) in kataPairs) {
+            FULL_LUT[ch.code - BASE] = mapped
+        }
+    }
+
+    inline fun lookupHira(ch: Char): String? {
+        val idx = ch.code - BASE
+        return if (idx in 0 until (LIMIT - BASE)) HIRA_LUT[idx] else null
+    }
+
+    inline fun lookupFull(ch: Char): String? {
+        val idx = ch.code - BASE
+        return if (idx in 0 until (LIMIT - BASE)) FULL_LUT[idx] else null
+    }
+}
+
+fun String.hiraganaToHankakuKatakana(): String {
+    val len = this.length
+    if (len == 0) return this
+    val sb = StringBuilder(len * 2)
     var i = 0
-    while (i < this.length) {
-        // 2文字で構成される濁音・半濁音を先にチェック
-        if (i + 1 < this.length) {
-            val twoChars = this.substring(i, i + 2)
-            if (hankakuKatakanaMap.containsKey(twoChars[0]) && (twoChars[1] == 'ﾞ' || twoChars[1] == 'ﾟ')) {
-                val base = hankakuKatakanaMap[twoChars[0]]
-                val diacritic = if (twoChars[1] == 'ﾞ') "ﾞ" else "ﾟ"
-                sb.append(base).append(diacritic)
+    while (i < len) {
+        val ch = this[i]
+        val base = HankakuKatakanaTables.lookupHira(ch)
+        if (i + 1 < len && base != null) {
+            val next = this[i + 1]
+            if (next == 'ﾞ' || next == 'ﾟ') {
+                sb.append(base).append(next)
                 i += 2
                 continue
             }
         }
-
-        val char = this[i]
-        sb.append(hankakuKatakanaMap[char] ?: char)
+        if (base != null) sb.append(base) else sb.append(ch)
         i++
     }
     return sb.toString()
 }
 
 fun String.toHankakuKatakana(): String {
-    // ひらがな・全角カタカナから半角カタカナへの統合マッピング
-    val conversionMap = mapOf(
-        'あ' to "ｱ", 'い' to "ｲ", 'う' to "ｳ", 'え' to "ｴ", 'お' to "ｵ",
-        'か' to "ｶ", 'き' to "ｷ", 'く' to "ｸ", 'け' to "ｹ", 'こ' to "ｺ",
-        'さ' to "ｻ", 'し' to "ｼ", 'す' to "ｽ", 'せ' to "ｾ", 'そ' to "ｿ",
-        'た' to "ﾀ", 'ち' to "ﾁ", 'つ' to "ﾂ", 'て' to "ﾃ", 'と' to "ﾄ",
-        'な' to "ﾅ", 'に' to "ﾆ", 'ぬ' to "ﾇ", 'ね' to "ﾈ", 'の' to "ﾉ",
-        'は' to "ﾊ", 'ひ' to "ﾋ", 'ふ' to "ﾌ", 'へ' to "ﾍ", 'ほ' to "ﾎ",
-        'ま' to "ﾏ", 'み' to "ﾐ", 'む' to "ﾑ", 'め' to "ﾒ", 'も' to "ﾓ",
-        'や' to "ﾔ", 'ゆ' to "ﾕ", 'よ' to "ﾖ",
-        'ら' to "ﾗ", 'り' to "ﾘ", 'る' to "ﾙ", 'れ' to "ﾚ", 'ろ' to "ﾛ",
-        'わ' to "ﾜ", 'を' to "ｦ", 'ん' to "ﾝ",
-        'が' to "ｶﾞ", 'ぎ' to "ｷﾞ", 'ぐ' to "ｸﾞ", 'げ' to "ｹﾞ", 'ご' to "ｺﾞ",
-        'ざ' to "ｻﾞ", 'じ' to "ｼﾞ", 'ず' to "ｽﾞ", 'ぜ' to "ｾﾞ", 'ぞ' to "ｿﾞ",
-        'だ' to "ﾀﾞ", 'ぢ' to "ﾁﾞ", 'づ' to "ﾂﾞ", 'で' to "ﾃﾞ", 'ど' to "ﾄﾞ",
-        'ば' to "ﾊﾞ", 'び' to "ﾋﾞ", 'ぶ' to "ﾌﾞ", 'べ' to "ﾍﾞ", 'ぼ' to "ﾎﾞ",
-        'ぱ' to "ﾊﾟ", 'ぴ' to "ﾋﾟ", 'ぷ' to "ﾌﾟ", 'ぺ' to "ﾍﾟ", 'ぽ' to "ﾎﾟ",
-        'ぁ' to "ｧ", 'ぃ' to "ｨ", 'ぅ' to "ｩ", 'ぇ' to "ｪ", 'ぉ' to "ｫ",
-        'ゃ' to "ｬ", 'ゅ' to "ｭ", 'ょ' to "ｮ", 'っ' to "ｯ",
-
-        'ア' to "ｱ", 'イ' to "ｲ", 'ウ' to "ｳ", 'エ' to "ｴ", 'オ' to "ｵ",
-        'カ' to "ｶ", 'キ' to "ｷ", 'ク' to "ｸ", 'ケ' to "ｹ", 'コ' to "ｺ",
-        'サ' to "ｻ", 'シ' to "ｼ", 'ス' to "ｽ", 'セ' to "ｾ", 'ソ' to "ｿ",
-        'タ' to "ﾀ", 'チ' to "ﾁ", 'ツ' to "ﾂ", 'テ' to "ﾃ", 'ト' to "ﾄ",
-        'ナ' to "ﾅ", 'ニ' to "ﾆ", 'ヌ' to "ﾇ", 'ネ' to "ﾈ", 'ノ' to "ﾉ",
-        'ハ' to "ﾊ", 'ヒ' to "ﾋ", 'フ' to "ﾌ", 'ヘ' to "ﾍ", 'ホ' to "ﾎ",
-        'マ' to "ﾏ", 'ミ' to "ﾐ", 'ム' to "ﾑ", 'メ' to "ﾒ", 'モ' to "ﾓ",
-        'ヤ' to "ﾔ", 'ユ' to "ﾕ", 'ヨ' to "ﾖ",
-        'ラ' to "ﾗ", 'リ' to "ﾘ", 'ル' to "ﾙ", 'レ' to "ﾚ", 'ロ' to "ﾛ",
-        'ワ' to "ﾜ", 'ヲ' to "ｦ", 'ン' to "ﾝ", 'ヴ' to "ｳﾞ",
-        'ガ' to "ｶﾞ", 'ギ' to "ｷﾞ", 'グ' to "ｸﾞ", 'ゲ' to "ｹﾞ", 'ゴ' to "ｺﾞ",
-        'ザ' to "ｻﾞ", 'ジ' to "ｼﾞ", 'ズ' to "ｽﾞ", 'ゼ' to "ｾﾞ", 'ゾ' to "ｿﾞ",
-        'ダ' to "ﾀﾞ", 'ヂ' to "ﾁﾞ", 'ヅ' to "ﾂﾞ", 'デ' to "ﾃﾞ", 'ド' to "ﾄﾞ",
-        'バ' to "ﾊﾞ", 'ビ' to "ﾋﾞ", 'ブ' to "ﾌﾞ", 'ベ' to "ﾍﾞ", 'ボ' to "ﾎﾞ",
-        'パ' to "ﾊﾟ", 'ピ' to "ﾋﾟ", 'プ' to "ﾌﾟ", 'ペ' to "ﾍﾟ", 'ポ' to "ﾎﾟ",
-        'ァ' to "ｧ", 'ィ' to "ｨ", 'ゥ' to "ｩ", 'ェ' to "ｪ", 'ォ' to "ｫ",
-        'ャ' to "ｬ", 'ュ' to "ｭ", 'ョ' to "ｮ", 'ッ' to "ｯ",
-
-        'ー' to "ｰ", '、' to "､", '。' to "｡", '「' to "｢", '」' to "｣"
-    )
-
-    return buildString {
-        for (char in this@toHankakuKatakana) {
-            // マップから変換後の文字を取得。なければ元の文字をそのまま使用。
-            append(conversionMap[char] ?: char)
+    val len = this.length
+    if (len == 0) return this
+    var sb: StringBuilder? = null
+    for (i in 0 until len) {
+        val ch = this[i]
+        val mapped = HankakuKatakanaTables.lookupFull(ch)
+        if (mapped != null) {
+            val b = sb ?: StringBuilder(len * 2).also {
+                if (i > 0) it.append(this, 0, i)
+                sb = it
+            }
+            b.append(mapped)
+        } else {
+            sb?.append(ch)
         }
     }
+    return sb?.toString() ?: this
 }
 
 /**
@@ -189,18 +200,24 @@ fun String.toHankakuKatakana(): String {
  * その他の文字はそのまま維持されます。
  */
 fun String.toHankakuAlphabet(): String {
-    return buildString(this.length) {
-        for (char in this@toHankakuAlphabet) {
-            // 全角アルファベットのUnicode範囲内かチェック
-            // 'Ａ'(U+FF21) から 'A'(U+0041) の差は 0xFEE0
-            val convertedChar = when (char) {
-                in 'Ａ'..'Ｚ', in 'ａ'..'ｚ' -> (char.code - 0xFEE0).toChar()
-                '　' -> ' ' // 全角スペースを半角スペースに
-                else -> char
+    val len = this.length
+    for (i in 0 until len) {
+        val char = this[i]
+        if (char in 'Ａ'..'Ｚ' || char in 'ａ'..'ｚ' || char == '　') {
+            val out = CharArray(len)
+            if (i > 0) this.toCharArray(out, 0, 0, i)
+            for (j in i until len) {
+                val c = this[j]
+                out[j] = when (c) {
+                    in 'Ａ'..'Ｚ', in 'ａ'..'ｚ' -> (c.code - 0xFEE0).toChar()
+                    '　' -> ' '
+                    else -> c
+                }
             }
-            append(convertedChar)
+            return String(out)
         }
     }
+    return this
 }
 
 /**
@@ -208,18 +225,24 @@ fun String.toHankakuAlphabet(): String {
  * その他の文字はそのまま維持されます。
  */
 fun String.toZenkakuAlphabet(): String {
-    return buildString(this.length) {
-        for (char in this@toZenkakuAlphabet) {
-            // 半角アルファベットのUnicode範囲内かチェック
-            // 'A'(U+0041) から 'Ａ'(U+FF21) の差は 0xFEE0
-            val convertedChar = when (char) {
-                in 'A'..'Z', in 'a'..'z' -> (char.code + 0xFEE0).toChar()
-                ' ' -> '　' // 半角スペースを全角スペースに
-                else -> char
+    val len = this.length
+    for (i in 0 until len) {
+        val char = this[i]
+        if (char in 'A'..'Z' || char in 'a'..'z' || char == ' ') {
+            val out = CharArray(len)
+            if (i > 0) this.toCharArray(out, 0, 0, i)
+            for (j in i until len) {
+                val c = this[j]
+                out[j] = when (c) {
+                    in 'A'..'Z', in 'a'..'z' -> (c.code + 0xFEE0).toChar()
+                    ' ' -> '　'
+                    else -> c
+                }
             }
-            append(convertedChar)
+            return String(out)
         }
     }
+    return this
 }
 
 

@@ -36965,7 +36965,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (enabledDictionaryCategories.isNotEmpty()) return false
         if (SystemNgramRuntime.current().ruleCount != 0) return false
         if (appPreference.candidate_order_override_enable_preference == true) return false
+        if (zenzEnableStatePreference == true) return false
         if (predictionConfig.japanesePredictionEnabled && insertString.length >= 2) return false
+        val layerBMayReorder = CandidateRerankerProvider.isSupported &&
+            enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
+            insertString.length in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS &&
+            resolveKanaTypoMode() == KanaTypoMode.FLICK &&
+            flickTypoCorrectorInstance?.isInitialized == true
+        if (layerBMayReorder) return false
         val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
             appPreference.enable_joint_ime_reranker_preference &&
             candidateReranker.isReady &&

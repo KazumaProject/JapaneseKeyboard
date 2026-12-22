@@ -226,33 +226,43 @@ class KanaKanjiConversionSession(
                 CandidateQueryMode.CONVERSION -> queryConversion(request, nBestCollector)
             }
             val manualOutputs = resolveManualLearnedOutputs(request)
-            val composedResult = result.copy(
-                bestNBestCandidate = nBestCollector.best?.let {
-                    annotateManualLearnedScores(request.input, listOf(it), manualOutputs).first()
-                },
-                nBestSelectionNs = nBestCollector.selectionNs,
-                candidates = annotateManualLearnedScores(
+            val composedCandidates = annotateManualLearnedScores(
+                request.input,
+                DateCandidateComposer.compose(
                     request.input,
-                    DateCandidateComposer.compose(
-                        request.input,
-                        result.candidates,
-                        request.dateCandidateConfig,
-                    ),
-                    manualOutputs,
+                    result.candidates,
+                    request.dateCandidateConfig,
                 ),
-                bunsetsuResult = result.bunsetsuResult?.let { bunsetsuResult ->
-                    bunsetsuResult.copy(
-                        candidates = annotateManualLearnedScores(
+                manualOutputs,
+            )
+            val composedBunsetsu = result.bunsetsuResult?.let { bunsetsuResult ->
+                val bCandidates = if (bunsetsuResult.candidates === result.candidates) {
+                    composedCandidates
+                } else {
+                    annotateManualLearnedScores(
+                        request.input,
+                        DateCandidateComposer.compose(
                             request.input,
-                            DateCandidateComposer.compose(
-                                request.input,
-                                bunsetsuResult.candidates,
-                                request.dateCandidateConfig,
-                            ),
-                            manualOutputs,
+                            bunsetsuResult.candidates,
+                            request.dateCandidateConfig,
                         ),
+                        manualOutputs,
                     )
-                },
+                }
+                if (bCandidates === bunsetsuResult.candidates) bunsetsuResult else bunsetsuResult.copy(candidates = bCandidates)
+            }
+            val bestAnnotated = nBestCollector.best?.let { best ->
+                if (manualOutputs.isEmpty()) {
+                    best
+                } else {
+                    annotateManualLearnedScores(request.input, listOf(best), manualOutputs).first()
+                }
+            }
+            val composedResult = result.copy(
+                bestNBestCandidate = bestAnnotated,
+                nBestSelectionNs = nBestCollector.selectionNs,
+                candidates = composedCandidates,
+                bunsetsuResult = composedBunsetsu,
             )
             incrementalState?.commitQueryTransaction()
             composedResult
@@ -298,7 +308,7 @@ class KanaKanjiConversionSession(
                 spatialPriors = request.spatialPriors,
                 chunkLatticeCollector = latticeCollector,
                 expectedRevision = request.expectedRevision,
-            ).asQueryResult(segmentCollector).copy(chunkLattice = capturedLattice)
+            ).asQueryResult(segmentCollector, capturedLattice)
         } else {
             KanaKanjiQueryResult(
                 candidates = engine.getCandidatesOriginal(
@@ -357,7 +367,7 @@ class KanaKanjiConversionSession(
                 spatialPriors = request.spatialPriors,
                 chunkLatticeCollector = latticeCollector,
                 expectedRevision = request.expectedRevision,
-            ).asQueryResult(segmentCollector).copy(chunkLattice = capturedLattice)
+            ).asQueryResult(segmentCollector, capturedLattice)
         } else {
             KanaKanjiQueryResult(
                 candidates = engine.getCandidates(
@@ -415,7 +425,7 @@ class KanaKanjiConversionSession(
                 spatialPriors = request.spatialPriors,
                 chunkLatticeCollector = latticeCollector,
                 expectedRevision = request.expectedRevision,
-            ).asQueryResult(segmentCollector).copy(chunkLattice = capturedLattice)
+            ).asQueryResult(segmentCollector, capturedLattice)
         } else {
             KanaKanjiQueryResult(
                 candidates = engine.getCandidatesWithoutPrediction(
@@ -446,14 +456,16 @@ class KanaKanjiConversionSession(
 
     private fun KanaKanjiQueryRequest.newCandidateSegmentCollector():
         MutableMap<String, List<CandidateConversionSegment>>? =
-        if (collectCandidateSegments) LinkedHashMap() else null
+        if (collectCandidateSegments) LinkedHashMap(24) else null
 
     private fun BunsetsuCandidateResult.asQueryResult(
         segmentCollector: Map<String, List<CandidateConversionSegment>>?,
+        chunkLattice: ChunkLattice? = null,
     ): KanaKanjiQueryResult = KanaKanjiQueryResult(
         candidates = candidates,
         bunsetsuResult = this,
         candidateSegmentsByString = segmentCollector.orEmpty(),
+        chunkLattice = chunkLattice,
     )
 
     private suspend fun resolveManualLearnedOutputs(request: KanaKanjiQueryRequest): Set<String> {

@@ -430,18 +430,20 @@ object NumeralCounterOrthography {
         }
         if (!hasAsciiDigit && !hasKanjiNumeral) return null
 
-        val spans = ArrayList<NumeralSpan>(4)
-        val covered = BooleanArray(text.length)
+        var spans: ArrayList<NumeralSpan>? = null
+        var covered: BooleanArray? = null
 
         fun tryAddSpan(start: Int, end: Int, arabic: String, kanji: String) {
             if (start < 0 || end > text.length || start >= end) return
+            val cov = covered ?: BooleanArray(text.length).also { covered = it }
             for (k in start until end) {
-                if (covered[k]) return
+                if (cov[k]) return
             }
             for (k in start until end) {
-                covered[k] = true
+                cov[k] = true
             }
-            spans.add(NumeralSpan(start, end, arabic, kanji))
+            val sp = spans ?: ArrayList<NumeralSpan>(4).also { spans = it }
+            sp.add(NumeralSpan(start, end, arabic, kanji))
         }
 
         // 1. Compound clock times (`4時5分`/`四時五分`, `9時20分`/`九時二十分`, `1時半`/`一時半`).
@@ -482,7 +484,7 @@ object NumeralCounterOrthography {
         }
 
         // 4. Ordinals & measurement counters (`1..99` / `一..九十九` + `番目`, `週間`, `時間`, `ヶ月`, `年`, `分`, `回`, `個`, ...).
-        if (hasAsciiDigit) {
+        if (hasAsciiDigit && hasStandalone1Or2DigitRun(text)) {
             for (m in ARABIC_COUNTER_REGEX.findAll(text)) {
                 val numGroup = m.groups[1] ?: continue
                 val numVal = numGroup.value.toIntOrNull() ?: continue
@@ -520,14 +522,15 @@ object NumeralCounterOrthography {
             }
         }
 
-        if (spans.isEmpty()) return null
-        if (spans.size > 1) spans.sortBy { it.start }
+        val finalSpans = spans ?: return null
+        if (finalSpans.isEmpty()) return null
+        if (finalSpans.size > 1) finalSpans.sortBy { it.start }
 
         val arabicSb = StringBuilder(text.length + 2)
         val kanjiSb = StringBuilder(text.length + 2)
         var cursor = 0
         var matchedDigitCount = 0
-        for (span in spans) {
+        for (span in finalSpans) {
             if (span.start < cursor) continue
             arabicSb.append(text, cursor, span.start).append(span.arabic)
             kanjiSb.append(text, cursor, span.start).append(span.kanji)
@@ -552,7 +555,34 @@ object NumeralCounterOrthography {
             kanji = kanji,
             allDigitsInMatchedCounters = totalDigits > 0 && totalDigits == matchedDigitCount,
         )
-        return NumeralFormsWithSpans(forms = forms, spans = spans)
+        return NumeralFormsWithSpans(forms = forms, spans = finalSpans)
+    }
+
+    private fun isLookbehindNumeralChar(ch: Char): Boolean = when (ch) {
+        in '0'..'9', in '０'..'９',
+        '〇', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '百', '千', '万', '億' -> true
+        else -> false
+    }
+
+    private fun hasStandalone1Or2DigitRun(text: String): Boolean {
+        val len = text.length
+        var i = 0
+        while (i < len) {
+            val ch = text[i]
+            if (ch in '0'..'9') {
+                val start = i
+                while (i < len && text[i] in '0'..'9') i++
+                val runLen = i - start
+                if (runLen in 1..2 && text[start] != '0' && i < len &&
+                    (start == 0 || !isLookbehindNumeralChar(text[start - 1]))
+                ) {
+                    return true
+                }
+            } else {
+                i++
+            }
+        }
+        return false
     }
 
     /**
@@ -683,15 +713,10 @@ object NumeralCounterOrthography {
         }
         if (!anyNumeral) return candidates
 
-        // Map existing surface -> index in candidates.
-        val indexBySurface = HashMap<String, Int>(candidates.size * 2)
-        for (i in candidates.indices) {
-            indexBySurface.putIfAbsent(candidates[i].string, i)
-        }
-
-        val updated = candidates.toMutableList()
-        val additions = ArrayList<Candidate>(maxSynthesized)
-        val processedPairs = HashSet<String>(8)
+        var indexBySurface: HashMap<String, Int>? = null
+        var updated: MutableList<Candidate>? = null
+        var additions: ArrayList<Candidate>? = null
+        var processedPairs: HashSet<String>? = null
         var changed = false
 
         val scanLimit = minOf(candidates.size, MAX_PAIR_SCAN_INDEX)
@@ -703,12 +728,22 @@ object NumeralCounterOrthography {
 
             val reading = cand.yomi?.takeIf { it.isNotEmpty() } ?: input
             val forms = extractNumeralForms(cand.string, reading) ?: continue
-            if (!processedPairs.add(forms.arabic)) continue
+            val seenPairs = processedPairs ?: HashSet<String>(8).also { processedPairs = it }
+            if (!seenPairs.add(forms.arabic)) continue
 
-            val arabicIdx = indexBySurface[forms.arabic]
-            val kanjiIdx = indexBySurface[forms.kanji]
-            val arabicCand = arabicIdx?.let { updated[it] }
-            val kanjiCand = kanjiIdx?.let { updated[it] }
+            val idxMap = indexBySurface ?: HashMap<String, Int>(candidates.size * 2).also { map ->
+                for (ci in candidates.indices) {
+                    map.putIfAbsent(candidates[ci].string, ci)
+                }
+                indexBySurface = map
+            }
+            val upd = updated ?: candidates.toMutableList().also { updated = it }
+            val adds = additions ?: ArrayList<Candidate>(maxSynthesized).also { additions = it }
+
+            val arabicIdx = idxMap[forms.arabic]
+            val kanjiIdx = idxMap[forms.kanji]
+            val arabicCand = arabicIdx?.let { upd[it] }
+            val kanjiCand = kanjiIdx?.let { upd[it] }
 
             val arabicProtected = arabicCand != null && KanaTypoUserProtection.isProtectedCandidate(arabicCand)
             val kanjiProtected = kanjiCand != null && KanaTypoUserProtection.isProtectedCandidate(kanjiCand)
@@ -716,7 +751,7 @@ object NumeralCounterOrthography {
             // If either member is user/learned protected, keep the protected candidate untouched
             // and only synthesize its missing sibling below it so the user's learned choice stays #1.
             if (arabicProtected || kanjiProtected) {
-                if (additions.size < maxSynthesized) {
+                if (adds.size < maxSynthesized) {
                     if (arabicCand == null && kanjiCand != null) {
                         val projectedSegments = if (kanjiCand.conversionSegments.isNotEmpty()) {
                             projectSegmentsToSurface(
@@ -728,7 +763,7 @@ object NumeralCounterOrthography {
                         } else {
                             emptyList()
                         }
-                        additions.add(
+                        adds.add(
                             kanjiCand.copy(
                                 string = forms.arabic,
                                 commitText = forms.arabic,
@@ -750,7 +785,7 @@ object NumeralCounterOrthography {
                         } else {
                             emptyList()
                         }
-                        additions.add(
+                        adds.add(
                             arabicCand.copy(
                                 string = forms.kanji,
                                 commitText = forms.kanji,
@@ -791,13 +826,13 @@ object NumeralCounterOrthography {
 
             if (arabicIdx != null && arabicCand != null) {
                 if (arabicCand.score != arabicFinalScore || arabicCand.standaloneUnigramMatched != sharedStandalone) {
-                    updated[arabicIdx] = arabicCand.copy(
+                    upd[arabicIdx] = arabicCand.copy(
                         score = arabicFinalScore,
                         standaloneUnigramMatched = sharedStandalone,
                     )
                     changed = true
                 }
-            } else if (kanjiCand != null && additions.size < maxSynthesized) {
+            } else if (kanjiCand != null && adds.size < maxSynthesized) {
                 val projectedSegments = if (kanjiCand.conversionSegments.isNotEmpty()) {
                     projectSegmentsToSurface(
                         siblingSurface = kanjiCand.string,
@@ -808,7 +843,7 @@ object NumeralCounterOrthography {
                 } else {
                     emptyList()
                 }
-                additions.add(
+                adds.add(
                     kanjiCand.copy(
                         string = forms.arabic,
                         commitText = forms.arabic,
@@ -823,13 +858,13 @@ object NumeralCounterOrthography {
 
             if (kanjiIdx != null && kanjiCand != null) {
                 if (kanjiCand.score != kanjiFinalScore || kanjiCand.standaloneUnigramMatched != sharedStandalone) {
-                    updated[kanjiIdx] = kanjiCand.copy(
+                    upd[kanjiIdx] = kanjiCand.copy(
                         score = kanjiFinalScore,
                         standaloneUnigramMatched = sharedStandalone,
                     )
                     changed = true
                 }
-            } else if (arabicCand != null && additions.size < maxSynthesized) {
+            } else if (arabicCand != null && adds.size < maxSynthesized) {
                 val projectedSegments = if (arabicCand.conversionSegments.isNotEmpty()) {
                     projectSegmentsToSurface(
                         siblingSurface = arabicCand.string,
@@ -840,7 +875,7 @@ object NumeralCounterOrthography {
                 } else {
                     emptyList()
                 }
-                additions.add(
+                adds.add(
                     arabicCand.copy(
                         string = forms.kanji,
                         commitText = forms.kanji,
@@ -856,11 +891,12 @@ object NumeralCounterOrthography {
 
         if (!changed) return candidates
 
-        if (additions.isNotEmpty()) {
-            updated.addAll(additions)
+        val finalUpdated = updated ?: return candidates
+        if (!additions.isNullOrEmpty()) {
+            finalUpdated.addAll(additions!!)
         }
         // Stable sort preserving protected Rank #1 precedence and standalone unigram priority.
-        return updated.sortedWith(
+        return finalUpdated.sortedWith(
             compareByDescending<Candidate> { KanaTypoUserProtection.isProtectedCandidate(it) }
                 .thenByDescending { it.standaloneUnigramMatched }
                 .thenBy { it.score },

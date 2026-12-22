@@ -2967,6 +2967,7 @@ class FindPath(
                                     originalInput = originalInput,
                                     dictionary = systemNgramDictionary,
                                     candidateSegmentCollector = candidateSegmentCollector,
+                                    splitPatternByCandidateString = splitPatternByCandidateString,
                                 ),
                                 systemNgramMatchedCandidates,
                                 returnLimit,
@@ -3012,6 +3013,7 @@ class FindPath(
                                 originalInput = originalInput,
                                 dictionary = systemNgramDictionary,
                                 candidateSegmentCollector = candidateSegmentCollector,
+                                splitPatternByCandidateString = splitPatternByCandidateString,
                             ),
                             systemNgramMatchedCandidates,
                             returnLimit,
@@ -3111,7 +3113,22 @@ class FindPath(
         }
 
         val ranked = mergeBunsetsuHomophoneAlternatives(
-            ranked = rankSystemNgramCandidates(resultFinal, systemNgramMatchedCandidates, n),
+            ranked = rankSystemNgramCandidates(
+                ensureNonPredictionFallback(
+                    resultFinal = resultFinal,
+                    foundStrings = foundStrings,
+                    tailPredActive = tailPredActive,
+                    graph = graph,
+                    length = length,
+                    connectionMatrix = connectionMatrix,
+                    originalInput = originalInput,
+                    dictionary = systemNgramDictionary,
+                    candidateSegmentCollector = candidateSegmentCollector,
+                    splitPatternByCandidateString = splitPatternByCandidateString,
+                ),
+                systemNgramMatchedCandidates,
+                n,
+            ),
             seedPaths = seedPaths,
             graph = graph,
             length = length,
@@ -3801,6 +3818,7 @@ class FindPath(
                                 originalInput = originalInput,
                                 dictionary = systemNgramDictionary,
                                 candidateSegmentCollector = candidateSegmentCollector,
+                                splitPatternByCandidateString = splitPatternByCandidateString,
                             ),
                             systemNgramMatchedCandidates,
                             returnLimit,
@@ -3850,6 +3868,7 @@ class FindPath(
                     originalInput = originalInput,
                     dictionary = systemNgramDictionary,
                     candidateSegmentCollector = candidateSegmentCollector,
+                    splitPatternByCandidateString = splitPatternByCandidateString,
                 ),
                 systemNgramMatchedCandidates,
                 returnLimit,
@@ -4274,6 +4293,7 @@ class FindPath(
         originalInput: String?,
         dictionary: SystemNgramDictionary,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
+        splitPatternByCandidateString: MutableMap<String, List<Int>>? = null,
     ): MutableList<Candidate> {
         if (tailPredActive && resultFinal.none { (it.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0 }) {
             reconstructBestNonPredictionCandidate(
@@ -4283,6 +4303,7 @@ class FindPath(
                 originalInput = originalInput,
                 dictionary = dictionary,
                 candidateSegmentCollector = candidateSegmentCollector,
+                splitPatternByCandidateString = splitPatternByCandidateString,
             )?.let { fallback ->
                 if (foundStrings.add(fallback.string)) {
                     resultFinal.add(fallback)
@@ -4303,6 +4324,7 @@ class FindPath(
         originalInput: String?,
         dictionary: SystemNgramDictionary,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
+        splitPatternByCandidateString: MutableMap<String, List<Int>>? = null,
     ): Candidate? {
         val endNodes = graph[length] ?: return null
         var bestNode: Node? = null
@@ -4332,6 +4354,7 @@ class FindPath(
         var sourceMask = 0
         val categories = LinkedHashSet<DictionaryCategory>()
         val segments = if (candidateSegmentCollector != null) ArrayList<CandidateConversionSegment>(reversed.size) else null
+        val splits = if (splitPatternByCandidateString != null) ArrayList<Int>(reversed.size) else null
         var pos = 0
         for (node in reversed) {
             output.append(node.tango)
@@ -4339,15 +4362,21 @@ class FindPath(
             mask = mask or node.correctionMask
             sourceMask = sourceMask or node.candidateSource.toMask()
             categories.addAll(node.dictionaryCategories)
-            if (segments != null) {
-                val nextPos = pos + node.len.toInt()
-                segments.add(CandidateConversionSegment(pos, nextPos, node.tango))
-                pos = nextPos
+            if (splits != null && pos > 0 && isIndependentWord(node.l)) {
+                splits.add(pos)
             }
+            val nextPos = pos + node.len.toInt()
+            if (segments != null) {
+                segments.add(CandidateConversionSegment(pos, nextPos, node.tango))
+            }
+            pos = nextPos
         }
         val outStr = output.toString()
         if (segments != null && candidateSegmentCollector != null) {
             candidateSegmentCollector[outStr] = segments
+        }
+        if (splits != null && splitPatternByCandidateString != null && !splitPatternByCandidateString.containsKey(outStr)) {
+            splitPatternByCandidateString[outStr] = splits
         }
         val standalone = reversed.size == 1 && dictionary.matchesStandaloneNode(reversed[0], originalInput)
         val eosCost = connectionMatrix.cost(tail.r.toInt(), 0)

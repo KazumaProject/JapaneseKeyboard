@@ -1,4 +1,5 @@
 #include "converter_native.h"
+#include "louds_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -540,6 +541,9 @@ struct SolverScratch {
 
 // --- NativeConnectionMatrix ---
 
+NativeConnectionMatrix::NativeConnectionMatrix()
+    : instance_id_(nextNativeInstanceId()) {}
+
 bool NativeConnectionMatrix::loadCompact(
     const uint8_t* data,
     size_t data_size,
@@ -644,6 +648,9 @@ int32_t NativeConnectionMatrix::cost(int32_t rid, int32_t lid) const {
 }
 
 // --- NativeLexicalScorer ---
+
+NativeLexicalScorer::NativeLexicalScorer()
+    : instance_id_(nextNativeInstanceId()) {}
 
 bool NativeLexicalScorer::load(
     int32_t vocab_size,
@@ -782,6 +789,9 @@ int32_t NativeLexicalScorer::edgeCost(int32_t prev_lex_id, int32_t curr_lex_id) 
 }
 
 // --- NativeViterbiAStar ---
+
+NativeMozcSegmenter::NativeMozcSegmenter()
+    : instance_id_(nextNativeInstanceId()) {}
 
 bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
     if (!in.conn || in.num_nodes <= 0 || in.length < 0) return false;

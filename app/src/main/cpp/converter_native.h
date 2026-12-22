@@ -13,6 +13,9 @@ namespace converter_native {
  */
 class NativeConnectionMatrix {
 public:
+    NativeConnectionMatrix();
+    uint64_t instanceId() const { return instance_id_; }
+
     bool loadCompact(
         const uint8_t* data,
         size_t data_size,
@@ -78,6 +81,7 @@ private:
 
     // Packed atomic cache entry: upper 32 bits = (rid << 16) | lid + 1 (0 = empty), lower 32 bits = cost
     mutable std::atomic<uint64_t> cache_entries_[kCacheSize];
+    uint64_t instance_id_ = 0;
 };
 
 /**
@@ -85,6 +89,9 @@ private:
  */
 class NativeLexicalScorer {
 public:
+    NativeLexicalScorer();
+    uint64_t instanceId() const { return instance_id_; }
+
     bool load(
         int32_t vocab_size,
         int32_t dim,
@@ -150,6 +157,7 @@ private:
     std::vector<int8_t> v_quant_;
     std::vector<float> v_scale_;
     mutable std::atomic<uint64_t> lex_cache_[kLexCacheSize];
+    uint64_t instance_id_ = 0;
 };
 
 /**
@@ -174,6 +182,9 @@ struct FlatNgramRule {
  */
 class NativeMozcSegmenter {
 public:
+    NativeMozcSegmenter();
+    uint64_t instanceId() const { return instance_id_; }
+
     static constexpr int32_t kNodeTypeNor = 0;
     static constexpr int32_t kNodeTypeBos = 1;
     static constexpr int32_t kNodeTypeEos = 2;
@@ -272,6 +283,7 @@ private:
     std::vector<int32_t> r_table_;
     std::vector<uint8_t> bit_array_;
     std::vector<int32_t> boundary_data_;
+    uint64_t instance_id_ = 0;
 };
 
 /**

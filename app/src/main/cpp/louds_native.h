@@ -9,6 +9,8 @@
 
 namespace converter_native {
 
+uint64_t nextNativeInstanceId();
+
 namespace detail {
 
 inline uint64_t loadU64(const uint8_t* base, size_t index) {
@@ -239,8 +241,10 @@ public:
     inline int32_t size() const { return is_raw_ ? static_cast<int32_t>(raw_owned_.size()) : indices_.size(); }
 
     inline uint16_t get(int32_t index) const {
-        if (is_raw_) return raw_owned_[static_cast<size_t>(index)];
-        return detail::loadU16(alphabet_ptr_, static_cast<size_t>(indices_.get(index)));
+        if (is_raw_) return (index >= 0 && static_cast<size_t>(index) < raw_owned_.size()) ? raw_owned_[static_cast<size_t>(index)] : 0u;
+        const int32_t raw_idx = indices_.get(index);
+        if (raw_idx < 0 || static_cast<size_t>(raw_idx) >= alphabet_size_) return 0u;
+        return detail::loadU16(alphabet_ptr_, static_cast<size_t>(raw_idx));
     }
 
 private:
@@ -266,6 +270,17 @@ struct SystemGraphNodeRecord {
     int32_t token_nid;
 };
 
+struct TypoFrontierEntry {
+    int32_t s_pos;
+    int32_t node_index;
+    int16_t omission_count;
+    int16_t slip_penalty;
+    int16_t depth;
+    uint8_t has_spatial_support;
+    uint8_t pad0;
+    uint16_t yomi[12];
+};
+
 struct SystemGraphSearchInput {
     const uint16_t* input_utf16 = nullptr;
     int32_t input_len = 0;
@@ -274,6 +289,7 @@ struct SystemGraphSearchInput {
     bool enable_omission = false;
     bool typo_only = false; // If true, skip exact and omission searches (used by NativeConversionSession)
     bool allow_single_char_grammar = false;
+    bool filter_pos_1924 = true; // True for SYSTEM(0), false for SYS_USER
     int32_t typo_offset_score = 3000;
     int32_t omission_offset_score = 1900;
     int32_t max_typo_results = 16;
@@ -284,6 +300,9 @@ struct SystemGraphSearchInput {
     const int32_t* typo_cand_offsets = nullptr; // length input_len + 1
     const uint16_t* typo_cand_ch = nullptr;
     const int32_t* typo_cand_packed = nullptr;  // (deltaOmission << 16) | (deltaSlip << 1) | (spatial ? 1 : 0)
+
+    // Optional output capturing surviving depth < max_typo_len states at end_index == input_len
+    std::vector<TypoFrontierEntry>* out_end_typo_frontiers = nullptr;
 };
 
 struct SystemGraphSearchOutput {
@@ -299,8 +318,10 @@ struct SystemGraphSearchOutput {
  */
 class NativeSystemDictionary {
 public:
-    NativeSystemDictionary() = default;
+    NativeSystemDictionary();
     ~NativeSystemDictionary();
+
+    uint64_t instanceId() const { return instance_id_; }
 
     NativeSystemDictionary(const NativeSystemDictionary&) = delete;
     NativeSystemDictionary& operator=(const NativeSystemDictionary&) = delete;
@@ -326,6 +347,17 @@ public:
 
     bool loadFromMappedFd(int fd, int64_t offset, int64_t length, int32_t target_kind = 0);
     bool loadFromMappedPath(const char* path, int32_t target_kind = 0);
+    bool parseSectionBuffer(
+        const uint8_t* sec,
+        size_t sec_len,
+        int32_t sec_flags,
+        const uint8_t* pos_left_bytes,
+        const uint8_t* pos_right_bytes,
+        size_t pos_count,
+        const int16_t* override_left_ids = nullptr,
+        const int16_t* override_right_ids = nullptr,
+        size_t override_pos_count = 0
+    );
 
     void finalizeIndex();
 
@@ -335,8 +367,35 @@ public:
     int32_t yomiGetTermId(int32_t node_index) const;
     bool getTokenRange(int32_t term_id, int32_t& start_rank, int32_t& end_rank) const;
     void tangoGetLetter(int32_t token_node_id, std::vector<uint16_t>& out) const;
+    bool isTruncatedPos1924NoFragment(
+        int16_t left_id,
+        int16_t right_id,
+        int32_t token_node_id,
+        const uint16_t* yomi_ptr,
+        int32_t yomi_len,
+        std::vector<uint16_t>& scratch_buf
+    ) const;
+
+    static uint16_t hiraCharToKataU16(uint16_t ch);
 
     void searchSystemGraph(const SystemGraphSearchInput& in, SystemGraphSearchOutput& out) const;
+
+    void advanceTypoFrontiersOneStep(
+        int32_t cidx,
+        const int32_t* typo_cand_offsets,
+        const uint16_t* typo_cand_ch,
+        const int32_t* typo_cand_packed,
+        bool enable_omission,
+        bool filter_pos_1924,
+        int32_t typo_offset_score,
+        int32_t omission_offset_score,
+        int32_t max_typo_results,
+        int32_t max_typo_len,
+        std::vector<TypoFrontierEntry>& frontier_pool,
+        int32_t prev_begin,
+        int32_t prev_end,
+        SystemGraphSearchOutput& out
+    ) const;
 
 private:
     void releaseMmap();
@@ -351,6 +410,7 @@ private:
 
     void* mmap_addr_ = nullptr;
     size_t mmap_len_ = 0;
+    uint64_t instance_id_ = 0;
 };
 
 } // namespace converter_native
