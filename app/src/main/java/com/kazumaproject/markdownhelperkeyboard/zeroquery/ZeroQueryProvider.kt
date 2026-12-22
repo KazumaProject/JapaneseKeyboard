@@ -350,10 +350,24 @@ class ZeroQueryProvider(
         val tail = extractSafeTrailingNumberOrNull(key) ?: return emptyList()
         val (numberKey, precedingChar) = tail
         val forbiddenUnit = precedingChar?.toString()
+        val preferredSubUnit = when (precedingChar) {
+            '年' -> "月"
+            '月' -> "日"
+            '時' -> "分"
+            '分' -> "秒"
+            else -> null
+        }
         val specific = numberDict.lookup(numberKey)
         val defaults = numberDict.lookup(DEFAULT_NUMBER_SUFFIX_KEY)
         val out = ArrayList<ZeroQuerySuggestion>(TAIL_NUMBER_MAX_SUFFIXES)
         val seen = HashSet<String>(TAIL_NUMBER_MAX_SUFFIXES * 2)
+        if (preferredSubUnit != null && seen.add(preferredSubUnit)) {
+            out += ZeroQuerySuggestion(
+                value = preferredSubUnit,
+                type = ZeroQueryType.NumberSuffix,
+                score = 1280,
+            )
+        }
         for (item in specific.asSequence() + defaults.asSequence()) {
             val v = item.value
             if (v.isBlank() || v == forbiddenUnit) continue
@@ -585,13 +599,17 @@ internal fun inferOovNominalFallbackParticles(trimmed: String): List<String>? {
 internal fun extractBoundaryAwareSuffixes(text: String): List<String> {
     if (text.length < 3) return emptyList()
     val results = ArrayList<String>(6)
-    val startIdx = (text.length - MAX_INTERNAL_SUFFIX_LENGTH).coerceAtLeast(1)
+    var startIdx = (text.length - MAX_INTERNAL_SUFFIX_LENGTH).coerceAtLeast(1)
+    if (startIdx < text.length && text[startIdx].isLowSurrogate()) {
+        startIdx += 1
+    }
     for (idx in startIdx until text.length) {
         val suffixLen = text.length - idx
         if (suffixLen < 2) break
 
         val prevChar = text[idx - 1]
         val currChar = text[idx]
+        if (prevChar.isHighSurrogate() && currChar.isLowSurrogate()) continue
         val prevScript = classifyScript(prevChar)
         val currScript = classifyScript(currChar)
 
@@ -627,10 +645,14 @@ internal fun extractBoundaryAwareSuffixes(text: String): List<String> {
 internal fun extractLeftContextSuffixes(previousContext: String): List<String> {
     if (previousContext.length < 2) return emptyList()
     val results = ArrayList<String>(3)
-    val startIdx = (previousContext.length - 12).coerceAtLeast(1)
+    var startIdx = (previousContext.length - 12).coerceAtLeast(1)
+    if (startIdx < previousContext.length && previousContext[startIdx].isLowSurrogate()) {
+        startIdx += 1
+    }
     for (idx in startIdx until previousContext.length) {
         val prevChar = previousContext[idx - 1]
         val currChar = previousContext[idx]
+        if (prevChar.isHighSurrogate() && currChar.isLowSurrogate()) continue
         val prevScript = classifyScript(prevChar)
         val currScript = classifyScript(currChar)
         val sameContentRun =

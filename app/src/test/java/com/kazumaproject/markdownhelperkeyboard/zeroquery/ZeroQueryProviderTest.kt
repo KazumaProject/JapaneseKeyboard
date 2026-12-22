@@ -105,9 +105,13 @@ class ZeroQueryProviderTest {
         val p = provider()
 
         val dateDay = p.lookup("3月15").map { it.value }
-        assertTrue(dateDay.contains("日"))
+        assertEquals("日", dateDay.first())
         // Must not redundantly suggest "月" immediately after "3月15"
         assertFalse(dateDay.contains("月"))
+
+        val yearMonth = p.lookup("2026年12").map { it.value }
+        assertEquals("月", yearMonth.first())
+        assertFalse(yearMonth.contains("年"))
 
         val approx = p.lookup("約30").map { it.value }
         assertTrue(approx.contains("分"))
@@ -260,6 +264,14 @@ class ZeroQueryProviderTest {
         val punctOnly = p.lookupContextual("ございます", includeParticlesAndPunctuation = true, punctuationOnly = true)
             .map { it.value }
         assertEquals(listOf("。", "、", "！", "？"), punctOnly)
+
+        // 5. Surrogate pair (emoji / supplementary Kanji) right at the 12-char left-context window boundary must never corrupt UTF-8 trigram lookup
+        val emojiBoundaryPrev = "😊" + "あいうえおかきく" + "いつも" // 2 + 8 + 3 = 13 UTF-16 chars -> 13 - 12 = index 1 (low surrogate of '😊'!)
+        val emojiTrigram = p.lookupContextual(
+            currentKey = "ありがとう",
+            previousKey = emojiBoundaryPrev,
+        ).map { it.value }
+        assertEquals("ございます", emojiTrigram.first())
     }
 
     private fun provider(): ZeroQueryProvider {

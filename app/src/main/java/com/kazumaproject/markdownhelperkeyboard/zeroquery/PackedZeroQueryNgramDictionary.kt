@@ -176,8 +176,10 @@ class PackedZeroQueryNgramDictionary private constructor(
     }
 
     private fun comparePoolString(stringId: Int, query: ByteArray, queryLen: Int): Int {
+        require(stringId in 0 until stringCount) { "Invalid ZQNG key stringId: $stringId" }
         val start = buffer.getInt(offsetsPos + stringId * 4)
         val end = buffer.getInt(offsetsPos + (stringId + 1) * 4)
+        require(start in 0..end && end <= stringBytesSize) { "Corrupted ZQNG string offsets: $start..$end" }
         val poolLen = end - start
         val minLen = minOf(poolLen, queryLen)
         val base = poolPos + start
@@ -190,8 +192,10 @@ class PackedZeroQueryNgramDictionary private constructor(
     }
 
     private fun decodeString(stringId: Int): String {
+        require(stringId in 0 until stringCount) { "Invalid ZQNG target stringId: $stringId" }
         val start = buffer.getInt(offsetsPos + stringId * 4)
         val end = buffer.getInt(offsetsPos + (stringId + 1) * 4)
+        require(start in 0..end && end <= stringBytesSize) { "Corrupted ZQNG string offsets: $start..$end" }
         return String(bytes, poolPos + start, end - start, StandardCharsets.UTF_8)
     }
 

@@ -52,7 +52,11 @@ class ZeroQueryLookupUseCase(
                 limit = LearnBigramRepository.DEFAULT_ZERO_QUERY_LIMIT,
                 nowMs = nowMs,
                 strength = learningStrength,
-            ).map { it.toZeroQueryCandidate() }
+            )
+                .filter { entity ->
+                    includeParticlesAndPunctuation || !isStandaloneParticleOrPunctuation(entity.nextOut)
+                }
+                .map { it.toZeroQueryCandidate() }
         } else {
             emptyList()
         }
@@ -107,3 +111,16 @@ private fun LearnBigramEntity.toZeroQueryCandidate(): Candidate =
         yomi = nextInput.ifEmpty { nextOut },
         dictionaryOrigins = setOf(CandidateDictionaryOrigin.LEARNED_DICTIONARY),
     )
+
+internal fun isStandaloneParticleOrPunctuation(value: String): Boolean {
+    val trimmed = value.trim()
+    if (trimmed.isEmpty()) return true
+    if (!isWordLikeZeroQueryValue(trimmed)) {
+        // Standalone punctuation (`。`, `、`, `？`, `！`, `!`, `?`), while keeping emoji untouched if any
+        return trimmed.all { ch ->
+            ch == '。' || ch == '、' || ch == '？' || ch == '！' || ch == '?' || ch == '!' || ch == '・'
+        }
+    }
+    // Single-hiragana particles (`は`, `が`, `を`, `に`, `で`, `と`, `の`, `も`, `へ`, `や`, `か`, `ね`, `よ`)
+    return trimmed.length == 1 && trimmed[0].code in 0x3041..0x3096
+}

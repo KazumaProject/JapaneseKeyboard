@@ -185,6 +185,22 @@ class ZeroQueryLifecycleAndMemoryLeakTest {
         ).apply { isAccessible = true }
         recordMethod.invoke(service, "ご確認", "お願いします")
         assertEquals(0, recordedRows.size)
+
+        // Even when not in private mode, tapping punctuation/emoji must NOT insert into LearnBigramRepository,
+        // and sentence-ending punctuation ('。') must reset lastCommittedTokenForBigram!
+        IMEService::class.java.getDeclaredField("isPrivateMode").apply {
+            isAccessible = true
+            set(service, false)
+        }
+        val lastBigramField = IMEService::class.java.getDeclaredField("lastCommittedTokenForBigram").apply {
+            isAccessible = true
+            set(service, "お疲れ様です")
+        }
+        recordMethod.invoke(service, "お疲れ様です", "。")
+        assertEquals("Punctuation tap must not pollute LearnBigramRepository", 0, recordedRows.size)
+        assertNull("Sentence-ending '。' must clear conversion bigram context", lastBigramField.get(service))
+        recordMethod.invoke(service, "ありがとう", "😊")
+        assertEquals("Emoji tap must not pollute LearnBigramRepository", 0, recordedRows.size)
     }
 
     @Test
@@ -345,6 +361,44 @@ class ZeroQueryLifecycleAndMemoryLeakTest {
         activeTriggerField.set(service, "お疲れ様")
         commitCandidate.invoke(service, terminalCand)
         assertEquals("です", activeTriggerField.get(service))
+
+        // Live runtime toggle OFF filters already-held particle/punctuation candidates immediately,
+        // and extractClauseBeforeCommittedKeyOnMain never splits UTF-16 surrogate pairs!
+        val candsField = IMEService::class.java.getDeclaredField("zeroQueryCandidates").apply {
+            isAccessible = true
+            set(
+                service,
+                listOf(
+                    com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate("。", ZERO_QUERY_CANDIDATE_TYPE, 1u, 3100),
+                    com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate("は", ZERO_QUERY_CANDIDATE_TYPE, 1u, 2400),
+                    com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate("食べる", ZERO_QUERY_CANDIDATE_TYPE, 3u, 1874),
+                )
+            )
+        }
+        val updatePpPref = IMEService::class.java.getDeclaredMethod(
+            "updateZeroQueryParticlesAndPunctuationPreference",
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        updatePpPref.invoke(service, false)
+        @Suppress("UNCHECKED_CAST")
+        val remainingAfterOff = (candsField.get(service) as List<com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate>)
+            .map { it.string }
+        assertEquals(listOf("食べる"), remainingAfterOff)
+
+        val fullTextBeforeCursor = "😊あいうえおかきくいつもありがとう" // prefix length = 13 -> 13 - 12 = index 1 (low surrogate of 😊!)
+        val emojiEditor = EditText(ApplicationProvider.getApplicationContext())
+        val emojiIc = object : BaseInputConnection(emojiEditor, false) {
+            override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence =
+                fullTextBeforeCursor.takeLast(n)
+        }
+        val extractClause = IMEService::class.java.getDeclaredMethod(
+            "extractClauseBeforeCommittedKeyOnMain",
+            InputConnection::class.java,
+            String::class.java,
+        ).apply { isAccessible = true }
+        val extracted = extractClause.invoke(service, emojiIc, "ありがとう") as String?
+        assertEquals("あいうえおかきくいつも", extracted)
+        assertFalse(extracted!![0].isSurrogate())
     }
 
     private fun forceGc() {

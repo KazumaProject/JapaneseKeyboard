@@ -91,6 +91,42 @@ class ZeroQueryLookupUseCaseTest {
         assertFalse(disabledResult.any { it.string == "今年もよろしく" })
     }
 
+    @Test
+    fun disablingParticlesAndPunctuationAlsoSuppressesLearnedSingleParticlesAndPunctuation() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bundledHolder = LazyZeroQueryProvider {
+            ZeroQueryProvider(AndroidZeroQueryAssetReader(context.assets))
+        }
+        val customRepo = mock(CustomZeroQueryRepository::class.java)
+        `when`(customRepo.lookup("ご飯")).thenReturn(emptyList())
+
+        val now = 100L * 86_400_000L
+        val bigramRepo = LearnBigramRepository(
+            SimpleBigramDao(
+                listOf(
+                    LearnBigramEntity(id = 1, prevOut = "ご飯", nextInput = "", nextOut = "を", usageCount = 5, lastUsedAt = now),
+                    LearnBigramEntity(id = 2, prevOut = "ご飯", nextInput = "", nextOut = "。", usageCount = 5, lastUsedAt = now),
+                    LearnBigramEntity(id = 3, prevOut = "ご飯", nextInput = "", nextOut = "炊いた", usageCount = 4, lastUsedAt = now),
+                )
+            )
+        )
+        val useCase = ZeroQueryLookupUseCase(
+            customZeroQueryRepository = customRepo,
+            bundledProviderHolder = bundledHolder,
+            learnBigramRepository = bigramRepo,
+        )
+
+        val whenOff = useCase.lookup(
+            key = "ご飯",
+            allowLearnedBigram = true,
+            includeParticlesAndPunctuation = false,
+            nowMs = now,
+        ).map { it.string }
+        assertTrue(whenOff.contains("炊いた"))
+        assertFalse("Learned 1-char particle must not bypass OFF toggle", whenOff.contains("を"))
+        assertFalse("Learned punctuation must not bypass OFF toggle", whenOff.contains("。"))
+    }
+
     private class SimpleBigramDao(
         private val rows: List<LearnBigramEntity>,
     ) : LearnBigramDao {
