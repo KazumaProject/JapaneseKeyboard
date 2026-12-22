@@ -2157,4 +2157,7 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="free_flick_choose_key">キーボードのキーをタップして、ポップアップを編集します。</string>
     <string name="custom_free_flick">フリーフリック</string>
     <string name="custom_free_flick_edit">マップを編集・入力を試す</string>
+    <string name="custom_keyboard_romaji_map_label">ローマ字マップ</string>
+    <string name="custom_keyboard_romaji_map_follow_global">全体設定に従う</string>
+    <string name="custom_keyboard_romaji_map_follow_global_with_name">全体設定に従う（%1$s）</string>
 </resources>

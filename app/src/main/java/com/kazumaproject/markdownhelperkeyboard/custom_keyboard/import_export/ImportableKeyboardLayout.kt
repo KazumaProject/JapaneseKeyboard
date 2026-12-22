@@ -20,8 +20,19 @@ import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.TwoStepLong
 data class ImportableKeyboardLayout(
     val layout: CustomKeyboardLayout,
     val keysWithFlicks: List<ImportableKeyWithFlicks>,
-    val spacers: List<SpacerDefinition>
+    val spacers: List<SpacerDefinition>,
+    val assignedRomajiMap: ImportableAssignedRomajiMap? = null
 )
+
+sealed class ImportableAssignedRomajiMap {
+    data object BuiltInDefault : ImportableAssignedRomajiMap()
+    data class Custom(
+        val name: String,
+        val mapData: Map<String, Pair<String, Int>>,
+        val autoSokuon: Boolean,
+        val autoN: Boolean
+    ) : ImportableAssignedRomajiMap()
+}
 
 /**
  * Import 用の正規化済み key + flick 系マッピング。

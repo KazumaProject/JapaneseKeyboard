@@ -33,6 +33,9 @@ interface KeyboardLayoutDao {
     @Query("SELECT * FROM keyboard_layouts WHERE layoutId = :id")
     fun getFullLayoutById(id: Long): Flow<FullKeyboardLayout>
 
+    @Query("UPDATE keyboard_layouts SET romajiMapId = NULL WHERE romajiMapId = :romajiMapId")
+    suspend fun clearRomajiMapReference(romajiMapId: Long)
+
     /**
      * 既存レイアウトの identity (layoutId / stableId / createdAt / sortOrder) を維持したまま、
      * 子要素 (spacers / keys / flicks 系) だけをトランザクション内で再構築する。
