@@ -299,6 +299,23 @@ class SettingsLandscapeOptimizationRegressionTest {
 
     @Test
     @Config(qualifiers = "w891dp-h411dp-land")
+    fun landscapeKeyboardEditor_romajiMapSelectorStartsGoneAndExpandsBetweenInputSwitches() {
+        val context = themedContext()
+        val binding = FragmentKeyboardEditorBinding.inflate(LayoutInflater.from(context))
+        val mapLayout = requireNotNull(binding.romajiMapLayout)
+        val spinner = requireNotNull(binding.romajiMapSpinner)
+        assertEquals(View.GONE, mapLayout.visibility)
+
+        mapLayout.isVisible = true
+        measureAndLayout(binding.root, widthPx = context.dpToPx(891), heightPx = context.dpToPx(411))
+        assertEquals(context.getString(R.string.custom_keyboard_romaji_map_label), mapLayout.hint.toString())
+        assertTrue(spinner.width > 0 && spinner.height > 0)
+        assertTrue(mapLayout.top >= binding.switchRomaji.bottom)
+        assertTrue(mapLayout.bottom <= binding.switchDirectMode.top)
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land")
     fun responsiveSettingsLayout_centersContentAt680dpAndReleasesWithoutMemoryLeaks() {
         val context = themedContext()
         val widthPx = context.dpToPx(840)

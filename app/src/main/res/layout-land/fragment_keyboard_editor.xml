@@ -398,6 +398,25 @@
                     android:layout_marginTop="6dp"
                     android:text="@string/enable_romaji_input" />
 
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/romaji_map_layout"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:hint="@string/custom_keyboard_romaji_map_label"
+                    android:visibility="gone"
+                    tools:visibility="visible">
+
+                    <AutoCompleteTextView
+                        android:id="@+id/romaji_map_spinner"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="none"
+                        android:saveEnabled="false" />
+
+                </com.google.android.material.textfield.TextInputLayout>
+
                 <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/switch_direct_mode"
                     android:layout_width="match_parent"
