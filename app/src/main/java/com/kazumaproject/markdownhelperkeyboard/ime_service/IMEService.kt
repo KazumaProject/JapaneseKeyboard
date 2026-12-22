@@ -11823,8 +11823,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 .CupertinoClassicCandidateChrome.restoreTabs(candidateTabLayout)
             keyboardViewOrNull?.cancelTenKeyScope()
             keyboardSymbolViewOrNull?.release()
-            root.removeOnAttachStateChangeListener(RequestApplyInsetsOnAttachListener)
             ViewCompat.setOnApplyWindowInsetsListener(root, null)
+            root.removeOnAttachStateChangeListener(RequestApplyInsetsOnAttachListener)
             root.fallbackTouchTargetProvider = null
         }
         floating?.apply {
