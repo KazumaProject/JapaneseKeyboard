@@ -78,14 +78,15 @@ class ZeroQueryLookupUseCaseTest {
         val enabledResult = useCase.lookup("あけまして", allowLearnedBigram = true, nowMs = now)
         assertEquals(
             listOf("カスタム候補", "今年もよろしく", "おめでとうございます"),
-            enabledResult.map { it.string },
+            enabledResult.take(3).map { it.string },
         )
+        assertEquals(enabledResult.map { it.string }.distinct(), enabledResult.map { it.string })
         assertTrue(CandidateDictionaryOrigin.LEARNED_DICTIONARY in enabledResult[1].dictionaryOrigins)
 
         val disabledResult = useCase.lookup("あけまして", allowLearnedBigram = false, nowMs = now)
         assertEquals(
             listOf("カスタム候補", "おめでとうございます"),
-            disabledResult.map { it.string },
+            disabledResult.take(2).map { it.string },
         )
         assertFalse(disabledResult.any { it.string == "今年もよろしく" })
     }

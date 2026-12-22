@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.zeroquery
 
 import android.content.res.AssetManager
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import java.io.IOException
 
 private const val TOKEN_ENTRY_SIZE = 16
 private const val NORMAL_TOKEN_PATH = "mozc/zero_query/zero_query_token.data"
@@ -9,6 +10,15 @@ private const val NORMAL_STRING_PATH = "mozc/zero_query/zero_query_string.data"
 private const val NUMBER_TOKEN_PATH = "mozc/zero_query/zero_query_number_token.data"
 private const val NUMBER_STRING_PATH = "mozc/zero_query/zero_query_number_string.data"
 private const val DEFAULT_NUMBER_SUFFIX_KEY = "default"
+
+private const val OFFICIAL_WORD_DEFAULT_SCORE = 3880
+private const val LEFT_CONTEXT_SUFFIX_PENALTY = 40
+private const val INTERNAL_SUFFIX_BASE_PENALTY = 140
+private const val INTERNAL_SUFFIX_STEP_PENALTY = 25
+private const val TAIL_NUMBER_MAX_SUFFIXES = 10
+private const val MAX_EMOJI_OR_SYMBOL_SUGGESTIONS = 8
+private const val MAX_CONTEXT_TRIGRAM_KEY_LENGTH = 16
+private const val MAX_INTERNAL_SUFFIX_LENGTH = 12
 
 const val ZERO_QUERY_CANDIDATE_TYPE: Byte = 9
 
@@ -29,10 +39,21 @@ enum class ZeroQueryType(val code: Int) {
 data class ZeroQuerySuggestion(
     val value: String,
     val type: ZeroQueryType,
-)
+    val score: Int = 0,
+) {
+    val isWordOrNumberContinuation: Boolean
+        get() = when (type) {
+            ZeroQueryType.NumberSuffix -> true
+            ZeroQueryType.Emoji, ZeroQueryType.Emoticon -> false
+            ZeroQueryType.None -> isWordLikeZeroQueryValue(value)
+        }
+}
 
 interface ZeroQueryAssetReader {
     fun readBytes(path: String): ByteArray
+
+    fun readBytesOrNull(path: String): ByteArray? =
+        runCatching { readBytes(path) }.getOrNull()
 }
 
 class AndroidZeroQueryAssetReader(
@@ -40,6 +61,13 @@ class AndroidZeroQueryAssetReader(
 ) : ZeroQueryAssetReader {
     override fun readBytes(path: String): ByteArray =
         assetManager.open(path).use { it.readBytes() }
+
+    override fun readBytesOrNull(path: String): ByteArray? =
+        try {
+            assetManager.open(path).use { it.readBytes() }
+        } catch (_: IOException) {
+            null
+        }
 }
 
 class LazyZeroQueryProvider(
@@ -48,13 +76,19 @@ class LazyZeroQueryProvider(
     private var provider: ZeroQueryProvider? = null
 
     val isInitialized: Boolean
-        get() = provider != null
+        @Synchronized get() = provider != null
 
+    @Synchronized
     fun getIfEnabled(enabled: Boolean): ZeroQueryProvider? {
         if (!enabled) {
             return null
         }
         return provider ?: factory().also { provider = it }
+    }
+
+    @Synchronized
+    fun release() {
+        provider = null
     }
 }
 
@@ -75,20 +109,265 @@ class ZeroQueryProvider(
         )
     }
 
-    fun lookup(key: String): List<ZeroQuerySuggestion> {
-        if (key.isBlank()) {
+    private val ngramDict: PackedZeroQueryNgramDictionary by lazy {
+        val bytes = reader.readBytesOrNull(ZERO_QUERY_NGRAM_ASSET_PATH)
+        if (bytes == null || bytes.isEmpty()) {
+            PackedZeroQueryNgramDictionary.EMPTY
+        } else {
+            PackedZeroQueryNgramDictionary.read(bytes)
+        }
+    }
+
+    fun lookup(key: String): List<ZeroQuerySuggestion> =
+        lookupContextual(currentKey = key, previousKey = null, wordOnly = false)
+
+    /**
+     * Boundary-aware contextual lookup combining:
+     * 1. Exact & boundary-clipped Trigrams (`previousKey + currentKey`)
+     * 2. Exact Bigrams (`currentKey`) across bundled `ZQNG` n-gram and official Mozc rules
+     * 3. Boundary-aware internal suffix backoff (`資料をご確認` -> `ご確認`, forbidding mid-Kanji/mid-Katakana splits)
+     * 4. Pure-number and trailing-number counter suffixes (`30` -> `分...`, `3月15` -> `日...`)
+     * 5. Emoji, emoticons, and decorative symbols placed after word continuations (omitted when [wordOnly] is true)
+     */
+    fun lookupContextual(
+        currentKey: String,
+        previousKey: String? = null,
+        wordOnly: Boolean = false,
+        includeParticlesAndPunctuation: Boolean = true,
+        punctuationOnly: Boolean = false,
+    ): List<ZeroQuerySuggestion> {
+        if (currentKey.isBlank()) {
             return emptyList()
         }
 
-        val result = mutableListOf<ZeroQuerySuggestion>()
-        result += normalDict.lookup(key)
-        normalizeNumberKeyOrNull(key)?.let { numberKey ->
-            result += numberDict.lookup(numberKey)
-            result += numberDict.lookup(DEFAULT_NUMBER_SUFFIX_KEY)
+        if (punctuationOnly) {
+            if (!includeParticlesAndPunctuation) return emptyList()
+            return buildTerminalPunctuationSuggestions(currentKey)
         }
 
-        val seen = LinkedHashSet<String>()
-        return result.mapNotNull { suggestion ->
+        val pureNumberKey = normalizeNumberKeyOrNull(currentKey)
+        if (pureNumberKey != null) {
+            return lookupPureNumberKey(
+                rawKey = currentKey,
+                normalizedNumberKey = pureNumberKey,
+                previousKey = previousKey,
+                wordOnly = wordOnly,
+                includeParticlesAndPunctuation = includeParticlesAndPunctuation,
+            )
+        }
+
+        val scoredWords = ArrayList<ZeroQuerySuggestion>(28)
+        val decorativeOrEmoji = ArrayList<ZeroQuerySuggestion>(8)
+        var hasCorpusParticleOrPunct = false
+
+        // 1. Trigram context lookup (`previousKey + currentKey` and boundary suffixes of `previousKey`)
+        val cleanPrev = previousKey?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPrev != null) {
+            val fullTrigramKey = cleanPrev + currentKey
+            if (fullTrigramKey.length <= MAX_CONTEXT_TRIGRAM_KEY_LENGTH) {
+                if (
+                    collectHitsForKey(
+                        lookupKey = fullTrigramKey,
+                        penalty = 0,
+                        wordOnly = wordOnly,
+                        includeParticlesAndPunctuation = includeParticlesAndPunctuation,
+                        out = scoredWords,
+                    )
+                ) {
+                    hasCorpusParticleOrPunct = true
+                }
+            }
+            for (prevSuffix in extractLeftContextSuffixes(cleanPrev)) {
+                val clippedKey = prevSuffix + currentKey
+                if (clippedKey.length <= MAX_CONTEXT_TRIGRAM_KEY_LENGTH) {
+                    if (
+                        collectHitsForKey(
+                            lookupKey = clippedKey,
+                            penalty = LEFT_CONTEXT_SUFFIX_PENALTY,
+                            wordOnly = wordOnly,
+                            includeParticlesAndPunctuation = includeParticlesAndPunctuation,
+                            out = scoredWords,
+                        )
+                    ) {
+                        hasCorpusParticleOrPunct = true
+                    }
+                }
+            }
+        }
+
+        // 2. Exact Bigram lookup (`currentKey`)
+        val exactMozcHits = normalDict.lookup(currentKey)
+        for (entry in ngramDict.lookup(currentKey)) {
+            if (!shouldIncludeNgramEntry(entry, wordOnly, includeParticlesAndPunctuation)) continue
+            if (entry.kind == ZeroQueryNgramKind.ParticleOrPunct) {
+                hasCorpusParticleOrPunct = true
+            }
+            scoredWords += ZeroQuerySuggestion(
+                value = entry.value,
+                type = ZeroQueryType.None,
+                score = entry.score,
+            )
+        }
+        for (mozcHit in exactMozcHits) {
+            if (mozcHit.isWordOrNumberContinuation) {
+                scoredWords += mozcHit.copy(score = OFFICIAL_WORD_DEFAULT_SCORE)
+            } else if (
+                !wordOnly &&
+                decorativeOrEmoji.size < MAX_EMOJI_OR_SYMBOL_SUGGESTIONS &&
+                (includeParticlesAndPunctuation || mozcHit.type != ZeroQueryType.None)
+            ) {
+                decorativeOrEmoji += mozcHit
+            }
+        }
+
+        // 3. Boundary-aware internal suffix backoff on compound committed strings (e.g., `資料をご確認` -> `ご確認`)
+        val internalSuffixes = extractBoundaryAwareSuffixes(currentKey)
+        internalSuffixes.forEachIndexed { idx, suffix ->
+            val penalty = INTERNAL_SUFFIX_BASE_PENALTY + idx * INTERNAL_SUFFIX_STEP_PENALTY
+            if (
+                collectHitsForKey(
+                    lookupKey = suffix,
+                    penalty = penalty,
+                    wordOnly = wordOnly,
+                    includeParticlesAndPunctuation = includeParticlesAndPunctuation,
+                    out = scoredWords,
+                )
+            ) {
+                hasCorpusParticleOrPunct = true
+            }
+        }
+
+        // 4. Context-aware OOV grammatical particle & punctuation fallback (Gboard-style)
+        if (includeParticlesAndPunctuation) {
+            appendGrammaticalParticleAndPunctFallback(
+                currentKey = currentKey,
+                wordOnly = wordOnly,
+                hasCorpusParticleOrPunct = hasCorpusParticleOrPunct,
+                hasHighConfidenceIdiom = scoredWords.any { it.score >= 3500 },
+                out = scoredWords,
+            )
+        }
+
+        // Sort word/particle/punctuation continuations by unified descending score
+        scoredWords.sortByDescending { it.score }
+
+        // 5. Trailing-number counter suffix backoff (e.g., `3月15` -> `日...`, `約30` -> `分...`)
+        val trailingNumberHits = lookupTrailingNumberSuffixes(currentKey)
+
+        val combined = ArrayList<ZeroQuerySuggestion>(
+            scoredWords.size + trailingNumberHits.size + decorativeOrEmoji.size
+        )
+        combined.addAll(scoredWords)
+        combined.addAll(trailingNumberHits)
+        if (!wordOnly) {
+            combined.addAll(decorativeOrEmoji)
+        }
+
+        return deduplicateNonBlank(combined)
+    }
+
+    private fun lookupPureNumberKey(
+        rawKey: String,
+        normalizedNumberKey: String,
+        previousKey: String?,
+        wordOnly: Boolean,
+        includeParticlesAndPunctuation: Boolean,
+    ): List<ZeroQuerySuggestion> {
+        val result = ArrayList<ZeroQuerySuggestion>(32)
+        val cleanPrev = previousKey?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPrev != null) {
+            val trigramKey = cleanPrev + normalizedNumberKey
+            if (trigramKey.length <= MAX_CONTEXT_TRIGRAM_KEY_LENGTH) {
+                collectHitsForKey(
+                    lookupKey = trigramKey,
+                    penalty = 0,
+                    wordOnly = wordOnly,
+                    includeParticlesAndPunctuation = includeParticlesAndPunctuation,
+                    out = result,
+                )
+                result.sortByDescending { it.score }
+            }
+        }
+        val rawNormal = normalDict.lookup(rawKey)
+        result += if (wordOnly) {
+            rawNormal.filter { it.isWordOrNumberContinuation }
+        } else if (!includeParticlesAndPunctuation) {
+            rawNormal.filter { it.isWordOrNumberContinuation || it.type != ZeroQueryType.None }
+        } else {
+            rawNormal
+        }
+        result += numberDict.lookup(normalizedNumberKey)
+        result += numberDict.lookup(DEFAULT_NUMBER_SUFFIX_KEY)
+        return deduplicateNonBlank(result)
+    }
+
+    private fun shouldIncludeNgramEntry(
+        entry: ZeroQueryNgramEntry,
+        wordOnly: Boolean,
+        includeParticlesAndPunctuation: Boolean,
+    ): Boolean {
+        if (entry.kind == ZeroQueryNgramKind.ParticleOrPunct) {
+            if (!includeParticlesAndPunctuation) return false
+            if (wordOnly && !isWordLikeZeroQueryValue(entry.value)) return false
+            return true
+        }
+        if (wordOnly && !isWordLikeZeroQueryValue(entry.value)) return false
+        return true
+    }
+
+    /**
+     * Collects matching n-gram & official Mozc word entries into [out].
+     * @return true if at least one [ZeroQueryNgramKind.ParticleOrPunct] entry matched.
+     */
+    private fun collectHitsForKey(
+        lookupKey: String,
+        penalty: Int,
+        wordOnly: Boolean,
+        includeParticlesAndPunctuation: Boolean,
+        out: MutableList<ZeroQuerySuggestion>,
+    ): Boolean {
+        var sawParticleOrPunct = false
+        for (entry in ngramDict.lookup(lookupKey)) {
+            if (!shouldIncludeNgramEntry(entry, wordOnly, includeParticlesAndPunctuation)) continue
+            if (entry.kind == ZeroQueryNgramKind.ParticleOrPunct) {
+                sawParticleOrPunct = true
+            }
+            out += ZeroQuerySuggestion(
+                value = entry.value,
+                type = ZeroQueryType.None,
+                score = (entry.score - penalty).coerceAtLeast(1),
+            )
+        }
+        for (mozcHit in normalDict.lookup(lookupKey)) {
+            if (mozcHit.isWordOrNumberContinuation) {
+                out += mozcHit.copy(score = (OFFICIAL_WORD_DEFAULT_SCORE - penalty).coerceAtLeast(1))
+            }
+        }
+        return sawParticleOrPunct
+    }
+
+    private fun lookupTrailingNumberSuffixes(key: String): List<ZeroQuerySuggestion> {
+        val tail = extractSafeTrailingNumberOrNull(key) ?: return emptyList()
+        val (numberKey, precedingChar) = tail
+        val forbiddenUnit = precedingChar?.toString()
+        val specific = numberDict.lookup(numberKey)
+        val defaults = numberDict.lookup(DEFAULT_NUMBER_SUFFIX_KEY)
+        val out = ArrayList<ZeroQuerySuggestion>(TAIL_NUMBER_MAX_SUFFIXES)
+        val seen = HashSet<String>(TAIL_NUMBER_MAX_SUFFIXES * 2)
+        for (item in specific.asSequence() + defaults.asSequence()) {
+            val v = item.value
+            if (v.isBlank() || v == forbiddenUnit) continue
+            if (seen.add(v)) {
+                out += item.copy(score = 1200 - out.size * 20)
+                if (out.size >= TAIL_NUMBER_MAX_SUFFIXES) break
+            }
+        }
+        return out
+    }
+
+    private fun deduplicateNonBlank(items: List<ZeroQuerySuggestion>): List<ZeroQuerySuggestion> {
+        val seen = LinkedHashSet<String>(items.size)
+        return items.mapNotNull { suggestion ->
             val value = suggestion.value
             if (value.isBlank() || !seen.add(value)) {
                 null
@@ -99,7 +378,298 @@ class ZeroQueryProvider(
     }
 }
 
-private fun normalizeNumberKeyOrNull(key: String): String? {
+private enum class CharScript {
+    HIRAGANA,
+    KATAKANA,
+    KANJI,
+    ASCII_ALNUM,
+    DIGIT,
+    OTHER,
+}
+
+private fun classifyScript(ch: Char): CharScript {
+    val code = ch.code
+    return when {
+        ch in '0'..'9' || code in 0xFF10..0xFF19 -> CharScript.DIGIT
+        ch in 'A'..'Z' || ch in 'a'..'z' || code in 0xFF21..0xFF3A || code in 0xFF41..0xFF5A -> CharScript.ASCII_ALNUM
+        code in 0x3041..0x3096 -> CharScript.HIRAGANA
+        // Treat prolonged sound mark 'ー' as Katakana so Katakana words (`インターネット`) are never split mid-word
+        code in 0x30A1..0x30FA || ch == 'ー' -> CharScript.KATAKANA
+        code in 0x4E00..0x9FFF || code in 0x3400..0x4DBF || ch == '々' || ch == '〆' -> CharScript.KANJI
+        else -> CharScript.OTHER
+    }
+}
+
+private val BOUNDARY_PARTICLES: Set<Char> = setOf(
+    'は', 'が', 'を', 'に', 'で', 'と', 'も', 'の', 'へ', 'や',
+    '、', '。', '！', '？', '!', '?', ' ', '　', '」', '』', '）', ')'
+)
+
+private val QUESTION_PREDICATE_SUFFIXES: List<String> = listOf(
+    "でしょうか",
+    "ませんか",
+    "ですか",
+    "ますか",
+    "かな",
+    "かしら",
+)
+
+private val TERMINAL_PREDICATE_SUFFIXES_FOR_PUNCT: List<String> = listOf(
+    "ませんでした",
+    "ございました",
+    "いたしました",
+    "くださいませ",
+    "申し上げます",
+    "ございます",
+    "いたします",
+    "致します",
+    "致しました",
+    "ください",
+    "下さい",
+    "でした",
+    "ました",
+    "ません",
+    "ですね",
+    "ますね",
+    "ですよ",
+    "ますよ",
+    "である",
+    "だった",
+    "です",
+    "ます",
+)
+
+private val CLAUSE_COMMA_SUFFIXES: List<String> = listOf(
+    "つきましては",
+    "恐れ入りますが",
+    "恐縮ですが",
+    "けれども",
+    "けれど",
+    "ですが",
+    "ますが",
+    "ものの",
+    "なので",
+    "ので",
+    "から",
+    "たら",
+    "なら",
+    "けど",
+)
+
+private val PERSON_HONORIFIC_SUFFIXES: List<String> = listOf(
+    "さん", "ちゃん", "くん", "氏",
+)
+
+private val DATE_TIME_COUNTER_CHARS: Set<Char> = setOf(
+    '年', '月', '日', '時', '分', '秒', '週', '曜',
+)
+
+internal fun buildTerminalPunctuationSuggestions(currentKey: String): List<ZeroQuerySuggestion> {
+    val trimmed = currentKey.trim()
+    val items = if (QUESTION_PREDICATE_SUFFIXES.any { trimmed.endsWith(it) }) {
+        listOf("？" to 1320, "。" to 1240, "、" to 1180)
+    } else {
+        listOf("。" to 1320, "、" to 1260, "！" to 1200, "？" to 1150)
+    }
+    return items.map { (p, sc) ->
+        ZeroQuerySuggestion(value = p, type = ZeroQueryType.None, score = sc)
+    }
+}
+
+private fun appendGrammaticalParticleAndPunctFallback(
+    currentKey: String,
+    wordOnly: Boolean,
+    hasCorpusParticleOrPunct: Boolean,
+    hasHighConfidenceIdiom: Boolean,
+    out: MutableList<ZeroQuerySuggestion>,
+) {
+    val trimmed = currentKey.trim()
+    if (trimmed.isEmpty()) return
+    val lastChar = trimmed.last()
+    if (lastChar in BOUNDARY_PARTICLES && lastChar in setOf('。', '、', '！', '？', '!', '?')) {
+        return
+    }
+
+    // 1. Punctuation fallback for inflected predicates & clause connectors (only when !wordOnly)
+    if (!wordOnly) {
+        val hasKanjiOrKatakana = trimmed.any {
+            val sc = classifyScript(it)
+            sc == CharScript.KANJI || sc == CharScript.KATAKANA
+        }
+        when {
+            QUESTION_PREDICATE_SUFFIXES.any { trimmed.endsWith(it) } -> {
+                out += ZeroQuerySuggestion("？", ZeroQueryType.None, score = 1320)
+                out += ZeroQuerySuggestion("。", ZeroQueryType.None, score = 1240)
+                out += ZeroQuerySuggestion("、", ZeroQueryType.None, score = 1180)
+                return
+            }
+            TERMINAL_PREDICATE_SUFFIXES_FOR_PUNCT.any { trimmed.endsWith(it) } -> {
+                out += ZeroQuerySuggestion("。", ZeroQueryType.None, score = 1320)
+                out += ZeroQuerySuggestion("、", ZeroQueryType.None, score = 1260)
+                out += ZeroQuerySuggestion("！", ZeroQueryType.None, score = 1200)
+                out += ZeroQuerySuggestion("？", ZeroQueryType.None, score = 1150)
+                return
+            }
+            // Require Kanji/Katakana or >=4 chars so 3-char pure-hiragana nouns ("たから", "ちから", "からて") never misfire
+            (
+                (hasKanjiOrKatakana || trimmed.length >= 4) &&
+                    (
+                        CLAUSE_COMMA_SUFFIXES.any { trimmed.endsWith(it) } ||
+                            (trimmed.length > 2 && (lastChar == 'て' || lastChar == 'で') && hasKanjiOrKatakana)
+                        )
+                ) -> {
+                out += ZeroQuerySuggestion("、", ZeroQueryType.None, score = 1240)
+                return
+            }
+        }
+    }
+
+    // 2. OOV bare nominal -> case/topic particle fallback when unseen in ZQNG
+    if (hasCorpusParticleOrPunct || hasHighConfidenceIdiom) return
+    val fallbackParticles = inferOovNominalFallbackParticles(trimmed) ?: return
+    fallbackParticles.forEachIndexed { idx, particle ->
+        out += ZeroQuerySuggestion(
+            value = particle,
+            type = ZeroQueryType.None,
+            score = 960 - idx * 20,
+        )
+    }
+}
+
+internal fun inferOovNominalFallbackParticles(trimmed: String): List<String>? {
+    if (trimmed.isEmpty()) return null
+    if (trimmed.any { it.isWhitespace() || it in setOf('。', '、', '！', '？', '!', '?', '「', '」', '（', '）') }) {
+        return null
+    }
+    if (normalizeNumberKeyOrNull(trimmed) != null) return null
+
+    // Person honorifics (e.g., "山田さん", "スミレちゃん")
+    if (
+        trimmed.length >= 3 &&
+        PERSON_HONORIFIC_SUFFIXES.any { trimmed.endsWith(it) } &&
+        trimmed.any {
+            val sc = classifyScript(it)
+            sc == CharScript.KANJI || sc == CharScript.KATAKANA || sc == CharScript.ASCII_ALNUM
+        }
+    ) {
+        return listOf("は", "が", "の", "に", "と", "も")
+    }
+
+    val lastChar = trimmed.last()
+    val lastScript = classifyScript(lastChar)
+
+    // Date / time counter expressions (e.g., "3月15日", "30分", "2026年")
+    if (
+        lastChar in DATE_TIME_COUNTER_CHARS &&
+        trimmed.any { classifyScript(it) == CharScript.DIGIT }
+    ) {
+        return listOf("は", "に", "から", "の", "で", "まで")
+    }
+
+    // Bare Kanji, Katakana, or >=2-char ASCII proper/technical nouns (no trailing Hiragana particle or okurigana)
+    if (
+        lastScript == CharScript.KANJI ||
+        lastScript == CharScript.KATAKANA ||
+        (lastScript == CharScript.ASCII_ALNUM && trimmed.length >= 2)
+    ) {
+        return listOf("は", "が", "を", "の", "に", "で", "も", "と")
+    }
+    return null
+}
+
+/**
+ * Extracts valid suffix lookup keys inside a multi-word committed string `text` (longest first),
+ * strictly forbidding mid-Kanji (`東|京都`, `無|関心`), mid-Katakana (`インタ|ーネット`), mid-ASCII,
+ * and 1-2 character pure-Hiragana (`た|から`) false-positive splits.
+ */
+internal fun extractBoundaryAwareSuffixes(text: String): List<String> {
+    if (text.length < 3) return emptyList()
+    val results = ArrayList<String>(6)
+    val startIdx = (text.length - MAX_INTERNAL_SUFFIX_LENGTH).coerceAtLeast(1)
+    for (idx in startIdx until text.length) {
+        val suffixLen = text.length - idx
+        if (suffixLen < 2) break
+
+        val prevChar = text[idx - 1]
+        val currChar = text[idx]
+        val prevScript = classifyScript(prevChar)
+        val currScript = classifyScript(currChar)
+
+        // Never split inside contiguous Kanji, Katakana, ASCII, or Digit runs
+        val sameContentRun =
+            (prevScript == CharScript.KANJI && currScript == CharScript.KANJI) ||
+                (prevScript == CharScript.KATAKANA && currScript == CharScript.KATAKANA) ||
+                (prevScript == CharScript.ASCII_ALNUM && currScript == CharScript.ASCII_ALNUM) ||
+                (prevScript == CharScript.DIGIT && currScript == CharScript.DIGIT)
+        if (sameContentRun) continue
+
+        val isBoundary = (prevChar in BOUNDARY_PARTICLES) || (prevScript != currScript)
+        if (!isBoundary) continue
+
+        val suffix = text.substring(idx)
+        val hasKanjiOrKatakana = suffix.any {
+            val sc = classifyScript(it)
+            sc == CharScript.KANJI || sc == CharScript.KATAKANA
+        }
+        // Pure-hiragana suffixes must be at least 3 chars (`ご確認`, `よろしく`, `ありがとう`)
+        // to avoid matching 2-char endings like `たから` -> `から`.
+        if (suffix.length >= 3 || (suffix.length >= 2 && hasKanjiOrKatakana)) {
+            results += suffix
+        }
+    }
+    return results
+}
+
+/**
+ * Extracts valid trailing context chunks from `previousContext` (e.g. editor text before cursor)
+ * so `"今日はいつも"` + `"ありがとう"` can form trigram `"いつもありがとう"`.
+ */
+internal fun extractLeftContextSuffixes(previousContext: String): List<String> {
+    if (previousContext.length < 2) return emptyList()
+    val results = ArrayList<String>(3)
+    val startIdx = (previousContext.length - 12).coerceAtLeast(1)
+    for (idx in startIdx until previousContext.length) {
+        val prevChar = previousContext[idx - 1]
+        val currChar = previousContext[idx]
+        val prevScript = classifyScript(prevChar)
+        val currScript = classifyScript(currChar)
+        val sameContentRun =
+            (prevScript == CharScript.KANJI && currScript == CharScript.KANJI) ||
+                (prevScript == CharScript.KATAKANA && currScript == CharScript.KATAKANA) ||
+                (prevScript == CharScript.ASCII_ALNUM && currScript == CharScript.ASCII_ALNUM) ||
+                (prevScript == CharScript.DIGIT && currScript == CharScript.DIGIT)
+        if (sameContentRun) continue
+        if (prevChar in BOUNDARY_PARTICLES || prevScript != currScript) {
+            val sub = previousContext.substring(idx)
+            if (sub.length >= 2) {
+                results += sub
+            }
+        }
+    }
+    return results
+}
+
+internal fun isWordLikeZeroQueryValue(value: String): Boolean {
+    var index = 0
+    while (index < value.length) {
+        val cp = value.codePointAt(index)
+        val type = Character.getType(cp)
+        if (
+            type == Character.UPPERCASE_LETTER.toInt() ||
+            type == Character.LOWERCASE_LETTER.toInt() ||
+            type == Character.TITLECASE_LETTER.toInt() ||
+            type == Character.MODIFIER_LETTER.toInt() ||
+            type == Character.OTHER_LETTER.toInt() ||
+            type == Character.DECIMAL_DIGIT_NUMBER.toInt()
+        ) {
+            return true
+        }
+        index += Character.charCount(cp)
+    }
+    return false
+}
+
+internal fun normalizeNumberKeyOrNull(key: String): String? {
     if (key.isEmpty()) {
         return null
     }
@@ -118,12 +688,48 @@ private fun normalizeNumberKeyOrNull(key: String): String? {
     return normalized.toString()
 }
 
+/**
+ * Extracts trailing digits from mixed strings such as `3月15` -> `("15", '月')` or `約30` -> `("30", '約')`,
+ * while rejecting ASCII model/version identifiers such as `MP3`, `iPhone15`, or `v1.2`.
+ */
+private fun extractSafeTrailingNumberOrNull(key: String): Pair<String, Char?>? {
+    if (key.length < 2) return null
+    var digitStart = key.length
+    while (digitStart > 0) {
+        val ch = key[digitStart - 1]
+        if (Character.digit(ch.code, 10) >= 0) {
+            digitStart -= 1
+        } else {
+            break
+        }
+    }
+    if (digitStart <= 0 || digitStart == key.length) return null
+
+    val preceding = key[digitStart - 1]
+    // Do not suggest Japanese counter suffixes after ASCII letters, decimals, hyphens, or @/#
+    if (
+        preceding in 'A'..'Z' ||
+        preceding in 'a'..'z' ||
+        preceding.code in 0xFF21..0xFF3A ||
+        preceding.code in 0xFF41..0xFF5A ||
+        preceding == '.' ||
+        preceding == '-' ||
+        preceding == '_' ||
+        preceding == '/' ||
+        preceding == ':'
+    ) {
+        return null
+    }
+    val normalizedDigits = normalizeNumberKeyOrNull(key.substring(digitStart)) ?: return null
+    return normalizedDigits to preceding
+}
+
 fun ZeroQuerySuggestion.toCandidate(): Candidate =
     Candidate(
         string = value,
         type = ZERO_QUERY_CANDIDATE_TYPE,
         length = value.length.coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
-        score = 0,
+        score = score,
         yomi = value,
     )
 

@@ -328,6 +328,8 @@ object AppPreference {
     const val ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY =
         "zero_query_display_as_normal_candidate_preference"
     const val ZERO_QUERY_TOGGLE_VISIBILITY_KEY = "zero_query_toggle_visibility_preference"
+    const val ZERO_QUERY_INCLUDE_PARTICLES_AND_PUNCTUATION_KEY =
+        "zero_query_include_particles_and_punctuation_preference"
     private val ZERO_QUERY_SUGGESTION_PREFERENCE =
         Pair("zero_query_suggestion_preference", false)
     private val ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_PREFERENCE =
@@ -2806,6 +2808,12 @@ object AppPreference {
     var zero_query_toggle_visibility_preference: Boolean
         get() = preferences.getBoolean(ZERO_QUERY_TOGGLE_VISIBILITY_KEY, true)
         set(value) = preferences.edit { it.putBoolean(ZERO_QUERY_TOGGLE_VISIBILITY_KEY, value) }
+
+    var zero_query_include_particles_and_punctuation_preference: Boolean
+        get() = preferences.getBoolean(ZERO_QUERY_INCLUDE_PARTICLES_AND_PUNCTUATION_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(ZERO_QUERY_INCLUDE_PARTICLES_AND_PUNCTUATION_KEY, value)
+        }
 
     var time_same_pronounce_typing_preference: Int?
         get() = preferences.getInt(

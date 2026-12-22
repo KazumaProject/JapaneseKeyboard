@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,10 +17,124 @@ import org.robolectric.annotation.Config
 class ZeroQueryProviderTest {
 
     @Test
-    fun lookup_returnsNormalZeroQuerySuggestion() {
+    fun lookup_returnsNormalZeroQuerySuggestionWithPrimaryGreetingFirst() {
         val values = provider().lookup("あけまして").map { it.value }
 
-        assertEquals(listOf("おめでとうございます"), values)
+        assertTrue(values.isNotEmpty())
+        assertEquals("おめでとうございます", values.first())
+        assertTrue(values.contains("おめでとう"))
+    }
+
+    @Test
+    fun lookup_returnsBundledCorpusBigramsAndCuratedPhrases() {
+        val p = provider()
+
+        val otsukare = p.lookup("お疲れ様").map { it.value }
+        assertEquals(listOf("です", "でした"), otsukare.take(2))
+
+        val kakunin = p.lookup("ご確認").map { it.value }
+        assertTrue(kakunin.contains("ください"))
+        assertTrue(kakunin.contains("お願いします"))
+
+        val kanousei = p.lookup("可能性").map { it.value }
+        assertTrue(kanousei.contains("あります"))
+        assertTrue(kanousei.contains("高い"))
+
+        val dinner = p.lookup("晩御飯は").map { it.value }
+        assertTrue(dinner.isNotEmpty())
+    }
+
+    @Test
+    fun lookupContextual_resolvesTrigramsAndClippedLeftContext() {
+        val p = provider()
+
+        val thanks = p.lookupContextual(
+            currentKey = "ありがとう",
+            previousKey = "いつも",
+        ).map { it.value }
+        assertEquals("ございます", thanks.first())
+
+        val clipped = p.lookupContextual(
+            currentKey = "ありがとう",
+            previousKey = "今日はいつも",
+        ).map { it.value }
+        assertEquals("ございます", clipped.first())
+
+        val businessTrigram = p.lookupContextual(
+            currentKey = "ほど",
+            previousKey = "ご確認の",
+        ).map { it.value }
+        assertEquals("よろしくお願いいたします", businessTrigram.first())
+
+        val rainTrigram = p.lookupContextual(
+            currentKey = "降って",
+            previousKey = "雨が",
+        ).map { it.value }
+        assertTrue(rainTrigram.contains("きました"))
+    }
+
+    @Test
+    fun lookupContextual_supportsBoundaryAwareCompoundBackoffAndBlocksFalseSplits() {
+        val p = provider()
+
+        // Valid particle-boundary backoff: "資料をご確認" -> "ご確認" -> ["ください", "お願いします", ...]
+        val compound = p.lookup("資料をご確認").map { it.value }
+        assertTrue(compound.contains("ください"))
+        assertTrue(compound.contains("お願いします"))
+
+        // Multi-clause voice/live-conversion sentence & oversized paste must still reach tail "ご確認" in O(1)
+        val multiClause = p.lookup("先日はお忙しい中資料をご確認").map { it.value }
+        assertTrue(multiClause.contains("ください"))
+        assertTrue(multiClause.contains("お願いします"))
+
+        val hugePaste = p.lookup("あ".repeat(10_000) + "資料をご確認").map { it.value }
+        assertTrue(hugePaste.contains("ください"))
+
+        // Short 2-char hiragana suffix false match must be blocked: "たから" must NOT match "から"
+        assertEquals(emptyList<String>(), p.lookup("たから").map { it.value })
+
+        // Contiguous Kanji run must NOT split mid-word (`東|京都` or `無|関心`)
+        assertFalse(extractBoundaryAwareSuffixes("東京都").contains("京都"))
+        assertFalse(extractBoundaryAwareSuffixes("無関心").contains("関心"))
+        assertFalse(extractBoundaryAwareSuffixes("インターネット").contains("ーネット"))
+        assertFalse(extractBoundaryAwareSuffixes("インターネット").contains("ネット"))
+    }
+
+    @Test
+    fun lookup_supportsTrailingNumberCountersAndBlocksAsciiModelIdentifiers() {
+        val p = provider()
+
+        val dateDay = p.lookup("3月15").map { it.value }
+        assertTrue(dateDay.contains("日"))
+        // Must not redundantly suggest "月" immediately after "3月15"
+        assertFalse(dateDay.contains("月"))
+
+        val approx = p.lookup("約30").map { it.value }
+        assertTrue(approx.contains("分"))
+
+        // ASCII model/format identifiers must NOT trigger Japanese counter suffixes
+        assertFalse(p.lookup("MP3").any { it.type == ZeroQueryType.NumberSuffix })
+        assertFalse(p.lookup("iPhone15").any { it.type == ZeroQueryType.NumberSuffix })
+        assertFalse(p.lookup("v1.2").any { it.type == ZeroQueryType.NumberSuffix })
+    }
+
+    @Test
+    fun lookup_normalizesFullWidthAsciiInNgramLookupAndOrdersWordsAheadOfEmoji() {
+        val p = provider()
+
+        assertTrue(p.lookup("ＱＲ").map { it.value }.contains("コード"))
+
+        val thanksAll = p.lookupContextual(currentKey = "ありがとう", wordOnly = false)
+        val firstWordIdx = thanksAll.indexOfFirst { it.value == "ございます" }
+        val firstEmojiIdx = thanksAll.indexOfFirst { it.type == ZeroQueryType.Emoji }
+        assertTrue(firstWordIdx >= 0)
+        if (firstEmojiIdx >= 0) {
+            assertTrue("Words must appear ahead of emoji", firstWordIdx < firstEmojiIdx)
+        }
+
+        val thanksWordOnly = p.lookupContextual(currentKey = "ありがとう", wordOnly = true)
+        assertTrue(thanksWordOnly.all { it.isWordOrNumberContinuation })
+        assertFalse(thanksWordOnly.any { it.type == ZeroQueryType.Emoji || it.type == ZeroQueryType.Emoticon })
     }
 
     @Test
@@ -70,7 +185,7 @@ class ZeroQueryProviderTest {
     }
 
     @Test
-    fun getIfEnabled_doesNotInitializeProviderWhenDisabled() {
+    fun getIfEnabled_doesNotInitializeProviderWhenDisabledAndReleasesCleanly() {
         var factoryCalled = false
         val holder = LazyZeroQueryProvider {
             factoryCalled = true
@@ -85,6 +200,66 @@ class ZeroQueryProviderTest {
         assertNull(holder.getIfEnabled(enabled = false))
         assertFalse(factoryCalled)
         assertFalse(holder.isInitialized)
+
+        assertNotNull(holder.getIfEnabled(enabled = true))
+        assertTrue(holder.isInitialized)
+        holder.release()
+        assertFalse(holder.isInitialized)
+    }
+
+    @Test
+    fun lookupContextual_supportsGboardStyleParticlesAndPunctuationAndRespectsToggle() {
+        val p = provider()
+
+        // 1. Bare nouns & pronouns suggest corpus-appropriate particles when enabled
+        val watashiOn = p.lookupContextual("私", includeParticlesAndPunctuation = true).map { it.value }
+        assertTrue(watashiOn.take(4).contains("は"))
+        assertTrue(watashiOn.take(4).contains("の"))
+        val watashiOff = p.lookupContextual("私", includeParticlesAndPunctuation = false).map { it.value }
+        assertFalse(watashiOff.contains("は"))
+        assertFalse(watashiOff.contains("の"))
+
+        val gohanOn = p.lookupContextual("ご飯", includeParticlesAndPunctuation = true).map { it.value }
+        assertTrue(gohanOn.take(3).contains("を"))
+        val gohanOff = p.lookupContextual("ご飯", includeParticlesAndPunctuation = false).map { it.value }
+        assertFalse(gohanOff.contains("を"))
+        assertTrue(gohanOff.contains("食べる"))
+
+        // 2. Corpus place nouns & true OOV proper nouns/honorifics receive particles without double-particles
+        val stationOn = p.lookupContextual("渋谷駅", includeParticlesAndPunctuation = true).map { it.value }
+        assertTrue(stationOn.any { it in setOf("の", "に", "から", "で", "は") })
+
+        val trueOovNoun = p.lookupContextual("スミレキーボード", includeParticlesAndPunctuation = true).map { it.value }
+        assertTrue(trueOovNoun.contains("は"))
+        assertTrue(trueOovNoun.contains("を"))
+        assertTrue(p.lookupContextual("スミレキーボード", includeParticlesAndPunctuation = false).isEmpty())
+
+        val oovPerson = p.lookupContextual("山田さん", includeParticlesAndPunctuation = true).map { it.value }
+        assertTrue(oovPerson.contains("は"))
+        assertTrue(oovPerson.contains("に"))
+
+        // Already particle-marked chunks must NEVER suggest bare double case particles (`*私はは`, `*資料をが`)
+        val alreadyMarked = p.lookupContextual("資料を", includeParticlesAndPunctuation = true).map { it.value }
+        assertFalse(alreadyMarked.contains("は"))
+        assertFalse(alreadyMarked.contains("が"))
+        assertFalse(alreadyMarked.contains("を"))
+
+        // 3. Terminal predicates, questions, and conjunctions suggest context-appropriate punctuation
+        val politeEnd = p.lookupContextual("お疲れ様です", includeParticlesAndPunctuation = true).map { it.value }
+        assertEquals("。", politeEnd.first())
+        assertTrue(politeEnd.contains("、"))
+        assertTrue(p.lookupContextual("お疲れ様です", includeParticlesAndPunctuation = false).isEmpty())
+
+        val questionEnd = p.lookupContextual("いかがでしょうか", includeParticlesAndPunctuation = true).map { it.value }
+        assertEquals("？", questionEnd.first())
+
+        val conjunction = p.lookupContextual("しかし", includeParticlesAndPunctuation = true).map { it.value }
+        assertTrue(conjunction.contains("、"))
+
+        // 4. Punctuation-only mode for post-terminal-predicate tap
+        val punctOnly = p.lookupContextual("ございます", includeParticlesAndPunctuation = true, punctuationOnly = true)
+            .map { it.value }
+        assertEquals(listOf("。", "、", "！", "？"), punctOnly)
     }
 
     private fun provider(): ZeroQueryProvider {

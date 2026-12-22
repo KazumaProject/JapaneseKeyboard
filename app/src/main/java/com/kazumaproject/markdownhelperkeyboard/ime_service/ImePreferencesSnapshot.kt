@@ -93,6 +93,7 @@ data class ImePreferencesSnapshot(
     val zeroQuerySuggestionPreference: Boolean,
     val zeroQueryDisplayAsNormalCandidate: Boolean = true,
     val zeroQueryToggleEnabled: Boolean = true,
+    val zeroQueryIncludeParticlesAndPunctuation: Boolean = true,
     val hankakuPreference: Boolean,
     val customDirectModeSpaceHankakuPreference: Boolean,
     val isLiveConversionEnable: Boolean,
@@ -410,6 +411,8 @@ data class ImePreferencesSnapshot(
                 zeroQueryDisplayAsNormalCandidate =
                     appPreference.zero_query_display_as_normal_candidate_preference,
                 zeroQueryToggleEnabled = appPreference.zero_query_toggle_visibility_preference,
+                zeroQueryIncludeParticlesAndPunctuation =
+                    appPreference.zero_query_include_particles_and_punctuation_preference,
                 hankakuPreference = appPreference.space_hankaku_preference ?: false,
                 customDirectModeSpaceHankakuPreference =
                     appPreference.custom_direct_mode_space_hankaku_preference ?: true,

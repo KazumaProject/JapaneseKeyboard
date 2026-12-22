@@ -416,6 +416,9 @@
     <string name="zero_query_toggle_visibility_summary_off">Keep next words visible and hide the shortcut toggle.</string>
     <string name="zero_query_toggle_show_empty_content_description">Show shortcut toolbar</string>
     <string name="zero_query_toggle_show_candidates_content_description">Show next-word suggestions</string>
+    <string name="zero_query_include_particles_and_punctuation_title">Suggest particles and punctuation</string>
+    <string name="zero_query_include_particles_and_punctuation_summary_on">Include context-aware Japanese particles (は, が, を…) and punctuation (。, 、…) after committing text</string>
+    <string name="zero_query_include_particles_and_punctuation_summary_off">Suggest only content words, phrases, numbers, and emoji</string>
     <string name="custom_zero_query_dictionary_title">Custom next-word dictionary</string>
     <string name="custom_zero_query_dictionary_summary">Create next-word suggestions shown after committed text</string>
     <string name="custom_zero_query_group_title">Next-word candidates</string>
