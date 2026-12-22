@@ -1059,6 +1059,25 @@ class NativeConversionMemoryLeakRegressionTest {
             assertFalse("First overlapped service destroy must NOT report idle", engine.releaseServiceOwner(101))
             assertTrue("Last active service destroy MUST report idle", engine.releaseServiceOwner(202))
 
+            // Weak-reference object owner token must auto-reclaim on GC if an IMEService is never destroyed in a test.
+            run {
+                val transientOwner = Any()
+                engine.retainServiceOwner(transientOwner)
+                val secondOwner = Any()
+                engine.retainServiceOwner(secondOwner)
+                assertFalse("Transient live owner must keep engine non-idle", engine.releaseServiceOwner(secondOwner))
+            }
+            var becameIdleAfterGc = false
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (!becameIdleAfterGc && System.nanoTime() < deadline) {
+                System.gc()
+                Thread.sleep(20)
+                val probe = Any()
+                engine.retainServiceOwner(probe)
+                becameIdleAfterGc = engine.releaseServiceOwner(probe)
+            }
+            assertTrue("GC'd service owner must not permanently poison activeServiceOwners", becameIdleAfterGc)
+
             engine.releaseClassifiedDictionaries()
             assertFalse(
                 "releaseClassifiedDictionaries must reset initialOptionalDictionaryStateLoaded for fast restart",

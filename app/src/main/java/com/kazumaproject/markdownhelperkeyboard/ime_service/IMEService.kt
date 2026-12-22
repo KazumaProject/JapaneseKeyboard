@@ -2604,6 +2604,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val candidateRerankerLock = Any()
     @Volatile
     private var candidateRerankerInstance: CandidateReranker? = null
+    private var retainedKanaKanjiEngineOwner: KanaKanjiEngine? = null
     private val candidateReranker: CandidateReranker
         get() {
             candidateRerankerInstance?.let { return it }
@@ -4594,12 +4595,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     Long.MIN_VALUE
                 }
                 val engine = kanaKanjiEngineProvider.get()
-                if (!serviceDestroyed) {
-                    engine.retainServiceOwner(System.identityHashCode(this@IMEService))
+                val ownerRegistered = synchronized(candidateRerankerLock) {
                     if (serviceDestroyed) {
-                        engine.releaseServiceOwner(System.identityHashCode(this@IMEService))
+                        false
+                    } else {
+                        engine.retainServiceOwner(this@IMEService)
+                        retainedKanaKanjiEngineOwner = engine
+                        true
                     }
                 }
+                if (!ownerRegistered) return@launch
                 var syncedRevision = Long.MIN_VALUE
                 var syncedEnglishReadingEnabled: Boolean? = null
                 var shouldMarkRevisionSynced = false
@@ -9209,11 +9214,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // scopes/jobs BEFORE releasing native engines so in-flight startup warmup coroutines
         // cannot lazily construct or re-create CandidateReranker, KanaTypoCorrector,
         // RomajiGlideNativeEngine, or NativeSystemDictionary handles after teardown.
-        val rerankerToClose = synchronized(candidateRerankerLock) {
+        val (rerankerToClose, engineOwnerToRelease) = synchronized(candidateRerankerLock) {
             serviceDestroyed = true
             val current = candidateRerankerInstance
             candidateRerankerInstance = CandidateReranker.NO_OP
-            current
+            val retainedEngine = retainedKanaKanjiEngineOwner
+            retainedKanaKanjiEngineOwner = null
+            current to retainedEngine
         }
         latestChunkLatticeSnapshot = null
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewSelection.publish(null)
@@ -9381,11 +9388,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         hasHardwareKeyboardConnected = null
         clipboardManager.removePrimaryClipChangedListener(clipboardListener)
         filteredCandidateList = null
-        if (::kanaKanjiEngine.isInitialized) {
-            if (kanaKanjiEngine.releaseServiceOwner(System.identityHashCode(this))) {
-                kanaKanjiEngine.releaseClassifiedDictionaries()
-                if (kanaKanjiEngine.isSystemUserDictionaryInitialized()) {
-                    kanaKanjiEngine.releaseSystemUserDictionary()
+        val engineForTeardown = engineOwnerToRelease
+            ?: if (::kanaKanjiEngine.isInitialized) kanaKanjiEngine else null
+        if (engineForTeardown != null) {
+            if (engineForTeardown.releaseServiceOwner(this)) {
+                engineForTeardown.releaseClassifiedDictionaries()
+                if (engineForTeardown.isSystemUserDictionaryInitialized()) {
+                    engineForTeardown.releaseSystemUserDictionary()
                 }
             }
         }
@@ -38345,7 +38354,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // text but a different reading. Each async result retains its own correspondence.
         return if (attachCandidateSegments) {
             result.copy(candidates = result.candidates.map { candidate ->
-                val segments = result.candidateSegmentsByString[candidate.string].orEmpty()
+                val segments = if (candidate.effectiveLength == input.length) {
+                    result.candidateSegmentsByString[candidate.string].orEmpty()
+                } else {
+                    emptyList()
+                }
                 if (segments.isEmpty()) candidate else candidate.copy(conversionSegments = segments)
             })
         } else result

@@ -5891,6 +5891,16 @@ void NativeConversionSession::solveRich(
         }
     }
 
+    auto nodeYomiEqualsInput = [&](int32_t nid) -> bool {
+        if (nid <= 0 || node_yomi_len_[nid] != L) return false;
+        if (node_yomi_in_input_[nid] != 0) return node_yomi_off_[nid] == 0;
+        return std::memcmp(
+            om_yomi_arena_.data() + node_yomi_off_[nid],
+            input_u16_.data(),
+            static_cast<size_t>(L) * sizeof(uint16_t)
+        ) == 0;
+    };
+
     const bool tail_pred_active = (ephemeral_tail_len_ == L && tail_pred_requested_n > 0);
     const bool sys_ngram_had_rules = (sys_ngram_ != nullptr && !sys_ngram_->empty() && sys_ngram_return_limit > 0);
     bool sys_ngram_active = sys_ngram_had_rules;
@@ -5909,6 +5919,7 @@ void NativeConversionSession::solveRich(
             for (int32_t bi = b0; bi < b1; ++bi) {
                 const int32_t nid = beam_nodes_[static_cast<size_t>(bi)];
                 if (nid <= 0 || node_spos_[nid] != 0 || static_cast<int32_t>(node_len_[nid]) != L) continue;
+                if (!nodeYomiEqualsInput(nid)) continue;
                 ensureTangoDecoded(nid);
                 const uint16_t* tptr = nullptr;
                 int32_t tlen = 0;
@@ -6009,7 +6020,8 @@ void NativeConversionSession::solveRich(
         }
         uint8_t* qbuf = sc.sys_query_buf.data();
         uint8_t* rbuf = sc.sys_record_buf.data();
-        if (sz == 1 && sys_ngram_->matchesStandaloneNode(sc.sys_ngram_views[0], input_u16_.data(), L, qbuf, rbuf)) {
+        if (sz == 1 && nodeYomiEqualsInput(path_nodes[0]) &&
+            sys_ngram_->matchesStandaloneNode(sc.sys_ngram_views[0], input_u16_.data(), L, qbuf, rbuf)) {
             if (out_standalone) *out_standalone = true;
             return true;
         }
@@ -6113,7 +6125,7 @@ void NativeConversionSession::solveRich(
                 if (first_el.node_id > 0 && first_el.next_elem_idx >= 0 &&
                     sc.pool[static_cast<size_t>(first_el.next_elem_idx)].node_id == kVirtualEosId) {
                     const int32_t snid = first_el.node_id;
-                    if (node_spos_[snid] == 0 && node_len_[snid] == L && node_yomi_in_input_[snid] != 0) {
+                    if (node_spos_[snid] == 0 && node_len_[snid] == L && nodeYomiEqualsInput(snid)) {
                         ensureTangoDecoded(snid);
                         const uint16_t* stptr = nullptr;
                         int32_t stlen = 0;
@@ -6244,6 +6256,27 @@ void NativeConversionSession::solveRich(
                     exited_early_for_splits = true;
                     break;
                 }
+            } else if (!mode0_awaiting_tie_check && !checking_mode0_unique) {
+                const int32_t kept_total = buffer_paths ? pending_count : static_cast<int32_t>(out.costs.size());
+                const bool can_early_exit_sys_ngram =
+                    !collect_splits &&
+                    !tail_pred_active &&
+                    !homophone_active &&
+                    sys_ngram_active &&
+                    !use_lex &&
+                    (!ngram_rules_ || ngram_rules_->empty()) &&
+                    sys_hit_count >= sys_ngram_return_limit;
+                const bool can_early_exit_bunsetsu_sys_ngram =
+                    collect_splits &&
+                    !tail_pred_active &&
+                    sys_ngram_active &&
+                    kept_total >= sys_ngram_return_limit &&
+                    sys_hit_count > 0 &&
+                    (!standalone_may_match || standalone_matched);
+                if (can_early_exit_sys_ngram || can_early_exit_bunsetsu_sys_ngram) {
+                    exited_early_for_splits = true;
+                    break;
+                }
             }
             continue;
         }
@@ -6367,22 +6400,19 @@ void NativeConversionSession::solveRich(
                 }
                 if (sc.found_path_ids.insertNew(fb_path_id)) {
                     uint8_t fb_sys_flags = 0;
-                    if (sys_ngram_had_rules && sys_ngram_) {
-                        bool fb_standalone = false;
-                        const bool fb_sys = sys_ngram_active && matchPathSystemNgram(sc.path_tmp, &fb_standalone);
-                        if (!fb_standalone && sc.path_tmp.size() == 1) {
-                            const int32_t fnid = sc.path_tmp[0];
+                    if (sys_ngram_had_rules && sys_ngram_ && sc.path_tmp.size() == 1) {
+                        const int32_t fnid = sc.path_tmp[0];
+                        if (node_spos_[fnid] == 0 && node_len_[fnid] == L && nodeYomiEqualsInput(fnid)) {
                             const uint16_t* ftptr = nullptr;
                             int32_t ftlen = 0;
                             getTangoSpan(fnid, ftptr, ftlen);
-                            SysNgramNodeView fv{0, static_cast<int32_t>(node_len_[fnid]), node_l_[fnid], ftptr, ftlen};
-                            fb_standalone = node_spos_[fnid] == 0 && node_len_[fnid] == L && node_yomi_in_input_[fnid] != 0 &&
-                                sys_ngram_->matchesStandaloneNode(fv, input_u16_.data(), L, sc.sys_query_buf.data(), sc.sys_record_buf.data());
-                        }
-                        if (fb_sys || fb_standalone) {
-                            fb_sys_flags = static_cast<uint8_t>(
-                                1u | ((fb_standalone && sys_ngram_standalone_only) ? 2u : 0u)
-                            );
+                            SysNgramNodeView fv{0, L, node_l_[fnid], ftptr, ftlen};
+                            if (sys_ngram_->matchesStandaloneNode(
+                                    fv, input_u16_.data(), L, sc.sys_query_buf.data(), sc.sys_record_buf.data())) {
+                                fb_sys_flags = static_cast<uint8_t>(
+                                    2u | ((sys_ngram_standalone_only && sys_ngram_active) ? 1u : 0u)
+                                );
+                            }
                         }
                     }
                     if (buffer_paths) {
@@ -6559,14 +6589,16 @@ void NativeConversionSession::solveRich(
                 uint8_t standalone_hit = 0;
                 if (m == 1 && sys_ngram_had_rules && sys_ngram_) {
                     const int32_t nid = replaced_nodes[0];
-                    ensureTangoDecoded(nid);
-                    const uint16_t* tptr = nullptr;
-                    int32_t tlen = 0;
-                    getTangoSpan(nid, tptr, tlen);
-                    SysNgramNodeView v{0, static_cast<int32_t>(node_len_[nid]), node_l_[nid], tptr, tlen};
-                    if (sys_ngram_->matchesStandaloneNode(v, input_u16_.data(), L, sc.sys_query_buf.data(), sc.sys_record_buf.data())) {
-                        // Bit 1 sets Candidate.standaloneUnigramMatched without adding to systemNgramMatchedCandidates.
-                        standalone_hit = 2u;
+                    if (node_spos_[nid] == 0 && static_cast<int32_t>(node_len_[nid]) == L && nodeYomiEqualsInput(nid)) {
+                        ensureTangoDecoded(nid);
+                        const uint16_t* tptr = nullptr;
+                        int32_t tlen = 0;
+                        getTangoSpan(nid, tptr, tlen);
+                        SysNgramNodeView v{0, L, node_l_[nid], tptr, tlen};
+                        if (sys_ngram_->matchesStandaloneNode(v, input_u16_.data(), L, sc.sys_query_buf.data(), sc.sys_record_buf.data())) {
+                            // Bit 1 sets Candidate.standaloneUnigramMatched without adding to systemNgramMatchedCandidates.
+                            standalone_hit = 2u;
+                        }
                     }
                 }
 

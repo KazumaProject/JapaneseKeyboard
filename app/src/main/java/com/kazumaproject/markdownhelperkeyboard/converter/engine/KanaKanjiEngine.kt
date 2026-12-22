@@ -283,6 +283,8 @@ class KanaKanjiEngine {
     private var initialOptionalDictionaryStateLoaded: Boolean = false
 
     private val activeServiceOwnerIds = HashSet<Int>(2)
+    private val activeServiceOwners =
+        java.util.Collections.newSetFromMap(java.util.WeakHashMap<Any, Boolean>())
 
     fun retainServiceOwner(ownerId: Int) {
         synchronized(this) {
@@ -292,7 +294,18 @@ class KanaKanjiEngine {
 
     fun releaseServiceOwner(ownerId: Int): Boolean = synchronized(this) {
         activeServiceOwnerIds.remove(ownerId)
-        activeServiceOwnerIds.isEmpty()
+        activeServiceOwnerIds.isEmpty() && activeServiceOwners.isEmpty()
+    }
+
+    fun retainServiceOwner(owner: Any) {
+        synchronized(this) {
+            activeServiceOwners.add(owner)
+        }
+    }
+
+    fun releaseServiceOwner(owner: Any): Boolean = synchronized(this) {
+        activeServiceOwners.remove(owner)
+        activeServiceOwnerIds.isEmpty() && activeServiceOwners.isEmpty()
     }
 
     private lateinit var connectionMatrix: ConnectionMatrix.CostTable
@@ -2046,28 +2059,41 @@ class KanaKanjiEngine {
         userDictionaryRepository: UserDictionaryRepository? = null,
     ): EstimatedReadingResult? {
         if (text.isEmpty()) return null
-        val estimator = cachedReadingEstimator ?: synchronized(this) {
-            cachedReadingEstimator ?: run {
-                val reader = dictionaryBinaryReader ?: return null
-                val sysTriple = reader.loadBundledSystemTripleForReadingEstimation() ?: return null
-                val reverseIdx = reader.loadBundledReverseSystemIndexForReadingEstimation()
-                val costTable = if (::connectionMatrix.isInitialized) {
-                    connectionMatrixSnapshot().costTable
-                } else {
-                    null
-                }
-                JapaneseReadingEstimator(
-                    systemDict = sysTriple,
-                    reverseIndex = reverseIdx,
-                    connectionCostTable = costTable,
-                    singleKanjiFallback = { ch -> resolveSingleKanjiFallbackReading(ch, reader) },
-                ).also { cachedReadingEstimator = it }
-            }
-        }
         val userMap = runCatching { userDictionaryRepository?.getSurfaceToReadingsMap() }
             .getOrNull()
             .orEmpty()
-        return estimator.estimate(text, userSurfaceToReading = userMap)
+        var attempt = 0
+        while (true) {
+            val estimator = cachedReadingEstimator ?: synchronized(this) {
+                cachedReadingEstimator ?: run {
+                    val reader = dictionaryBinaryReader ?: return null
+                    val sysTriple = reader.loadBundledSystemTripleForReadingEstimation() ?: return null
+                    val reverseIdx = reader.loadBundledReverseSystemIndexForReadingEstimation()
+                    val costTable = if (::connectionMatrix.isInitialized) {
+                        connectionMatrixSnapshot().costTable
+                    } else {
+                        null
+                    }
+                    JapaneseReadingEstimator(
+                        systemDict = sysTriple,
+                        reverseIndex = reverseIdx,
+                        connectionCostTable = costTable,
+                        singleKanjiFallback = { ch -> resolveSingleKanjiFallbackReading(ch, reader) },
+                    ).also { cachedReadingEstimator = it }
+                }
+            }
+            try {
+                return estimator.estimate(text, userSurfaceToReading = userMap)
+            } catch (reloaded: ConnectionMatrix.DictionaryReloadedException) {
+                synchronized(this) {
+                    if (cachedReadingEstimator === estimator) {
+                        cachedReadingEstimator = null
+                    }
+                }
+                if (attempt >= 1) throw reloaded
+                attempt++
+            }
+        }
     }
 
     private fun dictionaryReader(context: Context): DictionaryBinaryReader {
@@ -2309,7 +2335,7 @@ class KanaKanjiEngine {
             reader.releaseClassifiedCache()
         }
         configureNativeKds2FromCurrentFields(reader)
-        configureNativeKdc1FromReader(reader)
+        configureNativeKdc1FromReader(reader, expectedGeneration = newGen)
         val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
         if (oldTriesToRelease.isEmpty()) {
             bridge.releaseDictionaryResources(yomiTrie = null, connectionMatrix = oldConnectionMatrix)
@@ -2356,13 +2382,14 @@ class KanaKanjiEngine {
             }
         }
         val newEnglishReading = loadEnglishReadingDictionary(reader)
+        var newGen = 0L
         synchronized(this) {
             if (reader.currentRevision != revisionToApply || classifiedStateGeneration != startGeneration) {
                 return
             }
             assignEnglishReadingDictionary(newEnglishReading)
             classifiedStateGeneration += 1L
-            val newGen = classifiedStateGeneration
+            newGen = classifiedStateGeneration
             lazyClassifiedSource = if (nativeReady && loadableClassifiedCategories.isNotEmpty()) {
                 LazyClassifiedReaderSource(reader, newGen, loadableClassifiedCategories)
             } else {
@@ -2375,7 +2402,7 @@ class KanaKanjiEngine {
             initialOptionalDictionaryStateLoaded = true
         }
         configureNativeKds2FromCurrentFields(reader)
-        configureNativeKdc1FromReader(reader)
+        configureNativeKdc1FromReader(reader, expectedGeneration = newGen)
     }
 
     /**
@@ -2762,7 +2789,13 @@ class KanaKanjiEngine {
         )
     }
 
-    private fun configureNativeKdc1FromReader(reader: DictionaryBinaryReader) {
+    private fun configureNativeKdc1FromReader(
+        reader: DictionaryBinaryReader,
+        expectedGeneration: Long? = null,
+    ) {
+        if (expectedGeneration != null && synchronized(this) { classifiedStateGeneration != expectedGeneration }) {
+            return
+        }
         val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
         val specs = ClassifiedDictionaries.all
         val numSlots = specs.size
@@ -2812,6 +2845,9 @@ class KanaKanjiEngine {
         }
 
         if (!anyActive) {
+            if (expectedGeneration != null && synchronized(this) { classifiedStateGeneration != expectedGeneration }) {
+                return
+            }
             bridge.clearEngineKdc1Bundle(this)
             return
         }
@@ -2820,6 +2856,9 @@ class KanaKanjiEngine {
         val litNidArr = if (litNodeIds.isEmpty()) null else litNodeIds.toIntArray()
         val litReadArr = if (litReadings.isEmpty()) null else litReadings.toTypedArray()
         val litSurfArr = if (litSurfaces.isEmpty()) null else litSurfaces.toTypedArray()
+        if (expectedGeneration != null && synchronized(this) { classifiedStateGeneration != expectedGeneration }) {
+            return
+        }
 
         bridge.configureEngineKdc1Bundle(
             this,
@@ -7415,6 +7454,7 @@ class KanaKanjiEngine {
                         handle = mappedHandle,
                         pinnedOwners = mappedPinned,
                         embeddedDictHandles = mappedEmbedded,
+                        hasMappedPos = true,
                     )
                 }
             }
@@ -7456,15 +7496,15 @@ class KanaKanjiEngine {
             litNidArr: IntArray?,
             litReadArr: Array<String>?,
             litSurfArr: Array<String>?,
-        ): (Long) -> com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.BundleMaterialization = opener@{ kds2Handle ->
+        ): ((() -> com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.Kds2LiveInfo) -> com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.BundleMaterialization) = opener@{ kds2Provider ->
             val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
             val specs = ClassifiedDictionaries.all
             val numSlots = slotIds.size
             val customPos = reader.loadCustomPosTableOverrideOrNull()
             var mappedPinned: ArrayList<Any>? = null
             var mappedEmbedded: LongArray? = null
+            var boundKds2ForPos = 0L
             val mappedHandle = reader.openBundledClassifiedMmapDescriptor()?.use { desc ->
-                val posPair = customPos ?: if (kds2Handle == 0L) reader.loadBundledPosTable() else null
                 var anyUserOv = false
                 val ovHandles = LongArray(numSlots)
                 val pinned = ArrayList<Any>(4)
@@ -7483,11 +7523,18 @@ class KanaKanjiEngine {
                     mappedPinned = pinned
                     mappedEmbedded = ovHandles.filter { it != 0L }.toLongArray()
                 }
+                // Query live KDS2 handle/hasMappedPos AFTER dictHandleInWriteLock calls complete so
+                // any cache eviction/invalidation during override materialization cannot dangle kds2.
+                val liveKds2 = kds2Provider()
+                val useSharedKds2Pos = customPos == null && liveKds2.handle != 0L && liveKds2.hasMappedPos
+                val posPair = customPos ?: if (!useSharedKds2Pos) reader.loadBundledPosTable() else null
+                val effectiveKds2 = if (useSharedKds2Pos) liveKds2.handle else 0L
+                boundKds2ForPos = effectiveKds2
                 bridge.nativeCreateKdc1ClassifiedBundle(
                     fd = desc.fd,
                     offset = desc.offset,
                     length = desc.length,
-                    kds2Handle = kds2Handle,
+                    kds2Handle = effectiveKds2,
                     overrideLeftIds = posPair?.first,
                     overrideRightIds = posPair?.second,
                     slotIds = slotIds,
@@ -7505,6 +7552,7 @@ class KanaKanjiEngine {
                     handle = mappedHandle,
                     pinnedOwners = mappedPinned,
                     embeddedDictHandles = mappedEmbedded,
+                    boundKds2Handle = boundKds2ForPos,
                 )
             }
 
@@ -7527,7 +7575,7 @@ class KanaKanjiEngine {
                 fd = -1,
                 offset = 0L,
                 length = 0L,
-                kds2Handle = kds2Handle,
+                kds2Handle = 0L,
                 overrideLeftIds = null,
                 overrideRightIds = null,
                 slotIds = slotIds,
@@ -7555,7 +7603,7 @@ class KanaKanjiEngine {
             litNidArr: IntArray?,
             litReadArr: Array<String>?,
             litSurfArr: Array<String>?,
-        ): (Long) -> com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.BundleMaterialization = { kds2Handle ->
+        ): ((() -> com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.Kds2LiveInfo) -> com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.BundleMaterialization) = { _ ->
             val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
             val numSlots = slotIds.size
             val pinned = ArrayList<Any>(numSlots)
@@ -7569,7 +7617,7 @@ class KanaKanjiEngine {
                 fd = -1,
                 offset = 0L,
                 length = 0L,
-                kds2Handle = kds2Handle,
+                kds2Handle = 0L,
                 overrideLeftIds = null,
                 overrideRightIds = null,
                 slotIds = slotIds,

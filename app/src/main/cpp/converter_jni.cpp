@@ -2072,7 +2072,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
 
     auto* bundle = new NativeKds2Bundle();
     bool ok = true;
-    if (fd >= 0 && length > 0) {
+    if (fd >= 0) {
         ok = bundle->loadFromMappedFd(
             static_cast<int>(fd),
             static_cast<int64_t>(offset),

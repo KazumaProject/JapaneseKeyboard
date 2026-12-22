@@ -136,21 +136,32 @@ class KanaKanjiConversionSession(
             }
         }
         try {
-            return engine.getViterbiNBestOnly(
-                input = input,
-                n = n,
-                enabledDictionaryCategories = enabledDictionaryCategories,
-                userDictionaryRepository = userDictionaryRepository,
-                learnRepository = learnRepository,
-                learningStrength = learningStrength,
-                isOmissionSearchEnable = isOmissionSearchEnable,
-                enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
-                typoCorrectionOffsetScore = typoCorrectionOffsetScore,
-                omissionSearchOffsetScore = omissionSearchOffsetScore,
-                beamWidth = beamWidth,
-                spatialPriors = spatialPriors,
-                incrementalSessionState = state,
-            )
+            for (attempt in 0..1) {
+                try {
+                    return@withLock engine.getViterbiNBestOnly(
+                        input = input,
+                        n = n,
+                        enabledDictionaryCategories = enabledDictionaryCategories,
+                        userDictionaryRepository = userDictionaryRepository,
+                        learnRepository = learnRepository,
+                        learningStrength = learningStrength,
+                        isOmissionSearchEnable = isOmissionSearchEnable,
+                        enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+                        typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+                        omissionSearchOffsetScore = omissionSearchOffsetScore,
+                        beamWidth = beamWidth,
+                        spatialPriors = spatialPriors,
+                        incrementalSessionState = state,
+                    )
+                } catch (reloaded: com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix.DictionaryReloadedException) {
+                    state.reset()
+                    currentCoroutineContext().ensureActive()
+                    if (synchronized(verifierStateLock) { sessionClosed } || attempt >= 1) {
+                        throw reloaded
+                    }
+                }
+            }
+            emptyList()
         } finally {
             // If close() raced while getViterbiNBestOnly created a native resident session inside `state`,
             // ensure it is closed even on CancellationException/exception so no native handle leaks.

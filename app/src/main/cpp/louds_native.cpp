@@ -1668,14 +1668,9 @@ void NativeSystemDictionary::advanceTypoFrontiersOneStep(
         const uint16_t* yomi_ptr,
         int32_t yomi_len
     ) {
-        if (term_id < 1) return;
-        const int32_t start_sel0 = token_bv.select0(term_id);
-        if (start_sel0 < 0) return;
-        const int32_t start_r = (start_sel0 + 1) - term_id;
-        const int32_t end_sel0 = token_bv.nextZero(start_sel0 + 1);
-        int32_t end_r = (end_sel0 < 0) ? total_tokens : (start_r + (end_sel0 - start_sel0 - 1));
-        if (end_r > total_tokens) end_r = total_tokens;
-        if (start_r >= end_r) return;
+        int32_t start_r = 0;
+        int32_t end_r = 0;
+        if (!this->getTokenRange(term_id, start_r, end_r)) return;
 
         int32_t selected = 0;
         for (int32_t ti = start_r; ti < end_r; ++ti) {

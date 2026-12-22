@@ -465,20 +465,28 @@ object ConverterNativeBridge {
     private val liveOwnedHandleRefs = HashSet<OwnedNativeHandleRef>()
     private val systemDictMmapOpeners = WeakHashMap<LOUDSWithTermId, () -> Long>()
     private val retiredSystemDicts = java.util.Collections.newSetFromMap(WeakHashMap<LOUDSWithTermId, Boolean>())
+    internal class Kds2LiveInfo(
+        val handle: Long,
+        val hasMappedPos: Boolean,
+    )
+
     internal class BundleMaterialization(
         val handle: Long,
         val pinnedOwners: List<Any>? = null,
         val embeddedDictHandles: LongArray? = null,
+        val hasMappedPos: Boolean = false,
+        val boundKds2Handle: Long = 0L,
     )
 
     private class EngineBundleEntry {
         var kds2Opener: (() -> BundleMaterialization)? = null
         var kds2Handle: Long = 0L
+        var kds2HasMappedPos: Boolean = false
         var kds2Ref: OwnedNativeHandleRef? = null
         var kds2PinnedOwners: List<Any>? = null
         var kds2EmbeddedDictHandles: LongArray? = null
 
-        var kdc1Opener: ((Long) -> BundleMaterialization)? = null
+        var kdc1Opener: ((() -> Kds2LiveInfo) -> BundleMaterialization)? = null
         var kdc1Handle: Long = 0L
         var kdc1Ref: OwnedNativeHandleRef? = null
         var kdc1PinnedOwners: List<Any>? = null
@@ -533,6 +541,7 @@ object ConverterNativeBridge {
                 if (inKds2) {
                     be.kds2Ref?.let { refsToRelease.add(it) }
                     be.kds2Handle = 0L
+                    be.kds2HasMappedPos = false
                     be.kds2Ref = null
                     be.kds2PinnedOwners = null
                     be.kds2EmbeddedDictHandles = null
@@ -555,6 +564,7 @@ object ConverterNativeBridge {
             }
             val oldKds2Ref = entry.kds2Ref
             entry.kds2Handle = 0L
+            entry.kds2HasMappedPos = false
             entry.kds2Ref = null
             entry.kds2PinnedOwners = null
             entry.kds2EmbeddedDictHandles = null
@@ -572,7 +582,7 @@ object ConverterNativeBridge {
         }
     }
 
-    internal fun configureEngineKdc1Bundle(owner: Any, opener: ((Long) -> BundleMaterialization)?) {
+    internal fun configureEngineKdc1Bundle(owner: Any, opener: ((() -> Kds2LiveInfo) -> BundleMaterialization)?) {
         systemDictLock.write {
             drainExpiredOwnedNativeHandlesLocked()
             val entry = synchronized(systemDictMapLock) {
@@ -611,18 +621,25 @@ object ConverterNativeBridge {
                 val mat = runCatching { entry.kds2Opener!!.invoke() }.getOrNull()
                 if (mat != null && mat.handle != 0L) {
                     entry.kds2Handle = mat.handle
+                    entry.kds2HasMappedPos = mat.hasMappedPos
                     entry.kds2PinnedOwners = mat.pinnedOwners
                     entry.kds2EmbeddedDictHandles = mat.embeddedDictHandles
                     entry.kds2Ref = trackOwnedNativeHandle(owner, mat.handle) { nativeReleaseKds2Bundle(it) }
                 }
             }
             if (entry.kdc1Handle == 0L && entry.kdc1Opener != null) {
-                val mat = runCatching { entry.kdc1Opener!!.invoke(entry.kds2Handle) }.getOrNull()
+                val mat = runCatching {
+                    entry.kdc1Opener!!.invoke { Kds2LiveInfo(entry.kds2Handle, entry.kds2HasMappedPos) }
+                }.getOrNull()
                 if (mat != null && mat.handle != 0L) {
-                    entry.kdc1Handle = mat.handle
-                    entry.kdc1PinnedOwners = mat.pinnedOwners
-                    entry.kdc1EmbeddedDictHandles = mat.embeddedDictHandles
-                    entry.kdc1Ref = trackOwnedNativeHandle(owner, mat.handle) { nativeReleaseKdc1ClassifiedBundle(it) }
+                    if (mat.boundKds2Handle != 0L && entry.kds2Handle != mat.boundKds2Handle) {
+                        runCatching { nativeReleaseKdc1ClassifiedBundle(mat.handle) }
+                    } else {
+                        entry.kdc1Handle = mat.handle
+                        entry.kdc1PinnedOwners = mat.pinnedOwners
+                        entry.kdc1EmbeddedDictHandles = mat.embeddedDictHandles
+                        entry.kdc1Ref = trackOwnedNativeHandle(owner, mat.handle) { nativeReleaseKdc1ClassifiedBundle(it) }
+                    }
                 }
             }
         }
@@ -632,8 +649,8 @@ object ConverterNativeBridge {
         synchronized(systemDictMapLock) {
             var cnt = 0
             for (e in engineBundles.values) {
-                if (e.kds2Handle != 0L) cnt++
-                if (e.kdc1Handle != 0L) cnt++
+                if (e.kds2Handle != 0L && e.kds2Ref?.released == false) cnt++
+                if (e.kdc1Handle != 0L && e.kdc1Ref?.released == false) cnt++
             }
             cnt
         }
@@ -754,6 +771,25 @@ object ConverterNativeBridge {
         for (ref in expired) {
             if (releaseOwnedHandleRefLocked(ref)) {
                 released++
+            }
+        }
+        synchronized(systemDictMapLock) {
+            @Suppress("UNUSED_EXPRESSION")
+            engineBundles.size // triggers WeakHashMap.expungeStaleEntries()
+            for (be in engineBundles.values) {
+                if (be.kdc1Ref?.released == true) {
+                    be.kdc1Handle = 0L
+                    be.kdc1Ref = null
+                    be.kdc1PinnedOwners = null
+                    be.kdc1EmbeddedDictHandles = null
+                }
+                if (be.kds2Ref?.released == true) {
+                    be.kds2Handle = 0L
+                    be.kds2HasMappedPos = false
+                    be.kds2Ref = null
+                    be.kds2PinnedOwners = null
+                    be.kds2EmbeddedDictHandles = null
+                }
             }
         }
         return released
@@ -1110,6 +1146,7 @@ object ConverterNativeBridge {
                 }
                 val kds2Ref = be.kds2Ref
                 be.kds2Handle = 0L
+                be.kds2HasMappedPos = false
                 be.kds2Ref = null
                 be.kds2PinnedOwners = null
                 be.kds2EmbeddedDictHandles = null

@@ -163,7 +163,11 @@ class UnifiedNativeDictionaryParityTest {
         append("\nprimary=").append(primarySplitPositions.joinToString(","))
         val returnedLatticeStrings = candidates
             .asSequence()
-            .filter { it.type == 1.toByte() || it.type == 5.toByte() || it.type == 29.toByte() }
+            .filter {
+                it.fullLength >= 0 &&
+                    (it.type == 1.toByte() || it.type == 5.toByte() || it.type == 29.toByte() ||
+                        it.type == 30.toByte() || it.type == 31.toByte())
+            }
             .map { it.string }
             .toSet()
         append("\nbyReturnedLatticeStr=").append(
@@ -179,7 +183,11 @@ class UnifiedNativeDictionaryParityTest {
     ): String {
         val returnedLatticeStrings = returnedCandidates
             .asSequence()
-            .filter { it.type == 1.toByte() || it.type == 5.toByte() || it.type == 29.toByte() }
+            .filter {
+                it.fullLength >= 0 &&
+                    (it.type == 1.toByte() || it.type == 5.toByte() || it.type == 29.toByte() ||
+                        it.type == 30.toByte() || it.type == 31.toByte())
+            }
             .map { it.string }
             .toSet()
         return entries
@@ -1285,6 +1293,99 @@ class UnifiedNativeDictionaryParityTest {
         } finally {
             kState.close()
             nState.close()
+        }
+    }
+
+    @Test
+    fun round2StandaloneSystemNgramNonPredFallbackAndOverriddenSystemKdc1MmapMatchBitExactly() = runBlocking {
+        assumeTrue("Host libconverter_native not built", ConverterNativeBridge.isAvailable)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+        store.removeAllOverrides()
+        try {
+            val readerK = DictionaryBinaryReader(DictionarySourceResolver(context, store), store)
+            val readerN = DictionaryBinaryReader(DictionarySourceResolver(context, store), store)
+            ConverterNativeBridge.forceKotlinFallbackForTest = true
+            val kotlinEngine = createProductionBackedEngine(context, readerK)
+            ConverterNativeBridge.forceKotlinFallbackForTest = false
+            val nativeEngine = createProductionBackedEngine(context, readerN)
+
+            // 1. Production SystemNgram standalone-only, flick/omission 1-node yomi != input,
+            //    and tail-prediction saturation forcing reconstructBestNonPredictionCandidate fallback.
+            val tailSaturatedUserDict = createUserDict(
+                listOf(
+                    UserWord(id = 1, word = "明日ですね", reading = "あしたで", posIndex = 0, posScore = 9500),
+                )
+            )
+            val systemNgramCases = listOf(
+                "きょう",
+                "きよう",
+                "わたし",
+                "わだし",
+                "あしたで",
+                "いきま",
+                "ありがとうございま",
+            )
+            for (q in systemNgramCases) {
+                assertAllSixEntrypointsMatch(
+                    label = "round2-sysngram",
+                    kotlinEngine = kotlinEngine,
+                    nativeEngine = nativeEngine,
+                    input = q,
+                    n = 4,
+                    userDict = tailSaturatedUserDict,
+                    omission = true,
+                    flickTypo = true,
+                    predictionConfig = PredictionConfig(
+                        japanesePredictionEnabled = true,
+                        aggressiveness = PredictionAggressiveness.AGGRESSIVE,
+                    ),
+                )
+            }
+
+            // 2. Overridden SYSTEM dictionary (fd = -1, kds2Handle != 0L, hasMappedPos = false)
+            //    + KDC1 classified dictionary enabled: KDC1 MUST still use zero-copy mmap via
+            //    reader.loadBundledPosTable() and match pure Kotlin bit-exactly.
+            val assetsRoot = listOf(File("app/src/main/assets"), File("src/main/assets")).first { it.exists() }
+            File(assetsRoot, "kotowaza/yomi_kotowaza.dat").inputStream().use {
+                assertTrue(store.saveOverrideFromInputStream(DictionaryFileKey.SYSTEM_YOMI, it).isValid)
+            }
+            File(assetsRoot, "kotowaza/tango_kotowaza.dat").inputStream().use {
+                assertTrue(store.saveOverrideFromInputStream(DictionaryFileKey.SYSTEM_TANGO, it).isValid)
+            }
+            File(assetsRoot, "kotowaza/token_kotowaza.dat").inputStream().use {
+                assertTrue(store.saveOverrideFromInputStream(DictionaryFileKey.SYSTEM_TOKEN, it).isValid)
+            }
+            val firstClassified = ClassifiedDictionaries.all.first().category
+            store.setOptionalBundledEnabled(firstClassified, true)
+
+            ConverterNativeBridge.forceKotlinFallbackForTest = true
+            kotlinEngine.applyDictionaryOverrideState(context)
+            ConverterNativeBridge.forceKotlinFallbackForTest = false
+            nativeEngine.applyDictionaryOverrideState(context)
+            ConverterNativeBridge.ensureEngineBundlesMaterialized(nativeEngine)
+
+            assertNull(
+                "KDC1 classified bundle must keep zero-copy mmap even when SYSTEM has fd=-1 override",
+                nativeEngine.loadedClassifiedIndexForTesting(),
+            )
+            val emptyUserDict = createUserDict()
+            for (q in listOf("さるもきからおちる", "しんじゅくえき", "とうきょう")) {
+                assertAllSixEntrypointsMatch(
+                    label = "round2-sys-override-kdc1",
+                    kotlinEngine = kotlinEngine,
+                    nativeEngine = nativeEngine,
+                    input = q,
+                    categories = setOf(firstClassified),
+                    userDict = emptyUserDict,
+                    omission = false,
+                    flickTypo = false,
+                    predictionConfig = PredictionConfig(japanesePredictionEnabled = true),
+                )
+            }
+        } finally {
+            store.removeAllOverrides()
         }
     }
 }
