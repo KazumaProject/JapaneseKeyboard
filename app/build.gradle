@@ -2393,8 +2393,10 @@ abstract class BuildHostConverterNativeTask extends DefaultTask {
 
     @TaskAction
     void buildHostLib() {
+        def outFile = outputFile.get().asFile
         def osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT)
         if (osName.contains("win")) {
+            outFile.delete()
             logger.lifecycle("Skipping host libconverter_native build on Windows; Kotlin fallback remains available.")
             return
         }
@@ -2403,6 +2405,7 @@ abstract class BuildHostConverterNativeTask extends DefaultTask {
             pathDirs.any { dir -> dir && new File(dir, cmd).canExecute() }
         }
         if (compiler == null) {
+            outFile.delete()
             logger.warn("No host C++17 compiler found in PATH; skipping host libconverter_native build.")
             return
         }
@@ -2416,6 +2419,7 @@ abstract class BuildHostConverterNativeTask extends DefaultTask {
             ? new File(jniInclude, "darwin")
             : new File(jniInclude, "linux")
         if (!new File(jniInclude, "jni.h").isFile()) {
+            outFile.delete()
             logger.warn("JNI headers not found under ${jniInclude}; skipping host libconverter_native build.")
             return
         }
@@ -2430,7 +2434,6 @@ abstract class BuildHostConverterNativeTask extends DefaultTask {
             "converter_jni.cpp",
         ].collect { new File(srcDir, it).absolutePath }
 
-        def outFile = outputFile.get().asFile
         outFile.parentFile.mkdirs()
 
         def args = [

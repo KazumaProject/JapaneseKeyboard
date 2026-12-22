@@ -936,4 +936,136 @@ class NativeConversionMemoryLeakRegressionTest {
             3 to mutableListOf(eos),
         )
     }
+
+    @Test
+    fun bundlePinnedOwnersAndExplicitDictReleasePreventUseAfterFree() = runBlocking {
+        assumeTrue("Host libconverter_native not built", ConverterNativeBridge.isAvailable)
+
+        val engine = TestEngineFactory.create()
+        val userDict = createFastEmptyUserDict()
+        val testCat = ClassifiedDictionaries.all.first().category
+
+        // Create a temporary in-memory TripleDictionaryData, register via configureNativeKdc1FromMap,
+        // and drop all local strong references so only BundleMaterialization.pinnedOwners keeps it alive.
+        var weakYomiRef: WeakReference<LOUDSWithTermId>? = null
+        run {
+            val yomi = buildMinimalYomiTrie()
+            val tango = buildMinimalTangoTrie()
+            val tok = buildMinimalTokenArray()
+            val triple = com.kazumaproject.markdownhelperkeyboard.converter.engine.TripleDictionaryData(
+                tangoTrie = tango,
+                yomiTrie = yomi,
+                tokenArray = tok,
+                succinctBitVectorLBSYomi = SuccinctBitVector(yomi.LBS),
+                succinctBitVectorIsLeafYomi = SuccinctBitVector(yomi.isLeaf),
+                succinctBitVectorTokenArray = SuccinctBitVector(tok.bitvector),
+                succinctBitVectorTangoLBS = SuccinctBitVector(tango.LBS),
+            )
+            weakYomiRef = WeakReference(yomi)
+            val cfgMethod = KanaKanjiEngine::class.java.getDeclaredMethod(
+                "configureNativeKdc1FromMap",
+                Map::class.java,
+            ).apply { isAccessible = true }
+            cfgMethod.invoke(engine, mapOf(testCat to triple))
+            ConverterNativeBridge.ensureEngineBundlesMaterialized(engine)
+        }
+
+        // Force GC + drain while KDC1 bundle is materialized: pinnedOwners MUST keep yomiTrie alive!
+        repeat(4) {
+            System.gc()
+            Thread.sleep(15)
+        }
+        ConverterNativeBridge.drainExpiredSystemDictHandlesForTest()
+        val liveTrie = weakYomiRef?.get()
+        assertTrue("BundleMaterialization.pinnedOwners must retain embedded yomiTrie while bundle is active", liveTrie != null)
+
+        // Query with testCat active — must succeed cleanly with zero UAF
+        val candsBefore = engine.getCandidates(
+            input = "あ",
+            n = 6,
+            enabledDictionaryCategories = setOf(testCat),
+            userDictionaryRepository = userDict,
+            learnRepository = null,
+            isOmissionSearchEnable = false,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+        )
+        assertTrue(candsBefore.isNotEmpty())
+
+        // Explicitly release the embedded dictionary handle: invalidateBundlesReferencingDictHandleLocked
+        // MUST invalidate the KDC1 bundle BEFORE freeing NativeSystemDictionary*!
+        ConverterNativeBridge.releaseDictionaryResources(liveTrie, null)
+        @Suppress("UNUSED_VALUE")
+        val candsAfter = engine.getCandidates(
+            input = "あ",
+            n = 6,
+            enabledDictionaryCategories = setOf(testCat),
+            userDictionaryRepository = userDict,
+            learnRepository = null,
+            isOmissionSearchEnable = false,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+        )
+        assertTrue(candsAfter.isNotEmpty())
+
+        // After clearing KDC1 bundle, pinnedOwners must be cleared so yomiTrie becomes GC-reclaimable.
+        engine.releaseClassifiedDictionaries()
+    }
+
+    @Test
+    fun truncatedMmapFilesAndOverlappedServiceOwnersFailSafelyWithoutSigbusOrStateLoss() {
+        assumeTrue("Host libconverter_native not built", ConverterNativeBridge.isAvailable)
+
+        // 1. Truncated file smaller than passed `length` must fail fstat check cleanly (0L) instead of SIGBUS
+        val tmp = java.io.File.createTempFile("truncated_kdict_", ".bin")
+        try {
+            tmp.writeBytes(ByteArray(64) { 0x4B })
+            android.os.ParcelFileDescriptor.open(tmp, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                assertEquals(
+                    0L,
+                    ConverterNativeBridge.nativeOpenMappedSystemDictionary(pfd.fd, 0L, 1_048_576L),
+                )
+                assertEquals(
+                    0L,
+                    ConverterNativeBridge.nativeCreateKds2Bundle(pfd.fd, 0L, 1_048_576L, null, null, null, 0),
+                )
+                assertEquals(
+                    0L,
+                    ConverterNativeBridge.nativeCreateKdc1ClassifiedBundle(
+                        pfd.fd, 0L, 8L, 0L, null, null,
+                        arrayOf("station"), shortArrayOf(0), null, null, null, null, null, null,
+                    ),
+                )
+            }
+        } finally {
+            tmp.delete()
+        }
+
+        // 2. Overlapped IMEService owner tracking + sequential releaseClassifiedDictionaries reset
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+        store.removeAllOverrides()
+        try {
+            val testCat = ClassifiedDictionaries.all.first().category
+            store.setOptionalBundledEnabled(testCat, true)
+            val reader = DictionaryBinaryReader(DictionarySourceResolver(context, store), store)
+            val engine = TestEngineFactory.create()
+            engine.setDictionaryBinaryReader(reader)
+            engine.initializeOptionalDictionaryStateFromCurrentSources()
+            assertTrue(engine.isInitialOptionalDictionaryStateLoaded())
+
+            engine.retainServiceOwner(101)
+            engine.retainServiceOwner(202)
+            assertFalse("First overlapped service destroy must NOT report idle", engine.releaseServiceOwner(101))
+            assertTrue("Last active service destroy MUST report idle", engine.releaseServiceOwner(202))
+
+            engine.releaseClassifiedDictionaries()
+            assertFalse(
+                "releaseClassifiedDictionaries must reset initialOptionalDictionaryStateLoaded for fast restart",
+                engine.isInitialOptionalDictionaryStateLoaded(),
+            )
+        } finally {
+            store.removeAllOverrides()
+        }
+    }
 }

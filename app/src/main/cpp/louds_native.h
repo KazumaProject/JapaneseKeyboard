@@ -188,6 +188,7 @@ public:
     inline int32_t size() const { return size_; }
 
     inline int32_t get(int32_t index) const {
+        if (index < 0 || index >= size_) return 0;
         if (is_raw_) return raw_owned_[static_cast<size_t>(index)];
         if (bit_width_ == 0) return minimum_;
         const uint64_t bit_idx = static_cast<uint64_t>(index) * static_cast<uint64_t>(bit_width_);
@@ -197,7 +198,8 @@ public:
         if (shift + bit_width_ > 64) {
             encoded |= (detail::loadU64(words_ptr_, word_idx + 1) << (64 - shift));
         }
-        return static_cast<int32_t>(encoded & mask_) + minimum_;
+        const uint32_t val_u32 = static_cast<uint32_t>(encoded & mask_) + static_cast<uint32_t>(minimum_);
+        return static_cast<int32_t>(val_u32);
     }
 
 private:
@@ -242,6 +244,7 @@ public:
 
     inline uint16_t get(int32_t index) const {
         if (is_raw_) return (index >= 0 && static_cast<size_t>(index) < raw_owned_.size()) ? raw_owned_[static_cast<size_t>(index)] : 0u;
+        if (index < 0 || index >= indices_.size()) return 0u;
         const int32_t raw_idx = indices_.get(index);
         if (raw_idx < 0 || static_cast<size_t>(raw_idx) >= alphabet_size_) return 0u;
         return detail::loadU16(alphabet_ptr_, static_cast<size_t>(raw_idx));

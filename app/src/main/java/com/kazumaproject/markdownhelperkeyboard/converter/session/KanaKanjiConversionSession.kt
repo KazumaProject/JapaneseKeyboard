@@ -210,73 +210,87 @@ class KanaKanjiConversionSession(
     suspend fun query(request: KanaKanjiQueryRequest): KanaKanjiQueryResult = mutex.withLock {
         currentCoroutineContext().ensureActive()
         if (closed) return@withLock KanaKanjiQueryResult(candidates = emptyList())
-        incrementalState?.beginQueryTransaction()
-        try {
-            val nBestCollector = NBestCandidateCollector(measureNBestSelection)
-            val result = when (request.mode) {
-                CandidateQueryMode.EISUKANA -> KanaKanjiQueryResult(
-                    candidates = engine.getCandidatesEnglishKana(
-                        input = request.input,
-                        predictionConfig = request.predictionConfig,
-                    ),
-                )
-
-                CandidateQueryMode.NO_TAB_DEFAULT -> queryOriginal(request, nBestCollector)
-                CandidateQueryMode.PREDICTION -> queryPrediction(request, nBestCollector)
-                CandidateQueryMode.CONVERSION -> queryConversion(request, nBestCollector)
-            }
-            val manualOutputs = resolveManualLearnedOutputs(request)
-            val composedCandidates = annotateManualLearnedScores(
-                request.input,
-                DateCandidateComposer.compose(
-                    request.input,
-                    result.candidates,
-                    request.dateCandidateConfig,
-                ),
-                manualOutputs,
-            )
-            val composedBunsetsu = result.bunsetsuResult?.let { bunsetsuResult ->
-                val bCandidates = if (bunsetsuResult.candidates === result.candidates) {
-                    composedCandidates
-                } else {
-                    annotateManualLearnedScores(
-                        request.input,
-                        DateCandidateComposer.compose(
-                            request.input,
-                            bunsetsuResult.candidates,
-                            request.dateCandidateConfig,
+        var attempt = 0
+        while (true) {
+            incrementalState?.beginQueryTransaction()
+            try {
+                val nBestCollector = NBestCandidateCollector(measureNBestSelection)
+                val result = when (request.mode) {
+                    CandidateQueryMode.EISUKANA -> KanaKanjiQueryResult(
+                        candidates = engine.getCandidatesEnglishKana(
+                            input = request.input,
+                            predictionConfig = request.predictionConfig,
                         ),
-                        manualOutputs,
                     )
+
+                    CandidateQueryMode.NO_TAB_DEFAULT -> queryOriginal(request, nBestCollector)
+                    CandidateQueryMode.PREDICTION -> queryPrediction(request, nBestCollector)
+                    CandidateQueryMode.CONVERSION -> queryConversion(request, nBestCollector)
                 }
-                if (bCandidates === bunsetsuResult.candidates) bunsetsuResult else bunsetsuResult.copy(candidates = bCandidates)
-            }
-            val bestAnnotated = nBestCollector.best?.let { best ->
-                if (manualOutputs.isEmpty()) {
-                    best
-                } else {
-                    annotateManualLearnedScores(request.input, listOf(best), manualOutputs).first()
+                val manualOutputs = resolveManualLearnedOutputs(request)
+                val composedCandidates = annotateManualLearnedScores(
+                    request.input,
+                    DateCandidateComposer.compose(
+                        request.input,
+                        result.candidates,
+                        request.dateCandidateConfig,
+                    ),
+                    manualOutputs,
+                )
+                val composedBunsetsu = result.bunsetsuResult?.let { bunsetsuResult ->
+                    val bCandidates = if (bunsetsuResult.candidates === result.candidates) {
+                        composedCandidates
+                    } else {
+                        annotateManualLearnedScores(
+                            request.input,
+                            DateCandidateComposer.compose(
+                                request.input,
+                                bunsetsuResult.candidates,
+                                request.dateCandidateConfig,
+                            ),
+                            manualOutputs,
+                        )
+                    }
+                    if (bCandidates === bunsetsuResult.candidates) bunsetsuResult else bunsetsuResult.copy(candidates = bCandidates)
                 }
+                val bestAnnotated = nBestCollector.best?.let { best ->
+                    if (manualOutputs.isEmpty()) {
+                        best
+                    } else {
+                        annotateManualLearnedScores(request.input, listOf(best), manualOutputs).first()
+                    }
+                }
+                val composedResult = result.copy(
+                    bestNBestCandidate = bestAnnotated,
+                    nBestSelectionNs = nBestCollector.selectionNs,
+                    candidates = composedCandidates,
+                    bunsetsuResult = composedBunsetsu,
+                )
+                incrementalState?.commitQueryTransaction()
+                return@withLock composedResult
+            } catch (cancellation: CancellationException) {
+                // A completed graph has its own staged commit. Keep that newest frontier when only the
+                // later path search was cancelled; an incomplete append still rolls back entirely.
+                incrementalState?.rollbackQueryTransaction()
+                throw cancellation
+            } catch (reloaded: com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix.DictionaryReloadedException) {
+                // Dictionary override swapped the ConnectionMatrix mid-query without cancelling the
+                // caller coroutine: reset incremental state and retry once against the new snapshot.
+                incrementalState?.reset()
+                currentCoroutineContext().ensureActive()
+                if (closed || attempt >= 1) {
+                    throw reloaded
+                }
+                attempt++
+            } catch (throwable: Throwable) {
+                // Unexpected engine/repository failures may violate invariants outside the tracked
+                // append delta. Prefer a clean rebuild for those rare failures.
+                incrementalState?.reset()
+                throw throwable
             }
-            val composedResult = result.copy(
-                bestNBestCandidate = bestAnnotated,
-                nBestSelectionNs = nBestCollector.selectionNs,
-                candidates = composedCandidates,
-                bunsetsuResult = composedBunsetsu,
-            )
-            incrementalState?.commitQueryTransaction()
-            composedResult
-        } catch (cancellation: CancellationException) {
-            // A completed graph has its own staged commit. Keep that newest frontier when only the
-            // later path search was cancelled; an incomplete append still rolls back entirely.
-            incrementalState?.rollbackQueryTransaction()
-            throw cancellation
-        } catch (throwable: Throwable) {
-            // Unexpected engine/repository failures may violate invariants outside the tracked
-            // append delta. Prefer a clean rebuild for those rare failures.
-            incrementalState?.reset()
-            throw throwable
         }
+        @Suppress("UNREACHABLE_CODE")
+        KanaKanjiQueryResult(candidates = emptyList())
     }
 
     private suspend fun queryOriginal(request: KanaKanjiQueryRequest, nBestCollector: NBestCandidateCollector): KanaKanjiQueryResult {

@@ -356,4 +356,35 @@ struct LatticeOutput {
 
 bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out);
 
+/**
+ * Exact BMP Unicode `Nd` decimal-digit check matching `java.lang.Character.isDigit(char)` across
+ * all 65,536 UTF-16 code units, with 1-branch fast paths for ASCII, Kana/CJK, and Fullwidth.
+ */
+inline bool isBmpUnicodeDigit(uint16_t ch) {
+    if (ch <= 0x007Fu) return ch >= 0x0030u && ch <= 0x0039u;
+    if (ch >= 0x3000u && ch <= 0xA61Fu) return false;
+    if (ch >= 0xAC00u) return ch >= 0xFF10u && ch <= 0xFF19u;
+    if (ch < 0x0660u) return false;
+    static constexpr uint16_t kNdBases[35] = {
+        0x0660u, 0x06F0u, 0x07C0u, 0x0966u, 0x09E6u, 0x0A66u, 0x0AE6u, 0x0B66u, 0x0BE6u,
+        0x0C66u, 0x0CE6u, 0x0D66u, 0x0DE6u, 0x0E50u, 0x0ED0u, 0x0F20u, 0x1040u, 0x1090u,
+        0x17E0u, 0x1810u, 0x1946u, 0x19D0u, 0x1A80u, 0x1A90u, 0x1B50u, 0x1BB0u, 0x1C40u,
+        0x1C50u, 0xA620u, 0xA8D0u, 0xA900u, 0xA9D0u, 0xA9F0u, 0xAA50u, 0xABF0u,
+    };
+    int32_t lo = 0;
+    int32_t hi = 34;
+    while (lo <= hi) {
+        const int32_t mid = (lo + hi) >> 1;
+        const uint16_t base = kNdBases[mid];
+        if (ch < base) {
+            hi = mid - 1;
+        } else if (ch > static_cast<uint16_t>(base + 9u)) {
+            lo = mid + 1;
+        } else {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace converter_native

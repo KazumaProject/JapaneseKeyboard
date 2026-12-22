@@ -1,12 +1,14 @@
 #include "bundle_native.h"
 
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <unordered_map>
 
@@ -47,11 +49,18 @@ bool NativeKds2Bundle::loadFromMappedFd(
 ) {
     releaseMmap();
     if (fd < 0 || offset < 0 || length < 24) return false;
+    struct stat st {};
+    if (fstat(fd, &st) != 0 || st.st_size < 0) return false;
+    const uint64_t file_sz = static_cast<uint64_t>(st.st_size);
+    const uint64_t off_u64 = static_cast<uint64_t>(offset);
+    const uint64_t len_u64 = static_cast<uint64_t>(length);
+    if (off_u64 > file_sz || len_u64 > file_sz - off_u64) return false;
+
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size <= 0) page_size = 4096;
     const int64_t aligned_off = offset & ~(static_cast<int64_t>(page_size) - 1);
+    if (static_cast<uint64_t>(aligned_off) > static_cast<uint64_t>(std::numeric_limits<off_t>::max())) return false;
     const uint64_t delta_u64 = static_cast<uint64_t>(offset - aligned_off);
-    const uint64_t len_u64 = static_cast<uint64_t>(length);
     if (len_u64 > static_cast<uint64_t>(SIZE_MAX) - delta_u64) return false;
     const size_t delta = static_cast<size_t>(delta_u64);
     const size_t map_len = static_cast<size_t>(len_u64 + delta_u64);
@@ -183,8 +192,15 @@ bool NativeKdc1ClassifiedBundle::load(
         }
     }
 
-    if (fd >= 0 && length >= 16) {
-        if (offset < 0) return false;
+    if (fd >= 0) {
+        if (offset < 0 || length < 16) return false;
+        struct stat st {};
+        if (fstat(fd, &st) != 0 || st.st_size < 0) return false;
+        const uint64_t file_sz = static_cast<uint64_t>(st.st_size);
+        const uint64_t off_u64 = static_cast<uint64_t>(offset);
+        const uint64_t len_u64 = static_cast<uint64_t>(length);
+        if (off_u64 > file_sz || len_u64 > file_sz - off_u64) return false;
+
         const bool has_pos = (override_left_ids && override_right_ids && override_pos_count > 0) ||
             (shared_left_bytes && shared_right_bytes && shared_pos_count > 0);
         if (!has_pos) return false;
@@ -192,8 +208,8 @@ bool NativeKdc1ClassifiedBundle::load(
         long page_size = sysconf(_SC_PAGESIZE);
         if (page_size <= 0) page_size = 4096;
         const int64_t aligned_off = offset & ~(static_cast<int64_t>(page_size) - 1);
+        if (static_cast<uint64_t>(aligned_off) > static_cast<uint64_t>(std::numeric_limits<off_t>::max())) return false;
         const uint64_t delta_u64 = static_cast<uint64_t>(offset - aligned_off);
-        const uint64_t len_u64 = static_cast<uint64_t>(length);
         if (len_u64 > static_cast<uint64_t>(SIZE_MAX) - delta_u64) return false;
         const size_t delta = static_cast<size_t>(delta_u64);
         const size_t map_len = static_cast<size_t>(len_u64 + delta_u64);
@@ -259,7 +275,7 @@ bool NativeKdc1ClassifiedBundle::load(
             auto it = dir_by_id.find(slot_ids_utf8[static_cast<size_t>(s)]);
             if (it == dir_by_id.end()) continue;
             const DirRec& rec = it->second;
-            if (mapped_sections_[s].parseSectionBuffer(
+            if (!mapped_sections_[s].parseSectionBuffer(
                     data + rec.offset,
                     rec.length,
                     rec.flags,
@@ -269,9 +285,11 @@ bool NativeKdc1ClassifiedBundle::load(
                     override_left_ids,
                     override_right_ids,
                     override_pos_count)) {
-                mapped_sections_[s].finalizeIndex();
-                has_mapped_[s] = true;
+                releaseMmap();
+                return false;
             }
+            mapped_sections_[s].finalizeIndex();
+            has_mapped_[s] = true;
         }
     }
 
@@ -1196,7 +1214,8 @@ void collectPostLatticeCandidates(const PostLatticeQuery& q, PostLatticeOutput& 
         q.japanese_prediction_enabled &&
         q.input_len >= q.min_input_len &&
         q.input_len <= 16;
-    const int32_t max_jp_pred_len = can_jp_predict ? (q.input_len + q.lookahead_count) : -1;
+    const int32_t safe_lookahead = std::clamp<int32_t>(q.lookahead_count, 0, 8);
+    const int32_t max_jp_pred_len = can_jp_predict ? (q.input_len + safe_lookahead) : -1;
 
     if (!q.classified_pred_only && !q.classified_exact_only) {
         // --- Group A: SYSTEM (+ SYS_USER) Predictive (type = 9, yomi = null, fullLength = -1) ---

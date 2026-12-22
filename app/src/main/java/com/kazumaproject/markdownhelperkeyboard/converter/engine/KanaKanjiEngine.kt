@@ -282,6 +282,19 @@ class KanaKanjiEngine {
     @Volatile
     private var initialOptionalDictionaryStateLoaded: Boolean = false
 
+    private val activeServiceOwnerIds = HashSet<Int>(2)
+
+    fun retainServiceOwner(ownerId: Int) {
+        synchronized(this) {
+            activeServiceOwnerIds.add(ownerId)
+        }
+    }
+
+    fun releaseServiceOwner(ownerId: Int): Boolean = synchronized(this) {
+        activeServiceOwnerIds.remove(ownerId)
+        activeServiceOwnerIds.isEmpty()
+    }
+
     private lateinit var connectionMatrix: ConnectionMatrix.CostTable
 
     @Volatile
@@ -506,6 +519,16 @@ class KanaKanjiEngine {
                 } ?: return null
             }
         }
+        if (!userEmpty) {
+            val hasExactUserWord = try {
+                userDictionaryRepository.searchByReadingExactMatchSuspend(input).orEmpty().isNotEmpty()
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                true
+            }
+            if (hasExactUserWord) return null
+        }
         if (learnRepository != null) {
             val supported = try {
                 learnRepository.isSupportedForResidentSuffix()
@@ -516,17 +539,21 @@ class KanaKanjiEngine {
             }
             if (!supported) return null
             if (learningStrength.isEnabled) {
-                val hasManualOverride = try {
-                    learnRepository.findExactMatchesForConversion(input).any { it.isManualScore }
+                val hasPinnedLearned = try {
+                    learnRepository.findExactMatchesForConversion(input).orEmpty().isNotEmpty()
                 } catch (c: kotlinx.coroutines.CancellationException) {
                     throw c
                 } catch (_: Throwable) {
-                    false
+                    true
                 }
-                if (hasManualOverride) return null
+                if (hasPinnedLearned) return null
             }
         }
-        if (isYearNenInput(input) || input.toNumberAndExponent() != null) return null
+        if (input == "きょう" || input == "きのう" || input == "あした" ||
+            isYearNenInput(input) || input.toNumberAndExponent() != null
+        ) {
+            return null
+        }
 
         if (existingPreviewSession == null) {
             bridge.ensureEngineBundlesMaterialized(this)
@@ -798,13 +825,25 @@ class KanaKanjiEngine {
         return if (lattice.hasMultiChunkAmbiguity()) lattice else null
     }
 
-    // Matches String.hasNConsecutiveChars(4) which uses Regex("(.)\\1{4,}") -> 5+ identical chars.
+    // Matches String.hasNConsecutiveChars(4) which uses Regex("(.)\\1{4,}") without DOTALL:
+    // counts 5+ identical Unicode code points (decoding UTF-16 surrogate pairs) excluding line terminators.
     private fun hasOmissionSkipRun(s: String): Boolean {
-        var run = 1
-        for (i in 1 until s.length) {
-            if (s[i] == s[i - 1]) {
+        var prevCp = -1
+        var run = 0
+        var i = 0
+        val len = s.length
+        while (i < len) {
+            val cp = Character.codePointAt(s, i)
+            i += Character.charCount(cp)
+            if (cp == 0x000A || cp == 0x000D || cp == 0x0085 || cp == 0x2028 || cp == 0x2029) {
+                prevCp = -1
+                run = 0
+                continue
+            }
+            if (run > 0 && cp == prevCp) {
                 if (++run >= 5) return true
             } else {
+                prevCp = cp
                 run = 1
             }
         }
@@ -866,7 +905,11 @@ class KanaKanjiEngine {
             return false
         }
 
+        val userRepoChanged = session.lastUserDictRepoRef?.get() !== userDictionaryRepository
+        val learnRepoChanged = hasLearn && session.lastLearnRepoRef?.get() !== learnRepository
         if (
+            userRepoChanged ||
+            learnRepoChanged ||
             session.lastUserDictRevision != userRev ||
             session.lastLearnDictRevision != learnRev ||
             session.lastHasLearnRepo != hasLearn ||
@@ -875,6 +918,14 @@ class KanaKanjiEngine {
             session.lastSystemUserDictGeneration != sysUserGen
         ) {
             session.reset()
+            if (userRepoChanged) {
+                session.lastUserDictRepoRef = java.lang.ref.WeakReference(userDictionaryRepository)
+            }
+            if (hasLearn && learnRepoChanged) {
+                session.lastLearnRepoRef = java.lang.ref.WeakReference(learnRepository!!)
+            } else if (!hasLearn) {
+                session.lastLearnRepoRef = null
+            }
             session.lastUserDictRevision = userRev
             session.lastLearnDictRevision = learnRev
             session.lastHasLearnRepo = hasLearn
@@ -1790,6 +1841,7 @@ class KanaKanjiEngine {
         synchronized(this) {
             readerToRelease = dictionaryBinaryReader
             appliedOverrideRevision = null
+            initialOptionalDictionaryStateLoaded = false
             lazyClassifiedSource = null
             classifiedDictionaries = emptyMap()
             loadedClassifiedState = LoadedClassifiedState(emptyMap(), null)
@@ -1926,6 +1978,9 @@ class KanaKanjiEngine {
         dictionaryBinaryReader = reader
         cachedReadingEstimator = null
         cachedSingleKanjiReadingMap = null
+        if (::systemYomiTrie.isInitialized) {
+            configureNativeKds2FromCurrentFields(reader)
+        }
     }
 
     @Volatile
@@ -2165,20 +2220,46 @@ class KanaKanjiEngine {
         }
         val newMozcDictionaryActive =
             reader.resolveCategoryLoadState(DictionaryCategory.SYSTEM) == DictionaryCategoryLoadState.Bundled
+        val reloadedMozcSegmenter = if (newMozcDictionaryActive && mozcSegmenter == null) {
+            runCatching { reader.loadBundledMozcSegmenter() }.getOrNull()
+        } else {
+            null
+        }
+        val reloadedMozcNodeAttr = if (newMozcDictionaryActive && mozcNodeAttributeTable == null) {
+            runCatching { reader.loadBundledMozcNodeAttributeTable() }.getOrNull()
+        } else {
+            null
+        }
 
         var oldConnectionMatrix: ConnectionMatrix.CostTable? = null
-        var oldSystemYomiTrie: LOUDSWithTermId? = null
+        val oldTriesToRelease = ArrayList<LOUDSWithTermId>(16)
         var newGen = 0L
         synchronized(this) {
             if (reader.currentRevision != revisionToApply || classifiedStateGeneration != startGeneration) {
                 return
             }
-            if (::connectionMatrix.isInitialized) {
+            if (::connectionMatrix.isInitialized && connectionMatrix !== newConnectionMatrix) {
                 oldConnectionMatrix = connectionMatrix
             }
-            if (::systemYomiTrie.isInitialized) {
-                oldSystemYomiTrie = systemYomiTrie
+            fun collectOldIfReplaced(oldInit: Boolean, oldProvider: () -> LOUDSWithTermId?, nextTrie: LOUDSWithTermId?) {
+                if (!oldInit) return
+                val old = oldProvider() ?: return
+                if (old !== nextTrie) oldTriesToRelease.add(old)
             }
+            collectOldIfReplaced(::systemYomiTrie.isInitialized, { systemYomiTrie }, newSystem.yomiTrie)
+            collectOldIfReplaced(::singleKanjiYomiTrie.isInitialized, { singleKanjiYomiTrie }, newSingleKanji.yomiTrie)
+            collectOldIfReplaced(::emojiYomiTrie.isInitialized, { emojiYomiTrie }, newEmoji.yomiTrie)
+            collectOldIfReplaced(::emoticonYomiTrie.isInitialized, { emoticonYomiTrie }, newEmoticon.yomiTrie)
+            collectOldIfReplaced(::symbolYomiTrie.isInitialized, { symbolYomiTrie }, newSymbol.yomiTrie)
+            collectOldIfReplaced(::readingCorrectionYomiTrie.isInitialized, { readingCorrectionYomiTrie }, newReadingCorrection?.yomiTrie)
+            collectOldIfReplaced(::kotowazaYomiTrie.isInitialized, { kotowazaYomiTrie }, newKotowaza?.yomiTrie)
+            collectOldIfReplaced(true, { englishReadingDictionary?.yomiTrie }, newEnglishReading?.yomiTrie)
+            for ((cat, oldTriple) in classifiedDictionaries) {
+                if (oldTriple.yomiTrie !== newClassified[cat]?.yomiTrie) {
+                    oldTriesToRelease.add(oldTriple.yomiTrie)
+                }
+            }
+
             connectionMatrix = newConnectionMatrix
             assignSystemDictionary(newSystem)
             assignSingleKanjiDictionary(newSingleKanji)
@@ -2201,6 +2282,15 @@ class KanaKanjiEngine {
                 kotowazaDictionaryEnabled = false
             }
 
+            if (reloadedMozcSegmenter != null) {
+                mozcSegmenter = reloadedMozcSegmenter
+            }
+            if (reloadedMozcNodeAttr != null) {
+                mozcNodeAttributeTable = reloadedMozcNodeAttr
+            }
+
+            cachedReadingEstimator = null
+            cachedSingleKanjiReadingMap = null
             classifiedStateGeneration += 1L
             newGen = classifiedStateGeneration
             lazyClassifiedSource = if (nativeReady && loadableClassifiedCategories.isNotEmpty()) {
@@ -2220,11 +2310,17 @@ class KanaKanjiEngine {
         }
         configureNativeKds2FromCurrentFields(reader)
         configureNativeKdc1FromReader(reader)
-        com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
-            .releaseDictionaryResources(
-                yomiTrie = oldSystemYomiTrie?.takeIf { it !== newSystem.yomiTrie },
-                connectionMatrix = oldConnectionMatrix?.takeIf { it !== newConnectionMatrix },
-            )
+        val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+        if (oldTriesToRelease.isEmpty()) {
+            bridge.releaseDictionaryResources(yomiTrie = null, connectionMatrix = oldConnectionMatrix)
+        } else {
+            oldTriesToRelease.forEachIndexed { idx, trie ->
+                bridge.releaseDictionaryResources(
+                    yomiTrie = trie,
+                    connectionMatrix = if (idx == 0) oldConnectionMatrix else null,
+                )
+            }
+        }
     }
 
     /**
@@ -2687,12 +2783,17 @@ class KanaKanjiEngine {
                 disabledFlags[i] = 1
                 continue
             }
-            anyActive = true
             if (reader.shouldUseOverrideCategory(spec.category)) {
-                userOverrideTriples[i] = runCatching {
+                val loadedOv = runCatching {
                     loadOptionalTripleDictionaryStatic(reader, spec.category, loadableOptionalStates)
                 }.getOrNull()
+                if (loadedOv == null) {
+                    disabledFlags[i] = 1
+                    continue
+                }
+                userOverrideTriples[i] = loadedOv
             }
+            anyActive = true
             val lits = reader.loadLiteralSurfaces(spec.category)
             if (lits.isNotEmpty()) {
                 for ((k, surf) in lits) {
@@ -2950,6 +3051,7 @@ class KanaKanjiEngine {
 
     @Synchronized
     private fun publishSystemUserDictionary(dictionary: TripleDictionaryData?) {
+        val previousTrie = systemUserPredictionDictionary?.yomiTrie?.takeIf { it !== dictionary?.yomiTrie }
         graphBuilder.updateSystemUserDictionary(
             yomiTrie = dictionary?.yomiTrie,
             tangoTrie = dictionary?.tangoTrie,
@@ -2961,6 +3063,10 @@ class KanaKanjiEngine {
         )
         systemUserPredictionDictionary = dictionary
         systemUserDictGeneration.incrementAndGet()
+        if (previousTrie != null) {
+            com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
+                .releaseDictionaryResources(yomiTrie = previousTrie, connectionMatrix = null)
+        }
     }
 
     fun isSystemUserDictionaryInitialized(): Boolean = systemUserPredictionDictionary != null
@@ -7269,19 +7375,30 @@ class KanaKanjiEngine {
             coreTriples: Array<TripleDictionaryData?>,
             coreCats: Array<DictionaryCategory>,
             disabledMask: Int,
-        ): () -> Long = opener@{
+        ): () -> com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.BundleMaterialization = opener@{
             val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
             if (reader != null && isMozcActive && reader.hasActiveBundledCoreCategory()) {
                 val customPos = reader.loadCustomPosTableOverrideOrNull()
+                var mappedPinned: ArrayList<Any>? = null
+                var mappedEmbedded: LongArray? = null
                 val mappedHandle = reader.openBundledSystemMmapDescriptor()?.use { desc ->
                     var anyOverride = false
                     val ovHandles = LongArray(8)
+                    val pinned = ArrayList<Any>(4)
                     for (k in 0 until 8) {
                         if (reader.shouldUseOverrideCategory(coreCats[k])) {
-                            val h = dictHandleInWriteLock(coreTriples[k])
+                            val tr = coreTriples[k]
+                            val h = dictHandleInWriteLock(tr)
                             ovHandles[k] = h
-                            if (h != 0L) anyOverride = true
+                            if (h != 0L && tr != null) {
+                                anyOverride = true
+                                pinned.add(tr)
+                            }
                         }
+                    }
+                    if (anyOverride) {
+                        mappedPinned = pinned
+                        mappedEmbedded = ovHandles.filter { it != 0L }.toLongArray()
                     }
                     bridge.nativeCreateKds2Bundle(
                         fd = desc.fd,
@@ -7293,12 +7410,26 @@ class KanaKanjiEngine {
                         disabledMask = disabledMask,
                     )
                 } ?: 0L
-                if (mappedHandle != 0L) return@opener mappedHandle
+                if (mappedHandle != 0L) {
+                    return@opener com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.BundleMaterialization(
+                        handle = mappedHandle,
+                        pinnedOwners = mappedPinned,
+                        embeddedDictHandles = mappedEmbedded,
+                    )
+                }
             }
+            val pinned = ArrayList<Any>(8)
             val allOvHandles = LongArray(8) { k ->
-                if (((disabledMask ushr k) and 1) != 0) 0L else dictHandleInWriteLock(coreTriples[k])
+                if (((disabledMask ushr k) and 1) != 0) {
+                    0L
+                } else {
+                    val tr = coreTriples[k]
+                    val h = dictHandleInWriteLock(tr)
+                    if (h != 0L && tr != null) pinned.add(tr)
+                    h
+                }
             }
-            bridge.nativeCreateKds2Bundle(
+            val h = bridge.nativeCreateKds2Bundle(
                 fd = -1,
                 offset = 0L,
                 length = 0L,
@@ -7306,6 +7437,11 @@ class KanaKanjiEngine {
                 overrideRightIds = null,
                 overrideHandles = allOvHandles,
                 disabledMask = disabledMask,
+            )
+            com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.BundleMaterialization(
+                handle = h,
+                pinnedOwners = pinned.ifEmpty { null },
+                embeddedDictHandles = allOvHandles.filter { it != 0L }.toLongArray().takeIf { it.isNotEmpty() },
             )
         }
 
@@ -7320,22 +7456,32 @@ class KanaKanjiEngine {
             litNidArr: IntArray?,
             litReadArr: Array<String>?,
             litSurfArr: Array<String>?,
-        ): (Long) -> Long = opener@{ kds2Handle ->
+        ): (Long) -> com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.BundleMaterialization = opener@{ kds2Handle ->
             val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
             val specs = ClassifiedDictionaries.all
             val numSlots = slotIds.size
             val customPos = reader.loadCustomPosTableOverrideOrNull()
+            var mappedPinned: ArrayList<Any>? = null
+            var mappedEmbedded: LongArray? = null
             val mappedHandle = reader.openBundledClassifiedMmapDescriptor()?.use { desc ->
                 val posPair = customPos ?: if (kds2Handle == 0L) reader.loadBundledPosTable() else null
                 var anyUserOv = false
                 val ovHandles = LongArray(numSlots)
+                val pinned = ArrayList<Any>(4)
                 for (i in 0 until numSlots) {
                     val tr = userOverrideTriples[i]
                     if (tr != null) {
                         val h = dictHandleInWriteLock(tr)
                         ovHandles[i] = h
-                        if (h != 0L) anyUserOv = true
+                        if (h != 0L) {
+                            anyUserOv = true
+                            pinned.add(tr)
+                        }
                     }
+                }
+                if (anyUserOv) {
+                    mappedPinned = pinned
+                    mappedEmbedded = ovHandles.filter { it != 0L }.toLongArray()
                 }
                 bridge.nativeCreateKdc1ClassifiedBundle(
                     fd = desc.fd,
@@ -7354,8 +7500,15 @@ class KanaKanjiEngine {
                     litSurfaces = litSurfArr,
                 )
             } ?: 0L
-            if (mappedHandle != 0L) return@opener mappedHandle
+            if (mappedHandle != 0L) {
+                return@opener com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.BundleMaterialization(
+                    handle = mappedHandle,
+                    pinnedOwners = mappedPinned,
+                    embeddedDictHandles = mappedEmbedded,
+                )
+            }
 
+            val fallbackPinned = ArrayList<Any>(numSlots)
             val fallbackOvHandles = LongArray(numSlots) { i ->
                 if (disabledFlags[i].toInt() != 0) {
                     0L
@@ -7363,10 +7516,14 @@ class KanaKanjiEngine {
                     val tr = userOverrideTriples[i] ?: runCatching {
                         loadOptionalTripleDictionaryStatic(reader, specs[i].category, loadableStates)
                     }.getOrNull()
-                    dictHandleInWriteLock(tr)
+                    val h = dictHandleInWriteLock(tr)
+                    if (h != 0L && tr != null) {
+                        fallbackPinned.add(tr)
+                    }
+                    h
                 }
             }
-            bridge.nativeCreateKdc1ClassifiedBundle(
+            val fallbackHandle = bridge.nativeCreateKdc1ClassifiedBundle(
                 fd = -1,
                 offset = 0L,
                 length = 0L,
@@ -7382,6 +7539,11 @@ class KanaKanjiEngine {
                 litReadings = litReadArr,
                 litSurfaces = litSurfArr,
             )
+            com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.BundleMaterialization(
+                handle = fallbackHandle,
+                pinnedOwners = fallbackPinned.ifEmpty { null },
+                embeddedDictHandles = fallbackOvHandles.filter { it != 0L }.toLongArray().takeIf { it.isNotEmpty() },
+            )
         }
 
         private fun buildKdc1MapOpener(
@@ -7393,13 +7555,17 @@ class KanaKanjiEngine {
             litNidArr: IntArray?,
             litReadArr: Array<String>?,
             litSurfArr: Array<String>?,
-        ): (Long) -> Long = { kds2Handle ->
+        ): (Long) -> com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.BundleMaterialization = { kds2Handle ->
             val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
             val numSlots = slotIds.size
+            val pinned = ArrayList<Any>(numSlots)
             val ovHandles = LongArray(numSlots) { i ->
-                dictHandleInWriteLock(triples[i])
+                val tr = triples[i]
+                val h = dictHandleInWriteLock(tr)
+                if (h != 0L && tr != null) pinned.add(tr)
+                h
             }
-            bridge.nativeCreateKdc1ClassifiedBundle(
+            val h = bridge.nativeCreateKdc1ClassifiedBundle(
                 fd = -1,
                 offset = 0L,
                 length = 0L,
@@ -7414,6 +7580,11 @@ class KanaKanjiEngine {
                 litNodeIds = litNidArr,
                 litReadings = litReadArr,
                 litSurfaces = litSurfArr,
+            )
+            com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge.BundleMaterialization(
+                handle = h,
+                pinnedOwners = pinned.ifEmpty { null },
+                embeddedDictHandles = ovHandles.filter { it != 0L }.toLongArray().takeIf { it.isNotEmpty() },
             )
         }
     }

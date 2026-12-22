@@ -7,6 +7,8 @@ import java.nio.ByteOrder
 import kotlin.math.sqrt
 
 object ConnectionMatrix {
+    class DictionaryReloadedException(message: String) : RuntimeException(message)
+
     interface CostTable {
         val matrixSize: Int
         val entryCount: Int
@@ -349,7 +351,7 @@ object ConnectionMatrix {
             }
             if (backing == null) {
                 if (nativeHandleReleased) {
-                    throw java.util.concurrent.CancellationException(
+                    throw DictionaryReloadedException(
                         "ConnectionMatrix native handle was released during dictionary reload"
                     )
                 }

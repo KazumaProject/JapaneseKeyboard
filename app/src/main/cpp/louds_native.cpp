@@ -232,7 +232,7 @@ struct FlatNodeIdxMap {
 
     void grow() {
         const size_t old_cap = stamps.size();
-        const size_t new_cap = old_cap * 2u;
+        const size_t new_cap = (old_cap == 0u) ? 256u : (old_cap * 2u);
         std::vector<uint32_t> ns(new_cap, 0u);
         std::vector<int32_t> nk(new_cap);
         std::vector<int32_t> nv(new_cap);
@@ -356,7 +356,7 @@ bool NativeSuccinctBitVector::load(
     if (bit_len < 0 || total_ones < 0 || total_ones > bit_len) return false;
     if (bit_len > 0) {
         const size_t min_big = static_cast<size_t>((bit_len + 255) >> 8);
-        if (!big_block_ranks || big_count < min_big) return false;
+        if (!big_block_ranks || big_count < min_big || big_block_ranks[0] != 0) return false;
     }
     bit_len_ = bit_len;
     total_ones_ = total_ones;
@@ -393,7 +393,7 @@ bool NativeSuccinctBitVector::attachView(
     if (bit_len < 0 || total_ones < 0 || total_ones > bit_len) return false;
     if (bit_len > 0) {
         const size_t min_big = static_cast<size_t>((bit_len + 255) >> 8);
-        if (!big_ranks_bytes || big_count < min_big) return false;
+        if (!big_ranks_bytes || big_count < min_big || detail::loadI32(big_ranks_bytes, 0) != 0) return false;
         if (word_count > 0 && !words_bytes) return false;
     }
     words_owned_.clear();
@@ -422,7 +422,7 @@ void NativeSuccinctBitVector::buildSelectSamples() {
         for (int32_t big = 0; big < num_big; ++big) {
             const int32_t ones_before = detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big));
             while (next_b < static_cast<int32_t>(s1_count) - 1 &&
-                   ones_before >= next_b * kStride + 1) {
+                   static_cast<int64_t>(ones_before) >= static_cast<int64_t>(next_b) * kStride + 1) {
                 select1_samples_[static_cast<size_t>(next_b)] = (big > 0) ? (big - 1) : 0;
                 ++next_b;
             }
@@ -441,7 +441,7 @@ void NativeSuccinctBitVector::buildSelectSamples() {
         for (int32_t big = 0; big < num_big; ++big) {
             const int32_t zeros_before = (big << 8) - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big));
             while (next_b < static_cast<int32_t>(s0_count) - 1 &&
-                   zeros_before >= next_b * kStride + 1) {
+                   static_cast<int64_t>(zeros_before) >= static_cast<int64_t>(next_b) * kStride + 1) {
                 select0_samples_[static_cast<size_t>(next_b)] = (big > 0) ? (big - 1) : 0;
                 ++next_b;
             }
@@ -473,6 +473,7 @@ int32_t NativeSuccinctBitVector::select1(int32_t node_id) const {
             high = mid - 1;
         }
     }
+    if (high < 0) return -1;
     const int32_t big_idx = high;
     int32_t remaining = node_id - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big_idx));
     const size_t base_word = static_cast<size_t>(big_idx) << 2;
@@ -522,6 +523,7 @@ int32_t NativeSuccinctBitVector::select0(int32_t node_id) const {
             high = mid - 1;
         }
     }
+    if (high < 0) return -1;
     const int32_t big_idx = high;
     const int32_t zeros_before_big = (big_idx << 8) - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big_idx));
     int32_t remaining = node_id - zeros_before_big;
@@ -720,11 +722,18 @@ bool NativeSystemDictionary::loadFromMappedPath(const char* path, int32_t target
 bool NativeSystemDictionary::loadFromMappedFd(int fd, int64_t offset, int64_t length, int32_t target_kind) {
     releaseMmap();
     if (fd < 0 || offset < 0 || length < 24) return false;
+    struct stat st {};
+    if (fstat(fd, &st) != 0 || st.st_size < 0) return false;
+    const uint64_t file_sz = static_cast<uint64_t>(st.st_size);
+    const uint64_t off_u64 = static_cast<uint64_t>(offset);
+    const uint64_t len_u64 = static_cast<uint64_t>(length);
+    if (off_u64 > file_sz || len_u64 > file_sz - off_u64) return false;
+
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size <= 0) page_size = 4096;
     const int64_t aligned_off = offset & ~(static_cast<int64_t>(page_size) - 1);
+    if (static_cast<uint64_t>(aligned_off) > static_cast<uint64_t>(std::numeric_limits<off_t>::max())) return false;
     const uint64_t delta_u64 = static_cast<uint64_t>(offset - aligned_off);
-    const uint64_t len_u64 = static_cast<uint64_t>(length);
     if (len_u64 > static_cast<uint64_t>(SIZE_MAX) - delta_u64) return false;
     const size_t delta = static_cast<size_t>(delta_u64);
     const size_t map_len = static_cast<size_t>(len_u64 + delta_u64);
@@ -858,6 +867,10 @@ bool NativeSystemDictionary::parseSectionBuffer(
     if (!readShortSpan(token_pos_indices)) return false;
     if (!readShortSpan(token_word_costs)) return false;
     if (!readPackedInt(token_node_ids)) return false;
+    if (token_pos_indices.size() != token_word_costs.size() ||
+        token_pos_indices.size() != static_cast<size_t>(token_node_ids.size())) {
+        return false;
+    }
     return cur == sec_len;
 }
 
@@ -1025,6 +1038,7 @@ bool NativeSystemDictionary::getTokenRange(int32_t term_id, int32_t& start_rank,
     const int32_t start_sel0 = token_bv.select0(term_id);
     if (start_sel0 < 0) return false;
     start_rank = (start_sel0 + 1) - term_id;
+    if (start_rank < 0 || start_rank >= total_tokens) return false;
     const int32_t end_sel0 = token_bv.nextZero(start_sel0 + 1);
     if (end_sel0 < 0) {
         end_rank = total_tokens;
@@ -1047,7 +1061,9 @@ void NativeSystemDictionary::tangoGetLetter(int32_t token_node_id, std::vector<u
         }
         if (node_id == 0) break;
         const int32_t r0 = tango_lbs.rank0(cur);
-        cur = tango_lbs.select1(r0);
+        const int32_t next_cur = tango_lbs.select1(r0);
+        if (next_cur <= 0 || next_cur >= cur) break;
+        cur = next_cur;
     }
     std::reverse(out.begin(), out.end());
 }
@@ -1144,6 +1160,7 @@ void NativeSystemDictionary::searchSystemGraph(
         const int32_t start_sel0 = token_bv.select0(term_id);
         if (start_sel0 < 0) return false;
         start_rank = (start_sel0 + 1) - term_id;
+    if (start_rank < 0 || start_rank >= total_tokens) return false;
         const int32_t end_sel0 = token_bv.nextZero(start_sel0 + 1);
         if (end_sel0 < 0) {
             end_rank = total_tokens;

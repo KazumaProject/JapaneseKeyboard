@@ -4594,6 +4594,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     Long.MIN_VALUE
                 }
                 val engine = kanaKanjiEngineProvider.get()
+                if (!serviceDestroyed) {
+                    engine.retainServiceOwner(System.identityHashCode(this@IMEService))
+                    if (serviceDestroyed) {
+                        engine.releaseServiceOwner(System.identityHashCode(this@IMEService))
+                    }
+                }
                 var syncedRevision = Long.MIN_VALUE
                 var syncedEnglishReadingEnabled: Boolean? = null
                 var shouldMarkRevisionSynced = false
@@ -9376,9 +9382,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clipboardManager.removePrimaryClipChangedListener(clipboardListener)
         filteredCandidateList = null
         if (::kanaKanjiEngine.isInitialized) {
-            kanaKanjiEngine.releaseClassifiedDictionaries()
-            if (kanaKanjiEngine.isSystemUserDictionaryInitialized()) {
-                kanaKanjiEngine.releaseSystemUserDictionary()
+            if (kanaKanjiEngine.releaseServiceOwner(System.identityHashCode(this))) {
+                kanaKanjiEngine.releaseClassifiedDictionaries()
+                if (kanaKanjiEngine.isSystemUserDictionaryInitialized()) {
+                    kanaKanjiEngine.releaseSystemUserDictionary()
+                }
             }
         }
         isFlickOnlyMode = null
@@ -36966,6 +36974,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (SystemNgramRuntime.current().ruleCount != 0) return false
         if (appPreference.candidate_order_override_enable_preference == true) return false
         if (zenzEnableStatePreference == true) return false
+        if (!lastCommittedTokenForBigram.isNullOrEmpty() && learningStrength.isEnabled) return false
+        if (getUserTemplateCandidatesIfCached(insertString)?.isNotEmpty() == true) return false
         if (predictionConfig.japanesePredictionEnabled && insertString.length >= 2) return false
         val layerBMayReorder = CandidateRerankerProvider.isSupported &&
             enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
@@ -37004,7 +37014,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         val flickSpatialPriors = if (corrections.japaneseFlickEnabled) {
             spatialTouchBuffer.buildPriorsForReading(
-                normalizedReading = insertString,
+                normalizedReading = KanaInputNormalizer.normalize(insertString),
                 mode = KanaTypoMode.FLICK,
             )
         } else {
@@ -38258,7 +38268,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         val flickSpatialPriors = if (corrections.japaneseFlickEnabled) {
             spatialTouchBuffer.buildPriorsForReading(
-                normalizedReading = input,
+                normalizedReading = KanaInputNormalizer.normalize(input),
                 mode = KanaTypoMode.FLICK,
             )
         } else {

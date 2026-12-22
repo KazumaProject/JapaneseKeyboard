@@ -127,7 +127,13 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jint matrix_size
 ) {
     if (!j_costs || matrix_size <= 0) return 0L;
+    const uint64_t required = static_cast<uint64_t>(matrix_size) * static_cast<uint64_t>(matrix_size);
+    if (required > static_cast<uint64_t>(SIZE_MAX) ||
+        static_cast<uint64_t>(env->GetArrayLength(j_costs)) < required) {
+        return 0L;
+    }
     jshort* costs = env->GetShortArrayElements(j_costs, nullptr);
+    if (!costs) return 0L;
     auto* mat = new NativeConnectionMatrix();
     bool ok = mat->loadDense(reinterpret_cast<const int16_t*>(costs), static_cast<int32_t>(matrix_size));
     env->ReleaseShortArrayElements(j_costs, costs, JNI_ABORT);
@@ -689,6 +695,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     copyShortSpan(env, tok_pos, dict->token_pos_indices);
     copyShortSpan(env, tok_cost, dict->token_word_costs);
     ok = ok && loadPackedIntFromJni(env, dict->token_node_ids, tok_nids_raw, m[12], m[13], m[14], tok_nids_words);
+    ok = ok && (dict->token_pos_indices.size() == dict->token_word_costs.size()) &&
+         (dict->token_pos_indices.size() == static_cast<size_t>(dict->token_node_ids.size()));
     copyShortSpan(env, tok_left, dict->token_left_ids);
     copyShortSpan(env, tok_right, dict->token_right_ids);
     ok = ok && loadBvFromJni(env, dict->tango_lbs, tango_lbs_words, m[15], tango_lbs_big, tango_lbs_small, m[16]);
@@ -725,10 +733,15 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
 ) {
     auto* dict = reinterpret_cast<const NativeSystemDictionary*>(handle);
     if (!dict || !j_params || !j_input) return nullptr;
+    if (env->GetArrayLength(j_params) < 8) return nullptr;
+    const jsize input_len = env->GetArrayLength(j_input);
+    // Packed metadata uses 12-bit s_pos / end_index fields; >4,095-char inputs fall back to Kotlin LOUDS.
+    if (input_len <= 0 || input_len > 4095) return nullptr;
+    if (j_omission_skip && env->GetArrayLength(j_omission_skip) < input_len) return nullptr;
+    if (j_typo_offsets && env->GetArrayLength(j_typo_offsets) < input_len + 1) return nullptr;
 
     jint p[8];
     env->GetIntArrayRegion(j_params, 0, 8, p);
-    const jsize input_len = env->GetArrayLength(j_input);
 
     jchar* input_ptr = env->GetCharArrayElements(j_input, nullptr);
     jbyte* skip_ptr = j_omission_skip ? env->GetByteArrayElements(j_omission_skip, nullptr) : nullptr;
@@ -736,30 +749,47 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jchar* tch_ptr = j_typo_ch ? env->GetCharArrayElements(j_typo_ch, nullptr) : nullptr;
     jint* tpk_ptr = j_typo_packed ? env->GetIntArrayElements(j_typo_packed, nullptr) : nullptr;
 
-    SystemGraphSearchInput in;
-    in.input_utf16 = reinterpret_cast<const uint16_t*>(input_ptr);
-    in.input_len = static_cast<int32_t>(input_len);
-    in.reusable_prefix_len = p[0];
-    in.enable_typo = (p[1] != 0);
-    in.enable_omission = (p[2] != 0);
-    in.allow_single_char_grammar = (p[3] != 0);
-    in.typo_offset_score = p[4];
-    in.omission_offset_score = p[5];
-    in.max_typo_results = p[6];
-    in.max_typo_len = p[7];
-    in.omission_skip_flags = reinterpret_cast<const uint8_t*>(skip_ptr);
-    in.typo_cand_offsets = reinterpret_cast<const int32_t*>(toff_ptr);
-    in.typo_cand_ch = reinterpret_cast<const uint16_t*>(tch_ptr);
-    in.typo_cand_packed = reinterpret_cast<const int32_t*>(tpk_ptr);
+    bool bounds_ok = (input_ptr != nullptr) &&
+        (!j_omission_skip || skip_ptr != nullptr) &&
+        (!j_typo_offsets || toff_ptr != nullptr) &&
+        (!j_typo_ch || tch_ptr != nullptr) &&
+        (!j_typo_packed || tpk_ptr != nullptr);
+    if (bounds_ok && toff_ptr != nullptr) {
+        const jint total_typo = toff_ptr[input_len];
+        if (total_typo < 0 ||
+            (total_typo > 0 && (!j_typo_ch || !j_typo_packed ||
+                env->GetArrayLength(j_typo_ch) < total_typo ||
+                env->GetArrayLength(j_typo_packed) < total_typo))) {
+            bounds_ok = false;
+        }
+    }
 
     SystemGraphSearchOutput out;
-    dict->searchSystemGraph(in, out);
+    if (bounds_ok) {
+        SystemGraphSearchInput in;
+        in.input_utf16 = reinterpret_cast<const uint16_t*>(input_ptr);
+        in.input_len = static_cast<int32_t>(input_len);
+        in.reusable_prefix_len = p[0];
+        in.enable_typo = (p[1] != 0);
+        in.enable_omission = (p[2] != 0);
+        in.allow_single_char_grammar = (p[3] != 0);
+        in.typo_offset_score = p[4];
+        in.omission_offset_score = p[5];
+        in.max_typo_results = p[6];
+        in.max_typo_len = p[7];
+        in.omission_skip_flags = reinterpret_cast<const uint8_t*>(skip_ptr);
+        in.typo_cand_offsets = reinterpret_cast<const int32_t*>(toff_ptr);
+        in.typo_cand_ch = reinterpret_cast<const uint16_t*>(tch_ptr);
+        in.typo_cand_packed = reinterpret_cast<const int32_t*>(tpk_ptr);
+        dict->searchSystemGraph(in, out);
+    }
 
-    env->ReleaseCharArrayElements(j_input, input_ptr, JNI_ABORT);
+    if (input_ptr) env->ReleaseCharArrayElements(j_input, input_ptr, JNI_ABORT);
     if (skip_ptr) env->ReleaseByteArrayElements(j_omission_skip, skip_ptr, JNI_ABORT);
     if (toff_ptr) env->ReleaseIntArrayElements(j_typo_offsets, toff_ptr, JNI_ABORT);
     if (tch_ptr) env->ReleaseCharArrayElements(j_typo_ch, tch_ptr, JNI_ABORT);
     if (tpk_ptr) env->ReleaseIntArrayElements(j_typo_packed, tpk_ptr, JNI_ABORT);
+    if (!bounds_ok) return nullptr;
 
     const int32_t num_nodes = static_cast<int32_t>(out.nodes.size());
     const int32_t meta_len = 2 + static_cast<int32_t>(input_len) + num_nodes * 7;
@@ -781,10 +811,24 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         meta[c++] = rec.yomi_len;
     }
 
-    jintArray j_meta = env->NewIntArray(static_cast<jsize>(meta_len));
-    jcharArray j_utf16 = env->NewCharArray(static_cast<jsize>(out.utf16_buf.size()));
     jclass obj_cls = g_object_cls ? g_object_cls : env->FindClass("java/lang/Object");
-    if (!j_meta || !j_utf16 || !obj_cls) return nullptr;
+    if (!obj_cls || env->ExceptionCheck()) {
+        if (!g_object_cls && obj_cls) env->DeleteLocalRef(obj_cls);
+        return nullptr;
+    }
+    jintArray j_meta = env->NewIntArray(static_cast<jsize>(meta_len));
+    if (!j_meta || env->ExceptionCheck()) {
+        if (j_meta) env->DeleteLocalRef(j_meta);
+        if (!g_object_cls) env->DeleteLocalRef(obj_cls);
+        return nullptr;
+    }
+    jcharArray j_utf16 = env->NewCharArray(static_cast<jsize>(out.utf16_buf.size()));
+    if (!j_utf16 || env->ExceptionCheck()) {
+        if (j_utf16) env->DeleteLocalRef(j_utf16);
+        env->DeleteLocalRef(j_meta);
+        if (!g_object_cls) env->DeleteLocalRef(obj_cls);
+        return nullptr;
+    }
 
     env->SetIntArrayRegion(j_meta, 0, static_cast<jsize>(meta_len), meta.data());
     if (!out.utf16_buf.empty()) {
@@ -797,7 +841,13 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     }
 
     jobjectArray ret = env->NewObjectArray(2, obj_cls, nullptr);
-    if (!ret) return nullptr;
+    if (!ret || env->ExceptionCheck()) {
+        if (ret) env->DeleteLocalRef(ret);
+        env->DeleteLocalRef(j_meta);
+        env->DeleteLocalRef(j_utf16);
+        if (!g_object_cls) env->DeleteLocalRef(obj_cls);
+        return nullptr;
+    }
     env->SetObjectArrayElement(ret, 0, j_meta);
     env->SetObjectArrayElement(ret, 1, j_utf16);
     env->DeleteLocalRef(j_meta);
@@ -1089,7 +1139,11 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
 
             if (ok) {
                 for (jsize ei = 0; ei < ext_cnt; ++ei) {
-                    if (ext_tango_off[ei] < 0 || ext_tango_len[ei] < 0 ||
+                    const int64_t sp = ext_spos[ei];
+                    const int64_t ln = ext_len[ei];
+                    const int64_t ep = ext_end_pos[ei];
+                    if (sp < 0 || ln <= 0 || ep <= 0 || ep > len || sp + ln != ep ||
+                        ext_tango_off[ei] < 0 || ext_tango_len[ei] < 0 ||
                         ext_tango_off[ei] > tango_buf_len - ext_tango_len[ei] ||
                         ext_yomi_off[ei] < 0 || ext_yomi_len[ei] < 0 ||
                         ext_yomi_off[ei] > yomi_buf_len - ext_yomi_len[ei]) {
@@ -1191,6 +1245,25 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         if (j_ephemeral == JNI_TRUE) wrapper->session->clearEphemeralTail();
         return;
     }
+    if (!j_len || !j_l || !j_r || !j_base_cost || !j_flags || !j_corr_mask ||
+        !j_tango_u16 || !j_tango_off || !j_tango_len ||
+        !j_yomi_u16 || !j_yomi_off || !j_yomi_len) {
+        return;
+    }
+    const jsize tango_buf_len = env->GetArrayLength(j_tango_u16);
+    const jsize yomi_buf_len = env->GetArrayLength(j_yomi_u16);
+    if (env->GetArrayLength(j_len) < count ||
+        env->GetArrayLength(j_l) < count ||
+        env->GetArrayLength(j_r) < count ||
+        env->GetArrayLength(j_base_cost) < count ||
+        env->GetArrayLength(j_flags) < count ||
+        env->GetArrayLength(j_corr_mask) < count ||
+        env->GetArrayLength(j_tango_off) < count ||
+        env->GetArrayLength(j_tango_len) < count ||
+        env->GetArrayLength(j_yomi_off) < count ||
+        env->GetArrayLength(j_yomi_len) < count) {
+        return;
+    }
     jint* spos = env->GetIntArrayElements(j_spos, nullptr);
     jshort* len = env->GetShortArrayElements(j_len, nullptr);
     jshort* l = env->GetShortArrayElements(j_l, nullptr);
@@ -1205,38 +1278,58 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jint* yomi_off = env->GetIntArrayElements(j_yomi_off, nullptr);
     jint* yomi_len = env->GetIntArrayElements(j_yomi_len, nullptr);
 
-    wrapper->session->injectExternalNodes(
-        static_cast<int32_t>(end_pos),
-        static_cast<int32_t>(count),
-        reinterpret_cast<const int32_t*>(spos),
-        reinterpret_cast<const int16_t*>(len),
-        reinterpret_cast<const int16_t*>(l),
-        reinterpret_cast<const int16_t*>(r),
-        reinterpret_cast<const int32_t*>(base_cost),
-        reinterpret_cast<const int32_t*>(flags),
-        reinterpret_cast<const int32_t*>(corr_mask),
-        reinterpret_cast<const uint16_t*>(tango_u16),
-        reinterpret_cast<const int32_t*>(tango_off),
-        reinterpret_cast<const int32_t*>(tango_len),
-        reinterpret_cast<const uint16_t*>(yomi_u16),
-        reinterpret_cast<const int32_t*>(yomi_off),
-        reinterpret_cast<const int32_t*>(yomi_len),
-        j_ephemeral == JNI_TRUE
-    );
+    bool ok = spos && len && l && r && base_cost && flags && corr_mask &&
+              tango_u16 && tango_off && tango_len && yomi_u16 && yomi_off && yomi_len &&
+              end_pos > 0;
+    if (ok) {
+        for (jsize ei = 0; ei < count; ++ei) {
+            const int64_t sp = spos[ei];
+            const int64_t ln = len[ei];
+            if (sp < 0 || ln <= 0 || sp + ln != static_cast<int64_t>(end_pos) ||
+                tango_off[ei] < 0 || tango_len[ei] < 0 ||
+                tango_off[ei] > tango_buf_len - tango_len[ei] ||
+                yomi_off[ei] < 0 || yomi_len[ei] < 0 ||
+                yomi_off[ei] > yomi_buf_len - yomi_len[ei]) {
+                ok = false;
+                break;
+            }
+        }
+    }
 
-    env->ReleaseIntArrayElements(j_spos, spos, JNI_ABORT);
-    env->ReleaseShortArrayElements(j_len, len, JNI_ABORT);
-    env->ReleaseShortArrayElements(j_l, l, JNI_ABORT);
-    env->ReleaseShortArrayElements(j_r, r, JNI_ABORT);
-    env->ReleaseIntArrayElements(j_base_cost, base_cost, JNI_ABORT);
-    env->ReleaseIntArrayElements(j_flags, flags, JNI_ABORT);
-    env->ReleaseIntArrayElements(j_corr_mask, corr_mask, JNI_ABORT);
-    env->ReleaseCharArrayElements(j_tango_u16, tango_u16, JNI_ABORT);
-    env->ReleaseIntArrayElements(j_tango_off, tango_off, JNI_ABORT);
-    env->ReleaseIntArrayElements(j_tango_len, tango_len, JNI_ABORT);
-    env->ReleaseCharArrayElements(j_yomi_u16, yomi_u16, JNI_ABORT);
-    env->ReleaseIntArrayElements(j_yomi_off, yomi_off, JNI_ABORT);
-    env->ReleaseIntArrayElements(j_yomi_len, yomi_len, JNI_ABORT);
+    if (ok) {
+        wrapper->session->injectExternalNodes(
+            static_cast<int32_t>(end_pos),
+            static_cast<int32_t>(count),
+            reinterpret_cast<const int32_t*>(spos),
+            reinterpret_cast<const int16_t*>(len),
+            reinterpret_cast<const int16_t*>(l),
+            reinterpret_cast<const int16_t*>(r),
+            reinterpret_cast<const int32_t*>(base_cost),
+            reinterpret_cast<const int32_t*>(flags),
+            reinterpret_cast<const int32_t*>(corr_mask),
+            reinterpret_cast<const uint16_t*>(tango_u16),
+            reinterpret_cast<const int32_t*>(tango_off),
+            reinterpret_cast<const int32_t*>(tango_len),
+            reinterpret_cast<const uint16_t*>(yomi_u16),
+            reinterpret_cast<const int32_t*>(yomi_off),
+            reinterpret_cast<const int32_t*>(yomi_len),
+            j_ephemeral == JNI_TRUE
+        );
+    }
+
+    if (spos) env->ReleaseIntArrayElements(j_spos, spos, JNI_ABORT);
+    if (len) env->ReleaseShortArrayElements(j_len, len, JNI_ABORT);
+    if (l) env->ReleaseShortArrayElements(j_l, l, JNI_ABORT);
+    if (r) env->ReleaseShortArrayElements(j_r, r, JNI_ABORT);
+    if (base_cost) env->ReleaseIntArrayElements(j_base_cost, base_cost, JNI_ABORT);
+    if (flags) env->ReleaseIntArrayElements(j_flags, flags, JNI_ABORT);
+    if (corr_mask) env->ReleaseIntArrayElements(j_corr_mask, corr_mask, JNI_ABORT);
+    if (tango_u16) env->ReleaseCharArrayElements(j_tango_u16, tango_u16, JNI_ABORT);
+    if (tango_off) env->ReleaseIntArrayElements(j_tango_off, tango_off, JNI_ABORT);
+    if (tango_len) env->ReleaseIntArrayElements(j_tango_len, tango_len, JNI_ABORT);
+    if (yomi_u16) env->ReleaseCharArrayElements(j_yomi_u16, yomi_u16, JNI_ABORT);
+    if (yomi_off) env->ReleaseIntArrayElements(j_yomi_off, yomi_off, JNI_ABORT);
+    if (yomi_len) env->ReleaseIntArrayElements(j_yomi_len, yomi_len, JNI_ABORT);
 }
 
 JNIEXPORT jint JNICALL
@@ -2402,7 +2495,11 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
 
             if (ok) {
                 for (jsize ei = 0; ei < ext_cnt; ++ei) {
-                    if (ext_tango_off[ei] < 0 || ext_tango_len[ei] < 0 ||
+                    const int64_t sp = ext_spos[ei];
+                    const int64_t ln = ext_len[ei];
+                    const int64_t ep = ext_end_pos[ei];
+                    if (sp < 0 || ln <= 0 || ep <= 0 || ep > len || sp + ln != ep ||
+                        ext_tango_off[ei] < 0 || ext_tango_len[ei] < 0 ||
                         ext_tango_off[ei] > tango_buf_len - ext_tango_len[ei] ||
                         ext_yomi_off[ei] < 0 || ext_yomi_len[ei] < 0 ||
                         ext_yomi_off[ei] > yomi_buf_len - ext_yomi_len[ei]) {
@@ -2552,16 +2649,25 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
 
     thread_local PostLatticeOutput tl_out;
     collectPostLatticeCandidates(q, tl_out);
-    if (tl_out.cand_meta.empty() && tl_out.matched_yomi_prefix_mask == 0u) {
-        return nullptr;
-    }
-    tl_out.cand_meta.push_back(static_cast<int32_t>(tl_out.matched_yomi_prefix_mask));
-
     jclass obj_cls = g_object_cls ? g_object_cls : env->FindClass("java/lang/Object");
     if (!obj_cls || env->ExceptionCheck()) {
         if (!g_object_cls && obj_cls) env->DeleteLocalRef(obj_cls);
         return nullptr;
     }
+    if (tl_out.cand_meta.empty() && tl_out.matched_yomi_prefix_mask == 0u) {
+        jobjectArray empty_ret = env->NewObjectArray(0, obj_cls, nullptr);
+        if (!empty_ret || env->ExceptionCheck()) {
+            if (empty_ret) env->DeleteLocalRef(empty_ret);
+            if (!g_object_cls) env->DeleteLocalRef(obj_cls);
+            return nullptr;
+        }
+        if (!g_object_cls) env->DeleteLocalRef(obj_cls);
+        if (tl_out.surface_u16.capacity() > 32768u || tl_out.cand_meta.capacity() > 16384u) {
+            tl_out = PostLatticeOutput();
+        }
+        return empty_ret;
+    }
+    tl_out.cand_meta.push_back(static_cast<int32_t>(tl_out.matched_yomi_prefix_mask));
 
     bool ok = true;
     jcharArray j_surf_u16 = env->NewCharArray(static_cast<jsize>(tl_out.surface_u16.size()));

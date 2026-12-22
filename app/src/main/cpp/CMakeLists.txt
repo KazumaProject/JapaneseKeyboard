@@ -34,6 +34,7 @@ target_compile_options(converter_native PRIVATE
 if(ANDROID)
     target_link_options(converter_native PRIVATE -Wl,--build-id=sha1)
 endif()
+target_compile_definitions(converter_native PRIVATE _FILE_OFFSET_BITS=64)
 
 add_library(sumire_glide SHARED
     glide/features.cpp

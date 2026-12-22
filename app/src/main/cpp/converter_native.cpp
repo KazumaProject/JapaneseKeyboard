@@ -169,8 +169,7 @@ private:
     }
 
     static inline bool isJavaDigit(uint16_t ch) {
-        // ASCII '0'..'9' and full-width '０'..'９' (matches Character.isDigit for IME outputs)
-        return (ch >= 0x0030u && ch <= 0x0039u) || (ch >= 0xFF10u && ch <= 0xFF19u);
+        return isBmpUnicodeDigit(ch);
     }
 
     int32_t intern(uint16_t ch, int32_t next_id) {

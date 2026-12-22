@@ -294,13 +294,37 @@ public:
         const NativeNgramRuleSet* ngram_rules = nullptr
     );
 
-    void setBeamWidth(int32_t beam_width) { beam_width_ = (beam_width > 0) ? beam_width : 20; }
-    void setEnableOmission(bool enable) { enable_omission_ = enable; }
-    void setOmissionOffsetScore(int32_t score) { omission_offset_score_ = score; }
-    void setKeepAllNodes(bool keep_all) { keep_all_nodes_ = keep_all; }
+    void setBeamWidth(int32_t beam_width) {
+        const int32_t next = (beam_width > 0) ? beam_width : 20;
+        if (beam_width_ != next) {
+            beam_width_ = next;
+            if (!input_u16_.empty()) reset();
+        }
+    }
+    void setEnableOmission(bool enable) {
+        if (enable_omission_ != enable) {
+            enable_omission_ = enable;
+            if (!input_u16_.empty()) reset();
+        }
+    }
+    void setOmissionOffsetScore(int32_t score) {
+        if (omission_offset_score_ != score) {
+            omission_offset_score_ = score;
+            if (!input_u16_.empty()) reset();
+        }
+    }
+    void setKeepAllNodes(bool keep_all) {
+        if (keep_all_nodes_ != keep_all) {
+            keep_all_nodes_ = keep_all;
+            if (!input_u16_.empty()) reset();
+        }
+    }
     void setMozcSegmenter(const NativeMozcSegmenter* seg, int32_t boundary_mode) {
-        mozc_seg_ = seg;
-        mozc_boundary_mode_ = boundary_mode;
+        if (mozc_seg_ != seg || mozc_boundary_mode_ != boundary_mode) {
+            mozc_seg_ = seg;
+            mozc_boundary_mode_ = boundary_mode;
+            if (!input_u16_.empty()) reset();
+        }
     }
     void setSystemNgram(const NativeSystemNgramDictionary* sys_ngram) {
         if (sys_ngram_ != sys_ngram) {

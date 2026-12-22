@@ -465,14 +465,24 @@ object ConverterNativeBridge {
     private val liveOwnedHandleRefs = HashSet<OwnedNativeHandleRef>()
     private val systemDictMmapOpeners = WeakHashMap<LOUDSWithTermId, () -> Long>()
     private val retiredSystemDicts = java.util.Collections.newSetFromMap(WeakHashMap<LOUDSWithTermId, Boolean>())
+    internal class BundleMaterialization(
+        val handle: Long,
+        val pinnedOwners: List<Any>? = null,
+        val embeddedDictHandles: LongArray? = null,
+    )
+
     private class EngineBundleEntry {
-        var kds2Opener: (() -> Long)? = null
+        var kds2Opener: (() -> BundleMaterialization)? = null
         var kds2Handle: Long = 0L
         var kds2Ref: OwnedNativeHandleRef? = null
+        var kds2PinnedOwners: List<Any>? = null
+        var kds2EmbeddedDictHandles: LongArray? = null
 
-        var kdc1Opener: ((Long) -> Long)? = null
+        var kdc1Opener: ((Long) -> BundleMaterialization)? = null
         var kdc1Handle: Long = 0L
         var kdc1Ref: OwnedNativeHandleRef? = null
+        var kdc1PinnedOwners: List<Any>? = null
+        var kdc1EmbeddedDictHandles: LongArray? = null
     }
 
     private val engineBundles = WeakHashMap<Any, EngineBundleEntry>()
@@ -506,7 +516,38 @@ object ConverterNativeBridge {
         yomiTrie, tangoTrie, tokenArray, yomiLbs, yomiLeaf, tokenBv, tangoLbs,
     )
 
-    internal fun configureEngineKds2Bundle(owner: Any, opener: (() -> Long)?) {
+    private fun invalidateBundlesReferencingDictHandleLocked(freedDictHandle: Long) {
+        if (freedDictHandle == 0L) return
+        val refsToRelease = ArrayList<OwnedNativeHandleRef>(2)
+        synchronized(systemDictMapLock) {
+            for (be in engineBundles.values) {
+                val inKds2 = be.kds2EmbeddedDictHandles?.any { it == freedDictHandle } == true
+                val inKdc1 = be.kdc1EmbeddedDictHandles?.any { it == freedDictHandle } == true
+                if (inKds2 || inKdc1) {
+                    be.kdc1Ref?.let { refsToRelease.add(it) }
+                    be.kdc1Handle = 0L
+                    be.kdc1Ref = null
+                    be.kdc1PinnedOwners = null
+                    be.kdc1EmbeddedDictHandles = null
+                }
+                if (inKds2) {
+                    be.kds2Ref?.let { refsToRelease.add(it) }
+                    be.kds2Handle = 0L
+                    be.kds2Ref = null
+                    be.kds2PinnedOwners = null
+                    be.kds2EmbeddedDictHandles = null
+                }
+            }
+        }
+        if (refsToRelease.isNotEmpty()) {
+            systemDictGeneration.incrementAndGet()
+            for (r in refsToRelease) {
+                releaseBundleRefInWriteLock(r)
+            }
+        }
+    }
+
+    internal fun configureEngineKds2Bundle(owner: Any, opener: (() -> BundleMaterialization)?) {
         systemDictLock.write {
             drainExpiredOwnedNativeHandlesLocked()
             val entry = synchronized(systemDictMapLock) {
@@ -515,19 +556,23 @@ object ConverterNativeBridge {
             val oldKds2Ref = entry.kds2Ref
             entry.kds2Handle = 0L
             entry.kds2Ref = null
+            entry.kds2PinnedOwners = null
+            entry.kds2EmbeddedDictHandles = null
             entry.kds2Opener = opener
             // KDC1 shares KDS2's POS table bytes when no custom POS override is active;
             // invalidate any materialized KDC1 handle so it re-binds against the new KDS2.
             val oldKdc1Ref = entry.kdc1Ref
             entry.kdc1Handle = 0L
             entry.kdc1Ref = null
+            entry.kdc1PinnedOwners = null
+            entry.kdc1EmbeddedDictHandles = null
             systemDictGeneration.incrementAndGet()
             releaseBundleRefInWriteLock(oldKdc1Ref)
             releaseBundleRefInWriteLock(oldKds2Ref)
         }
     }
 
-    internal fun configureEngineKdc1Bundle(owner: Any, opener: ((Long) -> Long)?) {
+    internal fun configureEngineKdc1Bundle(owner: Any, opener: ((Long) -> BundleMaterialization)?) {
         systemDictLock.write {
             drainExpiredOwnedNativeHandlesLocked()
             val entry = synchronized(systemDictMapLock) {
@@ -536,6 +581,8 @@ object ConverterNativeBridge {
             val oldKdc1Ref = entry.kdc1Ref
             entry.kdc1Handle = 0L
             entry.kdc1Ref = null
+            entry.kdc1PinnedOwners = null
+            entry.kdc1EmbeddedDictHandles = null
             entry.kdc1Opener = opener
             systemDictGeneration.incrementAndGet()
             releaseBundleRefInWriteLock(oldKdc1Ref)
@@ -561,17 +608,21 @@ object ConverterNativeBridge {
             val entry = synchronized(systemDictMapLock) { engineBundles[owner] }
                 ?: return@write
             if (entry.kds2Handle == 0L && entry.kds2Opener != null) {
-                val h = runCatching { entry.kds2Opener!!.invoke() }.getOrDefault(0L)
-                if (h != 0L) {
-                    entry.kds2Handle = h
-                    entry.kds2Ref = trackOwnedNativeHandle(owner, h) { nativeReleaseKds2Bundle(it) }
+                val mat = runCatching { entry.kds2Opener!!.invoke() }.getOrNull()
+                if (mat != null && mat.handle != 0L) {
+                    entry.kds2Handle = mat.handle
+                    entry.kds2PinnedOwners = mat.pinnedOwners
+                    entry.kds2EmbeddedDictHandles = mat.embeddedDictHandles
+                    entry.kds2Ref = trackOwnedNativeHandle(owner, mat.handle) { nativeReleaseKds2Bundle(it) }
                 }
             }
             if (entry.kdc1Handle == 0L && entry.kdc1Opener != null) {
-                val h = runCatching { entry.kdc1Opener!!.invoke(entry.kds2Handle) }.getOrDefault(0L)
-                if (h != 0L) {
-                    entry.kdc1Handle = h
-                    entry.kdc1Ref = trackOwnedNativeHandle(owner, h) { nativeReleaseKdc1ClassifiedBundle(it) }
+                val mat = runCatching { entry.kdc1Opener!!.invoke(entry.kds2Handle) }.getOrNull()
+                if (mat != null && mat.handle != 0L) {
+                    entry.kdc1Handle = mat.handle
+                    entry.kdc1PinnedOwners = mat.pinnedOwners
+                    entry.kdc1EmbeddedDictHandles = mat.embeddedDictHandles
+                    entry.kdc1Ref = trackOwnedNativeHandle(owner, mat.handle) { nativeReleaseKdc1ClassifiedBundle(it) }
                 }
             }
         }
@@ -592,6 +643,7 @@ object ConverterNativeBridge {
         ref.clear()
         if (ref.released || ref.handle == 0L) return false
         ref.released = true
+        invalidateBundlesReferencingDictHandleLocked(ref.handle)
         if (loaded) {
             runCatching { nativeReleaseSystemDictionary(ref.handle) }
         }
@@ -610,6 +662,7 @@ object ConverterNativeBridge {
             return released
         }
         if (entry.handle != 0L) {
+            invalidateBundlesReferencingDictHandleLocked(entry.handle)
             if (bumpGeneration) {
                 systemDictGeneration.incrementAndGet()
             }
@@ -949,7 +1002,7 @@ object ConverterNativeBridge {
         typoCh: CharArray?,
         typoPacked: IntArray?,
     ): Array<Any>? {
-        if (!isAvailable) return null
+        if (!isAvailable || inputUtf16.isEmpty() || inputUtf16.size > 4095) return null
         // Fast path: handle already materialized
         var handle = 0L
         systemDictLock.read {
@@ -1050,12 +1103,16 @@ object ConverterNativeBridge {
                 val kdc1Ref = be.kdc1Ref
                 be.kdc1Handle = 0L
                 be.kdc1Ref = null
+                be.kdc1PinnedOwners = null
+                be.kdc1EmbeddedDictHandles = null
                 if (releaseBundleRefInWriteLock(kdc1Ref)) {
                     released++
                 }
                 val kds2Ref = be.kds2Ref
                 be.kds2Handle = 0L
                 be.kds2Ref = null
+                be.kds2PinnedOwners = null
+                be.kds2EmbeddedDictHandles = null
                 if (releaseBundleRefInWriteLock(kds2Ref)) {
                     released++
                 }
@@ -1139,8 +1196,9 @@ object ConverterNativeBridge {
     ): NativePostLatticePack? {
         if (!isAvailable || inputUtf16.isEmpty()) return null
         val isClassifiedOnly = ((packedBoolFlags ushr 2) and 3) != 0
+        val needClassifiedExact = ((packedBoolFlags ushr 2) and 1) == 0 &&
+            (kdc1Mask0 or kdc1Mask1 or kdc1Mask2) != 0L
         val wantNgram = systemNgramDict != null && systemNgramDict.ruleCount > 0 && !disableNativeSystemNgramForTest
-        var nativeExecuted = false
         var needSlowMaterialize = false
 
         // Fast path: single shared read lock, zero wrapper/array allocations on warm keystrokes.
@@ -1181,16 +1239,18 @@ object ConverterNativeBridge {
                 return@read null
             }
             if (!isClassifiedOnly && kds2H == 0L) return@read null
+            if (isClassifiedOnly && kdc1H == 0L) return@read null
+            if ((kdc1Mask0 or kdc1Mask1 or kdc1Mask2) != 0L && kdc1H == 0L && !hasKdc1Opener) return@read null
             val connH = if (connectionMatrix != null && !connectionMatrix.isNativeHandleReleased) {
                 connectionMatrix.nativeHandle
             } else {
                 0L
             }
-            if (((packedBoolFlags ushr 3) and 1) != 0 && hasKdc1Opener && connH == 0L) return@read null
-            nativeExecuted = true
-            if (isClassifiedOnly && kdc1H == 0L) return@read null
             val mozcH = mozcSegmenter?.nativeHandle ?: 0L
             val ngramH = if (wantNgram && cachedSystemNgramDict === systemNgramDict) cachedSystemNgramHandle else 0L
+            if (needClassifiedExact && kdc1H != 0L && (connH == 0L || (wantNgram && ngramH == 0L))) {
+                return@read null
+            }
             nativeCollectPostLatticeCandidates(
                 kds2Handle = kds2H,
                 fallbackSysDictHandle = fbSysH,
@@ -1265,16 +1325,18 @@ object ConverterNativeBridge {
                 }
                 if (hasKdc1Opener && kdc1H == 0L) return@read null
                 if (!isClassifiedOnly && kds2H == 0L) return@read null
+                if (isClassifiedOnly && kdc1H == 0L) return@read null
+                if ((kdc1Mask0 or kdc1Mask1 or kdc1Mask2) != 0L && kdc1H == 0L && !hasKdc1Opener) return@read null
                 val connH = if (connectionMatrix != null && !connectionMatrix.isNativeHandleReleased) {
                     connectionMatrix.nativeHandle
                 } else {
                     0L
                 }
-                if (((packedBoolFlags ushr 3) and 1) != 0 && hasKdc1Opener && connH == 0L) return@read null
                 val mozcH = mozcSegmenter?.nativeHandle ?: 0L
                 val ngramH = if (wantNgram && cachedSystemNgramDict === systemNgramDict) cachedSystemNgramHandle else 0L
-                nativeExecuted = true
-                if (isClassifiedOnly && kdc1H == 0L) return@read null
+                if (needClassifiedExact && kdc1H != 0L && (connH == 0L || (wantNgram && ngramH == 0L))) {
+                    return@read null
+                }
                 nativeCollectPostLatticeCandidates(
                     kds2Handle = kds2H,
                     fallbackSysDictHandle = fbSysH,
@@ -1296,17 +1358,16 @@ object ConverterNativeBridge {
                 )
             }
         }
-        if (raw == null) {
-            return if (nativeExecuted) EMPTY_POST_LATTICE_PACK else null
-        }
+        val res = raw ?: return null
+        if (res.isEmpty()) return EMPTY_POST_LATTICE_PACK
 
-        val surfU16 = raw[0] as? CharArray ?: return null
-        val surfOff = raw[1] as? IntArray ?: return null
-        val yomiU16 = raw[2] as? CharArray
-        val yomiOff = raw[3] as? IntArray
-        val meta = raw[4] as? IntArray ?: return null
-        val catOff = raw[5] as? IntArray
-        val catOrd = raw[6] as? IntArray
+        val surfU16 = res[0] as? CharArray ?: return null
+        val surfOff = res[1] as? IntArray ?: return null
+        val yomiU16 = res[2] as? CharArray
+        val yomiOff = res[3] as? IntArray
+        val meta = res[4] as? IntArray ?: return null
+        val catOff = res[5] as? IntArray
+        val catOrd = res[6] as? IntArray
         return NativePostLatticePack(
             surfaceUtf16 = surfU16,
             surfaceOffsets = surfOff,
@@ -1364,6 +1425,7 @@ object ConverterNativeBridge {
         internal var lastUserDictRevision: Long = Long.MIN_VALUE
         internal var lastUserDictRepoRef: WeakReference<Any>? = null
         internal var lastUserDictEmpty: Boolean? = null
+        internal var lastLearnRepoRef: WeakReference<Any>? = null
         internal var lastLearnDictRevision: Long = Long.MIN_VALUE
         internal var lastHasLearnRepo: Boolean = false
         internal var lastTypoEnabled: Boolean = false

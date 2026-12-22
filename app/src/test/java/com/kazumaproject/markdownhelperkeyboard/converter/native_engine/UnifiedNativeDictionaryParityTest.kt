@@ -1188,4 +1188,103 @@ class UnifiedNativeDictionaryParityTest {
             db.close()
         }
     }
+
+    @Test
+    fun adversarialEdgeCasesOver4095CharsUnicodeDigitsSurrogateRunsAndRepoSwapMatchBitExactly() = runBlocking {
+        assumeTrue("Host libconverter_native not built", ConverterNativeBridge.isAvailable)
+
+        ConverterNativeBridge.forceKotlinFallbackForTest = true
+        val kotlinEngine = TestEngineFactory.create()
+        ConverterNativeBridge.forceKotlinFallbackForTest = false
+        val nativeEngine = TestEngineFactory.create()
+
+        // 1. >= 4,096-char boundary: verifies 12-bit packed metadata in nativeSearchSystemGraph
+        // cleanly punts to Kotlin LOUDS without polluting graph[0] (BOS) or severing EOS.
+        val emptyUserDict = createUserDict()
+        for (longLen in listOf(4096, 4097)) {
+            val longInput = "あ".repeat(longLen)
+            ConverterNativeBridge.forceKotlinFallbackForTest = true
+            val expLong = kotlinEngine.getCandidatesOriginal(
+                input = longInput,
+                n = 4,
+                userDictionaryRepository = emptyUserDict,
+                learnRepository = null,
+                isOmissionSearchEnable = false,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffsetScore = 1900,
+                predictionConfig = PredictionConfig(japanesePredictionEnabled = false),
+            ).fingerprint()
+            ConverterNativeBridge.forceKotlinFallbackForTest = false
+            val actLong = nativeEngine.getCandidatesOriginal(
+                input = longInput,
+                n = 4,
+                userDictionaryRepository = emptyUserDict,
+                learnRepository = null,
+                isOmissionSearchEnable = false,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffsetScore = 1900,
+                predictionConfig = PredictionConfig(japanesePredictionEnabled = false),
+            ).fingerprint()
+            assertEquals("Long input len=$longLen parity mismatch", expLong, actLong)
+        }
+
+        // 2. BMP non-ASCII Unicode digits (Arabic-Indic U+0660, Devanagari U+0966) +
+        //    5+ consecutive supplementary emojis / newlines in omission-skip detection.
+        val trickyInputs = listOf(
+            "٠あ",
+            "٠٠٠",
+            "०१२きょう",
+            "はな😀😀😀😀😀",
+            "はな\n\n\n\n\n",
+        )
+        for (q in trickyInputs) {
+            assertAllSixEntrypointsMatch(
+                label = "unicode-edge",
+                kotlinEngine = kotlinEngine,
+                nativeEngine = nativeEngine,
+                input = q,
+                userDict = emptyUserDict,
+                omission = true,
+                flickTypo = false,
+                predictionConfig = PredictionConfig(japanesePredictionEnabled = true),
+            )
+        }
+
+        // 3. Tail-prediction duplicate-surface deduplication & UserDictionaryRepository swap
+        //    with identical numeric revision (0L) on the same stateful IncrementalSessionState.
+        val repoA = createUserDict(
+            listOf(UserWord(id = 1, word = "明日ですね", reading = "あしたで", posIndex = 0, posScore = 9500))
+        )
+        val repoB = createUserDict(
+            listOf(UserWord(id = 1, word = "別辞書候補", reading = "あしたで", posIndex = 0, posScore = 1800))
+        )
+        val kState = kotlinEngine.createIncrementalSessionState()
+        val nState = nativeEngine.createIncrementalSessionState()
+        try {
+            assertAllSixEntrypointsMatch(
+                label = "tail-dup-repoA",
+                kotlinEngine = kotlinEngine,
+                nativeEngine = nativeEngine,
+                input = "あしたで",
+                userDict = repoA,
+                predictionConfig = PredictionConfig(japanesePredictionEnabled = true),
+                kotlinState = kState,
+                nativeState = nState,
+            )
+            // Swap repository instance on the SAME stateful session!
+            assertAllSixEntrypointsMatch(
+                label = "repo-swap-repoB",
+                kotlinEngine = kotlinEngine,
+                nativeEngine = nativeEngine,
+                input = "あしたで",
+                userDict = repoB,
+                predictionConfig = PredictionConfig(japanesePredictionEnabled = true),
+                kotlinState = kState,
+                nativeState = nState,
+            )
+        } finally {
+            kState.close()
+            nState.close()
+        }
+    }
 }
