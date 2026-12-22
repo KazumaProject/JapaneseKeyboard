@@ -181,6 +181,10 @@ class KeyboardRepository internal constructor(
             } else {
                 null
             }
+        // An explicitly named "Map (1)" belongs to its own layout, regardless of import order.
+        val importedMapNames = layouts.mapNotNullTo(mutableSetOf()) {
+            (it.assignedRomajiMap as? ImportableAssignedRomajiMap.Custom)?.name
+        }
         val resolvedCustomRomajiMapIds = mutableMapOf<ImportableAssignedRomajiMap.Custom, Long>()
 
         layouts.forEachIndexed { layoutIndex, importable ->
@@ -190,6 +194,7 @@ class KeyboardRepository internal constructor(
                     fallbackRomajiMapId = importable.layout.romajiMapId,
                     romajiRepo = romajiRepo,
                     knownMaps = knownRomajiMaps,
+                    importedMapNames = importedMapNames,
                     resolvedCustomCache = resolvedCustomRomajiMapIds
                 )
                 val importName = normalizeImportedLayoutName(
@@ -334,6 +339,7 @@ class KeyboardRepository internal constructor(
         fallbackRomajiMapId: Long?,
         romajiRepo: RomajiMapRepository?,
         knownMaps: MutableList<RomajiMapEntity>?,
+        importedMapNames: Set<String>,
         resolvedCustomCache: MutableMap<ImportableAssignedRomajiMap.Custom, Long>
     ): Long? {
         if (assigned == null) return fallbackRomajiMapId
@@ -346,13 +352,23 @@ class KeyboardRepository internal constructor(
 
             is ImportableAssignedRomajiMap.Custom -> {
                 resolvedCustomCache[assigned]?.let { return it }
-                val existingMatch = knownMaps.firstOrNull { candidate ->
+                fun matchesRules(candidate: RomajiMapEntity): Boolean =
                     candidate.isDeletable &&
-                        matchesImportedRomajiMapName(candidate.name, assigned.name) &&
                         candidate.mapData == assigned.mapData &&
                         candidate.autoSokuon == assigned.autoSokuon &&
                         candidate.autoN == assigned.autoN
-                }
+
+                // A numbered alias is only needed when the original name is occupied.
+                // Always prefer an exact match, even if a numbered map has a lower ID.
+                val existingMatch = knownMaps.firstOrNull {
+                    it.name == assigned.name && matchesRules(it)
+                } ?: if (knownMaps.any { it.name == assigned.name }) {
+                    knownMaps.firstOrNull {
+                        it.name !in importedMapNames &&
+                            isNumberedRomajiMapName(it.name, assigned.name) &&
+                            matchesRules(it)
+                    }
+                } else null
                 if (existingMatch != null) {
                     resolvedCustomCache[assigned] = existingMatch.id
                     return existingMatch.id
@@ -360,7 +376,9 @@ class KeyboardRepository internal constructor(
 
                 var candidateName = assigned.name
                 var suffix = 1
-                while (knownMaps.any { it.name == candidateName }) {
+                while (knownMaps.any { it.name == candidateName } ||
+                    (candidateName != assigned.name && candidateName in importedMapNames)
+                ) {
                     candidateName = "${assigned.name} ($suffix)"
                     suffix++
                 }
@@ -383,12 +401,11 @@ class KeyboardRepository internal constructor(
         }
     }
 
-    private fun matchesImportedRomajiMapName(candidateName: String, importedName: String): Boolean {
-        if (candidateName == importedName) return true
+    private fun isNumberedRomajiMapName(candidateName: String, importedName: String): Boolean {
         val prefix = "$importedName ("
         if (!candidateName.startsWith(prefix) || !candidateName.endsWith(")")) return false
         val numberPart = candidateName.substring(prefix.length, candidateName.length - 1)
-        return numberPart.toIntOrNull()?.let { it >= 1 } == true
+        return numberPart.toIntOrNull()?.let { it >= 1 && it.toString() == numberPart } == true
     }
 
     private fun normalizeImportedLayoutName(layoutIndex: Int, rawName: String): String {

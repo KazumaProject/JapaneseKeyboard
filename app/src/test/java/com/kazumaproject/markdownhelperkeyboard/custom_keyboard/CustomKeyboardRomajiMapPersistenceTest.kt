@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.custom_keyboard.data.KeyType
 import com.kazumaproject.custom_keyboard.data.KeyboardLayout
+import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.FullKeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.KeyDefinition
@@ -282,6 +283,101 @@ class CustomKeyboardRomajiMapPersistenceTest {
             targetDb.close()
         }
     }
+
+    private suspend fun <T> withRepositories(
+        block: suspend (KeyboardRepository, RomajiMapRepository) -> T
+    ): T {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val maps = RomajiMapRepository(db.romajiMapDao(), db.keyboardLayoutDao())
+            maps.createDefaultMapIfNotExist()
+            return block(KeyboardRepository(db.keyboardLayoutDao(), maps), maps)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun backupPreservesNumberedAndPlainMapAssignmentsAndAnExplicitlyEmptyMap() = runBlocking {
+        val json = exportAssignedLayouts("MyMap (1)", "MyMap", "Empty")
+        val layouts = (KeyboardLayoutJsonImporter.parse(json) as KeyboardLayoutImportResult.Success).layouts
+        withRepositories { keyboards, maps ->
+            repeat(2) {
+                assertTrue(keyboards.importLayouts(layouts) is KeyboardLayoutImportResult.Success)
+            }
+            val restored = maps.getAllMapsOneShot().filter { it.isDeletable }
+            assertEquals(3, restored.size)
+            val empty = restored.single { it.name == "Empty" }
+            assertTrue(empty.mapData.isEmpty())
+            assertFalse(empty.autoN)
+            assertFalse(empty.autoSokuon)
+            val numbered = restored.single { it.name == "MyMap (1)" }
+            val plain = restored.single { it.name == "MyMap" }
+            val saved = keyboards.getLayoutsNotFlow().associateBy { it.name }
+            for (suffix in listOf("", " (1)")) {
+                assertEquals(numbered.id, saved.getValue("Keyboard 0$suffix").romajiMapId)
+                assertEquals(plain.id, saved.getValue("Keyboard 1$suffix").romajiMapId)
+                assertEquals(empty.id, saved.getValue("Keyboard 2$suffix").romajiMapId)
+            }
+            // The numbered map has a lower ID. It must not win even if only the plain name is imported.
+            assertTrue(keyboards.importLayouts(listOf(layouts[1])) is KeyboardLayoutImportResult.Success)
+            maps.delete(numbered)
+            val afterDelete = keyboards.getLayoutsNotFlow().associateBy { it.name }
+            assertNull(afterDelete.getValue("Keyboard 0").romajiMapId)
+            assertEquals(plain.id, afterDelete.getValue("Keyboard 1").romajiMapId)
+            assertEquals(plain.id, afterDelete.getValue("Keyboard 1 (2)").romajiMapId)
+        }
+    }
+
+    @Test
+    fun nameConflictDoesNotClaimAnExplicitNumberedMapEvenWhenPlainMapComesFirst() = runBlocking {
+        val json = exportAssignedLayouts("MyMap", "MyMap (1)")
+        val layouts = (KeyboardLayoutJsonImporter.parse(json) as KeyboardLayoutImportResult.Success).layouts
+        withRepositories { keyboards, maps ->
+            val original = maps.insertAndGetId(
+                RomajiMapEntity(name = "MyMap", mapData = mapOf("xx" to ("っ" to 2)))
+            )
+            repeat(2) {
+                assertTrue(keyboards.importLayouts(layouts) is KeyboardLayoutImportResult.Success)
+            }
+            val restored = maps.getAllMapsOneShot().filter { it.isDeletable }
+            assertEquals(3, restored.size)
+            assertEquals(original, restored.single { it.name == "MyMap" }.id)
+            val byName = keyboards.getLayoutsNotFlow().associateBy { it.name }
+            val renamedId = restored.single { it.name == "MyMap (2)" }.id
+            val numberedId = restored.single { it.name == "MyMap (1)" }.id
+            for (suffix in listOf("", " (1)")) {
+                assertEquals(renamedId, byName.getValue("Keyboard 0$suffix").romajiMapId)
+                assertEquals(numberedId, byName.getValue("Keyboard 1$suffix").romajiMapId)
+            }
+        }
+    }
+
+    private suspend fun exportAssignedLayouts(vararg names: String): String =
+        withRepositories { keyboards, maps ->
+            val template = KeyboardDefaultLayouts.createQwertyTemplateLayout()
+            names.forEachIndexed { index, name ->
+                val mapId = maps.insertAndGetId(
+                    RomajiMapEntity(
+                        name = name,
+                        mapData = if (name == "Empty") emptyMap() else mapOf("ka" to ("か" to 2)),
+                        autoN = false,
+                        autoSokuon = false
+                    )
+                )
+                keyboards.saveLayout(
+                    template.copy(isRomaji = true, romajiMapId = mapId),
+                    "Keyboard $index", null
+                )
+            }
+            KeyboardLayoutJsonExporter.toJson(
+                keyboards.getAllFullLayoutsForExport().sortedBy { it.layout.layoutId },
+                maps.getAllMapsOneShot().associateBy { it.id }
+            )
+        }
 
     @Test
     fun exporterWithoutMapLookup_omitsBrokenOrphanMapReferenceCleanly() {

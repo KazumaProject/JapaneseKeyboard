@@ -684,6 +684,7 @@
     <string name="ng_word_empty_input_message">Enter a reading and a word.</string>
     <string name="ng_word_already_registered_message">This NG word is already registered.</string>
     <string name="romaji_map_fragment_title">Edit Romaji Map</string>
+    <string name="custom_keyboard_romaji_map_label">Romaji map</string>
     <string name="romaji_conversion_map_fragment_title">Custom Romaji Map</string>
     <string name="clipboard_fragment_title">Clipboard History</string>
     <string name="user_template_fragment_title">User Template</string>
@@ -2159,7 +2160,6 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="free_flick_choose_key">Tap a keyboard key to edit its popups.</string>
     <string name="custom_free_flick">Free Flick</string>
     <string name="custom_free_flick_edit">Edit maps and try input</string>
-    <string name="custom_keyboard_romaji_map_label">Romaji map</string>
     <string name="custom_keyboard_romaji_map_follow_global">Follow global setting</string>
     <string name="custom_keyboard_romaji_map_follow_global_with_name">Follow global setting (%1$s)</string>
 </resources>

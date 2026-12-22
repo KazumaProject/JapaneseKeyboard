@@ -640,6 +640,7 @@
     <string name="ng_word_empty_input_message">読みと単語を入力してください。</string>
     <string name="ng_word_already_registered_message">このNGワードは登録済みです。</string>
     <string name="romaji_map_fragment_title">マップの編集</string>
+    <string name="custom_keyboard_romaji_map_label">ローマ字マップ</string>
     <string name="romaji_conversion_map_fragment_title">カスタムローマ字変換</string>
     <string name="clipboard_fragment_title">クリップボード履歴</string>
     <string name="user_template_fragment_title">定型文</string>
@@ -2157,7 +2158,6 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="free_flick_choose_key">キーボードのキーをタップして、ポップアップを編集します。</string>
     <string name="custom_free_flick">フリーフリック</string>
     <string name="custom_free_flick_edit">マップを編集・入力を試す</string>
-    <string name="custom_keyboard_romaji_map_label">ローマ字マップ</string>
     <string name="custom_keyboard_romaji_map_follow_global">全体設定に従う</string>
     <string name="custom_keyboard_romaji_map_follow_global_with_name">全体設定に従う（%1$s）</string>
 </resources>

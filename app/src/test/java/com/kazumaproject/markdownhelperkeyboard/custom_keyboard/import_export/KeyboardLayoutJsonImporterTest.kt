@@ -51,6 +51,20 @@ class KeyboardLayoutJsonImporterTest {
         }
     """.trimIndent()
 
+    @Test
+    fun missingOrMalformedRulesAreNotImportedAsAnEmptyCustomMap() {
+        for (map in listOf(
+            """{"name":"Custom"}""",
+            """{"name":"Custom","mapData":null}""",
+            """{"name":"Custom","mapData":{"a":null,"k":{}," ":{"kana":"あ"},"i":{"kana":" "}}}"""
+        )) {
+            val layout = JsonParser.parseString(minimalLayoutJson).asJsonObject
+            layout["layout"].asJsonObject.add("romajiMap", JsonParser.parseString(map))
+            val json = """{"schemaVersion":8,"layouts":[$layout]}"""
+            assertNull(map, parseSuccessLayouts(json).single().assignedRomajiMap)
+        }
+    }
+
     // -----------------------------
     // A. 旧 root array で spacers が無くても import できる
     // -----------------------------

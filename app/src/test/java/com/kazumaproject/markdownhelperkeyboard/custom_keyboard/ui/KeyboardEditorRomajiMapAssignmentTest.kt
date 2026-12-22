@@ -129,6 +129,23 @@ class KeyboardEditorRomajiMapAssignmentTest {
         assertTrue(binding.romajiMapLayout.isVisible)
     }
 
+    @Test
+    @Config(qualifiers = "land")
+    fun landscapeEditorShowsAssignedMapAndCanReturnToGlobal() {
+        val binding = inflateBinding()
+        val map = RomajiMapEntity(id = 2L, name = "AZIK", mapData = mapOf(";" to ("ん" to 1)))
+        val state = EditorUiState(
+            isLoading = false, isRomaji = true, romajiMapId = map.id, availableRomajiMaps = listOf(map)
+        )
+
+        val options = applyKeyboardEditorRomajiMapSelector(binding, state)
+        assertTrue(binding.romajiMapLayout.isVisible)
+        assertEquals(map.name, binding.romajiMapSpinner.text.toString())
+
+        applyKeyboardEditorRomajiMapSelector(binding, state.copy(romajiMapId = null), options)
+        assertEquals(options.first().label, binding.romajiMapSpinner.text.toString())
+    }
+
     private fun awaitMainIdle(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000L
         while (!condition()) {

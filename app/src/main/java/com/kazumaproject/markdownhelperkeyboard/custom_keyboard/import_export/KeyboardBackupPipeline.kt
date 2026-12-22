@@ -244,19 +244,17 @@ object KeyboardBackupNormalizer {
             return ImportableAssignedRomajiMap.BuiltInDefault
         }
         val trimmedName = dto.name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val normalizedRules = dto.mapData
-            ?.entries
-            ?.mapNotNull { (rawKey, ruleDto) ->
-                @Suppress("SENSELESS_COMPARISON")
-                if (rawKey.isEmpty() || ruleDto == null) return@mapNotNull null
-                val kana = ruleDto.kana ?: return@mapNotNull null
-                val consume = (ruleDto.consume ?: rawKey.length).coerceAtLeast(1)
-                rawKey to (kana to consume)
-            }
-            ?.toMap()
-            .orEmpty()
-        if (normalizedRules.isEmpty()) {
-            Timber.w("Ignoring empty assigned romajiMap in backup for name=%s", trimmedName)
+        val rules = dto.mapData ?: return null
+        val normalizedRules = rules.mapNotNull { (rawKey, ruleDto) ->
+            @Suppress("SENSELESS_COMPARISON")
+            if (rawKey.isBlank() || ruleDto == null) return@mapNotNull null
+            val kana = ruleDto.kana?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val consume = (ruleDto.consume ?: rawKey.length).coerceAtLeast(1)
+            rawKey to (kana to consume)
+        }.toMap()
+        // Deleting the last rule leaves an explicitly empty, still assignable custom map.
+        if (rules.isNotEmpty() && normalizedRules.isEmpty()) {
+            Timber.w("Ignoring invalid assigned romajiMap in backup for name=%s", trimmedName)
             return null
         }
         return ImportableAssignedRomajiMap.Custom(
