@@ -101,11 +101,33 @@ class PackedZeroQueryNgramDictionary private constructor(
             ) {
                 "Invalid ZQNG string offset boundaries"
             }
+            var prevOffset = 0
+            for (i in 1..stringCount) {
+                val nextOffset = buffer.getInt(offsetsPos + i * 4)
+                require(nextOffset in prevOffset..stringBytesSize) {
+                    "Non-monotonic ZQNG string offset at index $i: prev=$prevOffset, curr=$nextOffset"
+                }
+                prevOffset = nextOffset
+            }
             require(
                 buffer.getInt(keysPos + keyCount * 8) == stringCount &&
                     buffer.getInt(keysPos + keyCount * 8 + 4) == edgeCount
             ) {
                 "Invalid ZQNG key table sentinel"
+            }
+            var prevKeyStrId = -1
+            var prevEdgeStart = 0
+            for (k in 0 until keyCount) {
+                val keyStrId = buffer.getInt(keysPos + k * 8)
+                val edgeStart = buffer.getInt(keysPos + k * 8 + 4)
+                require(keyStrId in (prevKeyStrId + 1) until stringCount) {
+                    "Invalid or unsorted ZQNG keyStringId at key $k: $keyStrId"
+                }
+                require(edgeStart in prevEdgeStart..edgeCount) {
+                    "Non-monotonic ZQNG edgeStartIndex at key $k: $edgeStart"
+                }
+                prevKeyStrId = keyStrId
+                prevEdgeStart = edgeStart
             }
         }
     }
@@ -142,7 +164,10 @@ class PackedZeroQueryNgramDictionary private constructor(
 
         val startEdge = buffer.getInt(keysPos + keyIdx * 8 + 4)
         val endEdge = buffer.getInt(keysPos + (keyIdx + 1) * 8 + 4)
-        if (startEdge >= endEdge) return emptyList()
+        require(startEdge in 0..endEdge && endEdge <= edgeCount) {
+            "Corrupted ZQNG edge range: $startEdge..$endEdge (edgeCount=$edgeCount)"
+        }
+        if (startEdge == endEdge) return emptyList()
 
         val result = ArrayList<ZeroQueryNgramEntry>(endEdge - startEdge)
         for (edgeIdx in startEdge until endEdge) {

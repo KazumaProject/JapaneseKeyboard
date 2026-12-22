@@ -1028,6 +1028,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var lastZeroQueryCommittedKey: String? = null
     private var lastZeroQueryCommittedAtMs: Long = 0L
     private var activeZeroQueryTriggerKey: String? = null
+    private var activeZeroQueryPreviousKey: String? = null
+    private var activeZeroQueryWordOnly: Boolean = false
+    private var activeZeroQueryPunctuationOnly: Boolean = false
     private var lastZeroQueryConnectionIdentity: Int = 0
     private var zeroQueryChainDepth: Int = 0
     private var zeroQueryCandidates: List<Candidate> = emptyList()
@@ -1250,6 +1253,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY,
         AppPreference.STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY,
         AppPreference.CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY,
+        AppPreference.ZERO_QUERY_SUGGESTION_KEY,
         AppPreference.ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY,
         AppPreference.ZERO_QUERY_TOGGLE_VISIBILITY_KEY,
         AppPreference.ZERO_QUERY_INCLUDE_PARTICLES_AND_PUNCTUATION_KEY,
@@ -2095,6 +2099,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastZeroQueryCommittedKey = null
         lastZeroQueryCommittedAtMs = 0L
         activeZeroQueryTriggerKey = null
+        activeZeroQueryPreviousKey = null
+        activeZeroQueryWordOnly = false
+        activeZeroQueryPunctuationOnly = false
         lastZeroQueryConnectionIdentity = 0
         zeroQueryChainDepth = 0
     }
@@ -2109,6 +2116,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingZeroQueryChainedWordOnly = false
         pendingZeroQueryPunctuationOnly = false
         activeZeroQueryTriggerKey = null
+        activeZeroQueryPreviousKey = null
+        activeZeroQueryWordOnly = false
+        activeZeroQueryPunctuationOnly = false
         zeroQueryChainDepth = 0
         zeroQueryVisible = false
         zeroQueryCandidates = emptyList()
@@ -2136,9 +2146,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         zeroQueryIncludeParticlesAndPunctuation = include
         if (!zeroQuerySuggestionPreference) return
         val activeTrigger = activeZeroQueryTriggerKey
-        if (isInputViewActive && activeTrigger != null && (zeroQueryVisible || zeroQueryLookupJob != null)) {
+        if (isInputViewActive && activeTrigger != null && currentInputConnection != null) {
             pendingZeroQueryKeyAfterCommit = activeTrigger
-            consumePendingZeroQueryAfterCommit()
+            pendingZeroQueryChainedWordOnly = activeZeroQueryWordOnly
+            pendingZeroQueryPunctuationOnly = activeZeroQueryPunctuationOnly
+            consumePendingZeroQueryAfterCommit(expectSelectionEcho = false)
         } else if (!include && zeroQueryCandidates.isNotEmpty()) {
             val filtered = zeroQueryCandidates.filterNot {
                 com.kazumaproject.markdownhelperkeyboard.zeroquery.isStandaloneParticleOrPunctuation(it.string)
@@ -2229,6 +2241,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun consumePendingZeroQueryAfterCommit() {
+        consumePendingZeroQueryAfterCommit(expectSelectionEcho = true)
+    }
+
+    private fun consumePendingZeroQueryAfterCommit(expectSelectionEcho: Boolean) {
         val key = pendingZeroQueryKeyAfterCommit ?: return
         val chainedWordOnly = pendingZeroQueryChainedWordOnly
         val chainedPunctuationOnly = pendingZeroQueryPunctuationOnly
@@ -2240,6 +2256,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!canShowZeroQueryAfterCommit(key)) {
             val conn = currentInputConnection
             if (
+                expectSelectionEcho &&
                 conn != null &&
                 stringInTail.get().isNotEmpty() &&
                 !isCurrentInputTypePasswordOrEmailForZeroQuery()
@@ -2264,25 +2281,34 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val connectionRef = java.lang.ref.WeakReference(connection)
         val connIdentity = System.identityHashCode(connection)
         val nowMs = System.currentTimeMillis()
-        val prevFromHistory = if (
-            connIdentity == lastZeroQueryConnectionIdentity &&
-            nowMs - lastZeroQueryCommittedAtMs <= BIGRAM_CONTEXT_WINDOW_MS
-        ) {
-            lastZeroQueryCommittedKey
+        val previousKey = if (!expectSelectionEcho && activeZeroQueryTriggerKey == key) {
+            extractClauseBeforeCommittedKeyOnMain(connection, key) ?: activeZeroQueryPreviousKey
         } else {
-            null
+            val prevFromHistory = if (
+                connIdentity == lastZeroQueryConnectionIdentity &&
+                nowMs - lastZeroQueryCommittedAtMs <= BIGRAM_CONTEXT_WINDOW_MS
+            ) {
+                lastZeroQueryCommittedKey
+            } else {
+                null
+            }
+            extractClauseBeforeCommittedKeyOnMain(connection, key) ?: prevFromHistory
         }
-        val previousKey = extractClauseBeforeCommittedKeyOnMain(connection, key) ?: prevFromHistory
-        lastZeroQueryCommittedKey = key
-        lastZeroQueryCommittedAtMs = nowMs
+        if (expectSelectionEcho) {
+            lastZeroQueryCommittedKey = key
+            lastZeroQueryCommittedAtMs = nowMs
+            lastZeroQueryConnectionIdentity = connIdentity
+        }
         activeZeroQueryTriggerKey = key
-        lastZeroQueryConnectionIdentity = connIdentity
+        activeZeroQueryPreviousKey = previousKey
+        activeZeroQueryWordOnly = chainedWordOnly
+        activeZeroQueryPunctuationOnly = chainedPunctuationOnly
 
         val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
         val allowLearnedBigram = learnedRepositoryForSuggestion() != null
         val activeLearningStrength = learningStrength
-        // Local dictionary editors do not fire IMEService.onUpdateSelection IPC callbacks.
-        if (dictionaryInputConnection == null) {
+        // Local dictionary editors and live preference re-queries do not emit IPC commit selection echoes.
+        if (expectSelectionEcho && dictionaryInputConnection == null) {
             zeroQuerySelectionUpdateSuppressCount =
                 (zeroQuerySelectionUpdateSuppressCount + 1).coerceAtMost(2)
         }
@@ -6411,6 +6437,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             appPreference.candidate_fullscreen_button_visibility_preference
         )
 
+        zeroQuerySuggestionPreference = appPreference.zero_query_suggestion_preference
         val zeroQueryDisplayChanged = updateZeroQueryDisplayPreferences(
             appPreference.zero_query_display_as_normal_candidate_preference,
             appPreference.zero_query_toggle_visibility_preference,
@@ -6418,7 +6445,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         updateZeroQueryParticlesAndPunctuationPreference(
             appPreference.zero_query_include_particles_and_punctuation_preference
         )
-        if (zeroQueryDisplayChanged && isInputViewActive && zeroQueryCandidates.isNotEmpty()) {
+        if (!zeroQuerySuggestionPreference) {
+            clearZeroQueryCommittedContext()
+            clearZeroQueryAllState(refresh = true)
+            zeroQueryProviderHolder.release()
+        } else if (zeroQueryDisplayChanged && isInputViewActive && zeroQueryCandidates.isNotEmpty()) {
             refreshCandidateStripContent()
         }
 
@@ -6754,7 +6785,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             preferences.zeroQueryIncludeParticlesAndPunctuation
         )
         if (!zeroQuerySuggestionPreference) {
+            clearZeroQueryCommittedContext()
             clearZeroQueryAllState(refresh = true)
+            zeroQueryProviderHolder.release()
         } else if (zeroQueryDisplayModeChanged && zeroQueryCandidates.isNotEmpty()) {
             refreshCandidateStripContent()
         }
@@ -9419,6 +9452,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             runCatching { clipboardHistoryRepository.clearThumbnailCache() }
         }
         if (!isInputViewActive) {
+            zeroQueryProviderHolder.release()
             withContext(Dispatchers.Main.immediate) {
                 if (!isInputViewActive && !isClipboardUiCurrentlyOpen()) {
                     clipboardItemsLoadJob?.cancel()

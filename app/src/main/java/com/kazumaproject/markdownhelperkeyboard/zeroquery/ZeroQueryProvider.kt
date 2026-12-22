@@ -114,7 +114,8 @@ class ZeroQueryProvider(
         if (bytes == null || bytes.isEmpty()) {
             PackedZeroQueryNgramDictionary.EMPTY
         } else {
-            PackedZeroQueryNgramDictionary.read(bytes)
+            runCatching { PackedZeroQueryNgramDictionary.read(bytes) }
+                .getOrDefault(PackedZeroQueryNgramDictionary.EMPTY)
         }
     }
 

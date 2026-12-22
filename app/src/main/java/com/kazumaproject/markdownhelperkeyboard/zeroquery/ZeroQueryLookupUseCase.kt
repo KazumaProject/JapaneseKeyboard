@@ -112,6 +112,12 @@ private fun LearnBigramEntity.toZeroQueryCandidate(): Candidate =
         dictionaryOrigins = setOf(CandidateDictionaryOrigin.LEARNED_DICTIONARY),
     )
 
+private val STANDALONE_MULTI_CHAR_PARTICLES: Set<String> = setOf(
+    "から", "まで", "より",
+    "には", "では", "とは", "への", "での", "との", "にも", "でも",
+    "だけ", "など", "とか", "って", "こそ", "さえ", "すら", "しか",
+)
+
 internal fun isStandaloneParticleOrPunctuation(value: String): Boolean {
     val trimmed = value.trim()
     if (trimmed.isEmpty()) return true
@@ -121,6 +127,7 @@ internal fun isStandaloneParticleOrPunctuation(value: String): Boolean {
             ch == '。' || ch == '、' || ch == '？' || ch == '！' || ch == '?' || ch == '!' || ch == '・'
         }
     }
+    if (trimmed in STANDALONE_MULTI_CHAR_PARTICLES) return true
     // Single-hiragana particles (`は`, `が`, `を`, `に`, `で`, `と`, `の`, `も`, `へ`, `や`, `か`, `ね`, `よ`)
     return trimmed.length == 1 && trimmed[0].code in 0x3041..0x3096
 }

@@ -106,7 +106,8 @@ class ZeroQueryLookupUseCaseTest {
                 listOf(
                     LearnBigramEntity(id = 1, prevOut = "ご飯", nextInput = "", nextOut = "を", usageCount = 5, lastUsedAt = now),
                     LearnBigramEntity(id = 2, prevOut = "ご飯", nextInput = "", nextOut = "。", usageCount = 5, lastUsedAt = now),
-                    LearnBigramEntity(id = 3, prevOut = "ご飯", nextInput = "", nextOut = "炊いた", usageCount = 4, lastUsedAt = now),
+                    LearnBigramEntity(id = 3, prevOut = "ご飯", nextInput = "", nextOut = "から", usageCount = 5, lastUsedAt = now),
+                    LearnBigramEntity(id = 4, prevOut = "ご飯", nextInput = "", nextOut = "炊いた", usageCount = 4, lastUsedAt = now),
                 )
             )
         )
@@ -124,6 +125,7 @@ class ZeroQueryLookupUseCaseTest {
         ).map { it.string }
         assertTrue(whenOff.contains("炊いた"))
         assertFalse("Learned 1-char particle must not bypass OFF toggle", whenOff.contains("を"))
+        assertFalse("Learned 2-char particle must not bypass OFF toggle", whenOff.contains("から"))
         assertFalse("Learned punctuation must not bypass OFF toggle", whenOff.contains("。"))
     }
 

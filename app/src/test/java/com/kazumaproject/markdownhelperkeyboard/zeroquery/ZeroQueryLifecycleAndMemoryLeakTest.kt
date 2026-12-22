@@ -12,6 +12,7 @@ import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnBigramEnt
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnBigramRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -371,6 +372,7 @@ class ZeroQueryLifecycleAndMemoryLeakTest {
                 listOf(
                     com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate("。", ZERO_QUERY_CANDIDATE_TYPE, 1u, 3100),
                     com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate("は", ZERO_QUERY_CANDIDATE_TYPE, 1u, 2400),
+                    com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate("から", ZERO_QUERY_CANDIDATE_TYPE, 2u, 2200),
                     com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate("食べる", ZERO_QUERY_CANDIDATE_TYPE, 3u, 1874),
                 )
             )
@@ -384,6 +386,63 @@ class ZeroQueryLifecycleAndMemoryLeakTest {
         val remainingAfterOff = (candsField.get(service) as List<com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate>)
             .map { it.string }
         assertEquals(listOf("食べる"), remainingAfterOff)
+
+        // Live runtime toggle while isInputViewActive == true must NOT arm phantom IPC commit-echo suppression
+        // and must preserve activeZeroQueryPreviousKey without self-doubling lastZeroQueryCommittedKey!
+        IMEService::class.java.getDeclaredField("isInputViewActive").apply {
+            isAccessible = true
+            setBoolean(service, true)
+        }
+        val blindRemoteEditor = EditText(ApplicationProvider.getApplicationContext())
+        val blindRemoteIc = object : BaseInputConnection(blindRemoteEditor, false) {
+            override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence = ""
+        }
+        org.robolectric.util.ReflectionHelpers.setField(service, "mStartedInputConnection", blindRemoteIc)
+        suppressField.setInt(service, 0)
+        activeTriggerField.set(service, "ありがとう")
+        val activePrevField = IMEService::class.java.getDeclaredField("activeZeroQueryPreviousKey").apply {
+            isAccessible = true
+            set(service, "いつも")
+        }
+        val lastCommittedKeyField = IMEService::class.java.getDeclaredField("lastZeroQueryCommittedKey").apply {
+            isAccessible = true
+            set(service, "ありがとう")
+        }
+        updatePpPref.invoke(service, true)
+        assertEquals(
+            "Live preference re-query must not arm phantom selection echo suppression",
+            0,
+            suppressField.getInt(service),
+        )
+        assertEquals(
+            "Live preference re-query must preserve original previousKey on blind InputConnection",
+            "いつも",
+            activePrevField.get(service),
+        )
+        assertEquals("ありがとう", lastCommittedKeyField.get(service))
+
+        // Idle memory release when input view is inactive immediately frees zeroQueryProviderHolder
+        val holderField = IMEService::class.java.getDeclaredField("zeroQueryProviderHolder").apply {
+            isAccessible = true
+        }
+        val holder = holderField.get(service) as LazyZeroQueryProvider
+        assertNotNull(holder.getIfEnabled(enabled = true))
+        assertTrue(holder.isInitialized)
+        IMEService::class.java.getDeclaredField("isInputViewActive").apply {
+            isAccessible = true
+            setBoolean(service, false)
+        }
+        val releaseIdle = IMEService::class.java.getDeclaredMethod(
+            "releaseIdleMemoryNow",
+            String::class.java,
+            kotlin.coroutines.Continuation::class.java,
+        ).apply { isAccessible = true }
+        kotlinx.coroutines.runBlocking {
+            kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { cont ->
+                releaseIdle.invoke(service, "test_idle", cont)
+            }
+        }
+        assertFalse("Idle memory release must free resident ZeroQueryProvider", holder.isInitialized)
 
         val fullTextBeforeCursor = "😊あいうえおかきくいつもありがとう" // prefix length = 13 -> 13 - 12 = index 1 (low surrogate of 😊!)
         val emojiEditor = EditText(ApplicationProvider.getApplicationContext())

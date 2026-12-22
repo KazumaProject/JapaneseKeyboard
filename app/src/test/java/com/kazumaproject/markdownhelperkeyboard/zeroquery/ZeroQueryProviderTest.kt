@@ -272,6 +272,33 @@ class ZeroQueryProviderTest {
             previousKey = emojiBoundaryPrev,
         ).map { it.value }
         assertEquals("ございます", emojiTrigram.first())
+
+        // 6. Corrupted ZQNG binary is strictly rejected by PackedZeroQueryNgramDictionary.read,
+        // while ZeroQueryProvider degrades gracefully without crashing!
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val realReader = AndroidZeroQueryAssetReader(context.assets)
+        val corruptedBytes = realReader.readBytes(ZERO_QUERY_NGRAM_ASSET_PATH).copyOf()
+        val buf = java.nio.ByteBuffer.wrap(corruptedBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(32 + 4, corruptedBytes.size) // non-monotonic interior string offset
+        val crc = java.util.zip.CRC32().apply {
+            update(corruptedBytes, 32, corruptedBytes.size - 32)
+        }.value.toInt()
+        buf.putInt(24, crc)
+        var threwOnCorruptedRead = false
+        try {
+            PackedZeroQueryNgramDictionary.read(corruptedBytes)
+        } catch (_: IllegalArgumentException) {
+            threwOnCorruptedRead = true
+        }
+        assertTrue("PackedZeroQueryNgramDictionary.read must reject crafted non-monotonic offsets", threwOnCorruptedRead)
+
+        val fallbackProvider = ZeroQueryProvider(
+            object : ZeroQueryAssetReader {
+                override fun readBytes(path: String): ByteArray =
+                    if (path == ZERO_QUERY_NGRAM_ASSET_PATH) corruptedBytes else realReader.readBytes(path)
+            }
+        )
+        assertEquals("おめでとうございます", fallbackProvider.lookup("あけまして").first().value)
     }
 
     private fun provider(): ZeroQueryProvider {
