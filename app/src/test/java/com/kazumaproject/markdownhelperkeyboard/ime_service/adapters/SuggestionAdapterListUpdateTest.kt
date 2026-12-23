@@ -4,9 +4,11 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import android.text.TextUtils
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
@@ -71,6 +73,61 @@ class SuggestionAdapterListUpdateTest {
         candidateHolder.itemView.performLongClick()
         assertEquals(listOf("今日は晴れ", "今日は晴れ"), actions)
         assertEquals(0, executor.pendingTaskCount)
+        adapter.release()
+    }
+
+    @Test
+    fun pinnedReadingReservesSpaceWithoutBecomingAnItemAndReleasesItOnExit() {
+        val adapter = SuggestionAdapter()
+        val list = RecyclerView(RuntimeEnvironment.getApplication()).apply {
+            layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+            clipToPadding = false
+            setPadding(9, 2, 9, 3)
+            this.adapter = adapter
+            layout(0, 0, 618, 120)
+        }
+        val results = listOf(candidate("今日は晴れ"), candidate("今日はハレ"))
+        val pinned = CandidateStripContent.Candidates(results, pinnedReading = "きょうははれ")
+        adapter.submitContent(pinned)
+        assertEquals(209, list.paddingLeft)
+        assertEquals(9, list.paddingRight)
+        assertTrue(list.clipToPadding)
+        assertEquals(results, adapter.suggestions)
+        assertEquals(2, adapter.itemCount)
+        val taps = mutableListOf<Int>()
+        adapter.setOnItemClickListener { _, index -> taps.add(index) }
+        val first = adapter.createViewHolder(list, adapter.getItemViewType(0))
+        adapter.onBindViewHolder(first, 0)
+        first.itemView.performClick()
+        assertEquals(listOf(0), taps)
+
+        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 30f, 60f, 0)
+        try {
+            assertTrue(list.onInterceptTouchEvent(down))
+        } finally {
+            down.recycle()
+        }
+        adapter.setBaseHorizontalPadding(list, 9)
+        assertEquals(209, list.paddingLeft)
+        list.layout(0, 0, 318, 120)
+        assertEquals(109, list.paddingLeft)
+        adapter.submitContent(CandidateStripContent.PendingReading("きょうははれる"))
+        assertEquals(109, list.paddingLeft)
+        assertTrue(adapter.suggestions.isEmpty())
+        val spacer = adapter.createViewHolder(list, adapter.getItemViewType(0))
+        adapter.onBindViewHolder(spacer, 0)
+        assertEquals(View.INVISIBLE, spacer.itemView.visibility)
+        assertFalse(spacer.itemView.performClick())
+        adapter.submitContent(pinned)
+        assertEquals(109, list.paddingLeft)
+
+        adapter.submitContent(pinned.copy(pinnedReading = null))
+        assertEquals(9, list.paddingLeft)
+        assertFalse(list.clipToPadding)
+        adapter.submitContent(pinned)
+        list.adapter = null
+        assertEquals(9, list.paddingLeft)
+        assertFalse(list.clipToPadding)
         adapter.release()
     }
 

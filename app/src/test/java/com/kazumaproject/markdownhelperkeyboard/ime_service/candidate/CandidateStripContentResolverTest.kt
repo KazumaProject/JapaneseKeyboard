@@ -38,12 +38,17 @@ class CandidateStripContentResolverTest {
             CandidateStripContentResolver.resolve(
                 state.copy(inlineSuggestionToggle = toggle),
                 awaitingCandidates = true,
-                pendingReading = "まえの",
+                pinnedReading = "まえの",
             )
         )
         assertEquals(
             CandidateStripContent.Candidates(state.candidates),
             CandidateStripContentResolver.resolve(state)
+        )
+        val ready = state.copy(candidates = listOf(candidate("前の")), inlineSuggestionToggle = toggle)
+        assertEquals(
+            CandidateStripContent.Candidates(ready.candidates, toggle, pinnedReading = "まえの"),
+            CandidateStripContentResolver.resolve(ready, pinnedReading = "まえの")
         )
         for (excluded in listOf(
             state.copy(tailEmpty = false),
@@ -53,7 +58,7 @@ class CandidateStripContentResolverTest {
         )) {
             assertEquals(
                 CandidateStripContentResolver.resolve(excluded),
-                CandidateStripContentResolver.resolve(excluded, awaitingCandidates = true, pendingReading = "まえの")
+                CandidateStripContentResolver.resolve(excluded, awaitingCandidates = true, pinnedReading = "まえの")
             )
         }
         val custom = state.copy(customLayoutPickerShown = true, candidates = emptyList())
@@ -61,7 +66,7 @@ class CandidateStripContentResolverTest {
             is CandidateStripContent.CustomLayoutPicker)
         assertEquals(
             CandidateStripContent.PendingReading("まえの"),
-            CandidateStripContentResolver.resolve(custom, awaitingCandidates = true, pendingReading = "まえの")
+            CandidateStripContentResolver.resolve(custom, awaitingCandidates = true, pinnedReading = "まえの")
         )
     }
 
