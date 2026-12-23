@@ -1115,6 +1115,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var currentCandidateStripCandidates: List<Candidate> = emptyList()
     private var currentCandidateStripFullCandidates: List<Candidate> = emptyList()
     private var currentCandidateStripInput: String? = null
+    private var candidateStripFallbackRevision = -1L
     private var candidatePublishVersion: Long = 0L
     private var currentFloatingSuggestionsInput: String? = null
     private var staleCandidatesAwaitingEditorBoundaryRefresh = false
@@ -1772,6 +1773,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentCandidateStripFullCandidates = fullCandidates
         currentCandidateStripInput =
             input.takeIf { candidates.isNotEmpty() || fullCandidates.isNotEmpty() }
+        candidateStripFallbackRevision = if (currentCandidateStripInput == null) {
+            candidateRefreshRequests.value.takeIf { it.input == input }?.cancelRevision ?: -1L
+        } else {
+            -1L
+        }
         staleCandidatesAwaitingEditorBoundaryRefresh = false
         refreshCandidateStripContent(
             candidatesShown = commitInitialCandidates || shortcutToolbarHiddenForCandidates,
@@ -1779,6 +1785,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         customScreenCandidateResult.value = input to candidates
         candidatePublishVersion++
+    }
+
+    private fun canShowCandidateStripFallback(request: CandidateRefreshRequest): Boolean =
+        isInputViewActive && request.flag == CandidateShowFlag.Updating &&
+            currentInputModeForSession == InputMode.ModeJapanese &&
+            !currentInputType.isPassword() && currentInputType !in numberTypes &&
+            physicalKeyboardEnable.replayCache.firstOrNull() != true &&
+            stringInTail.get().isEmpty() && !keyboardSymbolViewState.value.isShown &&
+            !isFullCandidateViewVisible() && !isHenkan.get() && suggestionClickNum == 0 &&
+            shouldApplyCandidateResult(request.input)
+
+    private fun refreshCandidateStripFallback(request: CandidateRefreshRequest) {
+        if (!canShowCandidateStripFallback(request)) return
+        // Deleting back to the last published reading can restore its candidates immediately.
+        candidateStripFallbackRevision = request.cancelRevision
+        refreshCandidateStripContent(candidatesShown = true)
     }
 
     private fun refreshCandidateStripContent(
@@ -1807,11 +1829,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
 
         val previousContent = currentCandidateStripContent
+        val request = candidateRefreshRequests.value
+        val awaitingCandidates = effectiveCandidatesShown &&
+            candidateStripFallbackRevision == request.cancelRevision &&
+            currentCandidateStripInput != request.input && canShowCandidateStripFallback(request)
         val content = resolveCandidateStripContent(
             candidates = currentCandidateStripCandidates,
             candidatesShown = effectiveCandidatesShown,
             includeZeroQuery = true,
             includeZeroQueryToggle = suggestionViewStatus.value,
+            awaitingCandidates = awaitingCandidates,
         )
         if (content is CandidateStripContent.ZeroQuerySuggestions) {
             zeroQueryVisible = true
@@ -1828,7 +1855,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardTrialSession.publish(target, inputString.value, content.candidates)
         }
         currentCandidateStripContent = content
-        if (!effectiveCandidatesShown && !hasExpandableCandidateStripContent()) {
+        if ((!effectiveCandidatesShown || awaitingCandidates) && !hasExpandableCandidateStripContent()) {
             mainLayoutBinding?.suggestionVisibility?.takeIf { it.visibility != View.GONE }?.let { button ->
                 animateSuggestionImageViewVisibility(button, false)
             }
@@ -2002,6 +2029,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         includeZeroQuery: Boolean,
         includeInlineSuggestionToggle: Boolean = true,
         includeZeroQueryToggle: Boolean = true,
+        awaitingCandidates: Boolean = false,
     ): CandidateStripContent {
         val state = buildCandidateStripInputState(
             candidates = candidates,
@@ -2014,7 +2042,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 state
             } else {
                 state.copy(inlineSuggestionToggle = null)
-            }
+            },
+            awaitingCandidates = awaitingCandidates,
+            deferredReading = deferredLiveComposingInput?.takeIf { it == inputString.value },
         )
     }
 
@@ -29590,10 +29620,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 return
             }
             showInitialEnglishCaseCandidates(string, mainView)
+            val previousRequest = candidateRefreshRequests.value
             if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY) {
                 handleTenKeyQwertyInput(string)
             } else {
                 handleDefaultInput(string)
+            }
+            // A second edit overtook the previous search. Show what is pending without
+            // publishing a selectable candidate or writing an extra preedit to the editor.
+            val request = candidateRefreshRequests.value
+            if (previousRequest.sessionId == request.sessionId &&
+                previousRequest.flag == CandidateShowFlag.Updating &&
+                previousRequest.input.isNotEmpty() && previousRequest.input != string &&
+                previousRequest.input != currentCandidateStripInput && request.input == string
+            ) {
+                refreshCandidateStripFallback(request)
             }
         } else {
             deferredLiveComposingInput = null
@@ -30029,9 +30070,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!candidateRefreshCoordinator.isCurrent(request)) return
         if (request.input.isEmpty() || inputString.value != request.input) return
         failedCandidateRefreshRevision = request.revision
-        if (!shouldDeferComposingForLiveConversion(request.input)) return
-
-        applyRawComposingFallback(request.input)
+        if (shouldDeferComposingForLiveConversion(request.input)) {
+            applyRawComposingFallback(request.input)
+        }
+        if (candidateRefreshCoordinator.isCurrent(request)) refreshCandidateStripFallback(request)
     }
 
     private fun applyRawComposingFallback(input: String) {

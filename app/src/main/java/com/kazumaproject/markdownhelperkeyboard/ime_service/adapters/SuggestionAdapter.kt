@@ -6,6 +6,7 @@ import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -242,6 +243,7 @@ class SuggestionAdapter internal constructor(
 
     private fun applyKeyboardFont(holder: RecyclerView.ViewHolder) {
         when (holder) {
+            is PendingReadingViewHolder -> KeyboardFontApplicator.apply(holder.text, keyboardFontSnapshot)
             is SuggestionViewHolder -> {
                 KeyboardFontApplicator.apply(holder.text, keyboardFontSnapshot)
                 KeyboardFontApplicator.apply(holder.yomiText, keyboardFontSnapshot)
@@ -281,6 +283,7 @@ class SuggestionAdapter internal constructor(
         const val VIEW_TYPE_INLINE_TOGGLE = 9
         const val VIEW_TYPE_INLINE_SUGGESTION = 10
         const val VIEW_TYPE_ZERO_QUERY_TOGGLE = 11
+        private const val VIEW_TYPE_PENDING_READING = 12
 
         private val diffThreadIndex = AtomicInteger(0)
         private val diffExecutor: Executor = Executors.newFixedThreadPool(2) { runnable ->
@@ -296,6 +299,7 @@ class SuggestionAdapter internal constructor(
 
     internal enum class SuggestionDisplayItemKind {
         CandidateItem,
+        PendingReadingItem,
         SelectionActionItem,
         InlineSuggestionToggleItem,
         InlineSuggestionItem,
@@ -333,6 +337,8 @@ class SuggestionAdapter internal constructor(
     )
 
     private sealed class SuggestionDisplayItem {
+        data class PendingReadingItem(val content: CandidateStripContent.PendingReading) : SuggestionDisplayItem()
+
         data class CandidateItem(
             val candidate: Candidate,
             val candidateIndex: Int,
@@ -886,6 +892,9 @@ class SuggestionAdapter internal constructor(
                     // of removals and insertions to DiffUtil.
                     oldItem.candidateIndex == newItem.candidateIndex
 
+                oldItem is SuggestionDisplayItem.PendingReadingItem &&
+                        newItem is SuggestionDisplayItem.PendingReadingItem -> true
+
                 oldItem is SuggestionDisplayItem.SelectionActionItem &&
                         newItem is SuggestionDisplayItem.SelectionActionItem ->
                     oldItem.candidateIndex == newItem.candidateIndex
@@ -1156,6 +1165,7 @@ class SuggestionAdapter internal constructor(
             return true
         }
         return (content is CandidateStripContent.Candidates && items.isNotEmpty()) ||
+            content is CandidateStripContent.PendingReading ||
             content is CandidateStripContent.EmptyState ||
             content is CandidateStripContent.ExpandedShortcutEntry
     }
@@ -1208,6 +1218,10 @@ class SuggestionAdapter internal constructor(
         }
         return when (val content = currentContent) {
             is CandidateStripContent.Candidates -> buildCandidateItems(content)
+            is CandidateStripContent.PendingReading -> buildList {
+                content.inlineSuggestionToggle?.let { add(SuggestionDisplayItem.InlineSuggestionToggleItem(it)) }
+                add(SuggestionDisplayItem.PendingReadingItem(content))
+            }
             is CandidateStripContent.SelectionActions -> buildSelectionActionItems(content)
             is CandidateStripContent.ZeroQuerySuggestions -> buildZeroQueryItems(content)
             is CandidateStripContent.CustomLayoutPicker -> buildCustomLayoutItems(content)
@@ -1443,6 +1457,8 @@ class SuggestionAdapter internal constructor(
 
     private fun SuggestionDisplayItem.kind(): SuggestionDisplayItemKind =
         when (this) {
+            is SuggestionDisplayItem.PendingReadingItem -> SuggestionDisplayItemKind.PendingReadingItem
+
             is SuggestionDisplayItem.CandidateItem ->
                 SuggestionDisplayItemKind.CandidateItem
 
@@ -1575,6 +1591,9 @@ class SuggestionAdapter internal constructor(
         val textLayoutParams: ViewGroup.LayoutParams,
     )
 
+    // A separate view type keeps candidate click and long-press handlers out of the reading.
+    private class PendingReadingViewHolder(val text: MaterialTextView) : RecyclerView.ViewHolder(text)
+
     inner class SuggestionViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         val formulaView: FormulaView = itemView.findViewById(R.id.suggestion_item_formula_view)
         val text: MaterialTextView = itemView.findViewById(R.id.suggestion_item_text_view)
@@ -1664,6 +1683,7 @@ class SuggestionAdapter internal constructor(
 
     private fun viewTypeFor(item: SuggestionDisplayItem): Int {
         return when (item) {
+            is SuggestionDisplayItem.PendingReadingItem -> VIEW_TYPE_PENDING_READING
             is SuggestionDisplayItem.CandidateItem,
             is SuggestionDisplayItem.ZeroQueryNormalCandidateItem -> VIEW_TYPE_SUGGESTION
             SuggestionDisplayItem.ZeroQueryCloseItem -> VIEW_TYPE_ZERO_QUERY_CLOSE
@@ -1709,6 +1729,20 @@ class SuggestionAdapter internal constructor(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val isDynamicColorEnable = DynamicColors.isDynamicColorAvailable()
         return when (viewType % FLOATING_VIEW_TYPE_OFFSET) {
+            VIEW_TYPE_PENDING_READING -> PendingReadingViewHolder(MaterialTextView(parent.context).apply {
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setTextColor(ContextCompat.getColor(context, com.kazumaproject.core.R.color.main_text_color))
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                isSingleLine = true
+                // Retain the docked expand button's 42dp height and 6dp margin while hidden.
+                minimumHeight = (48 * resources.displayMetrics.density).toInt()
+                ellipsize = TextUtils.TruncateAt.START
+                val padding = (12 * resources.displayMetrics.density).toInt()
+                setPadding(padding, 0, padding, 0)
+            })
+
             VIEW_TYPE_EMPTY -> {
                 val emptyView = LayoutInflater.from(parent.context)
                     .inflate(R.layout.suggestion_quick_actions_item, parent, false)
@@ -1805,6 +1839,19 @@ class SuggestionAdapter internal constructor(
         restoreVerticalCandidate(holder)
         if (candidateTextColor == null) visitAppearanceViews(holder.itemView, capture = false)
         when (getItemViewType(position) % FLOATING_VIEW_TYPE_OFFSET) {
+            VIEW_TYPE_PENDING_READING -> {
+                val text = (holder as PendingReadingViewHolder).text
+                val content = (item as SuggestionDisplayItem.PendingReadingItem).content
+                applyCandidateItemBackground(text)
+                text.textSize = sideCandidateTextSizeSp()
+                candidateTextColor?.let { text.setTextColor(it) }
+                text.text = content.reading
+                // Reserve the leading autofill toggle within the strip's measured width.
+                (text.layoutParams as ViewGroup.MarginLayoutParams).marginEnd =
+                    if (content.inlineSuggestionToggle == null) 0
+                    else (INLINE_SUGGESTION_TOGGLE_WIDTH_DP * text.resources.displayMetrics.density).toInt()
+            }
+
             VIEW_TYPE_EMPTY -> onBindQuickActionsViewHolder(
                 holder as QuickActionsViewHolder,
                 (item as SuggestionDisplayItem.QuickActionsItem).state,
@@ -2048,6 +2095,7 @@ class SuggestionAdapter internal constructor(
         fun dp(value: Int) = (value * density).toInt()
         val colors = floatingPanelColors ?: com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors.resolve(root.context)
         val ink = colors.text
+        if (holder is PendingReadingViewHolder) holder.text.setTextColor(ink)
         if (holder is ShortcutViewHolder || holder is ShortcutEntryViewHolder || holder is ZeroQueryToggleViewHolder) {
             if (holder is ZeroQueryToggleViewHolder) {
                 holder.divider.isVisible = false

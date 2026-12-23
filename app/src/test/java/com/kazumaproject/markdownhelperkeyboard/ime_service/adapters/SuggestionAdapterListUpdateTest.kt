@@ -3,6 +3,10 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service.adapters
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
+import android.text.TextUtils
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
@@ -11,11 +15,13 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.InlineSugg
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.QuickActionsState
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
@@ -26,6 +32,74 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SuggestionAdapterListUpdateTest {
+
+    @Test
+    fun pendingReadingReplacesCandidatesSynchronouslyWithoutOfferingACommitTarget() {
+        val executor = QueuedExecutor()
+        val adapter = SuggestionAdapter(executor)
+        val parent = FrameLayout(RuntimeEnvironment.getApplication())
+        val actions = mutableListOf<String>()
+        adapter.setOnItemClickListener { candidate, _ -> actions.add(candidate.string) }
+        adapter.setOnItemLongClickListener { candidate, _ -> actions.add(candidate.string) }
+        adapter.setCandidateTextSize(19f)
+        adapter.setCandidateTextColor(Color.BLUE)
+        adapter.submitContent(CandidateStripContent.Candidates(listOf(candidate("今日"))))
+        val candidateHolder = adapter.createViewHolder(parent, adapter.getItemViewType(0))
+        adapter.onBindViewHolder(candidateHolder, 0)
+
+        adapter.submitContent(CandidateStripContent.PendingReading("きょうは"))
+        candidateHolder.itemView.performClick()
+        candidateHolder.itemView.performLongClick()
+        val readingHolder = adapter.createViewHolder(parent, adapter.getItemViewType(0))
+        val text = readingHolder.itemView as TextView
+        adapter.onBindViewHolder(readingHolder, 0)
+        assertEquals("きょうは", text.text.toString())
+        assertEquals(Color.BLUE, text.currentTextColor)
+        assertEquals((candidateHolder as SuggestionAdapter.SuggestionViewHolder).text.textSize, text.textSize, 0.01f)
+        assertEquals(TextUtils.TruncateAt.START, text.ellipsize)
+        assertFalse(text.isClickable)
+        assertFalse(text.isLongClickable)
+        assertTrue(actions.isEmpty())
+        assertTrue(adapter.suggestions.isEmpty())
+
+        adapter.submitContent(CandidateStripContent.PendingReading("きょうははれ"))
+        adapter.onBindViewHolder(readingHolder, 0)
+        assertEquals("きょうははれ", text.text.toString())
+        adapter.submitContent(CandidateStripContent.Candidates(listOf(candidate("今日は晴れ"))))
+        adapter.onBindViewHolder(candidateHolder, 0)
+        candidateHolder.itemView.performClick()
+        candidateHolder.itemView.performLongClick()
+        assertEquals(listOf("今日は晴れ", "今日は晴れ"), actions)
+        assertEquals(0, executor.pendingTaskCount)
+        adapter.release()
+    }
+
+    @Test
+    fun pendingReadingKeepsTheAutofillToggleAndYieldsToInlineSuggestions() {
+        val adapter = SuggestionAdapter()
+        val toggle = InlineSuggestionToggle("切替")
+        val content = CandidateStripContent.PendingReading("きょう", toggle)
+        val inline = InlineSuggestionStripState(
+            views = listOf(View(RuntimeEnvironment.getApplication())),
+            showInlineSuggestions = true,
+            toggle = toggle,
+        )
+        adapter.submitContent(content, inline)
+        assertTrue(adapter.isInlineSuggestionStripShown())
+        assertEquals(
+            SuggestionAdapter.SuggestionDisplayItemKind.InlineSuggestionItem,
+            adapter.buildDisplayItemKindsForTesting().last(),
+        )
+        adapter.submitContent(content, inline.copy(showInlineSuggestions = false))
+        assertEquals(2, adapter.itemCount)
+        assertEquals(SuggestionAdapter.VIEW_TYPE_INLINE_TOGGLE, adapter.getItemViewType(0))
+        assertEquals(
+            SuggestionAdapter.SuggestionDisplayItemKind.PendingReadingItem,
+            adapter.buildDisplayItemKindsForTesting().last(),
+        )
+        assertTrue(adapter.suggestions.isEmpty())
+        adapter.release()
+    }
 
     @Test
     fun pendingEmptyDiffDoesNotReplaceResubmittedCustomLayoutPicker() {

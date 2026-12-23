@@ -13,6 +13,64 @@ import org.junit.Test
 class CandidateStripContentResolverTest {
 
     @Test
+    fun waitingForConversionHidesStaleCandidatesWithoutExposingIdleActions() {
+        val state = baseState(
+            candidates = listOf(candidate("前")),
+            candidatesShown = true,
+            shortcutToolbarVisible = true,
+            shortcutToolbarIntegratedInSuggestion = true,
+            shortcutItems = listOf(ShortcutType.SETTINGS),
+            clipboardPreviewEnabled = true,
+            clipboardText = "clip",
+            undoEnabled = true,
+            zeroQueryVisible = true,
+            includeZeroQuery = true,
+            zeroQueryCandidates = listOf(candidate("後続候補")),
+        )
+
+        val toolbar = CandidateStripContentResolver.resolve(state, awaitingCandidates = true).asEmptyState()
+        assertTrue(toolbar.showIntegratedShortcuts)
+        assertNull(toolbar.clipboardPreview)
+        assertFalse(toolbar.quickActions.hasAnyAction)
+        assertFalse(toolbar.showZeroQueryToggle)
+        assertEquals(
+            CandidateStripContent.Empty,
+            CandidateStripContentResolver.resolve(state.copy(shortcutToolbarVisible = false), awaitingCandidates = true)
+        )
+        val toggle = InlineSuggestionToggle("自動入力")
+        assertEquals(
+            CandidateStripContent.PendingReading("まえの", toggle),
+            CandidateStripContentResolver.resolve(
+                state.copy(inlineSuggestionToggle = toggle),
+                awaitingCandidates = true,
+                deferredReading = "まえの",
+            )
+        )
+        assertEquals(
+            CandidateStripContent.Candidates(state.candidates),
+            CandidateStripContentResolver.resolve(state)
+        )
+        for (excluded in listOf(
+            state.copy(tailEmpty = false),
+            state.copy(symbolKeyboardShown = true),
+            state.copy(editorTextSelected = true),
+            state.copy(selectionActionsShown = true),
+        )) {
+            assertEquals(
+                CandidateStripContentResolver.resolve(excluded),
+                CandidateStripContentResolver.resolve(excluded, awaitingCandidates = true, deferredReading = "まえの")
+            )
+        }
+        val custom = state.copy(customLayoutPickerShown = true, candidates = emptyList())
+        assertTrue(CandidateStripContentResolver.resolve(custom, awaitingCandidates = true)
+            is CandidateStripContent.CustomLayoutPicker)
+        assertEquals(
+            CandidateStripContent.PendingReading("まえの"),
+            CandidateStripContentResolver.resolve(custom, awaitingCandidates = true, deferredReading = "まえの")
+        )
+    }
+
+    @Test
     fun clipboardPreviewShown_whenInputEmptyAndUndoEnabled() {
         val state = baseState(
             inputStringEmpty = true,

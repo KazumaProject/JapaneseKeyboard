@@ -21,9 +21,12 @@ import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
+import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
+import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -217,6 +220,93 @@ class CustomKeyboardLiveConversionComposingTest {
             "shouldDeferComposingForLiveConversion",
             ClassParameter.from(String::class.java, input),
         )
+
+    @Test
+    fun overlappingEditsShowOnlyThePendingReadingUntilTheLatestResultArrives() {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val (service, ic) = createHarness(EditText(context))
+        ReflectionHelpers.setField(service, "isInputViewActive", true)
+        fun content(): CandidateStripContent =
+            ReflectionHelpers.getField(service, "currentCandidateStripContent")
+        fun publish(reading: String, surface: String) {
+            applyLiveCandidate(service, reading, surface)
+            val candidates = listOf(Candidate(surface, 1, reading.length.toUByte(), 100))
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                service, "publishSuggestionCandidates",
+                ClassParameter.from(String::class.java, reading),
+                ClassParameter.from(List::class.java, candidates),
+                ClassParameter.from(List::class.java, candidates),
+                ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+            )
+            assertEquals(CandidateStripContent.Candidates(candidates), content())
+        }
+
+        processInput(service, mainView, "て")
+        publish("て", "手")
+        processInput(service, mainView, "てす")
+        assertTrue(content() is CandidateStripContent.Candidates)
+        processInput(service, mainView, "てすと")
+        assertEquals(CandidateStripContent.PendingReading("てすと"), content())
+        processInput(service, mainView, "てすとに")
+        assertEquals(CandidateStripContent.PendingReading("てすとに"), content())
+        assertEquals(listOf("手"), ic.setComposingTexts)
+        assertEquals(1L, ReflectionHelpers.getField<Long>(service, "candidatePublishVersion"))
+        publish("てすとに", "テストに")
+        assertEquals(listOf("手", "テストに"), ic.setComposingTexts)
+
+        processInput(service, mainView, "てすとにゆ")
+        processInput(service, mainView, "てすとにゅ")
+        assertEquals(CandidateStripContent.PendingReading("てすとにゅ"), content())
+        processInput(service, mainView, "てすとに")
+        assertEquals("テストに", (content() as CandidateStripContent.Candidates).candidates.single().string)
+    }
+
+    @Test
+    fun pendingReadingIsLimitedToSoftwareJapaneseInputAndClearsOnFailure() {
+        val mainView = mock(MainLayoutBinding::class.java)
+        for (mode in listOf(
+            TenKeyQWERTYMode.Default, TenKeyQWERTYMode.Sumire, TenKeyQWERTYMode.Custom,
+            TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji,
+            TenKeyQWERTYMode.Gojuon, TenKeyQWERTYMode.Morse,
+        )) {
+            val (service, ic) = createHarness(EditText(context), mode = mode)
+            ReflectionHelpers.setField(service, "isInputViewActive", true)
+            fun content(): CandidateStripContent =
+                ReflectionHelpers.getField(service, "currentCandidateStripContent")
+            ReflectionHelpers.setField(service, "currentInputType", InputTypeForIME.TextPassword)
+            processInput(service, mainView, "て")
+            processInput(service, mainView, "てす")
+            assertEquals(CandidateStripContent.Empty, content())
+            ReflectionHelpers.setField(service, "currentInputType", InputTypeForIME.Text)
+            processInput(service, mainView, "てすと")
+            assertEquals(CandidateStripContent.PendingReading("てすと"), content())
+            val request = refreshCoordinator(service).requests.value
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                service, "restoreRawComposingTextAfterCandidateFailure",
+                ClassParameter.from(request.javaClass, request),
+            )
+            assertEquals(listOf("てすと"), ic.setComposingTexts)
+            assertEquals(CandidateStripContent.Empty, content())
+        }
+    }
+
+    @Test
+    fun overlappingEditsWithVisibleKanaKeepPreeditAndShowIntegratedShortcuts() {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val edit = EditText(context)
+        val (service, _) = createHarness(edit, liveConversion = false)
+        ReflectionHelpers.setField(service, "isInputViewActive", true)
+        ReflectionHelpers.setField(service, "shortcutTollbarVisibility", true)
+        ReflectionHelpers.setField(service, "shortcutToolbarIntegratedInSuggestion", true)
+        ReflectionHelpers.setField(service, "currentShortcutItems", listOf(ShortcutType.SETTINGS))
+        processInput(service, mainView, "て")
+        processInput(service, mainView, "てす")
+        val content = ReflectionHelpers.getField<CandidateStripContent>(service, "currentCandidateStripContent")
+        assertTrue(content is CandidateStripContent.EmptyState && content.showIntegratedShortcuts)
+        assertEquals("てす", edit.text.toString())
+        assertEquals(0, BaseInputConnection.getComposingSpanStart(edit.text))
+        assertEquals(CandidateShowFlag.Updating, refreshCoordinator(service).requests.value.flag)
+    }
 
     @Test
     fun customKeyboardNonToggleKeysDeferRawComposingAndPreventPrematureCommitInAsyncSearchEditor() {

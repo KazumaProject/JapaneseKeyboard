@@ -12,6 +12,12 @@ sealed interface CandidateStripContent {
         val inlineSuggestionToggle: InlineSuggestionToggle? = null,
     ) : CandidateStripContent
 
+    /** Display only. The reading must never be selectable as a conversion result. */
+    data class PendingReading(
+        val reading: String,
+        val inlineSuggestionToggle: InlineSuggestionToggle? = null,
+    ) : CandidateStripContent
+
     /** Explicit actions for selected text: local macros first, then translation and prompts. */
     data class SelectionActions(
         val actions: List<Candidate>,
