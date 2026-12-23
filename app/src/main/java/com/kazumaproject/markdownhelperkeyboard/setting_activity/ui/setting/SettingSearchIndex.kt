@@ -109,6 +109,10 @@ object SettingSearchIndex {
             "zero query", "next word", "toggle", "shortcut toolbar", "icon", "hide",
             "後続語", "続きの候補", "切り替え", "切替", "アイコン", "非表示", "ショートカット", "ツールバー",
         ),
+        "zero_query_include_particles_and_punctuation_preference" to listOf(
+            "zero query", "next word", "particle", "punctuation", "period", "comma", "gboard",
+            "後続語", "続きの候補", "助詞", "句読点", "句点", "読点", "は", "が", "を", "まる", "てん",
+        ),
         "learn_dictionary_strength_preference" to listOf(
             "learning", "learn", "strength", "dictionary", "high", "medium", "low", "off",
             "学習", "学習辞書", "学習の強さ", "高", "中", "低", "なし",

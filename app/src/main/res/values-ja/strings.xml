@@ -352,6 +352,7 @@
 
     <string name="vibration_title">バイブレーションの有無</string>
     <string name="vibration_summary_on">キーをタップすると振動します</string>
+    <string name="vibration_summary_on_suppressed_by_system">キーをタップすると振動します（※端末のバイブレーション設定またはバッテリーセーバーにより抑制されています）</string>
     <string name="vibration_summary_off">キーをタップしても振動しません</string>
     <string name="vibration_timing_title">バイブレーションのタイミング</string>
     <string name="vibration_timing_summary">バイブレーションを発生させるタイミングを選択</string>
@@ -410,6 +411,9 @@
     <string name="zero_query_toggle_visibility_summary_off">後続語は表示したまま、ショートカットへの切り替えアイコンを隠します</string>
     <string name="zero_query_toggle_show_empty_content_description">ショートカットツールバーを表示</string>
     <string name="zero_query_toggle_show_candidates_content_description">後続語候補を表示</string>
+    <string name="zero_query_include_particles_and_punctuation_title">助詞・句読点も候補に表示</string>
+    <string name="zero_query_include_particles_and_punctuation_summary_on">文字の確定後、文脈に応じた助詞（は・が・を等）や句読点（。・、等）も提案します</string>
+    <string name="zero_query_include_particles_and_punctuation_summary_off">単語・フレーズ・助数詞・絵文字のみを提案し、単体の助詞や句読点は表示しません</string>
     <string name="custom_zero_query_dictionary_title">カスタム後続語辞書</string>
     <string name="custom_zero_query_dictionary_summary">確定した文字のあとに表示する後続語候補を作成します</string>
     <string name="custom_zero_query_group_title">後続語候補</string>
@@ -640,6 +644,7 @@
     <string name="ng_word_empty_input_message">読みと単語を入力してください。</string>
     <string name="ng_word_already_registered_message">このNGワードは登録済みです。</string>
     <string name="romaji_map_fragment_title">マップの編集</string>
+    <string name="custom_keyboard_romaji_map_label">ローマ字マップ</string>
     <string name="romaji_conversion_map_fragment_title">カスタムローマ字変換</string>
     <string name="clipboard_fragment_title">クリップボード履歴</string>
     <string name="user_template_fragment_title">定型文</string>
@@ -2157,4 +2162,6 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="free_flick_choose_key">キーボードのキーをタップして、ポップアップを編集します。</string>
     <string name="custom_free_flick">フリーフリック</string>
     <string name="custom_free_flick_edit">マップを編集・入力を試す</string>
+    <string name="custom_keyboard_romaji_map_follow_global">全体設定に従う</string>
+    <string name="custom_keyboard_romaji_map_follow_global_with_name">全体設定に従う（%1$s）</string>
 </resources>

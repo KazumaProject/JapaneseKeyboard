@@ -34,5 +34,6 @@ data class CustomKeyboardLayout(
     val sortOrder: Int = 0,
     val stableId: String = UUID.randomUUID().toString(),
     val isFlexiblePlacementLayout: Boolean = false,
-    val usageMode: KeyboardLayoutUsageMode = KeyboardLayoutUsageMode.Normal
+    val usageMode: KeyboardLayoutUsageMode = KeyboardLayoutUsageMode.Normal,
+    val romajiMapId: Long? = null
 )

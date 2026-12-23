@@ -1,4 +1,5 @@
 #include "converter_native.h"
+#include "louds_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -168,8 +169,7 @@ private:
     }
 
     static inline bool isJavaDigit(uint16_t ch) {
-        // ASCII '0'..'9' and full-width '０'..'９' (matches Character.isDigit for IME outputs)
-        return (ch >= 0x0030u && ch <= 0x0039u) || (ch >= 0xFF10u && ch <= 0xFF19u);
+        return isBmpUnicodeDigit(ch);
     }
 
     int32_t intern(uint16_t ch, int32_t next_id) {
@@ -540,6 +540,9 @@ struct SolverScratch {
 
 // --- NativeConnectionMatrix ---
 
+NativeConnectionMatrix::NativeConnectionMatrix()
+    : instance_id_(nextNativeInstanceId()) {}
+
 bool NativeConnectionMatrix::loadCompact(
     const uint8_t* data,
     size_t data_size,
@@ -644,6 +647,9 @@ int32_t NativeConnectionMatrix::cost(int32_t rid, int32_t lid) const {
 }
 
 // --- NativeLexicalScorer ---
+
+NativeLexicalScorer::NativeLexicalScorer()
+    : instance_id_(nextNativeInstanceId()) {}
 
 bool NativeLexicalScorer::load(
     int32_t vocab_size,
@@ -782,6 +788,9 @@ int32_t NativeLexicalScorer::edgeCost(int32_t prev_lex_id, int32_t curr_lex_id) 
 }
 
 // --- NativeViterbiAStar ---
+
+NativeMozcSegmenter::NativeMozcSegmenter()
+    : instance_id_(nextNativeInstanceId()) {}
 
 bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
     if (!in.conn || in.num_nodes <= 0 || in.length < 0) return false;

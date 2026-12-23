@@ -12,6 +12,7 @@ import com.google.android.material.textfield.TextInputLayout
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentCandidateHeightDefaultsBinding
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -42,6 +43,7 @@ class CandidateHeightDefaultsFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        ResponsiveSettingsLayout.applyCenteredMaxWidth(binding.defaultsScroll)
 
         appPreference.migrateCandidateHeightPerColumnPreferencesIfNeeded()
         binding.toolbar.title = getString(
@@ -82,6 +84,7 @@ class CandidateHeightDefaultsFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        ResponsiveSettingsLayout.detach(_binding?.defaultsScroll)
         super.onDestroyView()
         _binding = null
     }

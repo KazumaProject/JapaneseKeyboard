@@ -333,4 +333,58 @@ class ImeServiceInvariantContractTest {
             source.contains("suggestionRecyclerView.isVisible = suggestionViewStatus.value"),
         )
     }
+
+    @Test
+    fun keyVibrationNeverCallsUnattributedVibratorManagerAndClearsFeedbackCallbacksOnTeardown() {
+        val imeSource = resolveFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt",
+        ).readText()
+        val controllerSource = resolveFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/feedback/KeyVibrationFeedbackController.kt",
+        ).readText()
+        val feverSource = resolveFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/fever/FeverFeedback.kt",
+        ).readText()
+
+        val unattributedCallRegex = Regex("""\.vibrate\(\s*[A-Za-z0-9_]+\s*\)""")
+        assertFalse(
+            "IMEService.kt must not call 1-arg unattributed VibratorManager/Vibrator.vibrate(effect)",
+            unattributedCallRegex.containsMatchIn(imeSource),
+        )
+        assertFalse(
+            "KeyVibrationFeedbackController.kt must always pass explicit VibrationAttributes/AudioAttributes",
+            unattributedCallRegex.containsMatchIn(controllerSource),
+        )
+        assertFalse(
+            "FeverFeedback.kt must always pass explicit VibrationAttributes/AudioAttributes",
+            unattributedCallRegex.containsMatchIn(feverSource),
+        )
+        assertTrue(
+            "KeyVibrationFeedbackController must specify VibrationAttributes.USAGE_TOUCH across API 31+ (Build.VERSION_CODES.S)",
+            controllerSource.contains("VibrationAttributes.USAGE_TOUCH") &&
+                controllerSource.contains("Build.VERSION_CODES.S"),
+        )
+
+        val teardownBody = extractFunctionBody(imeSource, "private fun teardownKeyboardViews(")
+        assertTrue(
+            "teardownKeyboardViews must clear voiceView listeners and morseView callbacks to prevent IMEService/View leaks",
+            teardownBody.contains("voiceViewOrNull?.listener = null") &&
+                teardownBody.contains("voiceViewFloating.listener = null") &&
+                teardownBody.contains("morseViewOrNull?.clearCallbacks()") &&
+                teardownBody.contains("morseViewFloating.clearCallbacks()"),
+        )
+
+        val onWindowShownBody = extractFunctionBody(imeSource, "override fun onWindowShown()")
+        assertTrue(
+            "onWindowShown must invalidate keyVibrationFeedbackController snapshot cache for Quick Settings changes",
+            onWindowShownBody.contains("keyVibrationFeedbackController.invalidateSnapshotCache()"),
+        )
+
+        val stopSplitBody = extractFunctionBody(imeSource, "private fun stopSplitKeyboard(")
+        assertTrue(
+            "stopSplitKeyboard must clear split voiceView listeners and morseView callbacks",
+            stopSplitBody.contains("it.binding.voiceViewFloating.listener = null") &&
+                stopSplitBody.contains("it.binding.morseViewFloating.clearCallbacks()"),
+        )
+    }
 }

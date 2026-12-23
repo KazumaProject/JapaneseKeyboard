@@ -46,6 +46,7 @@ class FrequentSettingsEditFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        ResponsiveSettingsLayout.applyCenteredMaxWidth(binding.settingFrequentEditContent)
         loadCandidates()
     }
 
@@ -66,6 +67,7 @@ class FrequentSettingsEditFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        ResponsiveSettingsLayout.detach(_binding?.settingFrequentEditContent)
         loadingUi = null
         loadingJob = null
         itemTouchHelper?.attachToRecyclerView(null)

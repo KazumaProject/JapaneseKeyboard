@@ -35,6 +35,7 @@ import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.keyboardSe
 import com.kazumaproject.markdownhelperkeyboard.repository.KeyboardRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CommonPreferenceFragment
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.navigateSafely
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -77,6 +78,7 @@ class KeyboardSelectionFragment : Fragment() {
         return binding.root
     }
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        ResponsiveSettingsLayout.applyCenteredMaxWidth(binding.root)
         adapter = KeyboardSelectionAdapter(
             onStartDrag = { itemTouchHelper.startDrag(it) },
             onToggle = { type, enabled ->
@@ -182,6 +184,7 @@ class KeyboardSelectionFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        ResponsiveSettingsLayout.detach(_binding?.root)
         itemTouchHelper.attachToRecyclerView(null)
         binding.keyboardSelectionView.adapter = null
         _binding = null

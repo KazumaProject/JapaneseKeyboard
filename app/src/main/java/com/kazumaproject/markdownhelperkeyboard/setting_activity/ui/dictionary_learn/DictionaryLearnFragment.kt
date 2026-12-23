@@ -35,6 +35,7 @@ import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnBigramRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnUpdateResult
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -96,6 +97,7 @@ class DictionaryLearnFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        binding.root.getChildAt(0)?.let(ResponsiveSettingsLayout::applyCenteredMaxWidth)
         learnDictionaryAdapter = LearnDictionaryAdapter()
 
         setupMenu()
@@ -562,6 +564,7 @@ class DictionaryLearnFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        ResponsiveSettingsLayout.detach(_binding?.root?.getChildAt(0))
         binding.learnDictionaryFastScroller.detachFromRecyclerView()
         binding.learnDictionaryRecyclerView.adapter = null
         super.onDestroyView()

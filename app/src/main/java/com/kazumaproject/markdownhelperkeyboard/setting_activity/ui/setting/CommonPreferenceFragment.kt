@@ -952,6 +952,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
                 true
             }
         }
+        syncVibrationPreferenceSummary()
 
         findPreference<Preference>("long_press_timeout_preference")?.apply {
             updateLongPressTimeoutSummary()
@@ -1105,6 +1106,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
         }
         syncDefaultEmojiSkinTonePreference()
         updateCursorMoveTargetPairsSummary()
+        syncVibrationPreferenceSummary()
     }
 
     // リーク対策: RecyclerViewの参照を断ち切る
@@ -1283,6 +1285,26 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
             } else {
                 getString(R.string.key_sound_volume_percent, value)
             }
+    }
+
+    private fun syncVibrationPreferenceSummary() {
+        val ctx = context ?: return
+        val vibrationPref =
+            findPreference<SwitchPreferenceCompat>(AppPreference.VIBRATION_KEY) ?: return
+        val suppressed = com.kazumaproject.markdownhelperkeyboard.ime_service.feedback
+            .KeyVibrationFeedbackController
+            .inspectSystemSnapshot(ctx)
+            .detectSuppressionReason() != null
+        val targetSummaryOn = getString(
+            if (suppressed) {
+                R.string.vibration_summary_on_suppressed_by_system
+            } else {
+                R.string.vibration_summary_on
+            }
+        )
+        if (vibrationPref.summaryOn != targetSummaryOn) {
+            vibrationPref.summaryOn = targetSummaryOn
+        }
     }
 
     private fun updateLongPressTimeoutSummary() {

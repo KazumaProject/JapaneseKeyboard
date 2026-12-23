@@ -22,4 +22,7 @@
     <item name="settings_navigation_edit" type="id" />
     <item name="settings_navigation_add" type="id" />
     <item name="main_layout_lazy_holder" type="id" />
+    <item name="responsive_settings_base_padding_tag" type="id" />
+    <item name="responsive_settings_layout_listener_tag" type="id" />
+    <item name="candidate_preview_natural_height_tag" type="id" />
 </resources>

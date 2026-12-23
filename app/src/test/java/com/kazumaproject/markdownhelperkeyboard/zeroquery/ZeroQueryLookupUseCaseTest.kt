@@ -78,16 +78,55 @@ class ZeroQueryLookupUseCaseTest {
         val enabledResult = useCase.lookup("あけまして", allowLearnedBigram = true, nowMs = now)
         assertEquals(
             listOf("カスタム候補", "今年もよろしく", "おめでとうございます"),
-            enabledResult.map { it.string },
+            enabledResult.take(3).map { it.string },
         )
+        assertEquals(enabledResult.map { it.string }.distinct(), enabledResult.map { it.string })
         assertTrue(CandidateDictionaryOrigin.LEARNED_DICTIONARY in enabledResult[1].dictionaryOrigins)
 
         val disabledResult = useCase.lookup("あけまして", allowLearnedBigram = false, nowMs = now)
         assertEquals(
             listOf("カスタム候補", "おめでとうございます"),
-            disabledResult.map { it.string },
+            disabledResult.take(2).map { it.string },
         )
         assertFalse(disabledResult.any { it.string == "今年もよろしく" })
+    }
+
+    @Test
+    fun disablingParticlesAndPunctuationAlsoSuppressesLearnedSingleParticlesAndPunctuation() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bundledHolder = LazyZeroQueryProvider {
+            ZeroQueryProvider(AndroidZeroQueryAssetReader(context.assets))
+        }
+        val customRepo = mock(CustomZeroQueryRepository::class.java)
+        `when`(customRepo.lookup("ご飯")).thenReturn(emptyList())
+
+        val now = 100L * 86_400_000L
+        val bigramRepo = LearnBigramRepository(
+            SimpleBigramDao(
+                listOf(
+                    LearnBigramEntity(id = 1, prevOut = "ご飯", nextInput = "", nextOut = "を", usageCount = 5, lastUsedAt = now),
+                    LearnBigramEntity(id = 2, prevOut = "ご飯", nextInput = "", nextOut = "。", usageCount = 5, lastUsedAt = now),
+                    LearnBigramEntity(id = 3, prevOut = "ご飯", nextInput = "", nextOut = "から", usageCount = 5, lastUsedAt = now),
+                    LearnBigramEntity(id = 4, prevOut = "ご飯", nextInput = "", nextOut = "炊いた", usageCount = 4, lastUsedAt = now),
+                )
+            )
+        )
+        val useCase = ZeroQueryLookupUseCase(
+            customZeroQueryRepository = customRepo,
+            bundledProviderHolder = bundledHolder,
+            learnBigramRepository = bigramRepo,
+        )
+
+        val whenOff = useCase.lookup(
+            key = "ご飯",
+            allowLearnedBigram = true,
+            includeParticlesAndPunctuation = false,
+            nowMs = now,
+        ).map { it.string }
+        assertTrue(whenOff.contains("炊いた"))
+        assertFalse("Learned 1-char particle must not bypass OFF toggle", whenOff.contains("を"))
+        assertFalse("Learned 2-char particle must not bypass OFF toggle", whenOff.contains("から"))
+        assertFalse("Learned punctuation must not bypass OFF toggle", whenOff.contains("。"))
     }
 
     private class SimpleBigramDao(

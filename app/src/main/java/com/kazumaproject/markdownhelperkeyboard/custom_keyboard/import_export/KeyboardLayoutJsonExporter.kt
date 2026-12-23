@@ -8,6 +8,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.FullKeyboar
 import com.google.gson.JsonParser
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.KeyWithFlicks
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.specialKeyLongPressAction
+import com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapEntity
 
 /**
  * カスタムキーボードレイアウトを schemaVersion 付き object 形式の JSON に
@@ -32,10 +33,13 @@ object KeyboardLayoutJsonExporter {
     /**
      * DB から取得した [FullKeyboardLayout] のリストを JSON 文字列に変換する。
      */
-    fun toJson(fullLayouts: List<FullKeyboardLayout>): String {
+    fun toJson(
+        fullLayouts: List<FullKeyboardLayout>,
+        romajiMapsById: Map<Long, RomajiMapEntity> = emptyMap()
+    ): String {
         val fileDto = KeyboardLayoutExportFileDto(
             schemaVersion = KeyboardLayoutJsonImporter.LATEST_SCHEMA_VERSION,
-            layouts = fullLayouts.map { it.toExportDto() }
+            layouts = fullLayouts.map { it.toExportDto(romajiMapsById) }
         )
         return gson.toJson(fileDto)
     }
@@ -47,7 +51,12 @@ object KeyboardLayoutJsonExporter {
  * - キー単位の flick 系 List は順序を維持したままコピー。
  * - spacers も維持。
  */
-internal fun FullKeyboardLayout.toExportDto(): KeyboardLayoutExportDto {
+internal fun FullKeyboardLayout.toExportDto(
+    romajiMapsById: Map<Long, RomajiMapEntity> = emptyMap()
+): KeyboardLayoutExportDto {
+    val assignedRomajiMapDto = this.layout.romajiMapId
+        ?.let(romajiMapsById::get)
+        ?.toAssignedExportDto()
     return KeyboardLayoutExportDto(
         layout = KeyboardLayoutDto(
             layoutId = this.layout.layoutId,
@@ -60,7 +69,8 @@ internal fun FullKeyboardLayout.toExportDto(): KeyboardLayoutExportDto {
             sortOrder = this.layout.sortOrder,
             stableId = this.layout.stableId,
             isFlexiblePlacementLayout = this.layout.isFlexiblePlacementLayout,
-            usageMode = this.layout.usageMode.serializedName
+            usageMode = this.layout.usageMode.serializedName,
+            romajiMap = assignedRomajiMapDto
         ),
         keysWithFlicks = this.keysWithFlicks.map { it.toExportDto() },
         spacers = this.spacers.map {
@@ -174,4 +184,26 @@ internal fun KeyWithFlicks.toExportDto(): KeyWithFlicksExportDto {
             )
         }
     )
+}
+
+private fun RomajiMapEntity.toAssignedExportDto(): AssignedRomajiMapExportDto {
+    return if (!isDeletable) {
+        AssignedRomajiMapExportDto(
+            isBuiltInDefault = true,
+            name = name
+        )
+    } else {
+        AssignedRomajiMapExportDto(
+            isBuiltInDefault = false,
+            name = name,
+            mapData = mapData.mapValues { (_, pair) ->
+                RomajiRuleExportDto(
+                    kana = pair.first,
+                    consume = pair.second
+                )
+            },
+            autoSokuon = autoSokuon,
+            autoN = autoN
+        )
+    }
 }
