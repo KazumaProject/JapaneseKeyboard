@@ -6,6 +6,7 @@ import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -21,6 +22,8 @@ import androidx.core.view.isVisible
 import androidx.recyclerview.widget.AsyncDifferConfig
 import androidx.recyclerview.widget.AsyncListDiffer
 import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListUpdateCallback
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.color.DynamicColors
@@ -651,6 +654,7 @@ class SuggestionAdapter internal constructor(
     }
 
     fun release() {
+        cancelStripFrame()
         attachedRecyclerViews.keys.toList().forEach { recyclerView ->
             CandidateReadingViewport.release(recyclerView)
             stripTouchGuards.remove(recyclerView)?.let(recyclerView::removeOnItemTouchListener)
@@ -1031,6 +1035,7 @@ class SuggestionAdapter internal constructor(
         content: CandidateStripContent,
         inlineSuggestionState: InlineSuggestionStripState,
         commitInitialCandidates: Boolean = false,
+        coalesceToolbarTransitions: Boolean = false,
     ) {
         val layoutModeChanged =
             CandidateStripLayoutPolicy.shouldUseLinearHorizontalLayout(currentContent) !=
@@ -1050,6 +1055,7 @@ class SuggestionAdapter internal constructor(
             content = content,
             inlineSuggestionState = inlineSuggestionState,
             commitInitialCandidates = commitInitialCandidates,
+            coalesceToolbarTransitions = coalesceToolbarTransitions,
             onCommitted = if (
                 layoutModeChanged ||
                 candidateSuggestions != nextCandidates ||
@@ -1067,15 +1073,24 @@ class SuggestionAdapter internal constructor(
         content: CandidateStripContent,
         inlineSuggestionState: InlineSuggestionStripState = this.inlineSuggestionStripState,
         commitInitialCandidates: Boolean = false,
+        coalesceToolbarTransitions: Boolean = false,
         onCommitted: (() -> Unit)?,
     ) {
         traceDebugSection("SuggestionAdapter.submitContent") {
             if (
                 currentContent == content &&
                 inlineSuggestionStripState == inlineSuggestionState
-            ) return
+            ) {
+                if (!coalesceToolbarTransitions || commitInitialCandidates) flushStripFrame()
+                return
+            }
             val previousInlineViews = inlineSuggestionStripState.views
-            if (currentContent is CandidateStripContent.AwaitingCandidates ||
+            val coalesce = coalesceToolbarTransitions && !commitInitialCandidates &&
+                previousInlineViews.isEmpty() && inlineSuggestionState.views.isEmpty() &&
+                isPlainToolbarTransition(currentContent, content) && canBatchStripUpdates()
+            if (coalesce || pendingStripCommit != null) {
+                invalidateStripPresses()
+            } else if (currentContent is CandidateStripContent.AwaitingCandidates ||
                 content is CandidateStripContent.AwaitingCandidates
             ) stripTransition++
             currentContent = content
@@ -1090,14 +1105,58 @@ class SuggestionAdapter internal constructor(
                 }
             }
             candidateSuggestions = content.candidatesForClicks()
-            updateInlineSuggestionRecyclerViews()
-            rebuildDisplayItems(onCommitted, commitInitialCandidates)
+            if (!coalesce) updateInlineSuggestionRecyclerViews()
+            rebuildDisplayItems(onCommitted, coalesce)
         }
+    }
+
+    private fun invalidateStripPresses() {
+        stripTransition++
+        // Reused holders keep their View's long-press timer, even when no further
+        // MotionEvent reaches the strip before the timeout.
+        attachedRecyclerViews.keys.forEach { it.cancelPendingInputEvents() }
+    }
+
+    private fun isPlainToolbarTransition(from: CandidateStripContent, to: CandidateStripContent): Boolean {
+        fun CandidateStripContent.isToolbar() = this is CandidateStripContent.AwaitingCandidates &&
+            shortcutItems.isNotEmpty() && inlineSuggestionToggle == null
+        fun CandidateStripContent.isCandidates() = this is CandidateStripContent.Candidates &&
+            candidates.isNotEmpty() && inlineSuggestionToggle == null
+        return (from.isToolbar() && to.isCandidates()) || (from.isCandidates() && to.isToolbar())
+    }
+
+    private fun canBatchStripUpdates(): Boolean {
+        val strip = attachedRecyclerViews.keys.singleOrNull() ?: return false
+        val manager = strip.layoutManager
+        return syncDisplayItems != null && strip.isAttachedToWindow && strip.isShown &&
+            manager is LinearLayoutManager && manager !is GridLayoutManager &&
+            manager.orientation == RecyclerView.HORIZONTAL && strip.scrollState == RecyclerView.SCROLL_STATE_IDLE
+    }
+
+    // Only the RecyclerView diff waits for the animation phase. Space and click guards
+    // already use the latest suggestions, submitted items and touch generation.
+    private var pendingStripCommit: (() -> Unit)? = null
+    private val stripFrame = Choreographer.FrameCallback {
+        val commit = pendingStripCommit
+        pendingStripCommit = null
+        commit?.invoke()
+    }
+
+    private fun cancelStripFrame() {
+        if (pendingStripCommit == null) return
+        Choreographer.getInstance().removeFrameCallback(stripFrame)
+        pendingStripCommit = null
+    }
+
+    private fun flushStripFrame() {
+        val commit = pendingStripCommit ?: return
+        cancelStripFrame()
+        commit()
     }
 
     private fun rebuildDisplayItems(
         onCommitted: (() -> Unit)? = null,
-        commitInitialCandidates: Boolean = false,
+        coalesce: Boolean = false,
     ) {
         if (released) return
 
@@ -1106,36 +1165,29 @@ class SuggestionAdapter internal constructor(
             // differ.currentList is the last committed list, not necessarily the latest submitted
             // list. Comparing against it can drop A in a rapid A -> B -> A transition while the
             // diff for B is still pending, allowing the stale B result to become visible.
-            if (lastSubmittedDisplayItems == newItems) return@measureDebugSection
+            if (lastSubmittedDisplayItems == newItems) {
+                // Ending composition can replace waiting with an identical idle shortcut row.
+                if (!coalesce) flushStripFrame()
+                return@measureDebugSection
+            }
             lastSubmittedDisplayItems = newItems
 
             val newStartAnchorSignature = startAnchorSignatureFor(newItems)
             val generation = ++displayGeneration
-            if (shouldCommitSynchronously(currentContent, newItems)) {
-                val previousSync = syncDisplayItems
-                if (previousSync != null) {
-                    syncDisplayItems = newItems
-                    dispatchSyncDisplayItemUpdates(previousSync, newItems)
-                } else {
-                    // Cancel any pending background diff and synchronously clear async items
-                    // before installing the new items in the same main-thread frame.
-                    differ.submitList(null)
-                    syncDisplayItems = newItems
-                    if (newItems.isNotEmpty()) {
-                        notifyItemRangeInserted(0, newItems.size)
+            if (coalesce && syncDisplayItems != newItems) {
+                if (pendingStripCommit == null) Choreographer.getInstance().postFrameCallback(stripFrame)
+                pendingStripCommit = {
+                    if (!released && generation == displayGeneration) {
+                        // Reject a gesture begun on the previous surface during this frame.
+                        invalidateStripPresses()
+                        commitSyncItems(newItems, newStartAnchorSignature, generation, onCommitted)
                     }
                 }
-                if (released || generation != displayGeneration) return@measureDebugSection
-                val previousStartAnchorSignature = committedStartAnchorSignature
-                committedStartAnchorSignature = newStartAnchorSignature
-                onCommitted?.invoke()
-                if (released || generation != displayGeneration) return@measureDebugSection
-                if (
-                    newStartAnchorSignature != null &&
-                    previousStartAnchorSignature != newStartAnchorSignature
-                ) {
-                    onStartAnchoredContentCommitted?.invoke()
-                }
+                return@measureDebugSection
+            }
+            cancelStripFrame()
+            if (shouldCommitSynchronously(currentContent, newItems)) {
+                commitSyncItems(newItems, newStartAnchorSignature, generation, onCommitted)
                 return@measureDebugSection
             }
             val previousSync = syncDisplayItems
@@ -1159,6 +1211,37 @@ class SuggestionAdapter internal constructor(
                 }
             }
         }
+    }
+
+    private fun commitSyncItems(
+        newItems: List<SuggestionDisplayItem>,
+        signature: StartAnchorSignature?,
+        generation: Int,
+        onCommitted: (() -> Unit)?,
+    ) {
+        val previous = syncDisplayItems
+        if (previous == newItems) {
+            // Keep a scrolled strip's return-to-start behavior without relaying out an unchanged row.
+            val strip = attachedRecyclerViews.keys.singleOrNull() ?: return
+            val start = if (strip.layoutDirection == View.LAYOUT_DIRECTION_RTL) 1 else -1
+            if (strip.canScrollHorizontally(start)) onCommitted?.invoke()
+            return
+        }
+        if (previous != null) {
+            syncDisplayItems = newItems
+            dispatchSyncDisplayItemUpdates(previous, newItems)
+        } else {
+            // Cancel any pending background diff before installing the synchronous items.
+            differ.submitList(null)
+            syncDisplayItems = newItems
+            if (newItems.isNotEmpty()) notifyItemRangeInserted(0, newItems.size)
+        }
+        if (released || generation != displayGeneration) return
+        val previousSignature = committedStartAnchorSignature
+        committedStartAnchorSignature = signature
+        onCommitted?.invoke()
+        if (released || generation != displayGeneration) return
+        if (signature != null && previousSignature != signature) onStartAnchoredContentCommitted?.invoke()
     }
 
     private fun shouldCommitSynchronously(
@@ -2192,6 +2275,7 @@ class SuggestionAdapter internal constructor(
     }
 
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        flushStripFrame()
         CandidateReadingViewport.release(recyclerView)
         stripTouchGuards.remove(recyclerView)?.let(recyclerView::removeOnItemTouchListener)
         detachInlineSuggestionViews(recyclerView)
@@ -3154,6 +3238,7 @@ class SuggestionAdapter internal constructor(
     }
 
     fun updateHighlightPosition(newPosition: Int) {
+        if (newPosition != RecyclerView.NO_POSITION) flushStripFrame()
         val previous = highlightedPosition
         highlightedPosition = newPosition
         if (previous != RecyclerView.NO_POSITION) {

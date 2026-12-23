@@ -1,10 +1,13 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.adapters
 
+import android.app.Activity
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -19,6 +22,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.annotation.Config
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -67,6 +71,15 @@ class SuggestionAdapterListUpdateTest {
         adapter.release()
     }
 
+    private fun RecyclerView.intercept(action: Int): Boolean {
+        val event = MotionEvent.obtain(0, 0, action, 30f, 60f, 0)
+        return try {
+            onInterceptTouchEvent(event)
+        } finally {
+            event.recycle()
+        }
+    }
+
     @Test
     fun tapAcrossToolbarAndCandidateTransitionsIsCancelledEvenIfTheSameCandidatesReturn() {
         val adapter = SuggestionAdapter()
@@ -75,30 +88,260 @@ class SuggestionAdapterListUpdateTest {
             this.adapter = adapter
             layout(0, 0, 618, 120)
         }
-        fun intercept(action: Int): Boolean {
-            val event = MotionEvent.obtain(0, 0, action, 30f, 60f, 0)
-            return try {
-                list.onInterceptTouchEvent(event)
-            } finally {
-                event.recycle()
-            }
-        }
         val results = CandidateStripContent.Candidates(listOf(candidate("今日")))
         val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
         adapter.submitContent(results)
-        assertFalse(intercept(MotionEvent.ACTION_DOWN))
+        assertFalse(list.intercept(MotionEvent.ACTION_DOWN))
         adapter.submitContent(toolbar)
         adapter.submitContent(results)
-        assertTrue(intercept(MotionEvent.ACTION_UP))
+        assertTrue(list.intercept(MotionEvent.ACTION_UP))
 
         adapter.submitContent(toolbar)
-        assertFalse(intercept(MotionEvent.ACTION_DOWN))
-        assertFalse(intercept(MotionEvent.ACTION_UP))
-        assertFalse(intercept(MotionEvent.ACTION_DOWN))
+        assertFalse(list.intercept(MotionEvent.ACTION_DOWN))
+        assertFalse(list.intercept(MotionEvent.ACTION_UP))
+        assertFalse(list.intercept(MotionEvent.ACTION_DOWN))
         adapter.submitContent(results)
-        assertTrue(intercept(MotionEvent.ACTION_UP))
+        assertTrue(list.intercept(MotionEvent.ACTION_UP))
         list.adapter = null
         adapter.release()
+    }
+
+    @Test
+    fun visibleShortcutRejectsClicksAfterCandidateSubmissionAndWorksWhenToolbarReturns() {
+        withAttachedStrip { adapter, list ->
+            val clicks = mutableListOf<ShortcutType>()
+            adapter.setOnShortcutItemClickListener { clicks.add(it) }
+            val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
+            adapter.submitStrip(toolbar)
+            val shortcut = list.firstItemAfterFrame()
+            shortcut.performClick()
+            assertEquals(listOf(ShortcutType.SETTINGS), clicks)
+            clicks.clear()
+
+            val results = listOf(candidate("今日"))
+            adapter.submitStrip(CandidateStripContent.Candidates(results))
+            assertEquals(results, adapter.suggestions)
+            shortcut.performClick()
+            assertTrue(clicks.isEmpty())
+
+            adapter.submitStrip(toolbar)
+            assertTrue(adapter.suggestions.isEmpty())
+            assertFalse(list.intercept(MotionEvent.ACTION_DOWN))
+            val restored = list.firstItemAfterFrame()
+            assertFalse(list.intercept(MotionEvent.ACTION_UP))
+            restored.performClick()
+            assertEquals(listOf(ShortcutType.SETTINGS), clicks)
+        }
+    }
+
+    @Test
+    fun staleCandidateRejectsTapAndLongPressUntilTheNewCandidateIsBound() {
+        withAttachedStrip { adapter, list ->
+            val actions = mutableListOf<Pair<String, Int>>()
+            adapter.setOnItemClickListener { item, index -> actions.add(item.string to index) }
+            adapter.setOnItemLongClickListener { item, index -> actions.add(item.string to index) }
+            adapter.submitStrip(CandidateStripContent.Candidates(listOf(candidate("今日"))))
+            val old = list.firstItemAfterFrame()
+
+            adapter.submitStrip(CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS)))
+            assertTrue(adapter.suggestions.isEmpty())
+            old.performClick()
+            old.performLongClick()
+            assertTrue(actions.isEmpty())
+
+            val latest = listOf(candidate("今日は"))
+            adapter.submitStrip(CandidateStripContent.Candidates(latest))
+            assertEquals(latest, adapter.suggestions)
+            old.performClick()
+            old.performLongClick()
+            assertTrue(actions.isEmpty())
+
+            val current = list.firstItemAfterFrame()
+            current.performClick()
+            current.performLongClick()
+            assertEquals(listOf("今日は" to 0, "今日は" to 0), actions)
+        }
+    }
+
+    @Test
+    fun aReusedCandidateCannotInheritAnEarlierPressOrLongPress() {
+        withAttachedStrip { adapter, list ->
+            val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
+            val actions = mutableListOf<String>()
+            adapter.setOnItemClickListener { item, _ -> actions += item.string }
+            adapter.setOnItemLongClickListener { item, _ -> actions += "hold ${item.string}" }
+            fun results(text: String) = CandidateStripContent.Candidates(listOf(candidate(text)))
+            fun press(duringPress: () -> Unit) {
+                val child = requireNotNull(list.findViewHolderForAdapterPosition(0)).itemView
+                val start = SystemClock.uptimeMillis()
+                fun dispatch(action: Int) {
+                    val event = MotionEvent.obtain(
+                        start, SystemClock.uptimeMillis(), action,
+                        child.x + child.width / 2f, child.y + child.height / 2f, 0,
+                    )
+                    try { list.dispatchTouchEvent(event) } finally { event.recycle() }
+                }
+                dispatch(MotionEvent.ACTION_DOWN)
+                duringPress()
+                shadowOf(Looper.getMainLooper()).idleFor(
+                    ViewConfiguration.getLongPressTimeout() + 100L, TimeUnit.MILLISECONDS,
+                )
+                dispatch(MotionEvent.ACTION_UP)
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+
+            adapter.submitStrip(results("今日"))
+            list.firstItemAfterFrame()
+            press { }
+            assertEquals(listOf("hold 今日"), actions)
+            actions.clear()
+            for (text in listOf("今日", "今日は")) {
+                press {
+                    adapter.submitStrip(toolbar)
+                    adapter.submitStrip(results(text))
+                }
+            }
+            // A different tab can publish synchronously during a queued transition.
+            adapter.submitStrip(toolbar)
+            adapter.submitStrip(results("京"))
+            press { adapter.submitContent(results("教室")) }
+            assertTrue(actions.isEmpty())
+        }
+    }
+
+    @Test
+    fun returningToSameCandidatesRestoresTheScrolledStripStartInBothDirections() {
+        for (direction in listOf(View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL)) {
+            withAttachedStrip { adapter, list ->
+                list.layoutDirection = direction
+                val manager = list.layoutManager as LinearLayoutManager
+                adapter.onListUpdated = { manager.scrollToPositionWithOffset(0, 0) }
+                val results = CandidateStripContent.Candidates((0..50).map { candidate("候補$it") })
+                adapter.submitStrip(results)
+                list.firstItemAfterFrame()
+                manager.scrollToPositionWithOffset(results.candidates.lastIndex, 0)
+                shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
+                assertTrue(manager.findFirstVisibleItemPosition() > 0)
+                adapter.submitStrip(CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS)))
+                adapter.submitStrip(results)
+                list.firstItemAfterFrame()
+                assertEquals(0, manager.findFirstVisibleItemPosition())
+            }
+        }
+    }
+
+    @Test
+    fun onlyTheLastStripInAFrameIsNotifiedAndDrawingAnUnchangedToolbarDoesNoWork() {
+        withAttachedStrip { adapter, list ->
+            val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
+            val first = CandidateStripContent.Candidates(listOf(candidate("今日")))
+            val last = CandidateStripContent.Candidates(listOf(candidate("今日は")))
+            adapter.submitStrip(toolbar)
+            val shortcut = list.firstItemAfterFrame()
+            val observer = UpdateObserver()
+            adapter.registerAdapterDataObserver(observer)
+            val updates = observer.events
+            adapter.onListUpdated = { updates += "commit" }
+            adapter.submitStrip(first)
+            adapter.submitStrip(toolbar)
+            assertTrue(shortcut === list.firstItemAfterFrame())
+            assertTrue(updates.isEmpty())
+
+            adapter.submitStrip(first)
+            assertTrue(updates.isEmpty())
+            list.firstItemAfterFrame()
+            assertEquals(listOf("remove 0 1", "insert 0 1", "commit"), updates)
+            updates.clear()
+
+            adapter.submitStrip(toolbar)
+            adapter.submitStrip(last)
+            assertTrue(updates.isEmpty())
+            list.firstItemAfterFrame()
+            assertEquals(listOf("change 0 1", "commit"), updates)
+            assertEquals(last.candidates, adapter.suggestions)
+        }
+    }
+
+    @Test
+    fun immediateSelectionAndNonTypingContentSupersedePendingFrames() {
+        withAttachedStrip { adapter, list ->
+            val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
+            val results = CandidateStripContent.Candidates(listOf(candidate("今日"), candidate("京")))
+            adapter.submitStrip(toolbar)
+            list.firstItemAfterFrame()
+            adapter.submitStrip(results)
+            adapter.updateHighlightPosition(1)
+            assertEquals(2, adapter.itemCount)
+            adapter.updateHighlightPosition(RecyclerView.NO_POSITION)
+            adapter.submitStrip(toolbar)
+            adapter.submitContent(results)
+            list.firstItemAfterFrame()
+            assertEquals(2, adapter.itemCount)
+            assertEquals(results.candidates, adapter.suggestions)
+
+            adapter.submitStrip(toolbar)
+            // All input was deleted while the identical waiting icons were still pending.
+            adapter.submitContent(
+                CandidateStripContent.EmptyState(
+                    showShortcutEntry = false,
+                    quickActions = QuickActionsState(false, false, false, false, "", ""),
+                    clipboardPreview = null,
+                    shortcutItems = toolbar.shortcutItems,
+                    showIntegratedShortcuts = true,
+                )
+            )
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(0))
+            adapter.submitContent(CandidateStripContent.AwaitingCandidates())
+            shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
+            assertEquals(0, adapter.itemCount)
+            assertTrue(adapter.suggestions.isEmpty())
+        }
+    }
+
+    @Test
+    fun detachKeepsLatestListAndReleaseDropsThePendingCallback() {
+        withAttachedStrip { adapter, list ->
+            val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
+            adapter.submitStrip(toolbar)
+            list.firstItemAfterFrame()
+            adapter.submitStrip(CandidateStripContent.Candidates(listOf(candidate("今日"), candidate("京"))))
+            list.adapter = null
+            list.adapter = adapter
+            list.firstItemAfterFrame()
+            assertEquals(2, adapter.itemCount)
+            adapter.submitStrip(toolbar)
+            adapter.release()
+            shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
+            assertEquals(2, adapter.itemCount)
+        }
+    }
+
+    private fun SuggestionAdapter.submitStrip(content: CandidateStripContent) {
+        submitContent(content, InlineSuggestionStripState(), coalesceToolbarTransitions = true)
+    }
+
+    private fun withAttachedStrip(test: (SuggestionAdapter, RecyclerView) -> Unit) {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val adapter = SuggestionAdapter()
+            val list = RecyclerView(controller.get()).apply {
+                layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+                itemAnimator = null
+                this.adapter = adapter
+            }
+            controller.get().setContentView(list)
+            try {
+                assertTrue(list.isAttachedToWindow)
+                test(adapter, list)
+            } finally {
+                list.adapter = null
+                adapter.release()
+            }
+        }
+    }
+
+    private fun RecyclerView.firstItemAfterFrame(): View {
+        shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
+        return requireNotNull(findViewHolderForAdapterPosition(0)).itemView
     }
 
     @Test
