@@ -1164,59 +1164,39 @@ class SuggestionAdapter internal constructor(
         oldItems: List<SuggestionDisplayItem>,
         newItems: List<SuggestionDisplayItem>,
     ) {
-        val oldAllCandidates = oldItems.isNotEmpty() && oldItems.all { it is SuggestionDisplayItem.CandidateItem }
-        val newAllCandidates = newItems.isNotEmpty() && newItems.all { it is SuggestionDisplayItem.CandidateItem }
-        if (oldAllCandidates && newAllCandidates) {
-            @Suppress("UNCHECKED_CAST")
-            dispatchPositionalCandidateUpdates(
-                oldItems as List<SuggestionDisplayItem.CandidateItem>,
-                newItems as List<SuggestionDisplayItem.CandidateItem>,
-            )
-            return
-        }
-        if (oldAllCandidates || newAllCandidates) {
-            if (oldItems.isNotEmpty()) {
-                notifyItemRangeRemoved(0, oldItems.size)
-            }
-            if (newItems.isNotEmpty()) {
-                notifyItemRangeInserted(0, newItems.size)
-            }
-            return
-        }
-        val diffResult = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-            override fun getOldListSize(): Int = oldItems.size
-            override fun getNewListSize(): Int = newItems.size
-            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
-                displayItemCallback.areItemsTheSame(oldItems[oldItemPosition], newItems[newItemPosition])
-
-            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
-                displayItemCallback.areContentsTheSame(oldItems[oldItemPosition], newItems[newItemPosition])
-        }, false)
-        diffResult.dispatchUpdatesTo(this)
-    }
-
-    private fun dispatchPositionalCandidateUpdates(
-        oldItems: List<SuggestionDisplayItem.CandidateItem>,
-        newItems: List<SuggestionDisplayItem.CandidateItem>,
-    ) {
+        // Keep synchronous strips in the current frame. Rebind changed runs while item
+        // identities line up, including candidate slots following an inline toggle.
         val commonSize = minOf(oldItems.size, newItems.size)
+        var prefix = 0
         var runStart = -1
-        for (i in 0 until commonSize) {
-            if (oldItems[i] != newItems[i]) {
-                if (runStart < 0) runStart = i
+        while (prefix < commonSize) {
+            val oldItem = oldItems[prefix]
+            val newItem = newItems[prefix]
+            if (!displayItemCallback.areItemsTheSame(oldItem, newItem)) break
+            if (!displayItemCallback.areContentsTheSame(oldItem, newItem)) {
+                if (runStart < 0) runStart = prefix
             } else if (runStart >= 0) {
-                notifyItemRangeChanged(runStart, i - runStart)
+                notifyItemRangeChanged(runStart, prefix - runStart)
                 runStart = -1
             }
+            prefix++
         }
         if (runStart >= 0) {
-            notifyItemRangeChanged(runStart, commonSize - runStart)
+            notifyItemRangeChanged(runStart, prefix - runStart)
         }
-        if (newItems.size > oldItems.size) {
-            notifyItemRangeInserted(oldItems.size, newItems.size - oldItems.size)
-        } else if (newItems.size < oldItems.size) {
-            notifyItemRangeRemoved(newItems.size, oldItems.size - newItems.size)
+
+        // Keep unchanged trailing shortcuts when leading actions appear or disappear.
+        // Shifted candidates need a fresh bind because their styling depends on position.
+        var oldEnd = oldItems.size
+        var newEnd = newItems.size
+        while (oldEnd > prefix && newEnd > prefix) {
+            val oldItem = oldItems[oldEnd - 1]
+            if (oldItem is SuggestionDisplayItem.CandidateItem || oldItem != newItems[newEnd - 1]) break
+            oldEnd--
+            newEnd--
         }
+        if (oldEnd > prefix) notifyItemRangeRemoved(prefix, oldEnd - prefix)
+        if (newEnd > prefix) notifyItemRangeInserted(prefix, newEnd - prefix)
     }
 
     private fun buildDisplayItems(): List<SuggestionDisplayItem> {
