@@ -327,7 +327,8 @@ class ImeCandidateLeftClippingRegressionTest {
         // when updateMainCandidateStripAfterListUpdated() fires after an async differ commit.
         val floatingBinding = com.kazumaproject.markdownhelperkeyboard.databinding
             .FloatingKeyboardLayoutBinding.inflate(LayoutInflater.from(harness.context))
-        val floatingAdapter = SuggestionAdapter().apply {
+        // Run the diff before layoutFloating drains the main looper and measures the strip.
+        val floatingAdapter = SuggestionAdapter(Executor { it.run() }).apply {
             submitContent(
                 CandidateStripContent.ZeroQuerySuggestions(
                     candidates = (1..16).map { idx ->

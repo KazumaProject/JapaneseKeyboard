@@ -31674,10 +31674,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun scrollFloatingSuggestionStripsToStart() {
+        if (splitInputs.isEmpty()) {
+            scrollSuggestionStripToStart(floatingKeyboardBinding?.suggestionRecyclerView)
+            return
+        }
+        // The two panes mirror the same candidates but keep independent scroll positions.
+        splitInputs.values.forEach { scrollSuggestionStripToStart(it.binding.suggestionRecyclerView) }
+    }
+
     private fun updateMainCandidateStripAfterListUpdated() {
         assertMainThread("updateMainCandidateStripAfterListUpdated")
         if (isKeyboardFloatingMode == true && !floatingCandidateSurfaceActive) {
-            scrollSuggestionStripToStart(floatingKeyboardBinding?.suggestionRecyclerView)
+            scrollFloatingSuggestionStripsToStart()
             return
         }
         val binding = mainLayoutBinding ?: return
@@ -31692,7 +31701,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         assertMainThread("anchorActiveSuggestionStripStartForLeadingContent")
         measureDebugSection("IMEService.anchorActiveSuggestionStripStartForLeadingContent") {
             if (isKeyboardFloatingMode == true && !floatingCandidateSurfaceActive) {
-                scrollSuggestionStripToStart(floatingKeyboardBinding?.suggestionRecyclerView)
+                scrollFloatingSuggestionStripsToStart()
                 return@measureDebugSection
             }
             val binding = mainLayoutBinding ?: return@measureDebugSection
