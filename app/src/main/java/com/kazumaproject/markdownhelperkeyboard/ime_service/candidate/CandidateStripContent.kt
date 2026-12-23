@@ -10,12 +10,11 @@ sealed interface CandidateStripContent {
     data class Candidates(
         val candidates: List<Candidate>,
         val inlineSuggestionToggle: InlineSuggestionToggle? = null,
-        val pinnedReading: String? = null,
     ) : CandidateStripContent
 
-    /** Display only. The reading must never be selectable as a conversion result. */
-    data class PendingReading(
-        val reading: String,
+    /** Only the shortcut row is shared with idle input. The editor is still composing. */
+    data class AwaitingCandidates(
+        val shortcutItems: List<ShortcutType> = emptyList(),
         val inlineSuggestionToggle: InlineSuggestionToggle? = null,
     ) : CandidateStripContent
 

@@ -28,46 +28,37 @@ class CandidateStripContentResolverTest {
             zeroQueryCandidates = listOf(candidate("後続候補")),
         )
 
-        assertEquals(
-            CandidateStripContent.Empty,
-            CandidateStripContentResolver.resolve(state, awaitingCandidates = true)
-        )
         val toggle = InlineSuggestionToggle("自動入力")
         assertEquals(
-            CandidateStripContent.PendingReading("まえの", toggle),
-            CandidateStripContentResolver.resolve(
-                state.copy(inlineSuggestionToggle = toggle),
-                awaitingCandidates = true,
-                pinnedReading = "まえの",
-            )
+            CandidateStripContent.AwaitingCandidates(state.shortcutItems, toggle),
+            CandidateStripContentResolver.resolve(state.copy(inlineSuggestionToggle = toggle), awaitingCandidates = true)
         )
         assertEquals(
             CandidateStripContent.Candidates(state.candidates),
             CandidateStripContentResolver.resolve(state)
         )
-        val ready = state.copy(candidates = listOf(candidate("前の")), inlineSuggestionToggle = toggle)
-        assertEquals(
-            CandidateStripContent.Candidates(ready.candidates, toggle, pinnedReading = "まえの"),
-            CandidateStripContentResolver.resolve(ready, pinnedReading = "まえの")
-        )
+        for (hidden in listOf(
+            state.copy(shortcutToolbarVisible = false),
+            state.copy(shortcutToolbarIntegratedInSuggestion = false),
+            state.copy(shortcutItems = emptyList()),
+        )) {
+            assertEquals(
+                CandidateStripContent.AwaitingCandidates(),
+                CandidateStripContentResolver.resolve(hidden, awaitingCandidates = true)
+            )
+        }
         for (excluded in listOf(
             state.copy(tailEmpty = false),
             state.copy(symbolKeyboardShown = true),
             state.copy(editorTextSelected = true),
             state.copy(selectionActionsShown = true),
+            state.copy(inputStringEmpty = true, candidatesShown = false, candidates = emptyList()),
         )) {
             assertEquals(
                 CandidateStripContentResolver.resolve(excluded),
-                CandidateStripContentResolver.resolve(excluded, awaitingCandidates = true, pinnedReading = "まえの")
+                CandidateStripContentResolver.resolve(excluded, awaitingCandidates = true)
             )
         }
-        val custom = state.copy(customLayoutPickerShown = true, candidates = emptyList())
-        assertTrue(CandidateStripContentResolver.resolve(custom, awaitingCandidates = true)
-            is CandidateStripContent.CustomLayoutPicker)
-        assertEquals(
-            CandidateStripContent.PendingReading("まえの"),
-            CandidateStripContentResolver.resolve(custom, awaitingCandidates = true, pinnedReading = "まえの")
-        )
     }
 
     @Test

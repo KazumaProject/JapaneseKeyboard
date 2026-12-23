@@ -238,68 +238,79 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
-    fun overlappingEditsPinReadingAlongsideEachNewResultWithoutDelayingLiveConversion() {
+    fun eachEditShowsOnlyShortcutsUntilItsCandidatesArriveWithoutDelayingLiveConversion() {
         val mainView = mock(MainLayoutBinding::class.java)
         val (service, ic) = createHarness(EditText(context))
         ReflectionHelpers.setField(service, "isInputViewActive", true)
-        fun publish(reading: String, surface: String, pinned: Boolean) {
+        val shortcuts = listOf(ShortcutType.SETTINGS, ShortcutType.EMOJI)
+        ReflectionHelpers.setField(service, "shortcutTollbarVisibility", true)
+        ReflectionHelpers.setField(service, "shortcutToolbarIntegratedInSuggestion", true)
+        ReflectionHelpers.setField(service, "currentShortcutItems", shortcuts)
+        val waiting = CandidateStripContent.AwaitingCandidates(shortcuts)
+        fun publish(reading: String, surface: String) {
             applyLiveCandidate(service, reading, surface)
             val candidates = publishStripCandidates(service, reading, surface)
-            assertEquals(
-                CandidateStripContent.Candidates(candidates, pinnedReading = if (pinned) reading else null),
-                stripContent(service),
-            )
+            assertEquals(CandidateStripContent.Candidates(candidates), stripContent(service))
         }
 
         processInput(service, mainView, "て")
-        publish("て", "手", pinned = false)
+        assertEquals(waiting, stripContent(service))
+        publish("て", "手")
         processInput(service, mainView, "てす")
+        assertEquals(waiting, stripContent(service))
+        assertTrue(ReflectionHelpers.getField<List<Candidate>>(service, "currentCandidateStripCandidates").isEmpty())
+        assertTrue(ReflectionHelpers.getField<List<Candidate>>(service, "currentCandidateStripFullCandidates").isEmpty())
+        val superseded = refreshCoordinator(service).requests.value
         processInput(service, mainView, "てすと")
-        assertEquals(CandidateStripContent.PendingReading("てすと"), stripContent(service))
+        assertEquals(waiting, stripContent(service))
         assertEquals(listOf("手"), ic.setComposingTexts)
         assertEquals(1L, ReflectionHelpers.getField<Long>(service, "candidatePublishVersion"))
 
-        publish("てすと", "テスト", pinned = true)
+        publish("てすと", "テスト")
         val visible = stripContent(service)
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service, "restoreRawComposingTextAfterCandidateFailure",
+            ClassParameter.from(superseded.javaClass, superseded),
+        )
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
         assertEquals(visible, stripContent(service))
         assertEquals(listOf("手", "テスト"), ic.setComposingTexts)
 
-        // Even after a complete search and a pause, the next edit keeps the reading pinned.
+        // A pause must not leave the previous list available on the next edit.
         processInput(service, mainView, "てすとに")
-        assertEquals(CandidateStripContent.PendingReading("てすとに"), stripContent(service))
-        publish("てすとに", "テストに", pinned = true)
+        assertEquals(waiting, stripContent(service))
+        publish("てすとに", "テストに")
         assertEquals(listOf("手", "テスト", "テストに"), ic.setComposingTexts)
 
         // Deleting back to the same reading must wait for the current request's candidates.
         processInput(service, mainView, "てすとにゆ")
         processInput(service, mainView, "てすとに")
-        assertEquals(CandidateStripContent.PendingReading("てすとに"), stripContent(service))
-        publish("てすとに", "テスト二", pinned = true)
+        assertEquals(waiting, stripContent(service))
+        publish("てすとに", "テスト二")
     }
 
     @Test
-    fun spaceUnpinsReadingAndKeepsTheCurrentCandidates() {
+    fun spaceRejectsThePreviousListWhileWaitingAndUsesTheCurrentListWhenReady() {
         val mainView = mock(MainLayoutBinding::class.java)
         val (service, _) = createHarness(EditText(context))
         ReflectionHelpers.setField(service, "isInputViewActive", true)
-        processInput(service, mainView, "て")
-        processInput(service, mainView, "てす")
-        val visible = publishStripCandidates(service, "てす", "です")
-        assertEquals(CandidateStripContent.Candidates(visible, pinnedReading = "てす"), stripContent(service))
-
-        val candidates = ReflectionHelpers.callInstanceMethod<List<Candidate>>(
+        fun forSpace(items: List<Candidate>) = ReflectionHelpers.callInstanceMethod<List<Candidate>>(
             service, "candidatesForSpace",
             ClassParameter.from(String::class.java, "てす"),
-            ClassParameter.from(List::class.java, visible),
+            ClassParameter.from(List::class.java, items),
             ClassParameter.from(FloatingKeyboardLayoutBinding::class.java, null),
         )
-        assertEquals(visible, candidates)
+        processInput(service, mainView, "て")
+        val previous = publishStripCandidates(service, "て", "手")
+        processInput(service, mainView, "てす")
+        assertTrue(forSpace(previous).isEmpty())
+        val visible = publishStripCandidates(service, "てす", "です")
+        assertEquals(visible, forSpace(visible))
         assertEquals(CandidateStripContent.Candidates(visible), stripContent(service))
     }
 
     @Test
-    fun confirmingPinnedReadingStartsTheNextCompositionWithoutAPin() {
+    fun confirmingThenReenteringTheSameReadingWaitsForNewCandidates() {
         val mainView = mock(MainLayoutBinding::class.java)
         val edit = EditText(context)
         val (service, _) = createHarness(edit)
@@ -308,7 +319,7 @@ class CustomKeyboardLiveConversionComposingTest {
         processInput(service, mainView, "てす")
         applyLiveCandidate(service, "てす", "です")
         val visible = publishStripCandidates(service, "てす", "です")
-        assertEquals(CandidateStripContent.Candidates(visible, pinnedReading = "てす"), stripContent(service))
+        assertEquals(CandidateStripContent.Candidates(visible), stripContent(service))
 
         ReflectionHelpers.callInstanceMethod<Unit>(service, "finishInputEnterKey")
         assertEquals("", inputFlow(service).value)
@@ -316,6 +327,7 @@ class CustomKeyboardLiveConversionComposingTest {
         assertEquals(CandidateStripContent.Empty, stripContent(service))
 
         processInput(service, mainView, "てす")
+        assertEquals(CandidateStripContent.AwaitingCandidates(), stripContent(service))
         val next = publishStripCandidates(service, "てす", "テス")
         assertEquals(CandidateStripContent.Candidates(next), stripContent(service))
         processInput(service, mainView, "てすと")
@@ -324,14 +336,14 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
-    fun deletingAllInputClearsPinEvenWhenTheLastResultWasEmpty() {
+    fun deletingAllInputEndsTheWaitEvenWhenTheLastResultWasEmpty() {
         val mainView = mock(MainLayoutBinding::class.java)
         val (service, _) = createHarness(EditText(context))
         ReflectionHelpers.setField(service, "isInputViewActive", true)
         processInput(service, mainView, "て")
         processInput(service, mainView, "てす")
         publishStripCandidates(service, "てす", null)
-        assertEquals(CandidateStripContent.PendingReading("てす"), stripContent(service))
+        assertEquals(CandidateStripContent.AwaitingCandidates(), stripContent(service))
 
         processInput(service, mainView, "")
         assertEquals(CandidateShowFlag.Idle, refreshCoordinator(service).requests.value.flag)
@@ -341,7 +353,7 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
-    fun pendingReadingIsLimitedToSoftwareJapaneseInputAndSurvivesSearchFailure() {
+    fun awaitingCandidatesExcludesPasswordsAndSurvivesSearchFailure() {
         val mainView = mock(MainLayoutBinding::class.java)
         for (mode in listOf(
             TenKeyQWERTYMode.Default, TenKeyQWERTYMode.Sumire, TenKeyQWERTYMode.Custom,
@@ -356,19 +368,19 @@ class CustomKeyboardLiveConversionComposingTest {
             assertEquals(CandidateStripContent.Empty, stripContent(service))
             ReflectionHelpers.setField(service, "currentInputType", InputTypeForIME.Text)
             processInput(service, mainView, "てすと")
-            assertEquals(CandidateStripContent.PendingReading("てすと"), stripContent(service))
+            assertEquals(CandidateStripContent.AwaitingCandidates(), stripContent(service))
             val request = refreshCoordinator(service).requests.value
             ReflectionHelpers.callInstanceMethod<Unit>(
                 service, "restoreRawComposingTextAfterCandidateFailure",
                 ClassParameter.from(request.javaClass, request),
             )
             assertEquals(listOf("てすと"), ic.setComposingTexts)
-            assertEquals(CandidateStripContent.PendingReading("てすと"), stripContent(service))
+            assertEquals(CandidateStripContent.AwaitingCandidates(), stripContent(service))
         }
     }
 
     @Test
-    fun overlappingEditsWithoutLiveConversionKeepReadingAlongsideLateCandidates() {
+    fun overlappingEditsWithoutLiveConversionKeepTheReadingInTheEditorAndShowShortcutsUntilReady() {
         val mainView = mock(MainLayoutBinding::class.java)
         val edit = EditText(context)
         val (service, _) = createHarness(edit, liveConversion = false)
@@ -378,11 +390,14 @@ class CustomKeyboardLiveConversionComposingTest {
         ReflectionHelpers.setField(service, "currentShortcutItems", listOf(ShortcutType.SETTINGS))
         processInput(service, mainView, "て")
         processInput(service, mainView, "てす")
-        assertEquals(CandidateStripContent.PendingReading("てす"), stripContent(service))
+        val waiting = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
+        assertEquals(waiting, stripContent(service))
+        assertEquals("てす", edit.text.toString())
+        assertEquals(CandidateShowFlag.Updating, refreshCoordinator(service).requests.value.flag)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
-        assertEquals(CandidateStripContent.PendingReading("てす"), stripContent(service))
+        assertEquals(waiting, stripContent(service))
         val visible = publishStripCandidates(service, "てす", "です")
-        assertEquals(CandidateStripContent.Candidates(visible, pinnedReading = "てす"), stripContent(service))
+        assertEquals(CandidateStripContent.Candidates(visible), stripContent(service))
         assertEquals("てす", edit.text.toString())
         assertEquals(0, BaseInputConnection.getComposingSpanStart(edit.text))
         assertEquals(CandidateShowFlag.Updating, refreshCoordinator(service).requests.value.flag)

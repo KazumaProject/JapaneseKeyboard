@@ -1,14 +1,11 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.adapters
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -241,13 +238,11 @@ class SuggestionAdapter internal constructor(
     fun setKeyboardFont(snapshot: KeyboardFontSnapshot) {
         if (keyboardFontSnapshot == snapshot) return
         keyboardFontSnapshot = snapshot
-        refreshPinnedReadings()
         notifyDataSetChanged()
     }
 
     private fun applyKeyboardFont(holder: RecyclerView.ViewHolder) {
         when (holder) {
-            is PendingReadingViewHolder -> KeyboardFontApplicator.apply(holder.text, keyboardFontSnapshot)
             is SuggestionViewHolder -> {
                 KeyboardFontApplicator.apply(holder.text, keyboardFontSnapshot)
                 KeyboardFontApplicator.apply(holder.yomiText, keyboardFontSnapshot)
@@ -287,7 +282,6 @@ class SuggestionAdapter internal constructor(
         const val VIEW_TYPE_INLINE_TOGGLE = 9
         const val VIEW_TYPE_INLINE_SUGGESTION = 10
         const val VIEW_TYPE_ZERO_QUERY_TOGGLE = 11
-        private const val VIEW_TYPE_PENDING_READING = 12
 
         private val diffThreadIndex = AtomicInteger(0)
         private val diffExecutor: Executor = Executors.newFixedThreadPool(2) { runnable ->
@@ -303,7 +297,6 @@ class SuggestionAdapter internal constructor(
 
     internal enum class SuggestionDisplayItemKind {
         CandidateItem,
-        PendingReadingItem,
         SelectionActionItem,
         InlineSuggestionToggleItem,
         InlineSuggestionItem,
@@ -341,8 +334,6 @@ class SuggestionAdapter internal constructor(
     )
 
     private sealed class SuggestionDisplayItem {
-        data class PendingReadingItem(val content: CandidateStripContent.PendingReading) : SuggestionDisplayItem()
-
         data class CandidateItem(
             val candidate: Candidate,
             val candidateIndex: Int,
@@ -462,11 +453,22 @@ class SuggestionAdapter internal constructor(
 
     private var inlineSuggestionStripState = InlineSuggestionStripState()
     private val attachedRecyclerViews = IdentityHashMap<RecyclerView, InlineSuggestionItemDecoration>()
+    private val stripTouchGuards = IdentityHashMap<RecyclerView, StripTouchGuard>()
+    private var stripTransition = 0L
+
+    // A tap must finish on the same surface where it began, even for candidates → toolbar → candidates.
+    private inner class StripTouchGuard : RecyclerView.SimpleOnItemTouchListener() {
+        private var touchStart = 0L
+
+        override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) touchStart = stripTransition
+            return touchStart != stripTransition
+        }
+    }
+
     private val inlineScrollListeners = IdentityHashMap<RecyclerView, RecyclerView.OnScrollListener>()
     private val recyclerViewLayoutListeners =
         IdentityHashMap<RecyclerView, View.OnLayoutChangeListener>()
-    private val pinnedReadings = IdentityHashMap<RecyclerView, PinnedReading>()
-    private var insetReading: String? = null
     private val originalClipToPadding = IdentityHashMap<RecyclerView, Boolean>()
     private val originalRecyclerViewPadding = IdentityHashMap<RecyclerView, Rect>()
     private val inlineViewLayoutListeners = IdentityHashMap<View, View.OnLayoutChangeListener>()
@@ -528,7 +530,6 @@ class SuggestionAdapter internal constructor(
         sideCandidateRightToLeft = enabled && rightToLeft
         sideCandidateSpacingDp = spacing
         sideCandidateVerticalSpacingDp = verticalSpacing
-        if (insetReading != null) attachedRecyclerViews.keys.forEach(::updateCandidatePadding)
         val busy = attachedRecyclerViews.keys.firstOrNull { it.isComputingLayout }
         if (busy != null) busy.post { if (!released) notifyDataSetChanged() } else notifyDataSetChanged()
     }
@@ -652,7 +653,7 @@ class SuggestionAdapter internal constructor(
     fun release() {
         attachedRecyclerViews.keys.toList().forEach { recyclerView ->
             CandidateReadingViewport.release(recyclerView)
-            removePinnedReading(recyclerView)
+            stripTouchGuards.remove(recyclerView)?.let(recyclerView::removeOnItemTouchListener)
             detachInlineSuggestionViews(recyclerView)
             attachedRecyclerViews.remove(recyclerView)?.let(recyclerView::removeItemDecoration)
             inlineScrollListeners.remove(recyclerView)?.let(recyclerView::removeOnScrollListener)
@@ -692,7 +693,6 @@ class SuggestionAdapter internal constructor(
         }
         lastSubmittedDisplayItems = emptyList()
         currentContent = CandidateStripContent.Empty
-        insetReading = null
         clipboardBitmap = null
         onItemClickListener = null
         onItemLongClickListener = null
@@ -901,9 +901,6 @@ class SuggestionAdapter internal constructor(
                     // of removals and insertions to DiffUtil.
                     oldItem.candidateIndex == newItem.candidateIndex
 
-                oldItem is SuggestionDisplayItem.PendingReadingItem &&
-                        newItem is SuggestionDisplayItem.PendingReadingItem -> true
-
                 oldItem is SuggestionDisplayItem.SelectionActionItem &&
                         newItem is SuggestionDisplayItem.SelectionActionItem ->
                     oldItem.candidateIndex == newItem.candidateIndex
@@ -1078,13 +1075,10 @@ class SuggestionAdapter internal constructor(
                 inlineSuggestionStripState == inlineSuggestionState
             ) return
             val previousInlineViews = inlineSuggestionStripState.views
+            if (currentContent is CandidateStripContent.AwaitingCandidates ||
+                content is CandidateStripContent.AwaitingCandidates
+            ) stripTransition++
             currentContent = content
-            // Once results have shared the strip, keep the same width through later searches.
-            insetReading = when (content) {
-                is CandidateStripContent.Candidates -> content.pinnedReading
-                is CandidateStripContent.PendingReading -> content.reading.takeIf { insetReading != null }
-                else -> null
-            }
             inlineSuggestionStripState = inlineSuggestionState
             if (previousInlineViews.isNotEmpty()) {
                 val activeInlineViews = inlineSuggestionState.views
@@ -1180,7 +1174,7 @@ class SuggestionAdapter internal constructor(
             return true
         }
         return (content is CandidateStripContent.Candidates && items.isNotEmpty()) ||
-            content is CandidateStripContent.PendingReading ||
+            content is CandidateStripContent.AwaitingCandidates ||
             content is CandidateStripContent.EmptyState ||
             content is CandidateStripContent.ExpandedShortcutEntry
     }
@@ -1233,9 +1227,9 @@ class SuggestionAdapter internal constructor(
         }
         return when (val content = currentContent) {
             is CandidateStripContent.Candidates -> buildCandidateItems(content)
-            is CandidateStripContent.PendingReading -> buildList {
+            is CandidateStripContent.AwaitingCandidates -> buildList {
                 content.inlineSuggestionToggle?.let { add(SuggestionDisplayItem.InlineSuggestionToggleItem(it)) }
-                add(SuggestionDisplayItem.PendingReadingItem(content))
+                content.shortcutItems.forEach { add(SuggestionDisplayItem.ShortcutItem(it)) }
             }
             is CandidateStripContent.SelectionActions -> buildSelectionActionItems(content)
             is CandidateStripContent.ZeroQuerySuggestions -> buildZeroQueryItems(content)
@@ -1472,8 +1466,6 @@ class SuggestionAdapter internal constructor(
 
     private fun SuggestionDisplayItem.kind(): SuggestionDisplayItemKind =
         when (this) {
-            is SuggestionDisplayItem.PendingReadingItem -> SuggestionDisplayItemKind.PendingReadingItem
-
             is SuggestionDisplayItem.CandidateItem ->
                 SuggestionDisplayItemKind.CandidateItem
 
@@ -1606,9 +1598,6 @@ class SuggestionAdapter internal constructor(
         val textLayoutParams: ViewGroup.LayoutParams,
     )
 
-    // A separate view type keeps candidate click and long-press handlers out of the reading.
-    private class PendingReadingViewHolder(val text: MaterialTextView) : RecyclerView.ViewHolder(text)
-
     inner class SuggestionViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         val formulaView: FormulaView = itemView.findViewById(R.id.suggestion_item_formula_view)
         val text: MaterialTextView = itemView.findViewById(R.id.suggestion_item_text_view)
@@ -1698,7 +1687,6 @@ class SuggestionAdapter internal constructor(
 
     private fun viewTypeFor(item: SuggestionDisplayItem): Int {
         return when (item) {
-            is SuggestionDisplayItem.PendingReadingItem -> VIEW_TYPE_PENDING_READING
             is SuggestionDisplayItem.CandidateItem,
             is SuggestionDisplayItem.ZeroQueryNormalCandidateItem -> VIEW_TYPE_SUGGESTION
             SuggestionDisplayItem.ZeroQueryCloseItem -> VIEW_TYPE_ZERO_QUERY_CLOSE
@@ -1744,20 +1732,6 @@ class SuggestionAdapter internal constructor(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val isDynamicColorEnable = DynamicColors.isDynamicColorAvailable()
         return when (viewType % FLOATING_VIEW_TYPE_OFFSET) {
-            VIEW_TYPE_PENDING_READING -> PendingReadingViewHolder(MaterialTextView(parent.context).apply {
-                layoutParams = RecyclerView.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                setTextColor(ContextCompat.getColor(context, com.kazumaproject.core.R.color.main_text_color))
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                isSingleLine = true
-                // Retain the docked expand button's 42dp height and 6dp margin while hidden.
-                minimumHeight = (48 * resources.displayMetrics.density).toInt()
-                ellipsize = TextUtils.TruncateAt.START
-                val padding = (12 * resources.displayMetrics.density).toInt()
-                setPadding(padding, 0, padding, 0)
-            })
-
             VIEW_TYPE_EMPTY -> {
                 val emptyView = LayoutInflater.from(parent.context)
                     .inflate(R.layout.suggestion_quick_actions_item, parent, false)
@@ -1854,22 +1828,6 @@ class SuggestionAdapter internal constructor(
         restoreVerticalCandidate(holder)
         if (candidateTextColor == null) visitAppearanceViews(holder.itemView, capture = false)
         when (getItemViewType(position) % FLOATING_VIEW_TYPE_OFFSET) {
-            VIEW_TYPE_PENDING_READING -> {
-                val text = (holder as PendingReadingViewHolder).text
-                val content = (item as SuggestionDisplayItem.PendingReadingItem).content
-                applyCandidateItemBackground(text)
-                text.textSize = sideCandidateTextSizeSp()
-                candidateTextColor?.let { text.setTextColor(it) }
-                // Keep the strip height even while the right-hand side has no results.
-                val inInset = insetReading != null && !sideCandidateVerticalText
-                text.visibility = if (inInset) View.INVISIBLE else View.VISIBLE
-                text.text = if (inInset) null else content.reading
-                // Reserve the leading autofill toggle within the strip's measured width.
-                (text.layoutParams as ViewGroup.MarginLayoutParams).marginEnd =
-                    if (content.inlineSuggestionToggle == null) 0
-                    else (INLINE_SUGGESTION_TOGGLE_WIDTH_DP * text.resources.displayMetrics.density).toInt()
-            }
-
             VIEW_TYPE_EMPTY -> onBindQuickActionsViewHolder(
                 holder as QuickActionsViewHolder,
                 (item as SuggestionDisplayItem.QuickActionsItem).state,
@@ -2113,7 +2071,6 @@ class SuggestionAdapter internal constructor(
         fun dp(value: Int) = (value * density).toInt()
         val colors = floatingPanelColors ?: com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors.resolve(root.context)
         val ink = colors.text
-        if (holder is PendingReadingViewHolder) holder.text.setTextColor(ink)
         if (holder is ShortcutViewHolder || holder is ShortcutEntryViewHolder || holder is ZeroQueryToggleViewHolder) {
             if (holder is ZeroQueryToggleViewHolder) {
                 holder.divider.isVisible = false
@@ -2209,6 +2166,7 @@ class SuggestionAdapter internal constructor(
 
     override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
         super.onAttachedToRecyclerView(recyclerView)
+        stripTouchGuards[recyclerView] = StripTouchGuard().also(recyclerView::addOnItemTouchListener)
         attachedRecyclerViews[recyclerView] = InlineSuggestionItemDecoration(
             edgeSpacing = (4 * recyclerView.resources.displayMetrics.density).toInt(),
             itemSpacing = (4 * recyclerView.resources.displayMetrics.density).toInt(),
@@ -2226,9 +2184,6 @@ class SuggestionAdapter internal constructor(
             recyclerView.paddingBottom,
         )
         val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (insetReading != null) {
-                updateCandidatePadding(recyclerView)
-            }
             updateInlineSuggestionClipBounds(recyclerView)
         }
         recyclerViewLayoutListeners[recyclerView] = layoutListener
@@ -2238,7 +2193,7 @@ class SuggestionAdapter internal constructor(
 
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
         CandidateReadingViewport.release(recyclerView)
-        removePinnedReading(recyclerView)
+        stripTouchGuards.remove(recyclerView)?.let(recyclerView::removeOnItemTouchListener)
         detachInlineSuggestionViews(recyclerView)
         attachedRecyclerViews.remove(recyclerView)?.let(recyclerView::removeItemDecoration)
         inlineScrollListeners.remove(recyclerView)?.let(recyclerView::removeOnScrollListener)
@@ -2257,90 +2212,35 @@ class SuggestionAdapter internal constructor(
         horizontalPaddingPx: Int,
     ) {
         val safePadding = horizontalPaddingPx.coerceAtLeast(0)
-        val original = originalRecyclerViewPadding[recyclerView]
-        if (original == null) {
-            recyclerView.setPadding(safePadding, recyclerView.paddingTop, safePadding, recyclerView.paddingBottom)
-            return
-        }
-        original.left = safePadding
-        original.right = safePadding
-        updateCandidatePadding(recyclerView)
-    }
-
-    // The reading lives in the fixed left inset, outside the list's scrolling and click indices.
-    private inner class PinnedReading(val list: RecyclerView) : RecyclerView.SimpleOnItemTouchListener() {
-        private val gap = (8 * list.resources.displayMetrics.density).toInt()
-        private val divider = Paint()
-        val label = object : MaterialTextView(list.context) {
-            override fun onDraw(canvas: Canvas) {
-                super.onDraw(canvas)
-                val thickness = resources.displayMetrics.density
-                canvas.drawRect(width - thickness, height * 0.24f, width.toFloat(), height * 0.76f, divider)
-            }
-        }.apply {
-            isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.START
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setPadding(gap, 0, gap, 0)
-        }
-
-        fun bind(reading: String, base: Rect): Int {
-            val width = ((list.width - base.left - base.right) / 3).coerceAtLeast(0)
-            val height = (list.height - base.top - base.bottom).coerceAtLeast(0)
-            KeyboardFontApplicator.apply(label, keyboardFontSnapshot)
-            label.textSize = sideCandidateTextSizeSp()
-            label.setTextColor(candidateTextColor ?: ContextCompat.getColor(
-                list.context, com.kazumaproject.core.R.color.main_text_color
-            ))
-            divider.color = candidateDividerColor ?: label.currentTextColor
-            divider.alpha = 90
-            if (label.text != reading) label.text = reading
-            label.measure(
-                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-            )
-            label.layout(base.left, base.top, base.left + width, base.top + height)
-            return width
-        }
-
-        // A scrolled candidate can be clipped beneath the reading. Never forward that tap.
-        override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean =
-            e.actionMasked == MotionEvent.ACTION_DOWN && e.x < label.right
-    }
-
-    private fun removePinnedReading(list: RecyclerView) {
-        val pin = pinnedReadings.remove(list) ?: return
-        list.overlay.remove(pin.label)
-        list.removeOnItemTouchListener(pin)
-    }
-
-    private fun refreshPinnedReadings() {
-        pinnedReadings.keys.toList().forEach(::updateCandidatePadding)
-    }
-
-    private fun updateCandidatePadding(list: RecyclerView) {
-        val original = originalRecyclerViewPadding[list] ?: return
-        val reading = insetReading
-        val show = !reading.isNullOrEmpty() && !isInlineSuggestionStripShown() && !sideCandidateVerticalText
-        val inset = if (show) {
-            val pin = pinnedReadings.getOrPut(list) {
-                PinnedReading(list).also {
-                    list.overlay.add(it.label)
-                    list.addOnItemTouchListener(it)
+        val existing = originalRecyclerViewPadding[recyclerView]
+        if (existing != null) {
+            if (existing.left == safePadding && existing.right == safePadding) {
+                if (
+                    !isInlineSuggestionStripShown() &&
+                    (recyclerView.paddingLeft != safePadding || recyclerView.paddingRight != safePadding)
+                ) {
+                    recyclerView.setPadding(
+                        safePadding,
+                        existing.top,
+                        safePadding,
+                        existing.bottom,
+                    )
                 }
+                return
             }
-            pin.bind(reading, original)
-        } else {
-            removePinnedReading(list)
-            if (isInlineSuggestionStripShown() || sideCandidateVerticalText) return
-            0
+            val updated = Rect(safePadding, existing.top, safePadding, existing.bottom)
+            originalRecyclerViewPadding[recyclerView] = updated
+            if (!isInlineSuggestionStripShown()) {
+                recyclerView.setPadding(updated.left, updated.top, updated.right, updated.bottom)
+            }
+        } else if (recyclerView.paddingLeft != safePadding || recyclerView.paddingRight != safePadding) {
+            recyclerView.setPadding(
+                safePadding,
+                recyclerView.paddingTop,
+                safePadding,
+                recyclerView.paddingBottom,
+            )
         }
-        val clip = show || originalClipToPadding[list] == true
-        if (list.clipToPadding != clip) list.clipToPadding = clip
-        val left = original.left + inset
-        if (list.paddingLeft != left || list.paddingRight != original.right ||
-            list.paddingTop != original.top || list.paddingBottom != original.bottom
-        ) list.setPadding(left, original.top, original.right, original.bottom)
     }
 
     private fun updateInlineSuggestionRecyclerViews() {
@@ -2349,12 +2249,23 @@ class SuggestionAdapter internal constructor(
                 inlineSuggestionStripState.views.isNotEmpty()
         attachedRecyclerViews.forEach { (recyclerView, decoration) ->
             recyclerView.removeItemDecoration(decoration)
-            updateCandidatePadding(recyclerView)
             if (showInline) {
                 recyclerView.addItemDecoration(decoration)
                 recyclerView.setPadding(0, 0, 0, 0)
                 recyclerView.clipToPadding = true
                 recyclerView.post { updateInlineSuggestionClipBounds(recyclerView) }
+            } else {
+                if (!sideCandidateVerticalText) {
+                    originalRecyclerViewPadding[recyclerView]?.let { padding ->
+                        recyclerView.setPadding(
+                            padding.left,
+                            padding.top,
+                            padding.right,
+                            padding.bottom,
+                        )
+                    }
+                    recyclerView.clipToPadding = originalClipToPadding[recyclerView] ?: false
+                }
             }
         }
     }
@@ -2709,8 +2620,8 @@ class SuggestionAdapter internal constructor(
             val adapterPosition = holder.bindingAdapterPosition
             if (adapterPosition != RecyclerView.NO_POSITION) {
                 val currentItem = displayItems.getOrNull(adapterPosition)
-                if (currentItem is SuggestionDisplayItem.ShortcutItem) {
-                    onShortcutItemClickListener?.invoke(currentItem.shortcutType)
+                if (currentItem == item && lastSubmittedDisplayItems.getOrNull(adapterPosition) == item) {
+                    onShortcutItemClickListener?.invoke(item.shortcutType)
                 }
             }
         }
@@ -2753,7 +2664,6 @@ class SuggestionAdapter internal constructor(
     fun setCandidateTextSize(size: Float) {
         if (candidateTextSize == size) return
         candidateTextSize = size
-        refreshPinnedReadings()
         notifyItemRangeChanged(0, itemCount)
     }
 
@@ -2796,7 +2706,6 @@ class SuggestionAdapter internal constructor(
     fun setCandidateTextColor(color: Int?) {
         if (candidateTextColor == color) return
         candidateTextColor = color
-        refreshPinnedReadings()
         // 全アイテムを更新して色を反映させる
         notifyItemRangeChanged(0, itemCount)
     }
@@ -2826,7 +2735,6 @@ class SuggestionAdapter internal constructor(
         if (candidateDividerColor == color && candidateDividerVerticalMarginDp == verticalMarginDp) return
         candidateDividerColor = color
         candidateDividerVerticalMarginDp = verticalMarginDp
-        refreshPinnedReadings()
         notifyItemRangeChanged(0, itemCount)
     }
 

@@ -1115,7 +1115,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var currentCandidateStripCandidates: List<Candidate> = emptyList()
     private var currentCandidateStripFullCandidates: List<Candidate> = emptyList()
     private var currentCandidateStripInput: String? = null
-    private var pinnedReadingRevision = -1L
     private var candidatePublishVersion: Long = 0L
     private var currentFloatingSuggestionsInput: String? = null
     private var staleCandidatesAwaitingEditorBoundaryRefresh = false
@@ -1773,12 +1772,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentCandidateStripFullCandidates = fullCandidates
         currentCandidateStripInput =
             input.takeIf { candidates.isNotEmpty() || fullCandidates.isNotEmpty() }
-        if (currentCandidateStripInput == null) {
-            val request = candidateRefreshRequests.value
-            if (request.input == input && canPinCandidateReading(request)) {
-                pinnedReadingRevision = request.cancelRevision
-            }
-        }
         staleCandidatesAwaitingEditorBoundaryRefresh = false
         refreshCandidateStripContent(
             candidatesShown = commitInitialCandidates || shortcutToolbarHiddenForCandidates,
@@ -1788,7 +1781,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidatePublishVersion++
     }
 
-    private fun canPinCandidateReading(request: CandidateRefreshRequest): Boolean =
+    private fun canShowPendingToolbar(request: CandidateRefreshRequest): Boolean =
         isInputViewActive && request.flag == CandidateShowFlag.Updating &&
             currentInputModeForSession == InputMode.ModeJapanese &&
             !currentInputType.isPassword() && currentInputType !in numberTypes &&
@@ -1797,28 +1790,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !isFullCandidateViewVisible() && !isHenkan.get() && suggestionClickNum == 0 &&
             shouldApplyCandidateResult(request.input)
 
-    private fun pinCandidateReading(request: CandidateRefreshRequest, resultAlreadyPublished: Boolean = false) {
-        if (!canPinCandidateReading(request)) return
-        pinnedReadingRevision = request.cancelRevision
-        // Even a deletion back to the same text belongs to a new search. Never expose the
-        // previous list to clicks, the expanded view or Space while this request is pending.
-        if (!resultAlreadyPublished) {
-            currentCandidateStripInput = null
-            currentCandidateStripCandidates = emptyList()
-            currentCandidateStripFullCandidates = emptyList()
-        }
+    private fun showPendingToolbar(request: CandidateRefreshRequest) {
+        if (!canShowPendingToolbar(request)) return
+        // Invalidate clicks and Space immediately, including after deleting back to the same
+        // reading. RecyclerView draws only the final submission if results arrive in this frame.
+        currentCandidateStripInput = null
+        currentCandidateStripCandidates = emptyList()
+        currentCandidateStripFullCandidates = emptyList()
         refreshCandidateStripContent(candidatesShown = true)
-    }
-
-    private fun releaseReadingForConversion(input: String): List<Candidate>? {
-        val request = candidateRefreshRequests.value
-        if (pinnedReadingRevision != request.cancelRevision || request.input != input ||
-            !canPinCandidateReading(request)
-        ) return null
-        pinnedReadingRevision = -1L
-        if (currentCandidateStripInput != input || isDisplayedCandidateStaleForInput(input)) return emptyList()
-        refreshCandidateStripContent(candidatesShown = true)
-        return currentCandidateStripCandidates
     }
 
     private fun refreshCandidateStripContent(
@@ -1847,19 +1826,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
 
         val previousContent = currentCandidateStripContent
-        val request = candidateRefreshRequests.value
-        val pinnedReading = request.input.takeIf {
-            effectiveCandidatesShown && pinnedReadingRevision == request.cancelRevision &&
-                canPinCandidateReading(request)
-        }
-        val awaitingCandidates = pinnedReading != null && currentCandidateStripInput != pinnedReading
+        val awaitingCandidates = effectiveCandidatesShown && currentCandidateStripCandidates.isEmpty() &&
+            currentCandidateStripFullCandidates.isEmpty() && canShowPendingToolbar(candidateRefreshRequests.value)
         val content = resolveCandidateStripContent(
             candidates = currentCandidateStripCandidates,
             candidatesShown = effectiveCandidatesShown,
             includeZeroQuery = true,
             includeZeroQueryToggle = suggestionViewStatus.value,
             awaitingCandidates = awaitingCandidates,
-            pinnedReading = pinnedReading,
         )
         if (content is CandidateStripContent.ZeroQuerySuggestions) {
             zeroQueryVisible = true
@@ -2051,7 +2025,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         includeInlineSuggestionToggle: Boolean = true,
         includeZeroQueryToggle: Boolean = true,
         awaitingCandidates: Boolean = false,
-        pinnedReading: String? = null,
     ): CandidateStripContent {
         val state = buildCandidateStripInputState(
             candidates = candidates,
@@ -2066,7 +2039,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 state.copy(inlineSuggestionToggle = null)
             },
             awaitingCandidates = awaitingCandidates,
-            pinnedReading = pinnedReading,
         )
     }
 
@@ -3256,7 +3228,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun clearPreeditAndConversionState(extraBeforePublish: () -> Unit = {}) {
-        pinnedReadingRevision = -1L
         if (voiceSessionMutationDepth == 0) {
             notifyVoiceSessionOfUserEdit()
         }
@@ -10177,7 +10148,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun beginHenkan() {
-        pinnedReadingRevision = -1L
         if (voiceSessionMutationDepth == 0) {
             notifyVoiceSessionOfUserEdit()
         }
@@ -25916,7 +25886,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         displayInput: String,
         source: ZenzRequestSource = ZenzRequestSource.ManualConvertLongPress
     ) {
-        if (source == ZenzRequestSource.ManualConvertLongPress) releaseReadingForConversion(displayInput)
         if (source == ZenzRequestSource.ManualConvertLongPress && isNazunaRerankerActive()) {
             if (!isBunsetsuCursorMoveSessionActive()) {
                 performImmediateNazunaDeepConversion(displayInput)
@@ -29478,8 +29447,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 mainView.scaleX = 1f
                 mainView.scaleY = 1f
             } else if (isFullscreenButton &&
-                (currentCandidateStripContent is CandidateStripContent.PendingReading ||
-                    (currentCandidateStripContent as? CandidateStripContent.Candidates)?.pinnedReading != null)
+                (currentCandidateStripContent is CandidateStripContent.AwaitingCandidates ||
+                    (mainView.visibility == View.INVISIBLE && currentCandidateStripContent is CandidateStripContent.Candidates))
             ) {
                 // Keep the end slot stable while only the candidates change.
                 mainView.animate().withEndAction(null).cancel()
@@ -29654,25 +29623,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 return
             }
             showInitialEnglishCaseCandidates(string, mainView)
-            val previousRequest = candidateRefreshRequests.value
             val previousPublish = candidatePublishVersion
-            val keepReading = previousRequest.cancelRevision == pinnedReadingRevision ||
-                previousRequest.input != currentCandidateStripInput
             if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY) {
                 handleTenKeyQwertyInput(string)
             } else {
                 handleDefaultInput(string)
             }
-            // Once an edit overtakes the search, carry the reading through this composition.
+            // A cached result may already have been delivered synchronously on Main.immediate.
             val request = candidateRefreshRequests.value
-            if (keepReading && previousRequest.sessionId == request.sessionId &&
-                previousRequest.flag == CandidateShowFlag.Updating &&
-                previousRequest.input.isNotEmpty() && previousRequest.input != string && request.input == string
-            ) {
-                pinCandidateReading(request, candidatePublishVersion != previousPublish && currentCandidateStripInput == string)
+            if (request.input == string && candidatePublishVersion == previousPublish) {
+                showPendingToolbar(request)
             }
         } else {
-            pinnedReadingRevision = -1L
             deferredLiveComposingInput = null
             if (stringInTail.get().isNotEmpty()) {
                 if (!matchedEditorBoundary && !suppressEmptyInputTailComposingWrite) {
@@ -30109,7 +30071,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (shouldDeferComposingForLiveConversion(request.input)) {
             applyRawComposingFallback(request.input)
         }
-        if (candidateRefreshCoordinator.isCurrent(request)) pinCandidateReading(request)
+        if (candidateRefreshCoordinator.isCurrent(request)) showPendingToolbar(request)
     }
 
     private fun applyRawComposingFallback(input: String) {
@@ -39820,13 +39782,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         visible: List<Candidate>,
         floating: FloatingKeyboardLayoutBinding? = null,
     ): List<Candidate> {
-        val pending = releaseReadingForConversion(input) ?: return visible
-        if (pending.isEmpty() && !shouldUseBunsetsuCursorMoveSession() &&
+        if (currentCandidateStripContent !is CandidateStripContent.AwaitingCandidates ||
+            input != inputString.value
+        ) return visible
+        if (!shouldUseBunsetsuCursorMoveSession() &&
             !shouldBypassBunsetsuForVoiceOrKanjiSurface(input)
         ) {
             mainLayoutBinding?.let { launchDeferredSpaceConversion(it, input, candidatePublishVersion, floating) }
         }
-        return pending
+        return emptyList()
     }
 
     private fun handleSpaceKeyClick(
@@ -40028,7 +39992,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             val connection = currentInputConnection
                             if (insertStringEndWithN != insertString) customScreenCandidateResult.value = null
                             _inputString.value = insertStringEndWithN
-                            releaseReadingForConversion(insertStringEndWithN)
                             setComposingText(insertStringEndWithN + stringInTail.get(), 1)
                             scope.launch {
                                 val result = withTimeoutOrNull(2_000) {
@@ -40091,7 +40054,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flushedInput: String,
         priorPublishVersion: Long = candidatePublishVersion,
     ) {
-        releaseReadingForConversion(flushedInput)
         launchDeferredSpaceConversion(mainView, flushedInput, priorPublishVersion, floating = null)
     }
 

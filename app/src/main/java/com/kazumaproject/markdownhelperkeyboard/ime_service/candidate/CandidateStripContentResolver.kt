@@ -5,15 +5,17 @@ object CandidateStripContentResolver {
     fun resolve(
         state: CandidateStripInputState,
         awaitingCandidates: Boolean = false,
-        pinnedReading: String? = null,
     ): CandidateStripContent {
-        // Keep composing active. Clipboard, history and next-word actions are idle-only.
-        val canPin = state.candidatesShown &&
-            !state.inputStringEmpty && state.tailEmpty && !state.symbolKeyboardShown &&
-            !state.selectionActionsShown && !state.editorTextSelected
-        val showPending = canPin && awaitingCandidates
-        if (showPending && !pinnedReading.isNullOrEmpty()) {
-            return CandidateStripContent.PendingReading(pinnedReading, state.inlineSuggestionToggle)
+        if (awaitingCandidates && state.candidatesShown && !state.inputStringEmpty &&
+            state.tailEmpty && !state.symbolKeyboardShown && !state.selectionActionsShown &&
+            !state.editorTextSelected
+        ) {
+            return CandidateStripContent.AwaitingCandidates(
+                shortcutItems = if (state.shortcutToolbarVisible && state.shortcutToolbarIntegratedInSuggestion) {
+                    state.shortcutItems
+                } else emptyList(),
+                inlineSuggestionToggle = state.inlineSuggestionToggle,
+            )
         }
         if (shouldShowExpandedShortcutEntry(state)) {
             return CandidateStripContent.ExpandedShortcutEntry(
@@ -21,7 +23,7 @@ object CandidateStripContentResolver {
                 inlineSuggestionToggle = state.inlineSuggestionToggle,
             )
         }
-        if (!showPending && state.candidates.isNotEmpty()) {
+        if (state.candidates.isNotEmpty()) {
             if (state.selectionActionsShown) {
                 return CandidateStripContent.SelectionActions(
                     actions = state.candidates,
@@ -32,7 +34,6 @@ object CandidateStripContentResolver {
             return CandidateStripContent.Candidates(
                 candidates = state.candidates,
                 inlineSuggestionToggle = state.inlineSuggestionToggle,
-                pinnedReading = pinnedReading?.takeIf { canPin && it.isNotEmpty() },
             )
         }
         if (shouldShowZeroQuerySuggestions(state)) {

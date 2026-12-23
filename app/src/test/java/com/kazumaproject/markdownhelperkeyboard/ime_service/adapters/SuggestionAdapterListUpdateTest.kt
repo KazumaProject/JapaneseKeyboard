@@ -3,11 +3,9 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service.adapters
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
-import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
@@ -36,106 +34,78 @@ import java.util.concurrent.atomic.AtomicInteger
 class SuggestionAdapterListUpdateTest {
 
     @Test
-    fun pendingReadingReplacesCandidatesSynchronouslyWithoutOfferingACommitTarget() {
+    fun waitingReplacesStaleCandidatesSynchronouslyAndRestoresFirstCandidateAtIndexZero() {
         val executor = QueuedExecutor()
         val adapter = SuggestionAdapter(executor)
         val parent = FrameLayout(RuntimeEnvironment.getApplication())
-        val actions = mutableListOf<String>()
-        adapter.setOnItemClickListener { candidate, _ -> actions.add(candidate.string) }
-        adapter.setOnItemLongClickListener { candidate, _ -> actions.add(candidate.string) }
-        adapter.setCandidateTextSize(19f)
-        adapter.setCandidateTextColor(Color.BLUE)
+        val actions = mutableListOf<Pair<String, Int>>()
+        adapter.setOnItemClickListener { item, index -> actions.add(item.string to index) }
+        adapter.setOnItemLongClickListener { item, index -> actions.add(item.string to index) }
         adapter.submitContent(CandidateStripContent.Candidates(listOf(candidate("今日"))))
-        val candidateHolder = adapter.createViewHolder(parent, adapter.getItemViewType(0))
-        adapter.onBindViewHolder(candidateHolder, 0)
+        val holder = adapter.createViewHolder(parent, adapter.getItemViewType(0))
+        adapter.onBindViewHolder(holder, 0)
 
-        adapter.submitContent(CandidateStripContent.PendingReading("きょうは"))
-        candidateHolder.itemView.performClick()
-        candidateHolder.itemView.performLongClick()
-        val readingHolder = adapter.createViewHolder(parent, adapter.getItemViewType(0))
-        val text = readingHolder.itemView as TextView
-        adapter.onBindViewHolder(readingHolder, 0)
-        assertEquals("きょうは", text.text.toString())
-        assertEquals(Color.BLUE, text.currentTextColor)
-        assertEquals((candidateHolder as SuggestionAdapter.SuggestionViewHolder).text.textSize, text.textSize, 0.01f)
-        assertEquals(TextUtils.TruncateAt.START, text.ellipsize)
-        assertFalse(text.isClickable)
-        assertFalse(text.isLongClickable)
-        assertTrue(actions.isEmpty())
+        adapter.submitContent(CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS)))
+        assertEquals(1, adapter.itemCount)
+        assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(0))
         assertTrue(adapter.suggestions.isEmpty())
+        holder.itemView.performClick()
+        holder.itemView.performLongClick()
+        assertTrue(actions.isEmpty())
 
-        adapter.submitContent(CandidateStripContent.PendingReading("きょうははれ"))
-        adapter.onBindViewHolder(readingHolder, 0)
-        assertEquals("きょうははれ", text.text.toString())
-        adapter.submitContent(CandidateStripContent.Candidates(listOf(candidate("今日は晴れ"))))
-        adapter.onBindViewHolder(candidateHolder, 0)
-        candidateHolder.itemView.performClick()
-        candidateHolder.itemView.performLongClick()
-        assertEquals(listOf("今日は晴れ", "今日は晴れ"), actions)
+        adapter.submitContent(CandidateStripContent.AwaitingCandidates())
+        assertEquals(0, adapter.itemCount)
+        val results = listOf(candidate("今日は晴れ"), candidate("今日はハレ"))
+        adapter.submitContent(CandidateStripContent.Candidates(results))
+        assertEquals(results, adapter.suggestions)
+        assertEquals(2, adapter.itemCount)
+        adapter.onBindViewHolder(holder, 0)
+        holder.itemView.performClick()
+        holder.itemView.performLongClick()
+        assertEquals(listOf("今日は晴れ" to 0, "今日は晴れ" to 0), actions)
         assertEquals(0, executor.pendingTaskCount)
         adapter.release()
     }
 
     @Test
-    fun pinnedReadingReservesSpaceWithoutBecomingAnItemAndReleasesItOnExit() {
+    fun tapAcrossToolbarAndCandidateTransitionsIsCancelledEvenIfTheSameCandidatesReturn() {
         val adapter = SuggestionAdapter()
         val list = RecyclerView(RuntimeEnvironment.getApplication()).apply {
             layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
-            clipToPadding = false
-            setPadding(9, 2, 9, 3)
             this.adapter = adapter
             layout(0, 0, 618, 120)
         }
-        val results = listOf(candidate("今日は晴れ"), candidate("今日はハレ"))
-        val pinned = CandidateStripContent.Candidates(results, pinnedReading = "きょうははれ")
-        adapter.submitContent(pinned)
-        assertEquals(209, list.paddingLeft)
-        assertEquals(9, list.paddingRight)
-        assertTrue(list.clipToPadding)
-        assertEquals(results, adapter.suggestions)
-        assertEquals(2, adapter.itemCount)
-        val taps = mutableListOf<Int>()
-        adapter.setOnItemClickListener { _, index -> taps.add(index) }
-        val first = adapter.createViewHolder(list, adapter.getItemViewType(0))
-        adapter.onBindViewHolder(first, 0)
-        first.itemView.performClick()
-        assertEquals(listOf(0), taps)
-
-        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 30f, 60f, 0)
-        try {
-            assertTrue(list.onInterceptTouchEvent(down))
-        } finally {
-            down.recycle()
+        fun intercept(action: Int): Boolean {
+            val event = MotionEvent.obtain(0, 0, action, 30f, 60f, 0)
+            return try {
+                list.onInterceptTouchEvent(event)
+            } finally {
+                event.recycle()
+            }
         }
-        adapter.setBaseHorizontalPadding(list, 9)
-        assertEquals(209, list.paddingLeft)
-        list.layout(0, 0, 318, 120)
-        assertEquals(109, list.paddingLeft)
-        adapter.submitContent(CandidateStripContent.PendingReading("きょうははれる"))
-        assertEquals(109, list.paddingLeft)
-        assertTrue(adapter.suggestions.isEmpty())
-        val spacer = adapter.createViewHolder(list, adapter.getItemViewType(0))
-        adapter.onBindViewHolder(spacer, 0)
-        assertEquals(View.INVISIBLE, spacer.itemView.visibility)
-        assertFalse(spacer.itemView.performClick())
-        adapter.submitContent(pinned)
-        assertEquals(109, list.paddingLeft)
+        val results = CandidateStripContent.Candidates(listOf(candidate("今日")))
+        val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
+        adapter.submitContent(results)
+        assertFalse(intercept(MotionEvent.ACTION_DOWN))
+        adapter.submitContent(toolbar)
+        adapter.submitContent(results)
+        assertTrue(intercept(MotionEvent.ACTION_UP))
 
-        adapter.submitContent(pinned.copy(pinnedReading = null))
-        assertEquals(9, list.paddingLeft)
-        assertFalse(list.clipToPadding)
-        adapter.submitContent(pinned)
+        adapter.submitContent(toolbar)
+        assertFalse(intercept(MotionEvent.ACTION_DOWN))
+        assertFalse(intercept(MotionEvent.ACTION_UP))
+        assertFalse(intercept(MotionEvent.ACTION_DOWN))
+        adapter.submitContent(results)
+        assertTrue(intercept(MotionEvent.ACTION_UP))
         list.adapter = null
-        assertEquals(9, list.paddingLeft)
-        assertFalse(list.clipToPadding)
         adapter.release()
     }
 
     @Test
-    fun pendingReadingKeepsTheAutofillToggleAndYieldsToInlineSuggestions() {
+    fun waitingToolbarKeepsTheAutofillToggleAndYieldsToInlineSuggestions() {
         val adapter = SuggestionAdapter()
         val toggle = InlineSuggestionToggle("切替")
-        val content = CandidateStripContent.PendingReading("きょう", toggle)
+        val content = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS), toggle)
         val inline = InlineSuggestionStripState(
             views = listOf(View(RuntimeEnvironment.getApplication())),
             showInlineSuggestions = true,
@@ -151,7 +121,7 @@ class SuggestionAdapterListUpdateTest {
         assertEquals(2, adapter.itemCount)
         assertEquals(SuggestionAdapter.VIEW_TYPE_INLINE_TOGGLE, adapter.getItemViewType(0))
         assertEquals(
-            SuggestionAdapter.SuggestionDisplayItemKind.PendingReadingItem,
+            SuggestionAdapter.SuggestionDisplayItemKind.ShortcutItem,
             adapter.buildDisplayItemKindsForTesting().last(),
         )
         assertTrue(adapter.suggestions.isEmpty())
