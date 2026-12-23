@@ -271,8 +271,12 @@ internal object ChunkLatticeExtractor {
         val f: Int,
         val g: Int,
         val next: LocalState?,
+        val seq: Int,
     ) : Comparable<LocalState> {
-        override fun compareTo(other: LocalState): Int = (f + g).compareTo(other.f + other.g)
+        override fun compareTo(other: LocalState): Int {
+            val cmp = (f + g).compareTo(other.f + other.g)
+            return if (cmp != 0) cmp else seq.compareTo(other.seq)
+        }
     }
 
     /**
@@ -333,10 +337,11 @@ internal object ChunkLatticeExtractor {
 
         // 2. Local backward A* from `spanEnd` back to `spanStart`.
         val pq = PriorityQueue<LocalState>()
+        var seq = 0
         for (endNode in endNodes) {
             val f = localF[endNode] ?: continue
             val eosAdd = if (isFinalSpan) connectionMatrix.cost(endNode.r.toInt(), 0) else 0
-            pq.add(LocalState(node = endNode, f = f, g = eosAdd, next = null))
+            pq.add(LocalState(node = endNode, f = f, g = eosAdd, next = null, seq = seq++))
         }
 
         val targetLimit = if (allowTailPred) MAX_CANDIDATES_FINAL_TAIL_CHUNK else MAX_CANDIDATES_PER_CHUNK
@@ -372,7 +377,7 @@ internal object ChunkLatticeExtractor {
                 for (prev in prevs) {
                     val pf = localF[prev] ?: continue
                     val stepCost = connectionMatrix.cost(prev.r.toInt(), node.l.toInt()) + node.adjustedScore
-                    pq.add(LocalState(node = prev, f = pf, g = cur.g + stepCost, next = cur))
+                    pq.add(LocalState(node = prev, f = pf, g = cur.g + stepCost, next = cur, seq = seq++))
                 }
             }
         }

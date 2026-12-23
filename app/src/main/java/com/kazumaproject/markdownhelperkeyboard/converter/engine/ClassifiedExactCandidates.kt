@@ -48,6 +48,53 @@ internal object ClassifiedExactCandidates {
             systemNgramMatchedCandidates = result.systemNgramMatchedCandidates + merged.matched)
     }
 
+    fun mergePrecomputedMatches(
+        input: String,
+        candidates: List<Candidate>,
+        finalMatches: Map<String, Candidate>,
+        selectedNodeMatches: Set<String> = emptySet(),
+        candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
+        primaryCandidateCount: Int = candidates.size,
+    ): List<Candidate> = applyPrecomputedMatches(
+        input = input,
+        candidates = candidates,
+        finalMatches = finalMatches,
+        selectedNodeMatches = selectedNodeMatches,
+        candidateSegmentCollector = candidateSegmentCollector,
+        primaryCandidateCount = primaryCandidateCount,
+        systemNgramMatched = emptySet(),
+    ).candidates
+
+    fun mergePrecomputedMatches(
+        input: String,
+        result: BunsetsuCandidateResult,
+        finalMatches: Map<String, Candidate>,
+        selectedNodeMatches: Set<String> = emptySet(),
+        candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
+        primaryCandidateCount: Int = result.candidates.size,
+    ): BunsetsuCandidateResult {
+        val merged = applyPrecomputedMatches(
+            input = input,
+            candidates = result.candidates,
+            finalMatches = finalMatches,
+            selectedNodeMatches = selectedNodeMatches,
+            candidateSegmentCollector = candidateSegmentCollector,
+            primaryCandidateCount = primaryCandidateCount,
+            systemNgramMatched = result.systemNgramMatchedCandidates,
+        )
+        if (merged.candidates === result.candidates) return result
+        val patterns = if (merged.wholeInputSurfaces.isEmpty()) result.splitPatternByCandidateString else {
+            result.splitPatternByCandidateString.toMutableMap().apply {
+                merged.wholeInputSurfaces.forEach { put(it, emptyList()) }
+            }
+        }
+        return result.copy(
+            candidates = merged.candidates,
+            splitPatternByCandidateString = patterns,
+            systemNgramMatchedCandidates = result.systemNgramMatchedCandidates + merged.matched,
+        )
+    }
+
     private fun mergeCandidates(
         input: String,
         candidates: List<Candidate>,
@@ -124,9 +171,31 @@ internal object ClassifiedExactCandidates {
             }
         }
         val finalMatches = matches ?: return MergeResult(candidates)
+        return applyPrecomputedMatches(
+            input = input,
+            candidates = candidates,
+            finalMatches = finalMatches,
+            selectedNodeMatches = selectedNodeMatches ?: emptySet(),
+            candidateSegmentCollector = candidateSegmentCollector,
+            primaryCandidateCount = primaryCandidateCount,
+            systemNgramMatched = systemNgramMatched,
+        )
+    }
+
+    private fun applyPrecomputedMatches(
+        input: String,
+        candidates: List<Candidate>,
+        finalMatches: Map<String, Candidate>,
+        selectedNodeMatches: Set<String>,
+        candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
+        primaryCandidateCount: Int,
+        systemNgramMatched: Set<String>,
+    ): MergeResult {
         if (finalMatches.isEmpty()) return MergeResult(candidates)
         val matched = systemNgramMatched.toMutableSet()
-        selectedNodeMatches?.let { matched.addAll(it) }
+        if (selectedNodeMatches.isNotEmpty()) {
+            matched.addAll(selectedNodeMatches)
+        }
         val comparator = compareByDescending<Candidate> { it.standaloneUnigramMatched || it.string in matched }
             .thenBy { it.score }.thenBy { it.string }
         val bestExisting = HashMap<String, Int>()
