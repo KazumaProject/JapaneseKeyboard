@@ -410,6 +410,9 @@
     <string name="zero_query_toggle_visibility_summary_off">後続語は表示したまま、ショートカットへの切り替えアイコンを隠します</string>
     <string name="zero_query_toggle_show_empty_content_description">ショートカットツールバーを表示</string>
     <string name="zero_query_toggle_show_candidates_content_description">後続語候補を表示</string>
+    <string name="zero_query_include_particles_and_punctuation_title">助詞・句読点も候補に表示</string>
+    <string name="zero_query_include_particles_and_punctuation_summary_on">文字の確定後、文脈に応じた助詞（は・が・を等）や句読点（。・、等）も提案します</string>
+    <string name="zero_query_include_particles_and_punctuation_summary_off">単語・フレーズ・助数詞・絵文字のみを提案し、単体の助詞や句読点は表示しません</string>
     <string name="custom_zero_query_dictionary_title">カスタム後続語辞書</string>
     <string name="custom_zero_query_dictionary_summary">確定した文字のあとに表示する後続語候補を作成します</string>
     <string name="custom_zero_query_group_title">後続語候補</string>

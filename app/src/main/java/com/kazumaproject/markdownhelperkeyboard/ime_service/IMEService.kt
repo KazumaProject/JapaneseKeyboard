@@ -1023,6 +1023,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
     private var currentCandidateStripContent: CandidateStripContent = CandidateStripContent.Empty
     private var pendingZeroQueryKeyAfterCommit: String? = null
+    private var pendingZeroQueryChainedWordOnly: Boolean = false
+    private var pendingZeroQueryPunctuationOnly: Boolean = false
+    private var lastZeroQueryCommittedKey: String? = null
+    private var lastZeroQueryCommittedAtMs: Long = 0L
+    private var activeZeroQueryTriggerKey: String? = null
+    private var activeZeroQueryPreviousKey: String? = null
+    private var activeZeroQueryWordOnly: Boolean = false
+    private var activeZeroQueryPunctuationOnly: Boolean = false
+    private var lastZeroQueryConnectionIdentity: Int = 0
+    private var zeroQueryChainDepth: Int = 0
     private var zeroQueryCandidates: List<Candidate> = emptyList()
     private var zeroQueryVisible: Boolean = false
     private var zeroQuerySelectionUpdateSuppressCount: Int = 0
@@ -1243,8 +1253,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY,
         AppPreference.STABILIZE_CANDIDATE_STRIP_HEIGHT_KEY,
         AppPreference.CANDIDATE_FULLSCREEN_BUTTON_VISIBILITY_KEY,
+        AppPreference.ZERO_QUERY_SUGGESTION_KEY,
         AppPreference.ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY,
         AppPreference.ZERO_QUERY_TOGGLE_VISIBILITY_KEY,
+        AppPreference.ZERO_QUERY_INCLUDE_PARTICLES_AND_PUNCTUATION_KEY,
         AppPreference.FLICK_SENSITIVITY_KEY,
         AppPreference.FLICK_THRESHOLD_SHAPE_KEY,
         AppPreference.TFBI_DIAGONAL_RECOGNITION_MODE_KEY,
@@ -2061,6 +2073,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun rememberZeroQueryKeyAfterCommit(committedText: String) {
         if (committedText.isBlank()) return
         pendingZeroQueryKeyAfterCommit = committedText
+        pendingZeroQueryChainedWordOnly = false
+        pendingZeroQueryPunctuationOnly = false
+        zeroQueryChainDepth = 0
     }
 
     private fun cancelZeroQueryLookup() {
@@ -2080,6 +2095,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun clearZeroQueryCommittedContext() {
+        lastZeroQueryCommittedKey = null
+        lastZeroQueryCommittedAtMs = 0L
+        activeZeroQueryTriggerKey = null
+        activeZeroQueryPreviousKey = null
+        activeZeroQueryWordOnly = false
+        activeZeroQueryPunctuationOnly = false
+        lastZeroQueryConnectionIdentity = 0
+        zeroQueryChainDepth = 0
+    }
+
     private fun clearZeroQueryAllState(refresh: Boolean = true) {
         val changed = pendingZeroQueryKeyAfterCommit != null ||
             zeroQueryVisible ||
@@ -2087,6 +2113,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             zeroQuerySelectionUpdateSuppressCount != 0
         cancelZeroQueryLookup()
         pendingZeroQueryKeyAfterCommit = null
+        pendingZeroQueryChainedWordOnly = false
+        pendingZeroQueryPunctuationOnly = false
+        activeZeroQueryTriggerKey = null
+        activeZeroQueryPreviousKey = null
+        activeZeroQueryWordOnly = false
+        activeZeroQueryPunctuationOnly = false
+        zeroQueryChainDepth = 0
         zeroQueryVisible = false
         zeroQueryCandidates = emptyList()
         zeroQuerySelectionUpdateSuppressCount = 0
@@ -2097,6 +2130,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun invalidateZeroQueryForEditorMutation() {
         editorMutationRevision.advance()
+        clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = true)
     }
 
@@ -2105,6 +2139,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         zeroQueryDisplayAsNormalCandidate = normalStyle
         zeroQueryToggleEnabled = toggleEnabled
         return changed
+    }
+
+    private fun updateZeroQueryParticlesAndPunctuationPreference(include: Boolean) {
+        if (zeroQueryIncludeParticlesAndPunctuation == include) return
+        zeroQueryIncludeParticlesAndPunctuation = include
+        if (!zeroQuerySuggestionPreference) return
+        val activeTrigger = activeZeroQueryTriggerKey
+        if (isInputViewActive && activeTrigger != null && currentInputConnection != null) {
+            pendingZeroQueryKeyAfterCommit = activeTrigger
+            pendingZeroQueryChainedWordOnly = activeZeroQueryWordOnly
+            pendingZeroQueryPunctuationOnly = activeZeroQueryPunctuationOnly
+            consumePendingZeroQueryAfterCommit(expectSelectionEcho = false)
+        } else if (!include && zeroQueryCandidates.isNotEmpty()) {
+            val filtered = zeroQueryCandidates.filterNot {
+                com.kazumaproject.markdownhelperkeyboard.zeroquery.isStandaloneParticleOrPunctuation(it.string)
+            }
+            if (filtered.isEmpty()) {
+                clearZeroQueryShownState(refresh = true)
+            } else if (filtered.size != zeroQueryCandidates.size) {
+                zeroQueryCandidates = filtered
+                if (isInputViewActive) refreshCandidateStripContent()
+            }
+        }
     }
 
     private fun toggleZeroQueryVisibility() {
@@ -2184,33 +2241,92 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun consumePendingZeroQueryAfterCommit() {
+        consumePendingZeroQueryAfterCommit(expectSelectionEcho = true)
+    }
+
+    private fun consumePendingZeroQueryAfterCommit(expectSelectionEcho: Boolean) {
         val key = pendingZeroQueryKeyAfterCommit ?: return
+        val chainedWordOnly = pendingZeroQueryChainedWordOnly
+        val chainedPunctuationOnly = pendingZeroQueryPunctuationOnly
         pendingZeroQueryKeyAfterCommit = null
+        pendingZeroQueryChainedWordOnly = false
+        pendingZeroQueryPunctuationOnly = false
         cancelZeroQueryLookup()
 
         if (!canShowZeroQueryAfterCommit(key)) {
+            val conn = currentInputConnection
+            if (
+                expectSelectionEcho &&
+                conn != null &&
+                stringInTail.get().isNotEmpty() &&
+                !isCurrentInputTypePasswordOrEmailForZeroQuery()
+            ) {
+                lastZeroQueryCommittedKey = key
+                lastZeroQueryCommittedAtMs = System.currentTimeMillis()
+                lastZeroQueryConnectionIdentity = System.identityHashCode(conn)
+            }
             clearZeroQueryShownState(refresh = true)
             return
         }
 
-        val includeExisting = currentInputModeForSession == InputMode.ModeJapanese || key.isZeroQueryNumberKey()
-        val includeEnglish = currentInputModeForSession != InputMode.ModeNumber && predictionConfig.englishPredictionEnabled
+        val expectedInputMode = currentInputModeForSession
+        val includeExisting = expectedInputMode == InputMode.ModeJapanese || key.isZeroQueryNumberKey()
+        val includeEnglish = !chainedWordOnly &&
+            !chainedPunctuationOnly &&
+            expectedInputMode != InputMode.ModeNumber &&
+            predictionConfig.englishPredictionEnabled
+        val includeParticlesAndPunctuation = zeroQueryIncludeParticlesAndPunctuation
         val revision = editorMutationRevision.current()
         val connection = currentInputConnection ?: return
+        val connectionRef = java.lang.ref.WeakReference(connection)
+        val connIdentity = System.identityHashCode(connection)
+        val nowMs = System.currentTimeMillis()
+        val previousKey = if (!expectSelectionEcho && activeZeroQueryTriggerKey == key) {
+            extractClauseBeforeCommittedKeyOnMain(connection, key) ?: activeZeroQueryPreviousKey
+        } else {
+            val prevFromHistory = if (
+                connIdentity == lastZeroQueryConnectionIdentity &&
+                nowMs - lastZeroQueryCommittedAtMs <= BIGRAM_CONTEXT_WINDOW_MS
+            ) {
+                lastZeroQueryCommittedKey
+            } else {
+                null
+            }
+            extractClauseBeforeCommittedKeyOnMain(connection, key) ?: prevFromHistory
+        }
+        if (expectSelectionEcho) {
+            lastZeroQueryCommittedKey = key
+            lastZeroQueryCommittedAtMs = nowMs
+            lastZeroQueryConnectionIdentity = connIdentity
+        }
+        activeZeroQueryTriggerKey = key
+        activeZeroQueryPreviousKey = previousKey
+        activeZeroQueryWordOnly = chainedWordOnly
+        activeZeroQueryPunctuationOnly = chainedPunctuationOnly
+
         val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
         val allowLearnedBigram = learnedRepositoryForSuggestion() != null
         val activeLearningStrength = learningStrength
-        // The editor can report the commit before the lookup returns.
-        zeroQuerySelectionUpdateSuppressCount = 1
+        // Local dictionary editors and live preference re-queries do not emit IPC commit selection echoes.
+        if (expectSelectionEcho && dictionaryInputConnection == null) {
+            zeroQuerySelectionUpdateSuppressCount =
+                (zeroQuerySelectionUpdateSuppressCount + 1).coerceAtMost(2)
+        }
         zeroQueryLookupJob = scope.launch {
             val candidates = withContext(Dispatchers.IO) {
                 val existing = if (includeExisting) {
                     zeroQueryLookupUseCase.lookup(
                         key = key,
+                        previousKey = previousKey,
                         allowLearnedBigram = allowLearnedBigram,
+                        wordOnly = chainedWordOnly,
+                        includeParticlesAndPunctuation = includeParticlesAndPunctuation,
+                        punctuationOnly = chainedPunctuationOnly,
                         learningStrength = activeLearningStrength,
                     ).filterNot { candidate ->
-                        NgWordMatcher.matchesAny(key, candidate.string, ngWords)
+                        NgWordMatcher.matchesAny(key, candidate.string, ngWords) ||
+                            (!previousKey.isNullOrEmpty() &&
+                                NgWordMatcher.matchesAny(previousKey + key, candidate.string, ngWords))
                     }
                 } else {
                     emptyList()
@@ -2232,7 +2348,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 .filter { it.string.isNotBlank() }
                 .distinctBy { it.string }
 
-            if (!canShowZeroQueryAfterCommit(key) || currentInputConnection !== connection ||
+            if (kotlinx.coroutines.currentCoroutineContext()[Job]?.isActive != true) {
+                return@launch
+            }
+            val expectedConnection = connectionRef.get()
+            if (!canShowZeroQueryAfterCommit(key) ||
+                currentInputModeForSession != expectedInputMode ||
+                activeZeroQueryTriggerKey != key ||
+                zeroQueryIncludeParticlesAndPunctuation != includeParticlesAndPunctuation ||
+                expectedConnection == null ||
+                currentInputConnection !== expectedConnection ||
                 !editorMutationRevision.isCurrent(revision)
             ) {
                 clearZeroQueryShownState(refresh = true)
@@ -2268,12 +2393,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 stringInTail.get().isEmpty() &&
                 !editorTextSelected &&
                 newSelStart == newSelEnd
-        if (zeroQuerySelectionUpdateSuppressCount > 0 && inputAndSelectionAreEmpty) {
+        val isForwardOrSameCommitEcho = oldSelStart < 0 || newSelStart >= oldSelStart
+        if (
+            zeroQuerySelectionUpdateSuppressCount > 0 &&
+            inputAndSelectionAreEmpty &&
+            isForwardOrSameCommitEcho
+        ) {
             zeroQuerySelectionUpdateSuppressCount -= 1
             return
         }
 
         val cursorMoved = oldSelStart != newSelStart || oldSelEnd != newSelEnd
+        if (editorTextSelected || newSelStart != newSelEnd || cursorMoved) {
+            clearZeroQueryCommittedContext()
+        }
         if (
             editorTextSelected ||
             newSelStart != newSelEnd ||
@@ -2290,11 +2423,146 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             clearZeroQueryAllState(refresh = true)
             return
         }
-        val committed = commitText(candidate.commitText, 1)
+        val prevTrigger = activeZeroQueryTriggerKey
+        val nextChainDepth = zeroQueryChainDepth + 1
+        val unconsumedSuppressCount = zeroQuerySelectionUpdateSuppressCount
+        val committedText = candidate.commitText
+        val committed = commitText(committedText, 1)
         if (committed) {
             clearPendingReconversionEntry()
         }
-        clearZeroQueryAllState(refresh = true)
+        // Synchronously restore the candidate strip first so empty/terminal chains never flicker.
+        clearZeroQueryShownState(refresh = true)
+
+        if (!committed) {
+            clearZeroQueryAllState(refresh = false)
+            return
+        }
+
+        recordZeroQueryTapBigramIfAllowed(prevTrigger, candidate.string)
+
+        if (
+            nextChainDepth <= MAX_ZERO_QUERY_CHAIN_DEPTH &&
+            shouldChainAfterZeroQueryCommit(committedText, prevTrigger)
+        ) {
+            lastZeroQueryCommittedKey = prevTrigger
+            lastZeroQueryCommittedAtMs = System.currentTimeMillis()
+            lastZeroQueryConnectionIdentity = System.identityHashCode(currentInputConnection)
+            zeroQuerySelectionUpdateSuppressCount = unconsumedSuppressCount
+            pendingZeroQueryKeyAfterCommit = committedText
+            pendingZeroQueryChainedWordOnly = true
+            pendingZeroQueryPunctuationOnly = false
+            zeroQueryChainDepth = nextChainDepth
+            consumePendingZeroQueryAfterCommit()
+        } else if (
+            zeroQueryIncludeParticlesAndPunctuation &&
+            dictionaryInputConnection == null &&
+            nextChainDepth <= MAX_ZERO_QUERY_CHAIN_DEPTH + 1 &&
+            shouldOfferTerminalPunctuationAfterZeroQueryCommit(committedText)
+        ) {
+            lastZeroQueryCommittedKey = prevTrigger
+            lastZeroQueryCommittedAtMs = System.currentTimeMillis()
+            lastZeroQueryConnectionIdentity = System.identityHashCode(currentInputConnection)
+            zeroQuerySelectionUpdateSuppressCount = unconsumedSuppressCount
+            pendingZeroQueryKeyAfterCommit = committedText
+            pendingZeroQueryChainedWordOnly = false
+            pendingZeroQueryPunctuationOnly = true
+            zeroQueryChainDepth = nextChainDepth
+            consumePendingZeroQueryAfterCommit()
+        } else {
+            clearZeroQueryCommittedContext()
+            clearZeroQueryAllState(refresh = false)
+        }
+    }
+
+    private fun extractClauseBeforeCommittedKeyOnMain(
+        connection: InputConnection,
+        committedKey: String,
+    ): String? {
+        if (committedKey.isEmpty() || committedKey.length >= 16) return null
+        val before = runCatching {
+            connection.getTextBeforeCursor(committedKey.length + 14, 0)?.toString()
+        }.getOrNull() ?: return null
+        if (!before.endsWith(committedKey) || before.length <= committedKey.length) {
+            return null
+        }
+        val prefix = before.substring(0, before.length - committedKey.length)
+        val lastBoundary = prefix.indexOfLast { ch ->
+            ch == '。' || ch == '、' || ch == '！' || ch == '？' ||
+                ch == '!' || ch == '?' || ch == '\n' || ch == '\r' ||
+                ch == '「' || ch == '」' || ch == '（' || ch == '）'
+        }
+        val clause = if (lastBoundary >= 0) prefix.substring(lastBoundary + 1) else prefix
+        val trimmedClause = clause.trim()
+        if (trimmedClause.isEmpty()) return null
+        if (trimmedClause.length <= 12) return trimmedClause
+        var sliceStart = trimmedClause.length - 12
+        if (trimmedClause[sliceStart].isLowSurrogate()) {
+            sliceStart += 1
+        }
+        return trimmedClause.substring(sliceStart).takeIf { it.isNotEmpty() }
+    }
+
+    private fun shouldChainAfterZeroQueryCommit(
+        committedText: String,
+        previousTrigger: String?,
+    ): Boolean {
+        val trimmed = committedText.trim()
+        if (trimmed.isEmpty() || trimmed == previousTrigger) return false
+        // English leading-space phrase continuations (` commitText = " ..."`), pure symbols/emoji,
+        // and sentence-ending polite predicates stop the chain cleanly.
+        if (committedText.startsWith(" ")) return false
+        if (!com.kazumaproject.markdownhelperkeyboard.zeroquery.isWordLikeZeroQueryValue(trimmed)) {
+            return false
+        }
+        val lastChar = trimmed.last()
+        if (lastChar == '。' || lastChar == '、' || lastChar == '！' || lastChar == '？' ||
+            lastChar == '!' || lastChar == '?'
+        ) {
+            return false
+        }
+        if (ZERO_QUERY_TERMINAL_PREDICATES.any { suffix -> trimmed.endsWith(suffix) }) {
+            return false
+        }
+        return true
+    }
+
+    private fun shouldOfferTerminalPunctuationAfterZeroQueryCommit(committedText: String): Boolean {
+        val trimmed = committedText.trim()
+        if (trimmed.isEmpty() || committedText.startsWith(" ")) return false
+        return ZERO_QUERY_TERMINAL_PREDICATES.any { suffix -> trimmed.endsWith(suffix) }
+    }
+
+    private fun recordZeroQueryTapBigramIfAllowed(prevTrigger: String?, selectedSurface: String) {
+        val trimmedSurface = selectedSurface.trim()
+        if (trimmedSurface in setOf("。", "！", "？", "!", "?")) {
+            lastCommittedTokenForBigram = null
+            lastCommittedTokenForBigramAtMs = 0L
+            lastCommittedBigramConnectionIdentity = 0
+            return
+        }
+        if (prevTrigger.isNullOrBlank() || trimmedSurface.isEmpty()) return
+        if (
+            !com.kazumaproject.markdownhelperkeyboard.zeroquery.isWordLikeZeroQueryValue(prevTrigger) ||
+            !com.kazumaproject.markdownhelperkeyboard.zeroquery.isWordLikeZeroQueryValue(trimmedSurface)
+        ) {
+            return
+        }
+        if (!isLearningWriteEnabled() || !::learnBigramRepository.isInitialized) return
+        val nowMs = System.currentTimeMillis()
+        lastCommittedTokenForBigram = trimmedSurface
+        lastCommittedTokenForBigramAtMs = nowMs
+        lastCommittedBigramConnectionIdentity = System.identityHashCode(currentInputConnection)
+        val transition = LearnBigramRepository.Transition(
+            prevOut = prevTrigger,
+            nextInput = "",
+            nextOut = trimmedSurface,
+        )
+        ioScope.launch {
+            runCatching {
+                learnBigramRepository.recordBigrams(listOf(transition), nowMs = nowMs)
+            }
+        }
     }
 
     private suspend fun updateFloatingCandidatesOnMain(
@@ -3117,6 +3385,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var zeroQuerySuggestionPreference: Boolean = false
     private var zeroQueryDisplayAsNormalCandidate: Boolean = true
     private var zeroQueryToggleEnabled: Boolean = true
+    private var zeroQueryIncludeParticlesAndPunctuation: Boolean = true
     private var hankakuPreference: Boolean? = false
     private var customDirectModeSpaceHankakuPreference: Boolean = true
     private var isLiveConversionEnable: Boolean? = false
@@ -6245,11 +6514,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             appPreference.candidate_fullscreen_button_visibility_preference
         )
 
+        zeroQuerySuggestionPreference = appPreference.zero_query_suggestion_preference
         val zeroQueryDisplayChanged = updateZeroQueryDisplayPreferences(
             appPreference.zero_query_display_as_normal_candidate_preference,
             appPreference.zero_query_toggle_visibility_preference,
         )
-        if (zeroQueryDisplayChanged && isInputViewActive && zeroQueryCandidates.isNotEmpty()) {
+        updateZeroQueryParticlesAndPunctuationPreference(
+            appPreference.zero_query_include_particles_and_punctuation_preference
+        )
+        if (!zeroQuerySuggestionPreference) {
+            clearZeroQueryCommittedContext()
+            clearZeroQueryAllState(refresh = true)
+            zeroQueryProviderHolder.release()
+        } else if (zeroQueryDisplayChanged && isInputViewActive && zeroQueryCandidates.isNotEmpty()) {
             refreshCandidateStripContent()
         }
 
@@ -6581,8 +6858,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             preferences.zeroQueryDisplayAsNormalCandidate,
             preferences.zeroQueryToggleEnabled,
         )
+        updateZeroQueryParticlesAndPunctuationPreference(
+            preferences.zeroQueryIncludeParticlesAndPunctuation
+        )
         if (!zeroQuerySuggestionPreference) {
+            clearZeroQueryCommittedContext()
             clearZeroQueryAllState(refresh = true)
+            zeroQueryProviderHolder.release()
         } else if (zeroQueryDisplayModeChanged && zeroQueryCandidates.isNotEmpty()) {
             refreshCandidateStripContent()
         }
@@ -9248,6 +9530,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             runCatching { clipboardHistoryRepository.clearThumbnailCache() }
         }
         if (!isInputViewActive) {
+            zeroQueryProviderHolder.release()
             withContext(Dispatchers.Main.immediate) {
                 if (!isInputViewActive && !isClipboardUiCurrentlyOpen()) {
                     clipboardItemsLoadJob?.cancel()
@@ -9307,6 +9590,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         idlePrewarmJob = null
         flickTypoPrewarmJob?.cancel()
         flickTypoPrewarmJob = null
+        clearZeroQueryCommittedContext()
+        clearZeroQueryAllState(refresh = false)
+        zeroQueryProviderHolder.release()
         scope.cancel()
         ioScope.cancel()
         if (::englishEngine.isInitialized) {
@@ -9614,6 +9900,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidateFullscreenButtonVisibility = true
         zeroQueryDisplayAsNormalCandidate = true
         zeroQueryToggleEnabled = true
+        zeroQueryIncludeParticlesAndPunctuation = true
         dockedCandidateHeightStabilized = false
         isTablet = null
         isNgWordEnable = null
@@ -38283,6 +38570,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastCommittedTokenForBigram = null
         lastCommittedTokenForBigramAtMs = 0L
         lastCommittedBigramConnectionIdentity = 0
+        clearZeroQueryCommittedContext()
     }
 
     private suspend fun resolveBigramContextBonusesIfEnabled(
@@ -42330,3 +42618,32 @@ internal fun shouldRefreshCandidatesAfterEnglishGrammarWarmup(
         char.isLetter() && Character.UnicodeScript.of(char.code) == Character.UnicodeScript.LATIN
     }
 }
+
+private const val MAX_ZERO_QUERY_CHAIN_DEPTH = 4
+
+private val ZERO_QUERY_TERMINAL_PREDICATES: List<String> = listOf(
+    "です",
+    "でした",
+    "ます",
+    "ました",
+    "ません",
+    "ませんでした",
+    "ください",
+    "下さい",
+    "くださいませ",
+    "ございます",
+    "ございました",
+    "いたします",
+    "いたしました",
+    "致します",
+    "致しました",
+    "申し上げます",
+    "でしょうか",
+    "ですか",
+    "ますか",
+    "ですね",
+    "ますね",
+    "ですよ",
+    "ますよ",
+    "なさい",
+)
