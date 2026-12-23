@@ -59,6 +59,14 @@ class LiteApkTest(unittest.TestCase):
                 'zstd',
             )
 
+    def test_converter_native_library_is_allowed_in_lite(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            lite_apk.verify_apk(self.fixture(directory, extra='lib/arm64-v8a/libconverter_native.so'))
+            lite_apk.verify_apk(
+                self.fixture(directory, compression='zstd', extra='lib/arm64-v8a/libconverter_native.so'),
+                'zstd',
+            )
+
     def test_valid_zstandard_packaging_passes(self):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             lite_apk.verify_apk(self.fixture(directory, compression='zstd'), 'zstd')

@@ -1,11 +1,14 @@
 #pragma once
 
+#include "bundle_native.h"
 #include "converter_native.h"
 #include "louds_native.h"
 #include "system_ngram_native.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -136,6 +139,8 @@ struct SessionChunkLatticeResult {
     // Flat dictionary category ordinals per chunk candidate (size = total_cands + 1 if non-empty)
     std::vector<int32_t> cand_cat_offsets;
     std::vector<int32_t> cand_cat_ids;
+    // Packed connection costs: bosCosts[c0] + eosCosts[cLast] + boundaryCosts[t][c_t * c_{t+1}]
+    std::vector<int32_t> conn_costs;
 
     void clear() {
         valid = false;
@@ -148,11 +153,14 @@ struct SessionChunkLatticeResult {
         cand_meta.clear();
         cand_cat_offsets.clear();
         cand_cat_ids.clear();
+        conn_costs.clear();
     }
 };
 
 struct SessionSolveRichResult {
     bool cancelled = false;
+    bool tail_pred_active = false;
+    bool best1_strict_unique = false;
     // Per-candidate packed arrays (size = num_candidates)
     std::vector<uint16_t> surface_u16;
     std::vector<int32_t> surface_offsets; // size = count + 1
@@ -191,6 +199,8 @@ struct SessionSolveRichResult {
 
     void clear() {
         cancelled = false;
+        tail_pred_active = false;
+        best1_strict_unique = false;
         surface_u16.clear();
         surface_offsets.clear();
         yomi_u16.clear();
@@ -241,6 +251,7 @@ struct SessionSolveRichResult {
         shrinkVec(chunk_lattice.yomi_u16, 8192u);
         shrinkVec(chunk_lattice.cand_meta, 4096u);
         shrinkVec(chunk_lattice.cand_cat_ids, 1024u);
+        shrinkVec(chunk_lattice.conn_costs, 2048u);
     }
 };
 
@@ -283,13 +294,37 @@ public:
         const NativeNgramRuleSet* ngram_rules = nullptr
     );
 
-    void setBeamWidth(int32_t beam_width) { beam_width_ = (beam_width > 0) ? beam_width : 20; }
-    void setEnableOmission(bool enable) { enable_omission_ = enable; }
-    void setOmissionOffsetScore(int32_t score) { omission_offset_score_ = score; }
-    void setKeepAllNodes(bool keep_all) { keep_all_nodes_ = keep_all; }
+    void setBeamWidth(int32_t beam_width) {
+        const int32_t next = (beam_width > 0) ? beam_width : 20;
+        if (beam_width_ != next) {
+            beam_width_ = next;
+            if (!input_u16_.empty()) reset();
+        }
+    }
+    void setEnableOmission(bool enable) {
+        if (enable_omission_ != enable) {
+            enable_omission_ = enable;
+            if (!input_u16_.empty()) reset();
+        }
+    }
+    void setOmissionOffsetScore(int32_t score) {
+        if (omission_offset_score_ != score) {
+            omission_offset_score_ = score;
+            if (!input_u16_.empty()) reset();
+        }
+    }
+    void setKeepAllNodes(bool keep_all) {
+        if (keep_all_nodes_ != keep_all) {
+            keep_all_nodes_ = keep_all;
+            if (!input_u16_.empty()) reset();
+        }
+    }
     void setMozcSegmenter(const NativeMozcSegmenter* seg, int32_t boundary_mode) {
-        mozc_seg_ = seg;
-        mozc_boundary_mode_ = boundary_mode;
+        if (mozc_seg_ != seg || mozc_boundary_mode_ != boundary_mode) {
+            mozc_seg_ = seg;
+            mozc_boundary_mode_ = boundary_mode;
+            if (!input_u16_.empty()) reset();
+        }
     }
     void setSystemNgram(const NativeSystemNgramDictionary* sys_ngram) {
         if (sys_ngram_ != sys_ngram) {
@@ -297,6 +332,15 @@ public:
             std::fill(node_sysngram_single_.begin(), node_sysngram_single_.end(), static_cast<uint8_t>(0));
         }
     }
+    void setAuxiliaryDictionaries(
+        const NativeKds2Bundle* kds2,
+        const NativeSystemDictionary* sys_user,
+        const NativeKdc1ClassifiedBundle* kdc1,
+        bool english_reading_enabled,
+        uint64_t kdc1_mask0,
+        uint64_t kdc1_mask1,
+        uint64_t kdc1_mask2
+    );
     void setCancelRevision(uint64_t rev) {
         if (rev == 0ull) return;
         uint64_t prev = cancel_revision_.load(std::memory_order_relaxed);
@@ -345,7 +389,9 @@ public:
         int32_t tail_pred_requested_n = 0,
         int32_t sys_ngram_return_limit = 0,
         int32_t homophone_requested_n = 0,
-        bool collect_chunk_lattice = false
+        bool collect_chunk_lattice = false,
+        bool run_native_tail_pred = false,
+        int32_t tail_pred_lookahead = 3
     );
 
     void reset();
@@ -400,6 +446,22 @@ public:
         int64_t* out_fwd_ns = nullptr
     );
 
+    /**
+     * Full incremental sync computing Japanese flick typo tables natively in C++17
+     * (static LUT when `spatial_priors == nullptr`, IEEE-754 float resolver when present),
+     * advancing SYSTEM + ENGLISH_READING + SYS_USER + Bloom-gated KDC1 frontiers in one pass.
+     */
+    int32_t setInputWithNativeFlickTypo(
+        const uint16_t* utf16,
+        int32_t len,
+        bool enable_typo,
+        int32_t typo_offset_score,
+        const NativeSpatialPriorSlice* spatial_priors = nullptr,
+        const ExternalNodeBatch* ext_nodes = nullptr,
+        int64_t* out_search_ns = nullptr,
+        int64_t* out_fwd_ns = nullptr
+    );
+
     int32_t inputLength() const { return static_cast<int32_t>(input_u16_.size()); }
 
     /**
@@ -422,9 +484,9 @@ public:
     size_t residentMemoryBytes() const;
 
 private:
-    static constexpr uint32_t kConnCacheSize = 8192u;
+    static constexpr uint32_t kConnCacheSize = 4096u;
     static constexpr uint32_t kConnCacheMask = kConnCacheSize - 1u;
-    static constexpr uint32_t kLexCacheSize = 2048u;
+    static constexpr uint32_t kLexCacheSize = 1024u;
     static constexpr uint32_t kLexCacheMask = kLexCacheSize - 1u;
 
     static constexpr int32_t kFlagBos = 1 << 0;
@@ -445,6 +507,20 @@ private:
         int32_t yomi_off;
         int16_t yomi_len;
         uint8_t omitted;
+    };
+
+    struct Kdc1Frontier {
+        uint16_t slot_idx;
+        uint16_t pad;
+        int32_t s_pos;
+        int32_t node_index;
+    };
+
+    struct CompiledEndingChain {
+        std::vector<uint16_t> reading_u16;
+        int16_t left_id = 0;
+        int16_t right_id = 0;
+        int32_t base_cost = 0;
     };
 
     // Per-position open-addressed dedup table for EXISTING_BY_TANGO_L_R
@@ -483,13 +559,16 @@ private:
         const uint16_t* yptr,
         int32_t ylen,
         bool keep_all,
-        int16_t cat_id = -1
+        int16_t cat_id = -1,
+        bool yomi_is_exact_input = false
     );
     void attachCategoryToNode(int32_t nid, int16_t cat_id);
     void appendCharInternal(
         uint16_t ch,
         const int32_t* typo_rec_indices,
         int32_t typo_rec_count,
+        const int32_t* su_typo_rec_indices,
+        int32_t su_typo_rec_count,
         const int32_t* ext_indices,
         int32_t ext_count,
         const ExternalNodeBatch* ext_batch,
@@ -498,6 +577,9 @@ private:
         int64_t* out_search_ns,
         int64_t* out_fwd_ns
     );
+    void ensureEndingChainsCompiled();
+    bool injectNativeTailPredictions(int32_t lookahead_count);
+    int32_t computeMinAliveSpos() const;
     void extractChunkLattice(
         const std::vector<int32_t>& top_path_nodes,
         bool tail_pred_active,
@@ -509,7 +591,7 @@ private:
     void clearSuffixPenaltyIfApplied();
     void ensureSuffixPenaltyApplied();
     void shrinkAStarIfOversized();
-    int32_t findBestEosPrev(int32_t& out_eos_cost);
+    int32_t findBestEosPrev(int32_t& out_eos_cost, bool* out_unique_min = nullptr);
     int32_t findConfluenceNode(int32_t max_end_pos) const;
     void reconstructPrefixToNode(int32_t target_nid, std::vector<uint16_t>& out_utf16);
 
@@ -520,6 +602,16 @@ private:
     const NativeNgramRuleSet* ngram_rules_ = nullptr;
     const NativeMozcSegmenter* mozc_seg_ = nullptr;
     const NativeSystemNgramDictionary* sys_ngram_ = nullptr;
+    const NativeKds2Bundle* kds2_ = nullptr;
+    uint64_t kds2_instance_id_ = 0;
+    uint64_t eng_dict_instance_id_ = 0;
+    const NativeSystemDictionary* sys_user_ = nullptr;
+    uint64_t sys_user_instance_id_ = 0;
+    const NativeKdc1ClassifiedBundle* kdc1_ = nullptr;
+    uint64_t kdc1_instance_id_ = 0;
+    bool english_reading_enabled_ = false;
+    uint64_t enabled_kdc1_mask_[3] = {0ULL, 0ULL, 0ULL};
+    std::shared_ptr<const std::array<std::vector<CompiledEndingChain>, 32>> compiled_ending_chains_;
     int32_t mozc_boundary_mode_ = 0;
     int32_t suffix_applied_len_ = -1;
     int32_t ephemeral_tail_len_ = -1;
@@ -543,8 +635,21 @@ private:
     SystemGraphSearchOutput typo_search_out_;
     std::vector<int32_t> typo_bucket_offsets_;
     std::vector<int32_t> typo_bucket_indices_;
+    SystemGraphSearchOutput sys_user_typo_search_out_;
+    std::vector<int32_t> sys_user_typo_bucket_offsets_;
+    std::vector<int32_t> sys_user_typo_bucket_indices_;
     std::vector<int32_t> ext_bucket_offsets_;
     std::vector<int32_t> ext_bucket_indices_;
+    std::vector<int32_t> packed_typo_offsets_tmp_;
+    std::vector<uint16_t> packed_typo_ch_tmp_;
+    std::vector<int32_t> packed_typo_packed_tmp_;
+    // Persisted spatial priors per input char (empty when spatialPriors == null) for native TailLatticePredictor
+    std::vector<uint8_t> last_spatial_present_;
+    std::vector<uint8_t> last_spatial_clean_center_;
+    std::vector<float> last_spatial_committed_prob_;
+    std::vector<int32_t> last_spatial_alt_offsets_;
+    std::vector<uint16_t> last_spatial_alt_chars_;
+    std::vector<float> last_spatial_alt_probs_;
 
     std::vector<uint16_t> input_u16_;
     // Tracks 1-char non-ASCII UNKNOWN node per start index s (-1 if none/removed)
@@ -602,6 +707,25 @@ private:
     std::vector<OmFrontier> om_frontier_pool_;
     std::vector<int32_t> om_frontier_offsets_;
 
+    // Persistent Auxiliary Dictionary frontiers (ENGLISH_READING, SYS_USER, Bloom-gated KDC1)
+    std::vector<ExactFrontier> eng_frontier_pool_;
+    std::vector<int32_t> eng_frontier_offsets_;
+    std::vector<ExactFrontier> sys_user_exact_frontier_pool_;
+    std::vector<int32_t> sys_user_exact_frontier_offsets_;
+    std::vector<OmFrontier> sys_user_om_frontier_pool_;
+    std::vector<int32_t> sys_user_om_frontier_offsets_;
+    std::vector<Kdc1Frontier> kdc1_frontier_pool_;
+    std::vector<int32_t> kdc1_frontier_offsets_;
+
+    // Persistent Incremental Flick-Typo frontiers (history indexed by pos 0..L)
+    std::vector<TypoFrontierEntry> typo_frontier_pool_;
+    std::vector<int32_t> typo_frontier_offsets_;
+    std::vector<uint8_t> typo_frontier_ready_;
+    std::vector<TypoFrontierEntry> sys_user_typo_frontier_pool_;
+    std::vector<int32_t> sys_user_typo_frontier_offsets_;
+    std::vector<uint8_t> sys_user_typo_frontier_ready_;
+    std::vector<TypoFrontierEntry> end_typo_frontiers_tmp_;
+
     // Per-position dedup scratch (generation-stamped)
     std::vector<uint32_t> dedup_stamps_;
     std::vector<DedupEntry> dedup_entries_;
@@ -609,8 +733,22 @@ private:
     int32_t dedup_count_ = 0;
     void growDedupTable();
 
+    // Per-position O(1) external-node (tango, l, r) dedup & personal-node range
+    std::vector<uint32_t> ext_dedup_stamps_;
+    std::vector<DedupEntry> ext_dedup_entries_;
+    std::vector<uint32_t> ext_lr_indexed_;
+    uint32_t ext_dedup_gen_ = 1;
+    int32_t ext_dedup_count_ = 0;
+    int32_t ext_dedup_pos_start_ = -1;
+    int32_t ext_dedup_sys_end_ = 0;
+    int32_t pos_personal_start_ = -1;
+    int32_t pos_personal_end_ = -1;
+    void growExtDedupTable();
+
     // Temporary scratch buffers reused across calls (zero malloc in steady state)
     std::vector<uint16_t> tango_tmp_;
+    std::vector<uint16_t> aux_surface_tmp_;
+    std::vector<uint16_t> aux_yomi_tmp_;
     std::vector<int32_t> beam_sort_tmp_;
     std::vector<int32_t> backtrack_tmp_;
     std::vector<uint16_t> out_utf16_tmp_;
@@ -622,7 +760,7 @@ private:
         uint16_t len = 0;
         uint16_t chars[12] = {};
     };
-    static constexpr uint32_t kTangoCacheSize = 4096u;
+    static constexpr uint32_t kTangoCacheSize = 1024u;
     static constexpr uint32_t kTangoCacheMask = kTangoCacheSize - 1u;
     std::vector<TangoCacheEntry> tango_cache_;
 

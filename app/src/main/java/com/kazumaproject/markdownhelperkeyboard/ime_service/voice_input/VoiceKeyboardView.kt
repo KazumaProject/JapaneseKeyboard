@@ -98,6 +98,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
         fun onRequestPermissionClick(openSettingsIfDenied: Boolean)
         fun onSwitchToSystemEngineClick()
         fun onSwitchToTextKeyboardClick()
+        fun onPerformHapticFeedback(feedbackConstant: Int): Boolean = false
     }
 
     var listener: Listener? = null
@@ -110,6 +111,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
     private var deleteLeftFlickEnabled = true
     private var deleteUpFlickEnabled = true
     private var deleteDownFlickEnabled = true
+    private var keyVibrationEnabled = true
 
     private fun dp(value: Int): Int = (value * density).toInt()
     private fun dpF(value: Float): Float = value * density
@@ -711,6 +713,10 @@ class VoiceKeyboardView @JvmOverloads constructor(
 
     fun setDeleteLeftFlickEnabled(enabled: Boolean) {
         deleteLeftFlickEnabled = enabled
+    }
+
+    fun setKeyVibrationEnabled(enabled: Boolean) {
+        keyVibrationEnabled = enabled
     }
 
     fun setDeleteUpFlickEnabled(enabled: Boolean) {
@@ -1330,11 +1336,17 @@ class VoiceKeyboardView @JvmOverloads constructor(
     }
 
     private fun performKeyHaptic() {
-        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (!keyVibrationEnabled) return
+        if (listener?.onPerformHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) != true) {
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
     }
 
     private fun performLongPressHaptic() {
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        if (!keyVibrationEnabled) return
+        if (listener?.onPerformHapticFeedback(HapticFeedbackConstants.LONG_PRESS) != true) {
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
     }
 
     private fun roundedRect(color: Int, radiusPx: Float): GradientDrawable =
