@@ -28,14 +28,9 @@ class CandidateStripContentResolverTest {
             zeroQueryCandidates = listOf(candidate("後続候補")),
         )
 
-        val toolbar = CandidateStripContentResolver.resolve(state, awaitingCandidates = true).asEmptyState()
-        assertTrue(toolbar.showIntegratedShortcuts)
-        assertNull(toolbar.clipboardPreview)
-        assertFalse(toolbar.quickActions.hasAnyAction)
-        assertFalse(toolbar.showZeroQueryToggle)
         assertEquals(
             CandidateStripContent.Empty,
-            CandidateStripContentResolver.resolve(state.copy(shortcutToolbarVisible = false), awaitingCandidates = true)
+            CandidateStripContentResolver.resolve(state, awaitingCandidates = true)
         )
         val toggle = InlineSuggestionToggle("自動入力")
         assertEquals(
@@ -43,7 +38,7 @@ class CandidateStripContentResolverTest {
             CandidateStripContentResolver.resolve(
                 state.copy(inlineSuggestionToggle = toggle),
                 awaitingCandidates = true,
-                deferredReading = "まえの",
+                pendingReading = "まえの",
             )
         )
         assertEquals(
@@ -58,7 +53,7 @@ class CandidateStripContentResolverTest {
         )) {
             assertEquals(
                 CandidateStripContentResolver.resolve(excluded),
-                CandidateStripContentResolver.resolve(excluded, awaitingCandidates = true, deferredReading = "まえの")
+                CandidateStripContentResolver.resolve(excluded, awaitingCandidates = true, pendingReading = "まえの")
             )
         }
         val custom = state.copy(customLayoutPickerShown = true, candidates = emptyList())
@@ -66,7 +61,7 @@ class CandidateStripContentResolverTest {
             is CandidateStripContent.CustomLayoutPicker)
         assertEquals(
             CandidateStripContent.PendingReading("まえの"),
-            CandidateStripContentResolver.resolve(custom, awaitingCandidates = true, deferredReading = "まえの")
+            CandidateStripContentResolver.resolve(custom, awaitingCandidates = true, pendingReading = "まえの")
         )
     }
 

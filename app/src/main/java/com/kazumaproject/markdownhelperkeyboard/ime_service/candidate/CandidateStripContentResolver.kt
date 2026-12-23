@@ -5,14 +5,14 @@ object CandidateStripContentResolver {
     fun resolve(
         state: CandidateStripInputState,
         awaitingCandidates: Boolean = false,
-        deferredReading: String? = null,
+        pendingReading: String? = null,
     ): CandidateStripContent {
         // Keep composing active. Clipboard, history and next-word actions are idle-only.
         val showPending = awaitingCandidates && state.candidatesShown &&
             !state.inputStringEmpty && state.tailEmpty && !state.symbolKeyboardShown &&
             !state.selectionActionsShown && !state.editorTextSelected
-        if (showPending && !deferredReading.isNullOrEmpty()) {
-            return CandidateStripContent.PendingReading(deferredReading, state.inlineSuggestionToggle)
+        if (showPending && !pendingReading.isNullOrEmpty()) {
+            return CandidateStripContent.PendingReading(pendingReading, state.inlineSuggestionToggle)
         }
         if (shouldShowExpandedShortcutEntry(state)) {
             return CandidateStripContent.ExpandedShortcutEntry(
@@ -59,8 +59,7 @@ object CandidateStripContentResolver {
         )
         val showIntegratedShortcuts = shouldShowIntegratedShortcutItems(
             state = state,
-            clipboardPreview = clipboardPreview,
-            showPending = showPending,
+            clipboardPreview = clipboardPreview
         )
         if (
             clipboardPreview != null ||
@@ -188,13 +187,11 @@ object CandidateStripContentResolver {
 
     private fun shouldShowIntegratedShortcutItems(
         state: CandidateStripInputState,
-        clipboardPreview: ClipboardPreviewState?,
-        showPending: Boolean,
+        clipboardPreview: ClipboardPreviewState?
     ): Boolean {
         if (!state.shortcutToolbarVisible) return false
         if (!state.shortcutToolbarIntegratedInSuggestion) return false
         if (state.shortcutItems.isEmpty()) return false
-        if (showPending) return true
         if (state.symbolKeyboardShown) return false
         if (clipboardPreview != null) return false
         if (!state.inputStringEmpty) return false
