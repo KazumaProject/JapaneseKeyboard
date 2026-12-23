@@ -212,6 +212,36 @@ class ZeroQueryProviderTest {
     }
 
     @Test
+    fun particleToggleFiltersNumberSuffixesAndPreservesCounters() {
+        val p = provider()
+        val particles = setOf("から", "まで", "より")
+        for (key in listOf("0", "０", "30", "約0")) {
+            val enabled = p.lookupContextual(key).map { it.value }
+            val disabled = p.lookupContextual(key, includeParticlesAndPunctuation = false).map { it.value }
+            assertTrue(key, enabled.containsAll(listOf("から", "まで")))
+            assertFalse(key, disabled.any { it in particles })
+            assertTrue(key, disabled.containsAll(listOf("円", "分", "人")))
+        }
+        val trailing = p.lookupContextual("約0", includeParticlesAndPunctuation = false)
+        assertEquals(10, trailing.size)
+        assertTrue(p.lookupContextual("1", includeParticlesAndPunctuation = false).any { it.value == "つ" })
+    }
+
+    @Test
+    fun particleToggleFiltersNormalAndContextualMozcHits() {
+        val p = provider()
+        for ((key, previousKey) in listOf("都合に" to null, "に" to "都合")) {
+            val enabled = p.lookupContextual(key, previousKey, wordOnly = true)
+            val disabled = p.lookupContextual(
+                key, previousKey, wordOnly = true, includeParticlesAndPunctuation = false,
+            )
+            assertTrue(enabled.any { it.value == "より" })
+            assertFalse(disabled.any { it.value == "より" })
+            assertTrue(disabled.any { it.value == "よっては" })
+        }
+    }
+
+    @Test
     fun punctuationToggleAlsoAppliesToCuratedEntries() {
         val p = provider()
         val key = "お詫び申し上げます"

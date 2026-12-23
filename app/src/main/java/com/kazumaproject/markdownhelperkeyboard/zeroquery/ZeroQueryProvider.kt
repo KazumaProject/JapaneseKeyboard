@@ -197,7 +197,7 @@ class ZeroQueryProvider(
         }
 
         // 2. Exact Bigram lookup (`currentKey`)
-        val exactMozcHits = normalDict.lookup(currentKey)
+        val exactMozcHits = normalDict.lookup(currentKey, includeParticlesAndPunctuation)
         for (entry in ngramDict.lookup(currentKey)) {
             if (!shouldIncludeNgramEntry(entry, wordOnly, includeParticlesAndPunctuation)) continue
             if (entry.kind == ZeroQueryNgramKind.ParticleOrPunct) {
@@ -253,7 +253,7 @@ class ZeroQueryProvider(
         scoredWords.sortByDescending { it.score }
 
         // 5. Trailing-number counter suffix backoff (e.g., `3月15` -> `日...`, `約30` -> `分...`)
-        val trailingNumberHits = lookupTrailingNumberSuffixes(currentKey)
+        val trailingNumberHits = lookupTrailingNumberSuffixes(currentKey, includeParticlesAndPunctuation)
 
         val combined = ArrayList<ZeroQuerySuggestion>(
             scoredWords.size + trailingNumberHits.size + decorativeOrEmoji.size
@@ -289,7 +289,7 @@ class ZeroQueryProvider(
                 result.sortByDescending { it.score }
             }
         }
-        val rawNormal = normalDict.lookup(rawKey)
+        val rawNormal = normalDict.lookup(rawKey, includeParticlesAndPunctuation)
         result += if (wordOnly) {
             rawNormal.filter { it.isWordOrNumberContinuation }
         } else if (!includeParticlesAndPunctuation) {
@@ -297,8 +297,8 @@ class ZeroQueryProvider(
         } else {
             rawNormal
         }
-        result += numberDict.lookup(normalizedNumberKey)
-        result += numberDict.lookup(DEFAULT_NUMBER_SUFFIX_KEY)
+        result += numberDict.lookup(normalizedNumberKey, includeParticlesAndPunctuation)
+        result += numberDict.lookup(DEFAULT_NUMBER_SUFFIX_KEY, includeParticlesAndPunctuation)
         return deduplicateNonBlank(result)
     }
 
@@ -337,7 +337,7 @@ class ZeroQueryProvider(
                 score = (entry.score - penalty).coerceAtLeast(1),
             )
         }
-        for (mozcHit in normalDict.lookup(lookupKey)) {
+        for (mozcHit in normalDict.lookup(lookupKey, includeParticlesAndPunctuation)) {
             if (mozcHit.isWordOrNumberContinuation) {
                 out += mozcHit.copy(score = (OFFICIAL_WORD_DEFAULT_SCORE - penalty).coerceAtLeast(1))
             }
@@ -345,7 +345,10 @@ class ZeroQueryProvider(
         return sawParticleOrPunct
     }
 
-    private fun lookupTrailingNumberSuffixes(key: String): List<ZeroQuerySuggestion> {
+    private fun lookupTrailingNumberSuffixes(
+        key: String,
+        includeParticlesAndPunctuation: Boolean,
+    ): List<ZeroQuerySuggestion> {
         val tail = extractSafeTrailingNumberOrNull(key) ?: return emptyList()
         val (numberKey, precedingChar) = tail
         val forbiddenUnit = precedingChar?.toString()
@@ -356,8 +359,8 @@ class ZeroQueryProvider(
             '分' -> "秒"
             else -> null
         }
-        val specific = numberDict.lookup(numberKey)
-        val defaults = numberDict.lookup(DEFAULT_NUMBER_SUFFIX_KEY)
+        val specific = numberDict.lookup(numberKey, includeParticlesAndPunctuation)
+        val defaults = numberDict.lookup(DEFAULT_NUMBER_SUFFIX_KEY, includeParticlesAndPunctuation)
         val out = ArrayList<ZeroQuerySuggestion>(TAIL_NUMBER_MAX_SUFFIXES)
         val seen = HashSet<String>(TAIL_NUMBER_MAX_SUFFIXES * 2)
         if (preferredSubUnit != null && seen.add(preferredSubUnit)) {
@@ -767,18 +770,26 @@ private class ZeroQueryDict(
     private val strings: List<String> = SerializedStringArrayReader.read(stringBytes)
     private val tokens: List<DecodedZeroQueryToken> = decodeTokens(tokenBytes)
 
-    fun lookup(key: String): List<ZeroQuerySuggestion> {
+    fun lookup(key: String, includeParticlesAndPunctuation: Boolean): List<ZeroQuerySuggestion> {
         val lower = lowerBound(key)
         val upper = upperBound(key)
         if (lower == upper) {
             return emptyList()
         }
-        return tokens.subList(lower, upper).map { token ->
-            ZeroQuerySuggestion(
-                value = strings[token.valueIndex],
-                type = token.type,
-            )
+        return tokens.subList(lower, upper).mapNotNull { token ->
+            val value = strings[token.valueIndex]
+            if (!includeParticlesAndPunctuation && token.type.isParticleOrPunctuation(value)) {
+                return@mapNotNull null
+            }
+            ZeroQuerySuggestion(value = value, type = token.type)
         }
+    }
+
+    private fun ZeroQueryType.isParticleOrPunctuation(value: String): Boolean = when (this) {
+        ZeroQueryType.None -> isStandaloneParticleOrPunctuation(value)
+        // Mozc labels both particles and counters as NumberSuffix. 「つ」 is a counter here.
+        ZeroQueryType.NumberSuffix -> value != "つ" && isStandaloneParticleOrPunctuation(value)
+        ZeroQueryType.Emoji, ZeroQueryType.Emoticon -> false
     }
 
     private fun lowerBound(key: String): Int {
