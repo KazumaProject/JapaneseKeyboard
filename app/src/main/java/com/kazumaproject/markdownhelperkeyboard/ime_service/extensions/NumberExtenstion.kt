@@ -65,8 +65,13 @@ private val japaneseNumberReadings = listOf(
     JapaneseNumberReading("ちょう", JapaneseNumberReadingType.BIG_PLACE, 1_000_000_000_000L, 13),
 ).sortedByDescending { it.reading.length }
 
+private fun isPossibleJapaneseNumberStartChar(ch: Char): Boolean = when (ch) {
+    'ぜ', 'れ', 'い', 'に', 'さ', 'し', 'よ', 'ご', 'ろ', 'な', 'は', 'き', 'く', 'じ', 'ひ', 'び', 'ぴ', 'せ', 'ま', 'お', 'ち' -> true
+    else -> false
+}
+
 private fun parseJapaneseNumberValue(input: String): Long? {
-    if (input.isEmpty()) return null
+    if (input.isEmpty() || !isPossibleJapaneseNumberStartChar(input[0])) return null
 
     var index = 0
     var total = 0L
@@ -75,11 +80,20 @@ private fun parseJapaneseNumberValue(input: String): Long? {
     var bigPlaceOrder = Int.MAX_VALUE
     var hasNumber = false
     var restrictedUnit: String? = null
+    val readings = japaneseNumberReadings
+    val readingCount = readings.size
 
     while (index < input.length) {
-        val entry = japaneseNumberReadings.firstOrNull {
-            input.startsWith(it.reading, index)
-        } ?: return null
+        if (!isPossibleJapaneseNumberStartChar(input[index])) return null
+        var entry: JapaneseNumberReading? = null
+        for (ri in 0 until readingCount) {
+            val cand = readings[ri]
+            if (input.startsWith(cand.reading, index)) {
+                entry = cand
+                break
+            }
+        }
+        if (entry == null) return null
 
         // Mozc accepts these historical readings only in constrained places:
         // 「よ」「く」 must finish the number, while 「し」 may additionally

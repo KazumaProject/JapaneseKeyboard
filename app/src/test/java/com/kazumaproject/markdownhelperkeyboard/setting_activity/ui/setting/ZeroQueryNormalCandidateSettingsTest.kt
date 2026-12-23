@@ -24,6 +24,7 @@ class ZeroQueryNormalCandidateSettingsTest {
     private lateinit var context: Context
     private val key = AppPreference.ZERO_QUERY_DISPLAY_AS_NORMAL_CANDIDATE_KEY
     private val toggleKey = AppPreference.ZERO_QUERY_TOGGLE_VISIBILITY_KEY
+    private val particlePunctKey = AppPreference.ZERO_QUERY_INCLUDE_PARTICLES_AND_PUNCTUATION_KEY
 
     @Before
     fun setup() {
@@ -145,5 +146,47 @@ class ZeroQueryNormalCandidateSettingsTest {
 
         AppPreference.importAllFromJson("{\"entries\":[]}")
         assertTrue(AppPreference.zero_query_display_as_normal_candidate_preference)
+    }
+
+    @Test
+    fun particlesAndPunctuationPreferenceIsDependentSearchableAndBackedUp() {
+        assertTrue(AppPreference.zero_query_include_particles_and_punctuation_preference)
+        assertTrue(ImePreferencesSnapshot.from(AppPreference).zeroQueryIncludeParticlesAndPunctuation)
+
+        val manager = PreferenceManager(context)
+        val screen = manager.inflateFromResource(context, R.xml.pref_conversion_engine, null)
+        manager.setPreferences(screen)
+        screen.onAttached()
+
+        val parent = screen.findPreference<SwitchPreferenceCompat>("zero_query_suggestion_preference")!!
+        val ppSwitch = screen.findPreference<SwitchPreferenceCompat>(particlePunctKey)!!
+        val group = ppSwitch.parent!!
+        assertEquals("settings_engine_prediction", group.key)
+        assertEquals("zero_query_suggestion_preference", ppSwitch.dependency)
+        val keys = (0 until group.preferenceCount).map { group.getPreference(it).key }
+        assertEquals(keys.indexOf(toggleKey) + 1, keys.indexOf(particlePunctKey))
+        assertTrue(ppSwitch.isChecked)
+        assertFalse(ppSwitch.isEnabled)
+        parent.isChecked = true
+        assertTrue(ppSwitch.isEnabled)
+
+        for (scope in listOf(SettingSearchScope.NEW_HOME, SettingSearchScope.LEGACY_TABS)) {
+            val index = SettingSearchIndex.searchable(context, scope)
+            val result = index.single { it.key == particlePunctKey }
+            assertTrue(SettingSearchIndex.search(context, index, "後続語 助詞").any { it.key == particlePunctKey })
+            assertTrue(SettingSearchIndex.search(context, index, "句読点").any { it.key == particlePunctKey })
+            assertEquals(R.id.conversionEnginePreferenceFragment, SettingDestinations.destinationId(result.destination))
+        }
+        assertTrue(SettingDestinations.frequentCandidates(context).any { it.key == particlePunctKey })
+
+        AppPreference.zero_query_include_particles_and_punctuation_preference = false
+        assertFalse(ImePreferencesSnapshot.from(AppPreference).zeroQueryIncludeParticlesAndPunctuation)
+        val backup = AppPreference.exportAllToJson()
+        AppPreference.zero_query_include_particles_and_punctuation_preference = true
+        AppPreference.importAllFromJson(backup)
+        assertFalse(AppPreference.zero_query_include_particles_and_punctuation_preference)
+
+        AppPreference.importAllFromJson("{\"entries\":[]}")
+        assertTrue(AppPreference.zero_query_include_particles_and_punctuation_preference)
     }
 }

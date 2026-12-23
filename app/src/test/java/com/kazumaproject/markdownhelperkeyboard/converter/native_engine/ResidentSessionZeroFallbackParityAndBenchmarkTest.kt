@@ -27,8 +27,11 @@ import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryFi
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideStore
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideValidator
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionarySourceResolver
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.MutableLiveData
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWord
+import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWordDao
 import com.sun.management.ThreadMXBean
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -116,44 +119,76 @@ class ResidentSessionZeroFallbackParityAndBenchmarkTest {
         return loaded.keys
     }
 
-    private fun createEmptyUserDict(): UserDictionaryRepository {
-        val repo = mock<UserDictionaryRepository>()
-        runBlocking {
-            whenever(repo.commonPrefixSearchInUserDict(any())).thenReturn(emptyList())
-            whenever(repo.exactMatchesForConversion(any())).thenReturn(emptyList())
-            whenever(repo.exactSuffixMatchesForConversion(any(), any())).thenReturn(emptyList())
-            whenever(repo.isEmptyForConversionOrNull()).thenReturn(true)
-            whenever(repo.conversionRevision).thenReturn(1L)
+    private class InMemoryUserWordDao(
+        initialWords: List<UserWord> = emptyList(),
+    ) : UserWordDao {
+        private val entries = ArrayList(initialWords)
+        private val liveData = MutableLiveData<List<UserWord>>(entries.sortedBy { it.reading })
+
+        override suspend fun editEntry(entry: UserWord): Int {
+            val idx = entries.indexOfFirst { it.id == entry.id }
+            if (idx < 0) return 0
+            entries[idx] = entry
+            return 1
         }
+
+        override suspend fun insertStrict(entry: UserWord) {
+            entries.add(entry)
+        }
+
+        override fun getAll(): LiveData<List<UserWord>> = liveData
+
+        override suspend fun getAllSuspend(): List<UserWord> =
+            entries.sortedBy { it.reading }
+
+        override fun searchByReadingPrefix(prefix: String): LiveData<List<UserWord>> =
+            MutableLiveData(entries.filter { it.reading.startsWith(prefix, ignoreCase = true) }.sortedBy { it.reading })
+
+        override suspend fun searchByReadingPrefixSuspend(prefix: String, limit: Int): List<UserWord> =
+            entries
+                .filter { it.reading.startsWith(prefix, ignoreCase = true) }
+                .sortedWith(compareBy<UserWord> { it.posScore }.thenBy { it.reading.length }.thenByDescending { it.id })
+                .take(limit)
+
+        override suspend fun searchByReadingExactSuspend(reading: String): List<UserWord> =
+            entries.filter { it.reading == reading }
+
+        override suspend fun existsDuplicateForUpdate(word: String, reading: String, excludeId: Int): Boolean =
+            entries.any { it.word == word && it.reading == reading && it.id != excludeId }
+
+        override suspend fun commonPrefixSearchInUserDict(inputStr: String): List<UserWord> =
+            entries.filter { inputStr.startsWith(it.reading) }.sortedByDescending { it.reading.length }
+
+        override suspend fun insert(userWord: UserWord) {
+            entries.add(userWord)
+        }
+
+        override suspend fun insertAll(words: List<UserWord>) {
+            entries.addAll(words)
+        }
+
+        override suspend fun update(userWord: UserWord) {
+            editEntry(userWord)
+        }
+
+        override suspend fun delete(id: Int) {
+            entries.removeAll { it.id == id }
+        }
+
+        override suspend fun deleteAll() {
+            entries.clear()
+        }
+    }
+
+    private fun createEmptyUserDict(): UserDictionaryRepository {
+        val repo = UserDictionaryRepository(InMemoryUserWordDao())
+        runBlocking { repo.warmConversionSnapshot() }
         return repo
     }
 
     private fun createPopulatedUserDict(words: List<UserWord>): UserDictionaryRepository {
-        val repo = mock<UserDictionaryRepository>()
-        runBlocking {
-            whenever(repo.isEmptyForConversionOrNull()).thenReturn(false)
-            whenever(repo.conversionRevision).thenReturn(77L)
-            whenever(repo.commonPrefixSearchInUserDict(any())).thenAnswer { inv ->
-                val sub = inv.getArgument<String>(0)
-                words.filter { sub.startsWith(it.reading) }
-            }
-            whenever(repo.exactMatchesForConversion(any())).thenAnswer { inv ->
-                val reading = inv.getArgument<String>(0)
-                words.filter { it.reading == reading }
-            }
-            whenever(repo.exactSuffixMatchesForConversion(any(), any())).thenAnswer { inv ->
-                val input = inv.getArgument<String>(0)
-                val endPos = inv.getArgument<Int>(1)
-                val out = ArrayList<Pair<Int, UserWord>>()
-                for (w in words) {
-                    val sPos = endPos - w.reading.length
-                    if (sPos >= 0 && input.regionMatches(sPos, w.reading, 0, w.reading.length)) {
-                        out.add(sPos to w)
-                    }
-                }
-                out
-            }
-        }
+        val repo = UserDictionaryRepository(InMemoryUserWordDao(words))
+        runBlocking { repo.warmConversionSnapshot() }
         return repo
     }
 
@@ -495,48 +530,58 @@ class ResidentSessionZeroFallbackParityAndBenchmarkTest {
                     val kotlinSession = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
                     val nativeSession = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
                     try {
-                        val req = KanaKanjiQueryRequest(
-                            input = sentence,
-                            mode = mode,
-                            bunsetsuSeparation = bunsetsu,
-                            n = 12,
-                            enabledDictionaryCategories = enabledCategories,
-                            userDictionaryRepository = userDict,
-                            learnRepository = null,
-                            omissionSearchEnabled = true,
-                            typoCorrectionJapaneseFlickEnabled = true,
-                            typoCorrectionQwertyEnglishEnabled = false,
-                            typoCorrectionOffsetScore = 3000,
-                            omissionSearchOffsetScore = 1900,
-                            beamWidth = 20,
-                            predictionConfig = predOn,
-                            collectCandidateSegments = true,
-                            collectChunkLattice = true,
-                        )
-                        ConverterNativeBridge.disableResidentSessionForTest = true
-                        val expected = kotlinSession.query(req)
+                        val lengthsToCheck = buildList {
+                            if (sentence.length >= 10) add(9)
+                            if (sentence.length >= 13) add(12)
+                            add(sentence.length)
+                        }.distinct()
+                        for (len in lengthsToCheck) {
+                            val sub = sentence.substring(0, len)
+                            val req = KanaKanjiQueryRequest(
+                                input = sub,
+                                mode = mode,
+                                bunsetsuSeparation = bunsetsu,
+                                n = 12,
+                                enabledDictionaryCategories = enabledCategories,
+                                userDictionaryRepository = userDict,
+                                learnRepository = null,
+                                omissionSearchEnabled = true,
+                                typoCorrectionJapaneseFlickEnabled = true,
+                                typoCorrectionQwertyEnglishEnabled = false,
+                                typoCorrectionOffsetScore = 3000,
+                                omissionSearchOffsetScore = 1900,
+                                beamWidth = 20,
+                                predictionConfig = predOn,
+                                collectCandidateSegments = true,
+                                collectChunkLattice = true,
+                            )
+                            ConverterNativeBridge.disableResidentSessionForTest = true
+                            val expected = kotlinSession.query(req)
 
-                        ConverterNativeBridge.disableResidentSessionForTest = false
-                        val actual = nativeSession.query(req)
+                            ConverterNativeBridge.disableResidentSessionForTest = false
+                            val actual = nativeSession.query(req)
 
-                        assertTrue(
-                            "Resident session MUST hit with collectChunkLattice=true (mode=$mode, bunsetsu=$bunsetsu, input='$sentence')",
-                            nativeSession.lastResidentExactHit(),
-                        )
-                        assertNotNull(
-                            "ChunkLattice MUST be populated for '$sentence' in mode=$mode",
-                            actual.chunkLattice,
-                        )
-                        assertEquals(
-                            "Candidate parity mismatch with collectChunkLattice=true (mode=$mode, bunsetsu=$bunsetsu, input='$sentence')",
-                            expected.candidates.fingerprintWithCategories(),
-                            actual.candidates.fingerprintWithCategories(),
-                        )
-                        assertEquals(
-                            "ChunkLattice parity mismatch (mode=$mode, bunsetsu=$bunsetsu, input='$sentence')",
-                            expected.chunkLattice.fingerprint(),
-                            actual.chunkLattice.fingerprint(),
-                        )
+                            assertTrue(
+                                "Resident session MUST hit with collectChunkLattice=true (mode=$mode, bunsetsu=$bunsetsu, input='$sub')",
+                                nativeSession.lastResidentExactHit(),
+                            )
+                            if (len == sentence.length) {
+                                assertNotNull(
+                                    "ChunkLattice MUST be populated for '$sub' in mode=$mode",
+                                    actual.chunkLattice,
+                                )
+                            }
+                            assertEquals(
+                                "Candidate parity mismatch with collectChunkLattice=true (mode=$mode, bunsetsu=$bunsetsu, input='$sub')",
+                                expected.candidates.fingerprintWithCategories(),
+                                actual.candidates.fingerprintWithCategories(),
+                            )
+                            assertEquals(
+                                "ChunkLattice parity mismatch (mode=$mode, bunsetsu=$bunsetsu, input='$sub')",
+                                expected.chunkLattice.fingerprint(),
+                                actual.chunkLattice.fingerprint(),
+                            )
+                        }
                     } finally {
                         kotlinSession.close()
                         nativeSession.close()
@@ -843,34 +888,37 @@ class ResidentSessionZeroFallbackParityAndBenchmarkTest {
             var totalQueries = 0
             var residentHits = 0
 
-            // Warmup
-            val warm = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
-            try {
-                for (i in 1..15) {
-                    warm.query(
-                        KanaKanjiQueryRequest(
-                            input = sentences[0].substring(0, i),
-                            mode = CandidateQueryMode.NO_TAB_DEFAULT,
-                            bunsetsuSeparation = true,
-                            n = 12,
-                            enabledDictionaryCategories = categories,
-                            userDictionaryRepository = userDict,
-                            learnRepository = null,
-                            omissionSearchEnabled = true,
-                            typoCorrectionJapaneseFlickEnabled = true,
-                            typoCorrectionQwertyEnglishEnabled = false,
-                            typoCorrectionOffsetScore = 3000,
-                            omissionSearchOffsetScore = 1900,
-                            beamWidth = 20,
-                            predictionConfig = predOn,
-                            collectCandidateSegments = true,
-                            collectChunkLattice = collectChunkLattice,
+            // Warmup all representative sentence structures (ASCII, digits, pure kana) before timing
+            for (sentence in sentences) {
+                val warm = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+                try {
+                    for (i in 1..sentence.length) {
+                        warm.query(
+                            KanaKanjiQueryRequest(
+                                input = sentence.substring(0, i),
+                                mode = CandidateQueryMode.NO_TAB_DEFAULT,
+                                bunsetsuSeparation = true,
+                                n = 12,
+                                enabledDictionaryCategories = categories,
+                                userDictionaryRepository = userDict,
+                                learnRepository = null,
+                                omissionSearchEnabled = true,
+                                typoCorrectionJapaneseFlickEnabled = true,
+                                typoCorrectionQwertyEnglishEnabled = false,
+                                typoCorrectionOffsetScore = 3000,
+                                omissionSearchOffsetScore = 1900,
+                                beamWidth = 20,
+                                predictionConfig = predOn,
+                                collectCandidateSegments = true,
+                                collectChunkLattice = collectChunkLattice,
+                            )
                         )
-                    )
+                    }
+                } finally {
+                    warm.close()
                 }
-            } finally {
-                warm.close()
             }
+            System.gc()
 
             repeat(2) {
                 for (sentence in sentences) {

@@ -141,6 +141,16 @@ class UserDictionaryRepository @Inject constructor(
     suspend fun isEmptyForConversionOrNull(): Boolean? = getConversionSnapshot().isEmpty()
 
     /**
+     * Synchronous lock-free snapshot emptiness probe:
+     * `1` = snapshot cached and empty, `-1` = snapshot cached and non-empty,
+     * `0` = snapshot not yet cached (or unstubbed Mockito mock default `int` return).
+     */
+    fun peekEmptyStateForConversion(): Int {
+        val snap = conversionSnapshot ?: return 0
+        return if (snap.isEmpty()) 1 else -1
+    }
+
+    /**
      * Zero-substring-on-miss lookup of all user dictionary entries ending at [endPos] in [fullInput].
      * Returns pairs of (sPos, UserWord).
      */

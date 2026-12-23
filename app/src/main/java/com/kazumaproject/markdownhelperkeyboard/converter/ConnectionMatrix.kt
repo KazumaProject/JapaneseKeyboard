@@ -7,6 +7,8 @@ import java.nio.ByteOrder
 import kotlin.math.sqrt
 
 object ConnectionMatrix {
+    class DictionaryReloadedException(message: String) : java.util.concurrent.CancellationException(message)
+
     interface CostTable {
         val matrixSize: Int
         val entryCount: Int
@@ -58,6 +60,9 @@ object ConnectionMatrix {
         @Volatile
         private var cachedNativeHandle: Long = 0L
 
+        @Volatile
+        private var nativeHandleRef: ConverterNativeBridge.OwnedNativeHandleRef? = null
+
         override val isNativeHandleReleased: Boolean
             get() = nativeHandleReleased
 
@@ -68,24 +73,34 @@ object ConnectionMatrix {
                 synchronized(this) {
                     if (nativeHandleReleased) return 0L
                     if (nativeHandleInitialized) return cachedNativeHandle
-                    cachedNativeHandle = runCatching {
+                    val handle = runCatching {
                         ConverterNativeBridge.nativeCreateDenseConnectionMatrix(connectionIds, matrixSize)
                     }.getOrDefault(0L)
+                    cachedNativeHandle = handle
+                    nativeHandleRef = ConverterNativeBridge.trackOwnedNativeHandle(
+                        owner = this,
+                        handle = handle,
+                        releaser = ConverterNativeBridge::nativeReleaseConnectionMatrix,
+                    )
                     nativeHandleInitialized = true
                     return cachedNativeHandle
                 }
             }
 
         override fun releaseNativeHandle() {
-            val handleToRelease = synchronized(this) {
+            val (ref, untrackedHandle) = synchronized(this) {
                 nativeHandleReleased = true
                 nativeHandleInitialized = true
+                val r = nativeHandleRef
                 val h = cachedNativeHandle
+                nativeHandleRef = null
                 cachedNativeHandle = 0L
-                h
+                r to (if (r == null) h else 0L)
             }
-            if (handleToRelease != 0L && ConverterNativeBridge.isNativeLibraryLoaded) {
-                runCatching { ConverterNativeBridge.nativeReleaseConnectionMatrix(handleToRelease) }
+            if (ref != null) {
+                ConverterNativeBridge.releaseTrackedNativeHandle(ref)
+            } else if (untrackedHandle != 0L && ConverterNativeBridge.isNativeLibraryLoaded) {
+                runCatching { ConverterNativeBridge.nativeReleaseConnectionMatrix(untrackedHandle) }
             }
         }
 
@@ -136,6 +151,9 @@ object ConnectionMatrix {
         @Volatile
         private var cachedNativeHandle: Long = 0L
 
+        @Volatile
+        private var nativeHandleRef: ConverterNativeBridge.OwnedNativeHandleRef? = null
+
         override val isNativeHandleReleased: Boolean
             get() = nativeHandleReleased
 
@@ -166,6 +184,11 @@ object ConnectionMatrix {
                         0L
                     }
                     cachedNativeHandle = handle
+                    nativeHandleRef = ConverterNativeBridge.trackOwnedNativeHandle(
+                        owner = this,
+                        handle = handle,
+                        releaser = ConverterNativeBridge::nativeReleaseConnectionMatrix,
+                    )
                     nativeHandleInitialized = true
                     if (handle != 0L && !ConverterNativeBridge.keepJavaCopiesForTest) {
                         // Release duplicate Java copies atomically now that C++ owns the compact matrix.
@@ -176,15 +199,19 @@ object ConnectionMatrix {
             }
 
         override fun releaseNativeHandle() {
-            val handleToRelease = synchronized(this) {
+            val (ref, untrackedHandle) = synchronized(this) {
                 nativeHandleReleased = true
                 nativeHandleInitialized = true
+                val r = nativeHandleRef
                 val h = cachedNativeHandle
+                nativeHandleRef = null
                 cachedNativeHandle = 0L
-                h
+                r to (if (r == null) h else 0L)
             }
-            if (handleToRelease != 0L && ConverterNativeBridge.isNativeLibraryLoaded) {
-                runCatching { ConverterNativeBridge.nativeReleaseConnectionMatrix(handleToRelease) }
+            if (ref != null) {
+                ConverterNativeBridge.releaseTrackedNativeHandle(ref)
+            } else if (untrackedHandle != 0L && ConverterNativeBridge.isNativeLibraryLoaded) {
+                runCatching { ConverterNativeBridge.nativeReleaseConnectionMatrix(untrackedHandle) }
             }
         }
 
@@ -324,7 +351,7 @@ object ConnectionMatrix {
             }
             if (backing == null) {
                 if (nativeHandleReleased) {
-                    throw java.util.concurrent.CancellationException(
+                    throw DictionaryReloadedException(
                         "ConnectionMatrix native handle was released during dictionary reload"
                     )
                 }

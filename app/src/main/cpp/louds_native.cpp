@@ -6,7 +6,9 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -210,12 +212,83 @@ struct TypoHit {
     uint16_t yomi[12];
 };
 
+struct FlatNodeIdxMap {
+    std::vector<uint32_t> stamps;
+    std::vector<int32_t> keys;
+    std::vector<int32_t> vals;
+    uint32_t gen = 1u;
+    int32_t count = 0;
+
+    void clear() {
+        if (stamps.empty()) {
+            stamps.assign(2048u, 0u);
+            keys.resize(2048u);
+            vals.resize(2048u);
+        }
+        count = 0;
+        if (++gen == 0u) {
+            std::fill(stamps.begin(), stamps.end(), 0u);
+            gen = 1u;
+        }
+    }
+
+    void grow() {
+        const size_t old_cap = stamps.size();
+        const size_t new_cap = (old_cap == 0u) ? 256u : (old_cap * 2u);
+        std::vector<uint32_t> ns(new_cap, 0u);
+        std::vector<int32_t> nk(new_cap);
+        std::vector<int32_t> nv(new_cap);
+        const size_t mask = new_cap - 1u;
+        for (size_t i = 0; i < old_cap; ++i) {
+            if (stamps[i] == gen) {
+                const int32_t k = keys[i];
+                size_t slot = (static_cast<uint32_t>(k) * 2654435761u) & mask;
+                while (ns[slot] == 1u) slot = (slot + 1u) & mask;
+                ns[slot] = 1u;
+                nk[slot] = k;
+                nv[slot] = vals[i];
+            }
+        }
+        stamps.swap(ns);
+        keys.swap(nk);
+        vals.swap(nv);
+        gen = 1u;
+    }
+
+    inline int32_t findOrInsert(int32_t key, int32_t new_val) {
+        if (static_cast<size_t>(count + 1) * 2u >= stamps.size()) {
+            grow();
+        }
+        const size_t mask = stamps.size() - 1u;
+        size_t slot = (static_cast<uint32_t>(key) * 2654435761u) & mask;
+        while (stamps[slot] == gen) {
+            if (keys[slot] == key) return vals[slot];
+            slot = (slot + 1u) & mask;
+        }
+        stamps[slot] = gen;
+        keys[slot] = key;
+        vals[slot] = new_val;
+        ++count;
+        return -1;
+    }
+
+    void shrinkIfOversized() {
+        if (stamps.size() > 8192u) {
+            stamps.assign(2048u, 0u);
+            keys.assign(2048u, 0);
+            vals.assign(2048u, 0);
+            gen = 1u;
+            count = 0;
+        }
+    }
+};
+
 struct SearchScratch {
     std::vector<TypoState> typo_cur;
     std::vector<TypoState> typo_next;
     std::vector<TypoState> typo_leaves;
     std::vector<TypoHit> typo_hits;
-    std::unordered_map<int32_t, int32_t> node_to_next_idx;
+    FlatNodeIdxMap node_to_next_idx;
 
     std::vector<OmissionState> om_cur;
     std::vector<OmissionState> om_next;
@@ -237,11 +310,7 @@ struct SearchScratch {
         shrinkVec(typo_next, 2048u);
         shrinkVec(typo_leaves, 2048u);
         shrinkVec(typo_hits, 1024u);
-        if (node_to_next_idx.bucket_count() > 2048u) {
-            std::unordered_map<int32_t, int32_t>().swap(node_to_next_idx);
-        } else {
-            node_to_next_idx.clear();
-        }
+        node_to_next_idx.shrinkIfOversized();
         shrinkVec(om_cur, 2048u);
         shrinkVec(om_next, 2048u);
         shrinkVec(om_yomi_pool, 16384u);
@@ -269,6 +338,11 @@ inline uint64_t hashU16SpanWithFlag(const uint16_t* data, int32_t len, bool flag
 
 } // namespace
 
+uint64_t nextNativeInstanceId() {
+    static std::atomic<uint64_t> g_next_id{1ULL};
+    return g_next_id.fetch_add(1ULL, std::memory_order_relaxed);
+}
+
 // --- NativeSuccinctBitVector ---
 
 bool NativeSuccinctBitVector::load(
@@ -281,7 +355,11 @@ bool NativeSuccinctBitVector::load(
     size_t /* small_count */,
     int32_t total_ones
 ) {
-    if (bit_len < 0) return false;
+    if (bit_len < 0 || total_ones < 0 || total_ones > bit_len) return false;
+    if (bit_len > 0) {
+        const size_t min_big = static_cast<size_t>((bit_len + 255) >> 8);
+        if (!big_block_ranks || big_count < min_big || big_block_ranks[0] != 0) return false;
+    }
     bit_len_ = bit_len;
     total_ones_ = total_ones;
     if (words && word_count > 0) {
@@ -314,7 +392,12 @@ bool NativeSuccinctBitVector::attachView(
     size_t big_count,
     int32_t total_ones
 ) {
-    if (bit_len < 0) return false;
+    if (bit_len < 0 || total_ones < 0 || total_ones > bit_len) return false;
+    if (bit_len > 0) {
+        const size_t min_big = static_cast<size_t>((bit_len + 255) >> 8);
+        if (!big_ranks_bytes || big_count < min_big || detail::loadI32(big_ranks_bytes, 0) != 0) return false;
+        if (word_count > 0 && !words_bytes) return false;
+    }
     words_owned_.clear();
     big_ranks_owned_.clear();
     bit_len_ = bit_len;
@@ -341,7 +424,7 @@ void NativeSuccinctBitVector::buildSelectSamples() {
         for (int32_t big = 0; big < num_big; ++big) {
             const int32_t ones_before = detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big));
             while (next_b < static_cast<int32_t>(s1_count) - 1 &&
-                   ones_before >= next_b * kStride + 1) {
+                   static_cast<int64_t>(ones_before) >= static_cast<int64_t>(next_b) * kStride + 1) {
                 select1_samples_[static_cast<size_t>(next_b)] = (big > 0) ? (big - 1) : 0;
                 ++next_b;
             }
@@ -360,7 +443,7 @@ void NativeSuccinctBitVector::buildSelectSamples() {
         for (int32_t big = 0; big < num_big; ++big) {
             const int32_t zeros_before = (big << 8) - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big));
             while (next_b < static_cast<int32_t>(s0_count) - 1 &&
-                   zeros_before >= next_b * kStride + 1) {
+                   static_cast<int64_t>(zeros_before) >= static_cast<int64_t>(next_b) * kStride + 1) {
                 select0_samples_[static_cast<size_t>(next_b)] = (big > 0) ? (big - 1) : 0;
                 ++next_b;
             }
@@ -392,6 +475,7 @@ int32_t NativeSuccinctBitVector::select1(int32_t node_id) const {
             high = mid - 1;
         }
     }
+    if (high < 0) return -1;
     const int32_t big_idx = high;
     int32_t remaining = node_id - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big_idx));
     const size_t base_word = static_cast<size_t>(big_idx) << 2;
@@ -441,6 +525,7 @@ int32_t NativeSuccinctBitVector::select0(int32_t node_id) const {
             high = mid - 1;
         }
     }
+    if (high < 0) return -1;
     const int32_t big_idx = high;
     const int32_t zeros_before_big = (big_idx << 8) - detail::loadI32(big_ranks_ptr_, static_cast<size_t>(big_idx));
     int32_t remaining = node_id - zeros_before_big;
@@ -477,6 +562,10 @@ bool NativePackedIntArray::loadPacked(
     size_t word_count
 ) {
     if (size < 0 || bit_width < 0 || bit_width > 32) return false;
+    const uint64_t min_words = (bit_width == 0 || size == 0)
+        ? 0ULL
+        : ((static_cast<uint64_t>(size) * static_cast<uint64_t>(bit_width) + 63ULL) >> 6);
+    if (min_words > 0 && (!words || static_cast<uint64_t>(word_count) < min_words)) return false;
     is_raw_ = false;
     size_ = size;
     minimum_ = minimum;
@@ -503,6 +592,10 @@ bool NativePackedIntArray::attachPackedView(
     size_t word_count
 ) {
     if (size < 0 || bit_width < 0 || bit_width > 32) return false;
+    const uint64_t min_words = (bit_width == 0 || size == 0)
+        ? 0ULL
+        : ((static_cast<uint64_t>(size) * static_cast<uint64_t>(bit_width) + 63ULL) >> 6);
+    if (min_words > 0 && (!words_bytes || static_cast<uint64_t>(word_count) < min_words)) return false;
     is_raw_ = false;
     size_ = size;
     minimum_ = minimum;
@@ -580,8 +673,33 @@ bool NativePackedCharArray::loadRaw(const uint16_t* values, size_t size) {
 
 // --- NativeSystemDictionary ---
 
+NativeSystemDictionary::NativeSystemDictionary()
+    : instance_id_(nextNativeInstanceId()) {}
+
 NativeSystemDictionary::~NativeSystemDictionary() {
     releaseMmap();
+}
+
+uint16_t NativeSystemDictionary::hiraCharToKataU16(uint16_t ch) {
+    return hiraCharToKata(ch);
+}
+
+bool NativeSystemDictionary::isTruncatedPos1924NoFragment(
+    int16_t left_id,
+    int16_t right_id,
+    int32_t token_node_id,
+    const uint16_t* yomi_ptr,
+    int32_t yomi_len,
+    std::vector<uint16_t>& scratch_buf
+) const {
+    if (left_id != 1924 || right_id != 1924 || token_node_id < 0 || yomi_len <= 0) {
+        return false;
+    }
+    if (yomi_ptr[yomi_len - 1] != 0x306E) {
+        return false;
+    }
+    tangoGetLetter(token_node_id, scratch_buf);
+    return scratch_buf.size() == 2 && scratch_buf[1] == 0x306E;
 }
 
 void NativeSystemDictionary::releaseMmap() {
@@ -606,11 +724,21 @@ bool NativeSystemDictionary::loadFromMappedPath(const char* path, int32_t target
 bool NativeSystemDictionary::loadFromMappedFd(int fd, int64_t offset, int64_t length, int32_t target_kind) {
     releaseMmap();
     if (fd < 0 || offset < 0 || length < 24) return false;
+    struct stat st {};
+    if (fstat(fd, &st) != 0 || st.st_size < 0) return false;
+    const uint64_t file_sz = static_cast<uint64_t>(st.st_size);
+    const uint64_t off_u64 = static_cast<uint64_t>(offset);
+    const uint64_t len_u64 = static_cast<uint64_t>(length);
+    if (off_u64 > file_sz || len_u64 > file_sz - off_u64) return false;
+
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size <= 0) page_size = 4096;
     const int64_t aligned_off = offset & ~(static_cast<int64_t>(page_size) - 1);
-    const size_t delta = static_cast<size_t>(offset - aligned_off);
-    const size_t map_len = static_cast<size_t>(length) + delta;
+    if (static_cast<uint64_t>(aligned_off) > static_cast<uint64_t>(std::numeric_limits<off_t>::max())) return false;
+    const uint64_t delta_u64 = static_cast<uint64_t>(offset - aligned_off);
+    if (len_u64 > static_cast<uint64_t>(SIZE_MAX) - delta_u64) return false;
+    const size_t delta = static_cast<size_t>(delta_u64);
+    const size_t map_len = static_cast<size_t>(len_u64 + delta_u64);
     void* addr = mmap(nullptr, map_len, PROT_READ, MAP_SHARED, fd, static_cast<off_t>(aligned_off));
     if (addr == MAP_FAILED) return false;
     madvise(addr, map_len, MADV_RANDOM);
@@ -618,7 +746,7 @@ bool NativeSystemDictionary::loadFromMappedFd(int fd, int64_t offset, int64_t le
     mmap_len_ = map_len;
 
     const uint8_t* data = static_cast<const uint8_t*>(addr) + delta;
-    if (!parseKds2Buffer(data, static_cast<size_t>(length), target_kind)) {
+    if (!parseKds2Buffer(data, static_cast<size_t>(len_u64), target_kind)) {
         releaseMmap();
         return false;
     }
@@ -626,54 +754,31 @@ bool NativeSystemDictionary::loadFromMappedFd(int fd, int64_t offset, int64_t le
     return true;
 }
 
-bool NativeSystemDictionary::parseKds2Buffer(const uint8_t* data, size_t total_len, int32_t target_kind) {
-    if (!data || total_len < 24) return false;
-    if (data[0] != 'K' || data[1] != 'D' || data[2] != 'S' || data[3] != '2') return false;
-
-    const int32_t version = detail::loadI32(data, 1);
-    const int32_t dict_count = detail::loadI32(data, 2);
-    const int32_t pos_count = detail::loadI32(data, 3);
-    const int32_t pos_left_off = detail::loadI32(data, 4);
-    const int32_t pos_right_off = detail::loadI32(data, 5);
-    if (version != 4 || dict_count <= 0 || pos_count < 0) return false;
-
-    const size_t pos_bytes = static_cast<size_t>(pos_count) * sizeof(int16_t);
-    if (pos_left_off < 0 || static_cast<size_t>(pos_left_off) + pos_bytes > total_len) return false;
-    if (pos_right_off < 0 || static_cast<size_t>(pos_right_off) + pos_bytes > total_len) return false;
-
-    const size_t dir_end = 24u + static_cast<size_t>(dict_count) * 16u;
-    if (dir_end > total_len) return false;
-
-    bool found = false;
-    int32_t sec_flags = 0;
-    size_t sec_off = 0;
-    size_t sec_len = 0;
-    for (int32_t i = 0; i < dict_count; ++i) {
-        const uint8_t* entry = data + 24u + static_cast<size_t>(i) * 16u;
-        const int32_t kind = detail::loadI32(entry, 0);
-        if (kind == target_kind) {
-            sec_flags = detail::loadI32(entry, 1);
-            const int32_t off = detail::loadI32(entry, 2);
-            const int32_t len = detail::loadI32(entry, 3);
-            if (off < 0 || len <= 0 || static_cast<size_t>(off) + static_cast<size_t>(len) > total_len) {
-                return false;
-            }
-            sec_off = static_cast<size_t>(off);
-            sec_len = static_cast<size_t>(len);
-            found = true;
-            break;
-        }
+bool NativeSystemDictionary::parseSectionBuffer(
+    const uint8_t* sec,
+    size_t sec_len,
+    int32_t sec_flags,
+    const uint8_t* pos_left_bytes,
+    const uint8_t* pos_right_bytes,
+    size_t pos_count,
+    const int16_t* override_left_ids,
+    const int16_t* override_right_ids,
+    size_t override_pos_count
+) {
+    if (!sec || sec_len == 0) return false;
+    if (override_left_ids && override_right_ids && override_pos_count > 0) {
+        token_left_ids.copyFrom(override_left_ids, override_pos_count);
+        token_right_ids.copyFrom(override_right_ids, override_pos_count);
+    } else {
+        if (!pos_left_bytes || !pos_right_bytes || pos_count == 0) return false;
+        token_left_ids.attachView(pos_left_bytes, pos_count);
+        token_right_ids.attachView(pos_right_bytes, pos_count);
     }
-    if (!found) return false;
 
-    token_left_ids.attachView(data + static_cast<size_t>(pos_left_off), static_cast<size_t>(pos_count));
-    token_right_ids.attachView(data + static_cast<size_t>(pos_right_off), static_cast<size_t>(pos_count));
-
-    const uint8_t* sec = data + sec_off;
     size_t cur = 0;
 
     auto readI32 = [&](int32_t& out_val) -> bool {
-        if (cur + 4u > sec_len) return false;
+        if (sec_len - cur < 4u) return false;
         out_val = detail::loadI32(sec + cur, 0);
         cur += 4u;
         return true;
@@ -682,7 +787,7 @@ bool NativeSystemDictionary::parseKds2Buffer(const uint8_t* data, size_t total_l
         const size_t rem = cur & 7u;
         if (rem != 0) {
             const size_t pad = 8u - rem;
-            if (cur + pad > sec_len) return false;
+            if (sec_len - cur < pad) return false;
             cur += pad;
         }
         return true;
@@ -690,10 +795,12 @@ bool NativeSystemDictionary::parseKds2Buffer(const uint8_t* data, size_t total_l
     auto readSuccinct = [&](NativeSuccinctBitVector& dst) -> bool {
         int32_t wcount = 0, total_ones = 0, bcount = 0, pad4 = 0;
         if (!readI32(wcount) || !readI32(total_ones) || !readI32(bcount) || !readI32(pad4)) return false;
-        if (wcount < 0 || bcount < 0) return false;
-        const size_t wbytes = static_cast<size_t>(wcount) * 8u;
-        const size_t bbytes = static_cast<size_t>(bcount) * 4u;
-        if (cur + wbytes + bbytes > sec_len) return false;
+        if (wcount < 0 || bcount < 0 || wcount > (INT32_MAX / 64)) return false;
+        const uint64_t wbytes64 = static_cast<uint64_t>(wcount) * 8ULL;
+        const uint64_t bbytes64 = static_cast<uint64_t>(bcount) * 4ULL;
+        if (wbytes64 + bbytes64 > static_cast<uint64_t>(sec_len - cur)) return false;
+        const size_t wbytes = static_cast<size_t>(wbytes64);
+        const size_t bbytes = static_cast<size_t>(bbytes64);
         const uint8_t* wptr = sec + cur;
         cur += wbytes;
         const uint8_t* bptr = sec + cur;
@@ -706,8 +813,9 @@ bool NativeSystemDictionary::parseKds2Buffer(const uint8_t* data, size_t total_l
         int32_t sz = 0, min_v = 0, bw = 0, wcount = 0;
         if (!readI32(sz) || !readI32(min_v) || !readI32(bw) || !readI32(wcount)) return false;
         if (sz < 0 || wcount < 0) return false;
-        const size_t wbytes = static_cast<size_t>(wcount) * 8u;
-        if (cur + wbytes > sec_len) return false;
+        const uint64_t wbytes64 = static_cast<uint64_t>(wcount) * 8ULL;
+        if (wbytes64 > static_cast<uint64_t>(sec_len - cur)) return false;
+        const size_t wbytes = static_cast<size_t>(wbytes64);
         const uint8_t* wptr = sec + cur;
         cur += wbytes;
         return dst.attachPackedView(sz, min_v, bw, wptr, static_cast<size_t>(wcount));
@@ -716,25 +824,25 @@ bool NativeSystemDictionary::parseKds2Buffer(const uint8_t* data, size_t total_l
         int32_t alen = 0, sz = 0, min_v = 0, bw = 0, wcount = 0, pad4 = 0;
         if (!readI32(alen) || !readI32(sz) || !readI32(min_v) || !readI32(bw) || !readI32(wcount) || !readI32(pad4)) return false;
         if (alen < 0 || sz < 0 || wcount < 0) return false;
-        const size_t abytes = static_cast<size_t>(alen) * 2u;
-        if (cur + abytes > sec_len) return false;
+        const uint64_t abytes64 = static_cast<uint64_t>(alen) * 2ULL;
+        if (abytes64 > static_cast<uint64_t>(sec_len - cur)) return false;
         const uint8_t* aptr = sec + cur;
-        cur += abytes;
+        cur += static_cast<size_t>(abytes64);
         if (!align8()) return false;
-        const size_t wbytes = static_cast<size_t>(wcount) * 8u;
-        if (cur + wbytes > sec_len) return false;
+        const uint64_t wbytes64 = static_cast<uint64_t>(wcount) * 8ULL;
+        if (wbytes64 > static_cast<uint64_t>(sec_len - cur)) return false;
         const uint8_t* wptr = sec + cur;
-        cur += wbytes;
+        cur += static_cast<size_t>(wbytes64);
         return dst.attachPackedView(aptr, static_cast<size_t>(alen), sz, min_v, bw, wptr, static_cast<size_t>(wcount));
     };
     auto readShortSpan = [&](NativeInt16Span& dst) -> bool {
         int32_t cnt = 0, pad4 = 0;
         if (!readI32(cnt) || !readI32(pad4)) return false;
         if (cnt < 0) return false;
-        const size_t bytes = static_cast<size_t>(cnt) * 2u;
-        if (cur + bytes > sec_len) return false;
+        const uint64_t bytes64 = static_cast<uint64_t>(cnt) * 2ULL;
+        if (bytes64 > static_cast<uint64_t>(sec_len - cur)) return false;
         const uint8_t* ptr = sec + cur;
-        cur += bytes;
+        cur += static_cast<size_t>(bytes64);
         if (!align8()) return false;
         dst.attachView(ptr, static_cast<size_t>(cnt));
         return true;
@@ -761,7 +869,62 @@ bool NativeSystemDictionary::parseKds2Buffer(const uint8_t* data, size_t total_l
     if (!readShortSpan(token_pos_indices)) return false;
     if (!readShortSpan(token_word_costs)) return false;
     if (!readPackedInt(token_node_ids)) return false;
+    if (token_pos_indices.size() != token_word_costs.size() ||
+        token_pos_indices.size() != static_cast<size_t>(token_node_ids.size())) {
+        return false;
+    }
     return cur == sec_len;
+}
+
+bool NativeSystemDictionary::parseKds2Buffer(const uint8_t* data, size_t total_len, int32_t target_kind) {
+    if (!data || total_len < 24) return false;
+    if (data[0] != 'K' || data[1] != 'D' || data[2] != 'S' || data[3] != '2') return false;
+
+    const int32_t version = detail::loadI32(data, 1);
+    const int32_t dict_count = detail::loadI32(data, 2);
+    const int32_t pos_count = detail::loadI32(data, 3);
+    const int32_t pos_left_off = detail::loadI32(data, 4);
+    const int32_t pos_right_off = detail::loadI32(data, 5);
+    if (version != 4 || dict_count <= 0 || pos_count <= 0) return false;
+
+    const uint64_t pos_bytes64 = static_cast<uint64_t>(pos_count) * sizeof(int16_t);
+    if (pos_left_off < 0 || static_cast<uint64_t>(pos_left_off) + pos_bytes64 > static_cast<uint64_t>(total_len)) return false;
+    if (pos_right_off < 0 || static_cast<uint64_t>(pos_right_off) + pos_bytes64 > static_cast<uint64_t>(total_len)) return false;
+
+    const uint64_t dir_end64 = 24ULL + static_cast<uint64_t>(dict_count) * 16ULL;
+    if (dir_end64 > static_cast<uint64_t>(total_len)) return false;
+
+    bool found = false;
+    int32_t sec_flags = 0;
+    size_t sec_off = 0;
+    size_t sec_len = 0;
+    for (int32_t i = 0; i < dict_count; ++i) {
+        const uint8_t* entry = data + 24u + static_cast<size_t>(i) * 16u;
+        const int32_t kind = detail::loadI32(entry, 0);
+        if (kind == target_kind) {
+            sec_flags = detail::loadI32(entry, 1);
+            const int32_t off = detail::loadI32(entry, 2);
+            const int32_t len = detail::loadI32(entry, 3);
+            if (off < 0 || len <= 0 ||
+                static_cast<uint64_t>(off) + static_cast<uint64_t>(len) > static_cast<uint64_t>(total_len)) {
+                return false;
+            }
+            sec_off = static_cast<size_t>(off);
+            sec_len = static_cast<size_t>(len);
+            found = true;
+            break;
+        }
+    }
+    if (!found) return false;
+
+    return parseSectionBuffer(
+        data + sec_off,
+        sec_len,
+        sec_flags,
+        data + static_cast<size_t>(pos_left_off),
+        data + static_cast<size_t>(pos_right_off),
+        static_cast<size_t>(pos_count)
+    );
 }
 
 void NativeSystemDictionary::finalizeIndex() {
@@ -877,6 +1040,7 @@ bool NativeSystemDictionary::getTokenRange(int32_t term_id, int32_t& start_rank,
     const int32_t start_sel0 = token_bv.select0(term_id);
     if (start_sel0 < 0) return false;
     start_rank = (start_sel0 + 1) - term_id;
+    if (start_rank < 0 || start_rank >= total_tokens) return false;
     const int32_t end_sel0 = token_bv.nextZero(start_sel0 + 1);
     if (end_sel0 < 0) {
         end_rank = total_tokens;
@@ -899,7 +1063,9 @@ void NativeSystemDictionary::tangoGetLetter(int32_t token_node_id, std::vector<u
         }
         if (node_id == 0) break;
         const int32_t r0 = tango_lbs.rank0(cur);
-        cur = tango_lbs.select1(r0);
+        const int32_t next_cur = tango_lbs.select1(r0);
+        if (next_cur <= 0 || next_cur >= cur) break;
+        cur = next_cur;
     }
     std::reverse(out.begin(), out.end());
 }
@@ -916,25 +1082,23 @@ void NativeSystemDictionary::searchSystemGraph(
     out.found_at_start.assign(static_cast<size_t>(in.input_len), 0);
     out.nodes.clear();
     out.utf16_buf.clear();
+    if (in.out_end_typo_frontiers) {
+        in.out_end_typo_frontiers->clear();
+    }
     if (in.input_len <= 0 || !in.input_utf16) return;
 
     const int32_t total_tokens = static_cast<int32_t>(token_pos_indices.size());
+    const size_t max_pos_table = std::min(token_left_ids.size(), token_right_ids.size());
 
-    auto isTruncatedPos1924NoFragment = [&](
+    auto isTruncatedPos1924 = [&](
         int16_t left_id,
         int16_t right_id,
         int32_t token_node_id,
         const uint16_t* yomi_ptr,
         int32_t yomi_len
     ) -> bool {
-        if (left_id != 1924 || right_id != 1924 || token_node_id < 0 || yomi_len <= 0) {
-            return false;
-        }
-        if (yomi_ptr[yomi_len - 1] != 0x306E) {
-            return false;
-        }
-        tangoGetLetter(token_node_id, scratch.tango_tmp);
-        return scratch.tango_tmp.size() == 2 && scratch.tango_tmp[1] == 0x306E;
+        if (!in.filter_pos_1924) return false;
+        return this->isTruncatedPos1924NoFragment(left_id, right_id, token_node_id, yomi_ptr, yomi_len, scratch.tango_tmp);
     };
 
     auto appendYomiAndTango = [&](
@@ -948,9 +1112,10 @@ void NativeSystemDictionary::searchSystemGraph(
         int32_t yomi_len,
         int32_t yomi_off_cached
     ) {
+        if (pos_idx < 0 || static_cast<size_t>(pos_idx) >= max_pos_table) return;
         const int16_t left_id = token_left_ids[static_cast<size_t>(pos_idx)];
         const int16_t right_id = token_right_ids[static_cast<size_t>(pos_idx)];
-        if (isTruncatedPos1924NoFragment(left_id, right_id, token_node_id, yomi_ptr, yomi_len)) {
+        if (isTruncatedPos1924(left_id, right_id, token_node_id, yomi_ptr, yomi_len)) {
             return;
         }
         const int32_t yomi_off = (yomi_off_cached >= 0) ? yomi_off_cached : static_cast<int32_t>(out.utf16_buf.size());
@@ -997,6 +1162,7 @@ void NativeSystemDictionary::searchSystemGraph(
         const int32_t start_sel0 = token_bv.select0(term_id);
         if (start_sel0 < 0) return false;
         start_rank = (start_sel0 + 1) - term_id;
+    if (start_rank < 0 || start_rank >= total_tokens) return false;
         const int32_t end_sel0 = token_bv.nextZero(start_sel0 + 1);
         if (end_sel0 < 0) {
             end_rank = total_tokens;
@@ -1024,9 +1190,10 @@ void NativeSystemDictionary::searchSystemGraph(
         int32_t selected = 0;
         for (int32_t ti = start_r; ti < end_r; ++ti) {
             const int16_t pos_idx = token_pos_indices[static_cast<size_t>(ti)];
+            if (pos_idx < 0 || static_cast<size_t>(pos_idx) >= max_pos_table) continue;
             const int16_t left_id = token_left_ids[static_cast<size_t>(pos_idx)];
             const int16_t right_id = token_right_ids[static_cast<size_t>(pos_idx)];
-            if (isTruncatedPos1924NoFragment(left_id, right_id, token_node_ids.get(ti), yomi_ptr, yomi_len)) {
+            if (isTruncatedPos1924(left_id, right_id, token_node_ids.get(ti), yomi_ptr, yomi_len)) {
                 continue;
             }
             const int16_t wc = token_word_costs[static_cast<size_t>(ti)];
@@ -1138,13 +1305,12 @@ void NativeSystemDictionary::searchSystemGraph(
                             cand.has_spatial_support = next_spatial;
                             cand.yomi[0] = cch;
 
-                            auto it = scratch.node_to_next_idx.find(child);
-                            if (it == scratch.node_to_next_idx.end()) {
-                                const int32_t new_idx = static_cast<int32_t>(scratch.typo_next.size());
-                                scratch.node_to_next_idx.emplace(child, new_idx);
+                            const int32_t new_idx = static_cast<int32_t>(scratch.typo_next.size());
+                            const int32_t existing_idx = scratch.node_to_next_idx.findOrInsert(child, new_idx);
+                            if (existing_idx < 0) {
                                 scratch.typo_next.push_back(cand);
                             } else {
-                                TypoState& existing = scratch.typo_next[static_cast<size_t>(it->second)];
+                                TypoState& existing = scratch.typo_next[static_cast<size_t>(existing_idx)];
                                 const int32_t cr = cand.rankKey();
                                 const int32_t er = existing.rankKey();
                                 if (cr < er || (cr == er && cand.slip_penalty < existing.slip_penalty)) {
@@ -1202,13 +1368,12 @@ void NativeSystemDictionary::searchSystemGraph(
                         }
                         cand.yomi[st.depth] = cch;
 
-                        auto it = scratch.node_to_next_idx.find(child);
-                        if (it == scratch.node_to_next_idx.end()) {
-                            const int32_t new_idx = static_cast<int32_t>(scratch.typo_next.size());
-                            scratch.node_to_next_idx.emplace(child, new_idx);
+                        const int32_t new_idx = static_cast<int32_t>(scratch.typo_next.size());
+                        const int32_t existing_idx = scratch.node_to_next_idx.findOrInsert(child, new_idx);
+                        if (existing_idx < 0) {
                             scratch.typo_next.push_back(cand);
                         } else {
-                            TypoState& existing = scratch.typo_next[static_cast<size_t>(it->second)];
+                            TypoState& existing = scratch.typo_next[static_cast<size_t>(existing_idx)];
                             const int32_t cr = cand.rankKey();
                             const int32_t er = existing.rankKey();
                             if (cr < er || (cr == er && cand.slip_penalty < existing.slip_penalty)) {
@@ -1273,6 +1438,25 @@ void NativeSystemDictionary::searchSystemGraph(
                     scratch.typo_next.resize(static_cast<size_t>(kMaxTypoStatesPerDepth));
                 }
                 scratch.typo_cur.swap(scratch.typo_next);
+                if (in.out_end_typo_frontiers &&
+                    pos == in.input_len - 1 &&
+                    (in.input_len - i) < in.max_typo_len &&
+                    !scratch.typo_cur.empty()) {
+                    for (const TypoState& st : scratch.typo_cur) {
+                        TypoFrontierEntry fe{};
+                        fe.s_pos = i;
+                        fe.node_index = st.node_index;
+                        fe.omission_count = static_cast<int16_t>(st.omission_count);
+                        fe.slip_penalty = static_cast<int16_t>(st.slip_penalty);
+                        fe.depth = static_cast<int16_t>(st.depth);
+                        fe.has_spatial_support = st.has_spatial_support ? 1u : 0u;
+                        fe.pad0 = 0u;
+                        if (st.depth > 0) {
+                            std::memcpy(fe.yomi, st.yomi, static_cast<size_t>(st.depth) * sizeof(uint16_t));
+                        }
+                        in.out_end_typo_frontiers->push_back(fe);
+                    }
+                }
             }
 
             if (!scratch.typo_hits.empty()) {
@@ -1441,6 +1625,328 @@ void NativeSystemDictionary::searchSystemGraph(
                 );
             }
         }
+    }
+}
+
+void NativeSystemDictionary::advanceTypoFrontiersOneStep(
+    int32_t cidx,
+    const int32_t* typo_cand_offsets,
+    const uint16_t* typo_cand_ch,
+    const int32_t* typo_cand_packed,
+    bool enable_omission,
+    bool filter_pos_1924,
+    int32_t typo_offset_score,
+    int32_t omission_offset_score,
+    int32_t max_typo_results,
+    int32_t max_typo_len,
+    std::vector<TypoFrontierEntry>& frontier_pool,
+    int32_t prev_begin,
+    int32_t prev_end,
+    SystemGraphSearchOutput& out
+) const {
+    if (cidx < 0 || !typo_cand_offsets || !typo_cand_ch || !typo_cand_packed) return;
+    thread_local SearchScratch scratch;
+    struct SearchScratchShrinkGuard {
+        SearchScratch& s;
+        ~SearchScratchShrinkGuard() { s.shrinkIfOversized(); }
+    } shrink_guard{scratch};
+
+    const int32_t total_tokens = static_cast<int32_t>(token_pos_indices.size());
+    const size_t max_pos_table = std::min(token_left_ids.size(), token_right_ids.size());
+    const int32_t max_slip_base = std::max(kDefaultMaxTypoPenalty, kDefaultMaxSlipPenalty);
+    const int32_t max_slip_spatial = std::max(max_slip_base, kDefaultMaxSlipPenaltySpatial);
+    const int32_t max_omissions_cap = enable_omission ? kMaxLongWordOmissions : 0;
+    const int32_t end_index = cidx + 1;
+    const bool allow_single_char_grammar = (end_index >= 4);
+    const int32_t c_start = typo_cand_offsets[cidx];
+    const int32_t c_end = typo_cand_offsets[cidx + 1];
+    if (c_start >= c_end) return;
+
+    int32_t top_scratch[12];
+    auto emitLowestCostTokens = [&](
+        int32_t term_id,
+        int32_t s_pos,
+        int32_t cost_offset,
+        const uint16_t* yomi_ptr,
+        int32_t yomi_len
+    ) {
+        int32_t start_r = 0;
+        int32_t end_r = 0;
+        if (!this->getTokenRange(term_id, start_r, end_r)) return;
+
+        int32_t selected = 0;
+        for (int32_t ti = start_r; ti < end_r; ++ti) {
+            const int16_t pos_idx = token_pos_indices[static_cast<size_t>(ti)];
+            if (pos_idx < 0 || static_cast<size_t>(pos_idx) >= max_pos_table) continue;
+            const int16_t left_id = token_left_ids[static_cast<size_t>(pos_idx)];
+            const int16_t right_id = token_right_ids[static_cast<size_t>(pos_idx)];
+            if (filter_pos_1924 &&
+                this->isTruncatedPos1924NoFragment(left_id, right_id, token_node_ids.get(ti), yomi_ptr, yomi_len, scratch.tango_tmp)) {
+                continue;
+            }
+            const int16_t wc = token_word_costs[static_cast<size_t>(ti)];
+            int32_t ins = selected;
+            while (ins > 0 && wc < token_word_costs[static_cast<size_t>(top_scratch[ins - 1])]) {
+                if (ins < 8) top_scratch[ins] = top_scratch[ins - 1];
+                --ins;
+            }
+            if (ins < 8) {
+                top_scratch[ins] = ti;
+                if (selected < 8) ++selected;
+            }
+        }
+        if (selected <= 0) return;
+        const int32_t yomi_off = static_cast<int32_t>(out.utf16_buf.size());
+        out.utf16_buf.insert(out.utf16_buf.end(), yomi_ptr, yomi_ptr + yomi_len);
+        for (int32_t k = 0; k < selected; ++k) {
+            const int32_t ti = top_scratch[k];
+            const int16_t pos_idx = token_pos_indices[static_cast<size_t>(ti)];
+            const int16_t left_id = token_left_ids[static_cast<size_t>(pos_idx)];
+            const int16_t right_id = token_right_ids[static_cast<size_t>(pos_idx)];
+            const int32_t wc = static_cast<int32_t>(token_word_costs[static_cast<size_t>(ti)]);
+            const int32_t tnid = token_node_ids.get(ti);
+            out.nodes.push_back(SystemGraphNodeRecord{
+                1,
+                s_pos,
+                end_index,
+                left_id,
+                right_id,
+                wc + cost_offset,
+                0,
+                0,
+                yomi_off,
+                yomi_len,
+                tnid,
+            });
+        }
+    };
+
+    auto processCurGroup = [&](int32_t s_pos) {
+        scratch.typo_next.clear();
+        scratch.node_to_next_idx.clear();
+
+        for (const TypoState& st : scratch.typo_cur) {
+            if (st.depth >= max_typo_len) continue;
+            const int32_t next_depth = st.depth + 1;
+            if (st.node_index == 0 && root_index_ready_) {
+                for (int32_t ci = c_start; ci < c_end; ++ci) {
+                    const int32_t packed = typo_cand_packed[ci];
+                    const int32_t d_om = (packed >> 16) & 0xFFFF;
+                    const int32_t d_slip = (packed >> 1) & 0x7FFF;
+                    const bool c_spatial = (packed & 1) != 0;
+
+                    const int32_t next_om = st.omission_count + d_om;
+                    if (next_om > max_omissions_cap) continue;
+                    const int32_t next_slip = st.slip_penalty + d_slip;
+                    const bool next_spatial = st.has_spatial_support || c_spatial;
+                    const int32_t slip_cap = next_spatial ? max_slip_spatial : max_slip_base;
+                    if (next_slip > slip_cap) continue;
+
+                    const uint16_t cch = typo_cand_ch[ci];
+                    const int32_t child = yomiTraverseRoot(cch);
+                    if (child < 0) continue;
+
+                    TypoState cand{};
+                    cand.node_index = child;
+                    cand.omission_count = next_om;
+                    cand.slip_penalty = next_slip;
+                    cand.depth = next_depth;
+                    cand.has_spatial_support = next_spatial;
+                    cand.yomi[0] = cch;
+
+                    const int32_t new_idx = static_cast<int32_t>(scratch.typo_next.size());
+                    const int32_t existing_idx = scratch.node_to_next_idx.findOrInsert(child, new_idx);
+                    if (existing_idx < 0) {
+                        scratch.typo_next.push_back(cand);
+                    } else {
+                        TypoState& existing = scratch.typo_next[static_cast<size_t>(existing_idx)];
+                        const int32_t cr = cand.rankKey();
+                        const int32_t er = existing.rankKey();
+                        if (cr < er || (cr == er && cand.slip_penalty < existing.slip_penalty)) {
+                            existing = cand;
+                        }
+                    }
+                }
+                continue;
+            }
+
+            int32_t cs = 0, ce = 0, fl = 0;
+            if (!yomiChildrenRange(st.node_index, cs, ce, fl)) continue;
+            const int32_t deg = ce - cs;
+            uint16_t stack_chars[64];
+            uint16_t* child_chars = stack_chars;
+            if (deg > 64) {
+                scratch.child_chars_overflow.resize(static_cast<size_t>(deg));
+                child_chars = scratch.child_chars_overflow.data();
+            }
+            for (int32_t k = 0; k < deg; ++k) {
+                child_chars[k] = yomi_labels.get(fl + k);
+            }
+
+            for (int32_t ci = c_start; ci < c_end; ++ci) {
+                const int32_t packed = typo_cand_packed[ci];
+                const int32_t d_om = (packed >> 16) & 0xFFFF;
+                const int32_t d_slip = (packed >> 1) & 0x7FFF;
+                const bool c_spatial = (packed & 1) != 0;
+
+                const int32_t next_om = st.omission_count + d_om;
+                if (next_om > max_omissions_cap) continue;
+                const int32_t next_slip = st.slip_penalty + d_slip;
+                const bool next_spatial = st.has_spatial_support || c_spatial;
+                const int32_t slip_cap = next_spatial ? max_slip_spatial : max_slip_base;
+                if (next_slip > slip_cap) continue;
+
+                const uint16_t cch = typo_cand_ch[ci];
+                int32_t child = -1;
+                for (int32_t k = 0; k < deg; ++k) {
+                    if (child_chars[k] == cch) {
+                        child = cs + k;
+                        break;
+                    }
+                }
+                if (child < 0) continue;
+
+                TypoState cand{};
+                cand.node_index = child;
+                cand.omission_count = next_om;
+                cand.slip_penalty = next_slip;
+                cand.depth = next_depth;
+                cand.has_spatial_support = next_spatial;
+                if (st.depth > 0) {
+                    std::memcpy(cand.yomi, st.yomi, static_cast<size_t>(st.depth) * sizeof(uint16_t));
+                }
+                cand.yomi[st.depth] = cch;
+
+                const int32_t new_idx = static_cast<int32_t>(scratch.typo_next.size());
+                const int32_t existing_idx = scratch.node_to_next_idx.findOrInsert(child, new_idx);
+                if (existing_idx < 0) {
+                    scratch.typo_next.push_back(cand);
+                } else {
+                    TypoState& existing = scratch.typo_next[static_cast<size_t>(existing_idx)];
+                    const int32_t cr = cand.rankKey();
+                    const int32_t er = existing.rankKey();
+                    if (cr < er || (cr == er && cand.slip_penalty < existing.slip_penalty)) {
+                        existing = cand;
+                    }
+                }
+            }
+        }
+
+        if (scratch.typo_next.empty()) return;
+
+        scratch.typo_leaves.clear();
+        for (const TypoState& st : scratch.typo_next) {
+            if ((st.omission_count == 0 && st.slip_penalty == 0) || !yomi_is_leaf.getBit(st.node_index)) {
+                continue;
+            }
+            if (isLeafAllowedByDualBudget(st, allow_single_char_grammar, max_slip_base, max_slip_spatial)) {
+                scratch.typo_leaves.push_back(st);
+            }
+        }
+        if (!scratch.typo_leaves.empty()) {
+            std::sort(
+                scratch.typo_leaves.begin(),
+                scratch.typo_leaves.end(),
+                [](const TypoState& a, const TypoState& b) {
+                    const int32_t ar = a.rankKey();
+                    const int32_t br = b.rankKey();
+                    if (ar != br) return ar < br;
+                    if (a.slip_penalty != b.slip_penalty) return a.slip_penalty < b.slip_penalty;
+                    return yomiLess(a.yomi, a.depth, b.yomi, b.depth);
+                }
+            );
+            const int32_t limit = std::min<int32_t>(static_cast<int32_t>(scratch.typo_leaves.size()), max_typo_results);
+            for (int32_t li = 0; li < limit; ++li) {
+                const TypoState& leaf = scratch.typo_leaves[static_cast<size_t>(li)];
+                const int32_t pen_used = leaf.rankKey();
+                if (pen_used == 0) continue;
+                if (leaf.slip_penalty == 0 && enable_omission) continue;
+                if (leaf.node_index <= 0) continue;
+                const int32_t term_id = yomiGetTermId(leaf.node_index);
+                const int32_t penalty = computeScaledTypoPenalty(
+                    typo_offset_score,
+                    omission_offset_score,
+                    leaf.omission_count,
+                    leaf.slip_penalty,
+                    leaf.depth
+                );
+                emitLowestCostTokens(term_id, s_pos, penalty, leaf.yomi, leaf.depth);
+            }
+        }
+
+        if (static_cast<int32_t>(scratch.typo_next.size()) > kMaxTypoStatesPerDepth) {
+            std::sort(
+                scratch.typo_next.begin(),
+                scratch.typo_next.end(),
+                [](const TypoState& a, const TypoState& b) {
+                    const int32_t ar = a.rankKey();
+                    const int32_t br = b.rankKey();
+                    if (ar != br) return ar < br;
+                    if (a.slip_penalty != b.slip_penalty) return a.slip_penalty < b.slip_penalty;
+                    return a.node_index < b.node_index;
+                }
+            );
+            scratch.typo_next.resize(static_cast<size_t>(kMaxTypoStatesPerDepth));
+        }
+
+        const int32_t next_depth = end_index - s_pos;
+        if (next_depth < max_typo_len) {
+            for (const TypoState& st : scratch.typo_next) {
+                TypoFrontierEntry fe{};
+                fe.s_pos = s_pos;
+                fe.node_index = st.node_index;
+                fe.omission_count = static_cast<int16_t>(st.omission_count);
+                fe.slip_penalty = static_cast<int16_t>(st.slip_penalty);
+                fe.depth = static_cast<int16_t>(st.depth);
+                fe.has_spatial_support = st.has_spatial_support ? 1u : 0u;
+                fe.pad0 = 0u;
+                if (st.depth > 0) {
+                    std::memcpy(fe.yomi, st.yomi, static_cast<size_t>(st.depth) * sizeof(uint16_t));
+                }
+                frontier_pool.push_back(fe);
+            }
+        }
+    };
+
+    // 1. Advance existing s_pos groups from prev_begin..prev_end in strictly increasing s_pos order
+    int32_t cur = prev_begin;
+    while (cur < prev_end) {
+        const int32_t s_pos = frontier_pool[static_cast<size_t>(cur)].s_pos;
+        if (s_pos + max_typo_len <= cidx) {
+            while (cur < prev_end && frontier_pool[static_cast<size_t>(cur)].s_pos == s_pos) ++cur;
+            continue;
+        }
+        scratch.typo_cur.clear();
+        while (cur < prev_end && frontier_pool[static_cast<size_t>(cur)].s_pos == s_pos) {
+            const TypoFrontierEntry fe = frontier_pool[static_cast<size_t>(cur)];
+            TypoState st{};
+            st.node_index = fe.node_index;
+            st.omission_count = fe.omission_count;
+            st.slip_penalty = fe.slip_penalty;
+            st.depth = fe.depth;
+            st.has_spatial_support = (fe.has_spatial_support != 0u);
+            if (fe.depth > 0) {
+                std::memcpy(st.yomi, fe.yomi, static_cast<size_t>(fe.depth) * sizeof(uint16_t));
+            }
+            scratch.typo_cur.push_back(st);
+            ++cur;
+        }
+        if (!scratch.typo_cur.empty()) {
+            processCurGroup(s_pos);
+        }
+    }
+
+    // 2. Start new root frontier at s_pos = cidx (rem_len == 1, end_index >= 5)
+    if (end_index >= 5) {
+        scratch.typo_cur.clear();
+        TypoState root{};
+        root.node_index = 0;
+        root.omission_count = 0;
+        root.slip_penalty = 0;
+        root.depth = 0;
+        root.has_spatial_support = false;
+        scratch.typo_cur.push_back(root);
+        processCurGroup(cidx);
     }
 }
 
