@@ -438,9 +438,9 @@ androidComponents {
         }
     }
     onVariants(selector().withFlavor("edition", "lite")) { variant ->
-        // Lite / F-Droid builds must not ship native AI / accelerator libraries.
+        // Lite / F-Droid builds exclude neural AI accelerator libraries; pure-C++ converter_native
+        // and sumire_glide are reproducibly compiled from source.
         variant.packaging.jniLibs.excludes.add("**/libkana_typo_neon.so")
-        variant.packaging.jniLibs.excludes.add("**/libconverter_native.so")
     }
     onVariants(selector().withFlavor("edition", "full")) { variant ->
         // LiteRT-LM scans a filesystem directory for the Tensor dispatch library.
@@ -2378,6 +2378,101 @@ if (!skipRobolectricSeed) {
     tasks.withType(Test).configureEach {
         dependsOn(seedRobolectricSdk35)
     }
+}
+
+abstract class BuildHostConverterNativeTask extends DefaultTask {
+    @InputDirectory
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract DirectoryProperty getCppSourceDir()
+
+    @OutputFile
+    abstract RegularFileProperty getOutputFile()
+
+    @Inject
+    abstract ExecOperations getExecOperations()
+
+    @TaskAction
+    void buildHostLib() {
+        def outFile = outputFile.get().asFile
+        def osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT)
+        if (osName.contains("win")) {
+            outFile.delete()
+            logger.lifecycle("Skipping host libconverter_native build on Windows; Kotlin fallback remains available.")
+            return
+        }
+        def compiler = ["clang++", "g++", "c++"].find { cmd ->
+            def pathDirs = (System.getenv("PATH") ?: "").split(File.pathSeparator)
+            pathDirs.any { dir -> dir && new File(dir, cmd).canExecute() }
+        }
+        if (compiler == null) {
+            outFile.delete()
+            logger.warn("No host C++17 compiler found in PATH; skipping host libconverter_native build.")
+            return
+        }
+        def javaHome = new File(System.getProperty("java.home"))
+        if (!new File(javaHome, "include/jni.h").isFile() && javaHome.parentFile != null &&
+                new File(javaHome.parentFile, "include/jni.h").isFile()) {
+            javaHome = javaHome.parentFile
+        }
+        def jniInclude = new File(javaHome, "include")
+        def jniOsInclude = osName.contains("mac") || osName.contains("darwin")
+            ? new File(jniInclude, "darwin")
+            : new File(jniInclude, "linux")
+        if (!new File(jniInclude, "jni.h").isFile()) {
+            outFile.delete()
+            logger.warn("JNI headers not found under ${jniInclude}; skipping host libconverter_native build.")
+            return
+        }
+
+        def srcDir = cppSourceDir.get().asFile
+        def sources = [
+            "converter_native.cpp",
+            "louds_native.cpp",
+            "bundle_native.cpp",
+            "session_native.cpp",
+            "system_ngram_native.cpp",
+            "converter_jni.cpp",
+        ].collect { new File(srcDir, it).absolutePath }
+
+        outFile.parentFile.mkdirs()
+
+        def args = [
+            compiler,
+            "-std=c++17",
+            "-O3",
+            "-fno-fast-math",
+            "-ffp-contract=off",
+            "-fvisibility=hidden",
+            "-DNDEBUG",
+            "-shared",
+            "-fPIC",
+            "-I", srcDir.absolutePath,
+            "-I", jniInclude.absolutePath,
+        ]
+        if (jniOsInclude.isDirectory()) {
+            args.addAll(["-I", jniOsInclude.absolutePath])
+        }
+        args.addAll(sources)
+        args.addAll(["-o", outFile.absolutePath])
+
+        execOperations.exec { spec ->
+            spec.commandLine(args)
+        }
+    }
+}
+
+def buildHostConverterNative = tasks.register("buildHostConverterNative", BuildHostConverterNativeTask) {
+    group = "build"
+    description = "Compile host libconverter_native.{dylib,so} with strict IEEE-754 flags for JVM/Robolectric unit tests."
+    cppSourceDir.set(layout.projectDirectory.dir("src/main/cpp"))
+    outputFile.set(layout.buildDirectory.file("host-native/${System.mapLibraryName('converter_native')}"))
+}
+
+tasks.withType(Test).configureEach {
+    dependsOn(buildHostConverterNative)
+    inputs.file(buildHostConverterNative.flatMap { it.outputFile })
+        .withPathSensitivity(PathSensitivity.NONE)
+        .optional()
 }
 
 tasks.register("updateReleaseNotes", Exec) {

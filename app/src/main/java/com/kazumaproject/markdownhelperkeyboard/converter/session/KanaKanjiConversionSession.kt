@@ -136,21 +136,32 @@ class KanaKanjiConversionSession(
             }
         }
         try {
-            return engine.getViterbiNBestOnly(
-                input = input,
-                n = n,
-                enabledDictionaryCategories = enabledDictionaryCategories,
-                userDictionaryRepository = userDictionaryRepository,
-                learnRepository = learnRepository,
-                learningStrength = learningStrength,
-                isOmissionSearchEnable = isOmissionSearchEnable,
-                enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
-                typoCorrectionOffsetScore = typoCorrectionOffsetScore,
-                omissionSearchOffsetScore = omissionSearchOffsetScore,
-                beamWidth = beamWidth,
-                spatialPriors = spatialPriors,
-                incrementalSessionState = state,
-            )
+            for (attempt in 0..1) {
+                try {
+                    return@withLock engine.getViterbiNBestOnly(
+                        input = input,
+                        n = n,
+                        enabledDictionaryCategories = enabledDictionaryCategories,
+                        userDictionaryRepository = userDictionaryRepository,
+                        learnRepository = learnRepository,
+                        learningStrength = learningStrength,
+                        isOmissionSearchEnable = isOmissionSearchEnable,
+                        enableTypoCorrectionJapaneseFlick = enableTypoCorrectionJapaneseFlick,
+                        typoCorrectionOffsetScore = typoCorrectionOffsetScore,
+                        omissionSearchOffsetScore = omissionSearchOffsetScore,
+                        beamWidth = beamWidth,
+                        spatialPriors = spatialPriors,
+                        incrementalSessionState = state,
+                    )
+                } catch (reloaded: com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix.DictionaryReloadedException) {
+                    state.reset()
+                    currentCoroutineContext().ensureActive()
+                    if (synchronized(verifierStateLock) { sessionClosed } || attempt >= 1) {
+                        throw reloaded
+                    }
+                }
+            }
+            emptyList()
         } finally {
             // If close() raced while getViterbiNBestOnly created a native resident session inside `state`,
             // ensure it is closed even on CancellationException/exception so no native handle leaks.
@@ -184,23 +195,34 @@ class KanaKanjiConversionSession(
     suspend fun queryBest1LivePreview(request: KanaKanjiQueryRequest): Candidate? = mutex.withLock {
         currentCoroutineContext().ensureActive()
         if (closed) return@withLock null
-        engine.queryBest1LivePreview(
-            input = request.input,
-            incrementalSessionState = incrementalState,
-            userDictionaryRepository = request.userDictionaryRepository,
-            learnRepository = request.learnRepository,
-            learningStrength = request.learningStrength,
-            enabledDictionaryCategories = request.enabledDictionaryCategories,
-            isOmissionSearchEnable = request.omissionSearchEnabled,
-            enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
-            typoCorrectionOffsetScore = request.typoCorrectionOffsetScore,
-            omissionSearchOffsetScore = request.omissionSearchOffsetScore,
-            beamWidth = request.beamWidth,
-            bunsetsuSeparation = request.bunsetsuSeparation,
-            predictionConfig = request.predictionConfig,
-            spatialPriors = request.spatialPriors,
-            expectedRevision = request.expectedRevision,
-        )
+        for (attempt in 0..1) {
+            try {
+                return@withLock engine.queryBest1LivePreview(
+                    input = request.input,
+                    incrementalSessionState = incrementalState,
+                    userDictionaryRepository = request.userDictionaryRepository,
+                    learnRepository = request.learnRepository,
+                    learningStrength = request.learningStrength,
+                    enabledDictionaryCategories = request.enabledDictionaryCategories,
+                    isOmissionSearchEnable = request.omissionSearchEnabled,
+                    enableTypoCorrectionJapaneseFlick = request.typoCorrectionJapaneseFlickEnabled,
+                    typoCorrectionOffsetScore = request.typoCorrectionOffsetScore,
+                    omissionSearchOffsetScore = request.omissionSearchOffsetScore,
+                    beamWidth = request.beamWidth,
+                    bunsetsuSeparation = request.bunsetsuSeparation,
+                    predictionConfig = request.predictionConfig,
+                    spatialPriors = request.spatialPriors,
+                    expectedRevision = request.expectedRevision,
+                )
+            } catch (_: com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix.DictionaryReloadedException) {
+                incrementalState?.reset()
+                currentCoroutineContext().ensureActive()
+                if (closed || attempt >= 1) {
+                    return@withLock null
+                }
+            }
+        }
+        null
     }
 
     internal fun setAfterForwardDpForTest(callback: (() -> Unit)?) {
@@ -210,28 +232,25 @@ class KanaKanjiConversionSession(
     suspend fun query(request: KanaKanjiQueryRequest): KanaKanjiQueryResult = mutex.withLock {
         currentCoroutineContext().ensureActive()
         if (closed) return@withLock KanaKanjiQueryResult(candidates = emptyList())
-        incrementalState?.beginQueryTransaction()
-        try {
-            val nBestCollector = NBestCandidateCollector(measureNBestSelection)
-            val result = when (request.mode) {
-                CandidateQueryMode.EISUKANA -> KanaKanjiQueryResult(
-                    candidates = engine.getCandidatesEnglishKana(
-                        input = request.input,
-                        predictionConfig = request.predictionConfig,
-                    ),
-                )
+        var attempt = 0
+        while (true) {
+            incrementalState?.beginQueryTransaction()
+            try {
+                val nBestCollector = NBestCandidateCollector(measureNBestSelection)
+                val result = when (request.mode) {
+                    CandidateQueryMode.EISUKANA -> KanaKanjiQueryResult(
+                        candidates = engine.getCandidatesEnglishKana(
+                            input = request.input,
+                            predictionConfig = request.predictionConfig,
+                        ),
+                    )
 
-                CandidateQueryMode.NO_TAB_DEFAULT -> queryOriginal(request, nBestCollector)
-                CandidateQueryMode.PREDICTION -> queryPrediction(request, nBestCollector)
-                CandidateQueryMode.CONVERSION -> queryConversion(request, nBestCollector)
-            }
-            val manualOutputs = resolveManualLearnedOutputs(request)
-            val composedResult = result.copy(
-                bestNBestCandidate = nBestCollector.best?.let {
-                    annotateManualLearnedScores(request.input, listOf(it), manualOutputs).first()
-                },
-                nBestSelectionNs = nBestCollector.selectionNs,
-                candidates = annotateManualLearnedScores(
+                    CandidateQueryMode.NO_TAB_DEFAULT -> queryOriginal(request, nBestCollector)
+                    CandidateQueryMode.PREDICTION -> queryPrediction(request, nBestCollector)
+                    CandidateQueryMode.CONVERSION -> queryConversion(request, nBestCollector)
+                }
+                val manualOutputs = resolveManualLearnedOutputs(request)
+                val composedCandidates = annotateManualLearnedScores(
                     request.input,
                     DateCandidateComposer.compose(
                         request.input,
@@ -239,10 +258,12 @@ class KanaKanjiConversionSession(
                         request.dateCandidateConfig,
                     ),
                     manualOutputs,
-                ),
-                bunsetsuResult = result.bunsetsuResult?.let { bunsetsuResult ->
-                    bunsetsuResult.copy(
-                        candidates = annotateManualLearnedScores(
+                )
+                val composedBunsetsu = result.bunsetsuResult?.let { bunsetsuResult ->
+                    val bCandidates = if (bunsetsuResult.candidates === result.candidates) {
+                        composedCandidates
+                    } else {
+                        annotateManualLearnedScores(
                             request.input,
                             DateCandidateComposer.compose(
                                 request.input,
@@ -250,23 +271,49 @@ class KanaKanjiConversionSession(
                                 request.dateCandidateConfig,
                             ),
                             manualOutputs,
-                        ),
-                    )
-                },
-            )
-            incrementalState?.commitQueryTransaction()
-            composedResult
-        } catch (cancellation: CancellationException) {
-            // A completed graph has its own staged commit. Keep that newest frontier when only the
-            // later path search was cancelled; an incomplete append still rolls back entirely.
-            incrementalState?.rollbackQueryTransaction()
-            throw cancellation
-        } catch (throwable: Throwable) {
-            // Unexpected engine/repository failures may violate invariants outside the tracked
-            // append delta. Prefer a clean rebuild for those rare failures.
-            incrementalState?.reset()
-            throw throwable
+                        )
+                    }
+                    if (bCandidates === bunsetsuResult.candidates) bunsetsuResult else bunsetsuResult.copy(candidates = bCandidates)
+                }
+                val bestAnnotated = nBestCollector.best?.let { best ->
+                    if (manualOutputs.isEmpty()) {
+                        best
+                    } else {
+                        annotateManualLearnedScores(request.input, listOf(best), manualOutputs).first()
+                    }
+                }
+                val composedResult = result.copy(
+                    bestNBestCandidate = bestAnnotated,
+                    nBestSelectionNs = nBestCollector.selectionNs,
+                    candidates = composedCandidates,
+                    bunsetsuResult = composedBunsetsu,
+                )
+                incrementalState?.commitQueryTransaction()
+                return@withLock composedResult
+            } catch (reloaded: com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix.DictionaryReloadedException) {
+                // Dictionary override swapped the ConnectionMatrix mid-query without cancelling the
+                // caller coroutine: reset incremental state and retry once against the new snapshot.
+                // Must precede catch (CancellationException) since DictionaryReloadedException extends it.
+                incrementalState?.reset()
+                currentCoroutineContext().ensureActive()
+                if (closed || attempt >= 1) {
+                    throw reloaded
+                }
+                attempt++
+            } catch (cancellation: CancellationException) {
+                // A completed graph has its own staged commit. Keep that newest frontier when only the
+                // later path search was cancelled; an incomplete append still rolls back entirely.
+                incrementalState?.rollbackQueryTransaction()
+                throw cancellation
+            } catch (throwable: Throwable) {
+                // Unexpected engine/repository failures may violate invariants outside the tracked
+                // append delta. Prefer a clean rebuild for those rare failures.
+                incrementalState?.reset()
+                throw throwable
+            }
         }
+        @Suppress("UNREACHABLE_CODE")
+        KanaKanjiQueryResult(candidates = emptyList())
     }
 
     private suspend fun queryOriginal(request: KanaKanjiQueryRequest, nBestCollector: NBestCandidateCollector): KanaKanjiQueryResult {
@@ -298,7 +345,7 @@ class KanaKanjiConversionSession(
                 spatialPriors = request.spatialPriors,
                 chunkLatticeCollector = latticeCollector,
                 expectedRevision = request.expectedRevision,
-            ).asQueryResult(segmentCollector).copy(chunkLattice = capturedLattice)
+            ).asQueryResult(segmentCollector, capturedLattice)
         } else {
             KanaKanjiQueryResult(
                 candidates = engine.getCandidatesOriginal(
@@ -357,7 +404,7 @@ class KanaKanjiConversionSession(
                 spatialPriors = request.spatialPriors,
                 chunkLatticeCollector = latticeCollector,
                 expectedRevision = request.expectedRevision,
-            ).asQueryResult(segmentCollector).copy(chunkLattice = capturedLattice)
+            ).asQueryResult(segmentCollector, capturedLattice)
         } else {
             KanaKanjiQueryResult(
                 candidates = engine.getCandidates(
@@ -415,7 +462,7 @@ class KanaKanjiConversionSession(
                 spatialPriors = request.spatialPriors,
                 chunkLatticeCollector = latticeCollector,
                 expectedRevision = request.expectedRevision,
-            ).asQueryResult(segmentCollector).copy(chunkLattice = capturedLattice)
+            ).asQueryResult(segmentCollector, capturedLattice)
         } else {
             KanaKanjiQueryResult(
                 candidates = engine.getCandidatesWithoutPrediction(
@@ -446,14 +493,16 @@ class KanaKanjiConversionSession(
 
     private fun KanaKanjiQueryRequest.newCandidateSegmentCollector():
         MutableMap<String, List<CandidateConversionSegment>>? =
-        if (collectCandidateSegments) LinkedHashMap() else null
+        if (collectCandidateSegments) LinkedHashMap(24) else null
 
     private fun BunsetsuCandidateResult.asQueryResult(
         segmentCollector: Map<String, List<CandidateConversionSegment>>?,
+        chunkLattice: ChunkLattice? = null,
     ): KanaKanjiQueryResult = KanaKanjiQueryResult(
         candidates = candidates,
         bunsetsuResult = this,
         candidateSegmentsByString = segmentCollector.orEmpty(),
+        chunkLattice = chunkLattice,
     )
 
     private suspend fun resolveManualLearnedOutputs(request: KanaKanjiQueryRequest): Set<String> {

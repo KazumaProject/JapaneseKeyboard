@@ -19,17 +19,31 @@ fun List<Boolean>.toBitSet(): BitSet {
     return bitSet
 }
 
-fun String.hiraToKata() =
-    this.map {
-        when (it) {
+fun String.hiraToKata(): String {
+    val len = this.length
+    var buf: CharArray? = null
+    for (i in 0 until len) {
+        val ch = this[i]
+        val mapped = when (ch) {
             'ゔ' -> 'ヴ'
-            'づ' -> 'ヅ'  // づ is handled here
+            'づ' -> 'ヅ'
             'ゐ' -> 'ヰ'
             'ゑ' -> 'ヱ'
-            in 'ぁ'..'ん' -> (it.code + 0x60).toChar()  // 通常のひらがなは0x60を加算してカタカナに変換
-            else -> it  // その他の文字はそのまま
+            in 'ぁ'..'ん' -> (ch.code + 0x60).toChar()
+            else -> ch
         }
-    }.joinToString("")
+        if (mapped != ch) {
+            val b = buf ?: CharArray(len).also {
+                if (i > 0) this.toCharArray(it, 0, 0, i)
+                buf = it
+            }
+            b[i] = mapped
+        } else if (buf != null) {
+            buf!![i] = ch
+        }
+    }
+    return if (buf != null) String(buf!!) else this
+}
 
 
 fun List<Char>.toByteArrayFromListChar(): ByteArray {
