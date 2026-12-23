@@ -15,14 +15,15 @@ import kotlin.concurrent.read
 import kotlin.concurrent.write
 
 /**
- * JNI bridge to `libconverter_native.so` (pure C++17 Layer A ConnectionMatrix + LexicalScorer +
- * Forward DP + Backward K-best A* engine).
+ * JNI bridge to `libconverter_native.so` (pure C++17 Layer A dictionary + ConnectionMatrix +
+ * LexicalScorer + Forward DP + Backward K-best A* + Post-Lattice candidate collector).
  *
- * - On Full edition Android devices: loads `libconverter_native.so` automatically.
- * - On Lite / F-Droid edition: `.so` is excluded, so [isAvailable] is `false` and the pure-Kotlin
- *   implementation runs seamlessly with +0.00 MiB APK overhead.
+ * - Packaged across Full, Lite Standard, and Lite F-Droid editions (pure MIT C++17 compiled from
+ *   source via Android NDK CMake with F-Droid reproducible-build path-stripping flags and zero AI
+ *   models). When native loading is unavailable or [forceKotlinFallbackForTest] is enabled, the
+ *   pure-Kotlin implementation runs seamlessly as a 100% bit-exact fallback.
  * - In JVM/Robolectric unit tests: loads `app/build/host-native/libconverter_native.{dylib,so}`
- *   when present so C++ vs Kotlin bit-exact parity tests run on host as well.
+ *   automatically via `buildHostConverterNative` so C++ vs Kotlin bit-exact parity tests run on host.
  */
 object ConverterNativeBridge {
     @Volatile
@@ -314,7 +315,99 @@ object ConverterNativeBridge {
         sysNgramReturnLimit: Int,
         homophoneRequestedN: Int,
         collectChunkLattice: Boolean,
+        runNativeTailPred: Boolean,
+        tailPredLookahead: Int,
     ): Array<Any>?
+
+    external fun nativeCreateKds2Bundle(
+        fd: Int,
+        offset: Long,
+        length: Long,
+        overrideLeftIds: ShortArray?,
+        overrideRightIds: ShortArray?,
+        overrideHandles: LongArray?,
+        disabledMask: Int,
+    ): Long
+
+    external fun nativeReleaseKds2Bundle(handle: Long)
+
+    external fun nativeCreateKdc1ClassifiedBundle(
+        fd: Int,
+        offset: Long,
+        length: Long,
+        kds2Handle: Long,
+        overrideLeftIds: ShortArray?,
+        overrideRightIds: ShortArray?,
+        slotIds: Array<String>,
+        slotCatOrdinals: ShortArray,
+        slotOverrideHandles: LongArray?,
+        slotDisabledFlags: ByteArray?,
+        litSlotIndices: IntArray?,
+        litNodeIds: IntArray?,
+        litReadings: Array<String>?,
+        litSurfaces: Array<String>?,
+    ): Long
+
+    external fun nativeReleaseKdc1ClassifiedBundle(handle: Long)
+
+    external fun nativeSessionSetAuxiliaryDictionaries(
+        sessionHandle: Long,
+        kds2Handle: Long,
+        sysUserHandle: Long,
+        kdc1Handle: Long,
+        englishReadingEnabled: Boolean,
+        kdc1Mask0: Long,
+        kdc1Mask1: Long,
+        kdc1Mask2: Long,
+    )
+
+    external fun nativeSessionSyncInputWithNativeFlickTypo(
+        handle: Long,
+        inputUtf16: CharArray,
+        enableTypo: Boolean,
+        typoOffsetScore: Int,
+        spatialPresent: ByteArray?,
+        spatialCleanCenter: ByteArray?,
+        spatialCommittedProb: FloatArray?,
+        spatialAltOffsets: IntArray?,
+        spatialAltChars: CharArray?,
+        spatialAltProbs: FloatArray?,
+        extEndPos: IntArray?,
+        extSPos: IntArray?,
+        extLen: ShortArray?,
+        extL: ShortArray?,
+        extR: ShortArray?,
+        extBaseCost: IntArray?,
+        extFlags: IntArray?,
+        extCorrMask: IntArray?,
+        extTangoUtf16: CharArray?,
+        extTangoOffsets: IntArray?,
+        extTangoLens: IntArray?,
+        extYomiUtf16: CharArray?,
+        extYomiOffsets: IntArray?,
+        extYomiLens: IntArray?,
+        extCatIds: ShortArray?,
+    ): Int
+
+    external fun nativeCollectPostLatticeCandidates(
+        kds2Handle: Long,
+        fallbackSysDictHandle: Long,
+        sysUserDictHandle: Long,
+        kdc1Handle: Long,
+        connHandle: Long,
+        mozcSegHandle: Long,
+        sysNgramHandle: Long,
+        inputUtf16: CharArray,
+        hwSymbolUtf16: CharArray?,
+        kdc1Mask0: Long,
+        kdc1Mask1: Long,
+        kdc1Mask2: Long,
+        packedBoolFlags: Int,
+        minInputLen: Int,
+        systemCandidateLimit: Int,
+        lookaheadCount: Int,
+        aggressiveness: Int,
+    ): Array<Any?>?
 
     external fun nativeSessionSolve(
         handle: Long,
@@ -348,6 +441,14 @@ object ConverterNativeBridge {
         var released: Boolean = false
     }
 
+    internal class SessionHandleRef(
+        owner: NativeResidentSession,
+        val handle: Long,
+        queue: ReferenceQueue<NativeResidentSession>,
+    ) : WeakReference<NativeResidentSession>(owner, queue) {
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
+    }
+
     private class CachedDictHandle(
         val tokenArray: TokenArray,
         val tangoTrie: LOUDS,
@@ -370,15 +471,206 @@ object ConverterNativeBridge {
     private val ownedHandleLock = Any()
     private val ownedHandleRefQueue = ReferenceQueue<Any>()
     private val liveOwnedHandleRefs = HashSet<OwnedNativeHandleRef>()
+    private val sessionHandleRefQueue = ReferenceQueue<NativeResidentSession>()
+    private val liveSessionHandleRefs = HashSet<SessionHandleRef>()
     private val systemDictMmapOpeners = WeakHashMap<LOUDSWithTermId, () -> Long>()
     private val retiredSystemDicts = java.util.Collections.newSetFromMap(WeakHashMap<LOUDSWithTermId, Boolean>())
+    internal class Kds2LiveInfo(
+        val handle: Long,
+        val hasMappedPos: Boolean,
+    )
+
+    internal class BundleMaterialization(
+        val handle: Long,
+        val pinnedOwners: List<Any>? = null,
+        val embeddedDictHandles: LongArray? = null,
+        val hasMappedPos: Boolean = false,
+        val boundKds2Handle: Long = 0L,
+    )
+
+    private class EngineBundleEntry {
+        var kds2Opener: (() -> BundleMaterialization)? = null
+        var kds2Handle: Long = 0L
+        var kds2HasMappedPos: Boolean = false
+        var kds2Ref: OwnedNativeHandleRef? = null
+        var kds2PinnedOwners: List<Any>? = null
+        var kds2EmbeddedDictHandles: LongArray? = null
+
+        var kdc1Opener: ((() -> Kds2LiveInfo) -> BundleMaterialization)? = null
+        var kdc1Handle: Long = 0L
+        var kdc1Ref: OwnedNativeHandleRef? = null
+        var kdc1PinnedOwners: List<Any>? = null
+        var kdc1EmbeddedDictHandles: LongArray? = null
+    }
+
+    private val engineBundles = WeakHashMap<Any, EngineBundleEntry>()
+    @Volatile
     private var cachedSystemNgramDict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary? = null
+    @Volatile
     private var cachedSystemNgramHandle: Long = 0L
+
+    internal fun isCachedSystemNgramReady(
+        dict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary,
+    ): Boolean = isAvailable && !disableNativeSystemNgramForTest && dict.ruleCount > 0 &&
+        cachedSystemNgramDict === dict && cachedSystemNgramHandle != 0L
+
+    private fun releaseBundleRefInWriteLock(ref: OwnedNativeHandleRef?): Boolean {
+        if (ref == null) return false
+        synchronized(ownedHandleLock) {
+            liveOwnedHandleRefs.remove(ref)
+        }
+        return releaseOwnedHandleRefLocked(ref)
+    }
+
+    internal fun getOrCreateDictHandleInWriteLock(
+        yomiTrie: LOUDSWithTermId,
+        tangoTrie: LOUDS,
+        tokenArray: TokenArray,
+        yomiLbs: SuccinctBitVector,
+        yomiLeaf: SuccinctBitVector,
+        tokenBv: SuccinctBitVector,
+        tangoLbs: SuccinctBitVector,
+    ): Long = getOrCreateSystemDictionaryHandleLocked(
+        yomiTrie, tangoTrie, tokenArray, yomiLbs, yomiLeaf, tokenBv, tangoLbs,
+    )
+
+    private fun invalidateBundlesReferencingDictHandleLocked(freedDictHandle: Long) {
+        if (freedDictHandle == 0L) return
+        val refsToRelease = ArrayList<OwnedNativeHandleRef>(2)
+        synchronized(systemDictMapLock) {
+            for (be in engineBundles.values) {
+                val inKds2 = be.kds2EmbeddedDictHandles?.any { it == freedDictHandle } == true
+                val inKdc1 = be.kdc1EmbeddedDictHandles?.any { it == freedDictHandle } == true
+                if (inKds2 || inKdc1) {
+                    be.kdc1Ref?.let { refsToRelease.add(it) }
+                    be.kdc1Handle = 0L
+                    be.kdc1Ref = null
+                    be.kdc1PinnedOwners = null
+                    be.kdc1EmbeddedDictHandles = null
+                }
+                if (inKds2) {
+                    be.kds2Ref?.let { refsToRelease.add(it) }
+                    be.kds2Handle = 0L
+                    be.kds2HasMappedPos = false
+                    be.kds2Ref = null
+                    be.kds2PinnedOwners = null
+                    be.kds2EmbeddedDictHandles = null
+                }
+            }
+        }
+        if (refsToRelease.isNotEmpty()) {
+            systemDictGeneration.incrementAndGet()
+            for (r in refsToRelease) {
+                releaseBundleRefInWriteLock(r)
+            }
+        }
+    }
+
+    internal fun configureEngineKds2Bundle(owner: Any, opener: (() -> BundleMaterialization)?) {
+        systemDictLock.write {
+            drainExpiredOwnedNativeHandlesLocked()
+            val entry = synchronized(systemDictMapLock) {
+                engineBundles.getOrPut(owner) { EngineBundleEntry() }
+            }
+            val oldKds2Ref = entry.kds2Ref
+            entry.kds2Handle = 0L
+            entry.kds2HasMappedPos = false
+            entry.kds2Ref = null
+            entry.kds2PinnedOwners = null
+            entry.kds2EmbeddedDictHandles = null
+            entry.kds2Opener = opener
+            // KDC1 shares KDS2's POS table bytes when no custom POS override is active;
+            // invalidate any materialized KDC1 handle so it re-binds against the new KDS2.
+            val oldKdc1Ref = entry.kdc1Ref
+            entry.kdc1Handle = 0L
+            entry.kdc1Ref = null
+            entry.kdc1PinnedOwners = null
+            entry.kdc1EmbeddedDictHandles = null
+            systemDictGeneration.incrementAndGet()
+            releaseBundleRefInWriteLock(oldKdc1Ref)
+            releaseBundleRefInWriteLock(oldKds2Ref)
+        }
+    }
+
+    internal fun configureEngineKdc1Bundle(owner: Any, opener: ((() -> Kds2LiveInfo) -> BundleMaterialization)?) {
+        systemDictLock.write {
+            drainExpiredOwnedNativeHandlesLocked()
+            val entry = synchronized(systemDictMapLock) {
+                engineBundles.getOrPut(owner) { EngineBundleEntry() }
+            }
+            val oldKdc1Ref = entry.kdc1Ref
+            entry.kdc1Handle = 0L
+            entry.kdc1Ref = null
+            entry.kdc1PinnedOwners = null
+            entry.kdc1EmbeddedDictHandles = null
+            entry.kdc1Opener = opener
+            systemDictGeneration.incrementAndGet()
+            releaseBundleRefInWriteLock(oldKdc1Ref)
+        }
+    }
+
+    internal fun clearEngineKdc1Bundle(owner: Any) {
+        configureEngineKdc1Bundle(owner, null)
+    }
+
+    internal fun ensureEngineBundlesMaterialized(owner: Any) {
+        if (!isAvailable) return
+        val ready = systemDictLock.read {
+            synchronized(systemDictMapLock) {
+                val e = engineBundles[owner] ?: return@synchronized true
+                (e.kds2Opener == null || e.kds2Handle != 0L) &&
+                    (e.kdc1Opener == null || e.kdc1Handle != 0L)
+            }
+        }
+        if (ready) return
+        systemDictLock.write {
+            drainExpiredOwnedNativeHandlesLocked()
+            val entry = synchronized(systemDictMapLock) { engineBundles[owner] }
+                ?: return@write
+            if (entry.kds2Handle == 0L && entry.kds2Opener != null) {
+                val mat = runCatching { entry.kds2Opener!!.invoke() }.getOrNull()
+                if (mat != null && mat.handle != 0L) {
+                    entry.kds2Handle = mat.handle
+                    entry.kds2HasMappedPos = mat.hasMappedPos
+                    entry.kds2PinnedOwners = mat.pinnedOwners
+                    entry.kds2EmbeddedDictHandles = mat.embeddedDictHandles
+                    entry.kds2Ref = trackOwnedNativeHandle(owner, mat.handle) { nativeReleaseKds2Bundle(it) }
+                }
+            }
+            if (entry.kdc1Handle == 0L && entry.kdc1Opener != null) {
+                val mat = runCatching {
+                    entry.kdc1Opener!!.invoke { Kds2LiveInfo(entry.kds2Handle, entry.kds2HasMappedPos) }
+                }.getOrNull()
+                if (mat != null && mat.handle != 0L) {
+                    if (mat.boundKds2Handle != 0L && entry.kds2Handle != mat.boundKds2Handle) {
+                        runCatching { nativeReleaseKdc1ClassifiedBundle(mat.handle) }
+                    } else {
+                        entry.kdc1Handle = mat.handle
+                        entry.kdc1PinnedOwners = mat.pinnedOwners
+                        entry.kdc1EmbeddedDictHandles = mat.embeddedDictHandles
+                        entry.kdc1Ref = trackOwnedNativeHandle(owner, mat.handle) { nativeReleaseKdc1ClassifiedBundle(it) }
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun liveBundleHandleCountForTest(): Int = systemDictLock.read {
+        synchronized(systemDictMapLock) {
+            var cnt = 0
+            for (e in engineBundles.values) {
+                if (e.kds2Handle != 0L && e.kds2Ref?.released == false) cnt++
+                if (e.kdc1Handle != 0L && e.kdc1Ref?.released == false) cnt++
+            }
+            cnt
+        }
+    }
 
     private fun releaseDictHandleRefLocked(ref: DictHandleRef): Boolean {
         ref.clear()
         if (ref.released || ref.handle == 0L) return false
         ref.released = true
+        invalidateBundlesReferencingDictHandleLocked(ref.handle)
         if (loaded) {
             runCatching { nativeReleaseSystemDictionary(ref.handle) }
         }
@@ -397,6 +689,7 @@ object ConverterNativeBridge {
             return released
         }
         if (entry.handle != 0L) {
+            invalidateBundlesReferencingDictHandleLocked(entry.handle)
             if (bumpGeneration) {
                 systemDictGeneration.incrementAndGet()
             }
@@ -460,7 +753,71 @@ object ConverterNativeBridge {
         return true
     }
 
+    private fun trackSessionHandle(owner: NativeResidentSession, handle: Long): SessionHandleRef? {
+        if (handle == 0L) return null
+        return synchronized(ownedHandleLock) {
+            SessionHandleRef(owner, handle, sessionHandleRefQueue).also {
+                liveSessionHandleRefs.add(it)
+            }
+        }
+    }
+
+    private fun releaseSessionHandleDirect(ref: SessionHandleRef?): Boolean {
+        if (ref == null) return false
+        synchronized(ownedHandleLock) {
+            liveSessionHandleRefs.remove(ref)
+        }
+        ref.clear()
+        if (!ref.released.compareAndSet(false, true) || ref.handle == 0L) return false
+        if (loaded) {
+            runCatching { nativeReleaseConversionSession(ref.handle) }
+        }
+        return true
+    }
+
+    internal fun drainExpiredSessionHandles(fullScan: Boolean = false): Int {
+        val expired = synchronized(ownedHandleLock) {
+            val toFree = ArrayList<SessionHandleRef>()
+            while (true) {
+                val ref = sessionHandleRefQueue.poll() as? SessionHandleRef ?: break
+                liveSessionHandleRefs.remove(ref)
+                if (!ref.released.get() && ref.handle != 0L) {
+                    toFree.add(ref)
+                }
+            }
+            if (fullScan && liveSessionHandleRefs.isNotEmpty()) {
+                val it = liveSessionHandleRefs.iterator()
+                while (it.hasNext()) {
+                    val ref = it.next()
+                    if (ref.get() == null) {
+                        it.remove()
+                        if (!ref.released.get() && ref.handle != 0L) {
+                            toFree.add(ref)
+                        }
+                    }
+                }
+            }
+            toFree
+        }
+        if (expired.isEmpty()) return 0
+        var released = 0
+        for (ref in expired) {
+            ref.clear()
+            if (ref.released.compareAndSet(false, true) && ref.handle != 0L) {
+                if (loaded) {
+                    runCatching { nativeReleaseConversionSession(ref.handle) }
+                }
+                released++
+            }
+        }
+        return released
+    }
+
+    internal fun liveSessionHandleCountForTest(): Int =
+        synchronized(ownedHandleLock) { liveSessionHandleRefs.count { !it.released.get() } }
+
     private fun drainExpiredOwnedNativeHandlesLocked(): Int {
+        val sessionReleased = drainExpiredSessionHandles(fullScan = true)
         val expired = synchronized(ownedHandleLock) {
             val toFree = ArrayList<OwnedNativeHandleRef>()
             while (true) {
@@ -482,12 +839,31 @@ object ConverterNativeBridge {
             }
             toFree
         }
-        if (expired.isEmpty()) return 0
-        var released = 0
+        if (expired.isEmpty()) return sessionReleased
+        var released = sessionReleased
         systemDictGeneration.incrementAndGet()
         for (ref in expired) {
             if (releaseOwnedHandleRefLocked(ref)) {
                 released++
+            }
+        }
+        synchronized(systemDictMapLock) {
+            @Suppress("UNUSED_EXPRESSION")
+            engineBundles.size // triggers WeakHashMap.expungeStaleEntries()
+            for (be in engineBundles.values) {
+                if (be.kdc1Ref?.released == true) {
+                    be.kdc1Handle = 0L
+                    be.kdc1Ref = null
+                    be.kdc1PinnedOwners = null
+                    be.kdc1EmbeddedDictHandles = null
+                }
+                if (be.kds2Ref?.released == true) {
+                    be.kds2Handle = 0L
+                    be.kds2HasMappedPos = false
+                    be.kds2Ref = null
+                    be.kds2PinnedOwners = null
+                    be.kds2EmbeddedDictHandles = null
+                }
             }
         }
         return released
@@ -547,8 +923,10 @@ object ConverterNativeBridge {
         }
     }
 
-    internal fun drainExpiredSystemDictHandlesForTest(): Int =
-        systemDictLock.write { drainExpiredSystemDictHandlesLocked() }
+    internal fun drainExpiredSystemDictHandlesForTest(): Int {
+        val sessions = drainExpiredSessionHandles(fullScan = true)
+        return sessions + systemDictLock.write { drainExpiredSystemDictHandlesLocked() }
+    }
 
     internal fun liveSystemDictHandleCountForTest(): Int =
         systemDictLock.read { liveSystemDictRefs.size }
@@ -736,7 +1114,7 @@ object ConverterNativeBridge {
         typoCh: CharArray?,
         typoPacked: IntArray?,
     ): Array<Any>? {
-        if (!isAvailable) return null
+        if (!isAvailable || inputUtf16.isEmpty() || inputUtf16.size > 4095) return null
         // Fast path: handle already materialized
         var handle = 0L
         systemDictLock.read {
@@ -830,6 +1208,28 @@ object ConverterNativeBridge {
             systemDictGeneration.incrementAndGet()
             released += drainExpiredSystemDictHandlesLocked()
             released += drainExpiredOwnedNativeHandlesLocked()
+            val bundleEntries = synchronized(systemDictMapLock) {
+                engineBundles.values.toList()
+            }
+            for (be in bundleEntries) {
+                val kdc1Ref = be.kdc1Ref
+                be.kdc1Handle = 0L
+                be.kdc1Ref = null
+                be.kdc1PinnedOwners = null
+                be.kdc1EmbeddedDictHandles = null
+                if (releaseBundleRefInWriteLock(kdc1Ref)) {
+                    released++
+                }
+                val kds2Ref = be.kds2Ref
+                be.kds2Handle = 0L
+                be.kds2HasMappedPos = false
+                be.kds2Ref = null
+                be.kds2PinnedOwners = null
+                be.kds2EmbeddedDictHandles = null
+                if (releaseBundleRefInWriteLock(kds2Ref)) {
+                    released++
+                }
+            }
             val entries = synchronized(systemDictMapLock) {
                 val snapshot = systemDictCache.values.toList()
                 systemDictCache.clear()
@@ -868,10 +1268,234 @@ object ConverterNativeBridge {
         val residentMemoryBytes: Long,
     )
 
+    data class NativePostLatticePack(
+        val surfaceUtf16: CharArray,
+        val surfaceOffsets: IntArray,
+        val yomiUtf16: CharArray?,
+        val yomiOffsets: IntArray?,
+        val candMeta: IntArray,
+        val catOffsets: IntArray?,
+        val catOrdinals: IntArray?,
+    )
+
+    private val EMPTY_POST_LATTICE_PACK = NativePostLatticePack(
+        surfaceUtf16 = CharArray(0),
+        surfaceOffsets = IntArray(0),
+        yomiUtf16 = null,
+        yomiOffsets = null,
+        candMeta = IntArray(0),
+        catOffsets = null,
+        catOrdinals = null,
+    )
+
+    @Suppress("UNCHECKED_CAST")
+    internal fun collectPostLatticeCandidatesSafe(
+        engineOwner: Any,
+        fallbackSysTriple: com.kazumaproject.markdownhelperkeyboard.converter.engine.TripleDictionaryData?,
+        sysUserTriple: com.kazumaproject.markdownhelperkeyboard.converter.engine.TripleDictionaryData?,
+        connectionMatrix: com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix.CostTable?,
+        mozcSegmenter: com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter?,
+        systemNgramDict: com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary?,
+        inputUtf16: CharArray,
+        hwSymbolUtf16: CharArray?,
+        kdc1Mask0: Long,
+        kdc1Mask1: Long,
+        kdc1Mask2: Long,
+        packedBoolFlags: Int,
+        minInputLen: Int,
+        systemCandidateLimit: Int,
+        lookaheadCount: Int,
+        aggressiveness: Int,
+    ): NativePostLatticePack? {
+        if (!isAvailable || inputUtf16.isEmpty()) return null
+        val isClassifiedOnly = ((packedBoolFlags ushr 2) and 3) != 0
+        val needClassifiedExact = ((packedBoolFlags ushr 2) and 1) == 0 &&
+            (kdc1Mask0 or kdc1Mask1 or kdc1Mask2) != 0L
+        val wantNgram = systemNgramDict != null && systemNgramDict.ruleCount > 0 && !disableNativeSystemNgramForTest
+        var needSlowMaterialize = false
+
+        // Fast path: single shared read lock, zero wrapper/array allocations on warm keystrokes.
+        var raw: Array<Any?>? = systemDictLock.read {
+            var kds2H = 0L
+            var kdc1H = 0L
+            var fbSysH = 0L
+            var sysUserH = 0L
+            var hasKds2Opener = false
+            var hasKdc1Opener = false
+            synchronized(systemDictMapLock) {
+                val be = engineBundles[engineOwner]
+                if (be != null) {
+                    kds2H = be.kds2Handle
+                    kdc1H = be.kdc1Handle
+                    hasKds2Opener = be.kds2Opener != null
+                    hasKdc1Opener = be.kdc1Opener != null
+                }
+                if (kds2H == 0L && !hasKds2Opener && fallbackSysTriple != null) {
+                    fbSysH = systemDictCache[fallbackSysTriple.yomiTrie]
+                        ?.takeIf { it.tokenArray === fallbackSysTriple.tokenArray && it.tangoTrie === fallbackSysTriple.tangoTrie }
+                        ?.handle ?: 0L
+                }
+                if (sysUserTriple != null) {
+                    sysUserH = systemDictCache[sysUserTriple.yomiTrie]
+                        ?.takeIf { it.tokenArray === sysUserTriple.tokenArray && it.tangoTrie === sysUserTriple.tangoTrie }
+                        ?.handle ?: 0L
+                }
+            }
+            val ngramReady = !wantNgram || (cachedSystemNgramDict === systemNgramDict && cachedSystemNgramHandle != 0L)
+            if ((hasKds2Opener && kds2H == 0L) ||
+                (hasKdc1Opener && kdc1H == 0L) ||
+                (!isClassifiedOnly && kds2H == 0L && fallbackSysTriple != null && fbSysH == 0L) ||
+                (sysUserTriple != null && sysUserH == 0L) ||
+                !ngramReady
+            ) {
+                needSlowMaterialize = true
+                return@read null
+            }
+            if (!isClassifiedOnly && kds2H == 0L) return@read null
+            if (isClassifiedOnly && kdc1H == 0L) return@read null
+            if ((kdc1Mask0 or kdc1Mask1 or kdc1Mask2) != 0L && kdc1H == 0L && !hasKdc1Opener) return@read null
+            val connH = if (connectionMatrix != null && !connectionMatrix.isNativeHandleReleased) {
+                connectionMatrix.nativeHandle
+            } else {
+                0L
+            }
+            val mozcH = mozcSegmenter?.nativeHandle ?: 0L
+            val ngramH = if (wantNgram && cachedSystemNgramDict === systemNgramDict) cachedSystemNgramHandle else 0L
+            if (needClassifiedExact && kdc1H != 0L && (connH == 0L || (wantNgram && ngramH == 0L))) {
+                return@read null
+            }
+            nativeCollectPostLatticeCandidates(
+                kds2Handle = kds2H,
+                fallbackSysDictHandle = fbSysH,
+                sysUserDictHandle = sysUserH,
+                kdc1Handle = kdc1H,
+                connHandle = connH,
+                mozcSegHandle = mozcH,
+                sysNgramHandle = ngramH,
+                inputUtf16 = inputUtf16,
+                hwSymbolUtf16 = hwSymbolUtf16,
+                kdc1Mask0 = kdc1Mask0,
+                kdc1Mask1 = kdc1Mask1,
+                kdc1Mask2 = kdc1Mask2,
+                packedBoolFlags = packedBoolFlags,
+                minInputLen = minInputLen,
+                systemCandidateLimit = systemCandidateLimit,
+                lookaheadCount = lookaheadCount,
+                aggressiveness = aggressiveness,
+            )
+        }
+
+        if (needSlowMaterialize) {
+            ensureEngineBundlesMaterialized(engineOwner)
+            if (fallbackSysTriple != null) {
+                getOrCreateSystemDictionaryHandle(
+                    fallbackSysTriple.yomiTrie,
+                    fallbackSysTriple.tangoTrie,
+                    fallbackSysTriple.tokenArray,
+                    fallbackSysTriple.succinctBitVectorLBSYomi,
+                    fallbackSysTriple.succinctBitVectorIsLeafYomi,
+                    fallbackSysTriple.succinctBitVectorTokenArray,
+                    fallbackSysTriple.succinctBitVectorTangoLBS,
+                )
+            }
+            if (sysUserTriple != null) {
+                getOrCreateSystemDictionaryHandle(
+                    sysUserTriple.yomiTrie,
+                    sysUserTriple.tangoTrie,
+                    sysUserTriple.tokenArray,
+                    sysUserTriple.succinctBitVectorLBSYomi,
+                    sysUserTriple.succinctBitVectorIsLeafYomi,
+                    sysUserTriple.succinctBitVectorTokenArray,
+                    sysUserTriple.succinctBitVectorTangoLBS,
+                )
+            }
+            if (wantNgram) {
+                getOrCreateSystemNgramHandle(systemNgramDict!!)
+            }
+            raw = systemDictLock.read {
+                var kds2H = 0L
+                var kdc1H = 0L
+                var fbSysH = 0L
+                var sysUserH = 0L
+                var hasKdc1Opener = false
+                synchronized(systemDictMapLock) {
+                    val be = engineBundles[engineOwner]
+                    if (be != null) {
+                        kds2H = be.kds2Handle
+                        kdc1H = be.kdc1Handle
+                        hasKdc1Opener = be.kdc1Opener != null
+                    }
+                    if (fallbackSysTriple != null && kds2H == 0L) {
+                        fbSysH = systemDictCache[fallbackSysTriple.yomiTrie]
+                            ?.takeIf { it.tokenArray === fallbackSysTriple.tokenArray && it.tangoTrie === fallbackSysTriple.tangoTrie }
+                            ?.handle ?: 0L
+                    }
+                    if (sysUserTriple != null) {
+                        sysUserH = systemDictCache[sysUserTriple.yomiTrie]
+                            ?.takeIf { it.tokenArray === sysUserTriple.tokenArray && it.tangoTrie === sysUserTriple.tangoTrie }
+                            ?.handle ?: 0L
+                    }
+                }
+                if (hasKdc1Opener && kdc1H == 0L) return@read null
+                if (!isClassifiedOnly && kds2H == 0L) return@read null
+                if (isClassifiedOnly && kdc1H == 0L) return@read null
+                if ((kdc1Mask0 or kdc1Mask1 or kdc1Mask2) != 0L && kdc1H == 0L && !hasKdc1Opener) return@read null
+                val connH = if (connectionMatrix != null && !connectionMatrix.isNativeHandleReleased) {
+                    connectionMatrix.nativeHandle
+                } else {
+                    0L
+                }
+                val mozcH = mozcSegmenter?.nativeHandle ?: 0L
+                val ngramH = if (wantNgram && cachedSystemNgramDict === systemNgramDict) cachedSystemNgramHandle else 0L
+                if (needClassifiedExact && kdc1H != 0L && (connH == 0L || (wantNgram && ngramH == 0L))) {
+                    return@read null
+                }
+                nativeCollectPostLatticeCandidates(
+                    kds2Handle = kds2H,
+                    fallbackSysDictHandle = fbSysH,
+                    sysUserDictHandle = sysUserH,
+                    kdc1Handle = kdc1H,
+                    connHandle = connH,
+                    mozcSegHandle = mozcH,
+                    sysNgramHandle = ngramH,
+                    inputUtf16 = inputUtf16,
+                    hwSymbolUtf16 = hwSymbolUtf16,
+                    kdc1Mask0 = kdc1Mask0,
+                    kdc1Mask1 = kdc1Mask1,
+                    kdc1Mask2 = kdc1Mask2,
+                    packedBoolFlags = packedBoolFlags,
+                    minInputLen = minInputLen,
+                    systemCandidateLimit = systemCandidateLimit,
+                    lookaheadCount = lookaheadCount,
+                    aggressiveness = aggressiveness,
+                )
+            }
+        }
+        val res = raw ?: return null
+        if (res.isEmpty()) return EMPTY_POST_LATTICE_PACK
+
+        val surfU16 = res[0] as? CharArray ?: return null
+        val surfOff = res[1] as? IntArray ?: return null
+        val yomiU16 = res[2] as? CharArray
+        val yomiOff = res[3] as? IntArray
+        val meta = res[4] as? IntArray ?: return null
+        val catOff = res[5] as? IntArray
+        val catOrd = res[6] as? IntArray
+        return NativePostLatticePack(
+            surfaceUtf16 = surfU16,
+            surfaceOffsets = surfOff,
+            yomiUtf16 = yomiU16,
+            yomiOffsets = yomiOff,
+            candMeta = meta,
+            catOffsets = catOff,
+            catOrdinals = catOrd,
+        )
+    }
+
     data class NativeRichSolveResult(
         val surfaces: Array<String>,
         val yomis: Array<String>,
-        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit, bit2=standaloneHit)
+        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit, bit2=standaloneHit, bit3=best1StrictUnique)
         val splitsFlat: IntArray?,
         val segBounds: IntArray?,
         val segTangos: Array<String>?,
@@ -884,6 +1508,7 @@ object ConverterNativeBridge {
         val uniqueSplitsFlat: IntArray? = null,
         val candCatsFlat: IntArray? = null,
         val chunkLatticePack: Array<Any?>? = null,
+        val tailPredActive: Boolean = false,
     )
 
     class NativeResidentSession internal constructor(
@@ -900,13 +1525,21 @@ object ConverterNativeBridge {
         val vocabHandle: Long = 0L,
         val ngramRuleScorerIdentity: Any? = null,
     ) : AutoCloseable {
+        // Serializes all C++ NativeConversionSession mutating/solving operations while leaving
+        // setCancelRevision() lock-free (~10 ns via handleLock.read only).
+        // Strict lock order: mutatorLock -> handleLock -> systemDictLock -> systemDictMapLock.
+        private val mutatorLock = Any()
         private val handleLock = ReentrantReadWriteLock()
+        private var sessionHandleRef: SessionHandleRef? = trackSessionHandle(this, handle)
 
         val isValid: Boolean
             get() = handle != 0L && isAvailable && systemDictGeneration.get() == dictGeneration
 
         internal var committedInput: String = ""
         internal var lastUserDictRevision: Long = Long.MIN_VALUE
+        internal var lastUserDictRepoRef: WeakReference<Any>? = null
+        internal var lastUserDictEmpty: Boolean? = null
+        internal var lastLearnRepoRef: WeakReference<Any>? = null
         internal var lastLearnDictRevision: Long = Long.MIN_VALUE
         internal var lastHasLearnRepo: Boolean = false
         internal var lastTypoEnabled: Boolean = false
@@ -915,6 +1548,14 @@ object ConverterNativeBridge {
         internal var lastClassifiedCategories: Set<com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory> = emptySet()
         internal var lastEnglishReadingGeneration: Long = Long.MIN_VALUE
         internal var lastSystemUserDictGeneration: Long = Long.MIN_VALUE
+        private var lastAuxConfigured: Boolean = false
+        private var lastAuxOwnerRef: WeakReference<Any>? = null
+        private var lastAuxSysUserTriple: com.kazumaproject.markdownhelperkeyboard.converter.engine.TripleDictionaryData? = null
+        private var lastAuxEngEnabled: Boolean = false
+        private var lastAuxMask0: Long = 0L
+        private var lastAuxMask1: Long = 0L
+        private var lastAuxMask2: Long = 0L
+        private var hasDirtyEphemeralTail: Boolean = false
         internal val lastCancelRevision = java.util.concurrent.atomic.AtomicLong(0L)
         @Volatile
         internal var lastSolveWasCancelled: Boolean = false
@@ -937,7 +1578,7 @@ object ConverterNativeBridge {
             }
         }
 
-        fun syncInputOnly(input: String): Boolean {
+        fun syncInputOnly(input: String): Boolean = synchronized(mutatorLock) {
             if (handle == 0L || !isAvailable) return false
             val chars = input.toCharArray()
             val ok = handleLock.read {
@@ -952,7 +1593,307 @@ object ConverterNativeBridge {
                 committedInput = input
                 lastTypoEnabled = false
             }
-            return ok
+            ok
+        }
+
+        internal fun setAuxiliaryDictionariesForEngine(
+            engineOwner: Any,
+            sysUserTriple: com.kazumaproject.markdownhelperkeyboard.converter.engine.TripleDictionaryData?,
+            englishReadingEnabled: Boolean,
+            kdc1Mask0: Long,
+            kdc1Mask1: Long,
+            kdc1Mask2: Long,
+        ): Boolean {
+            if (handle == 0L || !isAvailable) return false
+            synchronized(mutatorLock) {
+                if (lastAuxConfigured &&
+                    handle != 0L &&
+                    systemDictGeneration.get() == dictGeneration &&
+                    lastAuxOwnerRef?.get() === engineOwner &&
+                    lastAuxSysUserTriple === sysUserTriple &&
+                    lastAuxEngEnabled == englishReadingEnabled &&
+                    lastAuxMask0 == kdc1Mask0 &&
+                    lastAuxMask1 == kdc1Mask1 &&
+                    lastAuxMask2 == kdc1Mask2
+                ) {
+                    return true
+                }
+            }
+            ensureEngineBundlesMaterialized(engineOwner)
+            if (sysUserTriple != null) {
+                getOrCreateSystemDictionaryHandle(
+                    sysUserTriple.yomiTrie,
+                    sysUserTriple.tangoTrie,
+                    sysUserTriple.tokenArray,
+                    sysUserTriple.succinctBitVectorLBSYomi,
+                    sysUserTriple.succinctBitVectorIsLeafYomi,
+                    sysUserTriple.succinctBitVectorTokenArray,
+                    sysUserTriple.succinctBitVectorTangoLBS,
+                )
+            }
+            return synchronized(mutatorLock) {
+                val ok = handleLock.read {
+                    val h = handle
+                    if (h == 0L || !isAvailable) return@read false
+                    systemDictLock.read {
+                        if (systemDictGeneration.get() != dictGeneration) return@read false
+                        var kds2H = 0L
+                        var kdc1H = 0L
+                        var sysUserH = 0L
+                        synchronized(systemDictMapLock) {
+                            val be = engineBundles[engineOwner]
+                            if (be != null) {
+                                kds2H = be.kds2Handle
+                                kdc1H = be.kdc1Handle
+                            }
+                            if (sysUserTriple != null) {
+                                sysUserH = systemDictCache[sysUserTriple.yomiTrie]
+                                    ?.takeIf { it.tokenArray === sysUserTriple.tokenArray && it.tangoTrie === sysUserTriple.tangoTrie }
+                                    ?.handle ?: 0L
+                            }
+                        }
+                        nativeSessionSetAuxiliaryDictionaries(
+                            sessionHandle = h,
+                            kds2Handle = kds2H,
+                            sysUserHandle = sysUserH,
+                            kdc1Handle = kdc1H,
+                            englishReadingEnabled = englishReadingEnabled,
+                            kdc1Mask0 = kdc1Mask0,
+                            kdc1Mask1 = kdc1Mask1,
+                            kdc1Mask2 = kdc1Mask2,
+                        )
+                        true
+                    }
+                }
+                if (ok) {
+                    lastAuxConfigured = true
+                    if (lastAuxOwnerRef?.get() !== engineOwner) {
+                        lastAuxOwnerRef = WeakReference(engineOwner)
+                    }
+                    lastAuxSysUserTriple = sysUserTriple
+                    lastAuxEngEnabled = englishReadingEnabled
+                    lastAuxMask0 = kdc1Mask0
+                    lastAuxMask1 = kdc1Mask1
+                    lastAuxMask2 = kdc1Mask2
+                }
+                ok
+            }
+        }
+
+        fun syncInputWithNativeFlickTypo(
+            input: String,
+            enableTypo: Boolean,
+            typoOffsetScore: Int,
+            spatialPriors: List<com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior?>? = null,
+            externalNodesWithEndPos: List<Pair<Int, com.kazumaproject.graph.Node>>? = null,
+            timeNodesWithEndPos: List<Pair<Int, com.kazumaproject.graph.Node>>? = null,
+        ): Int = synchronized(mutatorLock) {
+            if (handle == 0L || !isAvailable) return -1
+            val chars = input.toCharArray()
+            val L = chars.size
+
+            var spPresent: ByteArray? = null
+            var spClean: ByteArray? = null
+            var spCommitted: FloatArray? = null
+            var spAltOff: IntArray? = null
+            var spAltChars: CharArray? = null
+            var spAltProbs: FloatArray? = null
+
+            if (enableTypo && L >= 2 && !spatialPriors.isNullOrEmpty()) {
+                var totalAlts = 0
+                var anyNonNull = false
+                for (i in 0 until L) {
+                    val p = spatialPriors.getOrNull(i)
+                    if (p != null) {
+                        anyNonNull = true
+                        for ((altStr, _) in p.alternatives) {
+                            if (altStr.length == 1) totalAlts++
+                        }
+                    }
+                }
+                if (anyNonNull) {
+                    spPresent = ByteArray(L)
+                    spClean = ByteArray(L)
+                    spCommitted = FloatArray(L) { 1.0f }
+                    spAltOff = IntArray(L + 1)
+                    spAltChars = CharArray(totalAlts)
+                    spAltProbs = FloatArray(totalAlts)
+                    var aDst = 0
+                    for (i in 0 until L) {
+                        spAltOff[i] = aDst
+                        val p = spatialPriors.getOrNull(i)
+                        if (p != null) {
+                            spPresent[i] = 1
+                            spClean[i] = if (p.isCleanCenter) 1 else 0
+                            spCommitted[i] = p.committedProb
+                            for ((altStr, altProb) in p.alternatives) {
+                                if (altStr.length == 1) {
+                                    spAltChars[aDst] = altStr[0]
+                                    spAltProbs[aDst] = altProb
+                                    aDst++
+                                }
+                            }
+                        }
+                    }
+                    spAltOff[L] = aDst
+                }
+            }
+
+            val personalCount = externalNodesWithEndPos?.size ?: 0
+            val timeCount = timeNodesWithEndPos?.size ?: 0
+            val count = personalCount + timeCount
+            var extEndPos: IntArray? = null
+            var sPos: IntArray? = null
+            var len: ShortArray? = null
+            var l: ShortArray? = null
+            var r: ShortArray? = null
+            var baseCost: IntArray? = null
+            var flags: IntArray? = null
+            var corrMask: IntArray? = null
+            var tangoUtf16: CharArray? = null
+            var tangoOffsets: IntArray? = null
+            var tangoLens: IntArray? = null
+            var yomiUtf16: CharArray? = null
+            var yomiOffsets: IntArray? = null
+            var yomiLens: IntArray? = null
+            var catIds: ShortArray? = null
+            if (count > 0) {
+                extEndPos = IntArray(count)
+                sPos = IntArray(count)
+                len = ShortArray(count)
+                l = ShortArray(count)
+                r = ShortArray(count)
+                baseCost = IntArray(count)
+                flags = IntArray(count)
+                corrMask = IntArray(count)
+                var totalTango = 0
+                var totalYomi = 0
+                var hasAnyCat = false
+                if (externalNodesWithEndPos != null) {
+                    for (i in 0 until personalCount) {
+                        val n = externalNodesWithEndPos[i].second
+                        totalTango += n.tango.length
+                        totalYomi += n.yomiUsed.length
+                        if (n.dictionaryCategories.isNotEmpty()) hasAnyCat = true
+                    }
+                }
+                if (timeNodesWithEndPos != null) {
+                    for (i in 0 until timeCount) {
+                        val n = timeNodesWithEndPos[i].second
+                        totalTango += n.tango.length
+                        totalYomi += n.yomiUsed.length
+                    }
+                }
+                tangoUtf16 = CharArray(totalTango)
+                tangoOffsets = IntArray(count)
+                tangoLens = IntArray(count)
+                yomiUtf16 = CharArray(totalYomi)
+                yomiOffsets = IntArray(count)
+                yomiLens = IntArray(count)
+                if (hasAnyCat) {
+                    catIds = ShortArray(count) { (-1).toShort() }
+                }
+                var tOff = 0
+                var yOff = 0
+                var dst = 0
+                fun packOne(ep: Int, n: com.kazumaproject.graph.Node, isTimeInject: Boolean) {
+                    val i = dst++
+                    extEndPos[i] = ep
+                    sPos[i] = n.sPos
+                    len[i] = n.len
+                    l[i] = n.l
+                    r[i] = n.r
+                    baseCost[i] = n.score
+                    val srcBit = when (n.candidateSource) {
+                        com.kazumaproject.graph.CandidateSource.SYSTEM -> 1
+                        com.kazumaproject.graph.CandidateSource.UNKNOWN -> 2
+                        com.kazumaproject.graph.CandidateSource.USER_DICTIONARY -> 4
+                        com.kazumaproject.graph.CandidateSource.LEARNED_DICTIONARY -> 8
+                        com.kazumaproject.graph.CandidateSource.WEAK_LEARNED_DICTIONARY -> 16
+                    }
+                    val nt = when (n.mozcNodeType) {
+                        com.kazumaproject.graph.MozcNodeType.BOS -> 1
+                        com.kazumaproject.graph.MozcNodeType.EOS -> 2
+                        com.kazumaproject.graph.MozcNodeType.CON -> 3
+                        else -> 0
+                    }
+                    var fl = (srcBit shl 8) or (nt shl 16)
+                    if ((n.correctionMask and 4) != 0) fl = fl or (1 shl 2)
+                    if (isTimeInject) fl = fl or (1 shl 4)
+                    if (n.yomiUsed.isNotEmpty()) {
+                        val c0 = n.yomiUsed[0]
+                        val c1 = n.yomiUsed[n.yomiUsed.length - 1]
+                        if (c0 in 'a'..'z' || c0 in 'A'..'Z') fl = fl or (1 shl 20)
+                        if (c1 in 'a'..'z' || c1 in 'A'..'Z') fl = fl or (1 shl 21)
+                    }
+                    flags[i] = fl
+                    corrMask[i] = n.correctionMask
+                    tangoOffsets[i] = tOff
+                    tangoLens[i] = n.tango.length
+                    n.tango.toCharArray(tangoUtf16, tOff)
+                    tOff += n.tango.length
+                    yomiOffsets[i] = yOff
+                    yomiLens[i] = n.yomiUsed.length
+                    n.yomiUsed.toCharArray(yomiUtf16, yOff)
+                    yOff += n.yomiUsed.length
+                    if (catIds != null && n.dictionaryCategories.isNotEmpty()) {
+                        catIds[i] = n.dictionaryCategories.first().ordinal.toShort()
+                    }
+                }
+                if (externalNodesWithEndPos != null) {
+                    for (i in 0 until personalCount) {
+                        val (ep, n) = externalNodesWithEndPos[i]
+                        packOne(ep, n, isTimeInject = false)
+                    }
+                }
+                if (timeNodesWithEndPos != null) {
+                    for (i in 0 until timeCount) {
+                        val (ep, n) = timeNodesWithEndPos[i]
+                        packOne(ep, n, isTimeInject = true)
+                    }
+                }
+            }
+
+            val reused = handleLock.read {
+                val h = handle
+                if (h == 0L || !isAvailable) return@read -1
+                systemDictLock.read {
+                    if (systemDictGeneration.get() != dictGeneration) return@read -1
+                    nativeSessionSyncInputWithNativeFlickTypo(
+                        handle = h,
+                        inputUtf16 = chars,
+                        enableTypo = enableTypo,
+                        typoOffsetScore = typoOffsetScore,
+                        spatialPresent = spPresent,
+                        spatialCleanCenter = spClean,
+                        spatialCommittedProb = spCommitted,
+                        spatialAltOffsets = spAltOff,
+                        spatialAltChars = spAltChars,
+                        spatialAltProbs = spAltProbs,
+                        extEndPos = extEndPos,
+                        extSPos = sPos,
+                        extLen = len,
+                        extL = l,
+                        extR = r,
+                        extBaseCost = baseCost,
+                        extFlags = flags,
+                        extCorrMask = corrMask,
+                        extTangoUtf16 = tangoUtf16,
+                        extTangoOffsets = tangoOffsets,
+                        extTangoLens = tangoLens,
+                        extYomiUtf16 = yomiUtf16,
+                        extYomiOffsets = yomiOffsets,
+                        extYomiLens = yomiLens,
+                        extCatIds = catIds,
+                    )
+                }
+            }
+            if (reused >= 0) {
+                committedInput = input
+                lastTypoEnabled = enableTypo
+                lastTypoOffsetScore = typoOffsetScore
+            }
+            reused
         }
 
         /**
@@ -969,7 +1910,7 @@ object ConverterNativeBridge {
             typoPacked: IntArray?,
             externalNodesWithEndPos: List<Pair<Int, com.kazumaproject.graph.Node>>? = null,
             timeNodesWithEndPos: List<Pair<Int, com.kazumaproject.graph.Node>>? = null,
-        ): Int {
+        ): Int = synchronized(mutatorLock) {
             if (handle == 0L || !isAvailable) return -1
             val chars = input.toCharArray()
             val personalCount = externalNodesWithEndPos?.size ?: 0
@@ -1125,9 +2066,9 @@ object ConverterNativeBridge {
             return reused
         }
 
-        fun nonUnknownTailMask(maxTailLen: Int = 8): Int {
+        fun nonUnknownTailMask(maxTailLen: Int = 8): Int = synchronized(mutatorLock) {
             if (handle == 0L || !isAvailable) return 0
-            return handleLock.read {
+            handleLock.read {
                 val h = handle
                 if (h == 0L || !isAvailable) return@read 0
                 systemDictLock.read {
@@ -1137,7 +2078,9 @@ object ConverterNativeBridge {
             }
         }
 
-        fun clearEphemeralTail() {
+        fun clearEphemeralTail() = synchronized(mutatorLock) {
+            if (!hasDirtyEphemeralTail) return
+            hasDirtyEphemeralTail = false
             if (handle == 0L || !isAvailable) return
             handleLock.read {
                 val h = handle
@@ -1159,12 +2102,15 @@ object ConverterNativeBridge {
             endPos: Int,
             nodes: List<com.kazumaproject.graph.Node>,
             ephemeral: Boolean,
-        ) {
+        ) = synchronized(mutatorLock) {
             if (handle == 0L || !isAvailable) return
             val count = nodes.size
             if (count == 0) {
                 if (ephemeral) clearEphemeralTail()
                 return
+            }
+            if (ephemeral) {
+                hasDirtyEphemeralTail = true
             }
             val sPos = IntArray(count)
             val len = ShortArray(count)
@@ -1259,7 +2205,7 @@ object ConverterNativeBridge {
             nBest: Int = 8,
             confluenceWindow: Int = 0,
             best1Only: Boolean = false,
-        ): NativeSessionResult? {
+        ): NativeSessionResult? = synchronized(mutatorLock) {
             if (handle == 0L || !isAvailable) return null
             val chars = input.toCharArray()
             val raw = handleLock.read {
@@ -1303,81 +2249,143 @@ object ConverterNativeBridge {
             sysNgramReturnLimit: Int = 0,
             homophoneRequestedN: Int = 0,
             collectChunkLattice: Boolean = false,
+            runNativeTailPred: Boolean = false,
+            tailPredLookahead: Int = 3,
+            inputHint: String? = null,
         ): NativeRichSolveResult? {
             if (handle == 0L || !isAvailable) return null
-            val useNativeSysNgram = systemNgramDict != null && sysNgramReturnLimit > 0
-            if (useNativeSysNgram) {
-                // Materialize once outside handleLock to respect lock order (handleLock -> systemDictLock).
-                getOrCreateSystemNgramHandle(systemNgramDict!!)
+            val useNativeSysNgram = systemNgramDict != null && (sysNgramReturnLimit > 0 || runNativeTailPred)
+            if (useNativeSysNgram && !isCachedSystemNgramReady(systemNgramDict!!)) {
+                // Materialize once outside mutatorLock/handleLock to respect lock order.
+                getOrCreateSystemNgramHandle(systemNgramDict)
             }
-            var usedNativeSysNgram = false
-            var nativeInvoked = false
-            lastSolveWasCancelled = false
-            val raw = handleLock.read {
-                val h = handle
-                if (h == 0L || !isAvailable) return@read null
-                systemDictLock.read {
-                    if (systemDictGeneration.get() != dictGeneration) return@read null
-                    val ngramHandle = if (useNativeSysNgram && !disableNativeSystemNgramForTest &&
-                        cachedSystemNgramDict === systemNgramDict
-                    ) {
-                        cachedSystemNgramHandle
-                    } else {
-                        0L
+            return synchronized(mutatorLock) {
+                if (handle == 0L || !isAvailable) return@synchronized null
+                var usedNativeSysNgram = false
+                var nativeInvoked = false
+                lastSolveWasCancelled = false
+                val raw = handleLock.read {
+                    val h = handle
+                    if (h == 0L || !isAvailable) return@read null
+                    systemDictLock.read {
+                        if (systemDictGeneration.get() != dictGeneration) return@read null
+                        val ngramHandle = if (useNativeSysNgram && !disableNativeSystemNgramForTest &&
+                            cachedSystemNgramDict === systemNgramDict
+                        ) {
+                            cachedSystemNgramHandle
+                        } else {
+                            0L
+                        }
+                        usedNativeSysNgram = ngramHandle != 0L && (sysNgramReturnLimit > 0 || runNativeTailPred)
+                        nativeInvoked = true
+                        nativeSessionSolveRich(
+                            handle = h,
+                            expectedRevision = expectedRevision,
+                            mode = mode,
+                            nBest = nBest,
+                            confluenceWindow = confluenceWindow,
+                            collectSplits = collectSplits,
+                            collectSegments = collectSegments,
+                            tailPredRequestedN = tailPredRequestedN,
+                            sysNgramHandle = ngramHandle,
+                            sysNgramReturnLimit = if (usedNativeSysNgram) sysNgramReturnLimit else 0,
+                            homophoneRequestedN = homophoneRequestedN,
+                            collectChunkLattice = collectChunkLattice,
+                            runNativeTailPred = runNativeTailPred,
+                            tailPredLookahead = tailPredLookahead,
+                        )
                     }
-                    usedNativeSysNgram = ngramHandle != 0L && sysNgramReturnLimit > 0
-                    nativeInvoked = true
-                    nativeSessionSolveRich(
-                        handle = h,
-                        expectedRevision = expectedRevision,
-                        mode = mode,
-                        nBest = nBest,
-                        confluenceWindow = confluenceWindow,
-                        collectSplits = collectSplits,
-                        collectSegments = collectSegments,
-                        tailPredRequestedN = tailPredRequestedN,
-                        sysNgramHandle = ngramHandle,
-                        sysNgramReturnLimit = if (usedNativeSysNgram) sysNgramReturnLimit else 0,
-                        homophoneRequestedN = homophoneRequestedN,
-                        collectChunkLattice = collectChunkLattice,
-                    )
+                } ?: run {
+                    val curRev = lastCancelRevision.get()
+                    if (nativeInvoked && expectedRevision != 0L && curRev > expectedRevision) {
+                        lastSolveWasCancelled = true
+                    }
+                    return@synchronized null
                 }
-            } ?: run {
-                val curRev = lastCancelRevision.get()
-                if (nativeInvoked && expectedRevision != 0L && curRev > expectedRevision) {
-                    lastSolveWasCancelled = true
+                val surfU16 = raw[0] as CharArray
+                val surfOff = raw[1] as IntArray
+                val yomiU16 = raw[2] as CharArray
+                val yomiOff = raw[3] as IntArray
+                val meta = raw[4] as IntArray
+                val splitsFlat = raw[5] as IntArray?
+                val segsPack = raw[6] as Array<Any>?
+                val segBounds = segsPack?.get(0) as IntArray?
+                val segTangos: Array<String>? = if (segsPack != null && segsPack.size >= 3) {
+                    val segU16 = segsPack[1] as CharArray
+                    val segOff = segsPack[2] as IntArray
+                    val uCount = (segOff.size - 1).coerceAtLeast(0)
+                    Array(uCount) { ui ->
+                        val o0 = segOff[ui]
+                        val o1 = segOff[ui + 1]
+                        if (o1 > o0) String(segU16, o0, o1 - o0) else ""
+                    }
+                } else {
+                    null
                 }
-                return null
+                val stats = raw[7] as LongArray
+                val uniqueSplitsFlat = if (raw.size > 8) raw[8] as IntArray? else null
+                val candCatsFlat = if (raw.size > 9) raw[9] as IntArray? else null
+                val chunkLatticePack = if (raw.size > 10) raw[10] as Array<Any?>? else null
+
+                val count = meta.size / 5
+                val refInput = inputHint ?: committedInput
+                val surfaces = Array(count) { i ->
+                    val s0 = surfOff[i]
+                    val s1 = surfOff[i + 1]
+                    if (s1 > s0) {
+                        val slen = s1 - s0
+                        if (slen == refInput.length && utf16EqualsString(surfU16, s0, slen, refInput)) {
+                            refInput
+                        } else {
+                            String(surfU16, s0, slen)
+                        }
+                    } else {
+                        ""
+                    }
+                }
+                var prevY0 = -1
+                var prevYLen = -1
+                var prevYStr = ""
+                val yomis = Array(count) { i ->
+                    val y0 = yomiOff[i]
+                    val y1 = yomiOff[i + 1]
+                    val ylen = y1 - y0
+                    val yStr = if (ylen <= 0) {
+                        ""
+                    } else if (ylen == refInput.length && utf16EqualsString(yomiU16, y0, ylen, refInput)) {
+                        refInput
+                    } else if (ylen == prevYLen && prevY0 >= 0 && utf16RangeEquals(yomiU16, y0, prevY0, ylen)) {
+                        prevYStr
+                    } else {
+                        String(yomiU16, y0, ylen)
+                    }
+                    prevY0 = y0
+                    prevYLen = ylen
+                    prevYStr = yStr
+                    yStr
+                }
+
+                val tailPredActive = stats.size >= 6 && stats[5] != 0L
+                lastResidentMemoryBytes = stats[4]
+                NativeRichSolveResult(
+                    surfaces = surfaces,
+                    yomis = yomis,
+                    meta = meta,
+                    splitsFlat = splitsFlat,
+                    segBounds = segBounds,
+                    segTangos = segTangos,
+                    searchNs = stats[0],
+                    fwdDpNs = stats[1],
+                    solveNs = stats[2],
+                    confluencePos = stats[3].toInt(),
+                    residentMemoryBytes = stats[4],
+                    usedNativeSystemNgram = usedNativeSysNgram,
+                    uniqueSplitsFlat = uniqueSplitsFlat,
+                    candCatsFlat = candCatsFlat,
+                    chunkLatticePack = chunkLatticePack,
+                    tailPredActive = tailPredActive,
+                )
             }
-            val surfaces = raw[0] as Array<String>
-            val yomis = raw[1] as Array<String>
-            val meta = raw[2] as IntArray
-            val splitsFlat = raw[3] as IntArray?
-            val segsPack = raw[4] as Array<Any>?
-            val segBounds = segsPack?.get(0) as IntArray?
-            val segTangos = segsPack?.get(1) as Array<String>?
-            val stats = raw[5] as LongArray
-            val uniqueSplitsFlat = if (raw.size > 6) raw[6] as IntArray? else null
-            val candCatsFlat = if (raw.size > 7) raw[7] as IntArray? else null
-            val chunkLatticePack = if (raw.size > 8) raw[8] as Array<Any?>? else null
-            lastResidentMemoryBytes = stats[4]
-            return NativeRichSolveResult(
-                surfaces = surfaces,
-                yomis = yomis,
-                meta = meta,
-                splitsFlat = splitsFlat,
-                segBounds = segBounds,
-                segTangos = segTangos,
-                searchNs = stats[0],
-                fwdDpNs = stats[1],
-                solveNs = stats[2],
-                confluencePos = stats[3].toInt(),
-                residentMemoryBytes = stats[4],
-                usedNativeSystemNgram = usedNativeSysNgram,
-                uniqueSplitsFlat = uniqueSplitsFlat,
-                candCatsFlat = candCatsFlat,
-                chunkLatticePack = chunkLatticePack,
-            )
         }
 
         @Suppress("UNCHECKED_CAST")
@@ -1403,10 +2411,11 @@ object ConverterNativeBridge {
             )
         }
 
-        fun reset() {
+        fun reset() = synchronized(mutatorLock) {
             committedInput = ""
             lastTypoEnabled = false
             lastTypoOffsetScore = 3000
+            hasDirtyEphemeralTail = false
             if (handle == 0L || !isAvailable) return
             handleLock.read {
                 val h = handle
@@ -1419,11 +2428,17 @@ object ConverterNativeBridge {
         override fun close() {
             if (handle == 0L) return
             setCancelRevision(Long.MAX_VALUE)
-            handleLock.write {
-                val h = handle
-                handle = 0L
-                if (h != 0L && loaded) {
-                    nativeReleaseConversionSession(h)
+            synchronized(mutatorLock) {
+                handleLock.write {
+                    val ref = sessionHandleRef
+                    sessionHandleRef = null
+                    val h = handle
+                    handle = 0L
+                    if (ref != null) {
+                        releaseSessionHandleDirect(ref)
+                    } else if (h != 0L && loaded) {
+                        nativeReleaseConversionSession(h)
+                    }
                 }
             }
         }
@@ -1451,6 +2466,7 @@ object ConverterNativeBridge {
         mozcSegmenter: com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter? = null,
     ): NativeResidentSession? {
         if (!isAvailable || connectionMatrix.isNativeHandleReleased) return null
+        drainExpiredSessionHandles(fullScan = false)
         val dictHandle = getOrCreateSystemDictionaryHandle(
             yomiTrie = yomiTrie,
             tangoTrie = tangoTrie,
@@ -1518,5 +2534,20 @@ object ConverterNativeBridge {
         } else {
             null
         }
+    }
+
+    private fun utf16EqualsString(buf: CharArray, off: Int, len: Int, s: String): Boolean {
+        if (len != s.length) return false
+        for (k in 0 until len) {
+            if (buf[off + k] != s[k]) return false
+        }
+        return true
+    }
+
+    private fun utf16RangeEquals(buf: CharArray, offA: Int, offB: Int, len: Int): Boolean {
+        for (k in 0 until len) {
+            if (buf[offA + k] != buf[offB + k]) return false
+        }
+        return true
     }
 }

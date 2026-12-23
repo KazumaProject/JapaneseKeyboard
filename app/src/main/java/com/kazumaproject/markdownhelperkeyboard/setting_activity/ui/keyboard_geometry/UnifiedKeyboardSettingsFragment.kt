@@ -102,7 +102,7 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
     private var _warning: TextView? = null
     private var _effectiveHeight: TextView? = null
     private var _screen: FrameLayout? = null
-    private var _normalScroll: ScrollView? = null
+    private var _normalScroll: View? = null
     private val preview get() = _preview!!
     private val handles get() = _handles!!
     private val previewFrame get() = _previewFrame!!
@@ -117,6 +117,7 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
     private var editMode: SizeEditMode? = null
     private var pendingEditMode: SizeEditMode? = null
     private var actionBarWasVisible = false
+    private var navContainerWasVisible = false
     private var backCallback: OnBackPressedCallback? = null
     private var initialized = false
     private var draftMode = false
@@ -180,13 +181,25 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val ctx = requireContext()
-        val page = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(24)) }
-        fun section() = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), 0) }.also(page::addView)
-        val top = section()
+        val isHostLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        fun createSection() = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+        }
+        val top = createSection()
         if (!dedicated) {
-            top.addView(label(R.string.keyboard_layout_type))
-            val types = radio(listOf(1 to R.string.keyboard_layout_tenkey, 2 to R.string.keyboard_layout_qwerty,
-                3 to R.string.keyboard_layout_sumire, 4 to R.string.keyboard_layout_romaji, 5 to R.string.keyboard_layout_morse), vertical = true)
+            top.addView(label(R.string.keyboard_layout_type, compact = isHostLandscape))
+            val types = radio(
+                listOf(
+                    1 to R.string.keyboard_layout_tenkey,
+                    2 to R.string.keyboard_layout_qwerty,
+                    3 to R.string.keyboard_layout_sumire,
+                    4 to R.string.keyboard_layout_romaji,
+                    5 to R.string.keyboard_layout_morse,
+                ),
+                vertical = true,
+                compact = isHostLandscape,
+            )
             types.id = R.id.keyboard_layout_type_selector
             types.check(when (type) { PreviewKeyboard.QWERTY -> 2; PreviewKeyboard.SUMIRE -> 3; PreviewKeyboard.ROMAJI -> 4; PreviewKeyboard.MORSE -> 5; else -> 1 })
             top.addView(types)
@@ -195,7 +208,10 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
                 loadValues(); rebuildPreview(); buildBody()
             }
         }
-        val orientation = radio(listOf(1 to R.string.keyboard_geometry_portrait, 2 to R.string.keyboard_geometry_landscape))
+        val orientation = radio(
+            listOf(1 to R.string.keyboard_geometry_portrait, 2 to R.string.keyboard_geometry_landscape),
+            compact = isHostLandscape,
+        )
         orientation.id = R.id.keyboard_layout_orientation_selector
         orientation.check(if (landscape) 2 else 1); top.addView(orientation)
         orientation.setOnCheckedChangeListener { _, id ->
@@ -207,20 +223,110 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
             setText(R.string.keyboard_layout_split_settings)
             setOnClickListener { navigateSafely(R.id.splitKeyboardPreferenceFragment) }
         })
-        _customBox = section()
+        _customBox = createSection()
         customBox.isVisible = type == PreviewKeyboard.CUSTOM
         _previewFrame = UnscaledPreviewFrame(ctx) { previewScreenWidth() }
         _previewHolder = HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
             addView(previewFrame, ViewGroup.LayoutParams(previewScreenWidth(), ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        page.addView(previewHolder, LinearLayout.LayoutParams(-1, -2))
-        val below = section()
-        _effectiveHeight = TextView(ctx).also(below::addView)
-        below.addView(TextView(ctx).apply { setText(R.string.keyboard_layout_drag_hint); setPadding(0, dp(4), 0, dp(8)) })
+        _effectiveHeight = TextView(ctx)
+        val dragHint = TextView(ctx).apply { setText(R.string.keyboard_layout_drag_hint); setPadding(0, dp(4), 0, dp(8)) }
         _body = LinearLayout(ctx).apply { this.orientation = LinearLayout.VERTICAL }
-        below.addView(body)
         _warning = TextView(ctx).apply { setPadding(0, dp(8), 0, dp(8)) }
+
+        fun buildDraftFooter(): LinearLayout = LinearLayout(ctx).apply {
+            this.orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+            discardDraftButton = MaterialButton(ctx, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+                id = R.id.settings_draft_discard
+                setText(R.string.settings_discard_changes)
+                setOnClickListener { finishDraft(apply = false) }
+            }.also { addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) }) }
+            applyDraftButton = MaterialButton(ctx).apply {
+                id = R.id.settings_draft_apply
+                setText(R.string.settings_apply_changes)
+                setOnClickListener { finishDraft(apply = true) }
+            }.also { addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+        }.also { draftFooter = it }
+
+        if (isHostLandscape) {
+            val leftContent = LinearLayout(ctx).apply {
+                this.orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(8), dp(12), dp(12))
+                addView(
+                    ScaledPreviewStage(ctx).apply {
+                        addView(previewHolder, FrameLayout.LayoutParams(-2, -2))
+                    },
+                    LinearLayout.LayoutParams(-1, -2),
+                )
+                effectiveHeight.setPadding(dp(4), dp(8), dp(4), 0)
+                addView(effectiveHeight)
+                dragHint.setPadding(dp(4), dp(2), dp(4), 0)
+                addView(dragHint)
+            }
+            val leftScroll = ScrollView(ctx).apply {
+                isFillViewport = true
+                addView(leftContent)
+            }
+            val rightScrollContent = LinearLayout(ctx).apply {
+                this.orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(8), 0, dp(16))
+                addView(top)
+                addView(customBox)
+                addView(createSection().apply {
+                    setPadding(dp(16), dp(8), dp(16), 0)
+                    addView(body)
+                    addView(warning)
+                })
+            }
+            val rightPane = LinearLayout(ctx).apply {
+                this.orientation = LinearLayout.VERTICAL
+                addView(
+                    ScrollView(ctx).apply {
+                        isFillViewport = true
+                        addView(rightScrollContent)
+                    },
+                    LinearLayout.LayoutParams(-1, 0, 1f),
+                )
+                if (draftMode) {
+                    addView(
+                        View(ctx).apply {
+                            setBackgroundColor(MaterialColors.getColor(this, MaterialR.attr.colorOutlineVariant, Color.LTGRAY))
+                        },
+                        LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)),
+                    )
+                    addView(buildDraftFooter(), LinearLayout.LayoutParams(-1, -2))
+                }
+            }
+            loadValues(); rebuildPreview(); buildBody()
+            initialized = true
+            _normalScroll = LinearLayout(ctx).apply {
+                this.orientation = LinearLayout.HORIZONTAL
+                isBaselineAligned = false
+                addView(leftScroll, LinearLayout.LayoutParams(0, -1, 1.12f))
+                addView(
+                    View(ctx).apply {
+                        setBackgroundColor(MaterialColors.getColor(this, MaterialR.attr.colorOutlineVariant, Color.LTGRAY))
+                    },
+                    LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), -1),
+                )
+                addView(rightPane, LinearLayout.LayoutParams(0, -1, 0.88f))
+            }
+            _screen = FrameLayout(ctx).apply { addView(normalScroll, FrameLayout.LayoutParams(-1, -1)) }
+            if (draftMode) updateDraftButtons()
+            return screen
+        }
+
+        val page = LinearLayout(ctx).apply { this.orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(24)) }
+        page.addView(top)
+        page.addView(customBox)
+        page.addView(previewHolder, LinearLayout.LayoutParams(-1, -2))
+        val below = createSection().also(page::addView)
+        below.addView(effectiveHeight)
+        below.addView(dragHint)
+        below.addView(body)
         below.addView(warning)
         loadValues(); rebuildPreview(); buildBody()
         initialized = true
@@ -230,20 +336,7 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         return LinearLayout(ctx).apply {
             this.orientation = LinearLayout.VERTICAL
             addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(LinearLayout(ctx).apply {
-                this.orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(16), dp(8), dp(16), dp(12))
-                discardDraftButton = MaterialButton(ctx, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
-                    id = R.id.settings_draft_discard
-                    setText(R.string.settings_discard_changes)
-                    setOnClickListener { finishDraft(apply = false) }
-                }.also { addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) }) }
-                applyDraftButton = MaterialButton(ctx).apply {
-                    id = R.id.settings_draft_apply
-                    setText(R.string.settings_apply_changes)
-                    setOnClickListener { finishDraft(apply = true) }
-                }.also { addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
-            }.also { draftFooter = it }, LinearLayout.LayoutParams(-1, -2))
+            addView(buildDraftFooter(), LinearLayout.LayoutParams(-1, -2))
             updateDraftButtons()
         }
     }
@@ -260,6 +353,10 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
 
     override fun onDestroyView() {
         if (editMode != null && actionBarWasVisible) (activity as? AppCompatActivity)?.supportActionBar?.show()
+        if (editMode != null && navContainerWasVisible) {
+            activity?.findViewById<View>(R.id.nav_view_container)?.isVisible = true
+        }
+        navContainerWasVisible = false
         editMode = null; editLayer = null; initialized = false; loadJob?.cancel(); backCallback = null
         applyDraftButton = null; discardDraftButton = null
         draftFooter = null
@@ -277,11 +374,28 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         return com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.keyboardPresentationWidth(
             requireContext(), requireActivity().window.decorView, landscape)
     }
-    private fun label(res: Int) = TextView(requireContext()).apply { setText(res); textSize = 16f; setPadding(0, dp(10), 0, dp(3)) }
-    private fun radio(options: List<Pair<Int, Int>>, vertical: Boolean = false) = RadioGroup(requireContext()).apply {
+    private fun label(res: Int, compact: Boolean = false) = TextView(requireContext()).apply {
+        setText(res)
+        textSize = if (compact) 14f else 16f
+        setPadding(0, dp(if (compact) 4 else 10), 0, dp(2))
+    }
+
+    private fun radio(options: List<Pair<Int, Int>>, vertical: Boolean = false, compact: Boolean = false) = RadioGroup(requireContext()).apply {
         orientation = if (vertical) RadioGroup.VERTICAL else RadioGroup.HORIZONTAL
-        options.forEach { (key, text) -> addView(RadioButton(context).apply { id = key; setText(text) },
-            if (vertical) RadioGroup.LayoutParams(-1, -2) else RadioGroup.LayoutParams(0, -2, 1f)) }
+        options.forEach { (key, text) ->
+            addView(
+                RadioButton(context).apply {
+                    id = key
+                    setText(text)
+                    if (compact) {
+                        minHeight = dp(34)
+                        minimumHeight = dp(34)
+                        setPadding(paddingLeft, dp(2), paddingRight, dp(2))
+                    }
+                },
+                if (vertical) RadioGroup.LayoutParams(-1, -2) else RadioGroup.LayoutParams(0, -2, 1f),
+            )
+        }
     }
     private fun target() = when (type) {
         PreviewKeyboard.QWERTY -> KeyboardSurfaceSizeTarget.QWERTY
@@ -438,6 +552,9 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         val actionBar = (activity as? AppCompatActivity)?.supportActionBar
         actionBarWasVisible = actionBar?.isShowing == true
         if (actionBarWasVisible) actionBar?.hide()
+        val navContainer = activity?.findViewById<View>(R.id.nav_view_container)
+        navContainerWasVisible = navContainer?.isVisible == true
+        if (navContainerWasVisible) navContainer?.isVisible = false
         previewHolder.removeView(previewFrame)
         normalScroll.isVisible = false
         val layer = FrameLayout(ctx)
@@ -471,6 +588,10 @@ class UnifiedKeyboardSettingsFragment : Fragment() {
         draftFooter?.isVisible = true
         if (actionBarWasVisible) (activity as? AppCompatActivity)?.supportActionBar?.show()
         actionBarWasVisible = false
+        if (navContainerWasVisible) {
+            activity?.findViewById<View>(R.id.nav_view_container)?.isVisible = true
+        }
+        navContainerWasVisible = false
         buildBody(); updatePreview()
     }
     private fun updateWarning() {
@@ -615,6 +736,47 @@ private class UnscaledPreviewFrame(context: android.content.Context, private val
     }
 }
 
+/** Scales the unscaled preview holder proportionally to fit a landscape preview pane without altering previewFrame's 1:1 measurement. */
+@SuppressLint("ViewConstructor")
+private class ScaledPreviewStage(context: android.content.Context) : FrameLayout(context) {
+    private var visualScale = 1f
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val availableWidth = MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast(1)
+        if (childCount == 0) {
+            setMeasuredDimension(availableWidth, 0)
+            return
+        }
+        val child = getChildAt(0)
+        child.measure(
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        val naturalW = child.measuredWidth.coerceAtLeast(1)
+        val naturalH = child.measuredHeight.coerceAtLeast(0)
+        val shortScreenEdge = min(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+        val maxVisualHeight = (shortScreenEdge * 0.56f).roundToInt().coerceAtLeast(1)
+        val scaleW = availableWidth.toFloat() / naturalW
+        val scaleH = if (naturalH > 0) maxVisualHeight.toFloat() / naturalH else 1f
+        visualScale = min(1f, min(scaleW, scaleH)).coerceAtLeast(0.2f)
+        setMeasuredDimension(availableWidth, (naturalH * visualScale).roundToInt())
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        if (childCount == 0) return
+        val child = getChildAt(0)
+        val naturalW = child.measuredWidth
+        val naturalH = child.measuredHeight
+        child.layout(0, 0, naturalW, naturalH)
+        child.pivotX = 0f
+        child.pivotY = 0f
+        child.scaleX = visualScale
+        child.scaleY = visualScale
+        child.translationX = (((right - left) - naturalW * visualScale) / 2f).coerceAtLeast(0f)
+        child.translationY = 0f
+    }
+}
+
 /** Measures the keyboard at its real size even if part of it lies above the viewport. */
 @SuppressLint("ViewConstructor")
 private class KeyboardPositionCanvas(context: android.content.Context, private val keyboard: View, private val screenWidth: Int) : ViewGroup(context) {
@@ -635,12 +797,16 @@ private class KeyboardPositionCanvas(context: android.content.Context, private v
         // navigation *frame* inset, which may be taller than an activity's inset.
         val imeInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && navigationInset > 0 && frameId != 0)
             max(navigationInset, resources.getDimensionPixelSize(frameId)) else navigationInset
+        val windowManager = context.getSystemService(WindowManager::class.java)
         @Suppress("DEPRECATION")
-        val displaySize = Point().also { context.getSystemService(WindowManager::class.java).defaultDisplay.getRealSize(it) }
+        val displaySize = Point().also { windowManager.defaultDisplay.getRealSize(it) }
+        val safeArea = com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide
+            .FloatingWindowCoordinates(windowManager)
+            .safeArea(this)
         val location = IntArray(2); getLocationOnScreen(location)
         val bottomOffset = (location[1] + height - (displaySize.y - imeInset)).coerceAtLeast(0)
         availableHeight = (height - bottomOffset).coerceAtLeast(0)
-        val screenLeft = -location[0]
+        val screenLeft = safeArea.left - location[0]
         keyboard.layout(screenLeft, height - bottomOffset - keyboard.measuredHeight,
             screenLeft + screenWidth, height - bottomOffset)
     }

@@ -51,6 +51,12 @@ class VoiceKeyboardViewTest {
         }
         override fun onSwitchToSystemEngineClick() { events += "switch_system" }
         override fun onSwitchToTextKeyboardClick() { events += "fallback_text" }
+        val hapticConstants = mutableListOf<Int>()
+        var consumeHaptics = false
+        override fun onPerformHapticFeedback(feedbackConstant: Int): Boolean {
+            hapticConstants += feedbackConstant
+            return consumeHaptics
+        }
     }
 
     @Test
@@ -454,6 +460,39 @@ class VoiceKeyboardViewTest {
         assertEquals(
             context.getString(R.string.voice_keyboard_space_slide_label),
             view.spaceSlideKey.contentDescription.toString(),
+        )
+    }
+
+    @Test
+    fun setKeyVibrationEnabled_gatesTapAndLongPressHapticsAndDelegatesToListener() {
+        val view = VoiceKeyboardView(context)
+        val listener = RecordingListener().apply { consumeHaptics = true }
+        view.listener = listener
+        view.render(
+            VoiceKeyboardRenderState(
+                readiness = VoiceKeyboardReadiness.Ready,
+                recognitionLanguage = "ja-JP",
+                engine = "system",
+            ),
+        )
+
+        view.setKeyVibrationEnabled(false)
+        view.micButton.performClick()
+        view.commaKey.performLongClick()
+        assertTrue(
+            "No haptic callback should fire when keyVibrationEnabled is false",
+            listener.hapticConstants.isEmpty(),
+        )
+
+        view.setKeyVibrationEnabled(true)
+        view.micButton.performClick()
+        view.commaKey.performLongClick()
+        assertEquals(
+            listOf(
+                android.view.HapticFeedbackConstants.KEYBOARD_TAP,
+                android.view.HapticFeedbackConstants.LONG_PRESS,
+            ),
+            listener.hapticConstants,
         )
     }
 }

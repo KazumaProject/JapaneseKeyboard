@@ -560,6 +560,7 @@ object SettingDestinations {
         "zero_query_suggestion_preference",
         "zero_query_display_as_normal_candidate_preference",
         "zero_query_toggle_visibility_preference",
+        "zero_query_include_particles_and_punctuation_preference",
         "enable_typo_correction_japanese_flick_keyboard_preference",
         "enable_typo_correction_qwerty_english_keyboard_preference",
         "omission_search_preference",

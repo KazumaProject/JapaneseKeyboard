@@ -36,8 +36,13 @@ internal class SettingsNavigationDrawer(
         id = R.id.settings_drawer_list
         layoutManager = LinearLayoutManager(context); adapter = rows
     }
+    private val footerRow = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(8), 0, dp(8), dp(6))
+    }
     private val tabs = TabLayout(context)
-    private val hint = TextView(context).apply { textSize = 12f; setPadding(dp(16), dp(8), dp(16), dp(8)) }
+    private val hint = TextView(context).apply { textSize = 12f; setPadding(dp(16), dp(6), dp(16), dp(6)) }
     private val edit = textButton(R.string.settings_navigation_edit).apply {
         id = R.id.settings_navigation_edit
         setOnClickListener { editing = !editing; render() }
@@ -84,8 +89,9 @@ internal class SettingsNavigationDrawer(
         })
         addView(tabs); addView(hint)
         addView(list, LayoutParams(-1, 0, 1f))
-        addView(add, LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), 0) })
-        addView(reset, LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), dp(8)) })
+        footerRow.addView(add, LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
+        footerRow.addView(reset, LayoutParams(0, -2, 1f).apply { marginStart = dp(4) })
+        addView(footerRow, LayoutParams(-1, -2))
         drag.attachToRecyclerView(list)
         render()
     }
@@ -116,7 +122,7 @@ internal class SettingsNavigationDrawer(
     fun finishEditing() { editing = false; render() }
     private fun render() {
         edit.setText(if (editing) R.string.settings_navigation_done else R.string.settings_navigation_edit)
-        tabs.isVisible = editing; add.isVisible = editing; reset.isVisible = editing
+        tabs.isVisible = editing; add.isVisible = editing; reset.isVisible = editing; footerRow.isVisible = editing
         hint.setText(if (!editing) R.string.settings_navigation_hint else when (section) {
             Section.DRAWER -> R.string.settings_navigation_side_hint
             Section.BOTTOM -> R.string.settings_navigation_bottom_hint

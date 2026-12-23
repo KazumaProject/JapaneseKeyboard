@@ -74,6 +74,7 @@ selection attribution and the Carnegie Mellon University CMUdict copyright,
 redistribution conditions and disclaimer. Project editorial additions are
 CC BY-SA 4.0; CMUdict terms still apply to its portion. N-gram/unigram data retains the JapaneseCorpus notices, including
 Wikipedia and Aozora source information.
+The bundled zero-query next-word Bigram & Trigram dictionary (`mozc/zero_query/zero_query_ngram.dat`) is compiled from the `full` track (`CC BY-SA 4.0`) of [`KazumaProject/japanese-zero-query-ngram`](https://github.com/KazumaProject/japanese-zero-query-ngram) (`v0.2.0`, [Hugging Face Datasets](https://huggingface.co/datasets/KazumaNaka/japanese-zero-query-ngram) commit `d438d25be818fdd60c2ab8fa000b2eec347e228b`), preserving upstream attributions for `HuggingFaceFW/fineweb-2` (`ODC-By 1.0` & Common Crawl ToU), `nu-dialogue/real-persona-chat` (`CC BY-SA 4.0`), `llm-jp/llm-jp-chatbot-arena-conversations` user prompts (`CC BY 4.0`), `wikimedia/wikipedia` (`CC BY-SA 3.0/4.0`), `globis-university/aozorabunko-clean` modern-orthography public-domain works (`CC BY 4.0`), and `UniDic 2.1.2` (`unidic-mecab`, Copyright (c) 2011–2017 The UniDic Consortium, **BSD 3-Clause License** election).
 
 The app repackages the English word dictionary's reading, word, and token arrays
 and derives the verb correction table from pinned reviewed grammar data. The

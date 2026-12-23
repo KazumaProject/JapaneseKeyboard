@@ -29,6 +29,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.DictionaryWordInput
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentUserDictionaryBinding
@@ -79,6 +80,7 @@ class UserDictionaryFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        binding.root.getChildAt(0)?.let(ResponsiveSettingsLayout::applyCenteredMaxWidth)
 
         setupMenu()
         setupRecyclerView()
@@ -570,6 +572,7 @@ class UserDictionaryFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        ResponsiveSettingsLayout.detach(_binding?.root?.getChildAt(0))
         binding.userDictionaryFastScroller.detachFromRecyclerView()
         binding.recyclerViewUserWords.adapter = null
         super.onDestroyView()
