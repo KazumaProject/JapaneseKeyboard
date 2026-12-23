@@ -644,6 +644,7 @@
     <string name="ng_word_empty_input_message">読みと単語を入力してください。</string>
     <string name="ng_word_already_registered_message">このNGワードは登録済みです。</string>
     <string name="romaji_map_fragment_title">マップの編集</string>
+    <string name="custom_keyboard_romaji_map_label">ローマ字マップ</string>
     <string name="romaji_conversion_map_fragment_title">カスタムローマ字変換</string>
     <string name="clipboard_fragment_title">クリップボード履歴</string>
     <string name="user_template_fragment_title">定型文</string>

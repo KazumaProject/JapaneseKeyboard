@@ -31,6 +31,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.import_export.Ke
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.adapter.KeyboardLayoutAdapter
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentKeyboardListBinding
 import com.kazumaproject.markdownhelperkeyboard.repository.CustomKeyboardDeleteImpact
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -70,6 +71,7 @@ class KeyboardListFragment : Fragment(R.layout.fragment_keyboard_list) {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         _binding = FragmentKeyboardListBinding.bind(view)
+        ResponsiveSettingsLayout.applyCenteredMaxWidth(binding.keyboardLayoutsRecyclerView)
 
         setupMenu()
 
@@ -428,6 +430,7 @@ class KeyboardListFragment : Fragment(R.layout.fragment_keyboard_list) {
     }
 
     override fun onDestroyView() {
+        ResponsiveSettingsLayout.detach(_binding?.keyboardLayoutsRecyclerView)
         super.onDestroyView()
         _binding = null
         itemTouchHelper = null

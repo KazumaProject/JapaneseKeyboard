@@ -41,6 +41,7 @@ abstract class AsyncPreferenceFragment : PreferenceFragmentCompat() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        ResponsiveSettingsLayout.applyCenteredMaxWidth(listView)
         if (preferencesReady) {
             onPreferencesReady(savedInstanceState, rootKey)
         } else {
@@ -159,6 +160,9 @@ abstract class AsyncPreferenceFragment : PreferenceFragmentCompat() {
         loadJob?.cancel()
         loadJob = null
         loadingUi = null
+        if (view != null) {
+            runCatching { ResponsiveSettingsLayout.detach(listView) }
+        }
         super.onDestroyView()
     }
 

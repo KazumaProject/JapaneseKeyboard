@@ -134,17 +134,47 @@ class CandidateHeightLandscapeSettingFragment : Fragment() {
             updateShortcutToolbarPreview()
         }
         setupKeyboardPreview()
+        val isHostLandscape =
+            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         binding.previewCanvas.addView(android.widget.LinearLayout(requireContext()).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER_HORIZONTAL
-            val padding = (16 * resources.displayMetrics.density).toInt()
-            setPadding(padding, 0, padding, 0)
-            addView(MaterialTextView(requireContext()).apply {
-                setText(R.string.keyboard_preview_trial_candidate_note)
-                gravity = android.view.Gravity.CENTER
-            })
+            orientation = if (isHostLandscape) {
+                android.widget.LinearLayout.HORIZONTAL
+            } else {
+                android.widget.LinearLayout.VERTICAL
+            }
+            gravity = if (isHostLandscape) {
+                android.view.Gravity.CENTER_VERTICAL
+            } else {
+                android.view.Gravity.CENTER_HORIZONTAL
+            }
+            val hPad = (12 * resources.displayMetrics.density).toInt()
+            val vPad = if (isHostLandscape) (4 * resources.displayMetrics.density).toInt() else 0
+            setPadding(hPad, vPad, hPad, vPad)
+            addView(
+                MaterialTextView(requireContext()).apply {
+                    setText(R.string.keyboard_preview_trial_candidate_note)
+                    if (isHostLandscape) {
+                        textSize = 12f
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    } else {
+                        gravity = android.view.Gravity.CENTER
+                    }
+                },
+                if (isHostLandscape) {
+                    android.widget.LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        marginEnd = (8 * resources.displayMetrics.density).toInt()
+                    }
+                } else {
+                    android.widget.LinearLayout.LayoutParams(-2, -2)
+                },
+            )
             addView(com.google.android.material.button.MaterialButton(requireContext()).apply {
                 setText(R.string.keyboard_preview_try)
+                if (isHostLandscape) {
+                    minHeight = (36 * resources.displayMetrics.density).toInt()
+                    minimumHeight = (36 * resources.displayMetrics.density).toInt()
+                }
                 setOnClickListener { viewLifecycleOwner.lifecycleScope.launch {
                     KeyboardTrialDialog.show(childFragmentManager, currentKeyboardPreviewTarget(requireContext()))
                 } }
@@ -210,7 +240,19 @@ class CandidateHeightLandscapeSettingFragment : Fragment() {
     }
 
     private fun setupInspectorBottomSheet() {
-        val behavior = BottomSheetBehavior.from(binding.inspectorBottomSheet)
+        val coordinatorParams =
+            binding.inspectorBottomSheet.layoutParams as? androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams
+        @Suppress("UNCHECKED_CAST")
+        val behavior = coordinatorParams?.behavior as? BottomSheetBehavior<MaterialCardView>
+        if (behavior == null) {
+            inspectorBehavior = null
+            binding.inspectorSheetHandle.isVisible = false
+            binding.toggleInspectorButton.isVisible = false
+            binding.previewCanvas.doOnLayout {
+                if (_binding != null) applyCurrentDimensions()
+            }
+            return
+        }
         inspectorBehavior = behavior
         behavior.state = BottomSheetBehavior.STATE_COLLAPSED
         binding.toggleInspectorButton.setOnClickListener {
@@ -454,8 +496,20 @@ class CandidateHeightLandscapeSettingFragment : Fragment() {
 
     private fun updatePreviewHeightPx(candidateHeightPx: Int) {
         val presentation = resolveCandidateHeightPreviewPresentation()
-        val keyboardHeightPx = keyboardPreviewHeightPx()
         val independentToolbarHeightPx = presentation.independentShortcutToolbarHeightPx
+        val rawKeyboardHeightPx = keyboardPreviewHeightPx()
+        val keyboardHeightPx = if (inspectorBehavior == null && binding.previewCanvas.height > 0) {
+            val reservedAboveKeyboard =
+                presentation.candidateTabOffsetPx +
+                    candidateHeightPx +
+                    independentToolbarHeightPx +
+                    52.dpToPx()
+            val maxKeyboardHeight = (binding.previewCanvas.height - reservedAboveKeyboard)
+                .coerceAtLeast(68.dpToPx())
+            rawKeyboardHeightPx.coerceAtMost(maxKeyboardHeight)
+        } else {
+            rawKeyboardHeightPx
+        }
         binding.keyboardPreviewContainer.layoutParams =
             (binding.keyboardPreviewContainer.layoutParams as FrameLayout.LayoutParams).apply {
                 gravity = Gravity.BOTTOM
