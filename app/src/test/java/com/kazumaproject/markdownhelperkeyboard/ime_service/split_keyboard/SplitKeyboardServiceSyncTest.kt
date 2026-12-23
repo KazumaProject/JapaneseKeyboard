@@ -5,14 +5,17 @@ import android.os.Looper
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.ImageView
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.CustomKeyboardShiftState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService
@@ -196,6 +199,50 @@ class SplitKeyboardServiceSyncTest {
                     Reflect.getField<Any>(view, "currentMode"))
             }
         }
+    }
+
+    @Test fun changedCandidatesReturnBothScrolledPanesToTheFirstItem() {
+        val mode = TenKeyQWERTYMode.TenKeyQWERTYRomaji
+        val source = SuggestionAdapter().apply {
+            onListUpdated = { call("updateMainCandidateStripAfterListUpdated") }
+        }
+        Reflect.setField(service, "suggestionAdapter", source)
+        Reflect.setField(service, "isKeyboardFloatingMode", true)
+        Reflect.setField(service, "splitPresentationRefreshPosted", true)
+        val strips = bindings.mapValues { (slot, binding) ->
+            install(slot, mode)
+            binding.suggestionRecyclerView.apply {
+                (parent as ViewGroup).removeView(this)
+                layoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
+                adapter = Reflect.getField<SuggestionAdapter>(inputs.getValue(slot), "adapter")
+                itemAnimator = null
+            }
+        }
+        select(SplitSlot.MAIN, mode)
+        fun mirrorAndLayout() {
+            call("scheduleSplitCandidates")
+            shadowOf(Looper.getMainLooper()).idle()
+            strips.values.forEach {
+                it.measure(View.MeasureSpec.makeMeasureSpec(130, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(58, View.MeasureSpec.EXACTLY))
+                it.layout(0, 0, 130, 58)
+            }
+        }
+        fun candidates(length: Int, vararg labels: String) =
+            labels.map { Candidate(string = it, type = 1, length = length.toUByte(), score = 100) }
+
+        source.suggestions = candidates(1, "か", "化", "が", "家", "カ", "ｶ", "🉑", "🦟")
+        mirrorAndLayout()
+        strips.values.forEach { it.scrollBy(it.width, 0) }
+        mirrorAndLayout()
+        strips.values.forEach { assertNull(it.findViewHolderForAdapterPosition(0)) }
+
+        source.suggestions = candidates(2, "カバ", "かば", "樺", "蒲", "🦛", "ｶﾊﾞ", "加波", "河馬")
+        mirrorAndLayout()
+        strips.forEach { (slot, strip) ->
+            assertEquals(slot.name, strip.paddingLeft, strip.findViewHolderForAdapterPosition(0)?.itemView?.left)
+        }
+        assertEquals(SplitSlot.MAIN, Reflect.getField<SplitSlot>(service, "activeSplitSlot"))
     }
 
     @Test fun detachedCandidateSurfaceUsesSharedSourceAndRestoresItsOriginalParent() {

@@ -3643,7 +3643,74 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var initialY = 0
     private var initialTouchX = 0f
     private var initialTouchY = 0f
+    private var systemLeftInset = 0
+    private var systemRightInset = 0
     private var systemBottomInset = 0
+    private var lastKeyboardLayoutContainerOuterWidthPx = -1
+
+    private fun currentImeWindowSafeInsets(): ImeWindowSafeInsets = ImeWindowSafeInsets(
+        left = systemLeftInset,
+        right = systemRightInset,
+        bottom = systemBottomInset,
+    )
+
+    private fun refreshImeWindowSafeInsetsFromRoot(
+        anchor: View? = keyboardContainer ?: mainLayoutBinding?.root,
+    ) {
+        val target = anchor ?: return
+        ViewCompat.getRootWindowInsets(target)?.let { rootWindowInsets ->
+            val raw = rootWindowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout()
+            )
+            val normalized = ImeWindowSafeInsetsPolicy.normalizeInsets(
+                supportsNavbarExtension = supportsNavbarExtension,
+                rawLeft = raw.left,
+                rawRight = raw.right,
+                rawBottom = raw.bottom,
+            )
+            systemLeftInset = normalized.left
+            systemRightInset = normalized.right
+            systemBottomInset = normalized.bottom
+        }
+    }
+
+    private fun resolveImeContainerOuterWidthPx(containerOverride: View? = keyboardContainer): Int =
+        ImeWindowSafeInsetsPolicy.resolveContainerOuterWidthPx(
+            containerWidthPx = containerOverride?.width,
+            decorWidthPx = window?.window?.decorView?.width,
+            displayMetricsWidthPx = resources.displayMetrics.widthPixels,
+        )
+
+    private val keyboardContainerLayoutListener =
+        View.OnLayoutChangeListener { view, left, _, right, _, oldLeft, _, oldRight, _ ->
+            val newWidth = right - left
+            val oldWidth = oldRight - oldLeft
+            if (
+                newWidth <= 0 ||
+                newWidth == oldWidth ||
+                newWidth == lastKeyboardLayoutContainerOuterWidthPx ||
+                serviceDestroyed
+            ) {
+                return@OnLayoutChangeListener
+            }
+            view.post {
+                if (
+                    serviceDestroyed ||
+                    isKeyboardFloatingMode == true ||
+                    splitController != null ||
+                    physicalKeyboardEnable.replayCache.firstOrNull() == true
+                ) {
+                    return@post
+                }
+                mainLayoutBinding?.let { activeMainView ->
+                    val currentOuterWidth = resolveImeContainerOuterWidthPx()
+                    if (currentOuterWidth != lastKeyboardLayoutContainerOuterWidthPx) {
+                        updateKeyboardLayout(activeMainView)
+                    }
+                }
+            }
+        }
 
     /**
      * Android 9 introduced the IME navigation-bar extension behavior that lets the
@@ -8374,6 +8441,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         mainView.root.outlineProvider = ViewOutlineProvider.BACKGROUND
         mainView.root.clipToOutline = keyboardSkinId != KeyboardSkinId.DEFAULT || isKeyboardRounded == true
+        syncRoundedOutlineCandidateStripHorizontalPadding(mainView)
     }
 
     private fun applyFloatingKeyboardContainerBackgrounds(
@@ -9308,6 +9376,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         releaseSuminagashiInkEffects()
         releaseKeyboardBackgroundVideoPlayer()
         releaseFloatingKeyboardBackgroundVideoPlayer()
+        keyboardContainer?.removeOnLayoutChangeListener(keyboardContainerLayoutListener)
         super.onDestroy()
         mainLayoutBinding?.apply {
             keyboardViewOrNull?.cancelTenKeyScope()
@@ -9872,14 +9941,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         lastKeyboardLayoutRootView = null
         lastKeyboardLayoutOrientation = null
+        lastKeyboardLayoutContainerOuterWidthPx = -1
+        refreshImeWindowSafeInsetsFromRoot()
         refreshKeyboardForCurrentOrientation()
         mainLayoutBinding?.let { mainView ->
+            if (mainView.root.isAttachedToWindow) {
+                ViewCompat.requestApplyInsets(mainView.root)
+            }
             rebindMainKeyboardInputListeners(mainView)
             scheduleMainKeyboardInputListenerRebind(mainView)
             mainView.root.post {
                 if (mainLayoutBinding?.root === mainView.root) {
                     lastKeyboardLayoutRootView = null
                     lastKeyboardLayoutOrientation = null
+                    lastKeyboardLayoutContainerOuterWidthPx = -1
+                    refreshImeWindowSafeInsetsFromRoot(mainView.root)
                     if (isKeyboardFloatingMode == true ||
                         physicalKeyboardEnable.replayCache.firstOrNull() == true
                     ) {
@@ -11748,6 +11824,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             keyboardViewOrNull?.cancelTenKeyScope()
             keyboardSymbolViewOrNull?.release()
             ViewCompat.setOnApplyWindowInsetsListener(root, null)
+            root.removeOnAttachStateChangeListener(RequestApplyInsetsOnAttachListener)
             root.fallbackTouchTargetProvider = null
         }
         floating?.apply {
@@ -11762,6 +11839,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastSuggestionLayoutKey = null
         mainSuggestionGridSpacingDecoration = null
         lastKeyboardLayoutRootView = null
+        lastKeyboardLayoutContainerOuterWidthPx = -1
+        keyboardContainer?.removeOnLayoutChangeListener(keyboardContainerLayoutListener)
         floatingKeyboardPanel = null
     }
 
@@ -11877,6 +11956,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         applyLocalKeyboardFont(localFontRepository.state.value.snapshot)
 
         keyboardContainer?.let { container ->
+            container.removeOnLayoutChangeListener(keyboardContainerLayoutListener)
+            container.addOnLayoutChangeListener(keyboardContainerLayoutListener)
+            refreshImeWindowSafeInsetsFromRoot(container)
             fever.stop()
             container.removeAllViews()
             mainLayoutBinding?.root?.let { newRootView ->
@@ -11961,29 +12043,44 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     applySymbolKeyboardAppearance()
                     mainView.root.outlineProvider = ViewOutlineProvider.BACKGROUND
                     mainView.root.clipToOutline = keyboardSkinId != KeyboardSkinId.DEFAULT || isKeyboardRounded == true
+                    syncRoundedOutlineCandidateStripHorizontalPadding(mainView)
                     applyKeyboardBackgroundIfNeeded(mainView)
                     if (isKeyboardFloatingMode == true) {
                         floatingKeyboardBinding?.let { applyFloatingKeyboardBackgroundIfNeeded(it) }
                     }
                     setupSuminagashiInkEffect(mainView, floatingKeyboardBinding)
                     ViewCompat.setOnApplyWindowInsetsListener(mainView.root) { _, windowInsets ->
-                        val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+                        val insets = windowInsets.getInsets(
+                            WindowInsetsCompat.Type.systemBars() or
+                                WindowInsetsCompat.Type.displayCutout()
+                        )
+                        val normalized = ImeWindowSafeInsetsPolicy.normalizeInsets(
+                            supportsNavbarExtension = supportsNavbarExtension,
+                            rawLeft = insets.left,
+                            rawRight = insets.right,
+                            rawBottom = insets.bottom,
+                        )
+                        val updated =
+                            systemLeftInset != normalized.left ||
+                                systemRightInset != normalized.right ||
+                                systemBottomInset != normalized.bottom
+                        systemLeftInset = normalized.left
+                        systemRightInset = normalized.right
+                        systemBottomInset = normalized.bottom
 
-                        val normalizedBottomInset = if (supportsNavbarExtension) {
-                            insets.bottom
-                        } else {
-                            0
-                        }
-                        val updated = systemBottomInset != normalizedBottomInset
-                        systemBottomInset = normalizedBottomInset
-
-                        if (updated && isKeyboardFloatingMode != true) {
-                            mainLayoutBinding?.let { mainView ->
-                                updateKeyboardLayout(mainView)
+                        if (updated && isKeyboardFloatingMode != true && splitController == null) {
+                            mainLayoutBinding?.let { activeMainView ->
+                                updateKeyboardLayout(activeMainView)
                             }
                         }
 
                         windowInsets
+                    }
+                    if (mainView.root.isAttachedToWindow) {
+                        ViewCompat.requestApplyInsets(mainView.root)
+                    } else {
+                        mainView.root.removeOnAttachStateChangeListener(RequestApplyInsetsOnAttachListener)
+                        mainView.root.addOnAttachStateChangeListener(RequestApplyInsetsOnAttachListener)
                     }
                     setCandidateTabLayout(mainView)
                     setSuggestionRecyclerView(
@@ -25775,7 +25872,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 isFloating = false,
                                 candidateTabVisible = candidateTabVisibility == true,
                                 floatingCandidateSurface = floatingCandidateSurfaceActive,
+                                systemLeftInset = systemLeftInset,
+                                systemRightInset = systemRightInset,
                                 systemBottomInset = systemBottomInset,
+                                containerOuterWidthPx = resolveImeContainerOuterWidthPx(),
                                 isSymbolShown = keyboardSymbolViewState.value.isShown,
                                 splitActive = splitController != null,
                                 skinId = keyboardSkinId,
@@ -26165,6 +26265,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     (mainView.root.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
                         params.width = ViewGroup.LayoutParams.MATCH_PARENT
                         params.height = getScreenHeight(this@IMEService)
+                        params.leftMargin = 0
+                        params.topMargin = 0
+                        params.rightMargin = 0
+                        params.bottomMargin = 0
                         mainView.root.layoutParams = params
                     }
                     prepareNormalRootAsFloatingHost(mainView)
@@ -27717,7 +27821,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (dockedGeometryCandidateRoot !== root) {
                 dockedGeometryCandidateHost?.detach()
                 dockedGeometryCandidateRoot = root
-                dockedGeometryCandidateHost = GeometryCandidateHost(root, main.suggestionRecyclerView)
+                dockedGeometryCandidateHost = GeometryCandidateHost(root, main.suggestionRecyclerView) {
+                    mainLayoutBinding?.let(::syncRoundedOutlineCandidateStripHorizontalPadding)
+                }
+            }
+            if (dockedGeometryCandidateHost?.attached != true) {
+                suggestionAdapter?.setBaseHorizontalPadding(main.suggestionRecyclerView, 0)
             }
             dockedGeometryCandidateHost?.show(bounds, type != GeometryKeyboard.QWERTY && config.sideCandidateVerticalText,
                 config.sideCandidateRightToLeft, config.sideCandidateWrapLongText, config.sideCandidateSpacingDp,
@@ -27829,11 +27938,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val orientation = resources.configuration.orientation
         val isPortrait = orientation == Configuration.ORIENTATION_PORTRAIT
         val density = resources.displayMetrics.density
-        val screenWidth = resources.displayMetrics.widthPixels
+        val containerOuterWidth = resolveImeContainerOuterWidthPx()
         val isSymbol = isSymbolOverride ?: keyboardSymbolViewState.value.isShown
         val forceFullLayout = !addCandidateTabHeight && (
             lastKeyboardLayoutRootView !== mainView.root ||
-                lastKeyboardLayoutOrientation != orientation
+                lastKeyboardLayoutOrientation != orientation ||
+                lastKeyboardLayoutContainerOuterWidthPx != containerOuterWidth
             )
         applyShortcutToolbarSize(
             mainView = mainView,
@@ -27887,15 +27997,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
             }
         }
-        val widthPx = when {
-            prefs.widthPref == 100 -> ViewGroup.LayoutParams.MATCH_PARENT
-            else -> (screenWidth * (prefs.widthPref / 100f)).toInt()
+        val usesQwertyDimensions =
+            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji
+        val activeWidthPercent = if (usesQwertyDimensions) prefs.qwertyWidthPref else prefs.widthPref
+        val userStartMarginPx = if (usesQwertyDimensions) {
+            dpToPx(prefs.qwertyMarginStart)
+        } else {
+            dpToPx(prefs.keyboardMarginStart)
         }
-
-        val qwertyWidthPx = when {
-            prefs.qwertyWidthPref == 100 -> ViewGroup.LayoutParams.MATCH_PARENT
-            else -> (screenWidth * (prefs.qwertyWidthPref / 100f)).toInt()
+        val userEndMarginPx = if (usesQwertyDimensions) {
+            dpToPx(prefs.qwertyMarginEnd)
+        } else {
+            dpToPx(prefs.keyboardMarginEnd)
         }
+        val baseHorizontalBounds = ImeWindowSafeInsetsPolicy.resolveHorizontalBounds(
+            containerOuterWidthPx = containerOuterWidth,
+            insets = currentImeWindowSafeInsets(),
+            widthPercent = activeWidthPercent,
+            userStartMarginPx = userStartMarginPx,
+            userEndMarginPx = userEndMarginPx,
+            layoutDirection = resources.configuration.layoutDirection,
+            forceExplicitWidth = false,
+        )
 
         // 3. 最終的な高さ、幅、Gravity、マージンの決定
         val voiceBarActive = isSystemVoiceBarActive()
@@ -28002,39 +28126,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             contentKeyboardHeight - candidateTabOffset
         }
 
-        val configuredKeyboardWidth =
-            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) {
-                qwertyWidthPx
-            } else {
-                widthPx
-            }
-
-        val finalStartMargin =
-            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) {
-                dpToPx(prefs.qwertyMarginStart)
-            } else {
-                dpToPx(prefs.keyboardMarginStart)
-            }
-
-        val finalEndMargin =
-            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) {
-                dpToPx(prefs.qwertyMarginEnd)
-            } else {
-                dpToPx(prefs.keyboardMarginEnd)
-            }
+        val finalStartMargin = baseHorizontalBounds.effectiveLeftMarginPx
+        val finalEndMargin = baseHorizontalBounds.effectiveRightMarginPx
 
         val candidateGeometry = geometryType?.let { keyboardGeometryPreferences.read(it, !isPortrait) }
         val placement = candidateGeometry?.candidates ?: GeometryCandidatePlacement.TOP
-        val availableWidth = (screenWidth - finalStartMargin - finalEndMargin).coerceAtLeast(0)
-        val desiredWidth = if (configuredKeyboardWidth == ViewGroup.LayoutParams.MATCH_PARENT) availableWidth
-            else configuredKeyboardWidth.coerceAtMost(availableWidth)
+        val desiredWidth = baseHorizontalBounds.desiredWidthPx
         val sideWidth = SideCandidateSizing.width(desiredWidth, density,
             candidateGeometry?.sideCandidateWidthPercent ?: SideCandidateSizing.DEFAULT_PERCENT)
         val sidePlacement = geometryType != GeometryKeyboard.QWERTY && geometryType != null &&
             placement in setOf(GeometryCandidatePlacement.LEFT, GeometryCandidatePlacement.RIGHT) &&
             !floatingCandidateSurfaceActive && isKeyboardFloatingMode != true && sideWidth > 0
         // The configured width is the width of the complete surface, including side candidates.
-        val finalKeyboardWidth = if (sidePlacement) desiredWidth else configuredKeyboardWidth
+        val finalKeyboardWidth = if (sidePlacement) desiredWidth else baseHorizontalBounds.finalKeyboardWidth
 
         val finalBottomMargin =
             if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) {
@@ -28122,8 +28226,39 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
 
+        syncRoundedOutlineCandidateStripHorizontalPadding(mainView)
         lastKeyboardLayoutRootView = mainView.root
         lastKeyboardLayoutOrientation = orientation
+        lastKeyboardLayoutContainerOuterWidthPx = containerOuterWidth
+    }
+
+    private fun syncRoundedOutlineCandidateStripHorizontalPadding(mainView: MainLayoutBinding) {
+        val density = resources.displayMetrics.density
+        val shortcutPaddingPx = ImeWindowSafeInsetsPolicy.resolveRoundedOutlineCandidateHorizontalPaddingPx(
+            clipToOutline = mainView.root.clipToOutline,
+            floatingCandidateSurfaceActive = false,
+            geometrySideAttached = false,
+            density = density,
+        )
+        mainView.shortcutToolbarRecyclerview.let { toolbar ->
+            toolbar.clipToPadding = false
+            if (toolbar.paddingLeft != shortcutPaddingPx || toolbar.paddingRight != shortcutPaddingPx) {
+                toolbar.setPadding(
+                    shortcutPaddingPx,
+                    toolbar.paddingTop,
+                    shortcutPaddingPx,
+                    toolbar.paddingBottom,
+                )
+            }
+        }
+        val adapter = suggestionAdapter ?: return
+        val paddingPx = ImeWindowSafeInsetsPolicy.resolveRoundedOutlineCandidateHorizontalPaddingPx(
+            clipToOutline = mainView.root.clipToOutline,
+            floatingCandidateSurfaceActive = floatingCandidateSurfaceActive,
+            geometrySideAttached = dockedGeometryCandidateHost?.attached == true,
+            density = density,
+        )
+        adapter.setBaseHorizontalPadding(mainView.suggestionRecyclerView, paddingPx)
     }
 
     /**
@@ -28424,12 +28559,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val finalKeyboardHeight = keyboardHeight + candidateTabOffset
         val backgroundSurfaceHeight = finalKeyboardHeight - candidateTabOffset
 
-        val finalKeyboardWidth =
-            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) {
-                qwertyWidthPx
-            } else {
-                widthPx
-            }
+        val containerOuterWidth = resolveImeContainerOuterWidthPx()
+        val usesQwertyOriginal =
+            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji
+        val originalHorizontalBounds = ImeWindowSafeInsetsPolicy.resolveHorizontalBounds(
+            containerOuterWidthPx = containerOuterWidth,
+            insets = currentImeWindowSafeInsets(),
+            widthPercent = if (usesQwertyOriginal) qwertyWidthPref else widthPref,
+            userStartMarginPx = 0,
+            userEndMarginPx = 0,
+            layoutDirection = resources.configuration.layoutDirection,
+            forceExplicitWidth = false,
+        )
+        val finalKeyboardWidth = originalHorizontalBounds.finalKeyboardWidth
 
         val gravity =
             if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) {
@@ -28474,7 +28617,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         (mainView.root.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
             params.height = finalKeyboardHeight
             params.width = finalKeyboardWidth
+            params.leftMargin = originalHorizontalBounds.effectiveLeftMarginPx
+            params.rightMargin = originalHorizontalBounds.effectiveRightMarginPx
             params.bottomMargin = finalBottomMargin
+            params.gravity = gravity
             mainView.root.layoutParams = params
         }
 
@@ -31262,6 +31408,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                         (mainView.root.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
                             params.width = widthPx
+                            params.leftMargin = systemLeftInset
+                            params.rightMargin = systemRightInset
                             mainView.root.layoutParams = params
                         }
                     } else {
@@ -31526,9 +31674,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun scrollFloatingSuggestionStripsToStart() {
+        if (splitInputs.isEmpty()) {
+            scrollSuggestionStripToStart(floatingKeyboardBinding?.suggestionRecyclerView)
+            return
+        }
+        // The two panes mirror the same candidates but keep independent scroll positions.
+        splitInputs.values.forEach { scrollSuggestionStripToStart(it.binding.suggestionRecyclerView) }
+    }
+
     private fun updateMainCandidateStripAfterListUpdated() {
         assertMainThread("updateMainCandidateStripAfterListUpdated")
-        if (isKeyboardFloatingMode == true && !floatingCandidateSurfaceActive) return
+        if (isKeyboardFloatingMode == true && !floatingCandidateSurfaceActive) {
+            scrollFloatingSuggestionStripsToStart()
+            return
+        }
         val binding = mainLayoutBinding ?: return
         measureDebugSection("IMEService.updateMainCandidateStripAfterListUpdated") {
             measureDebugSection("IMEService.scrollToPosition0") {
@@ -31541,7 +31701,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         assertMainThread("anchorActiveSuggestionStripStartForLeadingContent")
         measureDebugSection("IMEService.anchorActiveSuggestionStripStartForLeadingContent") {
             if (isKeyboardFloatingMode == true && !floatingCandidateSurfaceActive) {
-                scrollSuggestionStripToStart(floatingKeyboardBinding?.suggestionRecyclerView)
+                scrollFloatingSuggestionStripsToStart()
                 return@measureDebugSection
             }
             val binding = mainLayoutBinding ?: return@measureDebugSection
@@ -31721,8 +31881,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     parent = overlayParent,
                     targetView = targetView,
                     availableWidthProvider = {
-                        overlayParent.width.takeIf { it > 0 }
-                            ?: resources.displayMetrics.widthPixels
+                        ImeWindowSafeInsetsPolicy.resolveSafeHorizontalWidthPx(
+                            containerOuterWidthPx = resolveImeContainerOuterWidthPx(overlayParent),
+                            insets = currentImeWindowSafeInsets(),
+                        )
                     },
                 )
             }
@@ -41460,7 +41622,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val isFloating: Boolean,
         val candidateTabVisible: Boolean,
         val floatingCandidateSurface: Boolean,
+        val systemLeftInset: Int,
+        val systemRightInset: Int,
         val systemBottomInset: Int,
+        val containerOuterWidthPx: Int,
         val isSymbolShown: Boolean,
         val splitActive: Boolean,
         val skinId: KeyboardSkinId,

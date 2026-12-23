@@ -1022,12 +1022,25 @@ class SuggestionAdapter internal constructor(
                     CandidateStripLayoutPolicy.shouldUseLinearHorizontalLayout(content) ||
                     inlineSuggestionStripState.showInlineSuggestions !=
                     inlineSuggestionState.showInlineSuggestions
+        val zeroQueryChanged =
+            (currentContent as? CandidateStripContent.ZeroQuerySuggestions)?.candidates !=
+                    (content as? CandidateStripContent.ZeroQuerySuggestions)?.candidates ||
+                    (currentContent is CandidateStripContent.ZeroQuerySuggestions) !=
+                    (content is CandidateStripContent.ZeroQuerySuggestions)
+        val customLayoutPickerChanged =
+            (currentContent is CandidateStripContent.CustomLayoutPicker) !=
+                    (content is CandidateStripContent.CustomLayoutPicker)
         val nextCandidates = content.candidatesForClicks()
         submitContent(
             content = content,
             inlineSuggestionState = inlineSuggestionState,
             commitInitialCandidates = commitInitialCandidates,
-            onCommitted = if (layoutModeChanged || candidateSuggestions != nextCandidates) {
+            onCommitted = if (
+                layoutModeChanged ||
+                candidateSuggestions != nextCandidates ||
+                zeroQueryChanged ||
+                customLayoutPickerChanged
+            ) {
                 { onListUpdated?.invoke() }
             } else {
                 null
@@ -2189,6 +2202,42 @@ class SuggestionAdapter internal constructor(
         super.onDetachedFromRecyclerView(recyclerView)
     }
 
+    internal fun setBaseHorizontalPadding(
+        recyclerView: RecyclerView,
+        horizontalPaddingPx: Int,
+    ) {
+        val safePadding = horizontalPaddingPx.coerceAtLeast(0)
+        val existing = originalRecyclerViewPadding[recyclerView]
+        if (existing != null) {
+            if (existing.left == safePadding && existing.right == safePadding) {
+                if (
+                    !isInlineSuggestionStripShown() &&
+                    (recyclerView.paddingLeft != safePadding || recyclerView.paddingRight != safePadding)
+                ) {
+                    recyclerView.setPadding(
+                        safePadding,
+                        existing.top,
+                        safePadding,
+                        existing.bottom,
+                    )
+                }
+                return
+            }
+            val updated = Rect(safePadding, existing.top, safePadding, existing.bottom)
+            originalRecyclerViewPadding[recyclerView] = updated
+            if (!isInlineSuggestionStripShown()) {
+                recyclerView.setPadding(updated.left, updated.top, updated.right, updated.bottom)
+            }
+        } else if (recyclerView.paddingLeft != safePadding || recyclerView.paddingRight != safePadding) {
+            recyclerView.setPadding(
+                safePadding,
+                recyclerView.paddingTop,
+                safePadding,
+                recyclerView.paddingBottom,
+            )
+        }
+    }
+
     private fun updateInlineSuggestionRecyclerViews() {
         val showInline =
             inlineSuggestionStripState.showInlineSuggestions &&
@@ -2201,15 +2250,17 @@ class SuggestionAdapter internal constructor(
                 recyclerView.clipToPadding = true
                 recyclerView.post { updateInlineSuggestionClipBounds(recyclerView) }
             } else {
-                originalRecyclerViewPadding[recyclerView]?.let { padding ->
-                    recyclerView.setPadding(
-                        padding.left,
-                        padding.top,
-                        padding.right,
-                        padding.bottom,
-                    )
+                if (!sideCandidateVerticalText) {
+                    originalRecyclerViewPadding[recyclerView]?.let { padding ->
+                        recyclerView.setPadding(
+                            padding.left,
+                            padding.top,
+                            padding.right,
+                            padding.bottom,
+                        )
+                    }
+                    recyclerView.clipToPadding = originalClipToPadding[recyclerView] ?: false
                 }
-                recyclerView.clipToPadding = originalClipToPadding[recyclerView] ?: false
             }
         }
     }
