@@ -1,5 +1,38 @@
 [
   {
+    "versionName": "1.7.200",
+    "versionCode": 993,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.200",
+    "summary": "Improved next-word suggestions and the candidate bar. You can now choose a romaji map for each custom layout.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "Choose a separate romaji map for each custom keyboard layout."
+      },
+      {
+        "type": "feature",
+        "text": "Next-word predictions now use more context from committed text. You can adjust prediction options in Settings."
+      },
+      {
+        "type": "feature",
+        "text": "Landscape settings now make better use of wide screens."
+      },
+      {
+        "type": "feature",
+        "text": "Updated dictionary lookup and typo correction during conversion."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed clipping that prevented selecting the first candidate. Improved updates in split mode and on the shortcut bar."
+      },
+      {
+        "type": "fix",
+        "text": "Made key vibration more consistent across screens."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.199",
     "versionCode": 990,
     "date": "2026-12",
@@ -30,31 +63,6 @@
       {
         "type": "fix",
         "text": "Ink now follows sharp turns in your flicks and keeps flowing after you lift your finger."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.197",
-    "versionCode": 984,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.197",
-    "summary": "Try two new themes, Issen and Hikiame. You can turn off visual effects and still see each key respond to your touch.",
-    "items": [
-      {
-        "type": "feature",
-        "text": "Toggle effects in Issen, Hikiame, Sumire Bloom, Firefly Night and Ramune Gummy. Ink colors are now grouped in one theme."
-      },
-      {
-        "type": "feature",
-        "text": "In TenKey and Sumire 12-key English layouts, use Shift for one capital letter or Caps Lock for several."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed an issue in Sumire and custom kana layouts where lifting your finger could change a flick back to a tap."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed layout shifts after shortcuts or clipboard previews appeared in the candidate bar. Firefly Night and Ramune Gummy backgrounds now stay in place."
       }
     ]
   }
