@@ -3,9 +3,11 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service.adapters
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
+import androidx.recyclerview.widget.RecyclerView
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
+import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.InlineSuggestionToggle
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.QuickActionsState
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import org.junit.Assert.assertEquals
@@ -247,6 +249,86 @@ class SuggestionAdapterListUpdateTest {
         // release() must not silently mutate itemCount while a RecyclerView may still be tearing down
         adapter.release()
         assertEquals(1, adapter.itemCount)
+    }
+
+    @Test
+    fun quickActionUpdatesPreserveTrailingShortcuts() {
+        val executor = QueuedExecutor()
+        val adapter = SuggestionAdapter(executor)
+        val shortcuts = CandidateStripContent.EmptyState(
+            showShortcutEntry = false,
+            quickActions = QuickActionsState(
+                incognitoVisible = false,
+                undoEnabled = false,
+                redoEnabled = false,
+                reconvertEnabled = false,
+                undoText = "",
+                redoText = "",
+            ),
+            clipboardPreview = null,
+            shortcutItems = listOf(ShortcutType.SETTINGS, ShortcutType.EMOJI),
+            showIntegratedShortcuts = true,
+            inlineSuggestionToggle = InlineSuggestionToggle("切替"),
+        )
+        adapter.submitContent(shortcuts)
+        val updates = UpdateObserver()
+        adapter.registerAdapterDataObserver(updates)
+
+        val undo = shortcuts.quickActions.copy(undoEnabled = true, undoText = "あ")
+        adapter.submitContent(shortcuts.copy(quickActions = undo))
+        assertEquals(4, adapter.itemCount)
+        adapter.submitContent(shortcuts.copy(quickActions = undo.copy(undoText = "い")))
+        adapter.submitContent(shortcuts)
+        assertEquals(3, adapter.itemCount)
+        assertEquals(listOf("insert 1 1", "change 1 1", "remove 1 1"), updates.events)
+        assertEquals(0, executor.pendingTaskCount)
+        adapter.release()
+    }
+
+    @Test
+    fun inlineToggleKeepsCandidateChangesPositionalAndRebindsShiftedCandidates() {
+        val executor = QueuedExecutor()
+        val adapter = SuggestionAdapter(executor)
+        val first = CandidateStripContent.Candidates(
+            candidates = listOf(candidate("あ"), candidate("亜"), candidate("ぁ")),
+            inlineSuggestionToggle = InlineSuggestionToggle("切替"),
+        )
+        adapter.submitContent(first)
+        val updates = UpdateObserver()
+        adapter.registerAdapterDataObserver(updates)
+
+        val next = first.copy(
+            candidates = listOf(candidate("あした"), candidate("明日"), candidate("ぁ")),
+        )
+        adapter.submitContent(next)
+        assertEquals(listOf("change 1 2"), updates.events)
+        assertEquals(next.candidates, adapter.suggestions)
+
+        updates.events.clear()
+        adapter.submitContent(next.copy(inlineSuggestionToggle = null))
+        assertEquals(listOf("remove 0 4", "insert 0 3"), updates.events)
+        assertEquals(0, executor.pendingTaskCount)
+        adapter.release()
+    }
+
+    private class UpdateObserver : RecyclerView.AdapterDataObserver() {
+        val events = mutableListOf<String>()
+
+        override fun onChanged() {
+            events.add("reset")
+        }
+
+        override fun onItemRangeInserted(positionStart: Int, itemCount: Int) {
+            events.add("insert $positionStart $itemCount")
+        }
+
+        override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) {
+            events.add("remove $positionStart $itemCount")
+        }
+
+        override fun onItemRangeChanged(positionStart: Int, itemCount: Int) {
+            events.add("change $positionStart $itemCount")
+        }
     }
 
     private fun drainMainUntil(latch: CountDownLatch) {
