@@ -2431,6 +2431,7 @@ abstract class BuildHostConverterNativeTask extends DefaultTask {
             "bundle_native.cpp",
             "session_native.cpp",
             "system_ngram_native.cpp",
+            "zero_query_category.cpp",
             "converter_jni.cpp",
         ].collect { new File(srcDir, it).absolutePath }
 

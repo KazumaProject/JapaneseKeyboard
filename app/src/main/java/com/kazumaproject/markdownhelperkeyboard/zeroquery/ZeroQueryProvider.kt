@@ -36,10 +36,14 @@ enum class ZeroQueryType(val code: Int) {
     }
 }
 
+enum class ZeroQuerySource { Dictionary, GenericParticle, Decoration }
+
 data class ZeroQuerySuggestion(
     val value: String,
     val type: ZeroQueryType,
     val score: Int = 0,
+    val source: ZeroQuerySource = ZeroQuerySource.Dictionary,
+    val blocksCategory: Boolean = type == ZeroQueryType.NumberSuffix,
 ) {
     val isWordOrNumberContinuation: Boolean
         get() = when (type) {
@@ -217,7 +221,7 @@ class ZeroQueryProvider(
                 decorativeOrEmoji.size < MAX_EMOJI_OR_SYMBOL_SUGGESTIONS &&
                 (includeParticlesAndPunctuation || mozcHit.type != ZeroQueryType.None)
             ) {
-                decorativeOrEmoji += mozcHit
+                decorativeOrEmoji += mozcHit.copy(source = ZeroQuerySource.Decoration)
             }
         }
 
@@ -382,15 +386,21 @@ class ZeroQueryProvider(
     }
 
     private fun deduplicateNonBlank(items: List<ZeroQuerySuggestion>): List<ZeroQuerySuggestion> {
-        val seen = LinkedHashSet<String>(items.size)
-        return items.mapNotNull { suggestion ->
+        val seen = HashSet<String>(items.size)
+        val result = ArrayList<ZeroQuerySuggestion>(items.size)
+        for (suggestion in items) {
             val value = suggestion.value
-            if (value.isBlank() || !seen.add(value)) {
-                null
-            } else {
-                suggestion
+            if (value.isBlank()) continue
+            if (seen.add(value)) {
+                result.add(suggestion)
+            } else if (suggestion.blocksCategory) {
+                // A higher-scoring dictionary hit can mask the same comma or counter.
+                // Keep its rank and origin while preserving the rule that blocked completion.
+                val index = result.indexOfFirst { it.value == value }
+                if (!result[index].blocksCategory) result[index] = result[index].copy(blocksCategory = true)
             }
         }
+        return result
     }
 }
 
@@ -508,22 +518,26 @@ private fun appendGrammaticalParticleAndPunctFallback(
 
     // 1. Punctuation fallback for inflected predicates & clause connectors (only when !wordOnly)
     if (!wordOnly) {
+        fun addPunctuation(value: String, score: Int) {
+            out += ZeroQuerySuggestion(value, ZeroQueryType.None, score, blocksCategory = true)
+        }
+
         val hasKanjiOrKatakana = trimmed.any {
             val sc = classifyScript(it)
             sc == CharScript.KANJI || sc == CharScript.KATAKANA
         }
         when {
             QUESTION_PREDICATE_SUFFIXES.any { trimmed.endsWith(it) } -> {
-                out += ZeroQuerySuggestion("？", ZeroQueryType.None, score = 1320)
-                out += ZeroQuerySuggestion("。", ZeroQueryType.None, score = 1240)
-                out += ZeroQuerySuggestion("、", ZeroQueryType.None, score = 1180)
+                addPunctuation("？", 1320)
+                addPunctuation("。", 1240)
+                addPunctuation("、", 1180)
                 return
             }
             TERMINAL_PREDICATE_SUFFIXES_FOR_PUNCT.any { trimmed.endsWith(it) } -> {
-                out += ZeroQuerySuggestion("。", ZeroQueryType.None, score = 1320)
-                out += ZeroQuerySuggestion("、", ZeroQueryType.None, score = 1260)
-                out += ZeroQuerySuggestion("！", ZeroQueryType.None, score = 1200)
-                out += ZeroQuerySuggestion("？", ZeroQueryType.None, score = 1150)
+                addPunctuation("。", 1320)
+                addPunctuation("、", 1260)
+                addPunctuation("！", 1200)
+                addPunctuation("？", 1150)
                 return
             }
             // Require Kanji/Katakana or >=4 chars so 3-char pure-hiragana nouns ("たから", "ちから", "からて") never misfire
@@ -534,7 +548,7 @@ private fun appendGrammaticalParticleAndPunctFallback(
                             (trimmed.length > 2 && (lastChar == 'て' || lastChar == 'で') && hasKanjiOrKatakana)
                         )
                 ) -> {
-                out += ZeroQuerySuggestion("、", ZeroQueryType.None, score = 1240)
+                addPunctuation("、", 1240)
                 return
             }
         }
@@ -548,6 +562,7 @@ private fun appendGrammaticalParticleAndPunctFallback(
             value = particle,
             type = ZeroQueryType.None,
             score = 960 - idx * 20,
+            source = ZeroQuerySource.GenericParticle,
         )
     }
 }
