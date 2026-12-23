@@ -239,7 +239,11 @@ class KeyboardListFragment : Fragment(R.layout.fragment_keyboard_list) {
 
                 // FullKeyboardLayout(Room モデル) を直接 Gson に渡さない。
                 // exporter 側で schemaVersion 付き object 形式の JSON にする。
-                val jsonString = KeyboardLayoutJsonExporter.toJson(layoutsToExport)
+                val romajiMapsById = keyboardEditorViewMode.getRomajiMapsForExport()
+                val jsonString = KeyboardLayoutJsonExporter.toJson(
+                    fullLayouts = layoutsToExport,
+                    romajiMapsById = romajiMapsById
+                )
 
                 requireContext().contentResolver.openOutputStream(uri, "w")?.use { os ->
                     OutputStreamWriter(os, Charsets.UTF_8).use { writer ->

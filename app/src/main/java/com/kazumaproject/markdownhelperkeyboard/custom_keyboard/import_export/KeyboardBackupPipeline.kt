@@ -231,7 +231,37 @@ object KeyboardBackupNormalizer {
         return ImportableKeyboardLayout(
             layout = normalizedLayout,
             keysWithFlicks = normalizedKeys,
-            spacers = normalizedSpacers
+            spacers = normalizedSpacers,
+            assignedRomajiMap = normalizeAssignedRomajiMap(layoutDto.romajiMap)
+        )
+    }
+
+    private fun normalizeAssignedRomajiMap(
+        dto: AssignedRomajiMapExportDto?
+    ): ImportableAssignedRomajiMap? {
+        if (dto == null) return null
+        if (dto.isBuiltInDefault == true) {
+            return ImportableAssignedRomajiMap.BuiltInDefault
+        }
+        val trimmedName = dto.name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val rules = dto.mapData ?: return null
+        val normalizedRules = rules.mapNotNull { (rawKey, ruleDto) ->
+            @Suppress("SENSELESS_COMPARISON")
+            if (rawKey.isBlank() || ruleDto == null) return@mapNotNull null
+            val kana = ruleDto.kana?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val consume = (ruleDto.consume ?: rawKey.length).coerceAtLeast(1)
+            rawKey to (kana to consume)
+        }.toMap()
+        // Deleting the last rule leaves an explicitly empty, still assignable custom map.
+        if (rules.isNotEmpty() && normalizedRules.isEmpty()) {
+            Timber.w("Ignoring invalid assigned romajiMap in backup for name=%s", trimmedName)
+            return null
+        }
+        return ImportableAssignedRomajiMap.Custom(
+            name = trimmedName,
+            mapData = normalizedRules,
+            autoSokuon = dto.autoSokuon ?: true,
+            autoN = dto.autoN ?: true
         )
     }
 

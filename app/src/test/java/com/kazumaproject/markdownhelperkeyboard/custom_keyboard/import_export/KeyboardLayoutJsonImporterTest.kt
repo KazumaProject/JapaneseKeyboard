@@ -51,6 +51,20 @@ class KeyboardLayoutJsonImporterTest {
         }
     """.trimIndent()
 
+    @Test
+    fun missingOrMalformedRulesAreNotImportedAsAnEmptyCustomMap() {
+        for (map in listOf(
+            """{"name":"Custom"}""",
+            """{"name":"Custom","mapData":null}""",
+            """{"name":"Custom","mapData":{"a":null,"k":{}," ":{"kana":"あ"},"i":{"kana":" "}}}"""
+        )) {
+            val layout = JsonParser.parseString(minimalLayoutJson).asJsonObject
+            layout["layout"].asJsonObject.add("romajiMap", JsonParser.parseString(map))
+            val json = """{"schemaVersion":8,"layouts":[$layout]}"""
+            assertNull(map, parseSuccessLayouts(json).single().assignedRomajiMap)
+        }
+    }
+
     // -----------------------------
     // A. 旧 root array で spacers が無くても import できる
     // -----------------------------
@@ -256,7 +270,7 @@ class KeyboardLayoutJsonImporterTest {
         assertTrue("root must be object", root.isJsonObject)
 
         val obj = root.asJsonObject
-        assertEquals(7, obj["schemaVersion"].asInt)
+        assertEquals(KeyboardLayoutJsonImporter.LATEST_SCHEMA_VERSION, obj["schemaVersion"].asInt)
         assertNotNull(obj["layouts"])
         assertTrue("layouts must be array", obj["layouts"].isJsonArray)
         assertEquals(0, obj["layouts"].asJsonArray.size())

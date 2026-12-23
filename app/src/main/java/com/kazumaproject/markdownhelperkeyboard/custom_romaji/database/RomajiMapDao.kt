@@ -17,11 +17,17 @@ interface RomajiMapDao {
     @Query("SELECT * FROM romaji_maps ORDER BY id ASC")
     fun getAllMaps(): Flow<List<RomajiMapEntity>>
 
+    @Query("SELECT * FROM romaji_maps ORDER BY id ASC")
+    suspend fun getAllMapsOneShot(): List<RomajiMapEntity>
+
     @Query("SELECT * FROM romaji_maps WHERE id = :id")
     fun getMapById(id: Long): Flow<RomajiMapEntity?>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(map: RomajiMapEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAndGetId(map: RomajiMapEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(maps: List<RomajiMapEntity>)

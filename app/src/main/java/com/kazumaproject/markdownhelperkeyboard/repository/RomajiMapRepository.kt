@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.repository
 
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.database.KeyboardLayoutDao
 import com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapDao
 import com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapEntity
 import timber.log.Timber
@@ -7,14 +8,28 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class RomajiMapRepository @Inject constructor(
-    private val romajiMapDao: RomajiMapDao
+class RomajiMapRepository internal constructor(
+    private val romajiMapDao: RomajiMapDao,
+    private val keyboardLayoutDao: KeyboardLayoutDao?,
+    unitTestMarker: Unit = Unit
 ) {
+    @Inject
+    constructor(
+        romajiMapDao: RomajiMapDao,
+        keyboardLayoutDao: KeyboardLayoutDao
+    ) : this(romajiMapDao, keyboardLayoutDao, Unit)
+
+    constructor(romajiMapDao: RomajiMapDao) : this(romajiMapDao, null, Unit)
 
     /**
      * Get all saved Romaji maps as a Flow.
      */
     fun getAllMaps() = romajiMapDao.getAllMaps()
+
+    /**
+     * Get all saved Romaji maps once.
+     */
+    suspend fun getAllMapsOneShot(): List<RomajiMapEntity> = romajiMapDao.getAllMapsOneShot()
 
     /**
      * Get the currently active Romaji map as a Flow.
@@ -32,6 +47,16 @@ class RomajiMapRepository @Inject constructor(
     suspend fun insert(map: RomajiMapEntity) = romajiMapDao.insert(map)
 
     /**
+     * Insert a new Romaji map and return its generated row ID.
+     */
+    suspend fun insertAndGetId(map: RomajiMapEntity): Long = romajiMapDao.insertAndGetId(map)
+
+    /**
+     * Find the single non-deletable (built-in default) map.
+     */
+    suspend fun getNonDeletableMap(): RomajiMapEntity? = romajiMapDao.getNonDeletableMap()
+
+    /**
      * Insert a list of Romaji maps, typically used for importing.
      */
     suspend fun insertAll(maps: List<RomajiMapEntity>) = romajiMapDao.insertAll(maps)
@@ -44,9 +69,12 @@ class RomajiMapRepository @Inject constructor(
     suspend fun update(map: RomajiMapEntity) = romajiMapDao.update(map)
 
     /**
-     * Delete a Romaji map.
+     * Delete a Romaji map and clear any custom keyboard layout assignments pointing to it.
      */
-    suspend fun delete(map: RomajiMapEntity) = romajiMapDao.delete(map)
+    suspend fun delete(map: RomajiMapEntity) {
+        romajiMapDao.delete(map)
+        keyboardLayoutDao?.clearRomajiMapReference(map.id)
+    }
 
     /**
      * Set a specific map as active, deactivating all others.

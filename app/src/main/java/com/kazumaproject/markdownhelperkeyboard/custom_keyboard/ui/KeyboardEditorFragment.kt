@@ -6,6 +6,7 @@ import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -22,11 +23,17 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import androidx.navigation.fragment.navArgs
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.kazumaproject.custom_keyboard.data.FlickAction
 import com.kazumaproject.custom_keyboard.data.GridPlacement
+import com.kazumaproject.custom_keyboard.data.KeyAction
 import com.kazumaproject.custom_keyboard.data.KeyItem
+import com.kazumaproject.custom_keyboard.data.KeyboardLayout
 import com.kazumaproject.custom_keyboard.data.KeyboardLayoutUsageMode
+import com.kazumaproject.custom_keyboard.data.effectiveDoubleTapBinding
+import com.kazumaproject.custom_keyboard.data.effectiveLongPressAction
 import com.kazumaproject.custom_keyboard.data.usesFlexiblePlacement
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapEntity
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.GridSpan
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.HalfRowPlacement
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.placement.InsertionPolicy
@@ -49,6 +56,7 @@ class KeyboardEditorFragment : Fragment(R.layout.fragment_keyboard_editor),
 
     private var _binding: FragmentKeyboardEditorBinding? = null
     private val binding get() = _binding!!
+    private var lastRenderedRomajiMapOptions: List<RomajiMapDropdownOption> = emptyList()
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -105,6 +113,12 @@ class KeyboardEditorFragment : Fragment(R.layout.fragment_keyboard_editor),
         binding.switchRomaji.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked != viewModel.uiState.value.isRomaji) {
                 viewModel.updateIsRomaji(isChecked)
+            }
+        }
+        binding.romajiMapSpinner.setOnItemClickListener { _, _, position, _ ->
+            val selected = lastRenderedRomajiMapOptions.getOrNull(position) ?: return@setOnItemClickListener
+            if (selected.mapId != viewModel.uiState.value.romajiMapId) {
+                viewModel.updateRomajiMapId(selected.mapId)
             }
         }
         binding.switchDirectMode.setOnCheckedChangeListener { _, isChecked ->
@@ -297,6 +311,11 @@ class KeyboardEditorFragment : Fragment(R.layout.fragment_keyboard_editor),
         if (binding.switchRomaji.isChecked != state.isRomaji) {
             binding.switchRomaji.isChecked = state.isRomaji
         }
+        lastRenderedRomajiMapOptions = applyKeyboardEditorRomajiMapSelector(
+            binding = binding,
+            state = state,
+            previousOptions = lastRenderedRomajiMapOptions
+        )
         if (binding.switchDirectMode.isChecked != state.isDirectMode) {
             binding.switchDirectMode.isChecked = state.isDirectMode
         }
@@ -457,9 +476,102 @@ class KeyboardEditorFragment : Fragment(R.layout.fragment_keyboard_editor),
     override fun onDestroyView() {
         super.onDestroyView()
         viewModel.clearSelectedItemForDeletion()
+        binding.romajiMapSpinner.onItemClickListener = null
+        binding.romajiMapSpinner.setAdapter(null)
+        lastRenderedRomajiMapOptions = emptyList()
         binding.flickKeyboardView.removeOnKeyEditListener()
         _binding = null
     }
+}
+
+internal data class RomajiMapDropdownOption(
+    val mapId: Long?,
+    val label: String
+)
+
+internal fun shouldShowRomajiMapSelector(state: EditorUiState): Boolean {
+    if (state.isRomaji || state.romajiMapId != null) return true
+    return state.layout.hasSwitchRomajiAction()
+}
+
+private fun KeyboardLayout.hasSwitchRomajiAction(): Boolean {
+    if (keys.any { key ->
+            key.action == KeyAction.SwitchRomajiEnglish ||
+                key.effectiveDoubleTapBinding(key.action)?.action == KeyAction.SwitchRomajiEnglish ||
+                key.effectiveLongPressAction == KeyAction.SwitchRomajiEnglish
+        }
+    ) {
+        return true
+    }
+    if (flickKeyMaps.values.any { states ->
+            states.any { dirMap ->
+                dirMap.values.any { action ->
+                    action is FlickAction.Action && action.action == KeyAction.SwitchRomajiEnglish
+                }
+            }
+        }
+    ) {
+        return true
+    }
+    return circularFlickKeyMaps.values.any { states ->
+        states.any { dirMap ->
+            dirMap.values.any { action ->
+                action is FlickAction.Action && action.action == KeyAction.SwitchRomajiEnglish
+            }
+        }
+    }
+}
+
+internal fun buildRomajiMapDropdownOptions(
+    availableMaps: List<RomajiMapEntity>,
+    followGlobalLabel: String,
+    followGlobalWithNameFormat: (String) -> String
+): List<RomajiMapDropdownOption> {
+    val activeGlobalName = availableMaps.firstOrNull { it.isActive }?.name?.takeIf { it.isNotBlank() }
+    val globalOptionLabel = if (activeGlobalName != null) {
+        followGlobalWithNameFormat(activeGlobalName)
+    } else {
+        followGlobalLabel
+    }
+    val sortedMaps = availableMaps.sortedWith(
+        compareBy<RomajiMapEntity> { it.isDeletable }.thenBy { it.id }
+    )
+    return buildList(sortedMaps.size + 1) {
+        add(RomajiMapDropdownOption(mapId = null, label = globalOptionLabel))
+        sortedMaps.forEach { map ->
+            add(RomajiMapDropdownOption(mapId = map.id, label = map.name))
+        }
+    }
+}
+
+internal fun applyKeyboardEditorRomajiMapSelector(
+    binding: FragmentKeyboardEditorBinding,
+    state: EditorUiState,
+    previousOptions: List<RomajiMapDropdownOption> = emptyList()
+): List<RomajiMapDropdownOption> {
+    val visible = shouldShowRomajiMapSelector(state)
+    binding.romajiMapLayout.isVisible = visible
+    val context = binding.root.context
+    val options = buildRomajiMapDropdownOptions(
+        availableMaps = state.availableRomajiMaps,
+        followGlobalLabel = context.getString(R.string.custom_keyboard_romaji_map_follow_global),
+        followGlobalWithNameFormat = { activeName ->
+            context.getString(R.string.custom_keyboard_romaji_map_follow_global_with_name, activeName)
+        }
+    )
+    if (options != previousOptions || binding.romajiMapSpinner.adapter == null) {
+        val adapter = ArrayAdapter(
+            context,
+            android.R.layout.simple_list_item_1,
+            options.map { it.label }
+        )
+        binding.romajiMapSpinner.setAdapter(adapter)
+    }
+    val selectedOption = options.firstOrNull { it.mapId == state.romajiMapId } ?: options.first()
+    if (binding.romajiMapSpinner.text.toString() != selectedOption.label) {
+        binding.romajiMapSpinner.setText(selectedOption.label, false)
+    }
+    return options
 }
 
 internal fun applyKeyboardEditorCapabilityVisibility(

@@ -48,7 +48,29 @@ data class KeyboardLayoutDto(
     @SerializedName("isFlexiblePlacementLayout")
     val isFlexiblePlacementLayout: Boolean? = null,
     @SerializedName("usageMode")
-    val usageMode: String? = null
+    val usageMode: String? = null,
+    @SerializedName("romajiMap")
+    val romajiMap: AssignedRomajiMapExportDto? = null
+)
+
+data class AssignedRomajiMapExportDto(
+    @SerializedName("isBuiltInDefault")
+    val isBuiltInDefault: Boolean? = null,
+    @SerializedName("name")
+    val name: String? = null,
+    @SerializedName("mapData")
+    val mapData: Map<String, RomajiRuleExportDto>? = null,
+    @SerializedName("autoSokuon")
+    val autoSokuon: Boolean? = null,
+    @SerializedName("autoN")
+    val autoN: Boolean? = null
+)
+
+data class RomajiRuleExportDto(
+    @SerializedName("kana")
+    val kana: String? = null,
+    @SerializedName("consume")
+    val consume: Int? = null
 )
 
 data class KeyWithFlicksExportDto(

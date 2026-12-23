@@ -2164,4 +2164,6 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="free_flick_choose_key">Tap a keyboard key to edit its popups.</string>
     <string name="custom_free_flick">Free Flick</string>
     <string name="custom_free_flick_edit">Edit maps and try input</string>
+    <string name="custom_keyboard_romaji_map_follow_global">Follow global setting</string>
+    <string name="custom_keyboard_romaji_map_follow_global_with_name">Follow global setting (%1$s)</string>
 </resources>

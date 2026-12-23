@@ -444,6 +444,7 @@ import com.kazumaproject.markdownhelperkeyboard.repository.LearnBigramRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.NgWordRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.PhysicalKeyboardShortcutRepository
+import com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapEntity
 import com.kazumaproject.markdownhelperkeyboard.repository.RomajiMapRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.ShortcutRepository
 import com.kazumaproject.markdownhelperkeyboard.mushroom.MushroomActivity
@@ -758,18 +759,118 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private var shortcutAdapter: ShortcutAdapter? = null
 
+    internal data class ResolvedCustomLayoutRomajiEngine(
+        val isDefaultMap: Boolean,
+        val defaultConverter: RomajiKanaConverter?,
+        val customScreenConverter: CustomRomajiScreenConverter?,
+        val reverseLookupConverter: RomajiKanaConverter?,
+    )
+
     private var romajiConverter: RomajiKanaConverter? = null
     private var customRomajiScreenConverter: CustomRomajiScreenConverter? = null
+    private var romajiMapSnapshotsById: Map<Long, RomajiMapEntity> = emptyMap()
+    private var romajiEnginesByMapId: Map<Long, ResolvedCustomLayoutRomajiEngine> = emptyMap()
     private val customScreenCandidateResult = MutableStateFlow<Pair<String, List<Candidate>>?>(null)
+
+    internal fun updateRomajiEnginesCache(entities: List<RomajiMapEntity>) {
+        if (entities.isEmpty()) {
+            romajiMapSnapshotsById = emptyMap()
+            romajiEnginesByMapId = emptyMap()
+            return
+        }
+        val previousSnapshots = romajiMapSnapshotsById
+        val previousEngines = romajiEnginesByMapId
+        val nextSnapshots = LinkedHashMap<Long, RomajiMapEntity>(entities.size)
+        val nextEngines = LinkedHashMap<Long, ResolvedCustomLayoutRomajiEngine>(entities.size)
+        for (entity in entities) {
+            nextSnapshots[entity.id] = entity
+            val reused = previousEngines[entity.id]?.takeIf { previousSnapshots[entity.id] == entity }
+            nextEngines[entity.id] = reused ?: buildCustomLayoutRomajiEngine(entity)
+        }
+        romajiMapSnapshotsById = nextSnapshots
+        romajiEnginesByMapId = nextEngines
+    }
+
+    internal fun syncRomajiMapsSnapshot(entities: List<RomajiMapEntity>): RomajiMapEntity? {
+        updateRomajiEnginesCache(entities)
+        val activeEntity = entities.firstOrNull { it.isActive }
+        customRomajiScreenConverter = activeEntity?.takeIf { it.isDeletable }?.let { entity ->
+            romajiEnginesByMapId[entity.id]?.customScreenConverter
+                ?: CustomRomajiScreenConverter(entity.mapData, entity.autoSokuon, entity.autoN)
+        }
+        return activeEntity
+    }
+
+    private fun buildCustomLayoutRomajiEngine(entity: RomajiMapEntity): ResolvedCustomLayoutRomajiEngine {
+        return if (!entity.isDeletable) {
+            val zenkakuMap = entity.mapData.mapKeys { (key, _) -> key.toZenkaku() }
+            val converter = RomajiKanaConverter(zenkakuMap)
+            ResolvedCustomLayoutRomajiEngine(
+                isDefaultMap = true,
+                defaultConverter = converter,
+                customScreenConverter = null,
+                reverseLookupConverter = converter,
+            )
+        } else {
+            ResolvedCustomLayoutRomajiEngine(
+                isDefaultMap = false,
+                defaultConverter = null,
+                customScreenConverter = CustomRomajiScreenConverter(
+                    rules = entity.mapData,
+                    autoSokuon = entity.autoSokuon,
+                    autoN = entity.autoN,
+                ),
+                reverseLookupConverter = RomajiKanaConverter(entity.mapData),
+            )
+        }
+    }
+
+    internal fun activeCustomKeyboardLayoutOrNull(): CustomKeyboardLayout? {
+        activeSplitSlot
+            ?.let(splitInputs::get)
+            ?.takeIf { it.selection.type == KeyboardType.CUSTOM }
+            ?.selection
+            ?.customStableId
+            ?.takeIf { it.isNotBlank() }
+            ?.let { splitStableId ->
+                customLayouts.firstOrNull { it.stableId == splitStableId }?.let { return it }
+            }
+        return selectedCustomKeyboardLayoutOrNull()
+    }
+
+    internal fun resolveActiveCustomLayoutRomajiEngine(): ResolvedCustomLayoutRomajiEngine {
+        val assignedMapId = activeCustomKeyboardLayoutOrNull()?.romajiMapId
+        if (assignedMapId != null) {
+            romajiEnginesByMapId[assignedMapId]?.let { return it }
+        }
+        return ResolvedCustomLayoutRomajiEngine(
+            isDefaultMap = isDefaultRomajiHenkanMap,
+            defaultConverter = romajiConverter,
+            customScreenConverter = customRomajiScreenConverter,
+            reverseLookupConverter = romajiConverter,
+        )
+    }
+
+    private fun currentEffectiveScreenRomajiConverter(): CustomRomajiScreenConverter? {
+        return if (qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode) {
+            resolveActiveCustomLayoutRomajiEngine().customScreenConverter
+        } else {
+            customRomajiScreenConverter
+        }
+    }
 
     private fun convertScreenQwerty(converter: RomajiKanaConverter, text: String): String =
         if (isDefaultRomajiHenkanMap) converter.convertQWERTYZenkaku(text)
         else customRomajiScreenConverter?.convert(text) ?: text
 
-    private fun flushCustomLayoutRomaji(input: String): String? = when {
-        input.length == customRomajiLiterals.endBefore(input.length) -> input
-        isDefaultRomajiHenkanMap -> romajiConverter?.flushCustomLayout(input)
-        else -> customRomajiScreenConverter?.flush(input)
+    private fun flushCustomLayoutRomaji(input: String): String? {
+        if (input.length == customRomajiLiterals.endBefore(input.length)) return input
+        val engine = resolveActiveCustomLayoutRomajiEngine()
+        return if (engine.isDefaultMap) {
+            engine.defaultConverter?.flushCustomLayout(input)
+        } else {
+            engine.customScreenConverter?.flush(input)
+        }
     }
 
     private fun flushCustomScreenComposition() {
@@ -9892,6 +9993,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         vibrationTimingStr = null
         romajiConverter = null
+        customRomajiScreenConverter = null
+        romajiMapSnapshotsById = emptyMap()
+        romajiEnginesByMapId = emptyMap()
         sumireInputKeyType = null
         sumireInputKeyLayoutType = null
         sumireInputStyle = null
@@ -21161,6 +21265,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             Timber.d("selectCustomKeyboardTab: invalid index=$index, size=${customLayouts.size}, reason=$reason")
             return
         }
+        if (reason != CustomKeyboardSelectionReason.InitialDefault &&
+            qwertyMode.value == TenKeyQWERTYMode.Custom &&
+            isCustomLayoutRomajiMode
+        ) {
+            val nextRomajiMode = keyboardTrialTarget?.customRomajiMode
+                ?: runCatching {
+                    resolveInitialCustomKeyboardRomajiMode(
+                        layoutId = layout.layoutId,
+                        stableId = layout.stableId,
+                        defaultValue = layout.isRomaji
+                    )
+                }.getOrDefault(layout.isRomaji)
+            if (!nextRomajiMode) {
+                flushCustomScreenComposition()
+            }
+        }
         finishActiveBunsetsuSessionForModeSwitch()
         if (customKeyboardMode == KeyboardInputMode.SYMBOLS) {
             customKeyboardMode = KeyboardInputMode.HIRAGANA
@@ -23637,15 +23757,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val literalEnd = customRomajiLiterals.endBefore(input.length)
         val pending = input.drop(literalEnd)
         val isShiftOrCapsActive = isCustomLayoutShiftPressed || isCustomLayoutCapLock
+        val engine = resolveActiveCustomLayoutRomajiEngine()
         val shouldConvert = if (isMultiChar) {
-            if (isDefaultRomajiHenkanMap) {
-                romajiConverter?.shouldConvertCustomMultiChar(
+            if (engine.isDefaultMap) {
+                engine.defaultConverter?.shouldConvertCustomMultiChar(
                     text = shiftedText,
                     isShiftOrCapsActive = isShiftOrCapsActive,
                     existingInput = pending,
                 ) ?: false
             } else {
-                customRomajiScreenConverter?.shouldConvertCustomMultiChar(
+                engine.customScreenConverter?.shouldConvertCustomMultiChar(
                     text = shiftedText,
                     isShiftOrCapsActive = isShiftOrCapsActive,
                     existingInput = pending,
@@ -23662,10 +23783,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         val inputToConvert = if (isMultiChar) shiftedText else text
-        val converted = if (isDefaultRomajiHenkanMap) {
-            romajiConverter?.convertCustomLayoutAppend(pending, inputToConvert)
+        val converted = if (engine.isDefaultMap) {
+            engine.defaultConverter?.convertCustomLayoutAppend(pending, inputToConvert)
         } else {
-            customRomajiScreenConverter?.convertAppend(pending, inputToConvert)
+            engine.customScreenConverter?.convertAppend(pending, inputToConvert)
         } ?: (pending + inputToConvert)
         val nextInput = if (literalEnd == 0) converted else input.take(literalEnd) + converted
         preeditState.transition(nextInput = nextInput)
@@ -26534,13 +26655,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         launch {
-            romajiMapRepository.getActiveMap().map { entity ->
-                // Update software settings before distinctUntilChanged. A settings-only update
-                // must not recreate/reset the existing physical keyboard converter.
-                customRomajiScreenConverter = entity?.takeIf { it.isDeletable }?.let {
-                    CustomRomajiScreenConverter(it.mapData, it.autoSokuon, it.autoN)
-                }
-                entity?.let {
+            romajiMapRepository.getAllMaps().map { entities ->
+                // Update per-layout and active software settings atomically before
+                // distinctUntilChanged. A settings-only update must not recreate/reset
+                // the existing physical keyboard converter.
+                val activeEntity = syncRomajiMapsSnapshot(entities)
+                activeEntity?.let {
                     Pair(it.mapData, it.isDeletable)
                 } ?: Pair(romajiMapRepository.getDefaultMapData(), false)
             }.distinctUntilChanged().collectLatest { (activeMapData, isDeletable) ->
@@ -39180,7 +39300,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun getRomajiCandidates(insertString: String): List<Candidate> {
-        val romaji = romajiConverter?.hiraganaToRomaji(insertString) ?: return emptyList()
+        val converter = if (qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode) {
+            resolveActiveCustomLayoutRomajiEngine().reverseLookupConverter ?: romajiConverter
+        } else {
+            romajiConverter
+        } ?: return emptyList()
+        val romaji = converter.hiraganaToRomaji(insertString)
         return buildRomajiCandidates(
             readingLength = insertString.length,
             romaji = romaji
@@ -39749,14 +39874,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainView.apply {
                 when (currentInputModeForSession) {
                     InputMode.ModeJapanese -> {
+                        val isCustomRomajiSurface =
+                            qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode
+                        val customEngine =
+                            if (isCustomRomajiSurface) resolveActiveCustomLayoutRomajiEngine() else null
+                        val useDefaultRomajiMap =
+                            customEngine?.isDefaultMap ?: isDefaultRomajiHenkanMap
+                        val activeCustomScreenConverter = if (isCustomRomajiSurface) {
+                            customEngine?.customScreenConverter
+                        } else {
+                            customRomajiScreenConverter
+                        }
                         val insertStringEndWithN = when {
-                            qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode ->
-                                flushCustomLayoutRomaji(insertString)
-                            isDefaultRomajiHenkanMap -> romajiConverter?.flushZenkaku(insertString)?.first
-                            else -> customRomajiScreenConverter?.flush(insertString)
+                            isCustomRomajiSurface -> flushCustomLayoutRomaji(insertString)
+                            useDefaultRomajiMap -> romajiConverter?.flushZenkaku(insertString)?.first
+                            else -> activeCustomScreenConverter?.flush(insertString)
                         }
                         if (insertStringEndWithN == null ||
-                            (isDefaultRomajiHenkanMap && (insertStringEndWithN == insertString || isHenkan.get()))
+                            (useDefaultRomajiMap && (insertStringEndWithN == insertString || isHenkan.get()))
                         ) {
                             if (insertStringEndWithN == null) {
                                 _inputString.update { insertString }
@@ -39782,7 +39917,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     )
                                 }
                             }
-                        } else if (!isDefaultRomajiHenkanMap && isHenkan.get()) {
+                        } else if (!useDefaultRomajiMap && isHenkan.get()) {
                             // Subsequent Space presses cycle the active candidate selection.
                             // Only the first press should wait for candidates for the reading.
                             if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession()) {
@@ -39792,8 +39927,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     handleJapaneseModeSpaceKey(mainView, suggestions, insertString)
                                 }
                             }
-                        } else if (!isDefaultRomajiHenkanMap) {
-                            val converter = customRomajiScreenConverter
+                        } else if (!useDefaultRomajiMap) {
+                            val converter = activeCustomScreenConverter
                             val connection = currentInputConnection
                             if (insertStringEndWithN != insertString) customScreenCandidateResult.value = null
                             _inputString.value = insertStringEndWithN
@@ -39807,7 +39942,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     }
                                 }
                                 if (currentInputConnection !== connection ||
-                                    customRomajiScreenConverter !== converter ||
+                                    currentEffectiveScreenRomajiConverter() !== converter ||
                                     inputString.value != insertStringEndWithN || isHenkan.get()) return@launch
                                 val candidates = result?.first?.second.orEmpty()
                                 if (candidates.isNotEmpty() || shouldUseBunsetsuCursorMoveSession()) {
@@ -39820,7 +39955,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             }
                         } else {
                             val priorPublishVersion = candidatePublishVersion
-                            romajiConverter?.clear()
+                            if (!isCustomRomajiSurface) {
+                                romajiConverter?.clear()
+                            }
                             _inputString.update { insertStringEndWithN }
                             launchDeferredSpaceConversionAfterFlush(
                                 mainView = mainView,
