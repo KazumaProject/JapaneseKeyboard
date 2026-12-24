@@ -1886,6 +1886,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         suggestionAdapter?.submitContent(
             content, inlineSuggestionState, commitInitialCandidates,
+            liveComposingText = if (awaitingCandidates && deferredLiveComposingInput == inputString.value &&
+                failedCandidateRefreshRevision != candidateRefreshRequests.value.revision &&
+                !composingTextArbiter.isPreviewVisible()
+            ) cursorWrittenComposing?.text else null,
             coalesceToolbarTransitions = isKeyboardFloatingMode != true && !floatingCandidateSurfaceActive &&
                 !wasDockedGeometryAttached && splitController == null && !isFullCandidateViewVisible() &&
                 !resetCandidateTabSelection && !isHenkan.get() && suggestionClickNum == 0,
@@ -42594,6 +42598,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else requestedOffset
             cursorWrittenComposing = visible.takeIf { it.isNotEmpty() }
                 ?.let { CursorComposingExpectation(start, it, caretOffset) }
+            suggestionAdapter?.onComposingTextWritten()
             if (visible.isNotEmpty()) {
                 recordRerankerComposingText(visible)
             } else if (inputString.value.isEmpty()) {

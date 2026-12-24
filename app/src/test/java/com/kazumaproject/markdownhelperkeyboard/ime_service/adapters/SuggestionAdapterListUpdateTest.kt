@@ -11,6 +11,7 @@ import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
@@ -164,6 +165,102 @@ class SuggestionAdapterListUpdateTest {
     }
 
     @Test
+    fun switchingToInlineSuggestionsRejectsOldLiveCandidates() {
+        withAttachedStrip { adapter, list ->
+            val results = CandidateStripContent.Candidates(listOf(candidate("今日")))
+            val actions = mutableListOf<String>()
+            adapter.setOnItemClickListener { item, _ -> actions += item.string }
+            adapter.setOnItemLongClickListener { item, _ -> actions += item.string }
+            adapter.submitStrip(results)
+            val previous = list.firstItemAfterFrame()
+            adapter.submitContent(
+                results,
+                InlineSuggestionStripState(views = listOf(View(list.context)), showInlineSuggestions = true),
+            )
+            previous.performClick()
+            previous.performLongClick()
+            assertTrue(actions.isEmpty())
+        }
+    }
+
+    @Test
+    fun matchingLiveRowIsReadOnlyUntilTheSameCandidatesReturn() {
+        withAttachedStrip { adapter, list ->
+            val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
+            val results = CandidateStripContent.Candidates(listOf(candidate("今日"), candidate("京")))
+            val actions = mutableListOf<String>()
+            adapter.setOnItemClickListener { item, _ -> actions += item.string }
+            adapter.setOnItemLongClickListener { item, _ -> actions += "hold ${item.string}" }
+            adapter.submitStrip(results)
+            list.firstItemAfterFrame()
+
+            adapter.submitStrip(toolbar, liveComposingText = "今日")
+            assertTrue(adapter.suggestions.isEmpty())
+            val visible = list.firstItemAfterFrame()
+            assertEquals(2, adapter.itemCount)
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, adapter.getItemViewType(0))
+            visible.performClick()
+            visible.performLongClick()
+            assertTrue(actions.isEmpty())
+
+            adapter.submitStrip(results)
+            val restored = list.firstItemAfterFrame()
+            assertEquals(results.candidates, adapter.suggestions)
+            restored.performClick()
+            restored.performLongClick()
+            assertEquals(listOf("今日", "hold 今日"), actions)
+        }
+    }
+
+    @Test
+    fun liveRowSubmittedBeforeItsFirstFrameExpiresOnTheNextComposingWrite() {
+        withAttachedStrip { adapter, list ->
+            val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
+            adapter.submitStrip(toolbar)
+            list.firstItemAfterFrame()
+            adapter.submitStrip(CandidateStripContent.Candidates(listOf(candidate("今日"))))
+            adapter.submitStrip(toolbar, liveComposingText = "今日")
+            val visible = list.firstItemAfterFrame()
+            val holder = list.getChildViewHolder(visible) as SuggestionAdapter.SuggestionViewHolder
+            assertEquals("今日", holder.text.text.toString().trim())
+            assertTrue(adapter.suggestions.isEmpty())
+
+            adapter.onComposingTextWritten()
+            list.firstItemAfterFrame()
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(0))
+            assertTrue(adapter.suggestions.isEmpty())
+        }
+    }
+
+    @Test
+    fun toolbarReplacesUnmatchedOrMissingLiveTextAndReturnsOnFailureOrModeSwitch() {
+        withAttachedStrip { adapter, list ->
+            val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
+            val results = CandidateStripContent.Candidates(listOf(candidate("今日"), candidate("京")))
+            fun await(liveText: String?): Int {
+                adapter.submitStrip(results)
+                list.firstItemAfterFrame()
+                adapter.submitStrip(toolbar, liveText)
+                list.firstItemAfterFrame()
+                assertTrue(adapter.suggestions.isEmpty())
+                return adapter.getItemViewType(0)
+            }
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, await("京"))
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, await(null))
+
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, await("今日"))
+            adapter.submitStrip(toolbar, liveComposingText = null)
+            list.firstItemAfterFrame()
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(0))
+
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, await("今日"))
+            adapter.updateState(TenKeyQWERTYMode.Number, emptyList())
+            list.firstItemAfterFrame()
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(0))
+        }
+    }
+
+    @Test
     fun aReusedCandidateCannotInheritAnEarlierPressOrLongPress() {
         withAttachedStrip { adapter, list ->
             val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
@@ -195,6 +292,10 @@ class SuggestionAdapterListUpdateTest {
             press { }
             assertEquals(listOf("hold 今日"), actions)
             actions.clear()
+            adapter.submitStrip(toolbar, liveComposingText = "今日")
+            list.firstItemAfterFrame()
+            press { adapter.submitStrip(results("今日")) }
+            assertTrue(actions.isEmpty())
             for (text in listOf("今日", "今日は")) {
                 press {
                     adapter.submitStrip(toolbar)
@@ -219,13 +320,16 @@ class SuggestionAdapterListUpdateTest {
                 val results = CandidateStripContent.Candidates((0..50).map { candidate("候補$it") })
                 adapter.submitStrip(results)
                 list.firstItemAfterFrame()
-                manager.scrollToPositionWithOffset(results.candidates.lastIndex, 0)
-                shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
-                assertTrue(manager.findFirstVisibleItemPosition() > 0)
-                adapter.submitStrip(CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS)))
-                adapter.submitStrip(results)
-                list.firstItemAfterFrame()
-                assertEquals(0, manager.findFirstVisibleItemPosition())
+                val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
+                for (liveText in listOf(null, "候補0")) {
+                    manager.scrollToPositionWithOffset(results.candidates.lastIndex, 0)
+                    shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
+                    assertTrue(manager.findFirstVisibleItemPosition() > 0)
+                    adapter.submitStrip(toolbar, liveText)
+                    adapter.submitStrip(results)
+                    list.firstItemAfterFrame()
+                    assertEquals(0, manager.findFirstVisibleItemPosition())
+                }
             }
         }
     }
@@ -316,8 +420,11 @@ class SuggestionAdapterListUpdateTest {
         }
     }
 
-    private fun SuggestionAdapter.submitStrip(content: CandidateStripContent) {
-        submitContent(content, InlineSuggestionStripState(), coalesceToolbarTransitions = true)
+    private fun SuggestionAdapter.submitStrip(content: CandidateStripContent, liveComposingText: String? = null) {
+        submitContent(
+            content, InlineSuggestionStripState(), coalesceToolbarTransitions = true,
+            liveComposingText = liveComposingText,
+        )
     }
 
     private fun withAttachedStrip(test: (SuggestionAdapter, RecyclerView) -> Unit) {
