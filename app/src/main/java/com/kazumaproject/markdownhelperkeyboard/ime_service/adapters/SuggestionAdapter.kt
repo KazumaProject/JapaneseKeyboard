@@ -1137,7 +1137,7 @@ class SuggestionAdapter internal constructor(
     private fun RecyclerView.canScrollTowardStart() =
         canScrollHorizontally(if (layoutDirection == View.LAYOUT_DIRECTION_RTL) 1 else -1)
 
-    private val showingWrittenCandidates: Boolean
+    internal val showingWrittenCandidates: Boolean
         get() = currentContent is CandidateStripContent.AwaitingCandidates && submittedFirstCandidate() != null
 
     // A new editor write supersedes the visible row even if conversion has no

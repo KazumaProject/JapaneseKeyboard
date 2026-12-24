@@ -1,11 +1,16 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
+import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Looper
+import android.os.SystemClock
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.core.view.isVisible
 import androidx.test.core.app.ApplicationProvider
@@ -18,7 +23,10 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
+import com.kazumaproject.markdownhelperkeyboard.ime_service.floating_cursor.CursorComposingExpectation
+import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceInputPhase
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceUiState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputUiStyle
@@ -32,9 +40,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Regression tests ensuring expanding candidates to fullscreen (`_suggestionViewStatus = false`)
@@ -279,6 +289,72 @@ class FullscreenCandidateStripRegressionTest {
         )
         assertEquals(sampleCandidates().size, harness.stripAdapter.itemCount)
         assertEquals(sampleCandidates().size, harness.fullAdapter.itemCount)
+    }
+
+    @Test
+    fun liveRowKeepsTheExpandButtonVisibleButOnlyFreshResultsCanOpenIt() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { activity ->
+            val harness = createHarness()
+            val (service, container, binding) = harness
+            activity.get().setContentView(container)
+            invokeMethod(service, "setSuggestionRecyclerView", binding, binding.candidatesRowView.layoutManager)
+            val button = binding.suggestionVisibility
+            val collapsed = getField(service, "_suggestionViewStatus") as MutableStateFlow<*>
+            val coordinator = getField(service, "candidateRefreshCoordinator") as CandidateRefreshCoordinator
+            val input = "まかた"
+            fun awaitNextResult() {
+                setField(service, "deferredLiveComposingInput", input)
+                setField(service, "cursorWrittenComposing", CursorComposingExpectation(0, sampleCandidates().first().string))
+                val request = coordinator.request(input, CandidateShowFlag.Updating)
+                invokeMethod(service, "showPendingToolbar", request)
+                layoutContainer(container, binding)
+                assertTrue(harness.stripAdapter.suggestions.isEmpty())
+                assertEquals(sampleCandidates().size, harness.stripAdapter.itemCount)
+            }
+
+            publishComposingCandidates(harness, input)
+            assertTrue(button.isVisible && button.isEnabled)
+            val down = SystemClock.uptimeMillis()
+            fun touch(action: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 5f, 5f, 0)
+                button.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            touch(MotionEvent.ACTION_DOWN)
+            assertTrue(button.isPressed)
+            awaitNextResult()
+            assertTrue(button.isVisible)
+            assertFalse(button.isEnabled)
+            assertFalse(button.isPressed)
+            button.performClick()
+            assertEquals(true, collapsed.value)
+
+            // The same results may be published again without a RecyclerView update.
+            publishComposingCandidates(harness, input)
+            assertTrue(button.isVisible && button.isEnabled)
+            touch(MotionEvent.ACTION_UP)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(true, collapsed.value)
+            button.performClick()
+            assertEquals(false, collapsed.value)
+            button.performClick()
+            assertEquals(true, collapsed.value)
+
+            awaitNextResult()
+            val editor = EditText(binding.root.context)
+            ReflectionHelpers.setField(service, "mStartedInputConnection", editor.onCreateInputConnection(EditorInfo()))
+            assertEquals(true, invokeMethod(service, "writeTrackedComposingText", input, 1))
+            assertEquals(input, editor.text.toString())
+            assertFalse(button.isVisible)
+
+            publishComposingCandidates(harness, input)
+            awaitNextResult()
+            setField(service, "failedCandidateRefreshRevision", coordinator.requests.value.revision)
+            invokeMethod(service, "refreshCandidateStripContent", true, false, false)
+            assertFalse(button.isVisible)
+            publishComposingCandidates(harness, input)
+            assertTrue(button.isVisible && button.isEnabled)
+        }
     }
 
     @Test
