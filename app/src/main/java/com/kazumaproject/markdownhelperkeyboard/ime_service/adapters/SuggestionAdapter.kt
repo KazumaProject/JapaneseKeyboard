@@ -462,9 +462,33 @@ class SuggestionAdapter internal constructor(
     // A tap must finish on the same surface where it began, even for candidates → toolbar → candidates.
     private inner class StripTouchGuard : RecyclerView.SimpleOnItemTouchListener() {
         private var touchStart = 0L
+        private var touchedView: View? = null
+
+        fun cancelPress() {
+            if (highlightedPosition == RecyclerView.NO_POSITION) touchedView?.isPressed = false
+            touchedView = null
+        }
 
         override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
-            if (e.actionMasked == MotionEvent.ACTION_DOWN) touchStart = stripTransition
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    touchStart = stripTransition
+                    val child = rv.findChildViewUnder(e.x, e.y)
+                    touchedView = child
+                    // Space can flush a frame before the holder displays its new candidate.
+                    // Do not let a down on the old text start a gesture on the new item.
+                    if (child != null && rv.hasPendingAdapterUpdates()) {
+                        val holder = rv.getChildViewHolder(child) as? SuggestionViewHolder
+                        if (holder?.boundCandidate != null) {
+                            val item = displayItems.getOrNull(holder.bindingAdapterPosition)
+                            if ((item as? SuggestionDisplayItem.CandidateItem)?.candidate != holder.boundCandidate) {
+                                return true
+                            }
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> touchedView = null
+            }
             return touchStart != stripTransition
         }
     }
@@ -1114,7 +1138,10 @@ class SuggestionAdapter internal constructor(
         stripTransition++
         // Reused holders keep their View's long-press timer, even when no further
         // MotionEvent reaches the strip before the timeout.
-        attachedRecyclerViews.keys.forEach { it.cancelPendingInputEvents() }
+        for ((strip, guard) in stripTouchGuards) {
+            strip.cancelPendingInputEvents()
+            guard.cancelPress()
+        }
     }
 
     private fun isPlainToolbarTransition(from: CandidateStripContent, to: CandidateStripContent): Boolean {
@@ -1123,6 +1150,13 @@ class SuggestionAdapter internal constructor(
         fun CandidateStripContent.isCandidates() = this is CandidateStripContent.Candidates &&
             candidates.isNotEmpty() && inlineSuggestionToggle == null
         return (from.isToolbar() && to.isCandidates()) || (from.isCandidates() && to.isToolbar())
+    }
+
+    private fun RecyclerView.canScrollTowardStart(): Boolean {
+        if (layoutDirection != View.LAYOUT_DIRECTION_RTL) return canScrollHorizontally(-1)
+        // View.canScrollHorizontally(1) reports false one pixel short of the RTL start.
+        return canScrollHorizontally(1) ||
+            (layoutManager?.findViewByPosition(0)?.right ?: 0) > width - paddingRight
     }
 
     private fun canBatchStripUpdates(): Boolean {
@@ -1223,8 +1257,7 @@ class SuggestionAdapter internal constructor(
         if (previous == newItems) {
             // Keep a scrolled strip's return-to-start behavior without relaying out an unchanged row.
             val strip = attachedRecyclerViews.keys.singleOrNull() ?: return
-            val start = if (strip.layoutDirection == View.LAYOUT_DIRECTION_RTL) 1 else -1
-            if (strip.canScrollHorizontally(start)) onCommitted?.invoke()
+            if (strip.canScrollTowardStart()) onCommitted?.invoke()
             return
         }
         if (previous != null) {
@@ -1682,6 +1715,7 @@ class SuggestionAdapter internal constructor(
     )
 
     inner class SuggestionViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        internal var boundCandidate: Candidate? = null
         val formulaView: FormulaView = itemView.findViewById(R.id.suggestion_item_formula_view)
         val text: MaterialTextView = itemView.findViewById(R.id.suggestion_item_text_view)
         val yomiText: MaterialTextView = itemView.findViewById(R.id.suggestion_item_yomi_text_view)
@@ -1923,6 +1957,7 @@ class SuggestionAdapter internal constructor(
 
             VIEW_TYPE_SUGGESTION -> {
                 val suggestionHolder = holder as SuggestionViewHolder
+                suggestionHolder.boundCandidate = (item as? SuggestionDisplayItem.CandidateItem)?.candidate
                 when (item) {
                     is SuggestionDisplayItem.CandidateItem -> onBindSuggestionViewHolder(
                         suggestionHolder,
