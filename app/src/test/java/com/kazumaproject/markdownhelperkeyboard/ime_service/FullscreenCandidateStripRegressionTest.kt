@@ -293,8 +293,21 @@ class FullscreenCandidateStripRegressionTest {
 
     @Test
     fun liveRowKeepsTheExpandButtonVisibleButOnlyFreshResultsCanOpenIt() {
+        assertLiveRowWhilePending(shortcutToolbarVisible = true, shortcutToolbarIntegrated = true)
+    }
+
+    @Test
+    fun liveRowAndExpandButtonStayVisibleWithSeparateOrHiddenShortcuts() {
+        assertLiveRowWhilePending(shortcutToolbarVisible = true, shortcutToolbarIntegrated = false)
+        assertLiveRowWhilePending(shortcutToolbarVisible = false, shortcutToolbarIntegrated = false)
+    }
+
+    private fun assertLiveRowWhilePending(shortcutToolbarVisible: Boolean, shortcutToolbarIntegrated: Boolean) {
         Robolectric.buildActivity(Activity::class.java).setup().use { activity ->
-            val harness = createHarness()
+            val harness = createHarness(
+                shortcutToolbarVisible = shortcutToolbarVisible,
+                shortcutToolbarIntegrated = shortcutToolbarIntegrated,
+            )
             val (service, container, binding) = harness
             activity.get().setContentView(container)
             invokeMethod(service, "setSuggestionRecyclerView", binding, binding.candidatesRowView.layoutManager)

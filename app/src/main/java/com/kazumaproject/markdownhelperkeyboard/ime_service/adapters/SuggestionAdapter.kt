@@ -1094,10 +1094,16 @@ class SuggestionAdapter internal constructor(
                 return
             }
             val previousInlineViews = inlineSuggestionStripState.views
-            val coalesce = coalesceToolbarTransitions && !commitInitialCandidates &&
+            val canBatch = coalesceToolbarTransitions && !commitInitialCandidates &&
                 previousInlineViews.isEmpty() && inlineSuggestionState.views.isEmpty() &&
-                isPlainToolbarTransition(currentContent, content) && canBatchStripUpdates()
-            if (coalesce || pendingStripCommit != null) {
+                canBatchStripUpdates()
+            val coalesce = canBatch && isPlainToolbarTransition(currentContent, content)
+            // A separate or hidden toolbar has no shortcut items. The row can still
+            // match the editor, and must reject presses across both transitions.
+            val matchesEditor = canBatch && currentContent is CandidateStripContent.Candidates &&
+                content is CandidateStripContent.AwaitingCandidates && content.inlineSuggestionToggle == null &&
+                matchesWrittenText(liveComposingText)
+            if (coalesce || matchesEditor || showingWrittenCandidates || pendingStripCommit != null) {
                 invalidateStripPresses()
             } else if (currentContent is CandidateStripContent.AwaitingCandidates ||
                 content is CandidateStripContent.AwaitingCandidates
@@ -1105,8 +1111,6 @@ class SuggestionAdapter internal constructor(
             // The next keystroke can arrive before the frame containing the last
             // editor write. Let that frame draw its matching list, but immediately
             // revoke every action on it, including Space and accessibility clicks.
-            val matchesEditor = coalesce && content is CandidateStripContent.AwaitingCandidates &&
-                matchesWrittenText(liveComposingText)
             currentContent = content
             inlineSuggestionStripState = inlineSuggestionState
             if (previousInlineViews.isNotEmpty()) {
