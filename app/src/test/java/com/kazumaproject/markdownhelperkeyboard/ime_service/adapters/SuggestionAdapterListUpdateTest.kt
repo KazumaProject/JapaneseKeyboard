@@ -164,6 +164,51 @@ class SuggestionAdapterListUpdateTest {
         }
     }
 
+    private fun RecyclerView.pressFirst(
+        duration: Long = ViewConfiguration.getLongPressTimeout() + 100L,
+        duringPress: () -> Unit = {},
+    ) {
+        val child = requireNotNull(findViewHolderForAdapterPosition(0)).itemView
+        val start = SystemClock.uptimeMillis()
+        fun dispatch(action: Int) {
+            val event = MotionEvent.obtain(
+                start, SystemClock.uptimeMillis(), action,
+                child.x + child.width / 2f, child.y + child.height / 2f, 0,
+            )
+            try { dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+        dispatch(MotionEvent.ACTION_DOWN)
+        duringPress()
+        shadowOf(Looper.getMainLooper()).idleFor(duration, TimeUnit.MILLISECONDS)
+        dispatch(MotionEvent.ACTION_UP)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun manualConversionBeforeLayoutCannotTransferANewPressToTheReplacementCandidate() {
+        val gestures = listOf(64L to "今日は", (ViewConfiguration.getLongPressTimeout() + 100L) to "hold 今日は")
+        for ((duration, expected) in gestures) {
+            withAttachedStrip { adapter, list ->
+                val actions = mutableListOf<String>()
+                adapter.setOnItemClickListener { item, _ -> actions += item.string }
+                adapter.setOnItemLongClickListener { item, _ -> actions += "hold ${item.string}" }
+                adapter.submitStrip(CandidateStripContent.Candidates(listOf(candidate("今日"))))
+                list.firstItemAfterFrame()
+
+                adapter.submitStrip(CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS)))
+                adapter.submitStrip(CandidateStripContent.Candidates(listOf(candidate("今日は"))))
+                adapter.updateHighlightPosition(0)
+                val visible = list.findViewHolderForAdapterPosition(0) as SuggestionAdapter.SuggestionViewHolder
+                assertEquals("今日", visible.text.text.toString().trim())
+                list.pressFirst(duration)
+                assertTrue(actions.isEmpty())
+
+                list.pressFirst(duration)
+                assertEquals(listOf(expected), actions)
+            }
+        }
+    }
+
     @Test
     fun switchingToInlineSuggestionsRejectsOldLiveCandidates() {
         withAttachedStrip { adapter, list ->
@@ -268,36 +313,26 @@ class SuggestionAdapterListUpdateTest {
             adapter.setOnItemClickListener { item, _ -> actions += item.string }
             adapter.setOnItemLongClickListener { item, _ -> actions += "hold ${item.string}" }
             fun results(text: String) = CandidateStripContent.Candidates(listOf(candidate(text)))
-            fun press(duringPress: () -> Unit) {
-                val child = requireNotNull(list.findViewHolderForAdapterPosition(0)).itemView
-                val start = SystemClock.uptimeMillis()
-                fun dispatch(action: Int) {
-                    val event = MotionEvent.obtain(
-                        start, SystemClock.uptimeMillis(), action,
-                        child.x + child.width / 2f, child.y + child.height / 2f, 0,
-                    )
-                    try { list.dispatchTouchEvent(event) } finally { event.recycle() }
-                }
-                dispatch(MotionEvent.ACTION_DOWN)
-                duringPress()
-                shadowOf(Looper.getMainLooper()).idleFor(
-                    ViewConfiguration.getLongPressTimeout() + 100L, TimeUnit.MILLISECONDS,
-                )
-                dispatch(MotionEvent.ACTION_UP)
-                shadowOf(Looper.getMainLooper()).idle()
-            }
-
             adapter.submitStrip(results("今日"))
             list.firstItemAfterFrame()
-            press { }
+            list.pressFirst()
             assertEquals(listOf("hold 今日"), actions)
             actions.clear()
             adapter.submitStrip(toolbar, liveComposingText = "今日")
             list.firstItemAfterFrame()
-            press { adapter.submitStrip(results("今日")) }
+            list.pressFirst { adapter.submitStrip(results("今日")) }
             assertTrue(actions.isEmpty())
+            list.pressFirst {
+                shadowOf(Looper.getMainLooper()).idleFor(
+                    ViewConfiguration.getTapTimeout() + 30L, TimeUnit.MILLISECONDS,
+                )
+                assertTrue(list.firstItemAfterFrame().isPressed)
+                adapter.submitStrip(toolbar)
+                adapter.submitStrip(results("今日"))
+                assertFalse(list.firstItemAfterFrame().isPressed)
+            }
             for (text in listOf("今日", "今日は")) {
-                press {
+                list.pressFirst {
                     adapter.submitStrip(toolbar)
                     adapter.submitStrip(results(text))
                 }
@@ -305,7 +340,7 @@ class SuggestionAdapterListUpdateTest {
             // A different tab can publish synchronously during a queued transition.
             adapter.submitStrip(toolbar)
             adapter.submitStrip(results("京"))
-            press { adapter.submitContent(results("教室")) }
+            list.pressFirst { adapter.submitContent(results("教室")) }
             assertTrue(actions.isEmpty())
         }
     }
@@ -319,9 +354,15 @@ class SuggestionAdapterListUpdateTest {
                 adapter.onListUpdated = { manager.scrollToPositionWithOffset(0, 0) }
                 val results = CandidateStripContent.Candidates((0..50).map { candidate("候補$it") })
                 adapter.submitStrip(results)
-                list.firstItemAfterFrame()
+                val start = list.firstItemAfterFrame().left
                 val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
                 for (liveText in listOf(null, "候補0")) {
+                    list.scrollBy(if (direction == View.LAYOUT_DIRECTION_RTL) -1 else 1, 0)
+                    assertTrue(list.firstItemAfterFrame().left != start)
+                    adapter.submitStrip(toolbar, liveText)
+                    adapter.submitStrip(results)
+                    assertEquals(start, list.firstItemAfterFrame().left)
+
                     manager.scrollToPositionWithOffset(results.candidates.lastIndex, 0)
                     shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
                     assertTrue(manager.findFirstVisibleItemPosition() > 0)

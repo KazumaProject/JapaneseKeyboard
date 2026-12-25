@@ -1797,6 +1797,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentCandidateStripInput = null
         currentCandidateStripCandidates = emptyList()
         currentCandidateStripFullCandidates = emptyList()
+        customScreenCandidateResult.value = null
         refreshCandidateStripContent(candidatesShown = true)
     }
 
@@ -32564,6 +32565,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val next = isLiveConversionEnable != true
         appPreference.live_conversion_preference = next
         isLiveConversionEnable = next
+        val request = candidateRefreshRequests.value
+        if (!next && deferredLiveComposingInput == request.input && canShowPendingToolbar(request)) {
+            // The in-flight live query no longer owns the editor. Show the deferred reading
+            // now and refresh the list without letting a late preview overwrite that reading.
+            candidateRequestTracker.invalidate()
+            applyRawComposingFallback(request.input)
+            if (candidateRefreshCoordinator.isCurrent(request) && inputString.value == request.input) {
+                requestCandidateRefresh(CandidateShowFlag.Updating, request.input)
+            }
+        }
         val shouldShowLiveConversionCandidateYomi =
             next && showLiveConversionCandidateYomi
         listOfNotNull(suggestionAdapter, suggestionAdapterFull).forEach { adapter ->
@@ -40019,6 +40030,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             if (insertStringEndWithN != insertString) customScreenCandidateResult.value = null
                             _inputString.value = insertStringEndWithN
                             setComposingText(insertStringEndWithN + stringInTail.get(), 1)
+                            val request = candidateRefreshRequests.value
+                            val revision = editorMutationRevision.current()
                             scope.launch {
                                 val result = withTimeoutOrNull(2_000) {
                                     combine(customScreenCandidateResult, inputString) { result, current ->
@@ -40028,6 +40041,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     }
                                 }
                                 if (currentInputConnection !== connection ||
+                                    !editorMutationRevision.isCurrent(revision) ||
+                                    currentInputModeForSession != InputMode.ModeJapanese ||
+                                    !isCurrentSpaceRequest(request, insertStringEndWithN) ||
                                     currentEffectiveScreenRomajiConverter() !== converter ||
                                     inputString.value != insertStringEndWithN || isHenkan.get()) return@launch
                                 val candidates = result?.first?.second.orEmpty()
@@ -40075,6 +40091,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resetFlagsKeySpace()
     }
 
+    private fun isCurrentSpaceRequest(request: CandidateRefreshRequest, input: String): Boolean {
+        val current = candidateRefreshRequests.value
+        if (current == request) return true
+        // A trailing n → ん can be published just after Space returns if Main.immediate is
+        // already collecting. Only that first refresh can belong to this same key press.
+        return request.input != input && current.input == input &&
+            current.flag == CandidateShowFlag.Updating && current.sessionId == request.sessionId &&
+            current.revision == request.revision + 1
+    }
+
     private fun launchDeferredSpaceConversionAfterFlush(
         mainView: MainLayoutBinding,
         flushedInput: String,
@@ -40114,7 +40140,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 inputString.value != flushedInput ||
                 isHenkan.get()
             ) return@launch
-            if (!candidateRefreshCoordinator.isCurrent(request) ||
+            if (!isCurrentSpaceRequest(request, flushedInput) ||
                 (floating != null && floatingKeyboardBinding !== floating)
             ) return@launch
             val newSuggestionList = suggestionAdapter?.suggestions ?: emptyList()
