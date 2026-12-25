@@ -125,9 +125,89 @@ class ZeroQueryCategoryCommitTest {
             assertNull(ReflectionHelpers.getField<ZeroQueryContext?>(service, "activeZeroQueryContext"))
         }
 
+    @Test
+    @Config(sdk = [30, 35])
+    fun coalescedCommitAndForwardMoveDiscardTheOldCandidate() {
+        // A move can land on another occurrence of the same text.
+        for ((prefix, suffix) in listOf("" to "病院", "" to "渋谷駅", "病院".repeat(8) to "渋谷駅")) {
+            withStation(prefix = prefix, suffix = suffix) { service, _, connection, _, candidates, tap ->
+                val end = prefix.length + "渋谷駅".length + suffix.length
+                connection.setSelection(end, end)
+                service.onUpdateSelection(prefix.length, prefix.length, end, end, -1, -1)
+                tap(candidates[1])
+                assertEquals(prefix + "渋谷駅" + suffix, connection.editable.toString())
+                assertNull(ReflectionHelpers.getField<ZeroQueryContext?>(service, "activeZeroQueryContext"))
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [30, 35])
+    fun movingBeyondTheChainWhileBothCommitsAreUnreportedDiscardsItsCandidate() =
+        withStation(suffix = "病院") { service, _, connection, _, candidates, tap ->
+            tap(candidates[2])
+            awaitLookup(service)
+            val next = ReflectionHelpers.getField<List<Candidate>>(service, "zeroQueryCandidates").first()
+            connection.setSelection(6, 6)
+            service.onUpdateSelection(4, 4, 6, 6, -1, -1)
+            tap(next)
+            assertEquals("渋谷駅に病院", connection.editable.toString())
+        }
+
+    @Test
+    @Config(sdk = [30, 35])
+    fun movingBackToTheNounIsNotALateCommitEcho() {
+        for (coalesced in listOf(false, true)) {
+            withStation(composing = true) { service, _, connection, _, candidates, tap ->
+                tap(candidates[2])
+                awaitLookup(service)
+                val next = ReflectionHelpers.getField<List<Candidate>>(service, "zeroQueryCandidates").first()
+                if (coalesced) service.onUpdateSelection(5, 5, 4, 4, -1, -1)
+                connection.setSelection(3, 3)
+                service.onUpdateSelection(4, 4, 3, 3, -1, -1)
+                tap(next)
+                assertEquals("渋谷駅に", connection.editable.toString())
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [30, 35])
+    fun shorteningThenChainingKeepsTheCurrentCandidateAcrossDelayedEchoes() {
+        // しぶやえき (5) → 渋谷駅 (3) → 渋谷駅に (4) or 渋谷駅まで (5).
+        fun verifyChain(particle: String, vararg echoes: Pair<Int, Int>) =
+            withStation(composing = true) { service, _, connection, _, candidates, tap ->
+                tap(candidates.single { it.string == particle })
+                awaitLookup(service)
+                val next = ReflectionHelpers.getField<List<Candidate>>(service, "zeroQueryCandidates").first()
+                for ((old, new) in echoes) service.onUpdateSelection(old, old, new, new, -1, -1)
+                tap(next)
+                assertEquals("渋谷駅" + particle + next.commitText, connection.editable.toString())
+                awaitLookup(service)
+            }
+
+        verifyChain("に", 5 to 3, 3 to 4)
+        verifyChain("に", 3 to 4, 5 to 3)
+        verifyChain("に", 5 to 4)
+        verifyChain("まで", 5 to 3, 3 to 5)
+    }
+
+    @Test
+    @Config(sdk = [30, 35])
+    fun aShortWindowWithoutAnOffsetCannotSupplyTheAbsoluteCommitEnd() {
+        withStation(prefix = "病院".repeat(8), suffix = "病院", cropped = true) {
+            service, _, connection, _, candidates, tap ->
+            service.onUpdateSelection(16, 16, 19, 19, -1, -1)
+            tap(candidates[1])
+            assertEquals("病院".repeat(8) + "渋谷駅まで病院", connection.editable.toString())
+            awaitLookup(service)
+        }
+    }
+
     private fun withStation(
         local: Boolean = false,
         blind: Boolean = false,
+        cropped: Boolean = false,
         composing: Boolean = false,
         prefix: String = "",
         suffix: String = "",
@@ -142,6 +222,16 @@ class ZeroQueryCategoryCommitTest {
             object : BaseInputConnection(editor, true) {
                 override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? = null
                 override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = null
+            }
+        } else if (cropped) {
+            object : BaseInputConnection(editor, true) {
+                override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? =
+                    super.getTextBeforeCursor(minOf(3, n), flags)
+
+                override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText {
+                    val text = getTextBeforeCursor(beforeLength, flags) ?: ""
+                    return SurroundingText(text, text.length, text.length, -1)
+                }
             }
         } else BaseInputConnection(editor, true)
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()

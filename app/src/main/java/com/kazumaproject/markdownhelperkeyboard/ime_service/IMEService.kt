@@ -1143,6 +1143,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var zeroQueryVisible: Boolean = false
     private var zeroQuerySelectionUpdateSuppressCount: Int = 0
     private var zeroQueryObservedEnd: Int? = null
+    private var zeroQueryObservedWindow: String? = null
     private var committingZeroQuery = false
     private var zeroQueryLookupJob: Job? = null
     private val zeroQueryProviderHolder = LazyZeroQueryProvider {
@@ -2186,6 +2187,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (committedText.isBlank()) return
         pendingZeroQueryKeyAfterCommit = committedText
         zeroQueryObservedEnd = null
+        zeroQueryObservedWindow = null
         pendingZeroQueryContext = context
         pendingZeroQueryChainedWordOnly = false
         pendingZeroQueryPunctuationOnly = false
@@ -2250,6 +2252,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         displayedZeroQueryGeneration = null
         if (!keepCommitEcho) {
             zeroQueryObservedEnd = null
+            zeroQueryObservedWindow = null
             zeroQuerySelectionUpdateSuppressCount = 0
         }
         if (refresh && changed) {
@@ -2291,6 +2294,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         zeroQueryCategoryOnly = emptySet()
         displayedZeroQueryGeneration = null
         zeroQueryObservedEnd = null
+        zeroQueryObservedWindow = null
         zeroQuerySelectionUpdateSuppressCount = 0
         if (refresh && changed) {
             refreshCandidateStripContent()
@@ -2347,6 +2351,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             else -> return
         }
         zeroQuerySelectionUpdateSuppressCount = 0
+        zeroQueryObservedWindow = null
         refreshCandidateStripContent(candidatesShown = false)
     }
 
@@ -2462,7 +2467,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             activeZeroQueryPreviousKey
         } else {
             extractClauseBeforeCommittedKeyOnMain(connection, key) { before, end ->
-                if (before?.endsWith(key) == true && end != null) zeroQueryObservedEnd = end
+                if (before?.endsWith(key) == true) {
+                    // A chain must have a non-empty trigger before the appended key.
+                    if (end != null && (zeroQueryChainDepth == 0 || end > key.length)) {
+                        zeroQueryObservedEnd = end
+                    }
+                    if (expectSelectionEcho && dictionaryInputConnection == null && zeroQueryObservedEnd == null) {
+                        zeroQueryObservedWindow = before
+                    }
+                }
                 if (expectedInputMode == InputMode.ModeJapanese && !chainedPunctuationOnly) {
                     categoryContext = pendingContext?.withAdjacentNoun(
                         before, lastZeroQueryContext.takeIf { recent }, chainedWordOnly,
@@ -2586,6 +2599,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             isZeroQueryCommitEcho(oldSelStart, oldSelEnd, newSelStart)
         ) {
             zeroQuerySelectionUpdateSuppressCount -= 1
+            if (zeroQuerySelectionUpdateSuppressCount == 0) zeroQueryObservedWindow = null
             return
         }
 
@@ -2605,16 +2619,30 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun isZeroQueryCommitEcho(oldStart: Int, oldEnd: Int, newStart: Int): Boolean {
-        // The conversion may shorten the preedit (しぶやえき -> 渋谷駅). Two chained
-        // commits may also have both notifications in flight.
-        if (oldStart < 0 || oldStart == newStart || newStart == zeroQueryObservedEnd) return true
-        if (zeroQuerySelectionUpdateSuppressCount > 1) return newStart >= oldStart
-        if (oldStart == oldEnd && oldStart == zeroQueryObservedEnd) return false
-
-        // API < 31 and some editors don't supply an absolute offset for a clipped window.
-        // Only recheck an ambiguous notification, never infer a cursor from the window size.
+        val end = zeroQueryObservedEnd
+        if (oldStart == newStart || newStart == end) return true
         val key = activeZeroQueryTriggerKey
-        if (zeroQueryObservedEnd == null && activeZeroQueryContext != null && key != null) {
+        if (end != null) {
+            // Android may combine a commit and a cursor move in one notification.
+            // Only the previous end of a chained commit can also be a valid echo,
+            // even when the conversion shortened the preedit or the echoes arrive reversed.
+            if (zeroQueryChainDepth == 0 || key == null || newStart != end - key.length) return false
+        } else if (oldStart < 0) return true
+
+        // A delayed first echo and a real move back to the noun report the same end.
+        // Recheck the suffix for that ambiguity and for editors without an absolute end.
+        if (key != null && (end != null || activeZeroQueryContext != null)) {
+            val expectedWindow = zeroQueryObservedWindow
+            if (expectedWindow != null) {
+                // The cursor can move to another occurrence of the same word in a
+                // clipped window of identical length. Compare the bounded text itself.
+                val connection = currentInputConnection ?: return false
+                var matches = false
+                extractClauseBeforeCommittedKeyOnMain(connection, key) { before, _ ->
+                    matches = before == expectedWindow
+                }
+                return matches
+            }
             val suffix = key.takeLast(16)
             val before = runCatching {
                 currentInputConnection?.getTextBeforeCursor(suffix.length, 0)?.toString()
@@ -2721,17 +2749,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     window.selectionStart in 1..window.text.length
                 ) {
                     val caret = window.selectionStart
-                    end = when {
-                        window.offset in 0..(Int.MAX_VALUE - caret) -> window.offset + caret
-                        caret < limit -> caret
-                        else -> null
-                    }
+                    // Editors may return less than requested even in the middle of the text.
+                    // Only an explicit offset can turn a window-relative caret into an end.
+                    if (window.offset in 0..(Int.MAX_VALUE - caret)) end = window.offset + caret
                     return@runCatching window.text.subSequence(maxOf(0, caret - limit), caret).toString()
                 }
             }
-            connection.getTextBeforeCursor(limit, 0)?.toString()?.also {
-                if (it.length < limit) end = it.length
-            }
+            connection.getTextBeforeCursor(limit, 0)?.takeLast(limit)?.toString()
         }.getOrNull()
         onRead(before, end)
         if (before == null) return null
