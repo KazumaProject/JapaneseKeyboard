@@ -9,6 +9,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.textview.MaterialTextView
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -109,12 +111,36 @@ class CandidateReadingLayout @JvmOverloads constructor(
     private val parentBounds = Rect()
     private val bodyInk = Rect()
 
+    internal var fitFirstCandidate = false
+    private var fitting = false
+
+    private fun candidateWidth(): Int {
+        if (!fitFirstCandidate) return 0
+        val strip = parent as? RecyclerView ?: return 0
+        if (strip.id != R.id.suggestion_recycler_view ||
+            (strip.parent?.parent as? View)?.id == R.id.floating_keyboard_content
+        ) return 0
+        val manager = strip.layoutManager as? LinearLayoutManager ?: return 0
+        if (manager is GridLayoutManager || manager.orientation != RecyclerView.HORIZONTAL) return 0
+        // Scale against the full row. The expand button only narrows the scrollable viewport.
+        val rowWidth = (strip.parent as? View)?.measuredWidth?.takeIf { it > 0 } ?: manager.width
+        return rowWidth - strip.paddingLeft - strip.paddingRight - paddingLeft - paddingRight
+    }
+
     private fun annotationHeadroom(): Int = CandidateReadingViewport.headroom(this)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val body = findViewById<TextView>(R.id.suggestion_item_text_view)
         val reading = findViewById<CandidateReadingTextView>(R.id.suggestion_item_yomi_text_view)
         val value = body.text.toString()
+        val available = candidateWidth()
+        if (available > 0 || fitting) {
+            // Measure unscaled, including adapter padding. Keep text and the commit target intact.
+            val natural = body.paint.measureText(value) / body.textScaleX
+            fitting = available > 0 && natural > available
+            val scale = if (fitting) available / natural else 1f
+            if (body.textScaleX != scale) body.textScaleX = scale
+        }
         reading.annotatedBody = body
         reading.leadingInsetPx = body.paint.measureText(value.takeWhile(Char::isWhitespace))
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)

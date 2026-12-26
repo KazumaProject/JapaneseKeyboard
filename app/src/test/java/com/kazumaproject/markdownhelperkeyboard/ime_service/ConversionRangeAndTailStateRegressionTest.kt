@@ -9,8 +9,10 @@ import android.text.style.UnderlineSpan
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import com.kazumaproject.android.flexbox.FlexboxLayoutManager
 import com.kazumaproject.core.data.floating_candidate.CandidateItem
 import com.kazumaproject.core.domain.state.GestureType
 import com.kazumaproject.core.domain.state.InputMode
@@ -24,6 +26,7 @@ import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.floating_cursor.FloatingCursorSettings
+import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiScreenConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
@@ -5357,6 +5360,133 @@ class ConversionRangeAndTailStateRegressionTest {
             ClassParameter.from(InputMode::class.java, InputMode.ModeEnglish),
         )
         assertEquals("　", customDirectSpace)
+    }
+
+    private fun startPendingRomaji(live: Boolean = false, defaultMap: Boolean = false): SuggestionAdapter {
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(service)
+        Reflect.setField(service, "runtimeInputSharedPreferences", prefs)
+        Reflect.setField(service, "cursorSettings\$delegate", lazyOf(FloatingCursorSettings(prefs)))
+        val adapter = SuggestionAdapter()
+        Reflect.setField(service, "suggestionAdapter", adapter)
+        Reflect.setField(service, "isInputViewActive", true)
+        Reflect.setField(service, "isLiveConversionEnable", live)
+        Reflect.setField(service, "liveConversionStartLength", 1)
+        Reflect.setField(service, "currentInputModeForSession", InputMode.ModeJapanese)
+        Reflect.setField(service, "currentQwertyRomajiModeForSession", true)
+        Reflect.setField(service, "bunsetsuSeparation", false)
+        Reflect.setField(service, "isDefaultRomajiHenkanMap", defaultMap)
+        val map = mapOf("a" to ("あ" to 1), "i" to ("い" to 1), "nn" to ("ん" to 2))
+        Reflect.setField(service, "romajiConverter", RomajiKanaConverter(map))
+        if (!defaultMap) {
+            Reflect.setField(service, "customRomajiScreenConverter", CustomRomajiScreenConverter(map))
+        }
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value =
+            TenKeyQWERTYMode.TenKeyQWERTYRomaji
+        startImmediateInputCollector()
+        return adapter
+    }
+
+    private fun publishRomajiCandidate(surface: String) {
+        val results = listOf(Candidate(surface, 1, inputFlow.value.length.toUByte(), 0))
+        Reflect.callInstanceMethod<Unit>(
+            service, "publishSuggestionCandidates",
+            ClassParameter.from(String::class.java, inputFlow.value),
+            ClassParameter.from(List::class.java, results),
+            ClassParameter.from(List::class.java, results),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+    }
+
+    private fun pressRomajiSpace(adapter: SuggestionAdapter) {
+        Reflect.callInstanceMethod<Unit>(
+            service, "handleSpaceKeyClickInQWERTY",
+            ClassParameter.from(String::class.java, inputFlow.value),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(List::class.java, adapter.suggestions),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+    }
+
+    @Test
+    fun customRomajiSpaceWaitsForFreshCandidatesAfterDeletingBackToTheSameReading() {
+        val adapter = startPendingRomaji()
+        inputFlow.value = "あい"
+        publishRomajiCandidate("愛")
+        inputFlow.value = "あいう"
+        Reflect.callInstanceMethod<Unit>(
+            service, "handleDeleteKeyTap",
+            ClassParameter.from(String::class.java, inputFlow.value),
+            ClassParameter.from(List::class.java, adapter.suggestions),
+        )
+        assertEquals("あい", inputFlow.value)
+        assertTrue(adapter.suggestions.isEmpty())
+        pressRomajiSpace(adapter)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(isHenkanRef.get())
+        assertEquals("あい", editorState.fullText())
+        publishRomajiCandidate("相")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(isHenkanRef.get())
+        assertEquals("相", editorState.fullText())
+    }
+
+    @Test
+    fun customRomajiPendingSpaceCannotCarryAcrossAnInterveningEdit() {
+        val adapter = startPendingRomaji()
+        inputFlow.value = "あい"
+        pressRomajiSpace(adapter)
+        inputFlow.value = "あいう"
+        inputFlow.value = "あい"
+        publishRomajiCandidate("相")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(isHenkanRef.get())
+        assertEquals("あい", editorState.fullText())
+    }
+
+    @Test
+    fun spaceCanWaitForTheFirstRefreshOfItsFlushedRomajiReading() {
+        val adapter = startPendingRomaji(defaultMap = true)
+        inputFlow.value = "あｎ"
+        // Main.immediate can run the collector for あん just after the key handler returns.
+        collectorScope.launch { pressRomajiSpace(adapter) }
+        assertEquals("あん", inputFlow.value)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(isHenkanRef.get())
+        publishRomajiCandidate("案")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(64))
+        assertTrue(isHenkanRef.get())
+        assertEquals("案", editorState.fullText())
+    }
+
+    @Test
+    fun disablingLiveConversionFromPendingShortcutWritesTheDeferredReading() {
+        val adapter = startPendingRomaji(live = true)
+        Reflect.setField(service, "shortcutTollbarVisibility", true)
+        Reflect.setField(service, "shortcutToolbarIntegratedInSuggestion", true)
+        Reflect.setField(service, "shortcutToolbarHiddenForCandidates", true)
+        Reflect.setField(service, "currentShortcutItems", listOf(ShortcutType.LIVE_CONVERSION_TOGGLE))
+        Reflect.callInstanceMethod<Unit>(
+            service, "setSuggestionRecyclerView",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(FlexboxLayoutManager::class.java, FlexboxLayoutManager(context)),
+        )
+        val rv = binding.suggestionRecyclerView
+        rv.adapter = adapter
+        inputFlow.value = "あい"
+        assertEquals("", editorState.fullText())
+        assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(0))
+        rv.measure(
+            View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(180, View.MeasureSpec.EXACTLY),
+        )
+        rv.layout(0, 0, 800, 180)
+        assertTrue(rv.findViewHolderForAdapterPosition(0)!!.itemView.performClick())
+        assertFalse(Reflect.getField<Boolean>(service, "isLiveConversionEnable"))
+        assertEquals("あい", editorState.composing.toString())
+        assertNull(Reflect.getField<String?>(service, "deferredLiveComposingInput"))
+        publishRomajiCandidate("愛")
+        assertEquals("愛", adapter.suggestions.first().string)
+        assertEquals("あい", editorState.fullText())
     }
 
     @Test
