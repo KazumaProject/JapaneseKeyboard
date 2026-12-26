@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="usability_onboarding_title">使用感のかんたん設定</string>
+    <string name="usability_onboarding_summary">プリセット・フリック／トグル時間・ライブ変換・候補列数・辞書をまとめて設定</string>
+
+    <string name="onboarding_back">戻る</string>
+    <string name="onboarding_close">閉じる</string>
+    <string name="onboarding_skip">スキップ</string>
+    <string name="onboarding_prev">前へ</string>
+    <string name="onboarding_next">次へ</string>
+    <string name="onboarding_step_counter">ステップ %1$d / %2$d</string>
+    <string name="onboarding_step_complete_counter">設定完了</string>
+
+    <string name="onboarding_step_preset_short">スタイル</string>
+    <string name="onboarding_step_preset_title">使い心地のベースを選ぶ</string>
+    <string name="onboarding_step_preset_subtitle">普段のスタイルに近いものを選ぶと、おすすめ設定がまとめて反映されます。</string>
+
+    <string name="onboarding_step_keyboards_short">配列</string>
+    <string name="onboarding_step_keyboards_title">使うキーボード配列</string>
+    <string name="onboarding_step_keyboards_subtitle">普段よく使う配列を選んでください（後からいつでも追加・並べ替えできます）。</string>
+
+    <string name="onboarding_step_input_short">操作感</string>
+    <string name="onboarding_step_input_title">入力方式とタッチ操作</string>
+    <string name="onboarding_step_input_subtitle">フリックやトグルの時間、カーソル移動の操作感を合わせましょう。</string>
+
+    <string name="onboarding_step_conversion_short">変換</string>
+    <string name="onboarding_step_conversion_title">変換スタイル</string>
+    <string name="onboarding_step_conversion_subtitle">ライブ変換や予測候補、誤タップ補正の効き方を選べます。</string>
+
+    <string name="onboarding_step_candidate_short">候補欄</string>
+    <string name="onboarding_step_candidate_title">候補欄とツールバー</string>
+    <string name="onboarding_step_candidate_subtitle">変換候補の並び方や、上部ショートカットバーの表示を決めます。</string>
+
+    <string name="onboarding_step_dictionaries_short">辞書</string>
+    <string name="onboarding_step_dictionaries_title">よく使う分野の辞書</string>
+    <string name="onboarding_step_dictionaries_subtitle">必要なカテゴリだけ有効にすると、変換候補が見やすくなります。</string>
+
+    <string name="onboarding_step_finish_short">仕上げ</string>
+    <string name="onboarding_step_finish_title">打鍵感・見た目 ＆ 試し打ち</string>
+    <string name="onboarding_step_finish_subtitle">振動や音・高さ・見た目を整えて、実際のキーボードで試し打ちできます。</string>
+
+    <string name="onboarding_step_complete_short">完了</string>
+    <string name="onboarding_step_complete_title">設定の準備ができました</string>
+    <string name="onboarding_step_complete_subtitle">いつでも設定画面から「使用感のかんたん設定」をやり直せます。</string>
+
+    <!-- Presets (no third-party proper nouns) -->
+    <string name="onboarding_preset_standard_title">スミレ標準（バランス）</string>
+    <string name="onboarding_preset_standard_tag">おすすめ</string>
+    <string name="onboarding_preset_standard_desc">迷ったらこれ。フリック＋トグル併用、候補1列、バイブONの扱いやすい基本構成。</string>
+
+    <string name="onboarding_preset_toolbar_title">多機能ツールバー型</string>
+    <string name="onboarding_preset_toolbar_tag">定番スタイル A</string>
+    <string name="onboarding_preset_toolbar_desc">候補欄にツールバーを統合し、英字はQWERTY自動切替。スペース移動・1列候補の定番構成。</string>
+
+    <string name="onboarding_preset_simple_flick_title">シンプル立体・フリック型</string>
+    <string name="onboarding_preset_simple_flick_tag">定番スタイル B</string>
+    <string name="onboarding_preset_simple_flick_desc">ツールバーなしのすっきり画面。見やすい立体キー・フリック専用・英字QWERTY・静音設計。</string>
+
+    <string name="onboarding_preset_live_fast_title">ライブ変換・サクサク型</string>
+    <string name="onboarding_preset_live_fast_tag">高速入力</string>
+    <string name="onboarding_preset_live_fast_desc">打つそばから自動で漢字変換。候補2列で一覧性を高め、変換キーを押す回数を減らします。</string>
+
+    <string name="onboarding_preset_custom_title">カスタム設定</string>
+    <string name="onboarding_preset_custom_tag">カスタム</string>
+    <string name="onboarding_preset_custom_desc">現在の設定を読み込んでいます。下のスタイルを選ぶとおすすめ設定を一括適用できます。</string>
+
+    <!-- Preset highlight chips -->
+    <string name="onboarding_highlight_tenkey_qwerty">12キー＋英語QWERTY</string>
+    <string name="onboarding_highlight_flick_toggle">フリック＋トグル併用</string>
+    <string name="onboarding_highlight_candidate_1col">候補1列</string>
+    <string name="onboarding_highlight_candidate_2col">候補2列</string>
+    <string name="onboarding_highlight_vibe_on">バイブON</string>
+    <string name="onboarding_highlight_toolbar_integrated">統合ツールバーON</string>
+    <string name="onboarding_highlight_english_qwerty">英字はQWERTY</string>
+    <string name="onboarding_highlight_space_cursor">スペース移動ON</string>
+    <string name="onboarding_highlight_flick_only">フリック入力のみ</string>
+    <string name="onboarding_highlight_clean_keys">見やすい立体キー</string>
+    <string name="onboarding_highlight_no_toolbar">ツールバーなし</string>
+    <string name="onboarding_highlight_quiet_mode">バイブOFF・静音</string>
+    <string name="onboarding_highlight_live_conversion">ライブ変換ON</string>
+    <string name="onboarding_highlight_zero_query">次の語予測ON</string>
+
+    <!-- Actions -->
+    <string name="onboarding_action_quick_try">すぐ試し打ちへ</string>
+    <string name="onboarding_action_customize_from_preset">このスタイルで細かく調整</string>
+    <string name="onboarding_action_review_summary">設定をまとめる</string>
+    <string name="onboarding_action_reedit">設定を見直す</string>
+    <string name="onboarding_action_finish">スミレを使い始める</string>
+    <string name="onboarding_action_apply_and_try">この設定を適用して試し打ち</string>
+    <string name="onboarding_action_restore_previous">元の設定に戻す</string>
+    <string name="onboarding_restored_toast">開始前の設定に戻しました</string>
+    <string name="onboarding_applied_for_trial_toast">試し打ち用に設定を反映しました</string>
+    <string name="onboarding_exit_trial_title">試し打ちで反映した設定をどうしますか？</string>
+    <string name="onboarding_exit_trial_message">試し打ちのときに現在の設定へ反映されています。開始前の設定に戻して閉じるか、このまま残すか選べます。</string>
+    <string name="onboarding_exit_trial_restore">元の設定に戻して閉じる</string>
+    <string name="onboarding_exit_trial_keep">このまま残して閉じる</string>
+    <string name="onboarding_exit_trial_cancel">キャンセル</string>
+
+    <!-- Step 1: Keyboards -->
+    <string name="onboarding_tablet_recommend_text">広い画面では「五十音」「分割キーボード」も快適です。</string>
+    <string name="onboarding_tablet_recommend_action">おすすめを追加</string>
+    <string name="onboarding_kb_tenkey_desc">フリック・トグル入力の基本配列</string>
+    <string name="onboarding_kb_qwerty_desc">アルファベット入力用のフル配列</string>
+    <string name="onboarding_kb_romaji_desc">ローマ字入力で日本語を打てるフル配列</string>
+    <string name="onboarding_kb_sumire_desc">2段階・円形など多彩なフリック入力に対応</string>
+    <string name="onboarding_kb_gojuon_desc">広い画面で1文字ずつ見やすく入力</string>
+    <string name="onboarding_kb_split_desc">両手親指で持ちやすい左右分割配列</string>
+    <string name="onboarding_kb_voice_desc">話してすぐテキスト入力</string>
+    <string name="onboarding_tenkey_english_qwerty_title">12キーの英字入力を QWERTY にする</string>
+    <string name="onboarding_tenkey_english_qwerty_desc">かなは12キー、英字に切り替えたときだけフル配列を使います。</string>
+    <string name="onboarding_extra_keyboards_preserved_note">カスタム配列やモールス配列など、追加済みのキーボードもそのまま維持されます。</string>
+
+    <!-- Step 2: Input feel -->
+    <string name="onboarding_section_kana_input">12キー・かなの入力方式</string>
+    <string name="onboarding_section_sumire_input">スミレ入力の方式</string>
+    <string name="onboarding_section_qwerty_input">QWERTY・ローマ字操作</string>
+    <string name="onboarding_section_editing">便利な編集操作</string>
+    <string name="onboarding_mode_flick_only_title">フリックのみ</string>
+    <string name="onboarding_mode_flick_only_desc">同じ行を連続タップしても文字送りせず素早く打てます</string>
+    <string name="onboarding_mode_toggle_title">トグル併用</string>
+    <string name="onboarding_mode_toggle_desc">フリックに加えて連続タップ（あ→い→う）も使えます</string>
+    <string name="onboarding_toggle_timeout_title">トグル確定までの待ち時間</string>
+    <string name="onboarding_toggle_fast">速め (400ms)</string>
+    <string name="onboarding_toggle_standard">標準 (700ms)</string>
+    <string name="onboarding_toggle_slow">ゆっくり (1000ms)</string>
+    <string name="onboarding_toggle_tester_button">「あ」を連打</string>
+    <string name="onboarding_toggle_tester_hint">今の待ち時間を体感（連打して待ってみる）:</string>
+    <string name="onboarding_toggle_tester_placeholder">ここに結果が出ます</string>
+    <string name="onboarding_toggle_tester_clear">クリア</string>
+    <string name="onboarding_flick_sensitivity_title">フリック感度</string>
+    <string name="onboarding_flick_sensitivity_light">軽め</string>
+    <string name="onboarding_flick_sensitivity_normal">標準</string>
+    <string name="onboarding_flick_sensitivity_heavy">重め</string>
+    <string name="onboarding_keymap_guide_title">キー上にフリックガイドを表示</string>
+    <string name="onboarding_keymap_guide_desc">上下左右にどの文字が入るかキーの四隅に小さく表示します。</string>
+    <string name="onboarding_sumire_method_toggle">トグル入力</string>
+    <string name="onboarding_sumire_method_flick">フリック入力</string>
+    <string name="onboarding_sumire_method_cursor">カーソル入力</string>
+    <string name="onboarding_qwerty_glide_title">グライド入力（なぞり入力）</string>
+    <string name="onboarding_qwerty_glide_desc">キーの上を指でなぞって単語を入力できます。</string>
+    <string name="onboarding_qwerty_number_row_title">最上段に数字キー行を常に表示</string>
+    <string name="onboarding_qwerty_number_row_desc">記号切替なしで 1〜0 をすぐ打てます。</string>
+    <string name="onboarding_space_cursor_title">スペースキーの左右スワイプでカーソル移動</string>
+    <string name="onboarding_space_cursor_desc">文字の修正位置へ指を滑らせて素早く移動できます。</string>
+    <string name="onboarding_delete_flick_title">削除キーの左フリックでまとめて削除</string>
+    <string name="onboarding_delete_flick_desc">文節や単語単位で一気に消せて便利です。</string>
+
+    <!-- Step 3: Conversion -->
+    <string name="onboarding_live_conversion_title">ライブ変換を有効にする</string>
+    <string name="onboarding_live_conversion_desc">変換キーを押さなくても、入力しながらリアルタイムで漢字変換します。</string>
+    <string name="onboarding_live_demo_on">入力例: きょうはいいてんき → 今日はいい天気（自動変換）</string>
+    <string name="onboarding_live_demo_off">入力例: きょうはいいてんき → 候補から選択</string>
+    <string name="onboarding_live_start_length_title">変換を始める文字数</string>
+    <string name="onboarding_live_start_length_value">%1$d 文字目から</string>
+    <string name="onboarding_live_show_yomi_title">候補欄に「読み」も併記する</string>
+    <string name="onboarding_live_show_yomi_desc">自動変換中に元のひらがなを確認しやすくなります。</string>
+    <string name="onboarding_zero_query_title">確定後の「次の語」予測（ゼロクエリ）</string>
+    <string name="onboarding_zero_query_desc">文字を確定した直後に、続きやすい言葉や記号を候補に出します。</string>
+    <string name="onboarding_smart_correction_title">誤タップ補正 ＆ 濁点省略検索</string>
+    <string name="onboarding_smart_correction_desc">「てんき」で「でんき」が出るなど、多少の打ち間違いを自動で救います。</string>
+    <string name="onboarding_reranker_style_title">変換の文体傾向（なずな）</string>
+    <string name="onboarding_reranker_standard">標準バランス</string>
+    <string name="onboarding_reranker_formal">フォーマル寄り</string>
+    <string name="onboarding_reranker_kana">かな多め</string>
+
+    <!-- Step 4: Candidate bar & toolbar -->
+    <string name="onboarding_candidate_columns_title">変換候補欄の列数（縦持ち）</string>
+    <string name="onboarding_col_1_title">1列</string>
+    <string name="onboarding_col_1_sub">省スペース</string>
+    <string name="onboarding_col_2_title">2列</string>
+    <string name="onboarding_col_2_sub">バランス</string>
+    <string name="onboarding_col_3_title">3列</string>
+    <string name="onboarding_col_3_sub">一覧性重視</string>
+    <string name="onboarding_candidate_tabs_title">候補タブを表示する</string>
+    <string name="onboarding_candidate_tabs_desc">変換・予測・記号などの候補をタブで素早く切り替えられます。</string>
+    <string name="onboarding_toolbar_title">ショートカットツールバーを表示</string>
+    <string name="onboarding_toolbar_desc">クリップボード・定型文・設定などへ1タップでアクセスできます。</string>
+    <string name="onboarding_toolbar_style_title">ツールバーの表示スタイル</string>
+    <string name="onboarding_toolbar_integrated_title">候補欄に統合</string>
+    <string name="onboarding_toolbar_integrated_desc">未入力時のみ表示（省スペース）</string>
+    <string name="onboarding_toolbar_separate_title">独立した段で常時表示</string>
+    <string name="onboarding_toolbar_separate_desc">入力中も常にすぐ押せます</string>
+
+    <!-- Step 5: Dictionary packs -->
+    <string name="onboarding_dict_selected_count">選択中: %1$d / %2$d パック</string>
+    <string name="onboarding_dict_all_on">すべてON</string>
+    <string name="onboarding_dict_all_off">すべてOFF</string>
+    <string name="onboarding_dict_places_title">地名・お出かけ</string>
+    <string name="onboarding_dict_places_examples">地名・住所・駅・路線・商業施設・寺社など</string>
+    <string name="onboarding_dict_people_title">人名・有名人</string>
+    <string name="onboarding_dict_people_examples">姓・名・俳優・音楽家・スポーツ・実業など</string>
+    <string name="onboarding_dict_entame_title">アニメ・漫画・ゲーム</string>
+    <string name="onboarding_dict_entame_examples">作品名・架空キャラクター・声優・制作者</string>
+    <string name="onboarding_dict_net_title">ネット・流行語</string>
+    <string name="onboarding_dict_net_examples">ネットスラング・新語・流行語・配信者</string>
+    <string name="onboarding_dict_tech_biz_title">IT・ビジネス・専門</string>
+    <string name="onboarding_dict_tech_biz_examples">情報通信・工学・経済・法律・組織・商品サービス</string>
+    <string name="onboarding_dict_medical_title">医療・漢方</string>
+    <string name="onboarding_dict_medical_examples">医療用語・漢方／生薬・病院・診療所</string>
+    <string name="onboarding_dict_emoji_title">絵文字・顔文字を変換候補に含める</string>
+    <string name="onboarding_dict_emoji_desc">読みから絵文字や顔文字を直接変換できるようにします。</string>
+    <string name="onboarding_dict_footer_note">※ 100種以上の細かいカテゴリ別辞書は、あとから設定の「分類別辞書」で個別に調整できます。</string>
+
+    <!-- Step 6: Finish & Try -->
+    <string name="onboarding_vibration_title">バイブレーション</string>
+    <string name="onboarding_vibration_on">ON（触覚あり）</string>
+    <string name="onboarding_vibration_off">OFF（静音）</string>
+    <string name="onboarding_key_sound_title">キータッチ音</string>
+    <string name="onboarding_key_sound_on">ON（クリック音）</string>
+    <string name="onboarding_key_sound_off">OFF</string>
+    <string name="onboarding_height_title">キーボードの高さ</string>
+    <string name="onboarding_height_compact">コンパクト</string>
+    <string name="onboarding_height_normal">標準</string>
+    <string name="onboarding_height_tall">大きめ</string>
+    <string name="onboarding_skin_title">キーボードの見た目（着せ替え）</string>
+    <string name="onboarding_skin_default">標準（システム）</string>
+    <string name="onboarding_skin_simple_light">シンプルライト</string>
+    <string name="onboarding_skin_simple_dark">シンプルダーク</string>
+    <string name="onboarding_skin_classic">クラシック立体</string>
+    <string name="onboarding_skin_sumire_bloom">スミレ咲き</string>
+    <string name="onboarding_skin_ink_dark">インク（ダーク）</string>
+    <string name="onboarding_skin_current_other">現在の着せ替えを維持</string>
+    <string name="onboarding_skin_current_other_note">現在設定中の着せ替えが維持されています。変更したい場合は上の6種類から選べます。</string>
+    <string name="onboarding_live_preview_title">リアルタイム・キーボードプレビュー</string>
+    <string name="onboarding_live_preview_note">下のボタンから今の設定を反映し、実際のスミレで試し打ちできます。</string>
+
+    <!-- Step 7: Summary -->
+    <string name="onboarding_summary_preset">ベーススタイル</string>
+    <string name="onboarding_summary_keyboards">使う配列</string>
+    <string name="onboarding_summary_input">入力方式</string>
+    <string name="onboarding_summary_conversion">変換</string>
+    <string name="onboarding_summary_candidate">候補欄・バー</string>
+    <string name="onboarding_summary_dictionaries">有効な辞書</string>
+    <string name="onboarding_summary_feedback">打鍵感・見た目</string>
+    <string name="onboarding_summary_basic_dict_only">基本辞書のみ</string>
+    <string name="onboarding_summary_more_title">さらにこだわりたい方へ</string>
+    <string name="onboarding_summary_more_desc_full">カスタム配列エディタ、100種以上の詳細な分類別辞書、オンデバイスAI機能などは、設定ホームからいつでも追加設定できます。</string>
+    <string name="onboarding_summary_more_desc_lite">カスタム配列エディタや100種以上の詳細な分類別辞書などは、設定ホームからいつでも追加設定できます。</string>
+    <string name="onboarding_summary_flick_only">フリック入力のみ</string>
+    <string name="onboarding_summary_toggle_ms">トグル併用（%1$d ms）</string>
+    <string name="onboarding_summary_qwerty_glide_on">フル配列（グライド入力ON）</string>
+    <string name="onboarding_summary_qwerty_glide_off">フル配列（タップ入力）</string>
+    <string name="onboarding_summary_live_on">ライブ変換ON（%1$d文字〜）</string>
+    <string name="onboarding_summary_live_off">通常変換</string>
+    <string name="onboarding_summary_zero_query_part">次の語予測ON</string>
+    <string name="onboarding_summary_cols">候補%1$d列</string>
+    <string name="onboarding_summary_tabs_part">タブON</string>
+    <string name="onboarding_summary_toolbar_integrated">統合ツールバー</string>
+    <string name="onboarding_summary_toolbar_separate">独立ツールバー</string>
+    <string name="onboarding_summary_toolbar_off">ツールバーOFF</string>
+    <string name="onboarding_summary_english_qwerty_part">英字QWERTY</string>
+    <string name="onboarding_summary_feedback_value">バイブ%1$s・音%2$s / %3$s</string>
+    <string name="onboarding_state_on">ON</string>
+    <string name="onboarding_state_off">OFF</string>
+</resources>

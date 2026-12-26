@@ -64,6 +64,9 @@
             android:id="@+id/action_navigation_setting_to_enableKeyboardFragment"
             app:destination="@id/enableKeyboardFragment" />
         <action
+            android:id="@+id/action_navigation_setting_to_usabilityOnboardingFragment"
+            app:destination="@id/usabilityOnboardingFragment" />
+        <action
             android:id="@+id/action_navigation_setting_to_shortcutSettingFragment"
             app:destination="@id/shortcutSettingFragment" />
         <action
@@ -505,6 +508,11 @@
         android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.enable_keyboard_setting.EnableKeyboardFragment"
         android:label="@string/welcome_title"
         tools:layout="@layout/fragment_enable_keyboard" />
+    <fragment
+        android:id="@+id/usabilityOnboardingFragment"
+        android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.onboarding.UsabilityOnboardingFragment"
+        android:label="@string/usability_onboarding_title"
+        tools:layout="@layout/fragment_usability_onboarding" />
     <fragment
         android:id="@+id/shortcutSettingFragment"
         android:name="com.kazumaproject.markdownhelperkeyboard.short_cut.ui.ShortcutSettingFragment"

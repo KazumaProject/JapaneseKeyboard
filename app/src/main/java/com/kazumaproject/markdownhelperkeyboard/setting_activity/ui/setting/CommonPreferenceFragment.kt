@@ -1055,6 +1055,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
             "setting_route_operation_feedback" to R.id.operationFeedbackPreferenceFragment,
             "setting_route_general_info" to R.id.generalInfoPreferenceFragment,
             "setting_route_release_notes" to R.id.releaseNotesFragment,
+            "setting_route_usability_onboarding" to R.id.usabilityOnboardingFragment,
             "setting_route_advanced" to R.id.advancedPreferenceFragment,
             "setting_route_legacy_settings" to R.id.settingMainFragment,
             "setting_route_keyboard_theme" to R.id.keyboardThemeFragment,

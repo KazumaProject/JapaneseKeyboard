@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="usability_onboarding_title">Quick setup</string>
+    <string name="usability_onboarding_summary">Set up presets, flick/toggle timing, live conversion, columns, and dictionaries</string>
+
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_close">Close</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_prev">Previous</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_step_counter">Step %1$d / %2$d</string>
+    <string name="onboarding_step_complete_counter">Ready</string>
+
+    <string name="onboarding_step_preset_short">Style</string>
+    <string name="onboarding_step_preset_title">Choose your starting style</string>
+    <string name="onboarding_step_preset_subtitle">Pick a preset close to how you type. You can fine-tune every option in the next steps.</string>
+
+    <string name="onboarding_step_keyboards_short">Layouts</string>
+    <string name="onboarding_step_keyboards_title">Choose your keyboard layouts</string>
+    <string name="onboarding_step_keyboards_subtitle">Select the layouts you use regularly. You can reorder or add more later.</string>
+
+    <string name="onboarding_step_input_short">Typing</string>
+    <string name="onboarding_step_input_title">Typing mode and touch feel</string>
+    <string name="onboarding_step_input_subtitle">Adjust flick/toggle timing, sensitivity, and quick editing gestures.</string>
+
+    <string name="onboarding_step_conversion_short">Conversion</string>
+    <string name="onboarding_step_conversion_title">Conversion style</string>
+    <string name="onboarding_step_conversion_subtitle">Choose live conversion, next-word prediction, and typo correction.</string>
+
+    <string name="onboarding_step_candidate_short">Candidates</string>
+    <string name="onboarding_step_candidate_title">Candidate bar and toolbar</string>
+    <string name="onboarding_step_candidate_subtitle">Pick how many candidate rows to show and whether to show the shortcut bar.</string>
+
+    <string name="onboarding_step_dictionaries_short">Dictionaries</string>
+    <string name="onboarding_step_dictionaries_title">Enable topic dictionaries</string>
+    <string name="onboarding_step_dictionaries_subtitle">Enable only the topics you type often to keep conversion candidates clean.</string>
+
+    <string name="onboarding_step_finish_short">Try it</string>
+    <string name="onboarding_step_finish_title">Feedback, look, and try typing</string>
+    <string name="onboarding_step_finish_subtitle">Tune sound, vibration, height, and look, then test how it feels.</string>
+
+    <string name="onboarding_step_complete_short">Done</string>
+    <string name="onboarding_step_complete_title">Your keyboard is ready</string>
+    <string name="onboarding_step_complete_subtitle">You can reopen Quick setup anytime from Settings.</string>
+
+    <!-- Presets (no third-party proper nouns) -->
+    <string name="onboarding_preset_standard_title">Sumire Standard (Balanced)</string>
+    <string name="onboarding_preset_standard_tag">Recommended</string>
+    <string name="onboarding_preset_standard_desc">Easy-to-use default setup with flick + toggle typing, 1-row candidates, and haptic feedback.</string>
+
+    <string name="onboarding_preset_toolbar_title">Toolbar &amp; Multifunction</string>
+    <string name="onboarding_preset_toolbar_tag">Classic Style A</string>
+    <string name="onboarding_preset_toolbar_desc">Integrated top shortcut bar, QWERTY for English, space-bar cursor swipe, and 1-row candidates.</string>
+
+    <string name="onboarding_preset_simple_flick_title">Simple Clean Flick</string>
+    <string name="onboarding_preset_simple_flick_tag">Classic Style B</string>
+    <string name="onboarding_preset_simple_flick_desc">Clean uncluttered layout with tactile keys, flick-only input, QWERTY for English, and quiet feedback.</string>
+
+    <string name="onboarding_preset_live_fast_title">Fast Live Conversion</string>
+    <string name="onboarding_preset_live_fast_tag">Fast Typing</string>
+    <string name="onboarding_preset_live_fast_desc">Automatic real-time kanji conversion as you type, flick-only input, and 2-row candidates.</string>
+
+    <string name="onboarding_preset_custom_title">Custom configuration</string>
+    <string name="onboarding_preset_custom_tag">Custom</string>
+    <string name="onboarding_preset_custom_desc">Your current settings are loaded. Pick any preset below to apply a new starting point.</string>
+
+    <!-- Preset highlight chips -->
+    <string name="onboarding_highlight_tenkey_qwerty">12-key + English QWERTY</string>
+    <string name="onboarding_highlight_flick_toggle">Flick + Toggle</string>
+    <string name="onboarding_highlight_candidate_1col">1-row candidates</string>
+    <string name="onboarding_highlight_candidate_2col">2-row candidates</string>
+    <string name="onboarding_highlight_vibe_on">Vibration ON</string>
+    <string name="onboarding_highlight_toolbar_integrated">Integrated toolbar</string>
+    <string name="onboarding_highlight_english_qwerty">QWERTY for English</string>
+    <string name="onboarding_highlight_space_cursor">Space cursor swipe</string>
+    <string name="onboarding_highlight_flick_only">Flick only</string>
+    <string name="onboarding_highlight_clean_keys">Clean tactile keys</string>
+    <string name="onboarding_highlight_no_toolbar">No toolbar</string>
+    <string name="onboarding_highlight_quiet_mode">Quiet (no vibration)</string>
+    <string name="onboarding_highlight_live_conversion">Live conversion ON</string>
+    <string name="onboarding_highlight_zero_query">Next-word prediction</string>
+
+    <!-- Actions -->
+    <string name="onboarding_action_quick_try">Try now</string>
+    <string name="onboarding_action_customize_from_preset">Customize this style</string>
+    <string name="onboarding_action_review_summary">Review summary</string>
+    <string name="onboarding_action_reedit">Edit again</string>
+    <string name="onboarding_action_finish">Start using Sumire</string>
+    <string name="onboarding_action_apply_and_try">Apply settings &amp; try typing</string>
+    <string name="onboarding_action_restore_previous">Restore previous settings</string>
+    <string name="onboarding_restored_toast">Restored your previous settings</string>
+    <string name="onboarding_applied_for_trial_toast">Applied settings for live preview</string>
+    <string name="onboarding_exit_trial_title">Keep settings tried in preview?</string>
+    <string name="onboarding_exit_trial_message">Your draft was applied for the keyboard trial. Choose whether to restore your previous settings or keep the current ones.</string>
+    <string name="onboarding_exit_trial_restore">Restore &amp; close</string>
+    <string name="onboarding_exit_trial_keep">Keep &amp; close</string>
+    <string name="onboarding_exit_trial_cancel">Cancel</string>
+
+    <!-- Step 1: Keyboards -->
+    <string name="onboarding_tablet_recommend_text">On large screens, Gojuon and Split keyboards are also comfortable.</string>
+    <string name="onboarding_tablet_recommend_action">Add recommended</string>
+    <string name="onboarding_kb_tenkey_desc">Standard 12-key layout for flick and toggle typing</string>
+    <string name="onboarding_kb_qwerty_desc">Full alphabetical layout for English</string>
+    <string name="onboarding_kb_romaji_desc">Type Japanese with romaji on a full keyboard</string>
+    <string name="onboarding_kb_sumire_desc">Supports two-step, circular, and flexible flick styles</string>
+    <string name="onboarding_kb_gojuon_desc">One-tap kana grid suited for wide screens</string>
+    <string name="onboarding_kb_split_desc">Split layout for comfortable two-thumb typing</string>
+    <string name="onboarding_kb_voice_desc">Dictate text quickly with your voice</string>
+    <string name="onboarding_tenkey_english_qwerty_title">Use QWERTY for English on 12-key</string>
+    <string name="onboarding_tenkey_english_qwerty_desc">Use 12-key for Japanese and switch automatically to QWERTY for English.</string>
+    <string name="onboarding_extra_keyboards_preserved_note">Additional layouts you already added (such as custom or Morse layouts) will be preserved.</string>
+
+    <!-- Step 2: Input feel -->
+    <string name="onboarding_section_kana_input">12-key / Kana typing</string>
+    <string name="onboarding_section_sumire_input">Sumire input mode</string>
+    <string name="onboarding_section_qwerty_input">QWERTY / Romaji options</string>
+    <string name="onboarding_section_editing">Editing gestures</string>
+    <string name="onboarding_mode_flick_only_title">Flick only</string>
+    <string name="onboarding_mode_flick_only_desc">Repeated taps type separate characters without cycling</string>
+    <string name="onboarding_mode_toggle_title">Flick + Toggle</string>
+    <string name="onboarding_mode_toggle_desc">Supports both flicking and multi-tap character cycling</string>
+    <string name="onboarding_toggle_timeout_title">Toggle confirm timeout</string>
+    <string name="onboarding_toggle_fast">Fast (400 ms)</string>
+    <string name="onboarding_toggle_standard">Standard (700 ms)</string>
+    <string name="onboarding_toggle_slow">Slow (1000 ms)</string>
+    <string name="onboarding_toggle_tester_button">Tap “あ” repeatedly</string>
+    <string name="onboarding_toggle_tester_hint">Tap rapidly and pause to feel the timeout:</string>
+    <string name="onboarding_toggle_tester_placeholder">Result appears here</string>
+    <string name="onboarding_toggle_tester_clear">Clear</string>
+    <string name="onboarding_flick_sensitivity_title">Flick sensitivity</string>
+    <string name="onboarding_flick_sensitivity_light">Light</string>
+    <string name="onboarding_flick_sensitivity_normal">Standard</string>
+    <string name="onboarding_flick_sensitivity_heavy">Firm</string>
+    <string name="onboarding_keymap_guide_title">Show flick guide on keys</string>
+    <string name="onboarding_keymap_guide_desc">Display directional characters around each key cap.</string>
+    <string name="onboarding_sumire_method_toggle">Toggle</string>
+    <string name="onboarding_sumire_method_flick">Flick</string>
+    <string name="onboarding_sumire_method_cursor">Cursor</string>
+    <string name="onboarding_qwerty_glide_title">Glide typing (swipe)</string>
+    <string name="onboarding_qwerty_glide_desc">Slide your finger across letters to type words.</string>
+    <string name="onboarding_qwerty_number_row_title">Always show number row</string>
+    <string name="onboarding_qwerty_number_row_desc">Keep digits 1–0 accessible at the top row.</string>
+    <string name="onboarding_space_cursor_title">Swipe space bar to move cursor</string>
+    <string name="onboarding_space_cursor_desc">Slide left or right on the space key to reposition the cursor.</string>
+    <string name="onboarding_delete_flick_title">Left-flick delete to erase faster</string>
+    <string name="onboarding_delete_flick_desc">Flick left on delete to remove words or clauses at once.</string>
+
+    <!-- Step 3: Conversion -->
+    <string name="onboarding_live_conversion_title">Enable live conversion</string>
+    <string name="onboarding_live_conversion_desc">Automatically convert kana to kanji in real time as you type.</string>
+    <string name="onboarding_live_demo_on">Example: きょうはいいてんき → 今日はいい天気 (auto)</string>
+    <string name="onboarding_live_demo_off">Example: きょうはいいてんき → Pick from candidates</string>
+    <string name="onboarding_live_start_length_title">Start live conversion after</string>
+    <string name="onboarding_live_start_length_value">%1$d chars</string>
+    <string name="onboarding_live_show_yomi_title">Show reading in candidate bar</string>
+    <string name="onboarding_live_show_yomi_desc">Keep the original kana reading visible during live conversion.</string>
+    <string name="onboarding_zero_query_title">Next-word prediction</string>
+    <string name="onboarding_zero_query_desc">Suggest likely next words and punctuation right after committing.</string>
+    <string name="onboarding_smart_correction_title">Typo correction &amp; dakuten omission</string>
+    <string name="onboarding_smart_correction_desc">Automatically rescue minor flick typos and omitted voiced marks.</string>
+    <string name="onboarding_reranker_style_title">Conversion tone (Nazuna)</string>
+    <string name="onboarding_reranker_standard">Standard</string>
+    <string name="onboarding_reranker_formal">Formal</string>
+    <string name="onboarding_reranker_kana">More kana</string>
+
+    <!-- Step 4: Candidate bar & toolbar -->
+    <string name="onboarding_candidate_columns_title">Candidate rows (portrait)</string>
+    <string name="onboarding_col_1_title">1 row</string>
+    <string name="onboarding_col_1_sub">Compact</string>
+    <string name="onboarding_col_2_title">2 rows</string>
+    <string name="onboarding_col_2_sub">Balanced</string>
+    <string name="onboarding_col_3_title">3 rows</string>
+    <string name="onboarding_col_3_sub">Overview</string>
+    <string name="onboarding_candidate_tabs_title">Show candidate tabs</string>
+    <string name="onboarding_candidate_tabs_desc">Switch quickly between conversion, prediction, and symbols.</string>
+    <string name="onboarding_toolbar_title">Show shortcut toolbar</string>
+    <string name="onboarding_toolbar_desc">One-tap access to clipboard, snippets, and settings.</string>
+    <string name="onboarding_toolbar_style_title">Toolbar placement</string>
+    <string name="onboarding_toolbar_integrated_title">Integrated in candidate bar</string>
+    <string name="onboarding_toolbar_integrated_desc">Shown while idle to save space</string>
+    <string name="onboarding_toolbar_separate_title">Always visible row</string>
+    <string name="onboarding_toolbar_separate_desc">Stays accessible even while typing</string>
+
+    <!-- Step 5: Dictionary packs -->
+    <string name="onboarding_dict_selected_count">Selected: %1$d / %2$d packs</string>
+    <string name="onboarding_dict_all_on">All ON</string>
+    <string name="onboarding_dict_all_off">All OFF</string>
+    <string name="onboarding_dict_places_title">Places &amp; Travel</string>
+    <string name="onboarding_dict_places_examples">Place names, addresses, stations, routes, shops &amp; landmarks</string>
+    <string name="onboarding_dict_people_title">Names &amp; Public Figures</string>
+    <string name="onboarding_dict_people_examples">Surnames, given names, actors, musicians, sports &amp; business</string>
+    <string name="onboarding_dict_entame_title">Anime, Manga &amp; Games</string>
+    <string name="onboarding_dict_entame_examples">Titles, characters, voice actors &amp; creators</string>
+    <string name="onboarding_dict_net_title">Internet &amp; Trends</string>
+    <string name="onboarding_dict_net_examples">Internet slang, neologisms, youth expressions &amp; creators</string>
+    <string name="onboarding_dict_tech_biz_title">IT, Business &amp; Specialist</string>
+    <string name="onboarding_dict_tech_biz_examples">IT, engineering, economics, law, organizations &amp; products</string>
+    <string name="onboarding_dict_medical_title">Medical &amp; Herbal</string>
+    <string name="onboarding_dict_medical_examples">Medical terms, herbal medicine, hospitals &amp; clinics</string>
+    <string name="onboarding_dict_emoji_title">Include emoji &amp; kaomoji candidates</string>
+    <string name="onboarding_dict_emoji_desc">Convert readings directly into emoji and kaomoji.</string>
+    <string name="onboarding_dict_footer_note">Over 100 fine-grained categories can be toggled individually anytime in Classified Dictionaries.</string>
+
+    <!-- Step 6: Finish & Try -->
+    <string name="onboarding_vibration_title">Vibration</string>
+    <string name="onboarding_vibration_on">ON (haptic)</string>
+    <string name="onboarding_vibration_off">OFF (quiet)</string>
+    <string name="onboarding_key_sound_title">Key sound</string>
+    <string name="onboarding_key_sound_on">ON (click)</string>
+    <string name="onboarding_key_sound_off">OFF</string>
+    <string name="onboarding_height_title">Keyboard height</string>
+    <string name="onboarding_height_compact">Compact</string>
+    <string name="onboarding_height_normal">Standard</string>
+    <string name="onboarding_height_tall">Tall</string>
+    <string name="onboarding_skin_title">Keyboard look</string>
+    <string name="onboarding_skin_default">Standard</string>
+    <string name="onboarding_skin_simple_light">Simple Light</string>
+    <string name="onboarding_skin_simple_dark">Simple Dark</string>
+    <string name="onboarding_skin_classic">Classic Tactile</string>
+    <string name="onboarding_skin_sumire_bloom">Sumire Bloom</string>
+    <string name="onboarding_skin_ink_dark">Ink Dark</string>
+    <string name="onboarding_skin_current_other">Current custom look</string>
+    <string name="onboarding_skin_current_other_note">Your current keyboard look is preserved unless you choose one of the presets above.</string>
+    <string name="onboarding_live_preview_title">Live keyboard preview</string>
+    <string name="onboarding_live_preview_note">Tap below to apply and try typing with the real Sumire keyboard.</string>
+
+    <!-- Step 7: Summary -->
+    <string name="onboarding_summary_preset">Base style</string>
+    <string name="onboarding_summary_keyboards">Layouts</string>
+    <string name="onboarding_summary_input">Typing mode</string>
+    <string name="onboarding_summary_conversion">Conversion</string>
+    <string name="onboarding_summary_candidate">Candidates &amp; bar</string>
+    <string name="onboarding_summary_dictionaries">Dictionaries</string>
+    <string name="onboarding_summary_feedback">Feedback &amp; look</string>
+    <string name="onboarding_summary_basic_dict_only">Core dictionary only</string>
+    <string name="onboarding_summary_more_title">Want to customize even further?</string>
+    <string name="onboarding_summary_more_desc_full">Custom layout editor, 100+ classified dictionaries, and on-device AI features are all available anytime in Settings.</string>
+    <string name="onboarding_summary_more_desc_lite">Custom layout editor and 100+ classified dictionaries are all available anytime in Settings.</string>
+    <string name="onboarding_summary_flick_only">Flick only</string>
+    <string name="onboarding_summary_toggle_ms">Flick + Toggle (%1$d ms)</string>
+    <string name="onboarding_summary_qwerty_glide_on">Full keyboard (glide ON)</string>
+    <string name="onboarding_summary_qwerty_glide_off">Full keyboard (tap only)</string>
+    <string name="onboarding_summary_live_on">Live conversion (%1$d+ chars)</string>
+    <string name="onboarding_summary_live_off">Standard conversion</string>
+    <string name="onboarding_summary_zero_query_part">Next-word ON</string>
+    <string name="onboarding_summary_cols">%1$d row(s)</string>
+    <string name="onboarding_summary_tabs_part">Tabs ON</string>
+    <string name="onboarding_summary_toolbar_integrated">Integrated bar</string>
+    <string name="onboarding_summary_toolbar_separate">Separate bar</string>
+    <string name="onboarding_summary_toolbar_off">No bar</string>
+    <string name="onboarding_summary_english_qwerty_part">EN: QWERTY</string>
+    <string name="onboarding_summary_feedback_value">Vibe %1$s · Sound %2$s · %3$s</string>
+    <string name="onboarding_state_on">ON</string>
+    <string name="onboarding_state_off">OFF</string>
+</resources>
