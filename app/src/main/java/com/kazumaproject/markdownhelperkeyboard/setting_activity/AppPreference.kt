@@ -842,11 +842,16 @@ object AppPreference {
     private val KEYBOARD_CORNER_BOTTOM_RIGHT_PREFERENCE =
         Pair("keyboard_corner_bottom_right_preference", true)
 
+    const val CONVERSION_KEEP_COMPOSING_TEXT_KEY = "conversion_keep_composing_text_preference"
+
     private val BUNSETSU_SEPARATION_PREFERENCE =
         Pair("conversion_bunsetsu_separation_preference", false)
 
     private val BUNSETSU_CURSOR_MOVE_PREFERENCE =
         Pair("conversion_bunsetsu_cursor_move_preference", false)
+
+    private val CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE =
+        Pair(CONVERSION_KEEP_COMPOSING_TEXT_KEY, false)
 
     private val RECONVERSION_PREFERENCE =
         Pair("reconversion_preference", false)
@@ -4470,6 +4475,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(BUNSETSU_CURSOR_MOVE_PREFERENCE.first, value)
+        }
+
+    var conversion_keep_composing_text_preference: Boolean
+        get() = preferences.getBoolean(
+            CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE.first,
+            CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE.first, value)
         }
 
     var reconversion_preference: Boolean

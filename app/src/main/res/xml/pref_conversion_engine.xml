@@ -37,6 +37,14 @@
 
         <SwitchPreferenceCompat
             android:defaultValue="false"
+            android:key="conversion_keep_composing_text_preference"
+            android:summaryOff="@string/conversion_keep_composing_text_summary_off"
+            android:summaryOn="@string/conversion_keep_composing_text_summary_on"
+            android:title="@string/conversion_keep_composing_text_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
             android:key="reconversion_preference"
             android:title="@string/reconversion_preference_title"
             app:summary="@string/reconversion_preference_summary" />

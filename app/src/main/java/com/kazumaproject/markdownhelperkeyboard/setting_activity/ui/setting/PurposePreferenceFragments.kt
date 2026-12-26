@@ -120,6 +120,23 @@ internal fun syncNazunaMaxCandidatesPreference(
     }
 }
 
+internal fun syncKeepComposingTextPrioritySummary(
+    preference: SwitchPreferenceCompat?,
+    preferences: SharedPreferences,
+    context: Context,
+) {
+    preference ?: return
+    val liveOn = preferences.getBoolean("live_conversion_preference", false)
+    val bunsetsuOn = preferences.getBoolean("conversion_bunsetsu_separation_preference", false)
+    preference.summaryOff = context.getString(R.string.conversion_keep_composing_text_summary_off)
+    preference.summaryOn = when {
+        liveOn && bunsetsuOn -> context.getString(R.string.conversion_keep_composing_text_summary_on_both_priority)
+        liveOn -> context.getString(R.string.conversion_keep_composing_text_summary_on_live_priority)
+        bunsetsuOn -> context.getString(R.string.conversion_keep_composing_text_summary_on_bunsetsu_priority)
+        else -> context.getString(R.string.conversion_keep_composing_text_summary_on)
+    }
+}
+
 private fun resolveNazunaRerankerSummary(context: Context): String {
     val model = CandidateRerankerProvider.findInstalledModel(context)
     if (model != null) {
@@ -518,7 +535,10 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
             key == "enable_typo_correction_japanese_flick_keyboard_preference" ||
             key == "omission_search_preference" ||
             key == "enable_joint_ime_reranker_preference" ||
-            key == "enable_ai_conversion_zenz_preference"
+            key == "enable_ai_conversion_zenz_preference" ||
+            key == "live_conversion_preference" ||
+            key == "conversion_bunsetsu_separation_preference" ||
+            key == com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY
         ) {
             syncDictionaryDependencies()
         }
@@ -537,7 +557,8 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
     }
 
     private fun syncDictionaryDependencies() {
-        val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
+        val ctx = context ?: return
+        val preferences = PreferenceManager.getDefaultSharedPreferences(ctx)
         val learningEnabled = com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength.resolve(
             storedStrength = preferences.getString("learn_dictionary_strength_preference", null),
             hasLegacyEnabledKey = preferences.contains("learn_dictionary_preference"),
@@ -560,7 +581,7 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
             val supported = CandidateRerankerProvider.isSupported
             conditionVisible = supported
             if (supported) {
-                summary = resolveNazunaRerankerSummary(requireContext())
+                summary = resolveNazunaRerankerSummary(ctx)
             }
         }
         findPreference<Preference>("joint_ime_reranker_style_preference")?.apply {
@@ -585,11 +606,18 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
             conditionVisible = CandidateRerankerProvider.isSupported ||
                 com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig.hasZenz
             summary = when {
-                nazunaOn -> getString(R.string.conversion_key_long_press_ai_conversion_summary_nazuna)
-                zenzOn -> getString(R.string.conversion_key_long_press_ai_conversion_summary_zenz)
-                else -> getString(R.string.conversion_key_long_press_ai_conversion_summary_off)
+                nazunaOn -> ctx.getString(R.string.conversion_key_long_press_ai_conversion_summary_nazuna)
+                zenzOn -> ctx.getString(R.string.conversion_key_long_press_ai_conversion_summary_zenz)
+                else -> ctx.getString(R.string.conversion_key_long_press_ai_conversion_summary_off)
             }
         }
+        syncKeepComposingTextPrioritySummary(
+            preference = findPreference(
+                com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY
+            ),
+            preferences = preferences,
+            context = ctx,
+        )
     }
 }
 

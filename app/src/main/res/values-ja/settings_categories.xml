@@ -42,7 +42,7 @@
     <string name="settings_theme_effects_title">エフェクト</string>
     <string name="settings_theme_effects_summary">タッチ、色、動き、ガラス表現</string>
     <string name="settings_engine_conversion_title">変換方式・文節操作</string>
-    <string name="settings_engine_conversion_summary">変換方式、文節、読みを戻す</string>
+    <string name="settings_engine_conversion_summary">変換方式、文節、未確定文字、読みを戻す</string>
     <string name="settings_engine_live_title">ライブ変換</string>
     <string name="settings_engine_live_summary">有効化、開始文字数</string>
     <string name="settings_engine_prediction_title">予測変換</string>

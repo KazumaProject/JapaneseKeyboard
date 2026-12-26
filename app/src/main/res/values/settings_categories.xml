@@ -42,7 +42,7 @@
     <string name="settings_theme_effects_title">Effects</string>
     <string name="settings_theme_effects_summary">Touch effects, colors, motion and glass</string>
     <string name="settings_engine_conversion_title">Conversion and segments</string>
-    <string name="settings_engine_conversion_summary">Conversion, segments and reconversion</string>
+    <string name="settings_engine_conversion_summary">Conversion, segments, composing text and reconversion</string>
     <string name="settings_engine_live_title">Live conversion</string>
     <string name="settings_engine_live_summary">Enable and choose the starting length</string>
     <string name="settings_engine_prediction_title">Prediction</string>
