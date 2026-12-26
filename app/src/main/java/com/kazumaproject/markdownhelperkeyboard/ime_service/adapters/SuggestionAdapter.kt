@@ -1249,6 +1249,10 @@ class SuggestionAdapter internal constructor(
             // list. Comparing against it can drop A in a rapid A -> B -> A transition while the
             // diff for B is still pending, allowing the stale B result to become visible.
             if (lastSubmittedDisplayItems == newItems) {
+                // A retained row can be scrolled while waiting for the same results to return.
+                if (currentContent is CandidateStripContent.Candidates && syncDisplayItems == lastSubmittedDisplayItems) {
+                    notifyIfScrolled(onCommitted)
+                }
                 // Ending composition can replace waiting with an identical idle shortcut row.
                 if (!coalesce) flushStripFrame()
                 return@measureDebugSection
@@ -1301,6 +1305,12 @@ class SuggestionAdapter internal constructor(
         }
     }
 
+    private fun notifyIfScrolled(onCommitted: (() -> Unit)?) {
+        if (onCommitted == null) return
+        val strip = attachedRecyclerViews.keys.singleOrNull() ?: return
+        if (strip.canScrollTowardStart()) onCommitted()
+    }
+
     private fun commitSyncItems(
         newItems: List<SuggestionDisplayItem>,
         signature: StartAnchorSignature?,
@@ -1310,8 +1320,7 @@ class SuggestionAdapter internal constructor(
         val previous = syncDisplayItems
         if (previous == newItems) {
             // Keep a scrolled strip's return-to-start behavior without relaying out an unchanged row.
-            val strip = attachedRecyclerViews.keys.singleOrNull() ?: return
-            if (strip.canScrollTowardStart()) onCommitted?.invoke()
+            notifyIfScrolled(onCommitted)
             return
         }
         if (previous != null) {
@@ -2011,7 +2020,12 @@ class SuggestionAdapter internal constructor(
 
             VIEW_TYPE_SUGGESTION -> {
                 val suggestionHolder = holder as SuggestionViewHolder
-                suggestionHolder.boundCandidate = (item as? SuggestionDisplayItem.CandidateItem)?.candidate
+                val nextCandidate = (item as? SuggestionDisplayItem.CandidateItem)?.candidate
+                if (suggestionHolder.boundCandidate != null && suggestionHolder.boundCandidate != nextCandidate) {
+                    // ACTION_UP can post performClick for execution after this rebind.
+                    suggestionHolder.itemView.cancelPendingInputEvents()
+                }
+                suggestionHolder.boundCandidate = nextCandidate
                 when (item) {
                     is SuggestionDisplayItem.CandidateItem -> onBindSuggestionViewHolder(
                         suggestionHolder,

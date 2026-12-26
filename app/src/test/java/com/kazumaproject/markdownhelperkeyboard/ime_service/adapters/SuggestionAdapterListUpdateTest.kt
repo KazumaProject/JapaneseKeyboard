@@ -325,6 +325,38 @@ class SuggestionAdapterListUpdateTest {
     }
 
     @Test
+    fun rerankingAfterReleaseCannotTransferAPostedClickToTheReboundCandidate() {
+        withAttachedStrip { adapter, list ->
+            val actions = mutableListOf<String>()
+            adapter.setOnItemClickListener { item, _ -> actions += item.string }
+            fun results(vararg texts: String) = CandidateStripContent.Candidates(texts.map(::candidate))
+            adapter.submitStrip(results("今日", "京"))
+            val child = list.firstItemAfterFrame()
+            val start = SystemClock.uptimeMillis()
+            fun dispatch(action: Int) {
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
+                    child.x + child.width / 2f, child.y + child.height / 2f, 0)
+                try { list.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            dispatch(MotionEvent.ACTION_DOWN)
+            shadowOf(Looper.getMainLooper()).idleFor(35L, TimeUnit.MILLISECONDS)
+            dispatch(MotionEvent.ACTION_UP)
+
+            // A layout pass can rebind the holder before View's posted click runs.
+            adapter.submitStrip(results("京", "今日"))
+            list.measure(
+                View.MeasureSpec.makeMeasureSpec(list.width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(list.height, View.MeasureSpec.EXACTLY),
+            )
+            list.layout(list.left, list.top, list.right, list.bottom)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(actions.toString(), actions.isEmpty())
+            list.pressFirst(35L)
+            assertEquals(listOf("京"), actions)
+        }
+    }
+
+    @Test
     fun aReusedCandidateCannotInheritAnEarlierPressOrLongPress() {
         withAttachedStrip { adapter, list ->
             val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
@@ -390,6 +422,17 @@ class SuggestionAdapterListUpdateTest {
                     list.firstItemAfterFrame()
                     assertEquals(0, manager.findFirstVisibleItemPosition())
                 }
+
+                // The user can scroll the read-only row after the wait has already begun.
+                adapter.submitStrip(toolbar, liveComposingText = "候補0")
+                list.firstItemAfterFrame()
+                assertTrue(adapter.suggestions.isEmpty())
+                manager.scrollToPositionWithOffset(results.candidates.lastIndex, 0)
+                shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
+                assertTrue(manager.findFirstVisibleItemPosition() > 0)
+                adapter.submitStrip(results)
+                shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
+                assertEquals(0, manager.findFirstVisibleItemPosition())
             }
         }
     }
