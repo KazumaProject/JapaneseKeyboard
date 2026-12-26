@@ -12,6 +12,12 @@ sealed interface CandidateStripContent {
         val inlineSuggestionToggle: InlineSuggestionToggle? = null,
     ) : CandidateStripContent
 
+    /** Only the shortcut row is shared with idle input. The editor is still composing. */
+    data class AwaitingCandidates(
+        val shortcutItems: List<ShortcutType> = emptyList(),
+        val inlineSuggestionToggle: InlineSuggestionToggle? = null,
+    ) : CandidateStripContent
+
     /** Explicit actions for selected text: local macros first, then translation and prompts. */
     data class SelectionActions(
         val actions: List<Candidate>,

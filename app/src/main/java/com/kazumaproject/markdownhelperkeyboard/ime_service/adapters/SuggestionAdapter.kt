@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -452,6 +453,19 @@ class SuggestionAdapter internal constructor(
 
     private var inlineSuggestionStripState = InlineSuggestionStripState()
     private val attachedRecyclerViews = IdentityHashMap<RecyclerView, InlineSuggestionItemDecoration>()
+    private val stripTouchGuards = IdentityHashMap<RecyclerView, StripTouchGuard>()
+    private var stripTransition = 0L
+
+    // A tap must finish on the same surface where it began, even for candidates → toolbar → candidates.
+    private inner class StripTouchGuard : RecyclerView.SimpleOnItemTouchListener() {
+        private var touchStart = 0L
+
+        override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) touchStart = stripTransition
+            return touchStart != stripTransition
+        }
+    }
+
     private val inlineScrollListeners = IdentityHashMap<RecyclerView, RecyclerView.OnScrollListener>()
     private val recyclerViewLayoutListeners =
         IdentityHashMap<RecyclerView, View.OnLayoutChangeListener>()
@@ -639,6 +653,7 @@ class SuggestionAdapter internal constructor(
     fun release() {
         attachedRecyclerViews.keys.toList().forEach { recyclerView ->
             CandidateReadingViewport.release(recyclerView)
+            stripTouchGuards.remove(recyclerView)?.let(recyclerView::removeOnItemTouchListener)
             detachInlineSuggestionViews(recyclerView)
             attachedRecyclerViews.remove(recyclerView)?.let(recyclerView::removeItemDecoration)
             inlineScrollListeners.remove(recyclerView)?.let(recyclerView::removeOnScrollListener)
@@ -1060,6 +1075,9 @@ class SuggestionAdapter internal constructor(
                 inlineSuggestionStripState == inlineSuggestionState
             ) return
             val previousInlineViews = inlineSuggestionStripState.views
+            if (currentContent is CandidateStripContent.AwaitingCandidates ||
+                content is CandidateStripContent.AwaitingCandidates
+            ) stripTransition++
             currentContent = content
             inlineSuggestionStripState = inlineSuggestionState
             if (previousInlineViews.isNotEmpty()) {
@@ -1156,6 +1174,7 @@ class SuggestionAdapter internal constructor(
             return true
         }
         return (content is CandidateStripContent.Candidates && items.isNotEmpty()) ||
+            content is CandidateStripContent.AwaitingCandidates ||
             content is CandidateStripContent.EmptyState ||
             content is CandidateStripContent.ExpandedShortcutEntry
     }
@@ -1208,6 +1227,10 @@ class SuggestionAdapter internal constructor(
         }
         return when (val content = currentContent) {
             is CandidateStripContent.Candidates -> buildCandidateItems(content)
+            is CandidateStripContent.AwaitingCandidates -> buildList {
+                content.inlineSuggestionToggle?.let { add(SuggestionDisplayItem.InlineSuggestionToggleItem(it)) }
+                content.shortcutItems.forEach { add(SuggestionDisplayItem.ShortcutItem(it)) }
+            }
             is CandidateStripContent.SelectionActions -> buildSelectionActionItems(content)
             is CandidateStripContent.ZeroQuerySuggestions -> buildZeroQueryItems(content)
             is CandidateStripContent.CustomLayoutPicker -> buildCustomLayoutItems(content)
@@ -2143,6 +2166,7 @@ class SuggestionAdapter internal constructor(
 
     override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
         super.onAttachedToRecyclerView(recyclerView)
+        stripTouchGuards[recyclerView] = StripTouchGuard().also(recyclerView::addOnItemTouchListener)
         attachedRecyclerViews[recyclerView] = InlineSuggestionItemDecoration(
             edgeSpacing = (4 * recyclerView.resources.displayMetrics.density).toInt(),
             itemSpacing = (4 * recyclerView.resources.displayMetrics.density).toInt(),
@@ -2169,6 +2193,7 @@ class SuggestionAdapter internal constructor(
 
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
         CandidateReadingViewport.release(recyclerView)
+        stripTouchGuards.remove(recyclerView)?.let(recyclerView::removeOnItemTouchListener)
         detachInlineSuggestionViews(recyclerView)
         attachedRecyclerViews.remove(recyclerView)?.let(recyclerView::removeItemDecoration)
         inlineScrollListeners.remove(recyclerView)?.let(recyclerView::removeOnScrollListener)
@@ -2595,8 +2620,8 @@ class SuggestionAdapter internal constructor(
             val adapterPosition = holder.bindingAdapterPosition
             if (adapterPosition != RecyclerView.NO_POSITION) {
                 val currentItem = displayItems.getOrNull(adapterPosition)
-                if (currentItem is SuggestionDisplayItem.ShortcutItem) {
-                    onShortcutItemClickListener?.invoke(currentItem.shortcutType)
+                if (currentItem == item && lastSubmittedDisplayItems.getOrNull(adapterPosition) == item) {
+                    onShortcutItemClickListener?.invoke(item.shortcutType)
                 }
             }
         }

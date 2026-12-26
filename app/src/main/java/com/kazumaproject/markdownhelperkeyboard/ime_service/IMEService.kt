@@ -1781,6 +1781,26 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidatePublishVersion++
     }
 
+    private fun canShowPendingToolbar(request: CandidateRefreshRequest): Boolean =
+        isInputViewActive && request.flag == CandidateShowFlag.Updating &&
+            currentInputModeForSession == InputMode.ModeJapanese &&
+            !currentInputType.isPassword() && currentInputType !in numberTypes &&
+            physicalKeyboardEnable.replayCache.firstOrNull() != true &&
+            stringInTail.get().isEmpty() && !keyboardSymbolViewState.value.isShown &&
+            !isFullCandidateViewVisible() && !isHenkan.get() && suggestionClickNum == 0 &&
+            shouldApplyCandidateResult(request.input)
+
+    private fun showPendingToolbar(request: CandidateRefreshRequest) {
+        if (!canShowPendingToolbar(request)) return
+        // Invalidate clicks and Space immediately, including after deleting back to the same
+        // reading. RecyclerView draws only the final submission if results arrive in this frame.
+        currentCandidateStripInput = null
+        currentCandidateStripCandidates = emptyList()
+        currentCandidateStripFullCandidates = emptyList()
+        customScreenCandidateResult.value = null
+        refreshCandidateStripContent(candidatesShown = true)
+    }
+
     private fun refreshCandidateStripContent(
         candidatesShown: Boolean = shortcutToolbarHiddenForCandidates,
         resetCandidateTabSelection: Boolean = false,
@@ -1807,11 +1827,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
 
         val previousContent = currentCandidateStripContent
+        val awaitingCandidates = effectiveCandidatesShown && currentCandidateStripCandidates.isEmpty() &&
+            currentCandidateStripFullCandidates.isEmpty() && canShowPendingToolbar(candidateRefreshRequests.value)
         val content = resolveCandidateStripContent(
             candidates = currentCandidateStripCandidates,
             candidatesShown = effectiveCandidatesShown,
             includeZeroQuery = true,
             includeZeroQueryToggle = suggestionViewStatus.value,
+            awaitingCandidates = awaitingCandidates,
         )
         if (content is CandidateStripContent.ZeroQuerySuggestions) {
             zeroQueryVisible = true
@@ -1828,7 +1851,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardTrialSession.publish(target, inputString.value, content.candidates)
         }
         currentCandidateStripContent = content
-        if (!effectiveCandidatesShown && !hasExpandableCandidateStripContent()) {
+        if ((!effectiveCandidatesShown || awaitingCandidates) && !hasExpandableCandidateStripContent()) {
             mainLayoutBinding?.suggestionVisibility?.takeIf { it.visibility != View.GONE }?.let { button ->
                 animateSuggestionImageViewVisibility(button, false)
             }
@@ -2002,6 +2025,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         includeZeroQuery: Boolean,
         includeInlineSuggestionToggle: Boolean = true,
         includeZeroQueryToggle: Boolean = true,
+        awaitingCandidates: Boolean = false,
     ): CandidateStripContent {
         val state = buildCandidateStripInputState(
             candidates = candidates,
@@ -2014,7 +2038,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 state
             } else {
                 state.copy(inlineSuggestionToggle = null)
-            }
+            },
+            awaitingCandidates = awaitingCandidates,
         )
     }
 
@@ -13972,7 +13997,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         handleSpaceKeyClickInQWERTY(
                             insertString = insertString,
                             mainView = mainView,
-                            suggestions = suggestionAdapter?.suggestions.orEmpty(),
+                            visibleSuggestions = suggestionAdapter?.suggestions.orEmpty(),
                         )
                         return true
                     }
@@ -29422,6 +29447,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 mainView.visibility = View.GONE
                 mainView.scaleX = 1f
                 mainView.scaleY = 1f
+            } else if (isFullscreenButton &&
+                (currentCandidateStripContent is CandidateStripContent.AwaitingCandidates ||
+                    (mainView.visibility == View.INVISIBLE && currentCandidateStripContent is CandidateStripContent.Candidates))
+            ) {
+                // Keep the end slot stable while only the candidates change.
+                mainView.animate().withEndAction(null).cancel()
+                mainView.visibility = if (isVisible && hasExpandableCandidateStripContent()) View.VISIBLE else View.INVISIBLE
+                mainView.scaleX = 1f
+                mainView.scaleY = 1f
             } else if (!isVisible) {
                 // Release the 42dp strip slot immediately so empty-state clipboard previews and
                 // integrated shortcuts do not jump right 200ms after appearing.
@@ -29590,10 +29624,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 return
             }
             showInitialEnglishCaseCandidates(string, mainView)
+            val previousPublish = candidatePublishVersion
             if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY) {
                 handleTenKeyQwertyInput(string)
             } else {
                 handleDefaultInput(string)
+            }
+            // A cached result may already have been delivered synchronously on Main.immediate.
+            val request = candidateRefreshRequests.value
+            if (request.input == string && candidatePublishVersion == previousPublish) {
+                showPendingToolbar(request)
             }
         } else {
             deferredLiveComposingInput = null
@@ -30029,9 +30069,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!candidateRefreshCoordinator.isCurrent(request)) return
         if (request.input.isEmpty() || inputString.value != request.input) return
         failedCandidateRefreshRevision = request.revision
-        if (!shouldDeferComposingForLiveConversion(request.input)) return
-
-        applyRawComposingFallback(request.input)
+        if (shouldDeferComposingForLiveConversion(request.input)) {
+            applyRawComposingFallback(request.input)
+        }
+        if (candidateRefreshCoordinator.isCurrent(request)) showPendingToolbar(request)
     }
 
     private fun applyRawComposingFallback(input: String) {
@@ -32498,6 +32539,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val next = isLiveConversionEnable != true
         appPreference.live_conversion_preference = next
         isLiveConversionEnable = next
+        val request = candidateRefreshRequests.value
+        if (!next && deferredLiveComposingInput == request.input && canShowPendingToolbar(request)) {
+            // The in-flight live query no longer owns the editor. Show the deferred reading
+            // now and refresh the list without letting a late preview overwrite that reading.
+            candidateRequestTracker.invalidate()
+            applyRawComposingFallback(request.input)
+            if (candidateRefreshCoordinator.isCurrent(request) && inputString.value == request.input) {
+                requestCandidateRefresh(CandidateShowFlag.Updating, request.input)
+            }
+        }
         val shouldShowLiveConversionCandidateYomi =
             next && showLiveConversionCandidateYomi
         listOfNotNull(suggestionAdapter, suggestionAdapterFull).forEach { adapter ->
@@ -39737,19 +39788,36 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun candidatesForSpace(
+        input: String,
+        visible: List<Candidate>,
+        floating: FloatingKeyboardLayoutBinding? = null,
+    ): List<Candidate> {
+        if (currentCandidateStripContent !is CandidateStripContent.AwaitingCandidates ||
+            input != inputString.value
+        ) return visible
+        if (!shouldUseBunsetsuCursorMoveSession() &&
+            !shouldBypassBunsetsuForVoiceOrKanjiSurface(input)
+        ) {
+            mainLayoutBinding?.let { launchDeferredSpaceConversion(it, input, candidatePublishVersion, floating) }
+        }
+        return emptyList()
+    }
+
     private fun handleSpaceKeyClick(
         isFlick: Boolean,
         insertString: String,
-        suggestions: List<Candidate>,
+        visibleSuggestions: List<Candidate>,
         mainView: MainLayoutBinding,
         fromPhysicalKeyboard: Boolean = false
     ) {
         if (!fromPhysicalKeyboard && insertString.isNotBlank() &&
             qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode &&
             currentInputModeForSession == InputMode.ModeJapanese) {
-            handleSpaceKeyClickInQWERTY(insertString, mainView, suggestions)
+            handleSpaceKeyClickInQWERTY(insertString, mainView, visibleSuggestions)
             return
         }
+        val suggestions = candidatesForSpace(insertString, visibleSuggestions)
         clearZeroQueryAllState(refresh = false)
         if (dispatchDirectSpaceIfNeeded()) {
             resetFlagsKeySpace()
@@ -39798,9 +39866,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun handleSpaceKeyClickFloating(
         isFlick: Boolean,
         insertString: String,
-        suggestions: List<Candidate>,
+        visibleSuggestions: List<Candidate>,
         floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding
     ) {
+        val suggestions = candidatesForSpace(insertString, visibleSuggestions, floatingKeyboardLayoutBinding)
         clearZeroQueryAllState(refresh = false)
         if (dispatchDirectSpaceIfNeeded()) {
             resetFlagsKeySpace()
@@ -39850,7 +39919,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun handleSpaceKeyClickInQWERTY(
-        insertString: String, mainView: MainLayoutBinding, suggestions: List<Candidate>,
+        insertString: String, mainView: MainLayoutBinding, visibleSuggestions: List<Candidate>,
         reverseSpaceWidth: Boolean = false
     ) {
         val reverseRomajiSpace = reverseSpaceWidth && currentQwertyRomajiModeForSession
@@ -39896,6 +39965,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             if (insertStringEndWithN == null) {
                                 _inputString.update { insertString }
                             }
+                            val suggestions = candidatesForSpace(insertString, visibleSuggestions)
                             if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession() || shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
                                 if (shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString) &&
                                     needsOnDemandReadingConversionForSurface(suggestions, insertString)
@@ -39920,6 +39990,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         } else if (!useDefaultRomajiMap && isHenkan.get()) {
                             // Subsequent Space presses cycle the active candidate selection.
                             // Only the first press should wait for candidates for the reading.
+                            val suggestions = visibleSuggestions
                             if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession()) {
                                 if (bunsetsuSeparation == true && !shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
                                     handleJapaneseModeSpaceKeyWithBunsetsu(mainView, suggestions, insertString)
@@ -39933,6 +40004,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             if (insertStringEndWithN != insertString) customScreenCandidateResult.value = null
                             _inputString.value = insertStringEndWithN
                             setComposingText(insertStringEndWithN + stringInTail.get(), 1)
+                            val request = candidateRefreshRequests.value
+                            val revision = editorMutationRevision.current()
                             scope.launch {
                                 val result = withTimeoutOrNull(2_000) {
                                     combine(customScreenCandidateResult, inputString) { result, current ->
@@ -39942,6 +40015,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     }
                                 }
                                 if (currentInputConnection !== connection ||
+                                    !editorMutationRevision.isCurrent(revision) ||
+                                    currentInputModeForSession != InputMode.ModeJapanese ||
+                                    !isCurrentSpaceRequest(request, insertStringEndWithN) ||
                                     currentEffectiveScreenRomajiConverter() !== converter ||
                                     inputString.value != insertStringEndWithN || isHenkan.get()) return@launch
                                 val candidates = result?.first?.second.orEmpty()
@@ -39989,12 +40065,32 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resetFlagsKeySpace()
     }
 
+    private fun isCurrentSpaceRequest(request: CandidateRefreshRequest, input: String): Boolean {
+        val current = candidateRefreshRequests.value
+        if (current == request) return true
+        // A trailing n → ん can be published just after Space returns if Main.immediate is
+        // already collecting. Only that first refresh can belong to this same key press.
+        return request.input != input && current.input == input &&
+            current.flag == CandidateShowFlag.Updating && current.sessionId == request.sessionId &&
+            current.revision == request.revision + 1
+    }
+
     private fun launchDeferredSpaceConversionAfterFlush(
         mainView: MainLayoutBinding,
         flushedInput: String,
         priorPublishVersion: Long = candidatePublishVersion,
     ) {
+        launchDeferredSpaceConversion(mainView, flushedInput, priorPublishVersion, floating = null)
+    }
+
+    private fun launchDeferredSpaceConversion(
+        mainView: MainLayoutBinding,
+        flushedInput: String,
+        priorPublishVersion: Long,
+        floating: FloatingKeyboardLayoutBinding?,
+    ) {
         if (suppressSuggestions && !shouldUseBunsetsuCursorMoveSession()) return
+        val request = candidateRefreshRequests.value
         val connection = currentInputConnection
         val rev = editorMutationRevision.current()
         scope.launch {
@@ -40018,9 +40114,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 inputString.value != flushedInput ||
                 isHenkan.get()
             ) return@launch
+            if (!isCurrentSpaceRequest(request, flushedInput) ||
+                (floating != null && floatingKeyboardBinding !== floating)
+            ) return@launch
             val newSuggestionList = suggestionAdapter?.suggestions ?: emptyList()
             if (newSuggestionList.isNotEmpty() || shouldUseBunsetsuCursorMoveSession()) {
-                if (bunsetsuSeparation == true && !shouldBypassBunsetsuForVoiceOrKanjiSurface(flushedInput)) {
+                val useBunsetsu = bunsetsuSeparation == true && !shouldBypassBunsetsuForVoiceOrKanjiSurface(flushedInput)
+                if (floating != null) {
+                    if (useBunsetsu) handleJapaneseModeSpaceKeyWithBunsetsuFloating(floating, newSuggestionList, flushedInput)
+                    else handleJapaneseModeSpaceKeyFloating(floating, newSuggestionList, flushedInput)
+                } else if (useBunsetsu) {
                     handleJapaneseModeSpaceKeyWithBunsetsu(
                         mainView, newSuggestionList, flushedInput
                     )
@@ -40066,7 +40169,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         val insertString = inputString.value
-        val suggestions = suggestionAdapter?.suggestions ?: emptyList()
+        val suggestions = candidatesForSpace(
+            insertString, suggestionAdapter?.suggestions.orEmpty(), floatingKeyboardLayoutBinding
+        )
 
         if (floatingKeyboardLayoutBinding != null) {
             if (cycleFocusedBunsetsuCandidate(delta = 1, floatingKeyboardLayoutBinding)) {

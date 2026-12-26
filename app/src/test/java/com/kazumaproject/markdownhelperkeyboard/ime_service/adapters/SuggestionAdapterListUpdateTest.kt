@@ -3,6 +3,10 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service.adapters
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
+import android.view.MotionEvent
+import android.view.View
+import android.widget.FrameLayout
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
@@ -11,11 +15,13 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.InlineSugg
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.QuickActionsState
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
@@ -26,6 +32,101 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SuggestionAdapterListUpdateTest {
+
+    @Test
+    fun waitingReplacesStaleCandidatesSynchronouslyAndRestoresFirstCandidateAtIndexZero() {
+        val executor = QueuedExecutor()
+        val adapter = SuggestionAdapter(executor)
+        val parent = FrameLayout(RuntimeEnvironment.getApplication())
+        val actions = mutableListOf<Pair<String, Int>>()
+        adapter.setOnItemClickListener { item, index -> actions.add(item.string to index) }
+        adapter.setOnItemLongClickListener { item, index -> actions.add(item.string to index) }
+        adapter.submitContent(CandidateStripContent.Candidates(listOf(candidate("今日"))))
+        val holder = adapter.createViewHolder(parent, adapter.getItemViewType(0))
+        adapter.onBindViewHolder(holder, 0)
+
+        adapter.submitContent(CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS)))
+        assertEquals(1, adapter.itemCount)
+        assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(0))
+        assertTrue(adapter.suggestions.isEmpty())
+        holder.itemView.performClick()
+        holder.itemView.performLongClick()
+        assertTrue(actions.isEmpty())
+
+        adapter.submitContent(CandidateStripContent.AwaitingCandidates())
+        assertEquals(0, adapter.itemCount)
+        val results = listOf(candidate("今日は晴れ"), candidate("今日はハレ"))
+        adapter.submitContent(CandidateStripContent.Candidates(results))
+        assertEquals(results, adapter.suggestions)
+        assertEquals(2, adapter.itemCount)
+        adapter.onBindViewHolder(holder, 0)
+        holder.itemView.performClick()
+        holder.itemView.performLongClick()
+        assertEquals(listOf("今日は晴れ" to 0, "今日は晴れ" to 0), actions)
+        assertEquals(0, executor.pendingTaskCount)
+        adapter.release()
+    }
+
+    @Test
+    fun tapAcrossToolbarAndCandidateTransitionsIsCancelledEvenIfTheSameCandidatesReturn() {
+        val adapter = SuggestionAdapter()
+        val list = RecyclerView(RuntimeEnvironment.getApplication()).apply {
+            layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+            this.adapter = adapter
+            layout(0, 0, 618, 120)
+        }
+        fun intercept(action: Int): Boolean {
+            val event = MotionEvent.obtain(0, 0, action, 30f, 60f, 0)
+            return try {
+                list.onInterceptTouchEvent(event)
+            } finally {
+                event.recycle()
+            }
+        }
+        val results = CandidateStripContent.Candidates(listOf(candidate("今日")))
+        val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
+        adapter.submitContent(results)
+        assertFalse(intercept(MotionEvent.ACTION_DOWN))
+        adapter.submitContent(toolbar)
+        adapter.submitContent(results)
+        assertTrue(intercept(MotionEvent.ACTION_UP))
+
+        adapter.submitContent(toolbar)
+        assertFalse(intercept(MotionEvent.ACTION_DOWN))
+        assertFalse(intercept(MotionEvent.ACTION_UP))
+        assertFalse(intercept(MotionEvent.ACTION_DOWN))
+        adapter.submitContent(results)
+        assertTrue(intercept(MotionEvent.ACTION_UP))
+        list.adapter = null
+        adapter.release()
+    }
+
+    @Test
+    fun waitingToolbarKeepsTheAutofillToggleAndYieldsToInlineSuggestions() {
+        val adapter = SuggestionAdapter()
+        val toggle = InlineSuggestionToggle("切替")
+        val content = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS), toggle)
+        val inline = InlineSuggestionStripState(
+            views = listOf(View(RuntimeEnvironment.getApplication())),
+            showInlineSuggestions = true,
+            toggle = toggle,
+        )
+        adapter.submitContent(content, inline)
+        assertTrue(adapter.isInlineSuggestionStripShown())
+        assertEquals(
+            SuggestionAdapter.SuggestionDisplayItemKind.InlineSuggestionItem,
+            adapter.buildDisplayItemKindsForTesting().last(),
+        )
+        adapter.submitContent(content, inline.copy(showInlineSuggestions = false))
+        assertEquals(2, adapter.itemCount)
+        assertEquals(SuggestionAdapter.VIEW_TYPE_INLINE_TOGGLE, adapter.getItemViewType(0))
+        assertEquals(
+            SuggestionAdapter.SuggestionDisplayItemKind.ShortcutItem,
+            adapter.buildDisplayItemKindsForTesting().last(),
+        )
+        assertTrue(adapter.suggestions.isEmpty())
+        adapter.release()
+    }
 
     @Test
     fun pendingEmptyDiffDoesNotReplaceResubmittedCustomLayoutPicker() {
