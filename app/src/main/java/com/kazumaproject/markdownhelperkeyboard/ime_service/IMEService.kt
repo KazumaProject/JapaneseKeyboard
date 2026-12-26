@@ -1116,6 +1116,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var currentCandidateStripFullCandidates: List<Candidate> = emptyList()
     private var currentCandidateStripInput: String? = null
     private var candidatePublishVersion: Long = 0L
+    private var pendingReadingRow: CandidateRefreshRequest? = null
     private var currentFloatingSuggestionsInput: String? = null
     private var staleCandidatesAwaitingEditorBoundaryRefresh = false
     private var staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
@@ -1772,6 +1773,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentCandidateStripFullCandidates = fullCandidates
         currentCandidateStripInput =
             input.takeIf { candidates.isNotEmpty() || fullCandidates.isNotEmpty() }
+        pendingReadingRow = null
         staleCandidatesAwaitingEditorBoundaryRefresh = false
         refreshCandidateStripContent(
             candidatesShown = commitInitialCandidates || shortcutToolbarHiddenForCandidates,
@@ -1876,6 +1878,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         suggestionAdapter?.submitContent(
             content, inlineSuggestionState, commitInitialCandidates,
+            keepRowWhileTyping = content is CandidateStripContent.AwaitingCandidates &&
+                content.shortcutItems.isEmpty() && isPendingReadingRow(inputString.value),
             liveComposingText = if (awaitingCandidates && deferredLiveComposingInput == inputString.value &&
                 failedCandidateRefreshRevision != candidateRefreshRequests.value.revision &&
                 !composingTextArbiter.isPreviewVisible()
@@ -29377,9 +29381,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun syncCandidateFullscreenButton(effectiveCandidatesShown: Boolean, awaitingCandidates: Boolean) {
-        // The adapter may keep the row matching the editor while the next result is pending.
+        // The adapter may keep the last row visible while the next result is pending.
         // Keep its arrow in place too, but cancel any press that began on the previous result.
-        val holdingRow = awaitingCandidates && suggestionAdapter?.showingWrittenCandidates == true
+        val holdingRow = awaitingCandidates && suggestionAdapter?.showingRetainedCandidates == true
         mainLayoutBinding?.suggestionVisibility?.let { button ->
             if (holdingRow && button.isEnabled) {
                 button.cancelPendingInputEvents()
@@ -29477,7 +29481,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ) {
                 // Keep the end slot stable while only the candidates change.
                 mainView.animate().withEndAction(null).cancel()
-                mainView.visibility = if (isVisible && hasExpandableCandidateStripContent()) View.VISIBLE else View.INVISIBLE
+                // Re-entering Updating may request the arrow again while the row is read-only.
+                // Preserve its visibility without making stale candidates expandable.
+                val retainedRow = mainView === mainLayoutBinding?.suggestionVisibility &&
+                    suggestionAdapter?.showingRetainedCandidates == true
+                mainView.visibility = if (isVisible && (retainedRow || hasExpandableCandidateStripContent())) {
+                    View.VISIBLE
+                } else {
+                    View.INVISIBLE
+                }
                 mainView.scaleX = 1f
                 mainView.scaleY = 1f
             } else if (!isVisible) {
@@ -29766,7 +29778,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val spannable = createSpannableWithTail(string)
         // Dispatch conversion on kanaKanjiConversionDispatcher before the synchronous
         // setComposingText Binder IPC so conversion overlaps with editor IPC in parallel.
-        requestCandidateRefresh(CandidateShowFlag.Updating, string)
+        requestCandidateRefresh(CandidateShowFlag.Updating, string, typing = true)
         if (isLiveConversionEnable != true) {
             deferredLiveComposingInput = null
             // ライブ変換が無効な場合は、入力されたテキストを編集後スタイルで 1 回の IPC で表示します。
@@ -29809,7 +29821,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun handleDefaultInput(string: String) {
         captureRerankerAnchorIfIdle()
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
-            requestCandidateRefresh(CandidateShowFlag.Updating, string)
+            requestCandidateRefresh(CandidateShowFlag.Updating, string, typing = true)
             if (customToggleRenderedInput == string &&
                 customToggleRemainingMillis() > 0 &&
                 !isCustomToggleDirectInput() &&
@@ -29831,7 +29843,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val spannable = createSpannableWithTail(string)
         // Dispatch conversion on kanaKanjiConversionDispatcher before the synchronous
         // setComposingText Binder IPC so conversion overlaps with editor IPC in parallel.
-        requestCandidateRefresh(CandidateShowFlag.Updating, string)
+        requestCandidateRefresh(CandidateShowFlag.Updating, string, typing = true)
         if (!shouldDeferComposingForLiveConversion(string)) {
             deferredLiveComposingInput = null
             setComposingTextPreEdit(
@@ -29981,13 +29993,37 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidateRerankerInstance?.setCancelRevision(cancelRevision)
     }
 
+    // Toggle input writes the new reading immediately. Keep the previous row visually
+    // continuous only across typing in the same preedit, including よ → ょ at the end.
+    private fun continuesReadingRow(next: CandidateRefreshRequest): Boolean {
+        val previous = candidateRefreshRequests.value
+        if (previous.sessionId != next.sessionId || previous.flag != CandidateShowFlag.Updating ||
+            previous.input.isEmpty() || isLiveConversionEnable != true || isFlickOnlyMode == true ||
+            staleCandidatesAwaitingEditorBoundaryRefresh ||
+            (currentCandidateStripInput != previous.input && pendingReadingRow !== previous)
+        ) return false
+        val old = previous.input
+        val input = next.input
+        return (input.length > old.length && input.startsWith(old)) ||
+            (input.length == old.length && input != old && input.regionMatches(0, old, 0, old.lastIndex))
+    }
+
+    private fun isPendingReadingRow(reading: String): Boolean {
+        val request = pendingReadingRow ?: return false
+        return candidateRefreshCoordinator.isCurrent(request) && request.input == reading &&
+            failedCandidateRefreshRevision != request.revision && isLiveConversionEnable == true &&
+            !staleCandidatesAwaitingEditorBoundaryRefresh && !composingTextArbiter.isPreviewVisible()
+    }
+
     private fun requestCandidateRefresh(
         flag: CandidateShowFlag,
         input: String = inputString.value,
+        typing: Boolean = false,
     ) {
         failedCandidateRefreshRevision = -1L
         cancelPrelaunchedCoreQuery()
         candidateRefreshCoordinator.request(input = input, flag = flag) { req ->
+            if (typing) pendingReadingRow = req.takeIf { continuesReadingRow(it) }
             FlickLatencyTelemetry.lastRequestInput = input
             FlickLatencyTelemetry.lastRequestPublishedNs = req.publishedAtNanos
             propagateCancelRevision(req.cancelRevision)
@@ -30093,6 +30129,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!candidateRefreshCoordinator.isCurrent(request)) return
         if (request.input.isEmpty() || inputString.value != request.input) return
         failedCandidateRefreshRevision = request.revision
+        pendingReadingRow = null
         if (shouldDeferComposingForLiveConversion(request.input)) {
             applyRawComposingFallback(request.input)
         }
@@ -42641,7 +42678,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else requestedOffset
             cursorWrittenComposing = visible.takeIf { it.isNotEmpty() }
                 ?.let { CursorComposingExpectation(start, it, caretOffset) }
-            if (suggestionAdapter?.showingWrittenCandidates == true) {
+            if (suggestionAdapter?.showingRetainedCandidates == true && !isPendingReadingRow(visible)) {
                 suggestionAdapter?.onComposingTextWritten()
                 syncCandidateFullscreenButton(effectiveCandidatesShown = true, awaitingCandidates = true)
             }

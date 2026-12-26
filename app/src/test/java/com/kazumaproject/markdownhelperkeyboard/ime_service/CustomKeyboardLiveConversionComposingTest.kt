@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
+import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -12,10 +13,14 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
 import android.widget.EditText
+import android.widget.TextView
 import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
+import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
@@ -40,6 +45,7 @@ import org.junit.runner.RunWith
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.spy
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -611,6 +617,77 @@ class CustomKeyboardLiveConversionComposingTest {
             assertEquals("てすと", editText.text.toString())
             assertEquals(0, BaseInputConnection.getComposingSpanStart(editText.text))
             assertEquals(3, BaseInputConnection.getComposingSpanEnd(editText.text))
+        }
+    }
+
+    @Test
+    fun toggleInputWritesEachReadingImmediatelyButKeepsThePreviousRowDisplayOnly() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val mainView = mock(MainLayoutBinding::class.java)
+            val edit = EditText(context)
+            val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default, flickOnly = false)
+            val adapter = SuggestionAdapter()
+            ReflectionHelpers.setField(service, "suggestionAdapter", adapter)
+            ReflectionHelpers.setField(service, "isInputViewActive", true)
+            ReflectionHelpers.setField(service, "shortcutTollbarVisibility", true)
+            ReflectionHelpers.setField(service, "shortcutToolbarIntegratedInSuggestion", false)
+            val strip = RecyclerView(controller.get()).apply {
+                layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+                itemAnimator = null
+                this.adapter = adapter
+            }
+            controller.get().setContentView(strip)
+            val clicks = mutableListOf<String>()
+            adapter.setOnItemClickListener { item, _ -> clicks.add(item.string) }
+            adapter.setOnItemLongClickListener { item, _ -> clicks.add(item.string) }
+
+            fun firstAfterFrame(expected: String) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+                val item = strip.findViewHolderForAdapterPosition(0)?.itemView
+                assertEquals(expected, item?.findViewById<TextView>(R.id.suggestion_item_text_view)?.text?.toString()?.trim())
+                requireNotNull(item).performClick()
+                item.performLongClick()
+            }
+
+            try {
+                processInput(service, mainView, "あし")
+                publishStripCandidates(service, "あし", "足")
+                firstAfterFrame("足")
+                assertEquals(listOf("足", "足"), clicks)
+                clicks.clear()
+
+                for (reading in listOf("あした", "あしたは")) {
+                    processInput(service, mainView, reading)
+                    assertEquals(reading, edit.text.toString())
+                    assertTrue(adapter.suggestions.isEmpty())
+                    firstAfterFrame("足")
+                    assertTrue(clicks.isEmpty())
+                }
+                assertEquals(listOf("あし", "あした", "あしたは"), connection.setComposingTexts)
+                publishStripCandidates(service, "あしたは", "明日は")
+                firstAfterFrame("明日は")
+                assertEquals(listOf("明日は", "明日は"), clicks)
+
+                // Deleting back to a shorter reading must not preserve the longer candidate.
+                processInput(service, mainView, "あした")
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+                assertEquals(0, adapter.itemCount)
+                publishStripCandidates(service, "あした", "明日")
+                firstAfterFrame("明日")
+                processInput(service, mainView, "あしたは")
+                firstAfterFrame("明日")
+                val request = refreshCoordinator(service).requests.value
+                ReflectionHelpers.callInstanceMethod<Unit>(
+                    service, "restoreRawComposingTextAfterCandidateFailure",
+                    ClassParameter.from(request.javaClass, request),
+                )
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+                assertEquals(0, adapter.itemCount)
+                assertEquals("あしたは", edit.text.toString())
+            } finally {
+                strip.adapter = null
+                adapter.release()
+            }
         }
     }
 
