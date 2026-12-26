@@ -25775,7 +25775,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     rawInput = displayInput,
                     style = rerankerStyle,
                     chunkLattice = deepQuery.chunkLattice,
-                    timeoutMs = 300L,
                     expectedRevision = deepExpectedRevision,
                 )
             } catch (e: CancellationException) {
@@ -25813,7 +25812,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     style = rerankerStyle,
                     candidates = deepPool,
                     precomputedLmScores = beamResult.finalStepLmScores,
-                    timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
                     expectedRevision = deepExpectedRevision,
                 )
             } catch (e: CancellationException) {
@@ -27288,9 +27286,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) return
         val top = candidateForAutomaticApplication(current, candidates.firstOrNull()) ?: return
         if (!canApplyLiveConversionCandidate(top) || top.effectiveLength != current.length) return
-        publishSuggestionCandidates(current, candidates, fullCandidates)
+        // Only an interrupted request needs a provisional order. Never feed this
+        // order back into Nazuna or use it to replace a completed result.
+        val previous = liveConversionDisplay
+        val retained = if (previous != null && previous.text == cursorWrittenComposing?.text &&
+            appPreference.candidate_order_override_enable_preference != true
+        ) {
+            continuingLiveCandidate(current, candidates, previous.reading, previous.text, previous.segments)
+                ?.takeIf { it in fullCandidates }
+        } else null
+        publishSuggestionCandidates(
+            current,
+            candidates.withLiveCandidateFirst(retained),
+            fullCandidates.withLiveCandidateFirst(retained),
+        )
         if (shouldApplyCandidateResult(current, token) && candidateRefreshCoordinator.isCurrent(request)) {
-            applyFirstSuggestion(top)
+            applyFirstSuggestion(retained ?: top)
         }
     }
 
@@ -27490,7 +27501,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         rawInput = insertString,
                         style = rerankerStyle,
                         chunkLattice = activeChunkLattice,
-                        timeoutMs = 70L,
                         expectedRevision = expectedRevision,
                     )
                 } catch (e: CancellationException) {
@@ -27505,9 +27515,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else {
                 BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
             }
-            val remainingInlineTimeoutMs = (
-                CandidateReranker.INLINE_TIMEOUT_MS - inlineBeamResult.elapsedMs.toLong()
-            ).coerceAtLeast(40L)
             val basePool = JointCandidatePoolBuilder.buildPool(
                 rawInput = insertString,
                 layerACandidates = baseDisplayedCandidates,
@@ -27528,7 +27535,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             style = rerankerStyle,
                             candidates = basePool,
                             precomputedLmScores = inlineBeamResult.finalStepLmScores,
-                            timeoutMs = remainingInlineTimeoutMs,
                             expectedRevision = expectedRevision,
                         )
                     } catch (e: CancellationException) {
@@ -30593,6 +30599,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
 
+        val segmentRevision = currentConversionCancelRevision()
         val result = queryBunsetsuConversion(targetSegment.reading)
         var candidates = result.candidates
         if (CandidateRerankerProvider.isSupported &&
@@ -30626,7 +30633,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             rawInput = targetSegment.reading,
                             style = style,
                             candidates = pool,
-                            timeoutMs = CandidateReranker.INLINE_TIMEOUT_MS,
+                            expectedRevision = segmentRevision,
                         )
                     }.getOrNull()
                 if (!reranked.isNullOrEmpty()) {
@@ -31930,8 +31937,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 backend = conversionBackend,
                                 editorMutationRevision = editorMutationRevision.current(),
                             )
+                            val expectedRevision = currentConversionCancelRevision()
                             scope.launch {
-                                setCandidatesForMode(input, mainView, mode, token)
+                                setCandidatesForMode(input, mainView, mode, token, expectedRevision)
                                 if (expandedGeometrySideActive) scheduleExpandedSideCandidateFirstRow()
                                 else hideFirstRowCandidatesInFullScreen(mainView)
                             }
@@ -37589,7 +37597,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView: MainLayoutBinding,
         mode: CandidateQueryMode,
         token: CandidateRequestToken,
-        expectedRevision: Long = 0L,
+        expectedRevision: Long,
     ) {
         if (
             mode != CandidateQueryMode.EISUKANA &&

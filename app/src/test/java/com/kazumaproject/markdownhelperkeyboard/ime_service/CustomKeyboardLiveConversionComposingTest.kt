@@ -22,6 +22,7 @@ import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateConversionSegment
 import com.kazumaproject.markdownhelperkeyboard.converter.session.CandidateQueryMode
 import com.kazumaproject.markdownhelperkeyboard.converter.session.ConversionBackend
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
@@ -201,8 +202,14 @@ class CustomKeyboardLiveConversionComposingTest {
     private fun refreshCoordinator(service: IMEService): CandidateRefreshCoordinator =
         ReflectionHelpers.getField(service, "candidateRefreshCoordinator")
 
-    private fun processInput(service: IMEService, mainView: MainLayoutBinding, reading: String) {
+    private fun processInput(
+        service: IMEService,
+        mainView: MainLayoutBinding,
+        reading: String,
+        beforeRefresh: () -> Unit = {},
+    ) {
         inputFlow(service).value = reading
+        beforeRefresh()
         ReflectionHelpers.callInstanceMethod<Unit>(
             service,
             "processInputString",
@@ -211,15 +218,15 @@ class CustomKeyboardLiveConversionComposingTest {
         )
     }
 
-    private fun applyLiveCandidate(service: IMEService, reading: String, surface: String) {
+    private fun applyLiveCandidate(service: IMEService, reading: String, surface: String) =
+        applyLiveCandidate(service, reading, Candidate(surface, 1, reading.length.toUByte(), 100))
+
+    private fun applyLiveCandidate(service: IMEService, reading: String, candidate: Candidate) {
         assertEquals(reading, inputFlow(service).value)
         ReflectionHelpers.callInstanceMethod<Unit>(
             service,
             "applyFirstSuggestion",
-            ClassParameter.from(
-                Candidate::class.java,
-                Candidate(string = surface, type = 1, length = reading.length.toUByte(), score = 100),
-            ),
+            ClassParameter.from(Candidate::class.java, candidate),
         )
     }
 
@@ -235,6 +242,10 @@ class CustomKeyboardLiveConversionComposingTest {
 
     private fun publishStripCandidates(service: IMEService, reading: String, surface: String?): List<Candidate> {
         val candidates = listOfNotNull(surface?.let { Candidate(it, 1, reading.length.toUByte(), 100) })
+        return publishStripCandidates(service, reading, candidates)
+    }
+
+    private fun publishStripCandidates(service: IMEService, reading: String, candidates: List<Candidate>): List<Candidate> {
         ReflectionHelpers.callInstanceMethod<Unit>(
             service, "publishSuggestionCandidates",
             ClassParameter.from(String::class.java, reading),
@@ -693,6 +704,26 @@ class CustomKeyboardLiveConversionComposingTest {
         }
     }
 
+    private fun pendingRanking(
+        service: IMEService,
+        reading: String,
+        candidates: List<Candidate>,
+    ): () -> Unit {
+        val tracker = ReflectionHelpers.getField<CandidateRequestTracker>(service, "candidateRequestTracker")
+        val revision = ReflectionHelpers.getField<EditorMutationRevision>(service, "editorMutationRevision")
+        val token = tracker.begin(reading, CandidateQueryMode.NO_TAB_DEFAULT, ConversionBackend.LEGACY, revision.current())
+        val expectedRevision = refreshCoordinator(service).requests.value.cancelRevision
+        return {
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                service, "stageLiveRanking",
+                ClassParameter.from(token.javaClass, token),
+                ClassParameter.from(List::class.java, candidates),
+                ClassParameter.from(List::class.java, candidates.toList()),
+                ClassParameter.from(Long::class.javaPrimitiveType, expectedRevision),
+            )
+        }
+    }
+
     @Test
     fun interruptedRankingWritesOnceAndCompletedRankingNeverShowsItsPreliminaryOrder() {
         val mainView = mock(MainLayoutBinding::class.java)
@@ -700,23 +731,10 @@ class CustomKeyboardLiveConversionComposingTest {
         val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
         ReflectionHelpers.setField(service, "isInputViewActive", true)
         ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
-        val tracker = ReflectionHelpers.getField<CandidateRequestTracker>(service, "candidateRequestTracker")
-        val revision = ReflectionHelpers.getField<EditorMutationRevision>(service, "editorMutationRevision")
 
         fun begin(reading: String, surface: String): () -> Unit {
             processInput(service, mainView, reading)
-            val token = tracker.begin(reading, CandidateQueryMode.NO_TAB_DEFAULT, ConversionBackend.LEGACY, revision.current())
-            val expectedRevision = refreshCoordinator(service).requests.value.cancelRevision
-            val candidates = listOf(Candidate(surface, 1, reading.length.toUByte(), 100))
-            return {
-                ReflectionHelpers.callInstanceMethod<Unit>(
-                    service, "stageLiveRanking",
-                    ClassParameter.from(token.javaClass, token),
-                    ClassParameter.from(List::class.java, candidates),
-                    ClassParameter.from(List::class.java, candidates),
-                    ClassParameter.from(Long::class.javaPrimitiveType, expectedRevision),
-                )
-            }
+            return pendingRanking(service, reading, listOf(Candidate(surface, 1, reading.length.toUByte(), 100)))
         }
 
         val start = "わたしはきのうあたらしいみせにいき"
@@ -746,6 +764,74 @@ class CustomKeyboardLiveConversionComposingTest {
         assertTrue(stripContent(service) is CandidateStripContent.AwaitingCandidates)
         assertEquals(ranked, edit.text.toString())
         assertEquals(3, connection.setComposingTexts.size)
+    }
+
+    @Test
+    fun interruptedRankingPreservesConvertedPrefixInEditorAndBothCandidateLists() {
+        verifyInterruptedPrefix(previousHasPath = true)
+    }
+
+    @Test
+    fun interruptedRankingCanFollowBeamResultWithoutNodeOffsets() {
+        verifyInterruptedPrefix(previousHasPath = false)
+    }
+
+    private fun verifyInterruptedPrefix(previousHasPath: Boolean) {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val edit = EditText(context)
+        val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
+        ReflectionHelpers.setField(service, "isInputViewActive", true)
+        ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
+
+        val start = "きのうのよるおそ"
+        val prefix = CandidateConversionSegment(0, 6, "昨日の夜")
+        val previous = Candidate(
+            "昨日の夜遅", 1, start.length.toUByte(), 100,
+            conversionSegments = if (previousHasPath) {
+                listOf(prefix, CandidateConversionSegment(6, 8, "遅"))
+            } else emptyList(),
+        )
+        processInput(service, mainView, start)
+        publishStripCandidates(service, start, listOf(previous))
+        applyLiveCandidate(service, start, previous)
+
+        val reading = start + "く"
+        val ending = CandidateConversionSegment(6, 9, "遅く")
+        val unranked = Candidate(
+            "機能の夜遅く", 1, reading.length.toUByte(), 100,
+            conversionSegments = listOf(
+                CandidateConversionSegment(0, 3, "機能"),
+                CandidateConversionSegment(3, 4, "の"),
+                CandidateConversionSegment(4, 6, "夜"),
+                ending,
+            ),
+        )
+        val matching = Candidate(
+            "昨日の夜遅く", 1, reading.length.toUByte(), 100,
+            conversionSegments = listOf(prefix, ending),
+        )
+        processInput(service, mainView, reading)
+        pendingRanking(service, reading, listOf(unranked, matching)).invoke()
+        assertEquals(listOf(previous.string), connection.setComposingTexts)
+
+        val next = reading + "ま"
+        processInput(service, mainView, next) {
+            // The next refresh invalidates the selectable lists, so inspect the interrupted publication first.
+            assertEquals(matching.string, edit.text.toString())
+            val expected = listOf(matching, unranked)
+            assertEquals(expected, (stripContent(service) as CandidateStripContent.Candidates).candidates)
+            val full = ReflectionHelpers.getField<List<Candidate>>(service, "currentCandidateStripFullCandidates")
+            assertEquals(expected, full)
+        }
+        assertTrue(stripContent(service) is CandidateStripContent.AwaitingCandidates)
+        val preliminary = Candidate("機能の夜遅く混", 1, next.length.toUByte(), 100)
+        pendingRanking(service, next, listOf(preliminary)).invoke()
+        val ranked = "昨日の夜遅くま"
+        val finalCandidates = publishStripCandidates(service, next, ranked)
+        applyLiveCandidate(service, next, ranked)
+        assertEquals(CandidateStripContent.Candidates(finalCandidates), stripContent(service))
+        assertEquals(ranked, edit.text.toString())
+        assertEquals(listOf(previous.string, matching.string, ranked), connection.setComposingTexts)
     }
 
     @Test

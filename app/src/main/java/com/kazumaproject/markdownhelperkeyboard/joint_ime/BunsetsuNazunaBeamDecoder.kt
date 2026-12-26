@@ -2,7 +2,6 @@ package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
-import kotlin.math.max
 
 /**
  * Phase 1b (+0 MB): Left-to-right bunsetsu/chunk beam decoder powered by the already-loaded
@@ -23,7 +22,7 @@ object BunsetsuNazunaBeamDecoder {
 
     const val DEFAULT_BEAM_WIDTH: Int = 3
     const val DEFAULT_MAX_BRANCHES_PER_STEP: Int = 12
-    const val DEFAULT_TIMEOUT_MS: Long = 140L
+    const val DEFAULT_TIMEOUT_MS: Long = CandidateReranker.DEFAULT_TIMEOUT_MS
 
     data class BeamDecodeResult(
         val candidates: List<Candidate>,
@@ -58,7 +57,9 @@ object BunsetsuNazunaBeamDecoder {
             return BeamDecodeResult(emptyList(), 0.0, false)
         }
         val tStartNs = System.nanoTime()
-        val deadlineNs = tStartNs + (timeoutMs.coerceAtLeast(10L) * 1_000_000L)
+        val deadlineNs = if (timeoutMs > 0L) {
+            tStartNs + timeoutMs.coerceAtLeast(10L) * 1_000_000L
+        } else null
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
         val clippedRight = CandidateReranker.clipRightContext(rightContext)
         val chunkCount = lattice.chunks.size
@@ -76,8 +77,8 @@ object BunsetsuNazunaBeamDecoder {
         var finalStepLmScores: Map<String, Float> = emptyMap()
 
         for (t in 0 until chunkCount) {
-            val remainingMs = ((deadlineNs - System.nanoTime()) / 1_000_000L)
-            if (remainingMs <= 2L) {
+            val remainingMs = deadlineNs?.let { (it - System.nanoTime()) / 1_000_000L }
+            if (remainingMs != null && remainingMs <= 2L) {
                 val elapsed = (System.nanoTime() - tStartNs) / 1e6
                 return BeamDecodeResult(emptyList(), elapsed, timedOut = true)
             }
@@ -153,17 +154,19 @@ object BunsetsuNazunaBeamDecoder {
                 }
             }
 
-            // 4. Score all branches in ONE single-pass prefix-tree batch via Nazuna PROSE LM.
+            // 4. Intermediate steps can reuse completed prefixes. Keep the final batch
+            // intact for right-context scoring and subsequent reranking.
             val surfaces = branches.map { it.surface }
-            val scoreRes = scorer.scoreCandidates(
-                leftContext = clippedLeft,
-                rightContext = if (isFinal) clippedRight else "",
-                rawInput = rawInput,
-                candidates = surfaces,
-                style = style,
-                timeoutMs = max(5L, remainingMs),
-                expectedRevision = expectedRevision,
-            )
+            val budgetMs = remainingMs?.coerceAtLeast(5L) ?: 0L
+            val scoreRes = if (isFinal) {
+                scorer.scoreCandidates(
+                    clippedLeft, clippedRight, rawInput, surfaces, style, budgetMs, expectedRevision,
+                )
+            } else {
+                scorer.scoreBeamPrefix(
+                    clippedLeft, rawInput, surfaces, style, budgetMs, expectedRevision,
+                )
+            }
             if (scoreRes == null || scoreRes.timedOut || scoreRes.scores.size != branches.size) {
                 val elapsed = (System.nanoTime() - tStartNs) / 1e6
                 return BeamDecodeResult(emptyList(), elapsed, timedOut = scoreRes?.timedOut == true)
