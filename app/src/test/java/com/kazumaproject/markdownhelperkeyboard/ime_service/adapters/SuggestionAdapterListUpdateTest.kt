@@ -371,6 +371,17 @@ class SuggestionAdapterListUpdateTest {
                     list.firstItemAfterFrame()
                     assertEquals(0, manager.findFirstVisibleItemPosition())
                 }
+
+                // The user can scroll the read-only row after the wait has already begun.
+                adapter.submitStrip(toolbar, liveComposingText = "候補0")
+                list.firstItemAfterFrame()
+                assertTrue(adapter.suggestions.isEmpty())
+                manager.scrollToPositionWithOffset(results.candidates.lastIndex, 0)
+                shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
+                assertTrue(manager.findFirstVisibleItemPosition() > 0)
+                adapter.submitStrip(results)
+                shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
+                assertEquals(0, manager.findFirstVisibleItemPosition())
             }
         }
     }
