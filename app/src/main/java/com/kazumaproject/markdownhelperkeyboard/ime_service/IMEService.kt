@@ -27286,9 +27286,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) return
         val top = candidateForAutomaticApplication(current, candidates.firstOrNull()) ?: return
         if (!canApplyLiveConversionCandidate(top) || top.effectiveLength != current.length) return
-        publishSuggestionCandidates(current, candidates, fullCandidates)
+        // Only an interrupted request needs a provisional order. Never feed this
+        // order back into Nazuna or use it to replace a completed result.
+        val previous = liveConversionDisplay
+        val retained = if (previous != null && previous.text == cursorWrittenComposing?.text &&
+            appPreference.candidate_order_override_enable_preference != true
+        ) {
+            continuingLiveCandidate(current, candidates, previous.reading, previous.text, previous.segments)
+                ?.takeIf { it in fullCandidates }
+        } else null
+        publishSuggestionCandidates(
+            current,
+            candidates.withLiveCandidateFirst(retained),
+            fullCandidates.withLiveCandidateFirst(retained),
+        )
         if (shouldApplyCandidateResult(current, token) && candidateRefreshCoordinator.isCurrent(request)) {
-            applyFirstSuggestion(top)
+            applyFirstSuggestion(retained ?: top)
         }
     }
 
