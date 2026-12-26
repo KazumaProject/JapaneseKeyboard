@@ -1,0 +1,405 @@
+package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.onboarding
+
+import android.content.Context
+import android.os.Bundle
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.ViewModelProvider
+import androidx.navigation.NavController
+import androidx.navigation.NavDestination
+import androidx.navigation.NavOptions
+import androidx.navigation.Navigation
+import androidx.preference.PreferenceManager
+import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideStore
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideValidator
+import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.navigation.SettingsNavigationStore
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.enable_keyboard_setting.EnableKeyboardFragment
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingDestinations
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingSearchIndex
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.Mockito
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import java.lang.ref.WeakReference
+import javax.inject.Provider
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class UsabilityOnboardingEntryAndLeakTest {
+
+    private lateinit var context: Context
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        PreferenceManager.getDefaultSharedPreferences(context).edit().clear().commit()
+        AppPreference.init(context)
+    }
+
+    @Test
+    fun onboardingRouteIsDiscoverableFromHomeSearchAndNavigationCatalog() {
+        val routeKey = "setting_route_usability_onboarding"
+        assertEquals(R.id.usabilityOnboardingFragment, SettingDestinations.routeDestinationId(routeKey))
+
+        val homeCategories = SettingDestinations.homeCategories(context)
+        assertTrue(homeCategories.any { it.key == routeKey })
+
+        val categories = SettingDestinations.categories(context)
+        assertTrue(categories.any { it.key == routeKey })
+
+        val searchable = SettingSearchIndex.searchable(context)
+        assertTrue(searchable.any { it.key == routeKey })
+
+        val navStore = SettingsNavigationStore(context)
+        assertTrue(navStore.catalog.any { it.destination == R.id.usabilityOnboardingFragment })
+    }
+
+    @Test
+    fun allStepsRenderAndTeardownClearsBindingAnimatorsJobsListenersAndPreviewReferences() {
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val activity = controller.get()
+        activity.setTheme(R.style.Theme_MarkdownKeyboard)
+        val container = FrameLayout(activity).apply { id = View.generateViewId() }
+        activity.setContentView(container)
+
+        val fragment = UsabilityOnboardingFragment().apply {
+            ReflectionHelpers.setField(this, "injected", true)
+            appPreference = AppPreference
+            dictionaryOverrideStoreProvider = Provider {
+                DictionaryOverrideStore(activity, DictionaryOverrideValidator())
+            }
+        }
+        val manager = activity.supportFragmentManager
+        manager.beginTransaction().add(container.id, fragment, "onboarding").commitNow()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val rootViewRef = WeakReference(requireNotNull(fragment.view))
+        val contentView = requireNotNull(fragment.view?.findViewById<View>(R.id.onboarding_content))
+        assertEquals(true, contentView.getTag(R.id.responsive_settings_layout_listener_tag))
+
+        val goToStepMethod = UsabilityOnboardingFragment::class.java
+            .getDeclaredMethod("goToStep", OnboardingStep::class.java)
+            .apply { isAccessible = true }
+        val triggerToggleMethod = UsabilityOnboardingFragment::class.java
+            .getDeclaredMethod("triggerMiniToggleTap", View::class.java)
+            .apply { isAccessible = true }
+
+        val animatorField = UsabilityOnboardingFragment::class.java
+            .getDeclaredField("toggleBarAnimator")
+            .apply { isAccessible = true }
+        val toggleJobField = UsabilityOnboardingFragment::class.java
+            .getDeclaredField("toggleTestJob")
+            .apply { isAccessible = true }
+        val activePreviewField = UsabilityOnboardingFragment::class.java
+            .getDeclaredField("activePreviewView")
+            .apply { isAccessible = true }
+        val bindingField = UsabilityOnboardingFragment::class.java
+            .getDeclaredField("_binding")
+            .apply { isAccessible = true }
+
+        // Render every single step without errors.
+        OnboardingStep.entries.forEach { step ->
+            goToStepMethod.invoke(fragment, step)
+            shadowOf(Looper.getMainLooper()).idle()
+            val stepContainer = fragment.view?.findViewById<android.view.ViewGroup>(R.id.onboarding_step_container)
+            assertNotNull("Step $step must have step container", stepContainer)
+            assertTrue("Step $step must render child views", (stepContainer?.childCount ?: 0) > 0)
+        }
+
+        // Go back to INPUT_FEEL and start the interactive toggle tester animator + coroutine.
+        goToStepMethod.invoke(fragment, OnboardingStep.INPUT_FEEL)
+        shadowOf(Looper.getMainLooper()).idle()
+        triggerToggleMethod.invoke(fragment, contentView)
+
+        val activeAnimator = animatorField.get(fragment) as? android.animation.ValueAnimator
+        assertNotNull("Toggle countdown animator should be active during test", activeAnimator)
+        assertTrue("Toggle countdown animator should be started", activeAnimator!!.isStarted)
+        assertNotNull("Toggle commit coroutine should be active during test", toggleJobField.get(fragment))
+
+        // Switch to FINISH_AND_TRY (attaches KeyboardPreviewView) and confirm toggle tester cleaned up.
+        goToStepMethod.invoke(fragment, OnboardingStep.FINISH_AND_TRY)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull("Switching away from INPUT_FEEL must clear toggleBarAnimator", animatorField.get(fragment))
+        assertFalse("Cancelled toggle animator must not keep running", activeAnimator.isRunning)
+        assertNull("Switching away from INPUT_FEEL must clear toggleTestJob", toggleJobField.get(fragment))
+        assertNotNull("FINISH_AND_TRY should mount KeyboardPreviewView", activePreviewField.get(fragment))
+
+        val previewRef = WeakReference(activePreviewField.get(fragment))
+
+        // Exercise back-stack replace (onDestroyView) and pop (onCreateView) round-trip.
+        manager.beginTransaction().replace(container.id, Fragment()).addToBackStack(null).commit()
+        manager.executePendingTransactions()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull("Binding must be cleared on onDestroyView", bindingField.get(fragment))
+        assertNull("Preview view reference must be cleared on onDestroyView", activePreviewField.get(fragment))
+        assertNull("Toggle animator must be cleared on onDestroyView", animatorField.get(fragment))
+        assertNull("Toggle job must be cleared on onDestroyView", toggleJobField.get(fragment))
+        assertNull(
+            "ResponsiveSettingsLayout listener tag must be detached on onDestroyView",
+            contentView.getTag(R.id.responsive_settings_layout_listener_tag),
+        )
+
+        manager.popBackStackImmediate()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull("Binding must be restored on popBackStack", bindingField.get(fragment))
+
+        // Final removal cleanup.
+        manager.beginTransaction().remove(fragment).commitNow()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull("Binding must be cleared after removal", bindingField.get(fragment))
+        assertNull("Preview must be cleared after removal", activePreviewField.get(fragment))
+        assertNull("Fragment.view must be null after removal", fragment.view)
+        assertNotNull(rootViewRef)
+        assertNotNull(previewRef)
+        controller.destroy()
+    }
+
+    @Test
+    fun trialExitDialogIsDismissedAndClearedOnDestroyViewAndSnapshotSurvivesViewRecreation() {
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val activity = controller.get()
+        activity.setTheme(R.style.Theme_MarkdownKeyboard)
+        val container = FrameLayout(activity).apply { id = View.generateViewId() }
+        activity.setContentView(container)
+
+        val fragment = UsabilityOnboardingFragment().apply {
+            ReflectionHelpers.setField(this, "injected", true)
+            appPreference = AppPreference
+            dictionaryOverrideStoreProvider = Provider {
+                DictionaryOverrideStore(activity, DictionaryOverrideValidator())
+            }
+        }
+        val manager = activity.supportFragmentManager
+        manager.beginTransaction().add(container.id, fragment, "onboarding").commitNow()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val vm = ViewModelProvider(fragment, ViewModelProvider.NewInstanceFactory())[UsabilityOnboardingViewModel::class.java]
+        val originalSnapshot = OnboardingSnapshot(
+            preferencesJson = """{"live_conversion_preference":false}""",
+            managedDictionaryStates = emptyMap(),
+        )
+        vm.initialSnapshot = originalSnapshot
+        ReflectionHelpers.setField(fragment, "appliedForTrial", true)
+
+        // Trigger Skip while appliedForTrial == true: must open confirmation dialog instead of silently leaving.
+        val handleSkipMethod = UsabilityOnboardingFragment::class.java
+            .getDeclaredMethod("handleSkip")
+            .apply { isAccessible = true }
+        handleSkipMethod.invoke(fragment)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val activeDialogField = UsabilityOnboardingFragment::class.java
+            .getDeclaredField("activeExitDialog")
+            .apply { isAccessible = true }
+        val pillRunnableField = UsabilityOnboardingFragment::class.java
+            .getDeclaredField("pendingPillScrollRunnable")
+            .apply { isAccessible = true }
+
+        val dialog = activeDialogField.get(fragment) as? AlertDialog
+        assertNotNull("Exit confirmation dialog must be shown after trial apply", dialog)
+        assertTrue("Exit confirmation dialog should be showing", dialog!!.isShowing)
+
+        // Destroy view via back-stack replace and verify dialog + posted runnable are cleaned up.
+        manager.beginTransaction().replace(container.id, Fragment()).addToBackStack(null).commit()
+        manager.executePendingTransactions()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull("activeExitDialog reference must be cleared on onDestroyView", activeDialogField.get(fragment))
+        assertFalse("Exit confirmation dialog must be dismissed on onDestroyView", dialog.isShowing)
+        assertNull("pendingPillScrollRunnable must be cleared on onDestroyView", pillRunnableField.get(fragment))
+
+        // Restore view and ensure ViewModel still holds the original pre-trial snapshot (not overwritten).
+        manager.popBackStackImmediate()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertSame(
+            "Pre-trial snapshot must survive view recreation in ViewModel",
+            originalSnapshot,
+            ViewModelProvider(fragment, ViewModelProvider.NewInstanceFactory())[UsabilityOnboardingViewModel::class.java].initialSnapshot,
+        )
+
+        controller.destroy()
+    }
+
+    @Test
+    fun userEditPreventsAsyncInitialLoadFromOverwritingDraftAndCustomSkinSummaryRendersSafely() {
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val activity = controller.get()
+        activity.setTheme(R.style.Theme_MarkdownKeyboard)
+        val container = FrameLayout(activity).apply { id = View.generateViewId() }
+        activity.setContentView(container)
+
+        val fragment = UsabilityOnboardingFragment().apply {
+            ReflectionHelpers.setField(this, "injected", true)
+            appPreference = AppPreference
+            dictionaryOverrideStoreProvider = Provider {
+                DictionaryOverrideStore(activity, DictionaryOverrideValidator())
+            }
+        }
+        val manager = activity.supportFragmentManager
+        manager.beginTransaction().add(container.id, fragment, "onboarding").commitNow()
+
+        // Immediately simulate user tapping LIVE_FAST before background load completes.
+        val selectPresetMethod = UsabilityOnboardingFragment::class.java
+            .getDeclaredMethod("selectPreset", OnboardingPresetId::class.java)
+            .apply { isAccessible = true }
+        selectPresetMethod.invoke(fragment, OnboardingPresetId.LIVE_FAST)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val vm = ViewModelProvider(fragment, ViewModelProvider.NewInstanceFactory())[UsabilityOnboardingViewModel::class.java]
+        assertTrue("User edit flag must be set after preset selection", vm.userEditedDraft)
+        val draftField = UsabilityOnboardingFragment::class.java
+            .getDeclaredField("draft")
+            .apply { isAccessible = true }
+        val currentDraft = draftField.get(fragment) as UsabilityOnboardingDraft
+        assertEquals(OnboardingPresetId.LIVE_FAST, currentDraft.selectedPreset)
+
+        // Verify non-tenkey + non-catalog skin renders FINISH_AND_TRY and COMPLETE cleanly.
+        draftField.set(
+            fragment,
+            currentDraft.copy(
+                keyboards = listOf(KeyboardType.QWERTY),
+                skinId = KeyboardSkinId.NIGHT_SAKURA,
+            ),
+        )
+        val goToStepMethod = UsabilityOnboardingFragment::class.java
+            .getDeclaredMethod("goToStep", OnboardingStep::class.java)
+            .apply { isAccessible = true }
+        goToStepMethod.invoke(fragment, OnboardingStep.FINISH_AND_TRY)
+        shadowOf(Looper.getMainLooper()).idle()
+        val stepTextsFinish = collectTexts(requireNotNull(fragment.view?.findViewById(R.id.onboarding_step_container)))
+        assertTrue(
+            "Step 6 should explain preserved non-catalog skin",
+            stepTextsFinish.any { it.contains(activity.getString(R.string.onboarding_skin_current_other_note)) },
+        )
+
+        goToStepMethod.invoke(fragment, OnboardingStep.COMPLETE)
+        shadowOf(Looper.getMainLooper()).idle()
+        val stepTextsComplete = collectTexts(requireNotNull(fragment.view?.findViewById(R.id.onboarding_step_container)))
+        assertTrue(
+            "Summary should display preserved skin label instead of Standard",
+            stepTextsComplete.any { it.contains(activity.getString(R.string.onboarding_skin_current_other)) },
+        )
+        assertTrue(
+            "Summary should display full-keyboard input mode when no 12-key is selected",
+            stepTextsComplete.any {
+                it.contains(activity.getString(R.string.onboarding_summary_qwerty_glide_on)) ||
+                    it.contains(activity.getString(R.string.onboarding_summary_qwerty_glide_off))
+            },
+        )
+
+        controller.destroy()
+    }
+
+    @Test
+    fun enableKeyboardFragmentRoutesFirstRunToOnboardingAndReturningUsersToHome() {
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val activity = controller.get()
+        activity.setTheme(R.style.Theme_MarkdownKeyboard)
+        val container = FrameLayout(activity).apply { id = View.generateViewId() }
+        activity.setContentView(container)
+
+        val navController = Mockito.mock(NavController::class.java)
+        val enableDest = Mockito.mock(NavDestination::class.java).apply {
+            Mockito.`when`(id).thenReturn(R.id.enableKeyboardFragment)
+        }
+        Mockito.`when`(navController.currentDestination).thenReturn(enableDest)
+        Navigation.setViewNavController(container, navController)
+
+        val fragment = EnableKeyboardFragment().apply {
+            ReflectionHelpers.setField(this, "injected", true)
+            appPreference = AppPreference
+        }
+        activity.supportFragmentManager.beginTransaction().add(container.id, fragment, "enable").commitNow()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val navigateMethod = EnableKeyboardFragment::class.java
+            .getDeclaredMethod("navigateAfterKeyboardEnabled")
+            .apply { isAccessible = true }
+
+        // First-run (onboarding not completed) -> usabilityOnboardingFragment with ARG_FROM_FIRST_RUN = true
+        AppPreference.usability_onboarding_completed_preference = false
+        assertEquals(true, navigateMethod.invoke(fragment))
+        val argsCaptor = org.mockito.ArgumentCaptor.forClass(Bundle::class.java)
+        Mockito.verify(navController).navigate(
+            Mockito.eq(R.id.usabilityOnboardingFragment),
+            argsCaptor.capture(),
+            Mockito.any(NavOptions::class.java),
+        )
+        assertTrue(argsCaptor.value.getBoolean(UsabilityOnboardingFragment.ARG_FROM_FIRST_RUN, false))
+
+        // Already completed + new home -> navigation_setting
+        Mockito.reset(navController)
+        Mockito.`when`(navController.currentDestination).thenReturn(enableDest)
+        AppPreference.usability_onboarding_completed_preference = true
+        AppPreference.setting_use_new_home_screen_preference = true
+        assertEquals(true, navigateMethod.invoke(fragment))
+        Mockito.verify(navController).navigate(
+            Mockito.eq(R.id.navigation_setting),
+            Mockito.isNull(),
+            Mockito.any(NavOptions::class.java),
+        )
+
+        // Already completed + legacy home -> settingMainFragment
+        Mockito.reset(navController)
+        Mockito.`when`(navController.currentDestination).thenReturn(enableDest)
+        AppPreference.setting_use_new_home_screen_preference = false
+        assertEquals(true, navigateMethod.invoke(fragment))
+        Mockito.verify(navController).navigate(
+            Mockito.eq(R.id.settingMainFragment),
+            Mockito.isNull(),
+            Mockito.any(NavOptions::class.java),
+        )
+
+        // Guard: if NavController already navigated away, do not double-navigate.
+        Mockito.reset(navController)
+        val otherDest = Mockito.mock(NavDestination::class.java).apply {
+            Mockito.`when`(id).thenReturn(R.id.usabilityOnboardingFragment)
+        }
+        Mockito.`when`(navController.currentDestination).thenReturn(otherDest)
+        assertEquals(false, navigateMethod.invoke(fragment))
+        Mockito.verify(navController, Mockito.never()).navigate(
+            Mockito.anyInt(),
+            Mockito.any(),
+            Mockito.any(NavOptions::class.java),
+        )
+
+        controller.destroy()
+    }
+
+    private fun collectTexts(root: View): List<String> {
+        val result = mutableListOf<String>()
+        if (root is TextView) {
+            result += root.text?.toString().orEmpty()
+        }
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                result += collectTexts(root.getChildAt(i))
+            }
+        }
+        return result
+    }
+}

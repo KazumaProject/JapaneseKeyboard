@@ -110,12 +110,14 @@ class MainActivity : AppCompatActivity() {
         R.id.candidateHeightLandscapeSettingFragment,
         R.id.candidateHeightDefaultsFragment,
         R.id.localFontSettingsFragment,
+        R.id.usabilityOnboardingFragment,
     )
     private val destinationsWithOwnToolbar = setOf(
         R.id.candidateViewHeightSettingFragment,
         R.id.candidateHeightLandscapeSettingFragment,
         R.id.candidateHeightDefaultsFragment,
         R.id.shortcutToolbarSizeSettingFragment,
+        R.id.usabilityOnboardingFragment,
     )
     private val destinationsWithoutSharedActionBar =
         destinationsWithOwnToolbar + R.id.enableKeyboardFragment
@@ -430,6 +432,14 @@ class MainActivity : AppCompatActivity() {
                 navigateAwayFromKeyboardEditor(navController) {
                     navController.navigate(R.id.voiceInputPreferenceFragment)
                     true
+                }
+                true
+            }
+
+            "onboarding_fragment_request" -> {
+                val navController = currentNavController()
+                navigateAwayFromKeyboardEditor(navController) {
+                    navController.navigateSafely(R.id.usabilityOnboardingFragment)
                 }
                 true
             }

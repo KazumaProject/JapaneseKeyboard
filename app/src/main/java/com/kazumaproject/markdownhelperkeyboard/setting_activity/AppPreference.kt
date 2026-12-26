@@ -1139,6 +1139,9 @@ object AppPreference {
     private val ENABLE_SMART_JAPANESE_CORRECTION =
         Pair("enable_smart_japanese_correction_preference", true)
 
+    private val USABILITY_ONBOARDING_COMPLETED_PREFERENCE =
+        Pair("usability_onboarding_completed_preference", false)
+
     fun startInitialization(context: Context) {
         synchronized(initializationStartLock) {
             if (initialization.isCompletedExceptionally) {
@@ -5522,6 +5525,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putInt(SAVE_LAST_USED_KEYBOARD_POSITION.first, value)
+        }
+
+    var usability_onboarding_completed_preference: Boolean
+        get() = preferences.getBoolean(
+            USABILITY_ONBOARDING_COMPLETED_PREFERENCE.first,
+            USABILITY_ONBOARDING_COMPLETED_PREFERENCE.second,
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(USABILITY_ONBOARDING_COMPLETED_PREFERENCE.first, value)
         }
 
     var enable_zenz_right_context_preference: Boolean
