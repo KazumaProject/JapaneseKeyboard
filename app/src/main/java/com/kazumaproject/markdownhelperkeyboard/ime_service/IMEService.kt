@@ -1117,6 +1117,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var currentCandidateStripInput: String? = null
     private var candidatePublishVersion: Long = 0L
     private var pendingReadingRow: CandidateRefreshRequest? = null
+    private var overlappingLiveRequest: CandidateRefreshRequest? = null
     private var currentFloatingSuggestionsInput: String? = null
     private var staleCandidatesAwaitingEditorBoundaryRefresh = false
     private var staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
@@ -2727,7 +2728,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 canUseZenzFloatingPanel() && shouldApplyZenzLiveResultToComposingText(zenzState, it)
             } ?: candidate
             if (canApplyLiveConversionCandidate(composingCandidate)) {
-                applyFirstSuggestion(composingCandidate!!)
+                val candidate = requireNotNull(composingCandidate)
+                val displayed = liveConversionDisplay
+                val samePreview = overlappingLiveRequest === candidateRefreshRequests.value &&
+                    displayed?.reading == insertString && displayed.text == getCandidateCommitString(candidate) &&
+                    cursorWrittenComposing?.text == displayed.text && !composingTextArbiter.isPreviewVisible()
+                if (!samePreview) applyFirstSuggestion(candidate)
             } else {
                 applyRawComposingFallback(insertString)
             }
@@ -26408,6 +26414,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 insertString,
                             )
                             restoreRawComposingTextAfterCandidateFailure(request)
+                        } finally {
+                            if (overlappingLiveRequest === request) overlappingLiveRequest = null
                         }
                     }
                 }
@@ -27244,6 +27252,33 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return result
     }
 
+    // Use the current request's filtered conversion before the slower neural ranking
+    // only when the preceding request was interrupted. Never extend a stale candidate.
+    private fun previewOverlappingLiveConversion(
+        token: CandidateRequestToken,
+        candidates: List<Candidate>,
+        fullCandidates: List<Candidate>,
+        expectedRevision: Long,
+    ) {
+        val request = overlappingLiveRequest ?: return
+        val input = token.input
+        if (request.cancelRevision != expectedRevision || request.input != input ||
+            !candidateRefreshCoordinator.isCurrent(request) || !shouldApplyCandidateResult(input, token) ||
+            deferredLiveComposingInput != input || !canShowPendingToolbar(request) ||
+            !shouldDeferComposingForLiveConversion(input) || isFlickOnlyMode != true ||
+            hasHardwareKeyboardConnected == true || henkanPressedWithBunsetsuDetect ||
+            (bunsetsuSeparation == true && bunsetusMultipleDetect) ||
+            zenzEnableStatePreference == true || composingTextArbiter.isPreviewVisible()
+        ) return
+        val top = candidateForAutomaticApplication(input, candidates.firstOrNull()) ?: return
+        if (!canApplyLiveConversionCandidate(top) || top.effectiveLength != input.length) return
+        syncBunsetsuSnapshotWithDisplayedCandidates(input, candidates)
+        publishSuggestionCandidates(input, candidates, fullCandidates)
+        if (shouldApplyCandidateResult(input, token) && candidateRefreshCoordinator.isCurrent(request)) {
+            applyFirstSuggestion(top)
+        }
+    }
+
     private suspend fun updateDisplayedCandidates(
         insertString: String,
         candidates: List<Candidate>,
@@ -27368,8 +27403,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             fullCandidates
         }
 
-        // Deterministic Layer C rerank BEFORE updating the candidate strip so the same
-        // (left, right, reading) always produces the exact same candidate order in ONE single paint.
         // Skip Layer C on short clean standalone words with NO external context (`ろく`, `ろぐ`, `きる`)
         // so dictionary frequency ordering stays 100% deterministic at 0ms.
         val rerankerEligibleForInput = jointRerankerEnabled &&
@@ -27406,9 +27439,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !hasStyleSensitiveTopPair &&
             baseDisplayedCandidates.firstOrNull()?.let { it.correctionMask == 0 } == true
 
-        // Single-paint inline Layer C: run optional fast ChunkLattice beam decode (multi-clause
-        // inputs >= 8 chars) + token-budgeted adaptive Nazuna reranking (default K=16) BEFORE
-        // painting the candidate strip so candidates are painted ONCE with zero post-display shuffle.
+        // Resolve Nazuna before the first paint unless successive inputs interrupted ranking.
         val rerankerMaxK = appPreference.joint_ime_reranker_max_candidates_preference
         val rerankerThreads = appPreference.joint_ime_reranker_threads_preference
         if (jointRerankerEnabled) {
@@ -27423,6 +27454,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !isZeroContextShortClean &&
             candidateReranker.isReady
         ) {
+            if (token != null && expectedRevision != 0L) {
+                withContext(Dispatchers.Main.immediate) {
+                    previewOverlappingLiveConversion(token, baseDisplayedCandidates, baseFullCandidates, expectedRevision)
+                }
+                if (!shouldApplyCandidateResult(insertString, token)) return null
+            }
             val activeChunkLattice = if (insertString.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH) {
                 latestChunkLatticeSnapshot?.takeIf {
                     it.input == insertString && it.lattice.hasMultiChunkAmbiguity()
@@ -29993,14 +30030,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidateRerankerInstance?.setCancelRevision(cancelRevision)
     }
 
-    // Toggle input writes the new reading immediately. Keep the previous row visually
-    // continuous only across typing in the same preedit, including よ → ょ at the end.
-    private fun continuesReadingRow(next: CandidateRefreshRequest): Boolean {
-        val previous = candidateRefreshRequests.value
+    // Only extend the same preedit. A final kana can also change in place (よ → ょ).
+    private fun continuesReading(previous: CandidateRefreshRequest, next: CandidateRefreshRequest): Boolean {
         if (previous.sessionId != next.sessionId || previous.flag != CandidateShowFlag.Updating ||
-            previous.input.isEmpty() || isLiveConversionEnable != true || isFlickOnlyMode == true ||
-            staleCandidatesAwaitingEditorBoundaryRefresh ||
-            (currentCandidateStripInput != previous.input && pendingReadingRow !== previous)
+            previous.input.isEmpty() || isLiveConversionEnable != true ||
+            staleCandidatesAwaitingEditorBoundaryRefresh
         ) return false
         val old = previous.input
         val input = next.input
@@ -30023,7 +30057,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         failedCandidateRefreshRevision = -1L
         cancelPrelaunchedCoreQuery()
         candidateRefreshCoordinator.request(input = input, flag = flag) { req ->
-            if (typing) pendingReadingRow = req.takeIf { continuesReadingRow(it) }
+            val previous = candidateRefreshRequests.value
+            val continuing = typing && continuesReading(previous, req)
+            pendingReadingRow = req.takeIf {
+                continuing && isFlickOnlyMode != true &&
+                    (currentCandidateStripInput == previous.input || pendingReadingRow === previous)
+            }
+            // collectLatest cancels the old ranking pass. If typing overtook it, don't
+            // make the next editor write wait for another full pass that may never finish.
+            overlappingLiveRequest = req.takeIf {
+                continuing && isFlickOnlyMode == true &&
+                    (deferredLiveComposingInput == previous.input || overlappingLiveRequest === previous)
+            }
             FlickLatencyTelemetry.lastRequestInput = input
             FlickLatencyTelemetry.lastRequestPublishedNs = req.publishedAtNanos
             propagateCancelRevision(req.cancelRevision)

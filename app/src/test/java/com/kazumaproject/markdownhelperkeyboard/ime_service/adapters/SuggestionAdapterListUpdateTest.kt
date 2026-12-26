@@ -306,6 +306,25 @@ class SuggestionAdapterListUpdateTest {
     }
 
     @Test
+    fun rerankingCancelsOnlyPressesWhoseCandidateChanged() {
+        for (duration in listOf(25L, ViewConfiguration.getLongPressTimeout() + 100L)) {
+            withAttachedStrip { adapter, list ->
+                val actions = mutableListOf<String>()
+                adapter.setOnItemClickListener { item, _ -> actions += item.string }
+                adapter.setOnItemLongClickListener { item, _ -> actions += "hold ${item.string}" }
+                fun results(vararg texts: String) = CandidateStripContent.Candidates(texts.map(::candidate))
+                adapter.submitStrip(results("今日", "京"))
+                list.firstItemAfterFrame()
+                list.pressFirst(duration) { adapter.submitStrip(results("京", "今日")) }
+                assertTrue(actions.isEmpty())
+                list.firstItemAfterFrame()
+                list.pressFirst(duration) { adapter.submitStrip(results("京", "教室")) }
+                assertEquals(listOf(if (duration == 25L) "京" else "hold 京"), actions)
+            }
+        }
+    }
+
+    @Test
     fun aReusedCandidateCannotInheritAnEarlierPressOrLongPress() {
         withAttachedStrip { adapter, list ->
             val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS))
