@@ -1,5 +1,6 @@
 package com.kazumaproject.tenkey.extensions
 
+import android.os.Build
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.RelativeSizeSpan
@@ -128,8 +129,13 @@ private fun japanesePunctuationLabel(): SpannableString =
     }
 
 private fun AppCompatButton.prepareLabelLayout(maxLabelLines: Int) {
-    isSingleLine = maxLabelLines == 1
-    maxLines = maxLabelLines
+    // Restoring a tap calls setSingleLine(true) even for an unchanged key. Its
+    // setLines(1) requests a layout of the whole keyboard on every release.
+    val singleLine = maxLabelLines == 1
+    if (!singleLine || Build.VERSION.SDK_INT < 29 || !isSingleLine || minLines != 1 || maxLines != 1) {
+        isSingleLine = singleLine
+        maxLines = maxLabelLines
+    }
     gravity = Gravity.CENTER
     setLineSpacing(0f, 1f)
 }
@@ -166,7 +172,7 @@ fun AppCompatButton.setTenKeyTextJapanese(
             )
         }
     }
-    text = when (keyId) {
+    val label = when (keyId) {
         R.id.key_1 -> context.getString(com.kazumaproject.core.R.string.string_あ)
         R.id.key_2 -> context.getString(com.kazumaproject.core.R.string.string_か)
         R.id.key_3 -> context.getString(com.kazumaproject.core.R.string.string_さ)
@@ -180,6 +186,7 @@ fun AppCompatButton.setTenKeyTextJapanese(
         R.id.key_12 -> japanesePunctuationLabel()
         else -> ""
     }
+    if (label !is String || text != label) text = label
 }
 
 fun AppCompatButton.setTenKeyTextJapaneseWithFlickGuide(

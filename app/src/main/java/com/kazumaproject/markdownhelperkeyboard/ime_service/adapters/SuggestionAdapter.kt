@@ -464,6 +464,14 @@ class SuggestionAdapter internal constructor(
         private var touchStart = 0L
         private var touchedView: View? = null
 
+        fun pressedCandidateChanged(strip: RecyclerView, items: List<SuggestionDisplayItem>): Boolean {
+            val view = touchedView?.takeIf { it.parent === strip } ?: return false
+            val holder = strip.getChildViewHolder(view) as? SuggestionViewHolder ?: return false
+            val pressed = holder.boundCandidate ?: return false
+            val next = items.getOrNull(holder.bindingAdapterPosition)
+            return (next as? SuggestionDisplayItem.CandidateItem)?.candidate != pressed
+        }
+
         fun cancelPress() {
             if (highlightedPosition == RecyclerView.NO_POSITION) touchedView?.isPressed = false
             touchedView = null
@@ -1060,6 +1068,8 @@ class SuggestionAdapter internal constructor(
         inlineSuggestionState: InlineSuggestionStripState,
         commitInitialCandidates: Boolean = false,
         coalesceToolbarTransitions: Boolean = false,
+        liveComposingText: String? = null,
+        keepRowWhileTyping: Boolean = false,
     ) {
         val layoutModeChanged =
             CandidateStripLayoutPolicy.shouldUseLinearHorizontalLayout(currentContent) !=
@@ -1080,6 +1090,8 @@ class SuggestionAdapter internal constructor(
             inlineSuggestionState = inlineSuggestionState,
             commitInitialCandidates = commitInitialCandidates,
             coalesceToolbarTransitions = coalesceToolbarTransitions,
+            liveComposingText = liveComposingText,
+            keepRowWhileTyping = keepRowWhileTyping,
             onCommitted = if (
                 layoutModeChanged ||
                 candidateSuggestions != nextCandidates ||
@@ -1098,6 +1110,8 @@ class SuggestionAdapter internal constructor(
         inlineSuggestionState: InlineSuggestionStripState = this.inlineSuggestionStripState,
         commitInitialCandidates: Boolean = false,
         coalesceToolbarTransitions: Boolean = false,
+        liveComposingText: String? = null,
+        keepRowWhileTyping: Boolean = false,
         onCommitted: (() -> Unit)?,
     ) {
         traceDebugSection("SuggestionAdapter.submitContent") {
@@ -1105,18 +1119,32 @@ class SuggestionAdapter internal constructor(
                 currentContent == content &&
                 inlineSuggestionStripState == inlineSuggestionState
             ) {
+                if (showingRetainedCandidates &&
+                    (!coalesceToolbarTransitions || commitInitialCandidates ||
+                        !canBatchStripUpdates() || !canKeepRow(liveComposingText, keepRowWhileTyping))
+                ) {
+                    onComposingTextWritten()
+                }
                 if (!coalesceToolbarTransitions || commitInitialCandidates) flushStripFrame()
                 return
             }
             val previousInlineViews = inlineSuggestionStripState.views
-            val coalesce = coalesceToolbarTransitions && !commitInitialCandidates &&
+            val canBatch = coalesceToolbarTransitions && !commitInitialCandidates &&
                 previousInlineViews.isEmpty() && inlineSuggestionState.views.isEmpty() &&
-                isPlainToolbarTransition(currentContent, content) && canBatchStripUpdates()
-            if (coalesce || pendingStripCommit != null) {
+                canBatchStripUpdates()
+            val coalesce = canBatch && isPlainToolbarTransition(currentContent, content)
+            // Only retain the rendered items. The list used for actions is cleared below.
+            val keepRow = canBatch && currentContent is CandidateStripContent.Candidates &&
+                content is CandidateStripContent.AwaitingCandidates && content.inlineSuggestionToggle == null &&
+                canKeepRow(liveComposingText, keepRowWhileTyping)
+            if (coalesce || keepRow || showingRetainedCandidates || pendingStripCommit != null) {
                 invalidateStripPresses()
             } else if (currentContent is CandidateStripContent.AwaitingCandidates ||
                 content is CandidateStripContent.AwaitingCandidates
             ) stripTransition++
+            // The next keystroke can arrive before the frame containing the last
+            // editor write. Let that frame draw its matching list, but immediately
+            // revoke every action on it, including Space and accessibility clicks.
             currentContent = content
             inlineSuggestionStripState = inlineSuggestionState
             if (previousInlineViews.isNotEmpty()) {
@@ -1129,9 +1157,30 @@ class SuggestionAdapter internal constructor(
                 }
             }
             candidateSuggestions = content.candidatesForClicks()
+            if (keepRow) return
             if (!coalesce) updateInlineSuggestionRecyclerViews()
             rebuildDisplayItems(onCommitted, coalesce)
         }
+    }
+
+    private fun submittedFirstCandidate(): String? =
+        (lastSubmittedDisplayItems.firstOrNull() as? SuggestionDisplayItem.CandidateItem)?.candidate?.string
+
+    private fun canKeepRow(liveText: String?, keepRowWhileTyping: Boolean): Boolean {
+        val first = submittedFirstCandidate() ?: return false
+        if (!keepRowWhileTyping && (liveText.isNullOrEmpty() || liveText != first)) return false
+        val strip = attachedRecyclerViews.keys.singleOrNull() ?: return false
+        return !strip.canScrollTowardStart()
+    }
+
+    internal val showingRetainedCandidates: Boolean
+        get() = currentContent is CandidateStripContent.AwaitingCandidates && submittedFirstCandidate() != null
+
+    // A new editor write supersedes the visible row even if conversion has no
+    // result yet. A real list submitted in this frame replaces the toolbar as usual.
+    internal fun onComposingTextWritten() {
+        if (!showingRetainedCandidates) return
+        rebuildDisplayItems({ onListUpdated?.invoke() }, coalesce = canBatchStripUpdates())
     }
 
     private fun invalidateStripPresses() {
@@ -1200,9 +1249,18 @@ class SuggestionAdapter internal constructor(
             // list. Comparing against it can drop A in a rapid A -> B -> A transition while the
             // diff for B is still pending, allowing the stale B result to become visible.
             if (lastSubmittedDisplayItems == newItems) {
+                // A retained row can be scrolled while waiting for the same results to return.
+                if (currentContent is CandidateStripContent.Candidates && syncDisplayItems == lastSubmittedDisplayItems) {
+                    notifyIfScrolled(onCommitted)
+                }
                 // Ending composition can replace waiting with an identical idle shortcut row.
                 if (!coalesce) flushStripFrame()
                 return@measureDebugSection
+            }
+            // Ranking can replace a candidate under a finger without passing through
+            // AwaitingCandidates. Cancel that gesture before its holder is rebound.
+            if (stripTouchGuards.any { (strip, guard) -> guard.pressedCandidateChanged(strip, newItems) }) {
+                invalidateStripPresses()
             }
             lastSubmittedDisplayItems = newItems
 
@@ -1247,6 +1305,12 @@ class SuggestionAdapter internal constructor(
         }
     }
 
+    private fun notifyIfScrolled(onCommitted: (() -> Unit)?) {
+        if (onCommitted == null) return
+        val strip = attachedRecyclerViews.keys.singleOrNull() ?: return
+        if (strip.canScrollTowardStart()) onCommitted()
+    }
+
     private fun commitSyncItems(
         newItems: List<SuggestionDisplayItem>,
         signature: StartAnchorSignature?,
@@ -1256,8 +1320,7 @@ class SuggestionAdapter internal constructor(
         val previous = syncDisplayItems
         if (previous == newItems) {
             // Keep a scrolled strip's return-to-start behavior without relaying out an unchanged row.
-            val strip = attachedRecyclerViews.keys.singleOrNull() ?: return
-            if (strip.canScrollTowardStart()) onCommitted?.invoke()
+            notifyIfScrolled(onCommitted)
             return
         }
         if (previous != null) {
@@ -1957,7 +2020,12 @@ class SuggestionAdapter internal constructor(
 
             VIEW_TYPE_SUGGESTION -> {
                 val suggestionHolder = holder as SuggestionViewHolder
-                suggestionHolder.boundCandidate = (item as? SuggestionDisplayItem.CandidateItem)?.candidate
+                val nextCandidate = (item as? SuggestionDisplayItem.CandidateItem)?.candidate
+                if (suggestionHolder.boundCandidate != null && suggestionHolder.boundCandidate != nextCandidate) {
+                    // ACTION_UP can post performClick for execution after this rebind.
+                    suggestionHolder.itemView.cancelPendingInputEvents()
+                }
+                suggestionHolder.boundCandidate = nextCandidate
                 when (item) {
                     is SuggestionDisplayItem.CandidateItem -> onBindSuggestionViewHolder(
                         suggestionHolder,
@@ -2301,7 +2369,11 @@ class SuggestionAdapter internal constructor(
             recyclerView.paddingRight,
             recyclerView.paddingBottom,
         )
-        val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        val layoutListener = View.OnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) {
+                val first = recyclerView.getChildAt(0) as? CandidateReadingLayout
+                if (first?.fitFirstCandidate == true) first.requestLayout()
+            }
             updateInlineSuggestionClipBounds(recyclerView)
         }
         recyclerViewLayoutListeners[recyclerView] = layoutListener
@@ -2310,6 +2382,7 @@ class SuggestionAdapter internal constructor(
     }
 
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        onComposingTextWritten()
         flushStripFrame()
         CandidateReadingViewport.release(recyclerView)
         stripTouchGuards.remove(recyclerView)?.let(recyclerView::removeOnItemTouchListener)
@@ -2902,11 +2975,11 @@ class SuggestionAdapter internal constructor(
             isHighlighted = item.candidateIndex == highlightedPosition,
         )
         holder.itemView.setOnClickListener {
-            if (lastSubmittedDisplayItems.none { it == item }) return@setOnClickListener
+            if (showingRetainedCandidates || item !in lastSubmittedDisplayItems) return@setOnClickListener
             onItemClickListener?.invoke(item.candidate, item.candidateIndex)
         }
         holder.itemView.setOnLongClickListener {
-            if (lastSubmittedDisplayItems.none { it == item }) return@setOnLongClickListener true
+            if (showingRetainedCandidates || item !in lastSubmittedDisplayItems) return@setOnLongClickListener true
             onItemLongClickListener?.invoke(item.candidate, item.candidateIndex)
             true
         }
@@ -2942,6 +3015,9 @@ class SuggestionAdapter internal constructor(
         applyCandidateItemBackground(holder.itemView)
         val formulaPresentation = suggestion.presentation
         val isFormula = formulaPresentation != null
+        (holder.itemView as? CandidateReadingLayout)?.fitFirstCandidate =
+            allowYomi && position == 0 && !isFormula && floatingPanelWidth == 0 && !sideCandidateVerticalText &&
+                suggestion.string.any { it in 'ぁ'..'ヿ' || it in '一'..'鿿' }
         val paddingLength = if (floatingPanelWidth > 0) 0 else when {
             position == 0 -> 4
             suggestion.string.length == 1 -> 4
