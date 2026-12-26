@@ -143,6 +143,18 @@ class ZeroQueryCategoryCommitTest {
 
     @Test
     @Config(sdk = [30, 35])
+    fun movingAfterAShorterCommitCanReturnToTheOriginalSelection() =
+        withStation(composing = true, suffix = "病院") { service, _, connection, _, candidates, tap ->
+            // The composing range disappeared, but the new caret is back at the old offset.
+            connection.setSelection(5, 5)
+            service.onUpdateSelection(5, 5, 5, 5, -1, -1)
+            tap(candidates[1])
+            assertEquals("渋谷駅病院", connection.editable.toString())
+            assertNull(ReflectionHelpers.getField<ZeroQueryContext?>(service, "activeZeroQueryContext"))
+        }
+
+    @Test
+    @Config(sdk = [30, 35])
     fun movingBeyondTheChainWhileBothCommitsAreUnreportedDiscardsItsCandidate() =
         withStation(suffix = "病院") { service, _, connection, _, candidates, tap ->
             tap(candidates[2])
@@ -157,8 +169,8 @@ class ZeroQueryCategoryCommitTest {
     @Test
     @Config(sdk = [30, 35])
     fun movingBackToTheNounIsNotALateCommitEcho() {
-        for (coalesced in listOf(false, true)) {
-            withStation(composing = true) { service, _, connection, _, candidates, tap ->
+        for (blind in listOf(false, true)) for (coalesced in listOf(false, true)) {
+            withStation(blind = blind, composing = true) { service, _, connection, _, candidates, tap ->
                 tap(candidates[2])
                 awaitLookup(service)
                 val next = ReflectionHelpers.getField<List<Candidate>>(service, "zeroQueryCandidates").first()
@@ -175,8 +187,8 @@ class ZeroQueryCategoryCommitTest {
     @Config(sdk = [30, 35])
     fun shorteningThenChainingKeepsTheCurrentCandidateAcrossDelayedEchoes() {
         // しぶやえき (5) → 渋谷駅 (3) → 渋谷駅に (4) or 渋谷駅まで (5).
-        fun verifyChain(particle: String, vararg echoes: Pair<Int, Int>) =
-            withStation(composing = true) { service, _, connection, _, candidates, tap ->
+        fun verifyChain(particle: String, vararg echoes: Pair<Int, Int>, blind: Boolean = false) =
+            withStation(blind = blind, composing = true) { service, _, connection, _, candidates, tap ->
                 tap(candidates.single { it.string == particle })
                 awaitLookup(service)
                 val next = ReflectionHelpers.getField<List<Candidate>>(service, "zeroQueryCandidates").first()
@@ -190,7 +202,23 @@ class ZeroQueryCategoryCommitTest {
         verifyChain("に", 3 to 4, 5 to 3)
         verifyChain("に", 5 to 4)
         verifyChain("まで", 5 to 3, 3 to 5)
+        verifyChain("に", 5 to 3, 3 to 4, blind = true)
+        verifyChain("に", 3 to 4, 5 to 3, blind = true)
+        verifyChain("に", 5 to 4, blind = true)
     }
+
+    @Test
+    @Config(sdk = [30, 35])
+    fun blindEditorCanCoalesceTwoInsertionsWithoutAComposingRange() =
+        withStation(blind = true) { service, _, connection, _, candidates, tap ->
+            tap(candidates[2])
+            awaitLookup(service)
+            val next = ReflectionHelpers.getField<List<Candidate>>(service, "zeroQueryCandidates").first()
+            service.onUpdateSelection(0, 0, 4, 4, -1, -1)
+            tap(next)
+            assertEquals("渋谷駅に" + next.commitText, connection.editable.toString())
+            awaitLookup(service)
+        }
 
     @Test
     @Config(sdk = [30, 35])

@@ -2603,7 +2603,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
 
-        val cursorMoved = oldSelStart != newSelStart || oldSelEnd != newSelEnd
+        // Replacing a longer preedit can hide a move back to the old selection offset.
+        val cursorMoved = oldSelStart != newSelStart || oldSelEnd != newSelEnd ||
+            (zeroQueryObservedEnd != null && newSelStart != zeroQueryObservedEnd)
         if (editorTextSelected || newSelStart != newSelEnd || cursorMoved) {
             clearZeroQueryCommittedContext()
         }
@@ -2620,14 +2622,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun isZeroQueryCommitEcho(oldStart: Int, oldEnd: Int, newStart: Int): Boolean {
         val end = zeroQueryObservedEnd
-        if (oldStart == newStart || newStart == end) return true
+        if (newStart == end) return true
         val key = activeZeroQueryTriggerKey
         if (end != null) {
             // Android may combine a commit and a cursor move in one notification.
             // Only the previous end of a chained commit can also be a valid echo,
             // even when the conversion shortened the preedit or the echoes arrive reversed.
             if (zeroQueryChainDepth == 0 || key == null || newStart != end - key.length) return false
-        } else if (oldStart < 0) return true
+        } else if (oldStart < 0 || oldStart == newStart) return true
 
         // A delayed first echo and a real move back to the noun report the same end.
         // Recheck the suffix for that ambiguity and for editors without an absolute end.
@@ -2648,8 +2650,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 currentInputConnection?.getTextBeforeCursor(suffix.length, 0)?.toString()
             }.getOrNull()
             if (!before.isNullOrEmpty()) return before.endsWith(suffix)
-            // A blind editor cannot verify the suffix. Accept only the insertion delta.
-            return newStart - minOf(oldStart, oldEnd) == key.length
+            // The noun echo can arrive last. A move from the final caret back to the
+            // noun starts at end, unlike the delayed replacement of the preedit.
+            if (end != null) return oldStart >= 0 && oldStart != end && oldStart != newStart
+            // Without either text or an absolute end, match a single insertion or
+            // the combined length of two still-unreported commits.
+            val delta = newStart - minOf(oldStart, oldEnd)
+            return delta == key.length ||
+                (zeroQuerySelectionUpdateSuppressCount > 1 && zeroQueryChainDepth > 0 &&
+                    delta - key.length == activeZeroQueryPreviousKey?.length)
         }
         return newStart >= oldStart
     }
@@ -2666,6 +2675,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val categoryOnly = candidate.string in zeroQueryCategoryOnly
         val nextChainDepth = zeroQueryChainDepth + 1
         val unconsumedSuppressCount = zeroQuerySelectionUpdateSuppressCount
+        val previousEnd = zeroQueryObservedEnd
         val committedText = candidate.commitText
         committingZeroQuery = true
         val committed = try {
@@ -2683,6 +2693,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             clearZeroQueryCommittedContext()
             clearZeroQueryAllState(refresh = false)
             return
+        }
+
+        // Two commits can be reported together. Keep the absolute end even when the
+        // editor supplies no surrounding text and conversion changed the reading length.
+        if (previousEnd != null && previousEnd <= Int.MAX_VALUE - committedText.length) {
+            zeroQueryObservedEnd = previousEnd + committedText.length
         }
 
         if (categoryOnly) {
