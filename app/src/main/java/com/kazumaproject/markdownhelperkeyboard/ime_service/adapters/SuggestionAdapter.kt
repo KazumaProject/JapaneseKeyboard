@@ -635,10 +635,14 @@ class SuggestionAdapter internal constructor(
         onZeroQueryCandidateClickListener = { a -> source.onZeroQueryCandidateClickListener?.invoke(a) }
         onZeroQueryCloseClickListener = { source.onZeroQueryCloseClickListener?.invoke() }
         onShowSoftKeyboardClick = { source.onShowSoftKeyboardClick?.invoke() }
+        mirrorSplitRowFrom(source)
+        updateHighlightPosition(source.highlightedPosition)
+    }
+
+    internal fun mirrorSplitRowFrom(source: SuggestionAdapter) {
         val content = if (source.currentContent is CandidateStripContent.CustomLayoutPicker)
             CandidateStripContent.Empty else source.currentContent
-        submitContent(content, InlineSuggestionStripState())
-        updateHighlightPosition(source.highlightedPosition)
+        submitContent(content, InlineSuggestionStripState(), keepRowWhileTyping = source.showingRetainedCandidates)
     }
 
     fun setOnItemClickListener(onItemClick: (Candidate, Int) -> Unit) {
@@ -1121,7 +1125,7 @@ class SuggestionAdapter internal constructor(
             ) {
                 if (showingRetainedCandidates) {
                     val keepExisting = !commitInitialCandidates &&
-                        inlineSuggestionState.views.isEmpty() &&
+                        !isInlineSuggestionStripShown() &&
                         if (keepRowWhileTyping) {
                             canRetainCandidateStrip() && canKeepRow(liveComposingText, keepRowWhileTyping = true)
                         } else {
@@ -1142,8 +1146,9 @@ class SuggestionAdapter internal constructor(
                 previousInlineViews.isEmpty() && inlineSuggestionState.views.isEmpty() &&
                 canBatchStripUpdates()
             val coalesce = canBatch && isPlainToolbarTransition(currentContent, content)
+            // Autofill keeps its views while the user has switched back to normal candidates.
             val canRetainRow = !commitInitialCandidates &&
-                previousInlineViews.isEmpty() && inlineSuggestionState.views.isEmpty() &&
+                !isInlineSuggestionStripShown() && !inlineSuggestionState.showInlineSuggestions &&
                 if (keepRowWhileTyping) canRetainCandidateStrip() else canBatch
             val previousToggle = when (val previous = currentContent) {
                 is CandidateStripContent.Candidates -> previous.inlineSuggestionToggle

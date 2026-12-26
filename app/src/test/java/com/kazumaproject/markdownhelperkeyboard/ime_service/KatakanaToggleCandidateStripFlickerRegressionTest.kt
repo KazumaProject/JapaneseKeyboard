@@ -10,11 +10,13 @@ import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.inline.InlineContentView
 import androidx.core.view.isVisible
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.GridLayoutManager
@@ -42,7 +44,11 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.Ge
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.KeyboardGeometryPreference
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.KeyboardGeometryPreferences
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
+import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitKeyboardController
+import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitKeyboardSelection
+import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitSlot
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
+import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import kotlinx.coroutines.CoroutineScope
@@ -557,6 +563,114 @@ class KatakanaToggleCandidateStripFlickerRegressionTest {
             assertEquals("きょう", inputFlow(harness.service).value)
             assertEquals("きょう", harness.editText.text.toString())
             assertShowingRetainedCandidatesWithoutShortcuts(harness, button, "equal-value dedup")
+        }
+    }
+
+    @Test
+    fun hiddenAutofillViewsAllowRepeatedTogglesUntilReturningToInlineSuggestions() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val h = createHarness(controller.get(), liveConversion = false)
+            val inline = ReflectionHelpers.callConstructor(
+                InlineContentView::class.java, ClassParameter.from(Context::class.java, controller.get()),
+            )
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                h.service, "renderInlineSuggestionViews", ClassParameter.from(List::class.java, listOf(inline)),
+            )
+            assertTrue(h.adapter.isInlineSuggestionStripShown())
+            ReflectionHelpers.callInstanceMethod<Unit>(h.service, "toggleInlineSuggestionSurface")
+            inputFlow(h.service).value = "てすと"
+            publishCandidates(h.service, "てすと", "テスト", "てすと")
+            layoutHost(h.container)
+
+            triggerToggleKatakana(h.service)
+            assertTrue(h.adapter.showingRetainedCandidates)
+            triggerToggleKatakana(h.service)
+            layoutHost(h.container)
+            assertEquals(SuggestionAdapter.VIEW_TYPE_INLINE_TOGGLE, h.adapter.getItemViewType(0))
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, h.adapter.getItemViewType(1))
+            assertTrue(h.adapter.showingRetainedCandidates)
+            assertTrue(h.mainBinding.suggestionVisibility.isVisible)
+            assertFalse(h.mainBinding.suggestionVisibility.isEnabled)
+
+            ReflectionHelpers.callInstanceMethod<Unit>(h.service, "toggleInlineSuggestionSurface")
+            assertTrue(h.adapter.isInlineSuggestionStripShown())
+            assertFalse(h.adapter.showingRetainedCandidates)
+        }
+    }
+
+    @Test
+    fun independentSplitPanesRejectStaleTapsAndKeepTheRowWhenHighlightClearingIsQueued() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val h = createHarness(controller.get(), liveConversion = false)
+            val service = h.service
+            val context = h.mainBinding.root.context
+            ReflectionHelpers.setField(service, "isKeyboardFloatingMode", true)
+            ReflectionHelpers.setField(service, "splitController", mock(SplitKeyboardController::class.java))
+            val inputs = ReflectionHelpers.getField<MutableMap<SplitSlot, Any>>(service, "splitInputs")
+            val constructor = Class.forName(IMEService::class.java.name + "\$SplitInputState")
+                .declaredConstructors.single { it.parameterTypes.last().name.endsWith("DefaultConstructorMarker") }
+                .apply { isAccessible = true }
+            val strips = SplitSlot.entries.map { slot ->
+                val binding = FloatingKeyboardLayoutBinding.inflate(LayoutInflater.from(context))
+                val pane = SuggestionAdapter()
+                val args = constructor.parameterTypes.map<Class<*>, Any?> {
+                    when (it) {
+                        Boolean::class.javaPrimitiveType -> false
+                        Int::class.javaPrimitiveType -> 0
+                        else -> null
+                    }
+                }.toTypedArray()
+                arrayOf(slot, SplitKeyboardSelection(KeyboardType.SUMIRE), binding, pane,
+                    TenKeyQWERTYMode.Sumire, InputMode.ModeJapanese, false).copyInto(args)
+                args[args.lastIndex - 1] = -128 // Use defaults after the seven required arguments.
+                inputs[slot] = constructor.newInstance(*args)
+                binding.suggestionRecyclerView.apply {
+                    (parent as ViewGroup).removeView(this)
+                    layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+                    adapter = pane
+                    itemAnimator = null
+                    h.container.addView(this, FrameLayout.LayoutParams(530, 180).apply { leftMargin = slot.ordinal * 540 })
+                    cleanupActions.add {
+                        adapter = null
+                        pane.release()
+                    }
+                }
+            }
+            val actions = mutableListOf<String>()
+            h.adapter.setOnItemClickListener { item, _ -> actions.add(item.string) }
+            h.adapter.setOnItemLongClickListener { item, _ -> actions.add(item.string) }
+            inputFlow(service).value = "きょう"
+            publishCandidates(service, "きょう", "今日", "京")
+            ReflectionHelpers.callInstanceMethod<Unit>(service, "scheduleSplitCandidates")
+            layoutHost(h.container)
+
+            fun assertReadOnly() {
+                strips.forEach { strip ->
+                    val pane = strip.adapter as SuggestionAdapter
+                    assertTrue(pane.suggestions.isEmpty())
+                    assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, pane.getItemViewType(0))
+                    val view = requireNotNull(strip.findViewHolderForAdapterPosition(0)).itemView
+                    view.performClick()
+                    view.performLongClick()
+                }
+                assertTrue(actions.isEmpty())
+            }
+            triggerToggleKatakana(service)
+            assertReadOnly()
+            // An identical result list does not produce a RecyclerView diff.
+            publishCandidates(service, "キョウ", "今日", "京")
+            layoutHost(h.container)
+            strips.forEach { requireNotNull(it.findViewHolderForAdapterPosition(0)).itemView.performClick() }
+            assertEquals(listOf("今日", "今日"), actions)
+            actions.clear()
+
+            // Also cover the queued mirror refresh from clearing an active conversion highlight.
+            ReflectionHelpers.getField<AtomicBoolean>(service, "isHenkan").set(true)
+            h.adapter.updateHighlightPosition(0)
+            triggerToggleKatakana(service)
+            ReflectionHelpers.callInstanceMethod<Unit>(service, "scheduleSplitCandidates")
+            layoutHost(h.container)
+            assertReadOnly()
         }
     }
 

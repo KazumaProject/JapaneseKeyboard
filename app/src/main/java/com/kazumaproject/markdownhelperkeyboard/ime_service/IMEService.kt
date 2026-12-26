@@ -1898,7 +1898,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             isPendingReadingRow(inputString.value)
         val retainingCandidateRow = keepRowWhileTyping &&
             !commitInitialCandidates &&
-            inlineSuggestionState.views.isEmpty() &&
+            !inlineSuggestionStripShown &&
             (previousContent is CandidateStripContent.Candidates ||
                 suggestionAdapter?.showingRetainedCandidates == true)
         if (floatingCandidateSurfaceActive) {
@@ -1931,6 +1931,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 !wasDockedGeometryAttached && splitController == null && !isFullCandidateViewVisible() &&
                 !resetCandidateTabSelection && !isHenkan.get() && suggestionClickNum == 0,
         )
+        // Holding a row or restoring identical results does not notify the split list observer.
+        // Revoke and restore actions on both panes before the next touch can be dispatched.
+        if (splitController != null) {
+            suggestionAdapter?.let { source ->
+                splitInputs.values.forEach { pane ->
+                    if (pane.adapter.showingRetainedCandidates != source.showingRetainedCandidates) {
+                        pane.adapter.mirrorSplitRowFrom(source)
+                    }
+                }
+            }
+        }
         syncCandidateFullscreenButton(effectiveCandidatesShown, awaitingCandidates)
         refreshGeometryCandidates()
         if (
