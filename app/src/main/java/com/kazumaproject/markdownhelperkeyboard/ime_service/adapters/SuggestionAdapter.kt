@@ -2011,7 +2011,12 @@ class SuggestionAdapter internal constructor(
 
             VIEW_TYPE_SUGGESTION -> {
                 val suggestionHolder = holder as SuggestionViewHolder
-                suggestionHolder.boundCandidate = (item as? SuggestionDisplayItem.CandidateItem)?.candidate
+                val nextCandidate = (item as? SuggestionDisplayItem.CandidateItem)?.candidate
+                if (suggestionHolder.boundCandidate != null && suggestionHolder.boundCandidate != nextCandidate) {
+                    // ACTION_UP can post performClick for execution after this rebind.
+                    suggestionHolder.itemView.cancelPendingInputEvents()
+                }
+                suggestionHolder.boundCandidate = nextCandidate
                 when (item) {
                     is SuggestionDisplayItem.CandidateItem -> onBindSuggestionViewHolder(
                         suggestionHolder,
