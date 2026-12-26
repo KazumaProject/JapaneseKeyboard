@@ -9,8 +9,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.kazumaproject.android.flexbox.FlexDirection
+import com.kazumaproject.android.flexbox.FlexboxLayoutManager
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
@@ -863,6 +866,127 @@ class SuggestionAdapterListUpdateTest {
         assertEquals(listOf("remove 0 4", "insert 0 3"), updates.events)
         assertEquals(0, executor.pendingTaskCount)
         adapter.release()
+    }
+
+    @Test
+    fun keepRowWhileTypingRetainsCandidatesAcrossGridFlexboxSplitAndInlineToggle() {
+        val toolbar = CandidateStripContent.AwaitingCandidates(listOf(ShortcutType.SETTINGS, ShortcutType.EMOJI))
+        val results = CandidateStripContent.Candidates(listOf(candidate("テスト"), candidate("てすと")))
+        val nextResults = CandidateStripContent.Candidates(listOf(candidate("ﾃｽﾄ"), candidate("テスト")))
+
+        // 1. Multi-row GridLayoutManager & floating FlexboxLayoutManager (coalesceToolbarTransitions = false)
+        for (useFlexbox in listOf(false, true)) {
+            Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+                val adapter = SuggestionAdapter()
+                val clicks = mutableListOf<String>()
+                adapter.setOnItemClickListener { item, _ -> clicks.add(item.string) }
+                adapter.setOnItemLongClickListener { item, _ -> clicks.add("hold ${item.string}") }
+                val list = RecyclerView(controller.get()).apply {
+                    layoutManager = if (useFlexbox) {
+                        FlexboxLayoutManager(context).apply { flexDirection = FlexDirection.COLUMN }
+                    } else {
+                        GridLayoutManager(context, 2, GridLayoutManager.HORIZONTAL, false)
+                    }
+                    itemAnimator = null
+                    this.adapter = adapter
+                }
+                controller.get().setContentView(list)
+                try {
+                    adapter.submitContent(results, InlineSuggestionStripState())
+                    list.firstItemAfterFrame()
+
+                    adapter.submitContent(
+                        toolbar,
+                        InlineSuggestionStripState(),
+                        coalesceToolbarTransitions = false,
+                        keepRowWhileTyping = true,
+                    )
+                    assertTrue(adapter.showingRetainedCandidates)
+                    assertTrue(adapter.suggestions.isEmpty())
+                    assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, adapter.getItemViewType(0))
+                    val retained = list.firstItemAfterFrame()
+                    assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, adapter.getItemViewType(0))
+                    retained.performClick()
+                    retained.performLongClick()
+                    assertTrue(clicks.isEmpty())
+
+                    // Repeated awaiting submission during rapid toggle stays retained without flashing shortcuts.
+                    adapter.submitContent(
+                        toolbar,
+                        InlineSuggestionStripState(),
+                        coalesceToolbarTransitions = false,
+                        keepRowWhileTyping = true,
+                    )
+                    list.firstItemAfterFrame()
+                    assertTrue(adapter.showingRetainedCandidates)
+                    assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, adapter.getItemViewType(0))
+
+                    // New candidates replace the retained row cleanly and restore interactions.
+                    adapter.submitContent(nextResults, InlineSuggestionStripState())
+                    val fresh = list.firstItemAfterFrame()
+                    assertFalse(adapter.showingRetainedCandidates)
+                    assertEquals(nextResults.candidates, adapter.suggestions)
+                    fresh.performClick()
+                    assertEquals(listOf("ﾃｽﾄ"), clicks)
+                } finally {
+                    list.adapter = null
+                    adapter.release()
+                }
+            }
+        }
+
+        // 2. Split keyboard (two RecyclerViews sharing the same SuggestionAdapter) & InlineSuggestionToggle compatibility
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val adapter = SuggestionAdapter()
+            val container = FrameLayout(controller.get())
+            val left = RecyclerView(controller.get()).apply {
+                layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+                itemAnimator = null
+                this.adapter = adapter
+            }
+            val right = RecyclerView(controller.get()).apply {
+                layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+                itemAnimator = null
+                this.adapter = adapter
+            }
+            container.addView(left)
+            container.addView(right)
+            controller.get().setContentView(container)
+            try {
+                val toggle = InlineSuggestionToggle("切替")
+                val withToggle = results.copy(inlineSuggestionToggle = toggle)
+                val awaitingWithToggle = toolbar.copy(inlineSuggestionToggle = toggle)
+                adapter.submitContent(withToggle, InlineSuggestionStripState(toggle = toggle))
+                left.firstItemAfterFrame()
+
+                adapter.submitContent(
+                    awaitingWithToggle,
+                    InlineSuggestionStripState(toggle = toggle),
+                    coalesceToolbarTransitions = false,
+                    keepRowWhileTyping = true,
+                )
+                left.firstItemAfterFrame()
+                assertTrue(adapter.showingRetainedCandidates)
+                assertTrue(adapter.suggestions.isEmpty())
+                assertEquals(SuggestionAdapter.VIEW_TYPE_INLINE_TOGGLE, adapter.getItemViewType(0))
+                assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, adapter.getItemViewType(1))
+
+                // Failure (keepRowWhileTyping = false) clears the retained row cleanly.
+                adapter.submitContent(
+                    awaitingWithToggle,
+                    InlineSuggestionStripState(toggle = toggle),
+                    coalesceToolbarTransitions = false,
+                    keepRowWhileTyping = false,
+                )
+                left.firstItemAfterFrame()
+                assertFalse(adapter.showingRetainedCandidates)
+                assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(1))
+            } finally {
+                left.adapter = null
+                right.adapter = null
+                adapter.release()
+            }
+        }
     }
 
     private class UpdateObserver : RecyclerView.AdapterDataObserver() {
