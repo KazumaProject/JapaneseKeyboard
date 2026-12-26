@@ -1885,7 +1885,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 inlineSuggestionStripShownOverride = inlineSuggestionStripShown,
             )
         }
-        suggestionAdapter?.submitContent(content, inlineSuggestionState, commitInitialCandidates)
+        suggestionAdapter?.submitContent(
+            content, inlineSuggestionState, commitInitialCandidates,
+            coalesceToolbarTransitions = isKeyboardFloatingMode != true && !floatingCandidateSurfaceActive &&
+                !wasDockedGeometryAttached && splitController == null && !isFullCandidateViewVisible() &&
+                !resetCandidateTabSelection && !isHenkan.get() && suggestionClickNum == 0,
+        )
         refreshGeometryCandidates()
         if (
             (wasDockedGeometryAttached && dockedGeometryCandidateHost?.attached != true) ||
