@@ -1117,6 +1117,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var currentCandidateStripInput: String? = null
     private var candidatePublishVersion: Long = 0L
     private var pendingReadingRow: CandidateRefreshRequest? = null
+    private data class PendingLiveRanking(
+        val request: CandidateRefreshRequest,
+        val token: CandidateRequestToken,
+        val candidates: List<Candidate>,
+        val fullCandidates: List<Candidate>,
+    )
+    private var pendingLiveRanking: PendingLiveRanking? = null
     private var currentFloatingSuggestionsInput: String? = null
     private var staleCandidatesAwaitingEditorBoundaryRefresh = false
     private var staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
@@ -3158,7 +3165,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val current = backingInputString.value
         // The tail can be cleared or shortened even when the focused input is unchanged.
         customRomajiLiterals.onEdit(current, next, stringInTail.get().length)
-        if (current != next) voiceInputEditObserver.get()?.invoke()
+        if (current != next) {
+            voiceInputEditObserver.get()?.invoke()
+            if (pendingLiveRanking != null) finishInterruptedLiveRanking(current, next)
+        }
     }
 
     private val _inputString: MutableStateFlow<String> = object : MutableStateFlow<String> by backingInputString {
@@ -25765,7 +25775,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     rawInput = displayInput,
                     style = rerankerStyle,
                     chunkLattice = deepQuery.chunkLattice,
-                    timeoutMs = 300L,
                     expectedRevision = deepExpectedRevision,
                 )
             } catch (e: CancellationException) {
@@ -25803,7 +25812,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     style = rerankerStyle,
                     candidates = deepPool,
                     precomputedLmScores = beamResult.finalStepLmScores,
-                    timeoutMs = CandidateReranker.DEFAULT_TIMEOUT_MS,
                     expectedRevision = deepExpectedRevision,
                 )
             } catch (e: CancellationException) {
@@ -26408,6 +26416,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 insertString,
                             )
                             restoreRawComposingTextAfterCandidateFailure(request)
+                        } finally {
+                            if (pendingLiveRanking?.request === request) pendingLiveRanking = null
                         }
                     }
                 }
@@ -27244,6 +27254,57 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return result
     }
 
+    // Keep the filtered conversion private while Nazuna ranks it. If ranking completes,
+    // only its final order is published. Otherwise the next keystroke consumes this
+    // result once, before the input flow advances and cancels the old request.
+    private fun stageLiveRanking(
+        token: CandidateRequestToken,
+        candidates: List<Candidate>,
+        fullCandidates: List<Candidate>,
+        expectedRevision: Long,
+    ) {
+        val request = candidateRefreshRequests.value
+        if (request.cancelRevision != expectedRevision || request.input != token.input ||
+            deferredLiveComposingInput != token.input || isFlickOnlyMode != true ||
+            !shouldApplyCandidateResult(token.input, token) || !canShowPendingToolbar(request)
+        ) return
+        pendingLiveRanking = PendingLiveRanking(request, token, candidates, fullCandidates)
+    }
+
+    private fun finishInterruptedLiveRanking(current: String, next: String) {
+        val pending = pendingLiveRanking ?: return
+        pendingLiveRanking = null
+        val (request, token, candidates, fullCandidates) = pending
+        if (Looper.myLooper() != Looper.getMainLooper() ||
+            request.input != current || !continuesReading(request, next) ||
+            !candidateRefreshCoordinator.isCurrent(request) || !shouldApplyCandidateResult(current, token) ||
+            deferredLiveComposingInput != current || !canShowPendingToolbar(request) ||
+            !shouldDeferComposingForLiveConversion(current) || isFlickOnlyMode != true ||
+            hasHardwareKeyboardConnected == true || henkanPressedWithBunsetsuDetect ||
+            (bunsetsuSeparation == true && bunsetusMultipleDetect) ||
+            zenzEnableStatePreference == true || composingTextArbiter.isPreviewVisible()
+        ) return
+        val top = candidateForAutomaticApplication(current, candidates.firstOrNull()) ?: return
+        if (!canApplyLiveConversionCandidate(top) || top.effectiveLength != current.length) return
+        // Only an interrupted request needs a provisional order. Never feed this
+        // order back into Nazuna or use it to replace a completed result.
+        val previous = liveConversionDisplay
+        val retained = if (previous != null && previous.text == cursorWrittenComposing?.text &&
+            appPreference.candidate_order_override_enable_preference != true
+        ) {
+            continuingLiveCandidate(current, candidates, previous.reading, previous.text, previous.segments)
+                ?.takeIf { it in fullCandidates }
+        } else null
+        publishSuggestionCandidates(
+            current,
+            candidates.withLiveCandidateFirst(retained),
+            fullCandidates.withLiveCandidateFirst(retained),
+        )
+        if (shouldApplyCandidateResult(current, token) && candidateRefreshCoordinator.isCurrent(request)) {
+            applyFirstSuggestion(retained ?: top)
+        }
+    }
+
     private suspend fun updateDisplayedCandidates(
         insertString: String,
         candidates: List<Candidate>,
@@ -27368,8 +27429,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             fullCandidates
         }
 
-        // Deterministic Layer C rerank BEFORE updating the candidate strip so the same
-        // (left, right, reading) always produces the exact same candidate order in ONE single paint.
         // Skip Layer C on short clean standalone words with NO external context (`ろく`, `ろぐ`, `きる`)
         // so dictionary frequency ordering stays 100% deterministic at 0ms.
         val rerankerEligibleForInput = jointRerankerEnabled &&
@@ -27406,9 +27465,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !hasStyleSensitiveTopPair &&
             baseDisplayedCandidates.firstOrNull()?.let { it.correctionMask == 0 } == true
 
-        // Single-paint inline Layer C: run optional fast ChunkLattice beam decode (multi-clause
-        // inputs >= 8 chars) + token-budgeted adaptive Nazuna reranking (default K=16) BEFORE
-        // painting the candidate strip so candidates are painted ONCE with zero post-display shuffle.
+        // Resolve Nazuna before the first paint unless successive inputs interrupted ranking.
         val rerankerMaxK = appPreference.joint_ime_reranker_max_candidates_preference
         val rerankerThreads = appPreference.joint_ime_reranker_threads_preference
         if (jointRerankerEnabled) {
@@ -27423,6 +27480,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !isZeroContextShortClean &&
             candidateReranker.isReady
         ) {
+            if (token != null && expectedRevision != 0L) {
+                withContext(Dispatchers.Main.immediate) {
+                    stageLiveRanking(token, baseDisplayedCandidates, baseFullCandidates, expectedRevision)
+                }
+                if (!shouldApplyCandidateResult(insertString, token)) return null
+            }
             val activeChunkLattice = if (insertString.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH) {
                 latestChunkLatticeSnapshot?.takeIf {
                     it.input == insertString && it.lattice.hasMultiChunkAmbiguity()
@@ -27438,7 +27501,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         rawInput = insertString,
                         style = rerankerStyle,
                         chunkLattice = activeChunkLattice,
-                        timeoutMs = 70L,
                         expectedRevision = expectedRevision,
                     )
                 } catch (e: CancellationException) {
@@ -27453,9 +27515,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else {
                 BunsetsuNazunaBeamDecoder.BeamDecodeResult(emptyList(), 0.0, false)
             }
-            val remainingInlineTimeoutMs = (
-                CandidateReranker.INLINE_TIMEOUT_MS - inlineBeamResult.elapsedMs.toLong()
-            ).coerceAtLeast(40L)
             val basePool = JointCandidatePoolBuilder.buildPool(
                 rawInput = insertString,
                 layerACandidates = baseDisplayedCandidates,
@@ -27476,7 +27535,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             style = rerankerStyle,
                             candidates = basePool,
                             precomputedLmScores = inlineBeamResult.finalStepLmScores,
-                            timeoutMs = remainingInlineTimeoutMs,
                             expectedRevision = expectedRevision,
                         )
                     } catch (e: CancellationException) {
@@ -29993,17 +30051,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidateRerankerInstance?.setCancelRevision(cancelRevision)
     }
 
-    // Toggle input writes the new reading immediately. Keep the previous row visually
-    // continuous only across typing in the same preedit, including よ → ょ at the end.
-    private fun continuesReadingRow(next: CandidateRefreshRequest): Boolean {
-        val previous = candidateRefreshRequests.value
-        if (previous.sessionId != next.sessionId || previous.flag != CandidateShowFlag.Updating ||
-            previous.input.isEmpty() || isLiveConversionEnable != true || isFlickOnlyMode == true ||
-            staleCandidatesAwaitingEditorBoundaryRefresh ||
-            (currentCandidateStripInput != previous.input && pendingReadingRow !== previous)
+    // Only extend the same preedit. A final kana can also change in place (よ → ょ).
+    private fun continuesReading(previous: CandidateRefreshRequest, input: String): Boolean {
+        if (previous.flag != CandidateShowFlag.Updating ||
+            previous.input.isEmpty() || isLiveConversionEnable != true ||
+            staleCandidatesAwaitingEditorBoundaryRefresh
         ) return false
         val old = previous.input
-        val input = next.input
         return (input.length > old.length && input.startsWith(old)) ||
             (input.length == old.length && input != old && input.regionMatches(0, old, 0, old.lastIndex))
     }
@@ -30023,7 +30077,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         failedCandidateRefreshRevision = -1L
         cancelPrelaunchedCoreQuery()
         candidateRefreshCoordinator.request(input = input, flag = flag) { req ->
-            if (typing) pendingReadingRow = req.takeIf { continuesReadingRow(it) }
+            val previous = candidateRefreshRequests.value
+            pendingReadingRow = req.takeIf {
+                typing && isFlickOnlyMode != true && previous.sessionId == req.sessionId &&
+                    continuesReading(previous, input) &&
+                    (currentCandidateStripInput == previous.input || pendingReadingRow === previous)
+            }
             FlickLatencyTelemetry.lastRequestInput = input
             FlickLatencyTelemetry.lastRequestPublishedNs = req.publishedAtNanos
             propagateCancelRevision(req.cancelRevision)
@@ -30540,6 +30599,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
 
+        val segmentRevision = currentConversionCancelRevision()
         val result = queryBunsetsuConversion(targetSegment.reading)
         var candidates = result.candidates
         if (CandidateRerankerProvider.isSupported &&
@@ -30573,7 +30633,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             rawInput = targetSegment.reading,
                             style = style,
                             candidates = pool,
-                            timeoutMs = CandidateReranker.INLINE_TIMEOUT_MS,
+                            expectedRevision = segmentRevision,
                         )
                     }.getOrNull()
                 if (!reranked.isNullOrEmpty()) {
@@ -31877,8 +31937,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 backend = conversionBackend,
                                 editorMutationRevision = editorMutationRevision.current(),
                             )
+                            val expectedRevision = currentConversionCancelRevision()
                             scope.launch {
-                                setCandidatesForMode(input, mainView, mode, token)
+                                setCandidatesForMode(input, mainView, mode, token, expectedRevision)
                                 if (expandedGeometrySideActive) scheduleExpandedSideCandidateFirstRow()
                                 else hideFirstRowCandidatesInFullScreen(mainView)
                             }
@@ -37536,7 +37597,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView: MainLayoutBinding,
         mode: CandidateQueryMode,
         token: CandidateRequestToken,
-        expectedRevision: Long = 0L,
+        expectedRevision: Long,
     ) {
         if (
             mode != CandidateQueryMode.EISUKANA &&

@@ -464,6 +464,14 @@ class SuggestionAdapter internal constructor(
         private var touchStart = 0L
         private var touchedView: View? = null
 
+        fun pressedCandidateChanged(strip: RecyclerView, items: List<SuggestionDisplayItem>): Boolean {
+            val view = touchedView?.takeIf { it.parent === strip } ?: return false
+            val holder = strip.getChildViewHolder(view) as? SuggestionViewHolder ?: return false
+            val pressed = holder.boundCandidate ?: return false
+            val next = items.getOrNull(holder.bindingAdapterPosition)
+            return (next as? SuggestionDisplayItem.CandidateItem)?.candidate != pressed
+        }
+
         fun cancelPress() {
             if (highlightedPosition == RecyclerView.NO_POSITION) touchedView?.isPressed = false
             touchedView = null
@@ -1249,6 +1257,11 @@ class SuggestionAdapter internal constructor(
                 if (!coalesce) flushStripFrame()
                 return@measureDebugSection
             }
+            // Ranking can replace a candidate under a finger without passing through
+            // AwaitingCandidates. Cancel that gesture before its holder is rebound.
+            if (stripTouchGuards.any { (strip, guard) -> guard.pressedCandidateChanged(strip, newItems) }) {
+                invalidateStripPresses()
+            }
             lastSubmittedDisplayItems = newItems
 
             val newStartAnchorSignature = startAnchorSignatureFor(newItems)
@@ -2007,7 +2020,12 @@ class SuggestionAdapter internal constructor(
 
             VIEW_TYPE_SUGGESTION -> {
                 val suggestionHolder = holder as SuggestionViewHolder
-                suggestionHolder.boundCandidate = (item as? SuggestionDisplayItem.CandidateItem)?.candidate
+                val nextCandidate = (item as? SuggestionDisplayItem.CandidateItem)?.candidate
+                if (suggestionHolder.boundCandidate != null && suggestionHolder.boundCandidate != nextCandidate) {
+                    // ACTION_UP can post performClick for execution after this rebind.
+                    suggestionHolder.itemView.cancelPendingInputEvents()
+                }
+                suggestionHolder.boundCandidate = nextCandidate
                 when (item) {
                     is SuggestionDisplayItem.CandidateItem -> onBindSuggestionViewHolder(
                         suggestionHolder,
@@ -2351,7 +2369,11 @@ class SuggestionAdapter internal constructor(
             recyclerView.paddingRight,
             recyclerView.paddingBottom,
         )
-        val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        val layoutListener = View.OnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) {
+                val first = recyclerView.getChildAt(0) as? CandidateReadingLayout
+                if (first?.fitFirstCandidate == true) first.requestLayout()
+            }
             updateInlineSuggestionClipBounds(recyclerView)
         }
         recyclerViewLayoutListeners[recyclerView] = layoutListener
@@ -2993,6 +3015,9 @@ class SuggestionAdapter internal constructor(
         applyCandidateItemBackground(holder.itemView)
         val formulaPresentation = suggestion.presentation
         val isFormula = formulaPresentation != null
+        (holder.itemView as? CandidateReadingLayout)?.fitFirstCandidate =
+            allowYomi && position == 0 && !isFormula && floatingPanelWidth == 0 && !sideCandidateVerticalText &&
+                suggestion.string.any { it in 'ぁ'..'ヿ' || it in '一'..'鿿' }
         val paddingLength = if (floatingPanelWidth > 0) 0 else when {
             position == 0 -> 4
             suggestion.string.length == 1 -> 4
