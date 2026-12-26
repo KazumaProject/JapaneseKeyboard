@@ -1,5 +1,38 @@
 [
   {
+    "versionName": "1.7.201",
+    "versionCode": 996,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.201",
+    "summary": "Improved live conversion and suggestions during rapid typing and updated the Japanese dictionary.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "The candidate bar shows shortcuts while you wait for suggestions. Long candidates shrink to fit."
+      },
+      {
+        "type": "feature",
+        "text": "Next-word suggestions now take word meanings and Japanese particles into account."
+      },
+      {
+        "type": "feature",
+        "text": "Japanese dictionary v1.7.296 adds personal names, facility names and terms from manga and anime."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed stalls during rapid flick input in long sentences and reduced flicker in the candidate bar."
+      },
+      {
+        "type": "fix",
+        "text": "Hiragana now takes priority in expressions such as “しろ！” and “しろ？”."
+      },
+      {
+        "type": "fix",
+        "text": "Key popup sizes now stay the same when you switch themes."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.200",
     "versionCode": 993,
     "date": "2026-12",
@@ -46,23 +79,6 @@
       {
         "type": "fix",
         "text": "The top-left hide button on the floating keyboard no longer covers candidates or intercepts taps on them."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.198",
-    "versionCode": 987,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.198",
-    "summary": "Custom layouts handle mixed romaji and kana keys more accurately. Ink effects now move more smoothly.",
-    "items": [
-      {
-        "type": "fix",
-        "text": "With automatic commit for multi-character keys off, type s followed by uー to enter すー in romaji mode. Domain names and emoticons on preset keys stay intact."
-      },
-      {
-        "type": "fix",
-        "text": "Ink now follows sharp turns in your flicks and keeps flowing after you lift your finger."
       }
     ]
   }
