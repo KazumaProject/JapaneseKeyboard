@@ -108,6 +108,7 @@
     <string name="onboarding_kb_voice_desc">話してすぐテキスト入力</string>
     <string name="onboarding_tenkey_english_qwerty_title">12キーの英字入力を QWERTY にする</string>
     <string name="onboarding_tenkey_english_qwerty_desc">かなは12キー、英字に切り替えたときだけフル配列を使います。</string>
+    <string name="onboarding_extra_keyboards_preserved_note">カスタム配列やモールス配列など、追加済みのキーボードもそのまま維持されます。</string>
 
     <!-- Step 2: Input feel -->
     <string name="onboarding_section_kana_input">12キー・かなの入力方式</string>

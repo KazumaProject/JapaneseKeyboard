@@ -70,7 +70,12 @@ class UsabilityOnboardingEntryAndLeakTest {
         assertTrue(categories.any { it.key == routeKey })
 
         val searchable = SettingSearchIndex.searchable(context)
-        assertTrue(searchable.any { it.key == routeKey })
+        val searchMatches = searchable.filter { it.key == routeKey }
+        assertEquals("Search index must contain onboarding route exactly once", 1, searchMatches.size)
+        assertEquals(
+            R.id.usabilityOnboardingFragment,
+            SettingDestinations.destinationId(searchMatches.single().destination),
+        )
 
         val navStore = SettingsNavigationStore(context)
         assertTrue(navStore.catalog.any { it.destination == R.id.usabilityOnboardingFragment })
@@ -138,15 +143,34 @@ class UsabilityOnboardingEntryAndLeakTest {
         assertTrue("Toggle countdown animator should be started", activeAnimator!!.isStarted)
         assertNotNull("Toggle commit coroutine should be active during test", toggleJobField.get(fragment))
 
-        // Switch to FINISH_AND_TRY (attaches KeyboardPreviewView) and confirm toggle tester cleaned up.
+        // Switch to FINISH_AND_TRY (attaches KeyboardPreviewView) and confirm toggle tester cleaned up
+        // AND pending character was committed cleanly (no phantom pending state on return).
         goToStepMethod.invoke(fragment, OnboardingStep.FINISH_AND_TRY)
         shadowOf(Looper.getMainLooper()).idle()
         assertNull("Switching away from INPUT_FEEL must clear toggleBarAnimator", animatorField.get(fragment))
         assertFalse("Cancelled toggle animator must not keep running", activeAnimator.isRunning)
         assertNull("Switching away from INPUT_FEEL must clear toggleTestJob", toggleJobField.get(fragment))
+        assertEquals(
+            "Pending toggle character must be cleared on step transition",
+            "",
+            ReflectionHelpers.getField<String>(fragment, "miniTogglePending"),
+        )
+        assertEquals(
+            "Pending toggle character should be committed rather than stuck",
+            "あ",
+            ReflectionHelpers.getField<String>(fragment, "miniToggleCommitted"),
+        )
         assertNotNull("FINISH_AND_TRY should mount KeyboardPreviewView", activePreviewField.get(fragment))
 
         val previewRef = WeakReference(activePreviewField.get(fragment))
+
+        // Mutate candidateColumns before back-stack replace and verify both step AND draft edits survive popBackStack.
+        val draftField = UsabilityOnboardingFragment::class.java
+            .getDeclaredField("draft")
+            .apply { isAccessible = true }
+        val editedBeforeBackStack = (draftField.get(fragment) as UsabilityOnboardingDraft)
+            .copy(candidateColumns = 3)
+        draftField.set(fragment, editedBeforeBackStack)
 
         // Exercise back-stack replace (onDestroyView) and pop (onCreateView) round-trip.
         manager.beginTransaction().replace(container.id, Fragment()).addToBackStack(null).commit()
@@ -165,6 +189,16 @@ class UsabilityOnboardingEntryAndLeakTest {
         manager.popBackStackImmediate()
         shadowOf(Looper.getMainLooper()).idle()
         assertNotNull("Binding must be restored on popBackStack", bindingField.get(fragment))
+        assertEquals(
+            "Returning from back stack must preserve currentStep instead of resetting to PRESET",
+            OnboardingStep.FINISH_AND_TRY,
+            ReflectionHelpers.getField<OnboardingStep>(fragment, "currentStep"),
+        )
+        assertEquals(
+            "Returning from back stack must preserve draft edits instead of resetting to STANDARD",
+            3,
+            (draftField.get(fragment) as UsabilityOnboardingDraft).candidateColumns,
+        )
 
         // Final removal cleanup.
         manager.beginTransaction().remove(fragment).commitNow()
@@ -277,17 +311,25 @@ class UsabilityOnboardingEntryAndLeakTest {
         val currentDraft = draftField.get(fragment) as UsabilityOnboardingDraft
         assertEquals(OnboardingPresetId.LIVE_FAST, currentDraft.selectedPreset)
 
-        // Verify non-tenkey + non-catalog skin renders FINISH_AND_TRY and COMPLETE cleanly.
+        // Verify non-tenkey + non-catalog skin + extra custom layout render cleanly.
         draftField.set(
             fragment,
             currentDraft.copy(
-                keyboards = listOf(KeyboardType.QWERTY),
+                keyboards = listOf(KeyboardType.QWERTY, KeyboardType.CUSTOM),
                 skinId = KeyboardSkinId.NIGHT_SAKURA,
             ),
         )
         val goToStepMethod = UsabilityOnboardingFragment::class.java
             .getDeclaredMethod("goToStep", OnboardingStep::class.java)
             .apply { isAccessible = true }
+        goToStepMethod.invoke(fragment, OnboardingStep.KEYBOARDS)
+        shadowOf(Looper.getMainLooper()).idle()
+        val stepTextsKeyboards = collectTexts(requireNotNull(fragment.view?.findViewById(R.id.onboarding_step_container)))
+        assertTrue(
+            "Step 1 should reassure user that extra custom/Morse layouts are preserved",
+            stepTextsKeyboards.any { it.contains(activity.getString(R.string.onboarding_extra_keyboards_preserved_note)) },
+        )
+
         goToStepMethod.invoke(fragment, OnboardingStep.FINISH_AND_TRY)
         shadowOf(Looper.getMainLooper()).idle()
         val stepTextsFinish = collectTexts(requireNotNull(fragment.view?.findViewById(R.id.onboarding_step_container)))

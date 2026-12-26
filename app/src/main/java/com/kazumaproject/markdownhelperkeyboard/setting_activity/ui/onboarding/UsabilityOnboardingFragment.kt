@@ -43,6 +43,9 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.slider.Slider
+import com.kazumaproject.android.flexbox.FlexDirection
+import com.kazumaproject.android.flexbox.FlexWrap
+import com.kazumaproject.android.flexbox.FlexboxLayout
 import com.kazumaproject.core.R as CoreR
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -173,6 +176,14 @@ class UsabilityOnboardingFragment : Fragment() {
             }
             captureInitialSnapshotAsyncIfNeeded()
             renderAll()
+        } else if (::draft.isInitialized) {
+            // Returning from back stack on the same Fragment instance: keep in-progress edits and step.
+            renderAll()
+            if (!onboardingViewModel.initialLoadCompleted && !appliedForTrial) {
+                loadInitialDraftAsync()
+            } else {
+                captureInitialSnapshotAsyncIfNeeded()
+            }
         } else {
             // Show safe preset immediately while reading existing state off-main if needed.
             draft = UsabilityOnboardingDraft.preset(
@@ -286,6 +297,11 @@ class UsabilityOnboardingFragment : Fragment() {
         toggleBarAnimator?.cancel()
         toggleBarAnimator?.removeAllUpdateListeners()
         toggleBarAnimator = null
+        if (miniTogglePending.isNotEmpty()) {
+            miniToggleCommitted = (miniToggleCommitted + miniTogglePending).takeLast(8)
+            miniTogglePending = ""
+            miniToggleIndex = -1
+        }
         miniToggleCommittedView = null
         miniTogglePendingView = null
         miniToggleProgressView = null
@@ -374,90 +390,125 @@ class UsabilityOnboardingFragment : Fragment() {
         renderAll()
     }
 
+    private fun setActionButtonsEnabled(enabled: Boolean) {
+        val currentBinding = _binding ?: return
+        currentBinding.btnOnboardingPrimary.isEnabled = enabled
+        currentBinding.btnOnboardingSecondary.isEnabled = enabled
+        currentBinding.btnOnboardingSkip.isEnabled = enabled
+    }
+
     private fun applyForTrialAndLaunch() {
         if (applyJob?.isActive == true) return
+        initJob?.cancel()
+        initJob = null
         val applier = createApplier()
         val snapshotDraft = draft
         val tablet = isTablet
         val rerankerSupported = CandidateRerankerProvider.isSupported
+        val needsPreTrialSnapshot = !fromFirstRun && onboardingViewModel.initialSnapshot == null
+        setActionButtonsEnabled(false)
         applyJob = viewLifecycleOwner.lifecycleScope.launch {
-            settingsIo(SettingsLoadStage.PREFERENCES) {
-                applier.applyDraft(
-                    draft = snapshotDraft,
-                    isTablet = tablet,
-                    isRerankerSupported = rerankerSupported,
-                    markCompleted = false,
+            try {
+                val capturedSnapshot = settingsIo(SettingsLoadStage.PREFERENCES) {
+                    val snapshot = if (needsPreTrialSnapshot) applier.captureSnapshot() else null
+                    applier.applyDraft(
+                        draft = snapshotDraft,
+                        isTablet = tablet,
+                        isRerankerSupported = rerankerSupported,
+                        markCompleted = false,
+                    )
+                    snapshot
+                }
+                if (_binding == null || !isAdded) return@launch
+                if (capturedSnapshot != null && onboardingViewModel.initialSnapshot == null) {
+                    onboardingViewModel.initialSnapshot = capturedSnapshot
+                }
+                onboardingViewModel.initialLoadCompleted = true
+                appliedForTrial = true
+                Toast.makeText(
+                    requireContext(),
+                    R.string.onboarding_applied_for_trial_toast,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                renderFooter()
+                renderStepContent()
+                KeyboardTrialDialog.show(
+                    childFragmentManager,
+                    KeyboardPreviewTarget(snapshotDraft.primaryKeyboardType()),
                 )
+            } finally {
+                setActionButtonsEnabled(true)
             }
-            if (_binding == null || !isAdded) return@launch
-            appliedForTrial = true
-            Toast.makeText(
-                requireContext(),
-                R.string.onboarding_applied_for_trial_toast,
-                Toast.LENGTH_SHORT,
-            ).show()
-            renderFooter()
-            renderStepContent()
-            KeyboardTrialDialog.show(
-                childFragmentManager,
-                KeyboardPreviewTarget(snapshotDraft.primaryKeyboardType()),
-            )
         }
     }
 
     private fun restoreInitialSnapshot(leaveAfterRestore: Boolean = false) {
         val snapshot = onboardingViewModel.initialSnapshot ?: return
         if (applyJob?.isActive == true) return
+        initJob?.cancel()
+        initJob = null
         val applier = createApplier()
         val tablet = isTablet
         val night = isNightMode
         val rerankerSupported = CandidateRerankerProvider.isSupported
+        setActionButtonsEnabled(false)
         applyJob = viewLifecycleOwner.lifecycleScope.launch {
-            val restoredDraft = settingsIo(SettingsLoadStage.PREFERENCES) {
-                applier.restoreSnapshot(snapshot)
-                applier.readCurrentDraft(
-                    isTablet = tablet,
-                    isNightMode = night,
-                    isRerankerSupported = rerankerSupported,
-                )
-            }
-            if (_binding == null || !isAdded) return@launch
-            appliedForTrial = false
-            draft = restoredDraft
-            Toast.makeText(
-                requireContext(),
-                R.string.onboarding_restored_toast,
-                Toast.LENGTH_SHORT,
-            ).show()
-            if (leaveAfterRestore) {
-                leaveOnboarding()
-            } else {
-                renderAll()
+            try {
+                val restoredDraft = settingsIo(SettingsLoadStage.PREFERENCES) {
+                    applier.restoreSnapshot(snapshot)
+                    applier.readCurrentDraft(
+                        isTablet = tablet,
+                        isNightMode = night,
+                        isRerankerSupported = rerankerSupported,
+                    )
+                }
+                if (_binding == null || !isAdded) return@launch
+                appliedForTrial = false
+                draft = restoredDraft
+                Toast.makeText(
+                    requireContext(),
+                    R.string.onboarding_restored_toast,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                if (leaveAfterRestore) {
+                    leaveOnboarding()
+                } else {
+                    renderAll()
+                }
+            } finally {
+                setActionButtonsEnabled(true)
             }
         }
     }
 
     private fun completeAndLeave(applySettings: Boolean) {
         if (applyJob?.isActive == true) return
+        initJob?.cancel()
+        initJob = null
         val applier = createApplier()
         val snapshotDraft = draft
         val tablet = isTablet
         val rerankerSupported = CandidateRerankerProvider.isSupported
+        setActionButtonsEnabled(false)
         applyJob = viewLifecycleOwner.lifecycleScope.launch {
-            settingsIo(SettingsLoadStage.PREFERENCES) {
-                if (applySettings) {
-                    applier.applyDraft(
-                        draft = snapshotDraft,
-                        isTablet = tablet,
-                        isRerankerSupported = rerankerSupported,
-                        markCompleted = true,
-                    )
-                } else {
-                    appPreference.usability_onboarding_completed_preference = true
+            try {
+                settingsIo(SettingsLoadStage.PREFERENCES) {
+                    if (applySettings) {
+                        applier.applyDraft(
+                            draft = snapshotDraft,
+                            isTablet = tablet,
+                            isRerankerSupported = rerankerSupported,
+                            markCompleted = true,
+                        )
+                    } else {
+                        appPreference.usability_onboarding_completed_preference = true
+                    }
                 }
+                if (_binding == null || !isAdded) return@launch
+                leaveOnboarding()
+            } finally {
+                setActionButtonsEnabled(true)
             }
-            if (_binding == null || !isAdded) return@launch
-            leaveOnboarding()
         }
     }
 
@@ -835,6 +886,13 @@ class UsabilityOnboardingFragment : Fragment() {
                     updateDraft { it.copy(tenkeyEnglishQwerty = checked) }
                 },
                 verticalCardParams(topDp = 14),
+            )
+        }
+
+        if (draft.keyboards.any { it !in UsabilityOnboardingDraft.selectableKeyboards }) {
+            container.addView(
+                createInfoBanner(getString(R.string.onboarding_extra_keyboards_preserved_note)),
+                verticalCardParams(topDp = 10),
             )
         }
     }
@@ -2336,49 +2394,40 @@ class UsabilityOnboardingFragment : Fragment() {
 
     private fun createHighlightGrid(items: List<String>): View {
         val ctx = requireContext()
-        val wrapper = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        for (i in items.indices step 2) {
-            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            for (c in 0 until 2) {
-                val label = items.getOrNull(i + c) ?: continue
-                val chip = MaterialCardView(ctx).apply {
-                    radius = dp(8).toFloat()
-                    cardElevation = 0f
-                    strokeWidth = dp(1).coerceAtLeast(1)
-                    strokeColor = resolveColor(MaterialR.attr.colorOutlineVariant)
-                    setCardBackgroundColor(resolveColor(MaterialR.attr.colorSurface))
-                    addView(
-                        TextView(ctx).apply {
-                            text = label
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                            setTextColor(resolveColor(MaterialR.attr.colorOnSurface))
-                            maxLines = 1
-                            ellipsize = TextUtils.TruncateAt.END
-                            setPadding(dp(8), dp(4), dp(8), dp(4))
-                        },
-                    )
-                }
-                row.addView(
-                    chip,
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ).apply {
-                        if (c > 0) marginStart = dp(6)
+        val flex = FlexboxLayout(ctx).apply {
+            flexDirection = FlexDirection.ROW
+            flexWrap = FlexWrap.WRAP
+        }
+        items.forEach { label ->
+            val chip = MaterialCardView(ctx).apply {
+                radius = dp(8).toFloat()
+                cardElevation = 0f
+                strokeWidth = dp(1).coerceAtLeast(1)
+                strokeColor = resolveColor(MaterialR.attr.colorOutlineVariant)
+                setCardBackgroundColor(resolveColor(MaterialR.attr.colorSurface))
+                addView(
+                    TextView(ctx).apply {
+                        text = label
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                        setTextColor(resolveColor(MaterialR.attr.colorOnSurface))
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(dp(8), dp(4), dp(8), dp(4))
                     },
                 )
             }
-            wrapper.addView(
-                row,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
+            flex.addView(
+                chip,
+                FlexboxLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply {
-                    if (i > 0) topMargin = dp(5)
+                    marginEnd = dp(6)
+                    bottomMargin = dp(5)
                 },
             )
         }
-        return wrapper
+        return flex
     }
 
     private fun createTagBadge(text: String, highlighted: Boolean): View {

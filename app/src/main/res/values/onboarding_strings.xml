@@ -108,6 +108,7 @@
     <string name="onboarding_kb_voice_desc">Dictate text quickly with your voice</string>
     <string name="onboarding_tenkey_english_qwerty_title">Use QWERTY for English on 12-key</string>
     <string name="onboarding_tenkey_english_qwerty_desc">Use 12-key for Japanese and switch automatically to QWERTY for English.</string>
+    <string name="onboarding_extra_keyboards_preserved_note">Additional layouts you already added (such as custom or Morse layouts) will be preserved.</string>
 
     <!-- Step 2: Input feel -->
     <string name="onboarding_section_kana_input">12-key / Kana typing</string>
