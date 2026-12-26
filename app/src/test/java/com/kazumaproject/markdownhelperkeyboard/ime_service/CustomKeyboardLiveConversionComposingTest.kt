@@ -22,11 +22,14 @@ import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.session.CandidateQueryMode
+import com.kazumaproject.markdownhelperkeyboard.converter.session.ConversionBackend
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
+import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRequestTracker
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
@@ -689,6 +692,65 @@ class CustomKeyboardLiveConversionComposingTest {
                 adapter.release()
             }
         }
+    }
+
+    @Test
+    fun overlappingFlickConversionsAdvanceBothEditorAndStripWhileRankingIsPending() {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val edit = EditText(context)
+        val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
+        ReflectionHelpers.setField(service, "isInputViewActive", true)
+        ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
+        val tracker = ReflectionHelpers.getField<CandidateRequestTracker>(service, "candidateRequestTracker")
+        val revision = ReflectionHelpers.getField<EditorMutationRevision>(service, "editorMutationRevision")
+
+        fun begin(reading: String, surface: String): () -> Unit {
+            processInput(service, mainView, reading)
+            val token = tracker.begin(reading, CandidateQueryMode.NO_TAB_DEFAULT, ConversionBackend.LEGACY, revision.current())
+            val expectedRevision = refreshCoordinator(service).requests.value.cancelRevision
+            val candidates = listOf(Candidate(surface, 1, reading.length.toUByte(), 100))
+            return {
+                ReflectionHelpers.callInstanceMethod<Unit>(
+                    service, "previewOverlappingLiveConversion",
+                    ClassParameter.from(token.javaClass, token),
+                    ClassParameter.from(List::class.java, candidates),
+                    ClassParameter.from(List::class.java, candidates),
+                    ClassParameter.from(Long::class.javaPrimitiveType, expectedRevision),
+                )
+            }
+        }
+
+        fun assertVisible(surface: String) {
+            assertEquals(surface, edit.text.toString())
+            val strip = stripContent(service) as CandidateStripContent.Candidates
+            assertEquals(surface, strip.candidates.first().string)
+        }
+
+        val start = "わたしはきのうあたらしいみせにいき"
+        val surface = "私は昨日新しい店に行き"
+        val first = begin(start, surface)
+        first()
+        assertTrue(connection.setComposingTexts.isEmpty())
+        assertTrue(stripContent(service) is CandidateStripContent.AwaitingCandidates)
+        applyLiveCandidate(service, start, surface)
+        publishStripCandidates(service, start, surface)
+
+        val pending = begin(start + "ま", surface + "ま")
+        pending()
+        assertEquals(listOf(surface), connection.setComposingTexts)
+        val next = begin(start + "まし", surface + "まし")
+        next()
+        assertVisible(surface + "まし")
+        begin(start + "ました", surface + "ました").invoke()
+        assertVisible(surface + "ました")
+        next()
+        assertVisible(surface + "ました")
+
+        // A deletion returns to the same reading with a different revision.
+        begin(start + "まし", surface + "まし").invoke()
+        next()
+        assertTrue(stripContent(service) is CandidateStripContent.AwaitingCandidates)
+        assertEquals(listOf(surface, surface + "まし", surface + "ました"), connection.setComposingTexts)
     }
 
     @Test
