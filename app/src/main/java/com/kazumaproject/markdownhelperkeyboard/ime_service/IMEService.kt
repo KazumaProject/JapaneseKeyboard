@@ -1851,17 +1851,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardTrialSession.publish(target, inputString.value, content.candidates)
         }
         currentCandidateStripContent = content
-        if ((!effectiveCandidatesShown || awaitingCandidates) && !hasExpandableCandidateStripContent()) {
-            mainLayoutBinding?.suggestionVisibility?.takeIf { it.visibility != View.GONE }?.let { button ->
-                animateSuggestionImageViewVisibility(button, false)
-            }
-            floatingKeyboardBinding?.suggestionVisibility?.takeIf { it.visibility != View.GONE }?.let { button ->
-                animateSuggestionImageViewVisibility(button, false)
-            }
-        } else if (effectiveCandidatesShown && content is CandidateStripContent.Candidates) {
-            // Candidates can arrive without a new Idle -> Updating transition after the strip was cleared.
-            showCandidateFullscreenButtonIfNeeded()
-        }
         val inlineSuggestionState = InlineSuggestionStripState(
             views = currentInlineSuggestionViews,
             showInlineSuggestions =
@@ -1887,10 +1876,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         suggestionAdapter?.submitContent(
             content, inlineSuggestionState, commitInitialCandidates,
+            liveComposingText = if (awaitingCandidates && deferredLiveComposingInput == inputString.value &&
+                failedCandidateRefreshRevision != candidateRefreshRequests.value.revision &&
+                !composingTextArbiter.isPreviewVisible()
+            ) cursorWrittenComposing?.text else null,
             coalesceToolbarTransitions = isKeyboardFloatingMode != true && !floatingCandidateSurfaceActive &&
                 !wasDockedGeometryAttached && splitController == null && !isFullCandidateViewVisible() &&
                 !resetCandidateTabSelection && !isHenkan.get() && suggestionClickNum == 0,
         )
+        syncCandidateFullscreenButton(effectiveCandidatesShown, awaitingCandidates)
         refreshGeometryCandidates()
         if (
             (wasDockedGeometryAttached && dockedGeometryCandidateHost?.attached != true) ||
@@ -29382,6 +29376,31 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun syncCandidateFullscreenButton(effectiveCandidatesShown: Boolean, awaitingCandidates: Boolean) {
+        // The adapter may keep the row matching the editor while the next result is pending.
+        // Keep its arrow in place too, but cancel any press that began on the previous result.
+        val holdingRow = awaitingCandidates && suggestionAdapter?.showingWrittenCandidates == true
+        mainLayoutBinding?.suggestionVisibility?.let { button ->
+            if (holdingRow && button.isEnabled) {
+                button.cancelPendingInputEvents()
+                button.isPressed = false
+            }
+            button.isEnabled = !holdingRow
+        }
+        if (holdingRow) return
+        if ((!effectiveCandidatesShown || awaitingCandidates) && !hasExpandableCandidateStripContent()) {
+            mainLayoutBinding?.suggestionVisibility?.takeIf { it.visibility != View.GONE }?.let { button ->
+                animateSuggestionImageViewVisibility(button, false)
+            }
+            floatingKeyboardBinding?.suggestionVisibility?.takeIf { it.visibility != View.GONE }?.let { button ->
+                animateSuggestionImageViewVisibility(button, false)
+            }
+        } else if (effectiveCandidatesShown && currentCandidateStripContent is CandidateStripContent.Candidates) {
+            // Candidates can arrive without a new Idle -> Updating transition after the strip was cleared.
+            showCandidateFullscreenButtonIfNeeded()
+        }
+    }
+
     private fun hasExpandableCandidateStripContent(): Boolean =
         (currentCandidateStripContent as? CandidateStripContent.Candidates)?.candidates?.isNotEmpty() == true ||
             isNormalZeroQueryCandidatesShown()
@@ -32145,7 +32164,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             floatingKeyboardBinding?.let(::configureFloatingSuggestionViews)
         }
         mainView.suggestionVisibility.setOnClickListener {
-            if (!candidateFullscreenButtonVisibility) return@setOnClickListener
+            if (!candidateFullscreenButtonVisibility || !it.isEnabled ||
+                currentCandidateStripContent is CandidateStripContent.AwaitingCandidates
+            ) return@setOnClickListener
             _suggestionViewStatus.update { !it }
         }
     }
@@ -42620,6 +42641,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else requestedOffset
             cursorWrittenComposing = visible.takeIf { it.isNotEmpty() }
                 ?.let { CursorComposingExpectation(start, it, caretOffset) }
+            if (suggestionAdapter?.showingWrittenCandidates == true) {
+                suggestionAdapter?.onComposingTextWritten()
+                syncCandidateFullscreenButton(effectiveCandidatesShown = true, awaitingCandidates = true)
+            }
             if (visible.isNotEmpty()) {
                 recordRerankerComposingText(visible)
             } else if (inputString.value.isEmpty()) {
