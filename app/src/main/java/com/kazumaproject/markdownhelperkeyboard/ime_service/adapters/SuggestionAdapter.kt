@@ -2355,7 +2355,11 @@ class SuggestionAdapter internal constructor(
             recyclerView.paddingRight,
             recyclerView.paddingBottom,
         )
-        val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        val layoutListener = View.OnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) {
+                val first = recyclerView.getChildAt(0) as? CandidateReadingLayout
+                if (first?.fitFirstCandidate == true) first.requestLayout()
+            }
             updateInlineSuggestionClipBounds(recyclerView)
         }
         recyclerViewLayoutListeners[recyclerView] = layoutListener
@@ -2997,6 +3001,9 @@ class SuggestionAdapter internal constructor(
         applyCandidateItemBackground(holder.itemView)
         val formulaPresentation = suggestion.presentation
         val isFormula = formulaPresentation != null
+        (holder.itemView as? CandidateReadingLayout)?.fitFirstCandidate =
+            allowYomi && position == 0 && !isFormula && floatingPanelWidth == 0 && !sideCandidateVerticalText &&
+                suggestion.string.any { it in 'ぁ'..'ヿ' || it in '一'..'鿿' }
         val paddingLength = if (floatingPanelWidth > 0) 0 else when {
             position == 0 -> 4
             suggestion.string.length == 1 -> 4

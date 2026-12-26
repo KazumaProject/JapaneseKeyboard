@@ -15,7 +15,10 @@ import android.widget.FrameLayout
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.candidate_view_height_setting.SuggestionAdapter2
 import org.robolectric.Shadows.shadowOf
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
 import com.kazumaproject.markdownhelperkeyboard.R
 import org.junit.Assert.*
 import org.junit.Test
@@ -123,6 +126,46 @@ class CandidateReadingLayoutTest {
             assertTrue(recycler.clipBounds!!.right in 1..recycler.width)
         }
         activity.finish()
+    }
+
+    @Test fun longFirstCandidateFitsTheStripAndStillCommitsItsFullText() {
+        val adapter = SuggestionAdapter()
+        val strip = RecyclerView(context).apply {
+            id = R.id.suggestion_recycler_view
+            layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+            itemAnimator = null
+            this.adapter = adapter
+        }
+        val long = Candidate("来週は家族みんなで海の近くの旅館に泊まって美味しい料理を食べる予定なので今から楽しみです", 1, 57u, 0)
+        var clicked: Candidate? = null
+        adapter.setOnItemClickListener { item, _ -> clicked = item }
+        fun measure(width: Int): TextView {
+            strip.measure(View.MeasureSpec.makeMeasureSpec(dp(width), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(dp(48), View.MeasureSpec.EXACTLY))
+            strip.layout(0, 0, strip.measuredWidth, strip.measuredHeight)
+            val first = strip.getChildAt(0)
+            assertTrue(first.width <= strip.width)
+            return first.findViewById(R.id.suggestion_item_text_view)
+        }
+        try {
+            adapter.submitContent(CandidateStripContent.Candidates(listOf(long)))
+            val compressed = measure(280)
+            assertEquals(.6f, compressed.textScaleX, .001f)
+            assertTrue(compressed.layout.getEllipsisCount(0) > 0)
+            assertTrue(compressed.layout.getEllipsisStart(0) > 0)
+            assertEquals(long.string, compressed.text.toString().trim())
+            strip.getChildAt(0).performClick()
+            assertEquals(long, clicked)
+            assertEquals(1f, measure(1000).textScaleX, .001f)
+            measure(280)
+            adapter.submitContent(CandidateStripContent.Candidates(listOf(Candidate("来週", 1, 5u, 0))))
+            val short = measure(280)
+            assertEquals(1f, short.textScaleX, .001f)
+            assertNull(short.ellipsize)
+        } finally {
+            strip.adapter = null
+            adapter.release()
+        }
     }
 
     @Test fun readingDoesNotChangeBodyOrBadgePositionInOneTwoAndThreeRows() {

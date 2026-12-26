@@ -9,6 +9,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.textview.MaterialTextView
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -50,7 +52,7 @@ class CandidateReadingTextView @JvmOverloads constructor(
             // A ruby reading fits its body range and never widens or shifts the body.
             ceil(annotatedBody?.let { it.paint.measureText(it.text.toString()) } ?: 0f).toInt()
         } else ceil(leadingInsetPx + maxOf(paint.measureText(value), inkBounds.right.toFloat())).toInt()
-        setMeasuredDimension(resolveSize(width, widthMeasureSpec), 0)
+        setMeasuredDimension(resolveSize(width.coerceAtMost(maxWidth), widthMeasureSpec), 0)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -68,7 +70,8 @@ class CandidateReadingTextView @JvmOverloads constructor(
         canvas.scale(inkScale, inkScale)
         val visibleText = if (inkScale > 0f) {
             TextUtils.ellipsize(text, paint,
-                ((width - leadingInsetPx) / inkScale).coerceAtLeast(0f), TextUtils.TruncateAt.END)
+                ((width - leadingInsetPx) / inkScale).coerceAtLeast(0f),
+                if (maxWidth < Int.MAX_VALUE) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END)
         } else ""
         canvas.drawText(visibleText.toString(), 0f, -inkBounds.top.toFloat(), paint)
         canvas.restore()
@@ -78,10 +81,13 @@ class CandidateReadingTextView @JvmOverloads constructor(
         val body = annotatedBody ?: return
         val bodyLayout = body.layout ?: return
         val glyphBounds = Rect()
+        val hiddenStart = bodyLayout.getEllipsisStart(0)
+        val hiddenCount = bodyLayout.getEllipsisCount(0)
         for (annotation in annotations) {
             val start = annotation.start + bodyTextOffset
             val end = annotation.end + bodyTextOffset
             if (start < 0 || end > body.text.length || end <= start) continue
+            if (hiddenCount > 0 && start < hiddenStart + hiddenCount && end > hiddenStart) continue
             val first = bodyLayout.getPrimaryHorizontal(start)
             val last = bodyLayout.getPrimaryHorizontal(end)
             val left = minOf(first, last).coerceAtLeast(0f)
@@ -109,12 +115,41 @@ class CandidateReadingLayout @JvmOverloads constructor(
     private val parentBounds = Rect()
     private val bodyInk = Rect()
 
+    internal var fitFirstCandidate = false
+    private var fitting = false
+
+    private fun candidateWidth(): Int {
+        if (!fitFirstCandidate) return 0
+        val strip = parent as? RecyclerView ?: return 0
+        if (strip.id != R.id.suggestion_recycler_view ||
+            (strip.parent?.parent as? View)?.id == R.id.floating_keyboard_content
+        ) return 0
+        val manager = strip.layoutManager as? LinearLayoutManager ?: return 0
+        if (manager is GridLayoutManager || manager.orientation != RecyclerView.HORIZONTAL) return 0
+        val badge = findViewById<TextView>(R.id.suggestion_item_type_text_view)
+        val badgeWidth = ceil(badge.paint.measureText(badge.text.toString())).toInt().coerceAtMost(badge.maxWidth)
+        return manager.width - strip.paddingLeft - strip.paddingRight - paddingLeft - paddingRight -
+            badgeWidth - (badge.layoutParams as LayoutParams).marginEnd
+    }
+
     private fun annotationHeadroom(): Int = CandidateReadingViewport.headroom(this)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val body = findViewById<TextView>(R.id.suggestion_item_text_view)
         val reading = findViewById<CandidateReadingTextView>(R.id.suggestion_item_yomi_text_view)
         val value = body.text.toString()
+        val available = candidateWidth()
+        if (available > 0 || fitting) {
+            // Measure unscaled, including adapter padding. Keep text and the commit target intact.
+            val natural = body.paint.measureText(value) / body.textScaleX
+            fitting = available > 0 && natural > available
+            val limit = if (fitting) available else Int.MAX_VALUE
+            val scale = if (fitting) (available / natural).coerceAtLeast(0.6f) else 1f
+            if (body.textScaleX != scale) body.textScaleX = scale
+            if (body.maxWidth != limit) body.maxWidth = limit
+            if (reading.maxWidth != limit) reading.maxWidth = limit
+            body.ellipsize = if (fitting) TextUtils.TruncateAt.MIDDLE else null
+        }
         reading.annotatedBody = body
         reading.leadingInsetPx = body.paint.measureText(value.takeWhile(Char::isWhitespace))
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
