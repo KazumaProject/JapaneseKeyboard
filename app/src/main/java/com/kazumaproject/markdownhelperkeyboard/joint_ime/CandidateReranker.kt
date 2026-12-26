@@ -231,15 +231,9 @@ interface CandidateReranker {
     )
 
     companion object {
-        /**
-         * Async/inline rerank safety ceiling (ms). Typical latency with K<=8 & prefix-tree sharing
-         * on Pixel 6 is ~25-55ms, spiking to ~110-140ms when Tensor G1 clocks down to LITTLE cores.
-         * 300ms eliminates sporadic timeout fallbacks on identical readings, while any newer
-         * keystroke still supersedes/discards in-flight work immediately.
-         */
-        const val DEFAULT_TIMEOUT_MS: Long = 300L
-        /** Single-paint inline rerank ceiling (ms) so typing never stalls on thermal spikes. */
-        const val INLINE_TIMEOUT_MS: Long = 150L
+        /** Native zero disables the deadline, while a newer input revision still cancels scoring. */
+        const val DEFAULT_TIMEOUT_MS: Long = 0L
+        const val INLINE_TIMEOUT_MS: Long = DEFAULT_TIMEOUT_MS
         const val MAX_LEFT_CONTEXT_CHARS: Int = 64
         const val MAX_RIGHT_CONTEXT_CHARS: Int = 24
         /**
