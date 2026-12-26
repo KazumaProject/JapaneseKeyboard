@@ -1145,17 +1145,23 @@ class SuggestionAdapter internal constructor(
             val canRetainRow = !commitInitialCandidates &&
                 previousInlineViews.isEmpty() && inlineSuggestionState.views.isEmpty() &&
                 if (keepRowWhileTyping) canRetainCandidateStrip() else canBatch
-            val previousCandidates = currentContent as? CandidateStripContent.Candidates
+            val previousToggle = when (val previous = currentContent) {
+                is CandidateStripContent.Candidates -> previous.inlineSuggestionToggle
+                is CandidateStripContent.AwaitingCandidates ->
+                    if (showingRetainedCandidates) previous.inlineSuggestionToggle else null
+                else -> null
+            }
+            val hadCandidateRow = currentContent is CandidateStripContent.Candidates || showingRetainedCandidates
             val inlineToggleCompatible = if (keepRowWhileTyping) {
                 content is CandidateStripContent.AwaitingCandidates &&
-                    previousCandidates != null &&
-                    content.inlineSuggestionToggle == previousCandidates.inlineSuggestionToggle
+                    hadCandidateRow &&
+                    content.inlineSuggestionToggle == previousToggle
             } else {
                 content is CandidateStripContent.AwaitingCandidates &&
                     content.inlineSuggestionToggle == null
             }
             // Only retain the rendered items. The list used for actions is cleared below.
-            val keepRow = canRetainRow && previousCandidates != null &&
+            val keepRow = canRetainRow && hadCandidateRow &&
                 inlineToggleCompatible &&
                 canKeepRow(liveComposingText, keepRowWhileTyping)
             if (coalesce || keepRow || showingRetainedCandidates || pendingStripCommit != null) {
@@ -2411,8 +2417,13 @@ class SuggestionAdapter internal constructor(
     }
 
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
-        onComposingTextWritten()
-        flushStripFrame()
+        val hasOtherAttachedStrip = attachedRecyclerViews.keys.any {
+            it !== recyclerView && it.isAttachedToWindow && it.isShown
+        }
+        if (!hasOtherAttachedStrip) {
+            onComposingTextWritten()
+            flushStripFrame()
+        }
         CandidateReadingViewport.release(recyclerView)
         stripTouchGuards.remove(recyclerView)?.let(recyclerView::removeOnItemTouchListener)
         detachInlineSuggestionViews(recyclerView)

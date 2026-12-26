@@ -989,6 +989,100 @@ class SuggestionAdapterListUpdateTest {
         }
     }
 
+    @Test
+    fun retainedRowSurvivesAwaitingShortcutChangesAndSingleSideSplitDetach() {
+        val results = CandidateStripContent.Candidates(listOf(candidate("テスト"), candidate("てすと")))
+        val toolbarInitial = CandidateStripContent.AwaitingCandidates(
+            listOf(ShortcutType.SETTINGS, ShortcutType.EMOJI),
+        )
+        val toolbarUpdated = CandidateStripContent.AwaitingCandidates(
+            listOf(ShortcutType.SETTINGS, ShortcutType.EMOJI, ShortcutType.CLIP_BOARD),
+        )
+
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val adapter = SuggestionAdapter()
+            val container = FrameLayout(controller.get())
+            val left = RecyclerView(controller.get()).apply {
+                layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+                itemAnimator = null
+                this.adapter = adapter
+            }
+            val right = RecyclerView(controller.get()).apply {
+                layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
+                itemAnimator = null
+                this.adapter = adapter
+            }
+            container.addView(left)
+            container.addView(right)
+            controller.get().setContentView(container)
+            try {
+                val toggle = InlineSuggestionToggle("切替")
+                adapter.submitContent(
+                    results.copy(inlineSuggestionToggle = toggle),
+                    InlineSuggestionStripState(toggle = toggle),
+                )
+                left.firstItemAfterFrame()
+
+                adapter.submitContent(
+                    toolbarInitial.copy(inlineSuggestionToggle = toggle),
+                    InlineSuggestionStripState(toggle = toggle),
+                    coalesceToolbarTransitions = false,
+                    keepRowWhileTyping = true,
+                )
+                left.firstItemAfterFrame()
+                assertTrue(adapter.showingRetainedCandidates)
+                assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, adapter.getItemViewType(1))
+
+                // Shortcut items changing while awaiting must NOT flash shortcuts.
+                adapter.submitContent(
+                    toolbarUpdated.copy(inlineSuggestionToggle = toggle),
+                    InlineSuggestionStripState(toggle = toggle),
+                    coalesceToolbarTransitions = false,
+                    keepRowWhileTyping = true,
+                )
+                left.firstItemAfterFrame()
+                assertTrue(adapter.showingRetainedCandidates)
+                assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, adapter.getItemViewType(1))
+
+                // Detaching one split RecyclerView must preserve the retained row on the other visible strip.
+                left.adapter = null
+                right.firstItemAfterFrame()
+                assertTrue(adapter.showingRetainedCandidates)
+                assertEquals(SuggestionAdapter.VIEW_TYPE_SUGGESTION, adapter.getItemViewType(1))
+
+                // Dropping the inline toggle while retaining yields cleanly instead of showing a stale toggle chip.
+                adapter.submitContent(
+                    toolbarUpdated,
+                    InlineSuggestionStripState(),
+                    coalesceToolbarTransitions = false,
+                    keepRowWhileTyping = true,
+                )
+                right.firstItemAfterFrame()
+                assertFalse(adapter.showingRetainedCandidates)
+                assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(0))
+                assertEquals(3, adapter.itemCount)
+
+                // Re-enter retained state, then detach the last RecyclerView -> flushes cleanly with zero leaks.
+                adapter.submitContent(results, InlineSuggestionStripState())
+                right.firstItemAfterFrame()
+                adapter.submitContent(
+                    toolbarUpdated,
+                    InlineSuggestionStripState(),
+                    coalesceToolbarTransitions = false,
+                    keepRowWhileTyping = true,
+                )
+                assertTrue(adapter.showingRetainedCandidates)
+                right.adapter = null
+                assertFalse(adapter.showingRetainedCandidates)
+                assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(0))
+            } finally {
+                left.adapter = null
+                right.adapter = null
+                adapter.release()
+            }
+        }
+    }
+
     private class UpdateObserver : RecyclerView.AdapterDataObserver() {
         val events = mutableListOf<String>()
 

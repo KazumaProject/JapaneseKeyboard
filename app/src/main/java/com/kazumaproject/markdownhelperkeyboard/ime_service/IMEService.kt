@@ -1748,6 +1748,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     currentCandidateStripInput = input
                     staleCandidatesAwaitingEditorBoundaryRefresh = false
                 }
+                pendingReadingRow = null
+                pendingReadingRowRequiresLiveConversion = true
                 refreshCandidateStripContent()
             }
         }
@@ -1765,6 +1767,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 currentCandidateStripFullCandidates = fullCandidates
                 currentCandidateStripInput =
                     if (candidates.isEmpty() && fullCandidates.isEmpty()) null else input
+                pendingReadingRow = null
+                pendingReadingRowRequiresLiveConversion = true
                 staleCandidatesAwaitingEditorBoundaryRefresh = false
                 refreshCandidateStripContent()
             }
@@ -1886,7 +1890,25 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             inlineSuggestionState.showInlineSuggestions && inlineSuggestionState.views.isNotEmpty()
         val wasDockedGeometryAttached = dockedGeometryCandidateHost?.attached == true
         val wasFloatingGeometryAttached = floatingGeometryCandidateHost?.attached == true
-        if (floatingCandidateSurfaceActive || isKeyboardFloatingMode != true) {
+        val keepRowWhileTyping = content is CandidateStripContent.AwaitingCandidates &&
+            !isFullCandidateViewVisible() &&
+            !resetCandidateTabSelection &&
+            !isHenkan.get() &&
+            suggestionClickNum == 0 &&
+            isPendingReadingRow(inputString.value)
+        val retainingCandidateRow = keepRowWhileTyping &&
+            !commitInitialCandidates &&
+            inlineSuggestionState.views.isEmpty() &&
+            (previousContent is CandidateStripContent.Candidates ||
+                suggestionAdapter?.showingRetainedCandidates == true)
+        if (floatingCandidateSurfaceActive) {
+            mainLayoutBinding?.let { binding ->
+                configureFloatingCandidates(
+                    binding = binding,
+                    retainingCandidateRow = retainingCandidateRow,
+                )
+            }
+        } else if (isKeyboardFloatingMode != true) {
             mainLayoutBinding?.let { binding ->
                 setMainSuggestionColumn(
                     mainView = binding,
@@ -1898,12 +1920,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 inlineSuggestionStripShownOverride = inlineSuggestionStripShown,
             )
         }
-        val keepRowWhileTyping = content is CandidateStripContent.AwaitingCandidates &&
-            !isFullCandidateViewVisible() &&
-            !resetCandidateTabSelection &&
-            !isHenkan.get() &&
-            suggestionClickNum == 0 &&
-            isPendingReadingRow(inputString.value)
         suggestionAdapter?.submitContent(
             content, inlineSuggestionState, commitInitialCandidates,
             keepRowWhileTyping = keepRowWhileTyping,
@@ -5887,7 +5903,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return colors.copy(background = androidx.core.graphics.ColorUtils.setAlphaComponent(colors.background, alpha))
     }
 
-    private fun configureFloatingCandidates(binding: MainLayoutBinding) {
+    private fun configureFloatingCandidates(binding: MainLayoutBinding) =
+        configureFloatingCandidates(binding, retainingCandidateRow = null)
+
+    private fun configureFloatingCandidates(
+        binding: MainLayoutBinding,
+        retainingCandidateRow: Boolean?,
+    ) {
         val colors = resolveCandidatePanelColors()
         candidateSurfaceHost?.setColors(colors)
         suggestionAdapter?.setFloatingPanelColors(colors)
@@ -5901,9 +5923,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         binding.suggestionVisibility.visibility = View.GONE
         val shortcutContent = currentCandidateStripContent is CandidateStripContent.ExpandedShortcutEntry ||
             (currentCandidateStripContent as? CandidateStripContent.EmptyState)?.showIntegratedShortcuts == true
+        val retainingCandidates = currentCandidateStripContent is CandidateStripContent.AwaitingCandidates &&
+            (retainingCandidateRow ?: (suggestionAdapter?.showingRetainedCandidates == true))
         val vertical = (shortcutContent || (composingGuideSettings.verticalCandidates &&
             (currentCandidateStripContent is CandidateStripContent.Candidates ||
-                currentCandidateStripContent is CandidateStripContent.ZeroQuerySuggestions))) &&
+                currentCandidateStripContent is CandidateStripContent.ZeroQuerySuggestions ||
+                retainingCandidates))) &&
             suggestionAdapter?.isInlineSuggestionStripShown() != true
         binding.suggestionRecyclerView.isVerticalScrollBarEnabled = vertical
         binding.suggestionRecyclerView.isHorizontalScrollBarEnabled = !vertical
@@ -9637,6 +9662,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         finishActiveComposingAndClearPreedit()
         clearStaleCommitSelectionSuppression()
         deferredLiveComposingInput = null
+        pendingReadingRow = null
+        pendingReadingRowRequiresLiveConversion = true
+        retainCandidateRowOnNextRefresh = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             inlineAutofillController?.clear()
         }
@@ -9738,6 +9766,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             clearSuggestionStateAfterEditorSelectionChange()
         }
         clearStaleCommitSelectionSuppression()
+        pendingReadingRow = null
+        pendingReadingRowRequiresLiveConversion = true
+        retainCandidateRowOnNextRefresh = false
         anchorPos = -1
         suppressedSelectionCleanupCount = 0
         pendingOrphanFinishEcho = null
@@ -10085,6 +10116,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         englishDictionaryCacheJob?.cancel()
         englishDictionaryCacheJob = null
         clearZenzLiveSlot("onDestroy")
+        pendingReadingRow = null
+        pendingReadingRowRequiresLiveConversion = true
+        retainCandidateRowOnNextRefresh = false
         kanaKanjiEngineActivationJob?.cancel()
         replaceKanaKanjiConversionSession(null)
         suggestionAdapter?.release()
@@ -30329,7 +30363,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 continuesReading(previous, input) &&
                 (currentCandidateStripInput == previous.input || pendingReadingRow === previous)
             val canRetainForScriptToggle = retainForScriptToggle && flag == CandidateShowFlag.Updating &&
-                input.isNotEmpty() && !staleCandidatesAwaitingEditorBoundaryRefresh &&
+                input.isNotEmpty() && !suppressSuggestions &&
+                currentInputModeForSession == InputMode.ModeJapanese &&
+                !currentInputType.isPassword() && currentInputType !in numberTypes &&
+                !staleCandidatesAwaitingEditorBoundaryRefresh &&
                 (currentCandidateStripCandidates.isNotEmpty() ||
                     pendingReadingRow === previous ||
                     suggestionAdapter?.showingRetainedCandidates == true)
@@ -43019,8 +43056,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             cursorWrittenComposing = visible.takeIf { it.isNotEmpty() }
                 ?.let { CursorComposingExpectation(start, it, caretOffset) }
             if (suggestionAdapter?.showingRetainedCandidates == true && !isPendingReadingRow(visible)) {
+                val wasDockedGeometryAttached = dockedGeometryCandidateHost?.attached == true
+                val wasFloatingGeometryAttached = floatingGeometryCandidateHost?.attached == true
                 suggestionAdapter?.onComposingTextWritten()
                 syncCandidateFullscreenButton(effectiveCandidatesShown = true, awaitingCandidates = true)
+                refreshGeometryCandidates()
+                if (floatingCandidateSurfaceActive) {
+                    mainLayoutBinding?.let { configureFloatingCandidates(it, retainingCandidateRow = false) }
+                } else if (
+                    (wasDockedGeometryAttached && dockedGeometryCandidateHost?.attached != true) ||
+                    (wasFloatingGeometryAttached && floatingGeometryCandidateHost?.attached != true)
+                ) {
+                    if (isKeyboardFloatingMode != true) {
+                        mainLayoutBinding?.let { setMainSuggestionColumn(mainView = it) }
+                    } else {
+                        setFloatingSuggestionColumn()
+                    }
+                    anchorActiveSuggestionStripStartIfLeadingContentExpected()
+                }
             }
             if (visible.isNotEmpty()) {
                 recordRerankerComposingText(visible)

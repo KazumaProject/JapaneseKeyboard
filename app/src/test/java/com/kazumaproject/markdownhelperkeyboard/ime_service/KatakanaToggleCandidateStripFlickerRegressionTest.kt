@@ -34,8 +34,15 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCan
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
+import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidateSurfaceHost
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryCandidateHost
+import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryCandidatePlacement
+import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryKeyboard
+import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.KeyboardGeometryPreference
+import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.KeyboardGeometryPreferences
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
+import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import kotlinx.coroutines.CoroutineScope
@@ -689,6 +696,177 @@ class KatakanaToggleCandidateStripFlickerRegressionTest {
 
             // Resetting IME flags clears pendingReadingRow and retain flags without leaking request references.
             ReflectionHelpers.callInstanceMethod<Unit>(harness.service, "resetAllFlags")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull(ReflectionHelpers.getField<Any?>(harness.service, "pendingReadingRow"))
+            assertFalse(ReflectionHelpers.getField<Boolean>(harness.service, "retainCandidateRowOnNextRefresh"))
+            assertTrue(ReflectionHelpers.getField<Boolean>(harness.service, "pendingReadingRowRequiresLiveConversion"))
+        }
+    }
+
+    @Test
+    fun verticalFloatingCandidateSurfaceKeepsVerticalLayoutAcrossKatakanaToggleAndResetsOnFailure() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val harness = createHarness(
+                activity = controller.get(),
+                mode = TenKeyQWERTYMode.Sumire,
+                liveConversion = true,
+                flickOnly = true,
+                candidateColumns = "1",
+                shortcutIntegrated = true,
+            )
+            val surfaceHost = mock(CandidateSurfaceHost::class.java)
+            doReturn(true).`when`(surfaceHost).attached
+            ReflectionHelpers.setField(harness.service, "candidateSurfaceHost", surfaceHost)
+
+            inputFlow(harness.service).value = "てすと"
+            publishCandidates(harness.service, "てすと", "テスト", "てすと")
+            layoutHost(harness.container)
+
+            assertEquals(true, ReflectionHelpers.getField<Boolean?>(harness.service, "floatingCandidateVertical"))
+            val layoutManagerBeforeToggle = harness.mainBinding.suggestionRecyclerView.layoutManager
+            assertTrue(layoutManagerBeforeToggle is FlexboxLayoutManager)
+
+            triggerToggleKatakana(harness.service)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48))
+            assertTrue(harness.adapter.showingRetainedCandidates)
+            assertEquals(true, ReflectionHelpers.getField<Boolean?>(harness.service, "floatingCandidateVertical"))
+            assertTrue(
+                "Vertical floating candidate LayoutManager must not be recreated during Katakana toggle",
+                harness.mainBinding.suggestionRecyclerView.layoutManager === layoutManagerBeforeToggle,
+            )
+
+            // Search failure must cleanly drop retained row and update floatingCandidateVertical.
+            val req = coordinator(harness.service).requests.value
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                harness.service,
+                "restoreRawComposingTextAfterCandidateFailure",
+                ClassParameter.from(req.javaClass, req),
+            )
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48))
+            assertFalse(harness.adapter.showingRetainedCandidates)
+            assertEquals(false, ReflectionHelpers.getField<Boolean?>(harness.service, "floatingCandidateVertical"))
+        }
+    }
+
+    @Test
+    fun explicitClearPasswordGuardAndComposingExpirationDetachGeometryHostCleanly() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val harness = createHarness(
+                activity = controller.get(),
+                mode = TenKeyQWERTYMode.Sumire,
+                liveConversion = false,
+                flickOnly = true,
+                candidateColumns = "2",
+                shortcutIntegrated = true,
+            )
+
+            // 1. Explicit setSuggestionAdaptersOnMain(emptyList()) clears pendingReadingRow and retained row.
+            inputFlow(harness.service).value = "てすと"
+            publishCandidates(harness.service, "てすと", "テスト", "てすと")
+            layoutHost(harness.container)
+            triggerToggleKatakana(harness.service)
+            assertTrue(harness.adapter.showingRetainedCandidates)
+            assertTrue(ReflectionHelpers.getField<Any?>(harness.service, "pendingReadingRow") != null)
+
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                harness.service,
+                "setSuggestionAdaptersOnMain",
+                ClassParameter.from(List::class.java, emptyList<Candidate>()),
+                ClassParameter.from(List::class.java, emptyList<Candidate>()),
+                ClassParameter.from(String::class.java, null),
+            )
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48))
+            assertNull(ReflectionHelpers.getField<Any?>(harness.service, "pendingReadingRow"))
+            assertFalse(harness.adapter.showingRetainedCandidates)
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, harness.adapter.getItemViewType(0))
+
+            // 2. Expiring retained row via writeTrackedComposingText detaches an attached GeometryCandidateHost.
+            ReflectionHelpers.getField<MutableStateFlow<TenKeyQWERTYMode>>(
+                harness.service,
+                "_tenKeyQWERTYMode",
+            ).value = TenKeyQWERTYMode.Default
+            val geometryPrefs = ReflectionHelpers.callInstanceMethod<KeyboardGeometryPreferences>(
+                harness.service,
+                "getKeyboardGeometryPreferences",
+            )
+            geometryPrefs.save(
+                GeometryKeyboard.TENKEY,
+                false,
+                KeyboardGeometryPreference(
+                    candidates = GeometryCandidatePlacement.LEFT,
+                    sideCandidateWidthPercent = 25,
+                ),
+            )
+            val keyboardBody = requireNotNull(harness.mainBinding.keyboardViewOrNull)
+            keyboardBody.layoutParams = (keyboardBody.layoutParams as android.view.ViewGroup.MarginLayoutParams).apply {
+                width = 680
+                leftMargin = 400
+            }
+            layoutHost(harness.container)
+
+            publishCandidates(harness.service, "テスト", "テスト", "ﾃｽﾄ")
+            layoutHost(harness.container)
+            val geometryHost = requireNotNull(
+                ReflectionHelpers.getField<GeometryCandidateHost?>(harness.service, "dockedGeometryCandidateHost")
+            )
+            assertTrue("Side geometry host must attach for active candidates", geometryHost.attached)
+
+            triggerToggleKatakana(harness.service)
+            assertTrue(harness.adapter.showingRetainedCandidates)
+            assertTrue(
+                "Geometry host must stay attached while retained candidates are displayed",
+                geometryHost.attached,
+            )
+
+            // Non-matching editor write expires retained row and detaches geometry host so shortcuts never stay in side slot.
+            assertEquals(
+                true,
+                ReflectionHelpers.callInstanceMethod<Boolean>(
+                    harness.service,
+                    "writeTrackedComposingText",
+                    ClassParameter.from(CharSequence::class.java, "別入力"),
+                    ClassParameter.from(Int::class.javaPrimitiveType, 1),
+                ),
+            )
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48))
+            assertFalse(harness.adapter.showingRetainedCandidates)
+            assertFalse("Geometry host must detach when retained row expires", geometryHost.attached)
+            geometryPrefs.save(GeometryKeyboard.TENKEY, false, KeyboardGeometryPreference())
+
+            // 3. Password / non-Japanese mode never sets pendingReadingRow on script toggle.
+            ReflectionHelpers.setField(harness.service, "currentInputType", InputTypeForIME.TextPassword)
+            ReflectionHelpers.setField(harness.service, "retainCandidateRowOnNextRefresh", true)
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                harness.service,
+                "requestCandidateRefresh",
+                ClassParameter.from(CandidateShowFlag::class.java, CandidateShowFlag.Updating),
+                ClassParameter.from(String::class.java, "ﾃｽﾄ"),
+                ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            )
+            assertNull(ReflectionHelpers.getField<Any?>(harness.service, "pendingReadingRow"))
+            ReflectionHelpers.setField(harness.service, "currentInputType", InputTypeForIME.Text)
+            ReflectionHelpers.setField(harness.service, "currentInputModeForSession", InputMode.ModeEnglish)
+            ReflectionHelpers.setField(harness.service, "retainCandidateRowOnNextRefresh", true)
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                harness.service,
+                "requestCandidateRefresh",
+                ClassParameter.from(CandidateShowFlag::class.java, CandidateShowFlag.Updating),
+                ClassParameter.from(String::class.java, "abc"),
+                ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            )
+            assertNull(ReflectionHelpers.getField<Any?>(harness.service, "pendingReadingRow"))
+
+            // 4. Lifecycle window hide clears pendingReadingRow even when hadActiveComposing is false.
+            val fakeDialog = mock(android.app.Dialog::class.java)
+            doReturn(fakeDialog).`when`(harness.service).getWindow()
+            ReflectionHelpers.setField(harness.service, "currentInputModeForSession", InputMode.ModeJapanese)
+            ReflectionHelpers.setField(harness.service, "countToggleKatakana", 0)
+            inputFlow(harness.service).value = "てすと"
+            publishCandidates(harness.service, "てすと", "テスト", "てすと")
+            layoutHost(harness.container)
+            triggerToggleKatakana(harness.service)
+            assertTrue(ReflectionHelpers.getField<Any?>(harness.service, "pendingReadingRow") != null)
+            harness.service.onWindowHidden()
             shadowOf(Looper.getMainLooper()).idle()
             assertNull(ReflectionHelpers.getField<Any?>(harness.service, "pendingReadingRow"))
             assertFalse(ReflectionHelpers.getField<Boolean>(harness.service, "retainCandidateRowOnNextRefresh"))
