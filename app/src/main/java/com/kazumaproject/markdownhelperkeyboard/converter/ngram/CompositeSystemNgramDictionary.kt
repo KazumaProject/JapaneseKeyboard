@@ -19,6 +19,9 @@ class CompositeSystemNgramDictionary(
     override val ruleCount: Int = dictionaries.sumOf { it.ruleCount }
     override val storageBytes: Int = dictionaries.sumOf { it.storageBytes }
 
+    override fun matchesStandaloneWord(word: String): Boolean =
+        dictionaries.any { it.matchesStandaloneWord(word) }
+
     override fun matchesStandaloneNode(node: Node, input: String?): Boolean =
         dictionaries.any { it.matchesStandaloneNode(node, input) }
 

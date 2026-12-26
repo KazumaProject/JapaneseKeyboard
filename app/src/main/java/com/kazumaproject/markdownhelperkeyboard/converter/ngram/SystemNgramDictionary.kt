@@ -6,6 +6,9 @@ interface SystemNgramDictionary {
     val ruleCount: Int
     val storageBytes: Int
 
+    /** Literal surface lookup for display ordering, independent of the conversion path. */
+    fun matchesStandaloneWord(word: String): Boolean = false
+
     /** Whole-input literal node only; corrected readings differing from the original input cannot match. */
     fun matchesStandaloneNode(node: Node, input: String?): Boolean = false
 

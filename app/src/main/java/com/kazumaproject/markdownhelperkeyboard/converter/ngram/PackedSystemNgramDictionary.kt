@@ -51,33 +51,30 @@ class PackedSystemNgramDictionary private constructor(
             .toIntArray()
     }
 
+    override fun matchesStandaloneWord(word: String): Boolean =
+        standalone && matchesUnigramWord(word)
+
     override fun matchesStandaloneNode(node: Node, input: String?): Boolean =
         standalone && !input.isNullOrEmpty() && node.sPos == 0 &&
             node.len.toInt() == input.length && node.yomiUsed == input && node.tango == input &&
-            matchesUnigramNode(node)
+            matchesUnigramWord(input)
 
     override fun matchesSingleNode(node: Node): Boolean =
-        !standalone && matchesUnigramNode(node)
+        !standalone && matchesUnigramWord(node.tango)
 
-    private fun matchesUnigramNode(node: Node): Boolean {
-        if ((formatVersion != UNIGRAM_VERSION && formatVersion != STANDALONE_VERSION) || node.tango == "BOS" || node.tango == "EOS") {
+    private fun matchesUnigramWord(word: String): Boolean {
+        if ((formatVersion != UNIGRAM_VERSION && formatVersion != STANDALONE_VERSION) || word == "BOS" || word == "EOS") {
             return false
         }
         val local = checkNotNull(scratch.get())
-        var signatureIndex = 0
-        while (signatureIndex < signatureCount) {
-            val signature = buffer.getInt(signaturesOffset + signatureIndex * 4)
-            val queryLength = encodeQuery(
-                target = local.query,
-                signature = signature,
-                node0 = node,
-                node1 = node,
-                node2 = null,
-                node3 = null,
-                node4 = null,
-            )
-            if (queryLength >= 0 && contains(local.query, queryLength, local.record)) return true
-            signatureIndex++
+        // verify() requires every unigram signature to contain exactly one word.
+        val queryLength = writeWord(local.query, 2, word)
+        if (queryLength < 0) return false
+        for (index in 0 until signatureCount) {
+            val signature = buffer.getInt(signaturesOffset + index * 4)
+            local.query[0] = signature.toByte()
+            local.query[1] = (signature ushr 8).toByte()
+            if (contains(local.query, queryLength, local.record)) return true
         }
         return false
     }
@@ -385,10 +382,8 @@ class PackedSystemNgramDictionary private constructor(
             }
             when ((signature ushr (3 + feature * 2)) and 0x3) {
                 KIND_WORD -> {
-                    val utf8Length = utf8Length(node.tango)
-                    position = writeUVarint(target, position, utf8Length)
-                    if (position < 0 || position + utf8Length > target.size) return -1
-                    position = writeUtf8(node.tango, target, position)
+                    position = writeWord(target, position, node.tango)
+                    if (position < 0) return -1
                 }
                 KIND_POS -> {
                     val contextId = node.l.toInt()
@@ -401,6 +396,13 @@ class PackedSystemNgramDictionary private constructor(
             feature++
         }
         return position
+    }
+
+    private fun writeWord(target: ByteArray, start: Int, word: String): Int {
+        val length = utf8Length(word)
+        val position = writeUVarint(target, start, length)
+        if (position < 0 || position + length > target.size) return -1
+        return writeUtf8(word, target, position)
     }
 
     private fun writeUVarint(target: ByteArray, start: Int, value: Int): Int {
