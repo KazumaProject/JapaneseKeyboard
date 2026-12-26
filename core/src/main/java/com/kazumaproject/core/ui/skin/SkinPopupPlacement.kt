@@ -53,7 +53,7 @@ object SkinPopupPlacement {
     }
 
     fun show(window: PopupWindow, bubble: KeyWindowLayout, anchor: View,
-             direction: PopupDirection, flick: Boolean): Boolean {
+             direction: PopupDirection, flick: Boolean, sizeScalePercent: Int = 100): Boolean {
         val skin = KeyboardSkinRegistry.find(bubble.skinId)
         if (skin == null) { restoreLegacy(bubble); return false }
         val w = anchor.width
@@ -68,7 +68,7 @@ object SkinPopupPlacement {
             }, java.lang.ref.WeakReference(window), window.elevation, window.animationStyle,
                 window.isClippingEnabled, window.isTouchable, SkinPopupWindowCompat.savedScreenLayout(window), bubble.layoutParams)
         }
-        val layout = SkinPopupGeometry.resolve(w, h, direction, flick)
+        val layout = SkinPopupGeometry.resolve(w, h, direction, flick, sizeScalePercent)
         bubble.skinDirection = direction
         bubble.skinGuide = !flick
         bubble.skinSelected = !flick && direction == PopupDirection.CENTER
@@ -90,7 +90,7 @@ object SkinPopupPlacement {
             // the child bubble changes direction, so ordinary flick rendering does not
             // move or resize while the finger crosses the key.
             val union = android.graphics.Rect()
-            PopupDirection.entries.forEach { union.union(SkinPopupGeometry.resolve(w, h, it, true).bounds) }
+            PopupDirection.entries.forEach { union.union(SkinPopupGeometry.resolve(w, h, it, true, sizeScalePercent).bounds) }
             if (window.contentView !is FlickFrame) {
                 val frame = FlickFrame(anchor.context)
                 window.dismiss()

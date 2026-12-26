@@ -63,7 +63,7 @@ internal class CupertinoSkin(override val id: KeyboardSkinId) : KeyboardSkin {
             ((1180f - 140f) / 1320f) else null
         return SkinKeyPreview(layout.width, layout.height, layout.xOffset, layout.yOffset,
             CupertinoKeyPreviewDrawable(id == KeyboardSkinId.CUPERTINO_DARK, keyWidth.toFloat(),
-                -layout.xOffset.toFloat(), lowerPosition))
+                -layout.xOffset.toFloat(), lowerPosition, referenceWidth = layout.width.toFloat()))
     }
 
     override fun guideDrawable(resources: Resources, direction: PopupDirection, selected: Boolean): Drawable {
