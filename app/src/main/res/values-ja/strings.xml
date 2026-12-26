@@ -990,6 +990,12 @@
     <string name="conversion_separation_summary">変換キーを押すと、入力中の文字列を分割し、最初の文節を選択状態にします。</string>
     <string name="conversion_bunsetsu_cursor_move_title">左右キーで文節を移動</string>
     <string name="conversion_bunsetsu_cursor_move_summary">文節変換中に左右のカーソルキーでフォーカスする文節を移動します。</string>
+    <string name="conversion_keep_composing_text_title">確定まで入力欄の文字を変えない</string>
+    <string name="conversion_keep_composing_text_summary_off">変換キーを押すと入力欄の未確定文字を候補に書き換えます（標準）。オンにしてもライブ変換・文節分割・物理キーボードなどの既存機能が有効な場合は、既存機能が優先されます。</string>
+    <string name="conversion_keep_composing_text_summary_on">変換キーを押しても候補欄の選択のみ移動し、確定するまで入力欄の文字を変えません（iPhone 方式）。ライブ変換・文節分割・物理キーボードなどの既存機能が有効な場合は、既存機能が優先されます。</string>
+    <string name="conversion_keep_composing_text_summary_on_live_priority">現在は「ライブ変換」が有効なため、既存のライブ変換が優先されます。ライブ変換をオフにすると、確定まで入力欄の文字を変えない動作が有効になります。</string>
+    <string name="conversion_keep_composing_text_summary_on_bunsetsu_priority">現在は「変換キーで文節を分割」が有効なため、既存の文節分割が優先されます。文節分割をオフにすると、確定まで入力欄の文字を変えない動作が有効になります。</string>
+    <string name="conversion_keep_composing_text_summary_on_both_priority">現在は「ライブ変換」と「変換キーで文節を分割」が有効なため、既存機能が優先されます。両方オフにすると、確定まで入力欄の文字を変えない動作が有効になります。</string>
     <string name="pref_title_space_longpress_cursor">スペース長押しでカーソル移動</string>
     <string name="pref_summary_space_longpress_cursor">未確定（プリエディット）入力中、スペースキーを長押しするとカーソルを移動します</string>
     <string name="add_candidate_tab_title">新しい候補タブを追加</string>

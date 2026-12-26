@@ -979,6 +979,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var keyboardCornerBottomRight: Boolean = true
     private var bunsetsuSeparation: Boolean? = false
     private var bunsetsuCursorMove: Boolean? = false
+    private var keepComposingTextOnConversion: Boolean = false
     private var reconversionEnabledPreference: Boolean = false
     private var bunsetsuPositionList: List<Int>? = emptyList()
     private var bunsetsuSplitPatterns: List<List<Int>> = emptyList()
@@ -1404,6 +1405,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.LONG_PRESS_TIMEOUT_KEY,
         AppPreference.INDEPENDENT_MULTI_TOUCH_KEY,
         AppPreference.DELETE_LONG_PRESS_CONVERSION_BEHAVIOR_KEY,
+        AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY,
         AppPreference.VIBRATION_KEY,
         AppPreference.VIBRATION_TIMING_KEY,
         AppPreference.KEY_SOUND_KEY,
@@ -3433,7 +3435,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingTailPromotionAfterCommit = false
         tailPromotedDuringCommit = false
         clearBunsetsuConversionSession(resetMultipleDetect = resetMultipleDetect)
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
     }
 
     private fun clearPreeditAndConversionState(extraBeforePublish: () -> Unit = {}) {
@@ -6882,6 +6884,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         customDirectInputReplaceComposingPreference =
             appPreference.custom_direct_input_replace_composing_preference
+        keepComposingTextOnConversion =
+            appPreference.conversion_keep_composing_text_preference
 
         val previousInlineSuggestionEnabled = inlineSuggestionEnabled
         applyInlineSuggestionEnabled(appPreference.inline_suggestion_enabled_preference)
@@ -7395,6 +7399,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         keyboardCornerBottomRight = preferences.keyboardCornerBottomRight
         bunsetsuSeparation = preferences.bunsetsuSeparation
         bunsetsuCursorMove = preferences.bunsetsuCursorMove
+        keepComposingTextOnConversion = preferences.keepComposingTextOnConversion
         reconversionEnabledPreference = preferences.reconversionEnabled
         conversionKeySwipePreference = preferences.conversionKeySwipePreference
         physicalKeyboardInputMode =
@@ -10306,6 +10311,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isKeyboardRounded = null
         bunsetsuSeparation = null
         bunsetsuCursorMove = null
+        keepComposingTextOnConversion = false
         reconversionEnabledPreference = false
         conversionKeySwipePreference = null
         bunsetsuPositionList = null
@@ -11866,7 +11872,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             }
                             if (matchedIndex >= 0) {
                                 suggestionClickNum = matchedIndex + 1
-                                suggestionAdapter?.updateHighlightPosition(matchedIndex)
+                                syncSoftwareCandidateHighlight(matchedIndex)
                             } else {
                                 // The previously selected candidate itself was removed (e.g. exact NG word);
                                 // resync both selection and editor composing text to candidate #0.
@@ -13934,7 +13940,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             PhysicalKeyboardShortcutAction.CONVERT_PREV -> {
                 if (cycleFocusedBunsetsuCandidate(delta = -1)) true else {
                     if (physicalKeyboardEnable.replayCache.firstOrNull() != true) {
-                        handleDeleteKeyInHenkan(suggestionAdapter?.suggestions.orEmpty(), insertString)
+                        handleDeleteKeyInHenkan(
+                            suggestionAdapter?.suggestions.orEmpty(),
+                            insertString,
+                            fromPhysicalKeyboard = true,
+                        )
                     } else {
                         floatingCandidatePreviousItem(insertString)
                     }
@@ -14189,7 +14199,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             preserveHasConvertedKatakanaOnNextProcessInput = false
         }
         listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
         setSuggestionAdaptersOnMain(emptyList())
         updateSuggestionsForFloatingCandidate(emptyList())
         val spannableString = SpannableString(restoredInput)
@@ -14303,7 +14313,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (isHenkan.get()) {
             if (physicalKeyboardEnable.replayCache.firstOrNull() != true) {
-                handleDeleteKeyInHenkan(suggestionAdapter?.suggestions.orEmpty(), insertString)
+                handleDeleteKeyInHenkan(
+                    suggestionAdapter?.suggestions.orEmpty(),
+                    insertString,
+                    fromPhysicalKeyboard = true,
+                )
             } else {
                 floatingCandidatePreviousItem(insertString)
             }
@@ -14330,7 +14344,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             Timber.d("KEYCODE_DPAD_RIGHT: called")
             if (physicalKeyboardEnable.replayCache.firstOrNull() != true) {
                 mainLayoutBinding?.let {
-                    handleJapaneseModeSpaceKey(it, suggestionAdapter?.suggestions.orEmpty(), insertString)
+                    handleJapaneseModeSpaceKey(
+                        it,
+                        suggestionAdapter?.suggestions.orEmpty(),
+                        insertString,
+                        fromPhysicalKeyboard = true,
+                    )
                 }
             } else {
                 floatingCandidateNextItem(insertString)
@@ -14361,7 +14380,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (insertString.isNotEmpty()) {
             if (isHenkan.get()) {
                 if (physicalKeyboardEnable.replayCache.firstOrNull() != true) {
-                    handleDeleteKeyInHenkan(suggestionAdapter?.suggestions.orEmpty(), insertString)
+                    handleDeleteKeyInHenkan(
+                        suggestionAdapter?.suggestions.orEmpty(),
+                        insertString,
+                        fromPhysicalKeyboard = true,
+                    )
                 } else {
                     floatingCandidatePreviousItem(insertString)
                 }
@@ -19295,7 +19318,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                             suggestionClickNum = 0
                                             isHenkan.set(false)
                                             henkanPressedWithBunsetsuDetect = false
-                                            suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+                                            syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
                                             if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
                                                 listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
                                                 currentHighlightIndex = RecyclerView.NO_POSITION
@@ -25333,7 +25356,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             RecyclerView.NO_POSITION
         }
-        suggestionAdapter?.updateHighlightPosition(highlightIndex)
+        syncSoftwareCandidateHighlight(highlightIndex)
     }
 
     private fun List<Candidate>.withoutZenzLiveSlot(displayInput: String): List<Candidate> {
@@ -26109,7 +26132,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 publishSuggestionCandidates(displayInput, mergedDisplayed, mergedDisplayed)
                 if (isHenkan.get()) {
                     suggestionClickNum = 1
-                    suggestionAdapter?.updateHighlightPosition(0)
+                    syncSoftwareCandidateHighlight(0)
                 }
             }
             val topCandidate = mergedDisplayed.first()
@@ -26301,7 +26324,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val syncManualLongPressSelection = {
             if (isManualLongPress && isHenkan.get() && displayedCandidates.firstOrNull() == resultSlot) {
                 suggestionClickNum = 1
-                suggestionAdapter?.updateHighlightPosition(0)
+                syncSoftwareCandidateHighlight(0)
             }
         }
         if (shouldApplyZenzLiveResultToComposingText(acceptedState, resultSlot)) {
@@ -31169,7 +31192,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 zenzSlotTarget = zenzSlotTarget
             )
         }
-        suggestionAdapter?.updateHighlightPosition(displayedHighlightIndex)
+        syncSoftwareCandidateHighlight(displayedHighlightIndex)
 
         if (displayedHighlightIndex != RecyclerView.NO_POSITION) {
             mainView.suggestionRecyclerView.smoothScrollToPosition(displayedHighlightIndex)
@@ -32145,7 +32168,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 suggestionClickNum = 0
                                 isHenkan.set(false)
                                 henkanPressedWithBunsetsuDetect = false
-                                suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+                                syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
                                 if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
                                     listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
                                     currentHighlightIndex = RecyclerView.NO_POSITION
@@ -35138,7 +35161,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             bunsetusMultipleDetect = false
         }
         suggestionClickNum = 0
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
         currentQwertyGlideCompositionText = null
         suppressNextQwertyGlideSuggestionRefresh = false
         onDeleteLongPressUp.set(false)
@@ -35222,7 +35245,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         clearZenzLiveSlot("qwerty glide candidates")
         suggestionClickNum = 0
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
         val glideDisplayInput = if (applyFirstCandidate) candidates.first().string else "\u0000glide_preview"
         setSuggestionAdaptersOnMain(candidates, input = glideDisplayInput)
         if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
@@ -37095,7 +37118,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         onDeleteLongPressUp.set(false)
         isSpaceKeyLongPressed = false
         onKeyboardSwitchLongPressUp = false
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
         lastCandidate = ""
         _keyboardSymbolViewState.update { SymbolKeyboardState() }
         conversionLearningSession.cancel()
@@ -37155,7 +37178,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearSelectionActionSession(clearSuggestions = true)
         setSuggestionAdaptersOnMain(emptyList())
         updateSuggestionsForFloatingCandidate(emptyList())
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
         suggestionAdapterFull?.updateHighlightPosition(RecyclerView.NO_POSITION)
         listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
         requestCandidateRefresh(CandidateShowFlag.Idle)
@@ -37252,7 +37275,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastFlickConvertedNextHiragana.set(true)
         isContinuousTapInputEnabled.set(true)
         restoreKeyboardFromFullSuggestionViewIfNeeded()
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
         suggestionAdapterFull?.updateHighlightPosition(RecyclerView.NO_POSITION)
         val promotedDuringCommit = tailPromotedDuringCommit
         val preserveMultipleDetect = promotedDuringCommit || stringInTail.get().isNotEmpty()
@@ -37287,7 +37310,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         _dakutenPressed.value = false
         lastFlickConvertedNextHiragana.set(true)
         isContinuousTapInputEnabled.set(true)
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
         val promotedDuringCommit = tailPromotedDuringCommit
         val preserveMultipleDetect = promotedDuringCommit || stringInTail.get().isNotEmpty()
         clearBunsetsuConversionSession(resetMultipleDetect = !preserveMultipleDetect)
@@ -37334,7 +37357,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         tailPromotedDuringCommit = false
         lastFlickConvertedNextHiragana.set(true)
         isContinuousTapInputEnabled.set(true)
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
         clearBunsetsuConversionSession()
     }
 
@@ -40211,7 +40234,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             )
                         } else {
                             handleJapaneseModeSpaceKey(
-                                this, suggestions, insertString
+                                this, suggestions, insertString, fromPhysicalKeyboard = fromPhysicalKeyboard
                             )
                         }
                     }
@@ -40636,7 +40659,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun handleJapaneseModeSpaceKey(
-        mainView: MainLayoutBinding, suggestions: List<Candidate>, insertString: String
+        mainView: MainLayoutBinding,
+        suggestions: List<Candidate>,
+        insertString: String,
+    ) {
+        handleJapaneseModeSpaceKey(mainView, suggestions, insertString, fromPhysicalKeyboard = false)
+    }
+
+    private fun handleJapaneseModeSpaceKey(
+        mainView: MainLayoutBinding,
+        suggestions: List<Candidate>,
+        insertString: String,
+        fromPhysicalKeyboard: Boolean,
     ) {
         if (cycleFocusedBunsetsuCandidate(delta = 1)) {
             return
@@ -40646,13 +40680,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         beginHenkan()
         suggestionClickNum += 1
         suggestionClickNum = suggestionClickNum.coerceAtMost(suggestions.size + 1)
-        activeSuggestionRecyclerView(mainView).apply {
-            smoothScrollToPosition(
-                (suggestionClickNum - 1 + 2).coerceAtLeast(0).coerceAtMost(suggestions.size - 1)
-            )
-            suggestionAdapter?.updateHighlightPosition((suggestionClickNum - 1).coerceAtLeast(0))
+        val wrappedToStart = suggestionClickNum > suggestions.size
+        val highlightTarget = if (wrappedToStart) 0 else (suggestionClickNum - 1).coerceAtLeast(0)
+        val scrollTarget = if (wrappedToStart) {
+            0
+        } else {
+            (highlightTarget + 2).coerceAtMost(suggestions.size - 1)
         }
-        setConvertLetterInJapaneseFromButton(suggestions, true, mainView, insertString)
+        activeSuggestionRecyclerView(mainView).smoothScrollToPosition(scrollTarget)
+        syncSoftwareCandidateHighlight(highlightTarget, scrollToPosition = scrollTarget)
+        setConvertLetterInJapaneseFromButton(
+            suggestions = suggestions,
+            isSpaceKey = true,
+            mainView = mainView,
+            insertString = insertString,
+            fromPhysicalKeyboard = fromPhysicalKeyboard,
+        )
     }
 
     private fun handleJapaneseModeSpaceKeyWithBunsetsu(
@@ -40795,12 +40838,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         beginHenkan()
         suggestionClickNum += 1
         suggestionClickNum = suggestionClickNum.coerceAtMost(suggestions.size + 1)
-        floatingKeyboardLayoutBinding.suggestionRecyclerView.apply {
-            smoothScrollToPosition(
-                (suggestionClickNum - 1 + 2).coerceAtLeast(0).coerceAtMost(suggestions.size - 1)
-            )
-            suggestionAdapter?.updateHighlightPosition((suggestionClickNum - 1).coerceAtLeast(0))
+        val wrappedToStart = suggestionClickNum > suggestions.size
+        val highlightTarget = if (wrappedToStart) 0 else (suggestionClickNum - 1).coerceAtLeast(0)
+        val scrollTarget = if (wrappedToStart) {
+            0
+        } else {
+            (highlightTarget + 2).coerceAtMost(suggestions.size - 1)
         }
+        floatingKeyboardLayoutBinding.suggestionRecyclerView.smoothScrollToPosition(scrollTarget)
+        syncSoftwareCandidateHighlight(highlightTarget, scrollToPosition = scrollTarget)
         setConvertLetterInJapaneseFromButtonFloating(
             suggestions, true, floatingKeyboardLayoutBinding, insertString
         )
@@ -40965,16 +41011,44 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         sendDpadRightIfPossible()
     }
 
-    private fun handleDeleteKeyInHenkan(suggestions: List<Candidate>, insertString: String) {
+    private fun handleDeleteKeyInHenkan(
+        suggestions: List<Candidate>,
+        insertString: String,
+    ) {
+        handleDeleteKeyInHenkan(suggestions, insertString, fromPhysicalKeyboard = false)
+    }
+
+    private fun handleDeleteKeyInHenkan(
+        suggestions: List<Candidate>,
+        insertString: String,
+        fromPhysicalKeyboard: Boolean,
+    ) {
         if (suggestions.isEmpty() || isDisplayedCandidateStaleForInput(insertString)) return
         suggestionClickNum = (suggestionClickNum - 1).coerceAtLeast(1)
         val targetIndex = (suggestionClickNum - 1).coerceIn(0, suggestions.lastIndex)
+        val activeFloating = floatingKeyboardBinding?.takeIf { isKeyboardFloatingMode == true }
+        if (activeFloating != null) {
+            activeFloating.suggestionRecyclerView.smoothScrollToPosition(targetIndex)
+            syncSoftwareCandidateHighlight(targetIndex, scrollToPosition = targetIndex)
+            setConvertLetterInJapaneseFromButtonFloating(
+                suggestions = suggestions,
+                isSpaceKey = false,
+                floatingKeyboardLayoutBinding = activeFloating,
+                insertString = insertString,
+                fromPhysicalKeyboard = fromPhysicalKeyboard,
+            )
+            return
+        }
         mainLayoutBinding?.let { mainView ->
-            activeSuggestionRecyclerView(mainView).apply {
-                smoothScrollToPosition(targetIndex)
-                suggestionAdapter?.updateHighlightPosition(targetIndex)
-            }
-            setConvertLetterInJapaneseFromButton(suggestions, false, mainView, insertString)
+            activeSuggestionRecyclerView(mainView).smoothScrollToPosition(targetIndex)
+            syncSoftwareCandidateHighlight(targetIndex, scrollToPosition = targetIndex)
+            setConvertLetterInJapaneseFromButton(
+                suggestions = suggestions,
+                isSpaceKey = false,
+                mainView = mainView,
+                insertString = insertString,
+                fromPhysicalKeyboard = fromPhysicalKeyboard,
+            )
         }
     }
 
@@ -42228,34 +42302,50 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suggestions: List<Candidate>,
         isSpaceKey: Boolean,
         mainView: MainLayoutBinding,
-        insertString: String
+        insertString: String,
+    ) {
+        setConvertLetterInJapaneseFromButton(
+            suggestions = suggestions,
+            isSpaceKey = isSpaceKey,
+            mainView = mainView,
+            insertString = insertString,
+            fromPhysicalKeyboard = false,
+        )
+    }
+
+    private fun setConvertLetterInJapaneseFromButton(
+        suggestions: List<Candidate>,
+        isSpaceKey: Boolean,
+        mainView: MainLayoutBinding,
+        insertString: String,
+        fromPhysicalKeyboard: Boolean,
     ) {
         if (suggestionClickNum > suggestions.size) suggestionClickNum = 0
         val listIterator = suggestions.listIterator((suggestionClickNum - 1).coerceAtLeast(0))
         Timber.d("setConvertLetterInJapaneseFromButton ${listIterator.hasPrevious()} ${listIterator.hasNext()} $isSpaceKey")
         when {
             !listIterator.hasPrevious() && isSpaceKey -> {
-                setSuggestionComposingText(suggestions, insertString)
+                setSuggestionComposingText(suggestions, insertString, fromPhysicalKeyboard)
                 val selectedIndex = (suggestionClickNum - 1).coerceAtLeast(0)
                 activeSuggestionRecyclerView(mainView).smoothScrollToPosition(selectedIndex)
-                suggestionAdapter?.updateHighlightPosition(selectedIndex)
+                syncSoftwareCandidateHighlight(selectedIndex, scrollToPosition = selectedIndex)
             }
 
             !listIterator.hasPrevious() && !isSpaceKey -> {
-                setSuggestionComposingText(suggestions, insertString)
+                setSuggestionComposingText(suggestions, insertString, fromPhysicalKeyboard)
                 val selectedIndex = (suggestionClickNum - 1).coerceAtLeast(0)
                 activeSuggestionRecyclerView(mainView).smoothScrollToPosition(selectedIndex)
-                suggestionAdapter?.updateHighlightPosition(selectedIndex)
+                syncSoftwareCandidateHighlight(selectedIndex, scrollToPosition = selectedIndex)
             }
 
             listIterator.hasNext() && isSpaceKey -> {
                 if (suggestionClickNum > suggestions.size) suggestionClickNum = 0
-                setSuggestionComposingText(suggestions, insertString)
+                setSuggestionComposingText(suggestions, insertString, fromPhysicalKeyboard)
             }
 
             listIterator.hasNext() && !isSpaceKey -> {
                 if (suggestionClickNum > suggestions.size) suggestionClickNum = 0
-                setSuggestionComposingText(suggestions, insertString)
+                setSuggestionComposingText(suggestions, insertString, fromPhysicalKeyboard)
             }
         }
     }
@@ -42264,33 +42354,49 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suggestions: List<Candidate>,
         isSpaceKey: Boolean,
         floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding,
-        insertString: String
+        insertString: String,
+    ) {
+        setConvertLetterInJapaneseFromButtonFloating(
+            suggestions = suggestions,
+            isSpaceKey = isSpaceKey,
+            floatingKeyboardLayoutBinding = floatingKeyboardLayoutBinding,
+            insertString = insertString,
+            fromPhysicalKeyboard = false,
+        )
+    }
+
+    private fun setConvertLetterInJapaneseFromButtonFloating(
+        suggestions: List<Candidate>,
+        isSpaceKey: Boolean,
+        floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding,
+        insertString: String,
+        fromPhysicalKeyboard: Boolean,
     ) {
         if (suggestionClickNum > suggestions.size) suggestionClickNum = 0
         val listIterator = suggestions.listIterator((suggestionClickNum - 1).coerceAtLeast(0))
         when {
             !listIterator.hasPrevious() && isSpaceKey -> {
-                setSuggestionComposingText(suggestions, insertString)
+                setSuggestionComposingText(suggestions, insertString, fromPhysicalKeyboard)
                 val selectedIndex = (suggestionClickNum - 1).coerceAtLeast(0)
                 floatingKeyboardLayoutBinding.suggestionRecyclerView.smoothScrollToPosition(selectedIndex)
-                suggestionAdapter?.updateHighlightPosition(selectedIndex)
+                syncSoftwareCandidateHighlight(selectedIndex, scrollToPosition = selectedIndex)
             }
 
             !listIterator.hasPrevious() && !isSpaceKey -> {
-                setSuggestionComposingText(suggestions, insertString)
+                setSuggestionComposingText(suggestions, insertString, fromPhysicalKeyboard)
                 val selectedIndex = (suggestionClickNum - 1).coerceAtLeast(0)
                 floatingKeyboardLayoutBinding.suggestionRecyclerView.smoothScrollToPosition(selectedIndex)
-                suggestionAdapter?.updateHighlightPosition(selectedIndex)
+                syncSoftwareCandidateHighlight(selectedIndex, scrollToPosition = selectedIndex)
             }
 
             listIterator.hasNext() && isSpaceKey -> {
                 if (suggestionClickNum > suggestions.size) suggestionClickNum = 0
-                setSuggestionComposingText(suggestions, insertString)
+                setSuggestionComposingText(suggestions, insertString, fromPhysicalKeyboard)
             }
 
             listIterator.hasNext() && !isSpaceKey -> {
                 if (suggestionClickNum > suggestions.size) suggestionClickNum = 0
-                setSuggestionComposingText(suggestions, insertString)
+                setSuggestionComposingText(suggestions, insertString, fromPhysicalKeyboard)
             }
         }
     }
@@ -42378,7 +42484,47 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
-    private fun setSuggestionComposingText(suggestions: List<Candidate>, insertString: String) {
+    private fun shouldPreserveComposingTextDuringConversion(
+        fromPhysicalKeyboard: Boolean = false,
+    ): Boolean = ConversionComposingTextPolicy.shouldPreserveComposingText(
+        keepComposingTextOnConversion = keepComposingTextOnConversion,
+        isLiveConversionEnabled = isLiveConversionEnable == true,
+        isBunsetsuSeparationEnabled = bunsetsuSeparation == true,
+        isBunsetsuSessionActive = isBunsetsuCursorMoveSessionActive(),
+        isPhysicalKeyboardActive =
+            physicalKeyboardEnable.replayCache.firstOrNull() == true ||
+                physicalCandidateCompositionSession != null,
+        fromPhysicalKeyboard = fromPhysicalKeyboard,
+    )
+
+    private fun syncSoftwareCandidateHighlight(
+        position: Int,
+        scrollToPosition: Int? = null,
+    ) {
+        suggestionAdapter?.updateHighlightPosition(position)
+        if (splitInputs.isNotEmpty()) {
+            splitInputs.values.forEach { state ->
+                state.adapter.updateHighlightPosition(position)
+                if (scrollToPosition != null && state.adapter.itemCount > 0) {
+                    val safeTarget = scrollToPosition.coerceIn(0, state.adapter.itemCount - 1)
+                    state.binding.suggestionRecyclerView.smoothScrollToPosition(safeTarget)
+                }
+            }
+        }
+    }
+
+    private fun setSuggestionComposingText(
+        suggestions: List<Candidate>,
+        insertString: String,
+    ) {
+        setSuggestionComposingText(suggestions, insertString, fromPhysicalKeyboard = false)
+    }
+
+    private fun setSuggestionComposingText(
+        suggestions: List<Candidate>,
+        insertString: String,
+        fromPhysicalKeyboard: Boolean,
+    ) {
         Timber.d("setSuggestionComposingText: $suggestionClickNum ${stringInTail.get()}")
 
         val index = resolveNonLoadingCandidateIndex(
@@ -42388,7 +42534,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) ?: return
         if (suggestionClickNum <= 0) suggestionClickNum = 1
         suggestionClickNum = index + 1
-        suggestionAdapter?.updateHighlightPosition(index)
+        syncSoftwareCandidateHighlight(index)
+
+        if (shouldPreserveComposingTextDuringConversion(fromPhysicalKeyboard)) {
+            return
+        }
 
         val nextSuggestion = suggestions[index]
         val candidateType = nextSuggestion.type.toInt()
