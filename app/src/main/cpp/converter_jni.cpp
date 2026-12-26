@@ -3,9 +3,11 @@
 #include "louds_native.h"
 #include "session_native.h"
 #include "system_ngram_native.h"
+#include "zero_query_category.h"
 
 #include <jni.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -55,6 +57,47 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /* reserved */) {
         env->DeleteLocalRef(local_int_arr);
     }
     return JNI_VERSION_1_6;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_zeroquery_NativeZeroQuery_nativeLookup(
+    JNIEnv* env, jobject, jstring key, jstring previous, jint category_hint, jint right_id,
+    jboolean include_particles) {
+    // Never truncate a key: a partial word can match an unrelated category.
+    constexpr jsize kMaxUnits = 64;
+    if (!key || !g_string_cls) return nullptr;
+    const jsize length = env->GetStringLength(key);
+    const jsize prior_length = previous ? env->GetStringLength(previous) : 0;
+    if (length == 0 || length > kMaxUnits || prior_length > kMaxUnits) return nullptr;
+
+    jchar buffer[kMaxUnits];
+    char16_t current[kMaxUnits], prior[kMaxUnits];
+    env->GetStringRegion(key, 0, length, buffer);
+    if (env->ExceptionCheck()) return nullptr;
+    std::copy_n(buffer, length, current);
+    if (prior_length) {
+        env->GetStringRegion(previous, 0, prior_length, buffer);
+        if (env->ExceptionCheck()) return nullptr;
+        std::copy_n(buffer, prior_length, prior);
+    }
+    const auto result = zero_query::lookup(
+        {current, static_cast<size_t>(length)}, {prior, static_cast<size_t>(prior_length)},
+        category_hint, right_id, include_particles == JNI_TRUE);
+    if (!result.count) return nullptr;
+
+    jobjectArray out = env->NewObjectArray(static_cast<jsize>(result.count), g_string_cls, nullptr);
+    if (!out) return nullptr;
+    for (size_t i = 0; i < result.count; ++i) {
+        const auto value = result.values[i];
+        if (value.size() > kMaxUnits) return nullptr;
+        std::copy(value.begin(), value.end(), buffer);
+        jstring text = env->NewString(buffer, static_cast<jsize>(value.size()));
+        if (!text) return nullptr;
+        env->SetObjectArrayElement(out, static_cast<jsize>(i), text);
+        env->DeleteLocalRef(text);
+        if (env->ExceptionCheck()) return nullptr;
+    }
+    return out;
 }
 
 JNIEXPORT jlong JNICALL

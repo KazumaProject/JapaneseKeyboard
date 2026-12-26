@@ -8,6 +8,12 @@ import com.kazumaproject.markdownhelperkeyboard.repository.CustomZeroQueryReposi
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnBigramRepository
 import com.kazumaproject.markdownhelperkeyboard.zeroquery.custom.CustomZeroQueryEntry
 
+internal data class ZeroQueryResult(
+    val candidates: List<Candidate>,
+    val categoryOnly: Set<String> = emptySet(),
+    val categoryInput: String? = null,
+)
+
 class ZeroQueryLookupUseCase(
     private val customZeroQueryRepository: CustomZeroQueryRepository,
     private val bundledProviderHolder: LazyZeroQueryProvider,
@@ -22,12 +28,27 @@ class ZeroQueryLookupUseCase(
         punctuationOnly: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
         learningStrength: LearningStrength = LearningStrength.HIGH,
-    ): List<Candidate> {
-        if (key.isBlank()) return emptyList()
+    ): List<Candidate> = lookupDetailed(
+        key, previousKey, allowLearnedBigram, wordOnly, includeParticlesAndPunctuation,
+        punctuationOnly, nowMs, learningStrength, ZeroQueryContext(key),
+    ).candidates
+
+    internal suspend fun lookupDetailed(
+        key: String,
+        previousKey: String? = null,
+        allowLearnedBigram: Boolean = false,
+        wordOnly: Boolean = false,
+        includeParticlesAndPunctuation: Boolean = true,
+        punctuationOnly: Boolean = false,
+        nowMs: Long = System.currentTimeMillis(),
+        learningStrength: LearningStrength = LearningStrength.HIGH,
+        categoryContext: ZeroQueryContext? = null,
+    ): ZeroQueryResult {
+        if (key.isBlank()) return ZeroQueryResult(emptyList())
 
         if (punctuationOnly) {
-            if (!includeParticlesAndPunctuation) return emptyList()
-            return bundledProviderHolder.getIfEnabled(enabled = true)
+            if (!includeParticlesAndPunctuation) return ZeroQueryResult(emptyList())
+            val punctuation = bundledProviderHolder.getIfEnabled(enabled = true)
                 ?.lookupContextual(
                     currentKey = key,
                     previousKey = previousKey,
@@ -37,6 +58,7 @@ class ZeroQueryLookupUseCase(
                 )
                 ?.map { it.toCandidate() }
                 .orEmpty()
+            return ZeroQueryResult(punctuation)
         }
 
         val customCandidates = buildList {
@@ -68,29 +90,83 @@ class ZeroQueryLookupUseCase(
                 wordOnly = wordOnly,
                 includeParticlesAndPunctuation = includeParticlesAndPunctuation,
             )
-            ?.map { it.toCandidate() }
             .orEmpty()
 
-        val isPureNumber = normalizeNumberKeyOrNull(key) != null
-        val seen = LinkedHashSet<String>()
-        val deduplicated = (customCandidates + learnedCandidates + bundledCandidates).mapNotNull { candidate ->
-            val value = candidate.string
-            if (value.isBlank() || !seen.add(value)) {
-                null
-            } else {
-                candidate
-            }
-        }
-        return if (isPureNumber) {
-            deduplicated
-        } else {
-            deduplicated.take(MAX_ZERO_QUERY_CANDIDATES)
-        }
+        return mergeZeroQueryCandidates(
+            customCandidates + learnedCandidates,
+            bundledCandidates,
+            categoryContext,
+            includeParticlesAndPunctuation,
+            pureNumber = normalizeNumberKeyOrNull(key) != null,
+        )
     }
 
     companion object {
         const val MAX_ZERO_QUERY_CANDIDATES = 24
     }
+}
+
+// Keep the original score order within the dictionaries. Category ranks are local
+// to a semantic class and are never compared to dictionary or learning scores.
+internal fun mergeZeroQueryCandidates(
+    personal: List<Candidate>,
+    bundled: List<ZeroQuerySuggestion>,
+    context: ZeroQueryContext?,
+    includeParticlesAndPunctuation: Boolean,
+    pureNumber: Boolean,
+): ZeroQueryResult {
+    val limit = if (pureNumber) Int.MAX_VALUE else ZeroQueryLookupUseCase.MAX_ZERO_QUERY_CANDIDATES
+    val result = ArrayList<Candidate>(minOf(personal.size + bundled.size, limit))
+    val seen = HashSet<String>()
+    for (candidate in personal) {
+        if (result.size == limit) break
+        if (candidate.string.isNotBlank() && seen.add(candidate.string)) result.add(candidate)
+    }
+
+    var protectedCount = result.size
+    var insertion = result.size
+    var blocked = pureNumber
+    for (item in bundled) {
+        if (result.size == limit) break
+        if (item.blocksCategory) blocked = true
+        if (item.value.isBlank() || !seen.add(item.value)) continue
+        result.add(item.toCandidate())
+        if (item.source == ZeroQuerySource.Dictionary) {
+            protectedCount++
+            insertion = result.size
+        }
+    }
+    if (blocked || context == null || protectedCount >= 3 || result.size == limit) {
+        return ZeroQueryResult(result)
+    }
+
+    val values = NativeZeroQuery.lookup(context, includeParticlesAndPunctuation)
+        ?: return ZeroQueryResult(result)
+    var remaining = minOf(2, 3 - protectedCount)
+    val added = mutableSetOf<String>()
+    for (value in values) {
+        if (remaining == 0 || result.size == limit) break
+        if (value == context.key || !isWordLikeZeroQueryValue(value)) continue
+        if (seen.add(value)) {
+            result.add(insertion, ZeroQuerySuggestion(value, ZeroQueryType.None).toCandidate())
+            added.add(value)
+        } else {
+            // Only a generic particle may be promoted. Keep its existing learning policy.
+            val index = result.indexOfFirst { it.string == value }
+            if (index < insertion || bundled.none {
+                    it.value == value && it.source == ZeroQuerySource.GenericParticle
+                }
+            ) continue
+            result.add(insertion, result.removeAt(index))
+        }
+        insertion++
+        remaining--
+    }
+    return ZeroQueryResult(
+        candidates = result,
+        categoryOnly = added,
+        categoryInput = if (added.isEmpty()) null else context.previous.orEmpty() + context.key,
+    )
 }
 
 private fun CustomZeroQueryEntry.toCandidate(): Candidate =
