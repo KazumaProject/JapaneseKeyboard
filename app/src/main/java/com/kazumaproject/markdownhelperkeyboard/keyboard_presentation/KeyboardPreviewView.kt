@@ -67,6 +67,9 @@ internal class KeyboardPreviewView(
     var geometryOverride: KeyboardGeometryPreference? = null
     var customOverride: KeyboardLayout? = null
     var includeCandidates = true
+    var qwertyNumberRowOverride: Boolean? = null
+    var shortcutToolbarVisibleOverride: Boolean? = null
+    var shortcutToolbarIntegratedOverride: Boolean? = null
     var respectOrientationOverride = true
     var respectSavedInputMode = true
     var visualType: KeyboardType = target.type; private set
@@ -281,7 +284,9 @@ internal class KeyboardPreviewView(
             }
             KeyboardType.GOJUON -> binding.inflateGojuonView().apply { style.apply(this); ModeKeySizing.applyGojuon(this); currentInputMode.set(inputMode); resetLayout() }
             KeyboardType.QWERTY, KeyboardType.ROMAJI -> binding.inflateQwertyView().apply {
-                style.apply(this); KeyboardKeyPresentation.qwerty(this)
+                style.apply(this)
+                KeyboardKeyPresentation.qwerty(this)
+                qwertyNumberRowOverride?.let(::updateNumberKeyState)
                 val japanese = bodyType == KeyboardType.ROMAJI && previewInputMode != InputMode.ModeEnglish
                 val useJapaneseLabels = japanese || AppPreference.qwerty_english_japanese_key_labels_preference
                 if (japanese) setRomajiKeyboard(EditorEnterPolicy.label(EditorEnterAction.Enter, true))
@@ -347,8 +352,10 @@ internal class KeyboardPreviewView(
         KeyboardContainerPresentation(ctx, style.skin).apply(binding)
         root.clipToOutline = style.skin != KeyboardSkinId.DEFAULT || AppPreference.keyboard_corner_round_preference
         root.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-        val integrated = AppPreference.shortcut_toolbar_integrated_in_suggestion_preference
-        val toolbarVisible = showCandidates && AppPreference.shortcut_toolbar_visibility_preference
+        val integrated = shortcutToolbarIntegratedOverride
+            ?: AppPreference.shortcut_toolbar_integrated_in_suggestion_preference
+        val toolbarVisible = showCandidates &&
+            (shortcutToolbarVisibleOverride ?: AppPreference.shortcut_toolbar_visibility_preference)
         val toolbarHeight = if (toolbarVisible && !integrated) dp(AppPreference.shortcut_toolbar_height_dp_preference) else 0
         val emptyHeight = if (showCandidates && sideWidth == 0) dp(if (landscape) AppPreference.candidate_view_empty_height_dp_landscape ?: 60
             else AppPreference.candidate_view_empty_height_dp ?: 60) else 0

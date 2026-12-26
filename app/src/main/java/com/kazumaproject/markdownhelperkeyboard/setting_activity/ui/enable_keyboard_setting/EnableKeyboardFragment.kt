@@ -8,15 +8,24 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat.getSystemService
+import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
+import androidx.navigation.NavOptions
+import androidx.navigation.fragment.findNavController
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentEnableKeyboardBinding
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.onboarding.UsabilityOnboardingFragment
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.navigateSafely
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Calendar // 1. Calendarをインポート
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class EnableKeyboardFragment : Fragment() {
+
+    @Inject
+    lateinit var appPreference: AppPreference
 
     private var _binding: FragmentEnableKeyboardBinding? = null
     private val binding get() = _binding!!
@@ -56,13 +65,56 @@ class EnableKeyboardFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        isKeyboardBoardEnabled()?.let {
-            if (it) {
-                navigateSafely(R.id.navigation_setting)
+        if (isKeyboardBoardEnabled() == true) {
+            if (navigateAfterKeyboardEnabled()) {
+                return
             }
         }
 
-        setGreetingBasedOnTime()
+        if (_binding != null) {
+            setGreetingBasedOnTime()
+        }
+    }
+
+    private fun navigateAfterKeyboardEnabled(): Boolean {
+        if (!isAdded) return false
+        val navController = runCatching { findNavController() }.getOrNull()
+        if (navController != null && navController.currentDestination?.id != R.id.enableKeyboardFragment) {
+            return false
+        }
+        val options = NavOptions.Builder()
+            .setPopUpTo(R.id.enableKeyboardFragment, true)
+            .build()
+        if (!appPreference.usability_onboarding_completed_preference) {
+            val args = bundleOf(UsabilityOnboardingFragment.ARG_FROM_FIRST_RUN to true)
+            if (navController != null) {
+                return runCatching {
+                    navController.navigate(R.id.usabilityOnboardingFragment, args, options)
+                    true
+                }.getOrElse {
+                    navigateSafely(R.id.usabilityOnboardingFragment, args)
+                    true
+                }
+            }
+            navigateSafely(R.id.usabilityOnboardingFragment, args)
+            return true
+        }
+        val homeDestination = if (appPreference.setting_use_new_home_screen_preference) {
+            R.id.navigation_setting
+        } else {
+            R.id.settingMainFragment
+        }
+        if (navController != null) {
+            return runCatching {
+                navController.navigate(homeDestination, null, options)
+                true
+            }.getOrElse {
+                navigateSafely(homeDestination)
+                true
+            }
+        }
+        navigateSafely(homeDestination)
+        return true
     }
 
     override fun onDestroyView() {

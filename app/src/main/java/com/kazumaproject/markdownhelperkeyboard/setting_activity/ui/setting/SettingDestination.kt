@@ -773,6 +773,29 @@ object SettingDestinations {
             iconRes = CoreR.drawable.question_mark_24dp,
         ),
         destination(
+            key = "setting_route_usability_onboarding",
+            title = context.getString(R.string.usability_onboarding_title),
+            summary = context.getString(R.string.usability_onboarding_summary),
+            category = SettingCategory.FREQUENT,
+            keywords = listOf(
+                "onboarding",
+                "setup",
+                "wizard",
+                "preset",
+                "quick",
+                "オンボーディング",
+                "初期設定",
+                "かんたん設定",
+                "使用感",
+                "プリセット",
+                "トグル",
+                "フリック",
+                "ライブ変換",
+            ),
+            destinationId = R.id.usabilityOnboardingFragment,
+            iconRes = CoreR.drawable.lightbulb_24dp,
+        ),
+        destination(
             key = "setting_route_advanced",
             title = context.getString(R.string.setting_category_advanced_title),
             summary = context.getString(R.string.setting_category_advanced_summary),
@@ -801,6 +824,16 @@ object SettingDestinations {
             iconRes = icon,
         )
         return buildList {
+            add(
+                route(
+                    key = "setting_route_usability_onboarding",
+                    title = R.string.usability_onboarding_title,
+                    summary = R.string.usability_onboarding_summary,
+                    id = R.id.usabilityOnboardingFragment,
+                    icon = CoreR.drawable.lightbulb_24dp,
+                    category = SettingCategory.FREQUENT,
+                )
+            )
             add(
                 route(
                     key = "settings_home_keyboard_list",
@@ -1052,6 +1085,7 @@ object SettingDestinations {
             "setting_route_operation_feedback" -> R.id.operationFeedbackPreferenceFragment
             "setting_route_general_info" -> R.id.generalInfoPreferenceFragment
             "setting_route_release_notes" -> R.id.releaseNotesFragment
+            "setting_route_usability_onboarding" -> R.id.usabilityOnboardingFragment
             "setting_route_backup" -> R.id.generalInfoPreferenceFragment
             "setting_route_app_info" -> R.id.generalInfoPreferenceFragment
             "setting_route_advanced" -> R.id.advancedPreferenceFragment

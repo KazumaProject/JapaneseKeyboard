@@ -1144,6 +1144,33 @@ object AppPreference {
     private val ENABLE_SMART_JAPANESE_CORRECTION =
         Pair("enable_smart_japanese_correction_preference", true)
 
+    private val USABILITY_ONBOARDING_COMPLETED_PREFERENCE =
+        Pair("usability_onboarding_completed_preference", false)
+
+    // Only settings written by an onboarding trial belong in its saved state.
+    internal val onboardingTrialKeys by lazy {
+        setOf(
+            SAVE_LAST_USED_KEYBOARD_POSITION.first, KEYBOARD_ORDER.first,
+            TENKEY_SWITCH_QWERTY_PREFERENCE.first, TABLET_TENKEY_SWITCH_QWERTY_PREFERENCE.first,
+            FLICK_INPUT_ONLY.first, TIME_SAME_PRONOUNCE_TYPING.first, FLICK_SENSITIVITY.first,
+            TENKEY_KEYMAP_GUIDE_PREFERENCE.first, SUMIRE_KEYMAP_GUIDE_JAPANESE_PREFERENCE.first,
+            NEW_SUMIRE_METHOD_KEY, QWERTY_ROMAJI_GLIDE_INPUT_PREFERENCE.first,
+            QWERTY_GLIDE_INPUT_PREFERENCE.first, QWERTY_SHOW_NUMBER_BUTTONS.first,
+            CONVERSION_KEY_SWIPE_CURSOR_MOVE_PREFERENCE.first, DELETE_KEY_LEFT_FLICK_PREFERENCE.first,
+            LIVE_CONVERSION_ENABLE.first, LIVE_CONVERSION_START_LENGTH.first,
+            LIVE_CONVERSION_CANDIDATE_YOMI.first, ZERO_QUERY_SUGGESTION_PREFERENCE.first,
+            ENABLE_SMART_JAPANESE_CORRECTION.first, TYPO_CORRECTION_JA_FLICK.first, OMISSION_SEARCH.first,
+            ENABLE_JOINT_IME_RERANKER.first, JOINT_IME_RERANKER_STYLE.first,
+            CANDIDATE_COLUMN_PREFERENCE.first, CANDIDATE_TAB_PREFERENCE.first,
+            SHORTCUT_TOOLBAR_VISIBILITY_PREFERENCE.first,
+            SHORTCUT_TOOLBAR_INTEGRATED_IN_SUGGESTION_PREFERENCE.first,
+            EMOJI_CANDIDATE_ENABLE_PREFERENCE.first, EMOTICON_CANDIDATE_ENABLE_PREFERENCE.first,
+            VIBRATION_PREFERENCE.first, KEY_SOUND_PREFERENCE.first,
+            KEYBOARD_HEIGHT.first, QWERTY_KEYBOARD_HEIGHT.first,
+            KeyboardSkinId.PREFERENCE_KEY, InkThemePreferences.LAST_PRESET,
+        )
+    }
+
     fun startInitialization(context: Context) {
         synchronized(initializationStartLock) {
             if (initialization.isCompletedExceptionally) {
@@ -5536,6 +5563,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putInt(SAVE_LAST_USED_KEYBOARD_POSITION.first, value)
+        }
+
+    var usability_onboarding_completed_preference: Boolean
+        get() = preferences.getBoolean(
+            USABILITY_ONBOARDING_COMPLETED_PREFERENCE.first,
+            USABILITY_ONBOARDING_COMPLETED_PREFERENCE.second,
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(USABILITY_ONBOARDING_COMPLETED_PREFERENCE.first, value)
         }
 
     var enable_zenz_right_context_preference: Boolean
