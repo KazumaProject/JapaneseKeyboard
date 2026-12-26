@@ -3165,7 +3165,14 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             }
             content.setPadding(0, 0, 0, 0)
             skin.configurePreviewText(content)
-            val topPadding = if (scalePercent == 100) content.paddingTop else (content.paddingTop * scale).toInt().coerceAtLeast(0)
+            val topPadding = if (scalePercent == 100) {
+                content.paddingTop
+            } else {
+                val glyphHeight = content.paint.fontMetricsInt.let { it.descent - it.ascent }
+                val capBottomRatio = if (keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC) 0.68f else 0.50f
+                val maxTopPadding = (h * capBottomRatio - glyphHeight).toInt().coerceAtLeast(0)
+                (content.paddingTop * scale).toInt().coerceIn(0, maxTopPadding)
+            }
             val shift = ((-xOffset + view.width / 2f) - w / 2f) * .2f
             content.setPadding((shift * 2).toInt().coerceAtLeast(0), topPadding, (-shift * 2).toInt().coerceAtLeast(0), 0)
             content.background = geometry.background

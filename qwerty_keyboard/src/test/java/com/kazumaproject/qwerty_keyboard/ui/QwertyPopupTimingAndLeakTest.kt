@@ -255,17 +255,56 @@ class QwertyPopupTimingAndLeakTest {
 
             val (baseW, baseH) = measurePreview(100)
             val (largeW, largeH) = measurePreview(150)
-            val (smallW, smallH) = measurePreview(75)
+            val (smallW, smallH) = measurePreview(50)
             assertTrue("${skin.name} 150% width: base=$baseW large=$largeW", kotlin.math.abs((baseW * 1.5f).toInt() - largeW) <= 2)
             assertTrue("${skin.name} 150% height: base=$baseH large=$largeH", kotlin.math.abs((baseH * 1.5f).toInt() - largeH) <= 2)
-            assertTrue("${skin.name} 75% width: base=$baseW small=$smallW", kotlin.math.abs((baseW * 0.75f).toInt() - smallW) <= 2)
-            assertTrue("${skin.name} 75% height: base=$baseH small=$smallH", kotlin.math.abs((baseH * 0.75f).toInt() - smallH) <= 2)
+            assertTrue("${skin.name} 50% width: base=$baseW small=$smallW", kotlin.math.abs((baseW * 0.5f).toInt() - smallW) <= 2)
+            assertTrue("${skin.name} 50% height: base=$baseH small=$smallH", kotlin.math.abs((baseH * 0.5f).toInt() - smallH) <= 2)
 
             (keyboard.parent as ViewGroup).removeView(keyboard)
             assertTrue(overlayMap(keyboard).isEmpty())
             assertTrue(popupMap(keyboard).isEmpty())
             assertTrue(deferredOverlayMap(keyboard).isEmpty())
             assertTrue(deferredPopupMap(keyboard).isEmpty())
+        }
+    }
+
+    @Test
+    fun cupertinoEdgeKeyPreviewClampsTopPaddingAt50PercentAndStaysWithinScreen() {
+        for (skin in listOf(
+            KeyboardSkinId.CUPERTINO_LIGHT,
+            KeyboardSkinId.CUPERTINO_DARK,
+            KeyboardSkinId.CUPERTINO_CLASSIC,
+        )) {
+            val keyboard = createAttachedKeyboard(topMarginPx = 600, skinId = skin)
+            keyboard.applyPopupViewStyleSet(
+                QwertyPopupViewStyleSet(
+                    keyPreview = PopupViewStyle(50, 28f, skinId = skin),
+                    variation = PopupViewStyle(150, 28f, skinId = skin),
+                )
+            )
+            for (keyId in listOf(R.id.key_q, R.id.key_p)) {
+                val key = keyboard.findViewById<View>(keyId)
+                val cx = key.left + key.width / 2f
+                val cy = key.top + key.height / 2f
+                val t = SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, cx, cy, 0)
+                val cancel = MotionEvent.obtain(t, t + 10, MotionEvent.ACTION_CANCEL, cx, cy, 0)
+                keyboard.dispatchTouchEvent(down)
+                val content = overlayMap(keyboard).values.firstOrNull()?.let { overlay ->
+                    overlay.javaClass.getDeclaredField("view").apply { isAccessible = true }.get(overlay) as View
+                } ?: popupMap(keyboard).values.first().contentView
+                assertTrue("${skin.name} $keyId topPadding non-negative", content.paddingTop >= 0)
+                val capRatio = if (skin == KeyboardSkinId.CUPERTINO_CLASSIC) 0.68f else 0.50f
+                val height = if (content.height > 0) content.height else popupMap(keyboard).values.first().height
+                assertTrue("${skin.name} $keyId topPadding fits inside cap", content.paddingTop <= (height * capRatio).toInt())
+                keyboard.dispatchTouchEvent(cancel)
+                down.recycle()
+                cancel.recycle()
+            }
+            (keyboard.parent as ViewGroup).removeView(keyboard)
+            assertTrue(overlayMap(keyboard).isEmpty())
+            assertTrue(popupMap(keyboard).isEmpty())
         }
     }
 }

@@ -138,6 +138,90 @@ class TfbiPopupSizeAcrossSkinsTest {
         }
     }
 
+    @Test
+    fun switchingSkinsMidSessionPreservesTfbiGuideAndCrossDirectionalPopupSizes() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val context = ContextThemeWrapper(
+            activity,
+            com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar,
+        )
+        val root = FrameLayout(context)
+        val key = Button(context).apply { text = "か" }
+        root.addView(key, FrameLayout.LayoutParams(170, 135))
+        activity.setContentView(root)
+        activity.window.decorView.layout(0, 0, 898, 2000)
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(898, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(2000, View.MeasureSpec.EXACTLY),
+        )
+        root.layout(0, 0, 898, 2000)
+        key.layout(364, 1300, 534, 1435)
+
+        try {
+            val scale = 150
+            val expectedGuide = compactFlickGuideSize(170, 135, context.resources.displayMetrics.density, scale)
+            val tfbi = TfbiInputController(context, flickSensitivity = 40f)
+            tfbi.setPopupPresentationMode(TfbiPopupPresentationMode.GUIDE_ABOVE_KEY)
+            tfbi.setPopupWindowAnchorProvider { root }
+            tfbi.attach(
+                key,
+                provider = { first, second ->
+                    when {
+                        first == TfbiFlickDirection.TAP && second == TfbiFlickDirection.TAP -> "か"
+                        first == TfbiFlickDirection.UP -> "く"
+                        else -> ""
+                    }
+                },
+            )
+            val skinCycle = listOf(
+                KeyboardSkinId.FEVER,
+                KeyboardSkinId.ISSEN,
+                KeyboardSkinId.CUPERTINO_DARK,
+                KeyboardSkinId.HIKIAME,
+                KeyboardSkinId.DEFAULT,
+                KeyboardSkinId.FEVER,
+            )
+            for (skin in skinCycle) {
+                tfbi.applyPopupViewStyle(PopupViewStyle(scale, 20f, skinId = skin))
+                key.sendTouch(MotionEvent.ACTION_DOWN, 85f, 67f)
+                val host = TfbiInputController::class.java.getDeclaredMethod("getGuidePopupHost")
+                    .apply { isAccessible = true }.invoke(tfbi)
+                val guideView = host.javaClass.getDeclaredField("guideView")
+                    .apply { isAccessible = true }.get(host) as TfbiGuidePopupView
+                assertEquals("${skin.name} guide width", expectedGuide.width, guideView.width)
+                assertEquals("${skin.name} guide height", expectedGuide.height, guideView.height)
+                key.sendTouch(MotionEvent.ACTION_CANCEL, 85f, 67f)
+                assertFalse("${skin.name} guide must detach", guideView.isAttachedToWindow)
+            }
+            tfbi.cancel()
+
+            val cross = CrossFlickInputController(context, flickSensitivity = 40)
+            cross.setPopupOverlayHostProvider { root }
+            cross.attachText(key, mapOf(FlickDirection.TAP to "か", FlickDirection.UP to "く"))
+            var baselineWidth = -1
+            var baselineHeight = -1
+            for (skin in skinCycle) {
+                val style = PopupViewStyle(scale, 24f, skinId = skin)
+                cross.applyPopupViewStyleSet(style, style)
+                key.sendTouch(MotionEvent.ACTION_DOWN, 85f, 67f)
+                val popup = CrossFlickInputController::class.java.getDeclaredField("currentVisibleDirectionalPopup")
+                    .apply { isAccessible = true }.get(cross) as View
+                if (baselineWidth < 0) {
+                    baselineWidth = popup.width
+                    baselineHeight = popup.height
+                } else {
+                    assertEquals("${skin.name} directional width", baselineWidth, popup.width)
+                    assertEquals("${skin.name} directional height", baselineHeight, popup.height)
+                }
+                key.sendTouch(MotionEvent.ACTION_CANCEL, 85f, 67f)
+                assertFalse("${skin.name} directional popup must detach", popup.isAttachedToWindow)
+            }
+            cross.cancel()
+        } finally {
+            activity.finish()
+        }
+    }
+
     private fun View.sendTouch(action: Int, x: Float, y: Float) {
         val now = android.os.SystemClock.uptimeMillis()
         val event = MotionEvent.obtain(now, now + 1, action, x, y, 0)

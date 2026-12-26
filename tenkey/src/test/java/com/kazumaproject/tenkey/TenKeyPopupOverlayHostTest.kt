@@ -336,6 +336,13 @@ class TenKeyPopupOverlayHostTest {
                 .apply { isAccessible = true }.get(guide) as FrameLayout
             assertEquals((keyNa.width * 1.5f).toInt() * 3, guideContent.width, 3)
             assertEquals((keyNa.height * 1.5f).toInt() * 3, guideContent.height, 3)
+            if (skin == KeyboardSkinId.FEVER) {
+                val centerCell = (0 until guideContent.childCount)
+                    .map { guideContent.getChildAt(it) as KeyWindowLayout }
+                    .single { it.skinDirection == com.kazumaproject.core.ui.skin.PopupDirection.CENTER }
+                val label = centerCell.getChildAt(0) as android.widget.TextView
+                assertEquals(28f, label.textSize / label.resources.displayMetrics.density, 0.2f)
+            }
 
             // Detaching TenKey cleans up guide & popups without leaks.
             (tenKey.parent as ViewGroup).removeView(tenKey)
