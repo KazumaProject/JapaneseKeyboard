@@ -636,4 +636,63 @@ class KeepComposingTextOnConversionRegressionTest {
             Reflect.setField(service, "isKeyboardFloatingMode", false)
         }
     }
+
+    @Test
+    fun qwertySoftwareSpaceKeepsComposingTextWhilePhysicalConvertNextAndSpaceTakePriority() {
+        Reflect.setField(service, "keepComposingTextOnConversion", true)
+        val candidates = listOf(
+            Candidate(string = "朝", type = 1, length = 2u, score = 100),
+            Candidate(string = "麻", type = 1, length = 2u, score = 200),
+        )
+        seedPreeditWithCandidates("あさ", candidates)
+        val initialSetCount = editorState.composingSetCount
+
+        // Software QWERTY Space -> keeps composingText unchanged and highlights candidate #0
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "handleSpaceKeyClickInQWERTY",
+            ClassParameter.from(String::class.java, "あさ"),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(List::class.java, candidates),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("あさ", editorState.composing.toString())
+        assertEquals(initialSetCount, editorState.composingSetCount)
+        assertEquals(0, highlightedPos())
+
+        // Physical keyboard CONVERT_NEXT shortcut (even when physicalKeyboardEnable is false) -> takes priority
+        Reflect.callInstanceMethod<Boolean>(
+            service,
+            "executePhysicalKeyboardShortcutAction",
+            ClassParameter.from(
+                com.kazumaproject.markdownhelperkeyboard.physical_keyboard.shortcut.PhysicalKeyboardShortcutAction::class.java,
+                com.kazumaproject.markdownhelperkeyboard.physical_keyboard.shortcut.PhysicalKeyboardShortcutAction.CONVERT_NEXT,
+            ),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(String::class.java, "あさ"),
+            ClassParameter.from(List::class.java, emptyList<Any>()),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, highlightedPos())
+        assertEquals("麻", editorState.composing.toString())
+
+        // Reset and test physical keyboard Space routed via handleJapaneseSpaceFloating -> takes priority
+        Reflect.callInstanceMethod<Unit>(
+            service,
+            "resetPreeditConversionFlags",
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        seedPreeditWithCandidates("あさ", candidates)
+        Reflect.callInstanceMethod<Boolean>(
+            service,
+            "handleJapaneseSpaceFloating",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(String::class.java, "あさ"),
+            ClassParameter.from(List::class.java, emptyList<Any>()),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, highlightedPos())
+        assertEquals("朝", editorState.composing.toString())
+    }
 }

@@ -13929,7 +13929,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     if (shouldUseBunsetsuCursorMoveSession() && insertString.isNotBlank()) {
                         handleJapaneseSpaceFloating(mainView, insertString, suggestions)
                     } else if (physicalKeyboardEnable.replayCache.firstOrNull() != true) {
-                        handleJapaneseModeSpaceKey(mainView, suggestionAdapter?.suggestions.orEmpty(), insertString)
+                        handleJapaneseModeSpaceKey(
+                            mainView,
+                            suggestionAdapter?.suggestions.orEmpty(),
+                            insertString,
+                            fromPhysicalKeyboard = true,
+                        )
                     } else {
                         floatingCandidateNextItem(insertString)
                     }
@@ -14240,6 +14245,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             insertString = insertString,
                             mainView = mainView,
                             visibleSuggestions = suggestionAdapter?.suggestions.orEmpty(),
+                            reverseSpaceWidth = false,
+                            fromPhysicalKeyboard = true,
                         )
                         return true
                     }
@@ -14409,7 +14416,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (insertString.isNotEmpty()) {
             if (isHenkan.get()) {
                 if (physicalKeyboardEnable.replayCache.firstOrNull() != true) {
-                    handleJapaneseModeSpaceKey(mainView, suggestionAdapter?.suggestions.orEmpty(), insertString)
+                    handleJapaneseModeSpaceKey(
+                        mainView,
+                        suggestionAdapter?.suggestions.orEmpty(),
+                        insertString,
+                        fromPhysicalKeyboard = true,
+                    )
                 } else {
                     floatingCandidateNextItem(insertString)
                 }
@@ -40305,8 +40317,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun handleSpaceKeyClickInQWERTY(
-        insertString: String, mainView: MainLayoutBinding, visibleSuggestions: List<Candidate>,
-        reverseSpaceWidth: Boolean = false
+        insertString: String,
+        mainView: MainLayoutBinding,
+        visibleSuggestions: List<Candidate>,
+        reverseSpaceWidth: Boolean,
+        fromPhysicalKeyboard: Boolean,
     ) {
         val reverseRomajiSpace = reverseSpaceWidth && currentQwertyRomajiModeForSession
         val englishSpace = if (reverseSpaceWidth && !currentQwertyRomajiModeForSession) "　" else " "
@@ -40369,7 +40384,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     )
                                 } else {
                                     handleJapaneseModeSpaceKey(
-                                        this, suggestions, insertString
+                                        this, suggestions, insertString, fromPhysicalKeyboard = fromPhysicalKeyboard
                                     )
                                 }
                             }
@@ -40381,7 +40396,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 if (bunsetsuSeparation == true && !shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
                                     handleJapaneseModeSpaceKeyWithBunsetsu(mainView, suggestions, insertString)
                                 } else {
-                                    handleJapaneseModeSpaceKey(mainView, suggestions, insertString)
+                                    handleJapaneseModeSpaceKey(
+                                        mainView, suggestions, insertString, fromPhysicalKeyboard = fromPhysicalKeyboard
+                                    )
                                 }
                             }
                         } else if (!useDefaultRomajiMap) {
@@ -40411,7 +40428,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     if (bunsetsuSeparation == true) {
                                         handleJapaneseModeSpaceKeyWithBunsetsu(mainView, candidates, insertStringEndWithN)
                                     } else {
-                                        handleJapaneseModeSpaceKey(mainView, candidates, insertStringEndWithN)
+                                        handleJapaneseModeSpaceKey(
+                                            mainView,
+                                            candidates,
+                                            insertStringEndWithN,
+                                            fromPhysicalKeyboard = fromPhysicalKeyboard,
+                                        )
                                     }
                                 }
                             }
@@ -40421,10 +40443,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 romajiConverter?.clear()
                             }
                             _inputString.update { insertStringEndWithN }
-                            launchDeferredSpaceConversionAfterFlush(
+                            launchDeferredSpaceConversion(
                                 mainView = mainView,
                                 flushedInput = insertStringEndWithN,
                                 priorPublishVersion = priorPublishVersion,
+                                floating = null,
+                                fromPhysicalKeyboard = fromPhysicalKeyboard,
                             )
                         }
                     }
@@ -40451,6 +40475,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resetFlagsKeySpace()
     }
 
+    private fun handleSpaceKeyClickInQWERTY(
+        insertString: String,
+        mainView: MainLayoutBinding,
+        visibleSuggestions: List<Candidate>,
+        reverseSpaceWidth: Boolean = false,
+    ) {
+        handleSpaceKeyClickInQWERTY(
+            insertString = insertString,
+            mainView = mainView,
+            visibleSuggestions = visibleSuggestions,
+            reverseSpaceWidth = reverseSpaceWidth,
+            fromPhysicalKeyboard = false,
+        )
+    }
+
     private fun isCurrentSpaceRequest(request: CandidateRefreshRequest, input: String): Boolean {
         val current = candidateRefreshRequests.value
         if (current == request) return true
@@ -40474,6 +40513,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flushedInput: String,
         priorPublishVersion: Long,
         floating: FloatingKeyboardLayoutBinding?,
+        fromPhysicalKeyboard: Boolean = false,
     ) {
         if (suppressSuggestions && !shouldUseBunsetsuCursorMoveSession()) return
         val request = candidateRefreshRequests.value
@@ -40515,7 +40555,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     )
                 } else {
                     handleJapaneseModeSpaceKey(
-                        mainView, newSuggestionList, flushedInput
+                        mainView,
+                        newSuggestionList,
+                        flushedInput,
+                        fromPhysicalKeyboard = fromPhysicalKeyboard,
                     )
                 }
             }
