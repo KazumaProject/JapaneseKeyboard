@@ -60,9 +60,10 @@ class OpenSourceLicensesTest {
             assertTrue(items.any { it.id == "dictionary/classified/${spec.id}" })
         }
         val manifest = distribution
-        val version = manifest.getString("version")
-        val revision = manifest.getString("revision")
         items.forEach {
+            val source = if (it.id == "dictionary/english") manifest.getJSONObject("englishDictionary") else manifest
+            val version = source.getString("version")
+            val revision = source.optString("distributionRevision", manifest.getString("revision"))
             val html = it.document()
             assertTrue(it.id, html.contains("配布: $version ($revision)"))
             assertTrue(it.id, html.contains("<pre>"))

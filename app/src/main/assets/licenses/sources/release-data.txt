@@ -115,3 +115,22 @@ KNApSAcK Family © 金谷 重彦 (奈良先端科学技術大学院大学)。
 [専門辞書の文書](docs/specialist-dictionaries.md) と `src/main/specialist` に記録します。
 出典・著作権・条件・加工表示を保持し、漢方の継承条件を守ってください。
 配布時はライセンス全文を含む別添 `DICTIONARY-LICENSES.txt` を維持してください。
+
+## 確定後ゼロクエリ後続語 N-gram 辞書 (`zero_query_ngram.dat`)
+
+`mozc/zero_query/zero_query_ngram.dat` は、公開統計データセット
+[KazumaProject/japanese-zero-query-ngram](https://github.com/KazumaProject/japanese-zero-query-ngram)
+（Hugging Face Datasets: [`KazumaNaka/japanese-zero-query-ngram`](https://huggingface.co/datasets/KazumaNaka/japanese-zero-query-ngram)、
+`full` トラック、`v0.2.0` / HF commit `d438d25be818fdd60c2ab8fa000b2eec347e228b`）の
+Bigram・Trigram・文脈助詞/句読点統計表から除外語フィルタと量子化バイナリ変換（`ZQNG` v1）を行って生成しています。
+生本文は含まれず、各上流データの原条件を保持した上で編集統計表は
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) で提供されます：
+
+- **FineWeb-2 (`HuggingFaceFW/fineweb-2`, `jpn_Jpan`)**: rev `af9c13333eb981300149d5ca60a8e9d659b276b9`、ODC-By 1.0 および Common Crawl Terms of Use
+- **RealPersonaChat (`nu-dialogue/real-persona-chat` / `JINIAC/real-persona-chat`)**: rev `c285b5064f90166c2843ec56a63b58d42bd2f538`、CC BY-SA 4.0
+- **LLM-jp Chatbot Arena Conversations (`llm-jp/llm-jp-chatbot-arena-conversations`)**: rev `92864ad27782ab4675593e702b6a845880bd5ae1`、ユーザー入力発話のみ利用（CC BY 4.0；モデル応答は不使用）
+- **日本語 Wikipedia (`wikimedia/wikipedia`, `20231101.ja`)**: rev `b04c8d1ceb2f5cd4588862100d08de323dccfbaa`、CC BY-SA 3.0 / 4.0（3.0 第4条b項互換規定により 4.0 継承）
+- **青空文庫クリーン (`globis-university/aozorabunko-clean`)**: rev `42a9c9c0f1d67e6a5554d9bea4201973dc9b049c`、著作権フラグなし・新字新仮名作品のみ（CC BY 4.0）
+- **キュレーション定型句 (`curated/*.tsv`)**: CC0 1.0
+- **形態素分割・読み付与 (`UniDic 2.1.2` / `unidic-mecab`)**: Copyright (c) 2011–2017 The UniDic Consortium、トリプルライセンスのうち **BSD 3-Clause License** を選択
+
