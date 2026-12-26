@@ -140,15 +140,14 @@ class CustomKeyboardLiveConversionComposingTest {
         val ic = RecordingEditTextConnection(editText) { oldSel, newSel, compStart, compEnd ->
             serviceRef.onUpdateSelection(oldSel, oldSel, newSel, newSel, compStart, compEnd)
         }
-        val service = spy(
-            IMEService().also { raw ->
-                ReflectionHelpers.callInstanceMethod<Unit>(
-                    raw,
-                    "attachBaseContext",
-                    ClassParameter.from(Context::class.java, context),
-                )
-            }
-        ).also {
+        // The input flow captures its owning service. Construct the spy in place so
+        // beforeInputStringChange sees the same state as processInputString.
+        val service = spy(IMEService::class.java).also {
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                it,
+                "attachBaseContext",
+                ClassParameter.from(Context::class.java, context),
+            )
             serviceRef = it
             servicesToCleanup.add(it)
             doReturn(ic).`when`(it).getCurrentInputConnection()
@@ -695,7 +694,7 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
-    fun overlappingFlickConversionsAdvanceBothEditorAndStripWhileRankingIsPending() {
+    fun interruptedRankingWritesOnceAndCompletedRankingNeverShowsItsPreliminaryOrder() {
         val mainView = mock(MainLayoutBinding::class.java)
         val edit = EditText(context)
         val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
@@ -711,7 +710,7 @@ class CustomKeyboardLiveConversionComposingTest {
             val candidates = listOf(Candidate(surface, 1, reading.length.toUByte(), 100))
             return {
                 ReflectionHelpers.callInstanceMethod<Unit>(
-                    service, "previewOverlappingLiveConversion",
+                    service, "stageLiveRanking",
                     ClassParameter.from(token.javaClass, token),
                     ClassParameter.from(List::class.java, candidates),
                     ClassParameter.from(List::class.java, candidates),
@@ -720,37 +719,33 @@ class CustomKeyboardLiveConversionComposingTest {
             }
         }
 
-        fun assertVisible(surface: String) {
-            assertEquals(surface, edit.text.toString())
-            val strip = stripContent(service) as CandidateStripContent.Candidates
-            assertEquals(surface, strip.candidates.first().string)
-        }
-
         val start = "わたしはきのうあたらしいみせにいき"
         val surface = "私は昨日新しい店に行き"
         val first = begin(start, surface)
         first()
         assertTrue(connection.setComposingTexts.isEmpty())
         assertTrue(stripContent(service) is CandidateStripContent.AwaitingCandidates)
-        applyLiveCandidate(service, start, surface)
-        publishStripCandidates(service, start, surface)
 
-        val pending = begin(start + "ま", surface + "ま")
-        pending()
-        assertEquals(listOf(surface), connection.setComposingTexts)
-        val next = begin(start + "まし", surface + "まし")
-        next()
-        assertVisible(surface + "まし")
-        begin(start + "ました", surface + "ました").invoke()
-        assertVisible(surface + "ました")
-        next()
-        assertVisible(surface + "ました")
-
-        // A deletion returns to the same reading with a different revision.
+        val second = begin(start + "ま", surface + "ま")
+        assertEquals(surface, edit.text.toString())
+        second()
+        first()
         begin(start + "まし", surface + "まし").invoke()
-        next()
+        assertEquals(listOf(surface, surface + "ま"), connection.setComposingTexts)
+
+        // A completed rerank can pick a different result. Only that result is written.
+        val ranked = "私は昨日新しい店にいきまし"
+        publishStripCandidates(service, start + "まし", ranked)
+        applyLiveCandidate(service, start + "まし", ranked)
+        begin(start + "ました", surface + "ました").invoke()
+        assertEquals(listOf(surface, surface + "ま", ranked), connection.setComposingTexts)
+
+        // Deletion and a late result for an earlier revision cannot publish stale text.
+        begin(start + "まし", surface + "まし").invoke()
+        second()
         assertTrue(stripContent(service) is CandidateStripContent.AwaitingCandidates)
-        assertEquals(listOf(surface, surface + "まし", surface + "ました"), connection.setComposingTexts)
+        assertEquals(ranked, edit.text.toString())
+        assertEquals(3, connection.setComposingTexts.size)
     }
 
     @Test
