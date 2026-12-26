@@ -128,7 +128,7 @@ class CandidateReadingLayoutTest {
         activity.finish()
     }
 
-    @Test fun longFirstCandidateFitsTheStripAndStillCommitsItsFullText() {
+    @Test fun longFirstCandidateShrinksWithoutEllipsisAndScrollsToTheEnd() {
         val adapter = SuggestionAdapter()
         val strip = RecyclerView(context).apply {
             id = R.id.suggestion_recycler_view
@@ -136,24 +136,30 @@ class CandidateReadingLayoutTest {
             itemAnimator = null
             this.adapter = adapter
         }
+        val row = FrameLayout(context).apply { addView(strip) }
         val long = Candidate("来週は家族みんなで海の近くの旅館に泊まって美味しい料理を食べる予定なので今から楽しみです", 1, 57u, 0)
         var clicked: Candidate? = null
         adapter.setOnItemClickListener { item, _ -> clicked = item }
         fun measure(width: Int): TextView {
-            strip.measure(View.MeasureSpec.makeMeasureSpec(dp(width), View.MeasureSpec.EXACTLY),
+            // The row reserves 42dp for the expand button beside the scrolling strip.
+            strip.layoutParams = FrameLayout.LayoutParams(dp(width), dp(48))
+            row.measure(View.MeasureSpec.makeMeasureSpec(dp(width + 42), View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(dp(48), View.MeasureSpec.EXACTLY))
-            strip.layout(0, 0, strip.measuredWidth, strip.measuredHeight)
+            row.layout(0, 0, row.measuredWidth, row.measuredHeight)
             val first = strip.getChildAt(0)
-            assertTrue(first.width <= strip.width)
             return first.findViewById(R.id.suggestion_item_text_view)
         }
         try {
             adapter.submitContent(CandidateStripContent.Candidates(listOf(long)))
-            val compressed = measure(280)
-            assertEquals(.6f, compressed.textScaleX, .001f)
-            assertTrue(compressed.layout.getEllipsisCount(0) > 0)
-            assertTrue(compressed.layout.getEllipsisStart(0) > 0)
+            val compressed = measure(220)
+            assertEquals(0, compressed.layout.getEllipsisCount(0))
+            assertNull(compressed.ellipsize)
+            assertTrue(compressed.textScaleX < 1f)
             assertEquals(long.string, compressed.text.toString().trim())
+            assertTrue(strip.canScrollHorizontally(1))
+            strip.scrollBy(strip.getChildAt(0).width, 0)
+            assertTrue(strip.getChildAt(0).right <= strip.width)
+            assertEquals(0, compressed.layout.getEllipsisCount(0))
             strip.getChildAt(0).performClick()
             assertEquals(long, clicked)
             assertEquals(1f, measure(1000).textScaleX, .001f)
