@@ -233,6 +233,7 @@ import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ItemT
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BunsetsuCandidateResult
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ERA
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CALCULATION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FORMULA_TEX
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FORMULA_UNICODE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
@@ -22990,7 +22991,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
                                 } else {
                                     if (isCustomKeyboardTwoWordsOutputEnable == true) {
-                                        finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+                                        if (hasPreservedReadingSelection()) {
+                                            commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
+                                        } else {
+                                            finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+                                        }
                                         commitText(shiftedText, 1)
                                     } else {
                                         if (isHenkan.get()) commitCurrentHenkanForNewInput()
@@ -36488,9 +36493,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (selectedCandidate.type == CANDIDATE_TYPE_TEXT_MACRO) {
                 return currentInput + stringInTail.get()
             }
-            val selectedType = selectedCandidate.type.toInt()
+            // Preserve a short conversion's unconsumed reading just as Enter does.
+            val keepSuffix = supportsPartialCandidateSuffix(selectedCandidate.type.toInt()) ||
+                (selectedCandidate.type == CANDIDATE_TYPE_CONVERSION && hasPreservedReadingSelection())
             val partialSuffix =
-                if (supportsPartialCandidateSuffix(selectedType) &&
+                if (keepSuffix &&
                     isValidUtf16SplitBoundary(currentInput, selectedCandidate.effectiveLength)
                 ) {
                     currentInput.substring(selectedCandidate.effectiveLength)
@@ -40189,7 +40196,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun candidatesForSpace(
         input: String,
         visible: List<Candidate>,
-        floating: FloatingKeyboardLayoutBinding? = null,
+        floating: FloatingKeyboardLayoutBinding?,
+    ): List<Candidate> = candidatesForSpace(input, visible, floating, fromPhysicalKeyboard = false)
+
+    private fun candidatesForSpace(
+        input: String,
+        visible: List<Candidate>,
+        floating: FloatingKeyboardLayoutBinding?,
+        fromPhysicalKeyboard: Boolean,
     ): List<Candidate> {
         if (currentCandidateStripContent !is CandidateStripContent.AwaitingCandidates ||
             input != inputString.value
@@ -40197,7 +40211,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!shouldUseBunsetsuCursorMoveSession() &&
             !shouldBypassBunsetsuForVoiceOrKanjiSurface(input)
         ) {
-            mainLayoutBinding?.let { launchDeferredSpaceConversion(it, input, candidatePublishVersion, floating) }
+            mainLayoutBinding?.let {
+                launchDeferredSpaceConversion(it, input, candidatePublishVersion, floating, fromPhysicalKeyboard)
+            }
         }
         return emptyList()
     }
@@ -40215,7 +40231,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             handleSpaceKeyClickInQWERTY(insertString, mainView, visibleSuggestions)
             return
         }
-        val suggestions = candidatesForSpace(insertString, visibleSuggestions)
+        val suggestions = candidatesForSpace(
+            insertString, visibleSuggestions, floating = null, fromPhysicalKeyboard = fromPhysicalKeyboard,
+        )
         clearZeroQueryAllState(refresh = false)
         if (dispatchDirectSpaceIfNeeded()) {
             resetFlagsKeySpace()
@@ -40366,7 +40384,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             if (insertStringEndWithN == null) {
                                 _inputString.update { insertString }
                             }
-                            val suggestions = candidatesForSpace(insertString, visibleSuggestions)
+                            val suggestions = candidatesForSpace(
+                                insertString, visibleSuggestions, floating = null, fromPhysicalKeyboard = fromPhysicalKeyboard,
+                            )
                             if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession() || shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
                                 if (shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString) &&
                                     needsOnDemandReadingConversionForSurface(suggestions, insertString)
@@ -40905,24 +40925,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         if (!isHenkan.get() && commitExplicitUtilityCandidateOnEnter(suggestions, insertString)) return
-        val inputMode = currentTenkeyInputMode(mainView)
-        when (inputMode) {
-            InputMode.ModeJapanese -> {
-                if (isHenkan.get()) {
-                    handleHenkanModeEnterKey(suggestions, inputMode, insertString)
-                } else {
-                    val hadTail = stringInTail.get().isNotEmpty()
-                    finishInputEnterKey()
-                    if (!hadTail) setCursorLeftAfterCommitPair(insertString)
-                }
-            }
-
-            else -> {
-                val hadTail = stringInTail.get().isNotEmpty()
-                finishInputEnterKey()
-                if (!hadTail) setCursorLeftAfterCommitPair(insertString)
-            }
-        }
+        confirmNonEmptyInput(suggestions, insertString, currentTenkeyInputMode(mainView))
     }
 
     private fun handleNonEmptyInputEnterKeyFloating(
@@ -40936,25 +40939,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         if (!isHenkan.get() && commitExplicitUtilityCandidateOnEnter(suggestions, insertString)) return
-        floatingKeyboardLayoutBinding.apply {
-            when (val inputMode = currentFloatingKanaInputMode(this)) {
-                InputMode.ModeJapanese -> {
-                    if (isHenkan.get()) {
-                        handleHenkanModeEnterKey(suggestions, inputMode, insertString)
-                    } else {
-                        val hadTail = stringInTail.get().isNotEmpty()
-                        finishInputEnterKey()
-                        if (!hadTail) setCursorLeftAfterCommitPair(insertString)
-                    }
-                }
+        confirmNonEmptyInput(suggestions, insertString, currentFloatingKanaInputMode(floatingKeyboardLayoutBinding))
+    }
 
-                else -> {
-                    val hadTail = stringInTail.get().isNotEmpty()
-                    finishInputEnterKey()
-                    if (!hadTail) setCursorLeftAfterCommitPair(insertString)
-                }
-            }
+    private fun confirmNonEmptyInput(
+        suggestions: List<Candidate>,
+        insertString: String,
+        inputMode: InputMode,
+    ) {
+        // A layout mode switch can leave the Japanese candidate highlighted over its reading.
+        if ((inputMode == InputMode.ModeJapanese && isHenkan.get()) || hasPreservedReadingSelection()) {
+            handleHenkanModeEnterKey(suggestions, InputMode.ModeJapanese, insertString)
+            return
         }
+        val hadTail = stringInTail.get().isNotEmpty()
+        finishInputEnterKey()
+        if (!hadTail) setCursorLeftAfterCommitPair(insertString)
     }
 
     private fun setCursorLeftAfterCommitPair(insertString: String) {
@@ -42526,6 +42526,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentInputMode = currentInputMode
         )
     }
+
+    private fun hasPreservedReadingSelection(): Boolean =
+        isHenkan.get() && suggestionClickNum > 0 && shouldPreserveComposingTextDuringConversion()
 
     private fun shouldPreserveComposingTextDuringConversion(
         fromPhysicalKeyboard: Boolean = false,

@@ -5,13 +5,19 @@ import android.content.Context
 import android.os.Looper
 import android.text.SpannableString
 import android.view.ContextThemeWrapper
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
+import com.kazumaproject.core.domain.extensions.toZenkaku
+import com.kazumaproject.core.domain.key.Key
+import com.kazumaproject.core.domain.state.GestureType
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
+import com.kazumaproject.custom_keyboard.data.KeyAction
+import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
@@ -19,7 +25,9 @@ import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
+import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitSlot
+import com.kazumaproject.markdownhelperkeyboard.repository.RomajiMapRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -345,6 +353,111 @@ class KeepComposingTextOnConversionRegressionTest {
 
         assertEquals("麻", editorState.beforeCursor)
         assertFalse(isHenkanRef.get())
+    }
+
+    @Test
+    fun customMultiCharacterAutoCommitUsesSelectionAndKeepsSuffixAndTail() {
+        Reflect.setField(service, "keepComposingTextOnConversion", true)
+        Reflect.setField(service, "isCustomKeyboardTwoWordsOutputEnable", true)
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value =
+            TenKeyQWERTYMode.Custom
+        Reflect.callInstanceMethod<Unit>(
+            service, "setupCustomKeyboardListeners", ClassParameter.from(MainLayoutBinding::class.java, binding),
+        )
+        val listener = Reflect.getField<FlickKeyboardView.OnKeyboardActionListener>(
+            binding.inflateCustomLayoutDefault(), "listener",
+        )
+        val candidates = listOf(
+            Candidate("麻", 5, 2u, 100),
+            Candidate("朝", 5, 2u, 200),
+        )
+        seedPreeditWithCandidates("あさから", candidates, tail = "です")
+        repeat(2) { listener.onAction(KeyAction.Convert, false) }
+        assertEquals(1, highlightedPos())
+        assertEquals("あさからです", editorState.composing.toString())
+
+        listener.onAction(KeyAction.Text("！！"), false)
+
+        assertEquals("朝からです！！", editorState.beforeCursor)
+        assertEquals("", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertFalse(isHenkanRef.get())
+    }
+
+    @Test
+    fun nextCharacterPreservesTheRemainingReadingOfAShortConversionCandidate() {
+        Reflect.setField(service, "keepComposingTextOnConversion", true)
+        val candidates = listOf(Candidate("朝", 1, 2u, 100))
+        seedPreeditWithCandidates("あさから", candidates, tail = "です")
+        pressSpace(candidates, "あさから")
+        Reflect.callInstanceMethod<Unit>(service, "commitCurrentHenkanForNewInput")
+        assertEquals("朝からです", editorState.beforeCursor)
+    }
+
+    @Test
+    fun floatingEnterAfterSwitchToEnglishCommitsHighlightedJapaneseCandidate() {
+        Reflect.setField(service, "keepComposingTextOnConversion", true)
+        val floating = FloatingKeyboardLayoutBinding.inflate(LayoutInflater.from(context))
+        floating.suggestionRecyclerView.adapter = suggestionAdapter
+        Reflect.setField(service, "floatingKeyboardBinding", floating)
+        Reflect.setField(service, "isKeyboardFloatingMode", true)
+        Reflect.setField(service, "tenkeyQWERTYSwitchNumber", false)
+        Reflect.callInstanceMethod<Unit>(
+            service, "configureFloatingTenKeyView",
+            ClassParameter.from(FloatingKeyboardLayoutBinding::class.java, floating),
+        )
+        fun tap(key: Key) {
+            Reflect.callInstanceMethod<Unit>(
+                floating.keyboardViewFloating, "dispatchResolvedGesture",
+                ClassParameter.from(Key::class.java, key),
+                ClassParameter.from(GestureType::class.java, GestureType.Tap),
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        try {
+            seedPreeditWithCandidates("あさ", listOf(Candidate("朝", 1, 2u, 100), Candidate("麻", 1, 2u, 200)))
+            repeat(2) { tap(Key.SideKeySpace) }
+            tap(Key.SideKeyInputMode)
+            assertEquals(InputMode.ModeEnglish, floating.keyboardViewFloating.currentInputMode.value)
+            assertEquals(1, highlightedPos())
+            tap(Key.SideKeyEnter)
+            assertEquals("麻", editorState.beforeCursor)
+            assertFalse(isHenkanRef.get())
+        } finally {
+            floating.keyboardViewFloating.cancelTenKeyScope()
+        }
+    }
+
+    @Test
+    fun physicalSpaceWhileWaitingForCandidatesStillPreviewsTheResult() {
+        Reflect.setField(service, "keepComposingTextOnConversion", true)
+        Reflect.setField(service, "isInputViewActive", true)
+        Reflect.setField(service, "isDefaultRomajiHenkanMap", true)
+        val defaultMap = RomajiMapRepository(mock()).getDefaultMapData().mapKeys { (key, _) -> key.toZenkaku() }
+        Reflect.setField(service, "romajiConverter", RomajiKanaConverter(defaultMap))
+        inputFlow.value = "あさ"
+        Reflect.callInstanceMethod<Unit>(
+            service, "processInputString",
+            ClassParameter.from(String::class.java, "あさ"),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+        )
+        val strip = Reflect.getField<CandidateStripContent>(service, "currentCandidateStripContent")
+        assertTrue(strip is CandidateStripContent.AwaitingCandidates)
+        val space = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SPACE)
+        assertTrue(service.onKeyDown(space.keyCode, space))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(isHenkanRef.get())
+        val candidates = listOf(Candidate("朝", 1, 2u, 100))
+        Reflect.callInstanceMethod<Unit>(
+            service, "publishSuggestionCandidates",
+            ClassParameter.from(String::class.java, "あさ"),
+            ClassParameter.from(List::class.java, candidates),
+            ClassParameter.from(List::class.java, candidates),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(80))
+        assertEquals(0, highlightedPos())
+        assertEquals("朝", editorState.composing.toString())
     }
 
     @Test
