@@ -2027,6 +2027,8 @@ class JointCandidateRerankerTest {
     @Test
     fun beamDecoderForwardsExpectedRevisionForCooperativeCancellation() = runBlocking {
         val observedRevisions = ArrayList<Long>()
+        val observedTimeouts = ArrayList<Long>()
+        val observedRightContexts = ArrayList<String>()
         val scorer = object : ProseLmScorer {
             override val isLoaded: Boolean = true
             override val isProseMode: Boolean = true
@@ -2052,6 +2054,8 @@ class JointCandidateRerankerTest {
                 expectedRevision: Long,
             ): ProseScoreResult {
                 observedRevisions.add(expectedRevision)
+                observedTimeouts.add(timeoutMs)
+                observedRightContexts.add(rightContext)
                 return ProseScoreResult(
                     scores = FloatArray(candidates.size) { -2.0f - it * 0.5f },
                     elapsedMs = 1.0,
@@ -2082,14 +2086,31 @@ class JointCandidateRerankerTest {
             scorer = scorer,
             lattice = lattice,
             leftContext = "工場で",
-            rightContext = "",
+            rightContext = "。",
             rawInput = "きかいをこうにゅうします",
             expectedRevision = 42L,
         )
         assertFalse(result.timedOut)
         assertTrue(result.candidates.isNotEmpty())
-        assertTrue("Expected >= 2 beam scoring calls, got $observedRevisions", observedRevisions.size >= 2)
-        assertTrue("All beam scoring calls must receive expectedRevision=42", observedRevisions.all { it == 42L })
+        // The prefix has no right context. Both calls must keep revision cancellation
+        // without imposing a minimum time budget on either step.
+        assertEquals(listOf("", "。"), observedRightContexts)
+        assertEquals(listOf(42L, 42L), observedRevisions)
+        assertEquals(listOf(0L, 0L), observedTimeouts)
+
+        observedTimeouts.clear()
+        val bounded = BunsetsuNazunaBeamDecoder.decode(
+            scorer = scorer,
+            lattice = lattice,
+            leftContext = "工場で",
+            rightContext = "。",
+            rawInput = "きかいをこうにゅうします",
+            timeoutMs = 5_000L,
+            expectedRevision = 43L,
+        )
+        assertFalse(bounded.timedOut)
+        assertEquals(2, observedTimeouts.size)
+        assertTrue(observedTimeouts.all { it in 1L..5_000L })
     }
 
     @Test
