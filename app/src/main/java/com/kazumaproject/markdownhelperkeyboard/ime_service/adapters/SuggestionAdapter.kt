@@ -635,10 +635,14 @@ class SuggestionAdapter internal constructor(
         onZeroQueryCandidateClickListener = { a -> source.onZeroQueryCandidateClickListener?.invoke(a) }
         onZeroQueryCloseClickListener = { source.onZeroQueryCloseClickListener?.invoke() }
         onShowSoftKeyboardClick = { source.onShowSoftKeyboardClick?.invoke() }
+        mirrorSplitRowFrom(source)
+        updateHighlightPosition(source.highlightedPosition)
+    }
+
+    internal fun mirrorSplitRowFrom(source: SuggestionAdapter) {
         val content = if (source.currentContent is CandidateStripContent.CustomLayoutPicker)
             CandidateStripContent.Empty else source.currentContent
-        submitContent(content, InlineSuggestionStripState())
-        updateHighlightPosition(source.highlightedPosition)
+        submitContent(content, InlineSuggestionStripState(), keepRowWhileTyping = source.showingRetainedCandidates)
     }
 
     fun setOnItemClickListener(onItemClick: (Candidate, Int) -> Unit) {
@@ -1119,11 +1123,20 @@ class SuggestionAdapter internal constructor(
                 currentContent == content &&
                 inlineSuggestionStripState == inlineSuggestionState
             ) {
-                if (showingRetainedCandidates &&
-                    (!coalesceToolbarTransitions || commitInitialCandidates ||
-                        !canBatchStripUpdates() || !canKeepRow(liveComposingText, keepRowWhileTyping))
-                ) {
-                    onComposingTextWritten()
+                if (showingRetainedCandidates) {
+                    val keepExisting = !commitInitialCandidates &&
+                        !isInlineSuggestionStripShown() &&
+                        if (keepRowWhileTyping) {
+                            canRetainCandidateStrip() && canKeepRow(liveComposingText, keepRowWhileTyping = true)
+                        } else {
+                            coalesceToolbarTransitions && canBatchStripUpdates() &&
+                                canKeepRow(liveComposingText, keepRowWhileTyping = false)
+                        }
+                    if (keepExisting) {
+                        invalidateStripPresses()
+                    } else {
+                        onComposingTextWritten()
+                    }
                 }
                 if (!coalesceToolbarTransitions || commitInitialCandidates) flushStripFrame()
                 return
@@ -1133,9 +1146,28 @@ class SuggestionAdapter internal constructor(
                 previousInlineViews.isEmpty() && inlineSuggestionState.views.isEmpty() &&
                 canBatchStripUpdates()
             val coalesce = canBatch && isPlainToolbarTransition(currentContent, content)
+            // Autofill keeps its views while the user has switched back to normal candidates.
+            val canRetainRow = !commitInitialCandidates &&
+                !isInlineSuggestionStripShown() && !inlineSuggestionState.showInlineSuggestions &&
+                if (keepRowWhileTyping) canRetainCandidateStrip() else canBatch
+            val previousToggle = when (val previous = currentContent) {
+                is CandidateStripContent.Candidates -> previous.inlineSuggestionToggle
+                is CandidateStripContent.AwaitingCandidates ->
+                    if (showingRetainedCandidates) previous.inlineSuggestionToggle else null
+                else -> null
+            }
+            val hadCandidateRow = currentContent is CandidateStripContent.Candidates || showingRetainedCandidates
+            val inlineToggleCompatible = if (keepRowWhileTyping) {
+                content is CandidateStripContent.AwaitingCandidates &&
+                    hadCandidateRow &&
+                    content.inlineSuggestionToggle == previousToggle
+            } else {
+                content is CandidateStripContent.AwaitingCandidates &&
+                    content.inlineSuggestionToggle == null
+            }
             // Only retain the rendered items. The list used for actions is cleared below.
-            val keepRow = canBatch && currentContent is CandidateStripContent.Candidates &&
-                content is CandidateStripContent.AwaitingCandidates && content.inlineSuggestionToggle == null &&
+            val keepRow = canRetainRow && hadCandidateRow &&
+                inlineToggleCompatible &&
                 canKeepRow(liveComposingText, keepRowWhileTyping)
             if (coalesce || keepRow || showingRetainedCandidates || pendingStripCommit != null) {
                 invalidateStripPresses()
@@ -1164,11 +1196,20 @@ class SuggestionAdapter internal constructor(
     }
 
     private fun submittedFirstCandidate(): String? =
-        (lastSubmittedDisplayItems.firstOrNull() as? SuggestionDisplayItem.CandidateItem)?.candidate?.string
+        lastSubmittedDisplayItems.firstNotNullOfOrNull {
+            (it as? SuggestionDisplayItem.CandidateItem)?.candidate?.string
+        }
+
+    private fun canRetainCandidateStrip(): Boolean =
+        syncDisplayItems != null &&
+            attachedRecyclerViews.keys.any { it.isAttachedToWindow && it.isShown }
 
     private fun canKeepRow(liveText: String?, keepRowWhileTyping: Boolean): Boolean {
         val first = submittedFirstCandidate() ?: return false
-        if (!keepRowWhileTyping && (liveText.isNullOrEmpty() || liveText != first)) return false
+        if (keepRowWhileTyping) {
+            return canRetainCandidateStrip()
+        }
+        if (liveText.isNullOrEmpty() || liveText != first) return false
         val strip = attachedRecyclerViews.keys.singleOrNull() ?: return false
         return !strip.canScrollTowardStart()
     }
@@ -1307,8 +1348,7 @@ class SuggestionAdapter internal constructor(
 
     private fun notifyIfScrolled(onCommitted: (() -> Unit)?) {
         if (onCommitted == null) return
-        val strip = attachedRecyclerViews.keys.singleOrNull() ?: return
-        if (strip.canScrollTowardStart()) onCommitted()
+        if (attachedRecyclerViews.keys.any { it.canScrollTowardStart() }) onCommitted()
     }
 
     private fun commitSyncItems(
@@ -2382,8 +2422,13 @@ class SuggestionAdapter internal constructor(
     }
 
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
-        onComposingTextWritten()
-        flushStripFrame()
+        val hasOtherAttachedStrip = attachedRecyclerViews.keys.any {
+            it !== recyclerView && it.isAttachedToWindow && it.isShown
+        }
+        if (!hasOtherAttachedStrip) {
+            onComposingTextWritten()
+            flushStripFrame()
+        }
         CandidateReadingViewport.release(recyclerView)
         stripTouchGuards.remove(recyclerView)?.let(recyclerView::removeOnItemTouchListener)
         detachInlineSuggestionViews(recyclerView)
