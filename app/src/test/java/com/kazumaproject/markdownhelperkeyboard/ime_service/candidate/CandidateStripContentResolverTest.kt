@@ -62,6 +62,29 @@ class CandidateStripContentResolverTest {
     }
 
     @Test
+    fun waitingOmitsActionsThatRequireEmptyPreeditAndRestoresThemWhenIdle() {
+        val state = baseState(
+            candidatesShown = true,
+            shortcutToolbarVisible = true,
+            shortcutToolbarIntegratedInSuggestion = true,
+            shortcutItems = listOf(
+                ShortcutType.SELECT_ALL, ShortcutType.SETTINGS,
+                ShortcutType.INPUT_BEHAVIOR_TOGGLE, ShortcutType.LIVE_CONVERSION_TOGGLE,
+            ),
+        )
+        assertEquals(
+            CandidateStripContent.AwaitingCandidates(
+                listOf(ShortcutType.SETTINGS, ShortcutType.LIVE_CONVERSION_TOGGLE)
+            ),
+            CandidateStripContentResolver.resolve(state, awaitingCandidates = true),
+        )
+        val idle = state.copy(inputStringEmpty = true, candidatesShown = false)
+        val content = CandidateStripContentResolver.resolve(idle).asEmptyState()
+        assertTrue(content.showIntegratedShortcuts)
+        assertEquals(state.shortcutItems, content.shortcutItems)
+    }
+
+    @Test
     fun clipboardPreviewShown_whenInputEmptyAndUndoEnabled() {
         val state = baseState(
             inputStringEmpty = true,

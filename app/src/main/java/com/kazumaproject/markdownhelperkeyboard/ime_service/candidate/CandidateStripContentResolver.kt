@@ -1,5 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.candidate
 
+import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
+
 object CandidateStripContentResolver {
 
     fun resolve(
@@ -12,7 +14,10 @@ object CandidateStripContentResolver {
         ) {
             return CandidateStripContent.AwaitingCandidates(
                 shortcutItems = if (state.shortcutToolbarVisible && state.shortcutToolbarIntegratedInSuggestion) {
-                    state.shortcutItems
+                    // Both actions require an empty preedit, even while the editor write is deferred.
+                    state.shortcutItems.filterNot {
+                        it == ShortcutType.SELECT_ALL || it == ShortcutType.INPUT_BEHAVIOR_TOGGLE
+                    }
                 } else emptyList(),
                 inlineSuggestionToggle = state.inlineSuggestionToggle,
             )
