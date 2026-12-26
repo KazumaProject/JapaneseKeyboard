@@ -6,7 +6,31 @@ import kotlin.math.roundToInt
 /** Measured against a 86 x 56 pt kana key. Offsets are relative to the anchor's top left. */
 object SkinPopupGeometry {
     data class Layout(val bounds: Rect, val textInsets: Rect)
-    fun resolve(width: Int, height: Int, direction: PopupDirection, flick: Boolean): Layout {
+    fun resolve(
+        width: Int,
+        height: Int,
+        direction: PopupDirection,
+        flick: Boolean,
+        sizeScalePercent: Int = 100,
+    ): Layout {
+        val clampedScale = sizeScalePercent.coerceIn(50, 200)
+        if (clampedScale != 100) {
+            val scale = clampedScale / 100f
+            val scaledWidth = (width * scale).roundToInt().coerceAtLeast(1)
+            val scaledHeight = (height * scale).roundToInt().coerceAtLeast(1)
+            val layout = resolve(scaledWidth, scaledHeight, direction, flick, 100)
+            val dx = (width - scaledWidth) / 2
+            val dy = (height - scaledHeight) / 2
+            return Layout(
+                Rect(
+                    layout.bounds.left + dx,
+                    layout.bounds.top + dy,
+                    layout.bounds.right + dx,
+                    layout.bounds.bottom + dy,
+                ),
+                layout.textInsets,
+            )
+        }
         if (!flick) {
             val x = when (direction) { PopupDirection.LEFT -> -width; PopupDirection.RIGHT -> width; else -> 0 }
             val y = when (direction) { PopupDirection.TOP -> -height; PopupDirection.BOTTOM -> height; else -> 0 }

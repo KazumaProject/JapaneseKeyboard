@@ -15,11 +15,13 @@ class CupertinoKeyPreviewDrawable(
     private val stemWidth: Float,
     private val stemLeft: Float,
     private val lowerRowPosition: Float? = null,
+    private val referenceWidth: Float = 0f,
 ) : Drawable() {
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {color=Color.WHITE}
     private var path=Path()
     override fun onBoundsChange(bounds:Rect) {
-        val right=bounds.width()-stemLeft-stemWidth<=.5f
+        val edgeWidth = if (referenceWidth > 0f) referenceWidth else bounds.width().toFloat()
+        val right=edgeWidth-stemLeft-stemWidth<=.5f
         val center=stemLeft>.5f && !right
         path=if(center)CupertinoKeyPreviewContours.centerPath(bounds.width().toFloat(),bounds.height().toFloat())
             else CupertinoKeyPreviewContours.path(bounds.width().toFloat(),bounds.height().toFloat(),right)

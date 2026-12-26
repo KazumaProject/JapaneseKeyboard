@@ -2981,13 +2981,19 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             skinGuide = it
             it.setKeyboardFont(keyboardFontSnapshot)
         }
-        val guide = presenter.show(anchor, skin, mapOf(
-            com.kazumaproject.core.ui.skin.PopupDirection.CENTER to popTextActive.text,
-            com.kazumaproject.core.ui.skin.PopupDirection.LEFT to popTextLeft.text,
-            com.kazumaproject.core.ui.skin.PopupDirection.TOP to popTextTop.text,
-            com.kazumaproject.core.ui.skin.PopupDirection.RIGHT to popTextRight.text,
-            com.kazumaproject.core.ui.skin.PopupDirection.BOTTOM to popTextBottom.text
-        ))
+        val guide = presenter.show(
+            anchor = anchor,
+            skin = skin,
+            labels = mapOf(
+                com.kazumaproject.core.ui.skin.PopupDirection.CENTER to popTextActive.text,
+                com.kazumaproject.core.ui.skin.PopupDirection.LEFT to popTextLeft.text,
+                com.kazumaproject.core.ui.skin.PopupDirection.TOP to popTextTop.text,
+                com.kazumaproject.core.ui.skin.PopupDirection.RIGHT to popTextRight.text,
+                com.kazumaproject.core.ui.skin.PopupDirection.BOTTOM to popTextBottom.text
+            ),
+            textSizeSp = popupViewStyle.textSizeSp.takeIf { skin.id == KeyboardSkinId.FEVER },
+            sizeScalePercent = popupViewStyle.sizeScalePercent,
+        )
         showLongPressPresentation(guide)
         return true
     }

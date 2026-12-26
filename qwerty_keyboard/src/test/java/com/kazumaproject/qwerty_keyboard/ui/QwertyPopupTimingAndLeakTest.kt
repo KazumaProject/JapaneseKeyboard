@@ -10,6 +10,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.PopupWindow
+import com.kazumaproject.core.data.popup.PopupViewStyle
+import com.kazumaproject.core.data.popup.QwertyPopupViewStyleSet
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
 import com.kazumaproject.qwerty_keyboard.R
@@ -22,6 +24,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 import java.time.Duration
 
@@ -213,5 +216,197 @@ class QwertyPopupTimingAndLeakTest {
         up.recycle()
         down2.recycle()
         up2.recycle()
+    }
+
+    @Test
+    fun keyPreviewScalesAcrossDefaultFeverIssenAndCupertinoSkinsWithoutLeaks() {
+        for (skin in listOf(
+            KeyboardSkinId.DEFAULT,
+            KeyboardSkinId.FEVER,
+            KeyboardSkinId.ISSEN,
+            KeyboardSkinId.CUPERTINO_LIGHT,
+            KeyboardSkinId.CUPERTINO_DARK,
+            KeyboardSkinId.CUPERTINO_CLASSIC,
+        )) {
+            val keyboard = createAttachedKeyboard(topMarginPx = 600, skinId = skin)
+            val keyG = keyboard.findViewById<View>(R.id.key_g)
+            val cx = keyG.left + keyG.width / 2f
+            val cy = keyG.top + keyG.height / 2f
+
+            fun measurePreview(scalePercent: Int): Pair<Int, Int> {
+                keyboard.applyPopupViewStyleSet(
+                    QwertyPopupViewStyleSet(
+                        keyPreview = PopupViewStyle(scalePercent, 28f, skinId = skin),
+                        variation = PopupViewStyle(scalePercent, 28f, skinId = skin),
+                    )
+                )
+                val t = SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, cx, cy, 0)
+                val cancel = MotionEvent.obtain(t, t + 10, MotionEvent.ACTION_CANCEL, cx, cy, 0)
+                keyboard.dispatchTouchEvent(down)
+                val size = overlayMap(keyboard).values.firstOrNull()?.let { overlay ->
+                    val view = overlay.javaClass.getDeclaredField("view").apply { isAccessible = true }.get(overlay) as View
+                    view.width to view.height
+                } ?: popupMap(keyboard).values.first().let { popup -> popup.width to popup.height }
+                keyboard.dispatchTouchEvent(cancel)
+                down.recycle()
+                cancel.recycle()
+                return size
+            }
+
+            val (baseW, baseH) = measurePreview(100)
+            val (largeW, largeH) = measurePreview(150)
+            val (smallW, smallH) = measurePreview(50)
+            assertTrue("${skin.name} 150% width: base=$baseW large=$largeW", kotlin.math.abs((baseW * 1.5f).toInt() - largeW) <= 2)
+            assertTrue("${skin.name} 150% height: base=$baseH large=$largeH", kotlin.math.abs((baseH * 1.5f).toInt() - largeH) <= 2)
+            assertTrue("${skin.name} 50% width: base=$baseW small=$smallW", kotlin.math.abs((baseW * 0.5f).toInt() - smallW) <= 2)
+            assertTrue("${skin.name} 50% height: base=$baseH small=$smallH", kotlin.math.abs((baseH * 0.5f).toInt() - smallH) <= 2)
+
+            (keyboard.parent as ViewGroup).removeView(keyboard)
+            assertTrue(overlayMap(keyboard).isEmpty())
+            assertTrue(popupMap(keyboard).isEmpty())
+            assertTrue(deferredOverlayMap(keyboard).isEmpty())
+            assertTrue(deferredPopupMap(keyboard).isEmpty())
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xxhdpi")
+    fun cupertinoEdgeKeyPreviewClampsTopPaddingAt50PercentAndStaysWithinScreen() {
+        for (skin in listOf(
+            KeyboardSkinId.CUPERTINO_LIGHT,
+            KeyboardSkinId.CUPERTINO_DARK,
+            KeyboardSkinId.CUPERTINO_CLASSIC,
+        )) {
+            val keyboard = createAttachedKeyboard(topMarginPx = 600, skinId = skin)
+            keyboard.applyPopupViewStyleSet(
+                QwertyPopupViewStyleSet(
+                    keyPreview = PopupViewStyle(50, 28f, skinId = skin),
+                    variation = PopupViewStyle(150, 28f, skinId = skin),
+                )
+            )
+            for (keyId in listOf(R.id.key_q, R.id.key_p)) {
+                val key = keyboard.findViewById<View>(keyId)
+                val cx = key.left + key.width / 2f
+                val cy = key.top + key.height / 2f
+                val t = SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, cx, cy, 0)
+                val cancel = MotionEvent.obtain(t, t + 10, MotionEvent.ACTION_CANCEL, cx, cy, 0)
+                keyboard.dispatchTouchEvent(down)
+                val content = overlayMap(keyboard).values.firstOrNull()?.let { overlay ->
+                    overlay.javaClass.getDeclaredField("view").apply { isAccessible = true }.get(overlay) as View
+                } ?: popupMap(keyboard).values.first().contentView
+                assertTrue("${skin.name} $keyId topPadding non-negative", content.paddingTop >= 0)
+                val capRatio = if (skin == KeyboardSkinId.CUPERTINO_CLASSIC) 0.68f else 0.50f
+                val height = if (content.height > 0) content.height else popupMap(keyboard).values.first().height
+                assertTrue("${skin.name} $keyId topPadding fits inside cap", content.paddingTop <= (height * capRatio).toInt())
+                if (skin == KeyboardSkinId.CUPERTINO_CLASSIC && overlayMap(keyboard).isNotEmpty()) {
+                    val keyCenterX = key.left + key.width / 2
+                    val previewCenterX = content.left + content.width / 2
+                    assertTrue(
+                        "CLASSIC 50% $keyId should stay centered over key (keyCenter=$keyCenterX, previewCenter=$previewCenterX)",
+                        kotlin.math.abs(keyCenterX - previewCenterX) <= 4
+                    )
+                }
+                keyboard.dispatchTouchEvent(cancel)
+                down.recycle()
+                cancel.recycle()
+            }
+            (keyboard.parent as ViewGroup).removeView(keyboard)
+            assertTrue(overlayMap(keyboard).isEmpty())
+            assertTrue(popupMap(keyboard).isEmpty())
+        }
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun smallCupertinoPreviewsFitWideLettersAndRestoreTheFontWhenReused() {
+        for ((skin, id) in listOf(
+            KeyboardSkinId.CUPERTINO_LIGHT to R.id.key_m,
+            KeyboardSkinId.CUPERTINO_DARK to R.id.key_m,
+            KeyboardSkinId.CUPERTINO_CLASSIC to R.id.key_w,
+        )) {
+            val keyboard = createAttachedKeyboard(600, skin)
+            try {
+                val key = keyboard.findViewById<View>(id)
+                var normalTextSize = 0f
+                for (scale in listOf(100, 50, 100)) {
+                    val style = PopupViewStyle(scale, 28f, skinId = skin)
+                    keyboard.applyPopupViewStyleSet(QwertyPopupViewStyleSet(style, style))
+                    val now = SystemClock.uptimeMillis()
+                    val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN,
+                        key.left + key.width / 2f, key.top + key.height / 2f, 0)
+                    keyboard.dispatchTouchEvent(down)
+                    Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                    val overlay = overlayMap(keyboard).values.firstOrNull()
+                    val text = (overlay?.let {
+                        it.javaClass.getDeclaredField("view").apply { isAccessible = true }.get(it)
+                    } ?: popupMap(keyboard).values.first().contentView) as android.widget.TextView
+                    val ink = android.graphics.Rect()
+                    text.paint.getTextBounds(text.text.toString(), 0, text.length(), ink)
+                    val start = text.layout.getLineLeft(0) + text.compoundPaddingLeft
+                    assertTrue("$skin $scale% left", start + ink.left >= 0)
+                    assertTrue("$skin $scale% right", start + ink.right <= text.width)
+                    if (normalTextSize == 0f) normalTextSize = text.textSize
+                    if (scale == 100) assertEquals(normalTextSize, text.textSize, 0.01f)
+                    down.action = MotionEvent.ACTION_CANCEL
+                    keyboard.dispatchTouchEvent(down)
+                    down.recycle()
+                    Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
+                }
+            } finally {
+                (keyboard.parent as ViewGroup).removeView(keyboard)
+            }
+        }
+    }
+
+    @Test
+    fun variationPopupScalesAcrossAllSkinsAndCleansUpWithoutLeaks() {
+        val showVariation = QWERTYKeyboardView::class.java
+            .getDeclaredMethod("showVariationPopup", View::class.java, List::class.java)
+            .apply { isAccessible = true }
+        val variationPopupField = QWERTYKeyboardView::class.java
+            .getDeclaredField("variationPopup")
+            .apply { isAccessible = true }
+        val variationPopupViewField = QWERTYKeyboardView::class.java
+            .getDeclaredField("variationPopupView")
+            .apply { isAccessible = true }
+
+        for (skin in listOf(
+            KeyboardSkinId.DEFAULT,
+            KeyboardSkinId.FEVER,
+            KeyboardSkinId.ISSEN,
+            KeyboardSkinId.CUPERTINO_LIGHT,
+            KeyboardSkinId.CUPERTINO_DARK,
+            KeyboardSkinId.CUPERTINO_CLASSIC,
+        )) {
+            val keyboard = createAttachedKeyboard(topMarginPx = 600, skinId = skin)
+            val keyA = keyboard.findViewById<View>(R.id.key_a)
+
+            fun measureVariation(scalePercent: Int): Pair<Int, Int> {
+                keyboard.applyPopupViewStyleSet(
+                    QwertyPopupViewStyleSet(
+                        keyPreview = PopupViewStyle(scalePercent, 28f, skinId = skin),
+                        variation = PopupViewStyle(scalePercent, 28f, skinId = skin),
+                    )
+                )
+                showVariation.invoke(keyboard, keyA, listOf('à', 'á', 'â'))
+                val popup = variationPopupField.get(keyboard) as PopupWindow
+                return popup.width to popup.height
+            }
+
+            val (baseW, baseH) = measureVariation(100)
+            val (largeW, largeH) = measureVariation(150)
+            val (smallW, smallH) = measureVariation(50)
+            assertEquals("${skin.name} variation 150% width", (baseW * 1.5f).toInt(), largeW)
+            assertEquals("${skin.name} variation 150% height", (baseH * 1.5f).toInt(), largeH)
+            assertEquals("${skin.name} variation 50% width", (baseW * 0.5f).toInt(), smallW)
+            assertEquals("${skin.name} variation 50% height", (baseH * 0.5f).toInt(), smallH)
+
+            (keyboard.parent as ViewGroup).removeView(keyboard)
+            assertNull("${skin.name} variationPopup must be cleared on detach", variationPopupField.get(keyboard))
+            assertNull("${skin.name} variationPopupView must be cleared on detach", variationPopupViewField.get(keyboard))
+        }
     }
 }

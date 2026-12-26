@@ -3124,9 +3124,24 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             val location = IntArray(2).also(view::getLocationOnScreen)
             val geometry = skin.keyPreview(resources, view.width, view.height, location[0],
                 resources.displayMetrics.widthPixels, view.top > binding.keyQ.top) ?: return@let
-            val w = geometry.width
-            val h = geometry.height
-            val xOffset = geometry.xOffset
+            val scalePercent = keyPreviewPopupStyle.sizeScalePercent.coerceIn(50, 200)
+            val scale = scalePercent / 100f
+            val w = if (scalePercent == 100) geometry.width else (geometry.width * scale).toInt().coerceAtLeast(1)
+            val h = if (scalePercent == 100) geometry.height else (geometry.height * scale).toInt().coerceAtLeast(1)
+            val xOffset = if (scalePercent == 100) {
+                geometry.xOffset
+            } else {
+                val screenWidth = resources.displayMetrics.widthPixels
+                val unscaledRightEdge = geometry.xOffset == view.width - geometry.width
+                val desiredXOffset = when {
+                    keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC -> -(w - view.width) / 2
+                    geometry.xOffset == 0 && !unscaledRightEdge -> 0
+                    unscaledRightEdge && geometry.xOffset != 0 -> view.width - w
+                    else -> -(w - view.width) / 2
+                }
+                desiredXOffset.coerceIn(-location[0], (screenWidth - location[0] - w).coerceAtLeast(-location[0]))
+            }
+            val yOffset = if (scalePercent == 100) geometry.yOffset else geometry.yOffset + geometry.height - h
             val holder = skinPreviewPool.removeFirstOrNull()?.takeIf { it.generation == previewPoolGeneration }
                 ?: run {
                     val tv = android.widget.TextView(context).apply {
@@ -3151,21 +3166,38 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             }
             content.setPadding(0, 0, 0, 0)
             skin.configurePreviewText(content)
-            val shift = ((-xOffset + view.width / 2f) - w / 2f) * .2f
-            content.setPadding((shift * 2).toInt().coerceAtLeast(0), content.paddingTop, (-shift * 2).toInt().coerceAtLeast(0), 0)
-            content.background = geometry.background
             if (holder.lastFontSnapshot != keyboardFontSnapshot) {
                 KeyboardFontApplicator.apply(content, keyboardFontSnapshot)
                 holder.lastFontSnapshot = keyboardFontSnapshot
             }
+            val shift = ((-xOffset + view.width / 2f) - w / 2f) * .2f
+            val capBottomRatio = if (keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC) 0.68f else 0.50f
+            if (scalePercent < 100) {
+                // Cupertino sets a fixed font size on each bind. Fit the actual label in
+                // the reduced cap after applying the keyboard font and edge offset.
+                val available = (w - kotlin.math.abs(shift * 2f) - 2f).coerceAtLeast(1f)
+                val labelWidth = content.paint.measureText(content.text.toString()).coerceAtLeast(1f)
+                val lineHeight = content.paint.fontSpacing.coerceAtLeast(1f)
+                val fit = minOf(1f, available / labelWidth, h * capBottomRatio / lineHeight)
+                if (fit < 1f) content.setTextSize(TypedValue.COMPLEX_UNIT_PX, content.textSize * fit)
+            }
+            val topPadding = if (scalePercent == 100) {
+                content.paddingTop
+            } else {
+                val glyphHeight = content.paint.fontMetricsInt.let { it.descent - it.ascent }
+                val maxTopPadding = (h * capBottomRatio - glyphHeight).toInt().coerceAtLeast(0)
+                (content.paddingTop * scale).toInt().coerceIn(0, maxTopPadding)
+            }
+            content.setPadding((shift * 2).toInt().coerceAtLeast(0), topPadding, (-shift * 2).toInt().coerceAtLeast(0), 0)
+            content.background = geometry.background
             skin.showPopup(content)
-            if (tryShowKeyPreviewInWindowOverlay(view, pointerId, content, holder, w, h, xOffset, geometry.yOffset)) {
+            if (tryShowKeyPreviewInWindowOverlay(view, pointerId, content, holder, w, h, xOffset, yOffset)) {
                 return
             }
             val popup = holder.popup
             if (popup.width != w) popup.width = w
             if (popup.height != h) popup.height = h
-            popup.showAsDropDown(view, xOffset, geometry.yOffset)
+            popup.showAsDropDown(view, xOffset, yOffset)
             activePreviewHolders[popup] = holder
             keyPreviewPopups[pointerId] = popup
             return

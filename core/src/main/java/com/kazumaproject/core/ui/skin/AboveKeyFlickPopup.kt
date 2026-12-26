@@ -71,7 +71,7 @@ class AboveKeyFlickPopup(private val font: () -> KeyboardFontSnapshot) {
             View.MeasureSpec.makeMeasureSpec(viewport.width(), View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
         )
-        val scale = style.sizeScalePercent / 100f
+        val scale = style.sizeScalePercent.coerceIn(50, 200) / 100f
         val width = maxOf(label.measuredWidth, (anchor.width * 0.72f * scale).roundToInt())
             .coerceAtMost(viewport.width())
         val height = maxOf(label.measuredHeight + (8 * density).roundToInt(),
