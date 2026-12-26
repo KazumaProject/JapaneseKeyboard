@@ -2887,6 +2887,19 @@ bool FimReranker::score_token_sequences(
     const int32_t kv_tail_cap = std::max<int32_t>(1, n_ctx - p_len);
     const int32_t chunk_tok_cap = std::min<int32_t>(single_pass_batch_cap, kv_tail_cap);
 
+    // Keep shared paths in the same chunk instead of decoding them again after a split.
+    // Only reorder work indices: score_edges still writes to the original candidate index.
+    // The last token is predicted, never decoded as part of the path.
+    if (effective_mode_ == RerankMode::PROSE &&
+        (tree_tokens - p_len > chunk_tok_cap || num_seqs > max_chunk_seqs) &&
+        nodes[0].children.size() < multi_tok_cands.size()) {
+        std::stable_sort(multi_tok_cands.begin(), multi_tok_cands.end(), [&](size_t a, size_t b) {
+            const auto & x = cand_tokens[a];
+            const auto & y = cand_tokens[b];
+            return std::lexicographical_compare(x.begin(), x.end() - 1, y.begin(), y.end() - 1);
+        });
+    }
+
     size_t mc_cursor = 0;
     while (mc_cursor < multi_tok_cands.size()) {
         if (is_cancelled_or_timed_out()) {

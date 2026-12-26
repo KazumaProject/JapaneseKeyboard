@@ -92,6 +92,18 @@ interface ProseLmScorer {
         timeoutMs = timeoutMs,
     )
 
+    /** Non-final beam steps never include the text after the cursor. */
+    suspend fun scoreBeamPrefix(
+        leftContext: String,
+        rawInput: String,
+        candidates: List<String>,
+        style: String,
+        timeoutMs: Long,
+        expectedRevision: Long,
+    ): ProseScoreResult? = scoreCandidates(
+        leftContext, "", rawInput, candidates, style, timeoutMs, expectedRevision,
+    )
+
     /** Lock-free cooperative cancellation signal for any in-flight [scoreCandidates] call. */
     fun setCancelRevision(revision: Long) {}
 }

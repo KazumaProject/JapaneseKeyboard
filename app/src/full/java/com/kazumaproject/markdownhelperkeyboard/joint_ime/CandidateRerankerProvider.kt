@@ -494,10 +494,12 @@ private class LazyAiRuntimeCandidateReranker(
             eldest: MutableMap.MutableEntry<String, List<CandidateRerankerProvider.CachedRerankSelection>>?,
         ): Boolean = size > 64
     }
-    private val beamDecodeCache = object : LinkedHashMap<String, BunsetsuNazunaBeamDecoder.BeamDecodeResult>(16, 0.75f, true) {
+    // Match the final-order cache so intermediate readings of a long sentence
+    // do not evict its completed beam before that order can be reused.
+    private val beamDecodeCache = object : LinkedHashMap<String, BunsetsuNazunaBeamDecoder.BeamDecodeResult>(64, 0.75f, true) {
         override fun removeEldestEntry(
             eldest: MutableMap.MutableEntry<String, BunsetsuNazunaBeamDecoder.BeamDecodeResult>?,
-        ): Boolean = size > 16
+        ): Boolean = size > 64
     }
 
     private fun clearAllCaches() {

@@ -96,6 +96,11 @@ class AiRuntimeProseLmScorer internal constructor(
         override fun unload(handle: Long) = ImeRerankerEngine.unload(handle)
     }
 
+    // Only the inference dispatcher touches entries. Replace the cache with the model so
+    // an in-flight call cannot repopulate a new model's cache, even if its handle is recycled.
+    @Volatile
+    private var prefixCache: BeamPrefixCache? = null
+
     private val handle = AtomicLong(0L)
     private val lifecycleLock = Any()
     private val loadLock = Any()
@@ -155,6 +160,7 @@ class AiRuntimeProseLmScorer internal constructor(
             val prevBeforeLoad = synchronized(lifecycleLock) {
                 if (closed || unloadGeneration.get() != loadGen) return false
                 loadedModelPath = null
+                prefixCache = null
                 handle.getAndSet(0L)
             }
             if (prevBeforeLoad != 0L) {
@@ -182,6 +188,7 @@ class AiRuntimeProseLmScorer internal constructor(
                     if (preRev > 0L) {
                         nativeBridge.setCancelRevision(next, preRev)
                     }
+                    prefixCache = BeamPrefixCache()
                     val prev = handle.getAndSet(next)
                     if (prev != 0L) {
                         handleToUnload = prev
@@ -229,6 +236,7 @@ class AiRuntimeProseLmScorer internal constructor(
         unloadGeneration.incrementAndGet()
         return synchronized(lifecycleLock) {
             loadedModelPath = null
+            prefixCache = null
             handle.getAndSet(0L)
         }
     }
@@ -263,6 +271,36 @@ class AiRuntimeProseLmScorer internal constructor(
                 isDaemon = true
             }
         }.asCoroutineDispatcher()
+    }
+
+    override suspend fun scoreBeamPrefix(
+        leftContext: String,
+        rawInput: String,
+        candidates: List<String>,
+        style: String,
+        timeoutMs: Long,
+        expectedRevision: Long,
+    ): ProseScoreResult? {
+        val cache = prefixCache ?: return null
+        return withContext(nazunaDispatcher) {
+            fun isCurrent(): Boolean {
+                val revision = latestCancelRevision.get()
+                return prefixCache === cache && revision != Long.MAX_VALUE &&
+                    (expectedRevision <= 0L || revision <= 0L || revision == expectedRevision)
+            }
+
+            if (!isCurrent()) return@withContext null
+            if (!isProseMode || lengthPenalty != 0f) {
+                return@withContext scoreCandidates(
+                    leftContext, "", rawInput, candidates, style, timeoutMs, expectedRevision,
+                )
+            }
+            cache.score(leftContext, rawInput, candidates, style, timeoutMs) { surfaces, budget ->
+                if (!isCurrent()) return@score null
+                scoreCandidates(leftContext, "", rawInput, surfaces, style, budget, expectedRevision)
+                    ?.takeIf { isCurrent() }
+            }?.takeIf { isCurrent() }
+        }
     }
 
     override suspend fun scoreCandidates(

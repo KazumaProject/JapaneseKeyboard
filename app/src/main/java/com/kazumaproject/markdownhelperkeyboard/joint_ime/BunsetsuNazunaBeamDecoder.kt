@@ -153,17 +153,19 @@ object BunsetsuNazunaBeamDecoder {
                 }
             }
 
-            // 4. Score all branches in ONE single-pass prefix-tree batch via Nazuna PROSE LM.
+            // 4. Intermediate steps can reuse completed prefixes. Keep the final batch
+            // intact for right-context scoring and subsequent reranking.
             val surfaces = branches.map { it.surface }
-            val scoreRes = scorer.scoreCandidates(
-                leftContext = clippedLeft,
-                rightContext = if (isFinal) clippedRight else "",
-                rawInput = rawInput,
-                candidates = surfaces,
-                style = style,
-                timeoutMs = max(5L, remainingMs),
-                expectedRevision = expectedRevision,
-            )
+            val budgetMs = max(5L, remainingMs)
+            val scoreRes = if (isFinal) {
+                scorer.scoreCandidates(
+                    clippedLeft, clippedRight, rawInput, surfaces, style, budgetMs, expectedRevision,
+                )
+            } else {
+                scorer.scoreBeamPrefix(
+                    clippedLeft, rawInput, surfaces, style, budgetMs, expectedRevision,
+                )
+            }
             if (scoreRes == null || scoreRes.timedOut || scoreRes.scores.size != branches.size) {
                 val elapsed = (System.nanoTime() - tStartNs) / 1e6
                 return BeamDecodeResult(emptyList(), elapsed, timedOut = scoreRes?.timedOut == true)
