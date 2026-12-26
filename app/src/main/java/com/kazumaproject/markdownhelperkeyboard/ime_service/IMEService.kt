@@ -29381,7 +29381,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun syncCandidateFullscreenButton(effectiveCandidatesShown: Boolean, awaitingCandidates: Boolean) {
-        // The adapter may keep the row matching the editor while the next result is pending.
+        // The adapter may keep the last row visible while the next result is pending.
         // Keep its arrow in place too, but cancel any press that began on the previous result.
         val holdingRow = awaitingCandidates && suggestionAdapter?.showingRetainedCandidates == true
         mainLayoutBinding?.suggestionVisibility?.let { button ->
@@ -29481,7 +29481,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ) {
                 // Keep the end slot stable while only the candidates change.
                 mainView.animate().withEndAction(null).cancel()
-                mainView.visibility = if (isVisible && hasExpandableCandidateStripContent()) View.VISIBLE else View.INVISIBLE
+                // Re-entering Updating may request the arrow again while the row is read-only.
+                // Preserve its visibility without making stale candidates expandable.
+                val retainedRow = mainView === mainLayoutBinding?.suggestionVisibility &&
+                    suggestionAdapter?.showingRetainedCandidates == true
+                mainView.visibility = if (isVisible && (retainedRow || hasExpandableCandidateStripContent())) {
+                    View.VISIBLE
+                } else {
+                    View.INVISIBLE
+                }
                 mainView.scaleX = 1f
                 mainView.scaleY = 1f
             } else if (!isVisible) {

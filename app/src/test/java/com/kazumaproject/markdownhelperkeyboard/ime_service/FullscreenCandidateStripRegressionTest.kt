@@ -337,6 +337,9 @@ class FullscreenCandidateStripRegressionTest {
             assertTrue(button.isPressed)
             awaitNextResult()
             assertTrue(button.isVisible)
+            // The next Updating emission can re-enter the active phase before results arrive.
+            invokeMethod(service, "animateSuggestionImageViewVisibility", button, true)
+            assertTrue(button.isVisible)
             assertFalse(button.isEnabled)
             assertFalse(button.isPressed)
             button.performClick()
