@@ -17,6 +17,7 @@ import com.kazumaproject.core.ui.key_window.KeyWindowLayout
 import com.kazumaproject.core.ui.font.KeyboardFontAware
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
+import kotlin.math.roundToInt
 
 /**
  * Draw the guide in the anchor window's overlay when it fits. Guide and keyboard labels
@@ -54,28 +55,34 @@ class SkinGuidePopup(context: Context) : KeyboardFontAware {
         labels: Map<PopupDirection, CharSequence>,
         textSizeSp: Float? = null,
         includeEmptyCenterConnector: Boolean = false,
+        sizeScalePercent: Int = 100,
     ): View {
         val root = anchor.rootView as? ViewGroup ?: error("Keyboard must have a window root")
         cancelAnimation()
         removeImmediately()
-        val width = anchor.width
-        val height = anchor.height
+        val clampedScale = sizeScalePercent.coerceIn(50, 200)
+        val width = if (clampedScale == 100 || anchor.width <= 0) anchor.width
+            else (anchor.width * (clampedScale / 100f)).roundToInt().coerceAtLeast(1)
+        val height = if (clampedScale == 100 || anchor.height <= 0) anchor.height
+            else (anchor.height * (clampedScale / 100f)).roundToInt().coerceAtLeast(1)
         configure(width, height, skin, labels, textSizeSp, includeEmptyCenterConnector)
         skin.showPopup(content)
         val anchorPosition = IntArray(2)
         val rootPosition = IntArray(2)
         anchor.getLocationOnScreen(anchorPosition)
         root.getLocationOnScreen(rootPosition)
+        val originLeft = anchorPosition[0] + (anchor.width - 3 * width) / 2
+        val originTop = anchorPosition[1] + (anchor.height - 3 * height) / 2
         val visible = android.graphics.Rect()
         cells.values.filter { it.visibility == View.VISIBLE }.forEach { cell ->
             val params = cell.layoutParams as FrameLayout.LayoutParams
             visible.union(params.leftMargin, params.topMargin,
                 params.leftMargin + width, params.topMargin + height)
         }
-        visible.offset(anchorPosition[0] - width, anchorPosition[1] - height)
+        visible.offset(originLeft, originTop)
         val fitted = SkinPopupViewport.fit(visible, SkinPopupViewport.bounds(anchor))
-        val screenLeft = anchorPosition[0] - width + fitted.left - visible.left
-        val screenTop = anchorPosition[1] - height + fitted.top - visible.top
+        val screenLeft = originLeft + fitted.left - visible.left
+        val screenTop = originTop + fitted.top - visible.top
         val left = screenLeft - rootPosition[0]
         val top = screenTop - rootPosition[1]
         content.measure(

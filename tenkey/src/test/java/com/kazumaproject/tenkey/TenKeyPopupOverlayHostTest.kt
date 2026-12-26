@@ -9,8 +9,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.PopupWindow
+import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.key_window.KeyWindowLayout
+import com.kazumaproject.core.ui.skin.SkinGuidePopup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -241,5 +243,108 @@ class TenKeyPopupOverlayHostTest {
         assertEquals(0, overlayHost.activeCount)
         down3.recycle()
         move3.recycle()
+    }
+
+    @Test
+    fun tenKeyScalesSkinFlickAndGuidePopupsAndCleansUpOnDetach() {
+        for (skin in listOf(
+            KeyboardSkinId.FEVER,
+            KeyboardSkinId.CUPERTINO_LIGHT,
+            KeyboardSkinId.CUPERTINO_DARK,
+            KeyboardSkinId.CUPERTINO_CLASSIC,
+        )) {
+            val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+            val themedContext = ContextThemeWrapper(
+                activity,
+                com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar,
+            )
+            val container = FrameLayout(themedContext)
+            val tenKey = TenKey(themedContext, Robolectric.buildAttributeSet().build())
+            container.addView(
+                tenKey,
+                FrameLayout.LayoutParams(1080, 600).apply { topMargin = 400 }
+            )
+            activity.setContentView(container)
+            val decor = activity.window.decorView
+            decor.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+            )
+            decor.layout(0, 0, 1080, 1200)
+            container.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+            )
+            container.layout(0, 0, 1080, 1200)
+
+            tenKey.applyKeyboardTheme(
+                themeMode = "custom",
+                currentNightMode = 0,
+                isDynamicColorEnabled = false,
+                customBgColor = Color.BLACK,
+                customKeyColor = Color.DKGRAY,
+                customSpecialKeyColor = Color.GRAY,
+                customKeyTextColor = Color.WHITE,
+                customSpecialKeyTextColor = Color.WHITE,
+                liquidGlassEnable = false,
+                customBorderEnable = false,
+                customBorderColor = Color.BLACK,
+                liquidGlassKeyAlphaEnable = 255,
+                borderWidth = 0,
+                skinId = skin,
+            )
+
+            val keyNa = tenKey.findViewById<View>(R.id.key_5)
+            val keyLoc = IntArray(2).also(keyNa::getLocationOnScreen)
+            val tenKeyLoc = IntArray(2).also(tenKey::getLocationOnScreen)
+            val cx = keyLoc[0] - tenKeyLoc[0] + keyNa.width / 2f
+            val cy = keyLoc[1] - tenKeyLoc[1] + keyNa.height / 2f
+
+            val activePopupField = TenKey::class.java.getDeclaredField("popupWindowActive").apply { isAccessible = true }
+            val activePopup = activePopupField.get(tenKey) as PopupWindow
+
+            fun measureFlickPopup(scalePercent: Int): Pair<Int, Int> {
+                tenKey.applyPopupViewStyle(PopupViewStyle(scalePercent, 28f, skinId = skin))
+                val t = SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, cx, cy, 0)
+                val move = MotionEvent.obtain(t, t + 20, MotionEvent.ACTION_MOVE, cx, cy - 160f, 0)
+                val cancel = MotionEvent.obtain(t, t + 40, MotionEvent.ACTION_CANCEL, cx, cy - 160f, 0)
+                tenKey.onTouch(tenKey, down)
+                tenKey.onTouch(tenKey, move)
+                val size = activePopup.width to activePopup.height
+                tenKey.onTouch(tenKey, cancel)
+                down.recycle()
+                move.recycle()
+                cancel.recycle()
+                return size
+            }
+
+            val (baseW, baseH) = measureFlickPopup(100)
+            val (largeW, largeH) = measureFlickPopup(150)
+            assertTrue("${skin.name} flick 150% width: base=$baseW large=$largeW", kotlin.math.abs((baseW * 1.5f).toInt() - largeW) <= 3)
+            assertTrue("${skin.name} flick 150% height: base=$baseH large=$largeH", kotlin.math.abs((baseH * 1.5f).toInt() - largeH) <= 3)
+
+            // Long-press skin guide also scales by popupViewStyle.sizeScalePercent.
+            tenKey.applyPopupViewStyle(PopupViewStyle(150, 28f, skinId = skin))
+            val showSkinGuide = TenKey::class.java.getDeclaredMethod("showSkinGuide", View::class.java)
+                .apply { isAccessible = true }
+            assertTrue(showSkinGuide.invoke(tenKey, keyNa) as Boolean)
+            val guideField = TenKey::class.java.getDeclaredField("skinGuide").apply { isAccessible = true }
+            val guide = guideField.get(tenKey) as SkinGuidePopup
+            assertTrue(guide.isShowing)
+            val guideContent = SkinGuidePopup::class.java.getDeclaredField("content")
+                .apply { isAccessible = true }.get(guide) as FrameLayout
+            assertEquals((keyNa.width * 1.5f).toInt() * 3, guideContent.width, 3)
+            assertEquals((keyNa.height * 1.5f).toInt() * 3, guideContent.height, 3)
+
+            // Detaching TenKey cleans up guide & popups without leaks.
+            (tenKey.parent as ViewGroup).removeView(tenKey)
+            assertFalse("${skin.name} guide must dismiss on detach", guide.isShowing)
+            assertFalse("${skin.name} flick popup must dismiss on detach", activePopup.isShowing)
+        }
+    }
+
+    private fun assertEquals(expected: Int, actual: Int, delta: Int) {
+        assertTrue("expected=$expected actual=$actual (delta=$delta)", kotlin.math.abs(expected - actual) <= delta)
     }
 }

@@ -89,7 +89,7 @@ internal class CupertinoClassicSkin : KeyboardSkin {
         val xOffset = (-(width - keyWidth) / 2).coerceAtLeast(-keyLeft)
             .coerceAtMost(screenWidth - keyLeft - width)
         return SkinKeyPreview(width, height, xOffset, -height,
-            ClassicKeyPreviewDrawable(resources.displayMetrics.density, keyWidth.toFloat(), -xOffset.toFloat()))
+            ClassicKeyPreviewDrawable(resources.displayMetrics.density, keyWidth.toFloat(), -xOffset.toFloat(), width.toFloat()))
     }
 
     override fun showPopup(view: View) {
@@ -271,6 +271,7 @@ internal class ClassicKeyPreviewDrawable(
     private val density: Float,
     private val stemWidth: Float,
     private val stemLeft: Float,
+    private val referenceWidth: Float = 0f,
 ) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var opacity = 255
@@ -283,8 +284,10 @@ internal class ClassicKeyPreviewDrawable(
         val r = 6f * density
         val edge = density.coerceAtLeast(1f)
         val capBottom = h * 0.68f
-        val left = stemLeft.coerceIn(0f, w - stemWidth)
-        val right = (left + stemWidth).coerceAtMost(w)
+        val widthScale = if (referenceWidth > 0f) w / referenceWidth else 1f
+        val scaledStemWidth = (stemWidth * widthScale).coerceAtMost(w)
+        val left = (stemLeft * widthScale).coerceIn(0f, w - scaledStemWidth)
+        val right = (left + scaledStemWidth).coerceAtMost(w)
         val path = Path().apply {
             moveTo(r, edge)
             lineTo(w - r, edge)

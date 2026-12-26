@@ -21553,7 +21553,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun currentPopupStyle(scale: Int?, textSizeSp: Float): PopupViewStyle =
         keyboardSkinId.standardPopupStyle(scale ?: 100, textSizeSp) ?: PopupViewStyle(
-            sizeScalePercent = if (popupSkinId == KeyboardSkinId.DEFAULT) scale ?: 100 else 100,
+            sizeScalePercent = scale ?: 100,
             textSizeSp = textSizeSp,
             backgroundColor = popupBackgroundColorOrNull(),
             textColor = popupTextColorOrNull(),

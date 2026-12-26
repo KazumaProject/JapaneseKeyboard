@@ -50,7 +50,7 @@ fun PopupWindow.setPopUpWindowFlickRight(
     sizeScalePercent: Int = 100,
     tryShowInOverlay: ((width: Int, height: Int, xOffset: Int, yOffset: Int) -> Boolean)? = null,
 ) {
-    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.RIGHT, true)) return
+    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.RIGHT, true, sizeScalePercent)) return
 
     val baseWidth = anchorView.width + (anchorView.width) / 2 + 24
     val baseHeight = anchorView.height
@@ -86,7 +86,7 @@ fun PopupWindow.setPopUpWindowFlickLeft(
     sizeScalePercent: Int = 100,
     tryShowInOverlay: ((width: Int, height: Int, xOffset: Int, yOffset: Int) -> Boolean)? = null,
 ) {
-    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.LEFT, true)) return
+    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.LEFT, true, sizeScalePercent)) return
 
     val baseWidth = anchorView.width + (anchorView.width) / 2 + 24
     val baseHeight = anchorView.height
@@ -123,7 +123,7 @@ fun PopupWindow.setPopUpWindowFlickBottom(
     sizeScalePercent: Int = 100,
     tryShowInOverlay: ((width: Int, height: Int, xOffset: Int, yOffset: Int) -> Boolean)? = null,
 ) {
-    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.BOTTOM, true)) return
+    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.BOTTOM, true, sizeScalePercent)) return
 
     val baseWidth = anchorView.width
     val baseHeight = anchorView.height + (anchorView.height / 2) + 24
@@ -177,7 +177,7 @@ fun PopupWindow.setPopUpWindowFlickTop(
     sizeScalePercent: Int = 100,
     tryShowInOverlay: ((width: Int, height: Int, xOffset: Int, yOffset: Int) -> Boolean)? = null,
 ) {
-    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.TOP, true)) return
+    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.TOP, true, sizeScalePercent)) return
 
     val baseWidth = anchorView.width
     val baseHeight = anchorView.height + (anchorView.height / 2) + 24
@@ -214,7 +214,7 @@ fun PopupWindow.setPopUpWindowCenter(
     anchorView: View,
     sizeScalePercent: Int = 100
 ) {
-    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.CENTER, false)) return
+    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.CENTER, false, sizeScalePercent)) return
 
     this.width = anchorView.width.scaledPopupSize(sizeScalePercent)
     this.height = anchorView.height.scaledPopupSize(sizeScalePercent)
@@ -263,7 +263,7 @@ fun PopupWindow.setPopUpWindowRight(
     anchorView: View,
     sizeScalePercent: Int = 100
 ) {
-    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.RIGHT, false)) return
+    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.RIGHT, false, sizeScalePercent)) return
 
     this.width = anchorView.width.scaledPopupSize(sizeScalePercent)
     this.height = anchorView.height.scaledPopupSize(sizeScalePercent)
@@ -312,7 +312,7 @@ fun PopupWindow.setPopUpWindowLeft(
     anchorView: View,
     sizeScalePercent: Int = 100
 ) {
-    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.LEFT, false)) return
+    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.LEFT, false, sizeScalePercent)) return
 
     this.width = anchorView.width.scaledPopupSize(sizeScalePercent)
     this.height = anchorView.height.scaledPopupSize(sizeScalePercent)
@@ -364,7 +364,7 @@ fun PopupWindow.setPopUpWindowBottom(
     anchorView: View,
     sizeScalePercent: Int = 100
 ) {
-    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.BOTTOM, false)) return
+    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.BOTTOM, false, sizeScalePercent)) return
 
     this.width = anchorView.width.scaledPopupSize(sizeScalePercent)
     this.height = anchorView.height.scaledPopupSize(sizeScalePercent)
@@ -435,7 +435,7 @@ fun PopupWindow.setPopUpWindowTop(
     anchorView: View,
     sizeScalePercent: Int = 100
 ) {
-    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.TOP, false)) return
+    if (SkinPopupPlacement.show(this, keyWindowLayout, anchorView, PopupDirection.TOP, false, sizeScalePercent)) return
 
     this.width = anchorView.width.scaledPopupSize(sizeScalePercent)
     this.height = anchorView.height.scaledPopupSize(sizeScalePercent)

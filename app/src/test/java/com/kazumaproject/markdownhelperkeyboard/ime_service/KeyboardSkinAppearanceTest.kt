@@ -75,8 +75,56 @@ class KeyboardSkinAppearanceTest {
         select(KeyboardSkinId.CUPERTINO_LIGHT)
         val legacy = (read("currentFlickPopupViewStyleSet") as FlickPopupViewStyleSet).cross
         assertEquals(KeyboardSkinId.CUPERTINO_LIGHT, legacy.skinId)
-        assertEquals(100, legacy.sizeScalePercent)
+        assertEquals(137, legacy.sizeScalePercent)
         assertNull(legacy.selectionColor)
+    }
+
+    @Test fun allKeyboardSkinsPreserveConfiguredPopupSizeScales() {
+        val service = IMEService().apply { appPreference = AppPreference }
+        fun select(skin: KeyboardSkinId) {
+            IMEService::class.java.getDeclaredField("keyboardSkinId").apply {
+                isAccessible = true
+                set(service, skin)
+            }
+        }
+        fun read(name: String) = IMEService::class.java.getDeclaredMethod(name)
+            .apply { isAccessible = true }.invoke(service)
+
+        data class ScaleCase(
+            val tenkey: Int,
+            val qwertyPreview: Int,
+            val qwertyVar: Int,
+            val dir: Int,
+            val cross: Int,
+            val std: Int,
+            val tfbi: Int,
+        )
+        for (case in listOf(
+            ScaleCase(145, 130, 125, 140, 135, 120, 152),
+            ScaleCase(72, 65, 80, 75, 68, 85, 60),
+        )) {
+            AppPreference.tenkey_popup_size_scale_percent = case.tenkey
+            AppPreference.qwerty_key_preview_popup_size_scale_percent = case.qwertyPreview
+            AppPreference.qwerty_variation_popup_size_scale_percent = case.qwertyVar
+            AppPreference.flick_directional_popup_size_scale_percent = case.dir
+            AppPreference.flick_cross_popup_size_scale_percent = case.cross
+            AppPreference.flick_standard_popup_size_scale_percent = case.std
+            AppPreference.flick_tfbi_popup_size_scale_percent = case.tfbi
+
+            for (skin in KeyboardSkinId.entries) {
+                select(skin)
+                val tenkey = read("currentTenKeyPopupViewStyle") as PopupViewStyle
+                val qwerty = read("currentQwertyPopupViewStyleSet") as QwertyPopupViewStyleSet
+                val flick = read("currentFlickPopupViewStyleSet") as FlickPopupViewStyleSet
+                assertEquals("${skin.name} tenkey", case.tenkey, tenkey.sizeScalePercent)
+                assertEquals("${skin.name} qwerty preview", case.qwertyPreview, qwerty.keyPreview.sizeScalePercent)
+                assertEquals("${skin.name} qwerty variation", case.qwertyVar, qwerty.variation.sizeScalePercent)
+                assertEquals("${skin.name} flick directional", case.dir, flick.directional.sizeScalePercent)
+                assertEquals("${skin.name} flick cross", case.cross, flick.cross.sizeScalePercent)
+                assertEquals("${skin.name} flick standard", case.std, flick.standard.sizeScalePercent)
+                assertEquals("${skin.name} flick tfbi", case.tfbi, flick.tfbi.sizeScalePercent)
+            }
+        }
     }
 
     @Test fun generatedCopyFitsDexArgumentWordLimit() {

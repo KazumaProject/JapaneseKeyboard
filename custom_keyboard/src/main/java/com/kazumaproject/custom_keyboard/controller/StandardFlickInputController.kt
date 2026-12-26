@@ -235,7 +235,13 @@ class StandardFlickInputController(
 
             val guide = skinGuidePopup ?: SkinGuidePopup(context).also { skinGuidePopup = it }
             if (refreshSkinGuide || !guide.isShowing) {
-                guide.show(keyAnchor, skin, labels, popupStyle.textSizeSp)
+                guide.show(
+                    keyAnchor,
+                    skin,
+                    labels,
+                    popupStyle.textSizeSp,
+                    sizeScalePercent = popupStyle.sizeScalePercent,
+                )
             }
             registerSkinGuide(keyAnchor.rootView as? ViewGroup)
             guide.select(direction.skinDirection())

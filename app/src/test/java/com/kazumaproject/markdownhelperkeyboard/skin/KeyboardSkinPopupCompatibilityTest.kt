@@ -191,4 +191,41 @@ class KeyboardSkinPopupCompatibilityTest {
             assertFalse(guide.isShowing)
         }
     }
+
+    @Test fun skinPopupPlacementScalesFlickAndGuideBoundsAndResizesOnScaleChange() = withHost { activity, anchor ->
+        for (skinId in listOf(KeyboardSkinId.FEVER, KeyboardSkinId.CUPERTINO_LIGHT, KeyboardSkinId.CUPERTINO_CLASSIC)) {
+            val bubble = KeyWindowLayout(activity).apply { this.skinId = skinId }
+            bubble.addView(TextView(activity), FrameLayout.LayoutParams(-1, -1))
+            val popup = RecordingPopup(bubble)
+
+            SkinPopupPlacement.show(popup, bubble, anchor, PopupDirection.TOP, flick = true, sizeScalePercent = 100)
+            val baseUnionWidth = popup.width
+            val baseUnionHeight = popup.height
+            val baseBubbleWidth = bubble.layoutParams.width
+            val baseBubbleHeight = bubble.layoutParams.height
+
+            SkinPopupPlacement.show(popup, bubble, anchor, PopupDirection.TOP, flick = true, sizeScalePercent = 150)
+            assertEquals("$skinId scaled flick union width", (baseUnionWidth * 1.5f).toInt(), popup.width, 2)
+            assertEquals("$skinId scaled flick union height", (baseUnionHeight * 1.5f).toInt(), popup.height, 2)
+            assertEquals("$skinId scaled flick bubble width", (baseBubbleWidth * 1.5f).toInt(), bubble.layoutParams.width, 2)
+            assertEquals("$skinId scaled flick bubble height", (baseBubbleHeight * 1.5f).toInt(), bubble.layoutParams.height, 2)
+            assertEquals(1, popup.updates)
+
+            // Non-flick (guide bubble) path also scales cleanly
+            popup.dismiss()
+            SkinPopupPlacement.show(popup, bubble, anchor, PopupDirection.CENTER, flick = false, sizeScalePercent = 150)
+            assertEquals((anchor.width * 1.5f).toInt(), popup.width)
+            assertEquals((anchor.height * 1.5f).toInt(), popup.height)
+
+            popup.dismiss()
+            bubble.skinId = KeyboardSkinId.DEFAULT
+            assertSame(bubble, popup.contentView)
+            assertTrue(popup.isTouchable)
+            assertTrue(popup.isClippingEnabled)
+        }
+    }
+
+    private fun assertEquals(message: String, expected: Int, actual: Int, delta: Int) {
+        assertTrue("$message: expected=$expected actual=$actual (delta=$delta)", kotlin.math.abs(expected - actual) <= delta)
+    }
 }

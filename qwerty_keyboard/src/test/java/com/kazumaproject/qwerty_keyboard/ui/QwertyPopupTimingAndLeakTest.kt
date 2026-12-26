@@ -10,6 +10,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.PopupWindow
+import com.kazumaproject.core.data.popup.PopupViewStyle
+import com.kazumaproject.core.data.popup.QwertyPopupViewStyleSet
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
 import com.kazumaproject.qwerty_keyboard.R
@@ -213,5 +215,57 @@ class QwertyPopupTimingAndLeakTest {
         up.recycle()
         down2.recycle()
         up2.recycle()
+    }
+
+    @Test
+    fun keyPreviewScalesAcrossDefaultFeverIssenAndCupertinoSkinsWithoutLeaks() {
+        for (skin in listOf(
+            KeyboardSkinId.DEFAULT,
+            KeyboardSkinId.FEVER,
+            KeyboardSkinId.ISSEN,
+            KeyboardSkinId.CUPERTINO_LIGHT,
+            KeyboardSkinId.CUPERTINO_DARK,
+            KeyboardSkinId.CUPERTINO_CLASSIC,
+        )) {
+            val keyboard = createAttachedKeyboard(topMarginPx = 600, skinId = skin)
+            val keyG = keyboard.findViewById<View>(R.id.key_g)
+            val cx = keyG.left + keyG.width / 2f
+            val cy = keyG.top + keyG.height / 2f
+
+            fun measurePreview(scalePercent: Int): Pair<Int, Int> {
+                keyboard.applyPopupViewStyleSet(
+                    QwertyPopupViewStyleSet(
+                        keyPreview = PopupViewStyle(scalePercent, 28f, skinId = skin),
+                        variation = PopupViewStyle(scalePercent, 28f, skinId = skin),
+                    )
+                )
+                val t = SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, cx, cy, 0)
+                val cancel = MotionEvent.obtain(t, t + 10, MotionEvent.ACTION_CANCEL, cx, cy, 0)
+                keyboard.dispatchTouchEvent(down)
+                val size = overlayMap(keyboard).values.firstOrNull()?.let { overlay ->
+                    val view = overlay.javaClass.getDeclaredField("view").apply { isAccessible = true }.get(overlay) as View
+                    view.width to view.height
+                } ?: popupMap(keyboard).values.first().let { popup -> popup.width to popup.height }
+                keyboard.dispatchTouchEvent(cancel)
+                down.recycle()
+                cancel.recycle()
+                return size
+            }
+
+            val (baseW, baseH) = measurePreview(100)
+            val (largeW, largeH) = measurePreview(150)
+            val (smallW, smallH) = measurePreview(75)
+            assertTrue("${skin.name} 150% width: base=$baseW large=$largeW", kotlin.math.abs((baseW * 1.5f).toInt() - largeW) <= 2)
+            assertTrue("${skin.name} 150% height: base=$baseH large=$largeH", kotlin.math.abs((baseH * 1.5f).toInt() - largeH) <= 2)
+            assertTrue("${skin.name} 75% width: base=$baseW small=$smallW", kotlin.math.abs((baseW * 0.75f).toInt() - smallW) <= 2)
+            assertTrue("${skin.name} 75% height: base=$baseH small=$smallH", kotlin.math.abs((baseH * 0.75f).toInt() - smallH) <= 2)
+
+            (keyboard.parent as ViewGroup).removeView(keyboard)
+            assertTrue(overlayMap(keyboard).isEmpty())
+            assertTrue(popupMap(keyboard).isEmpty())
+            assertTrue(deferredOverlayMap(keyboard).isEmpty())
+            assertTrue(deferredPopupMap(keyboard).isEmpty())
+        }
     }
 }

@@ -2987,7 +2987,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             com.kazumaproject.core.ui.skin.PopupDirection.TOP to popTextTop.text,
             com.kazumaproject.core.ui.skin.PopupDirection.RIGHT to popTextRight.text,
             com.kazumaproject.core.ui.skin.PopupDirection.BOTTOM to popTextBottom.text
-        ))
+        ), sizeScalePercent = popupViewStyle.sizeScalePercent)
         showLongPressPresentation(guide)
         return true
     }
