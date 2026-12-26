@@ -60,11 +60,29 @@ class SkinGuidePopup(context: Context) : KeyboardFontAware {
         val root = anchor.rootView as? ViewGroup ?: error("Keyboard must have a window root")
         cancelAnimation()
         removeImmediately()
-        val clampedScale = sizeScalePercent.coerceIn(50, 200)
-        val width = if (clampedScale == 100 || anchor.width <= 0) anchor.width
-            else (anchor.width * (clampedScale / 100f)).roundToInt().coerceAtLeast(1)
-        val height = if (clampedScale == 100 || anchor.height <= 0) anchor.height
-            else (anchor.height * (clampedScale / 100f)).roundToInt().coerceAtLeast(1)
+        val viewport = SkinPopupViewport.bounds(anchor)
+        var scale = sizeScalePercent.coerceIn(50, 200) / 100f
+        if (scale > 1f && anchor.width > 0 && anchor.height > 0) {
+            // Translation cannot fit an oversized cross. Limit enlargement using just
+            // the occupied rows and columns, including a connector for sparse guides.
+            val span = android.graphics.Rect()
+            for (direction in PopupDirection.entries) {
+                if (!labels[direction].isNullOrEmpty() ||
+                    (direction == PopupDirection.CENTER && includeEmptyCenterConnector)
+                ) {
+                    span.union(SkinPopupGeometry.resolve(1, 1, direction, false).bounds)
+                }
+            }
+            if (!span.isEmpty) {
+                scale = minOf(
+                    scale,
+                    (viewport.width() / span.width()).toFloat() / anchor.width,
+                    (viewport.height() / span.height()).toFloat() / anchor.height,
+                )
+            }
+        }
+        val width = (anchor.width * scale).roundToInt().coerceAtLeast(1)
+        val height = (anchor.height * scale).roundToInt().coerceAtLeast(1)
         configure(width, height, skin, labels, textSizeSp, includeEmptyCenterConnector)
         skin.showPopup(content)
         val anchorPosition = IntArray(2)
@@ -80,7 +98,7 @@ class SkinGuidePopup(context: Context) : KeyboardFontAware {
                 params.leftMargin + width, params.topMargin + height)
         }
         visible.offset(originLeft, originTop)
-        val fitted = SkinPopupViewport.fit(visible, SkinPopupViewport.bounds(anchor))
+        val fitted = SkinPopupViewport.fit(visible, viewport)
         val screenLeft = originLeft + fitted.left - visible.left
         val screenTop = originTop + fitted.top - visible.top
         val left = screenLeft - rootPosition[0]

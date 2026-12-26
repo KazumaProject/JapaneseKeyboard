@@ -140,6 +140,39 @@ class SkinPopupSizeScalingTest {
     }
 
     @Test
+    fun enlargedNumberGuideKeepsTheRightFlickChoiceOnScreen() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val root = FrameLayout(activity)
+            val key = View(activity)
+            root.addView(key, FrameLayout.LayoutParams(259, 156))
+            activity.setContentView(root)
+            activity.window.decorView.layout(0, 0, 1080, 1920)
+            root.layout(0, 0, 1080, 1920)
+            key.layout(6, 1600, 265, 1756)
+            val guide = SkinGuidePopup(activity)
+            val labels = mapOf(
+                PopupDirection.CENTER to ",", PopupDirection.LEFT to "+",
+                PopupDirection.TOP to "-", PopupDirection.RIGHT to "*", PopupDirection.BOTTOM to "/",
+            )
+            val skin = requireNotNull(KeyboardSkinRegistry.find(KeyboardSkinId.CUPERTINO_LIGHT))
+            try {
+                for (scale in listOf(150, 180, 200)) {
+                    val content = guide.show(key, skin, labels, sizeScalePercent = scale) as FrameLayout
+                    val right = (0 until content.childCount).map { content.getChildAt(it) as KeyWindowLayout }
+                        .single { it.skinDirection == PopupDirection.RIGHT }
+                    val viewport = SkinPopupViewport.bounds(key)
+                    assertEquals(View.VISIBLE, right.visibility)
+                    assertTrue("scale=$scale", content.left + right.right <= viewport.right)
+                    assertTrue(right.width > key.width)
+                }
+            } finally {
+                guide.dismiss()
+            }
+        }
+    }
+
+    @Test
     fun scaledCupertinoAndClassicPreviewDrawablesPreserveEdgeContours() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val resources = controller.get().resources

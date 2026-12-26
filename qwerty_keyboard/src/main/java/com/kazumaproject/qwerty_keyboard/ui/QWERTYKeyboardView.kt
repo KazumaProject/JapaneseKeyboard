@@ -3166,21 +3166,30 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             }
             content.setPadding(0, 0, 0, 0)
             skin.configurePreviewText(content)
-            val topPadding = if (scalePercent == 100) {
-                content.paddingTop
-            } else {
-                val glyphHeight = content.paint.fontMetricsInt.let { it.descent - it.ascent }
-                val capBottomRatio = if (keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC) 0.68f else 0.50f
-                val maxTopPadding = (h * capBottomRatio - glyphHeight).toInt().coerceAtLeast(0)
-                (content.paddingTop * scale).toInt().coerceIn(0, maxTopPadding)
-            }
-            val shift = ((-xOffset + view.width / 2f) - w / 2f) * .2f
-            content.setPadding((shift * 2).toInt().coerceAtLeast(0), topPadding, (-shift * 2).toInt().coerceAtLeast(0), 0)
-            content.background = geometry.background
             if (holder.lastFontSnapshot != keyboardFontSnapshot) {
                 KeyboardFontApplicator.apply(content, keyboardFontSnapshot)
                 holder.lastFontSnapshot = keyboardFontSnapshot
             }
+            val shift = ((-xOffset + view.width / 2f) - w / 2f) * .2f
+            val capBottomRatio = if (keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC) 0.68f else 0.50f
+            if (scalePercent < 100) {
+                // Cupertino sets a fixed font size on each bind. Fit the actual label in
+                // the reduced cap after applying the keyboard font and edge offset.
+                val available = (w - kotlin.math.abs(shift * 2f) - 2f).coerceAtLeast(1f)
+                val labelWidth = content.paint.measureText(content.text.toString()).coerceAtLeast(1f)
+                val lineHeight = content.paint.fontSpacing.coerceAtLeast(1f)
+                val fit = minOf(1f, available / labelWidth, h * capBottomRatio / lineHeight)
+                if (fit < 1f) content.setTextSize(TypedValue.COMPLEX_UNIT_PX, content.textSize * fit)
+            }
+            val topPadding = if (scalePercent == 100) {
+                content.paddingTop
+            } else {
+                val glyphHeight = content.paint.fontMetricsInt.let { it.descent - it.ascent }
+                val maxTopPadding = (h * capBottomRatio - glyphHeight).toInt().coerceAtLeast(0)
+                (content.paddingTop * scale).toInt().coerceIn(0, maxTopPadding)
+            }
+            content.setPadding((shift * 2).toInt().coerceAtLeast(0), topPadding, (-shift * 2).toInt().coerceAtLeast(0), 0)
+            content.background = geometry.background
             skin.showPopup(content)
             if (tryShowKeyPreviewInWindowOverlay(view, pointerId, content, holder, w, h, xOffset, yOffset)) {
                 return

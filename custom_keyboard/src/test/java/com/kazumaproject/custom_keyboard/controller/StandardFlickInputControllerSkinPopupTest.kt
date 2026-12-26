@@ -216,6 +216,7 @@ class StandardFlickInputControllerSkinPopupTest {
     }
 
     @Test
+    @Config(qualifiers = "w1080dp-h2400dp-mdpi")
     fun configuredPopupSizeScaleIsAppliedToSkinGuideForFeverAndCupertino() {
         for (skin in listOf(
             KeyboardSkinId.FEVER,

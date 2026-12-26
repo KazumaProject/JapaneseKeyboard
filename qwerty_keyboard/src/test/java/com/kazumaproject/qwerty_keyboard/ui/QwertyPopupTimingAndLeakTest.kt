@@ -24,6 +24,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 import java.time.Duration
 
@@ -314,6 +315,49 @@ class QwertyPopupTimingAndLeakTest {
             (keyboard.parent as ViewGroup).removeView(keyboard)
             assertTrue(overlayMap(keyboard).isEmpty())
             assertTrue(popupMap(keyboard).isEmpty())
+        }
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun smallCupertinoPreviewsFitWideLettersAndRestoreTheFontWhenReused() {
+        for ((skin, id) in listOf(
+            KeyboardSkinId.CUPERTINO_LIGHT to R.id.key_m,
+            KeyboardSkinId.CUPERTINO_DARK to R.id.key_m,
+            KeyboardSkinId.CUPERTINO_CLASSIC to R.id.key_w,
+        )) {
+            val keyboard = createAttachedKeyboard(600, skin)
+            try {
+                val key = keyboard.findViewById<View>(id)
+                var normalTextSize = 0f
+                for (scale in listOf(100, 50, 100)) {
+                    val style = PopupViewStyle(scale, 28f, skinId = skin)
+                    keyboard.applyPopupViewStyleSet(QwertyPopupViewStyleSet(style, style))
+                    val now = SystemClock.uptimeMillis()
+                    val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN,
+                        key.left + key.width / 2f, key.top + key.height / 2f, 0)
+                    keyboard.dispatchTouchEvent(down)
+                    Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                    val overlay = overlayMap(keyboard).values.firstOrNull()
+                    val text = (overlay?.let {
+                        it.javaClass.getDeclaredField("view").apply { isAccessible = true }.get(it)
+                    } ?: popupMap(keyboard).values.first().contentView) as android.widget.TextView
+                    val ink = android.graphics.Rect()
+                    text.paint.getTextBounds(text.text.toString(), 0, text.length(), ink)
+                    val start = text.layout.getLineLeft(0) + text.compoundPaddingLeft
+                    assertTrue("$skin $scale% left", start + ink.left >= 0)
+                    assertTrue("$skin $scale% right", start + ink.right <= text.width)
+                    if (normalTextSize == 0f) normalTextSize = text.textSize
+                    if (scale == 100) assertEquals(normalTextSize, text.textSize, 0.01f)
+                    down.action = MotionEvent.ACTION_CANCEL
+                    keyboard.dispatchTouchEvent(down)
+                    down.recycle()
+                    Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
+                }
+            } finally {
+                (keyboard.parent as ViewGroup).removeView(keyboard)
+            }
         }
     }
 
