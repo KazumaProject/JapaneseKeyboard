@@ -18,6 +18,7 @@ class AiRuntimeBeamPrefixTest {
     private class Bridge : AiRuntimeProseLmScorer.NativeEngineBridge {
         var mode = ImeRerankerEngine.MODE_PROSE
         val batches = mutableListOf<List<String>>()
+        val budgets = mutableListOf<Double>()
         val calls get() = batches.size
         var scoreBatch: ((List<String>) -> NativeScoreOutput)? = null
         var revision = 0L
@@ -36,6 +37,7 @@ class AiRuntimeBeamPrefixTest {
             expectedRevision: Long,
         ): NativeScoreOutput? {
             batches.add(candidates.toList())
+            budgets.add(timeoutMs)
             if (revision > 0 && revision != expectedRevision) return null
             scoreBatch?.let { return it(batches.last()) }
             return result?.let { it.copy(scores = it.scores.copyOf()) }
@@ -60,7 +62,8 @@ class AiRuntimeBeamPrefixTest {
     private suspend fun AiRuntimeProseLmScorer.prefix(
         reading: String = "きかいをこうにゅうしま", surfaces: List<String> = batch,
         left: String = "工場で", style: String = "standard", revision: Long = 1,
-    ) = scoreBeamPrefix(left, reading, surfaces, style, 70L, revision)
+        timeoutMs: Long = 70L,
+    ) = scoreBeamPrefix(left, reading, surfaces, style, timeoutMs, revision)
 
     private fun scoreWithBatchOffsets(timeoutCall: Int = -1) {
         bridge.scoreBatch = { surfaces ->
@@ -118,9 +121,28 @@ class AiRuntimeBeamPrefixTest {
         assertArrayEquals(expected, prefix(surfaces = expanded)!!.scores, 0f)
         val sorted = expanded.sorted()
         assertEquals(listOf(sorted.take(4), listOf(sorted.first()) + sorted.drop(4)), bridge.batches)
+        assertTrue(bridge.budgets[0] in 1.0..70.0)
+        assertTrue(bridge.budgets[1] in 1.0..bridge.budgets[0])
         val reordered = prefix(surfaces = expanded.reversed())!!
         assertArrayEquals(expected.reversedArray(), reordered.scores, 0f)
         assertEquals(2, bridge.calls)
+    }
+
+    @Test fun unlimitedGroupsStillCancelAndRetryOnlyTheInterruptedGroup() = withScorer {
+        scoreWithBatchOffsets()
+        val evaluate = bridge.scoreBatch!!
+        bridge.scoreBatch = { surfaces ->
+            // A new keystroke arrives while the second native score is in flight.
+            if (bridge.calls == 2) setCancelRevision(2)
+            evaluate(surfaces)
+        }
+        val stale = prefix(surfaces = expanded, timeoutMs = 0L)
+        assertTrue(stale == null || stale.timedOut)
+        assertEquals(listOf(4, 5), bridge.batches.map { it.size })
+        val retried = prefix(surfaces = expanded, revision = 2, timeoutMs = 0L)!!
+        assertArrayEquals(FloatArray(expanded.size) { -it.toFloat() }, retried.scores, 0f)
+        assertEquals(listOf(0.0, 0.0, 0.0), bridge.budgets)
+        assertEquals(bridge.batches[1], bridge.batches[2])
     }
 
     @Test fun interruptedSplitRetriesOnlyTheIncompleteGroup() = withScorer {

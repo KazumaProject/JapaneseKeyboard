@@ -32,7 +32,7 @@ internal class BeamPrefixCache {
     ): ProseScoreResult? {
         val key = Batch(left, style, surfaces.toList())
         entries[key]?.let { return ProseScoreResult(it.copyOf(), 0.0, false) }
-        val canSplit = surfaces.size > SINGLE_CHUNK_LIMIT && timeoutMs > 0 &&
+        val canSplit = surfaces.size > SINGLE_CHUNK_LIMIT &&
             CandidateReranker.canSafelyReusePrecomputedScores(
                 left, "", reading, style, surfaces.toSet(), surfaces, isProseMode = true,
             )
@@ -66,8 +66,11 @@ internal class BeamPrefixCache {
             val indices = if (i == 0) group else listOf(anchor) + group
             val part = key.copy(surfaces = indices.map { surfaces[it] })
             val values = entries[part] ?: run {
-                val remaining = timeoutMs - (System.nanoTime() - start) / 1_000_000L
-                if (remaining <= 0) return timedOut()
+                val remaining = if (timeoutMs > 0L) {
+                    val budget = timeoutMs - (System.nanoTime() - start) / 1_000_000L
+                    if (budget <= 0L) return timedOut()
+                    budget
+                } else 0L
                 val result = evaluate(part.surfaces, remaining) ?: return null
                 if (result.timedOut) return timedOut()
                 if (!result.complete(indices.size)) return null
