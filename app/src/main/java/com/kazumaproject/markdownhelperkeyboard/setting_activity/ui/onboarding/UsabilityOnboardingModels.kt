@@ -307,6 +307,17 @@ internal enum class OnboardingDictionaryPack(
     }
 }
 
+// Controls can represent several independent preferences or a range of values.
+// A preset replaces all settings. A draft read from the user's settings starts with no edits.
+internal enum class OnboardingOption {
+    KEYBOARDS, TENKEY_ENGLISH_QWERTY, FLICK_ONLY, TOGGLE_TIME, FLICK_SENSITIVITY,
+    KEYMAP_GUIDE, SUMIRE_INPUT_METHOD, QWERTY_GLIDE, QWERTY_NUMBER_ROW,
+    SPACE_SWIPE_CURSOR, DELETE_LEFT_FLICK, LIVE_CONVERSION, LIVE_START_LENGTH,
+    LIVE_SHOW_YOMI, ZERO_QUERY, SMART_CORRECTION, RERANKER_STYLE, CANDIDATE_COLUMNS,
+    CANDIDATE_TABS, SHORTCUT_TOOLBAR, TOOLBAR_INTEGRATED, EMOJI_EMOTICON,
+    VIBRATION, KEY_SOUND, HEIGHT, SKIN,
+}
+
 internal data class UsabilityOnboardingDraft(
     val selectedPreset: OnboardingPresetId,
     val keyboards: List<KeyboardType>,
@@ -331,14 +342,25 @@ internal data class UsabilityOnboardingDraft(
     val shortcutToolbar: Boolean,
     val toolbarIntegrated: Boolean,
     val selectedDictionaryPacks: Set<OnboardingDictionaryPack>,
-    val dictionaryPacksTouched: Boolean,
     val candidateEmojiEmoticon: Boolean,
     val vibration: Boolean,
     val keySound: Boolean,
     val heightPreset: OnboardingHeightPreset,
-    val heightTouched: Boolean,
     val skinId: KeyboardSkinId,
+    val optionsToApply: Set<OnboardingOption> = OnboardingOption.entries.toSet(),
+    val packsToApply: Set<OnboardingDictionaryPack> = OnboardingDictionaryPack.entries.toSet(),
 ) {
+    fun editing(option: OnboardingOption) = copy(optionsToApply = optionsToApply + option)
+
+    fun togglePack(pack: OnboardingDictionaryPack) = copy(
+        selectedDictionaryPacks = if (pack in selectedDictionaryPacks) {
+            selectedDictionaryPacks - pack
+        } else {
+            selectedDictionaryPacks + pack
+        },
+        packsToApply = packsToApply + pack,
+    )
+
     fun primaryKeyboardType(): KeyboardType =
         keyboards.firstOrNull { it != KeyboardType.VOICE } ?: keyboards.firstOrNull() ?: KeyboardType.TENKEY
 
@@ -452,12 +474,12 @@ internal data class UsabilityOnboardingDraft(
         putBoolean(KEY_SHORTCUT_TOOLBAR, shortcutToolbar)
         putBoolean(KEY_TOOLBAR_INTEGRATED, toolbarIntegrated)
         putStringArrayList(KEY_DICT_PACKS, ArrayList(selectedDictionaryPacks.map { it.name }))
-        putBoolean(KEY_DICT_PACKS_TOUCHED, dictionaryPacksTouched)
+        putStringArrayList(KEY_PACKS_TO_APPLY, ArrayList(packsToApply.map { it.name }))
+        putStringArrayList(KEY_OPTIONS_TO_APPLY, ArrayList(optionsToApply.map { it.name }))
         putBoolean(KEY_EMOJI_EMOTICON, candidateEmojiEmoticon)
         putBoolean(KEY_VIBRATION, vibration)
         putBoolean(KEY_KEY_SOUND, keySound)
         putString(KEY_HEIGHT_PRESET, heightPreset.name)
-        putBoolean(KEY_HEIGHT_TOUCHED, heightTouched)
         putString(KEY_SKIN_ID, skinId.preferenceValue)
     }
 
@@ -501,12 +523,12 @@ internal data class UsabilityOnboardingDraft(
         private const val KEY_SHORTCUT_TOOLBAR = "draft.shortcutToolbar"
         private const val KEY_TOOLBAR_INTEGRATED = "draft.toolbarIntegrated"
         private const val KEY_DICT_PACKS = "draft.dictPacks"
-        private const val KEY_DICT_PACKS_TOUCHED = "draft.dictPacksTouched"
+        private const val KEY_PACKS_TO_APPLY = "draft.packsToApply"
+        private const val KEY_OPTIONS_TO_APPLY = "draft.optionsToApply"
         private const val KEY_EMOJI_EMOTICON = "draft.emojiEmoticon"
         private const val KEY_VIBRATION = "draft.vibration"
         private const val KEY_KEY_SOUND = "draft.keySound"
         private const val KEY_HEIGHT_PRESET = "draft.heightPreset"
-        private const val KEY_HEIGHT_TOUCHED = "draft.heightTouched"
         private const val KEY_SKIN_ID = "draft.skinId"
 
         fun preset(
@@ -544,12 +566,10 @@ internal data class UsabilityOnboardingDraft(
                     shortcutToolbar = false,
                     toolbarIntegrated = false,
                     selectedDictionaryPacks = setOf(OnboardingDictionaryPack.PLACES),
-                    dictionaryPacksTouched = true,
                     candidateEmojiEmoticon = true,
                     vibration = true,
                     keySound = false,
                     heightPreset = OnboardingHeightPreset.NORMAL,
-                    heightTouched = true,
                     skinId = KeyboardSkinId.DEFAULT,
                 )
 
@@ -580,12 +600,10 @@ internal data class UsabilityOnboardingDraft(
                         OnboardingDictionaryPack.PLACES,
                         OnboardingDictionaryPack.PEOPLE,
                     ),
-                    dictionaryPacksTouched = true,
                     candidateEmojiEmoticon = true,
                     vibration = true,
                     keySound = false,
                     heightPreset = OnboardingHeightPreset.NORMAL,
-                    heightTouched = true,
                     skinId = KeyboardSkinId.DEFAULT,
                 )
 
@@ -613,12 +631,10 @@ internal data class UsabilityOnboardingDraft(
                     shortcutToolbar = false,
                     toolbarIntegrated = false,
                     selectedDictionaryPacks = setOf(OnboardingDictionaryPack.PLACES),
-                    dictionaryPacksTouched = true,
                     candidateEmojiEmoticon = true,
                     vibration = false,
                     keySound = false,
                     heightPreset = OnboardingHeightPreset.NORMAL,
-                    heightTouched = true,
                     skinId = if (isNightMode) KeyboardSkinId.CUPERTINO_DARK else KeyboardSkinId.CUPERTINO_LIGHT,
                 )
 
@@ -650,12 +666,10 @@ internal data class UsabilityOnboardingDraft(
                         OnboardingDictionaryPack.PEOPLE,
                         OnboardingDictionaryPack.NET_TRENDS,
                     ),
-                    dictionaryPacksTouched = true,
                     candidateEmojiEmoticon = true,
                     vibration = true,
                     keySound = false,
                     heightPreset = OnboardingHeightPreset.NORMAL,
-                    heightTouched = true,
                     skinId = KeyboardSkinId.SUMIRE_BLOOM,
                 )
             }
@@ -676,6 +690,8 @@ internal data class UsabilityOnboardingDraft(
                 ?.mapNotNull { name -> OnboardingDictionaryPack.entries.firstOrNull { it.name == name } }
                 ?.toSet()
                 ?: fallback.selectedDictionaryPacks
+            val editedPacks = bundle.getStringArrayList(KEY_PACKS_TO_APPLY).orEmpty()
+            val editedOptions = bundle.getStringArrayList(KEY_OPTIONS_TO_APPLY).orEmpty()
             val presetId = bundle.getString(KEY_PRESET)
                 ?.let { name -> OnboardingPresetId.entries.firstOrNull { it.name == name } }
                 ?: fallback.selectedPreset
@@ -711,12 +727,16 @@ internal data class UsabilityOnboardingDraft(
                 shortcutToolbar = bundle.getBoolean(KEY_SHORTCUT_TOOLBAR, fallback.shortcutToolbar),
                 toolbarIntegrated = bundle.getBoolean(KEY_TOOLBAR_INTEGRATED, fallback.toolbarIntegrated),
                 selectedDictionaryPacks = packs,
-                dictionaryPacksTouched = bundle.getBoolean(KEY_DICT_PACKS_TOUCHED, false),
+                packsToApply = OnboardingDictionaryPack.entries.filterTo(mutableSetOf()) {
+                    it.name in editedPacks
+                },
+                optionsToApply = OnboardingOption.entries.filterTo(mutableSetOf()) {
+                    it.name in editedOptions
+                },
                 candidateEmojiEmoticon = bundle.getBoolean(KEY_EMOJI_EMOTICON, fallback.candidateEmojiEmoticon),
                 vibration = bundle.getBoolean(KEY_VIBRATION, fallback.vibration),
                 keySound = bundle.getBoolean(KEY_KEY_SOUND, fallback.keySound),
                 heightPreset = heightPreset,
-                heightTouched = bundle.getBoolean(KEY_HEIGHT_TOUCHED, false),
                 skinId = KeyboardSkinId.fromPreference(bundle.getString(KEY_SKIN_ID)),
             )
         }

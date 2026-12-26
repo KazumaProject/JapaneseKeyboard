@@ -33,6 +33,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import androidx.navigation.NavOptions
 import androidx.navigation.fragment.findNavController
 import androidx.preference.PreferenceManager
@@ -89,6 +90,8 @@ class UsabilityOnboardingFragment : Fragment() {
     private var currentStep: OnboardingStep = OnboardingStep.PRESET
     private var fromFirstRun: Boolean = false
     private var appliedForTrial: Boolean = false
+    private val hasInitialDraft: Boolean
+        get() = fromFirstRun || onboardingViewModel.initialLoadCompleted || onboardingViewModel.userEditedDraft
 
     private var initJob: Job? = null
     private var applyJob: Job? = null
@@ -168,32 +171,25 @@ class UsabilityOnboardingFragment : Fragment() {
                 ?.let { name -> OnboardingStep.entries.firstOrNull { it.name == name } }
                 ?: OnboardingStep.PRESET
             appliedForTrial = savedInstanceState.getBoolean(STATE_APPLIED_FOR_TRIAL, false)
-            val draftBundle = savedInstanceState.getBundle(STATE_DRAFT)
-            draft = if (draftBundle != null) {
-                UsabilityOnboardingDraft.fromBundle(draftBundle, isTablet = isTablet, isNightMode = isNightMode)
-            } else {
-                UsabilityOnboardingDraft.preset(OnboardingPresetId.STANDARD, isTablet = isTablet, isNightMode = isNightMode)
+            if (onboardingViewModel.initialSnapshot == null) {
+                onboardingViewModel.initialSnapshot = savedInstanceState.getBundle(STATE_TRIAL_SNAPSHOT)
+                    ?.let(::OnboardingSnapshot)
             }
-            captureInitialSnapshotAsyncIfNeeded()
-            renderAll()
-        } else if (::draft.isInitialized) {
-            // Returning from back stack on the same Fragment instance: keep in-progress edits and step.
-            renderAll()
-            if (!onboardingViewModel.initialLoadCompleted && !appliedForTrial) {
-                loadInitialDraftAsync()
-            } else {
-                captureInitialSnapshotAsyncIfNeeded()
+            savedInstanceState.getBundle(STATE_DRAFT)?.let { savedDraft ->
+                draft = UsabilityOnboardingDraft.fromBundle(savedDraft, isTablet, isNightMode)
+                onboardingViewModel.initialLoadCompleted = true
             }
-        } else {
-            // Show safe preset immediately while reading existing state off-main if needed.
-            draft = UsabilityOnboardingDraft.preset(
-                id = OnboardingPresetId.STANDARD,
-                isTablet = isTablet,
-                isNightMode = isNightMode,
-            )
-            currentStep = OnboardingStep.PRESET
-            renderAll()
+        }
+        if (!::draft.isInitialized) {
+            onboardingViewModel.initialLoadCompleted = false
+            onboardingViewModel.userEditedDraft = false
+            draft = UsabilityOnboardingDraft.preset(OnboardingPresetId.STANDARD, isTablet, isNightMode)
+        }
+        renderAll()
+        if (!onboardingViewModel.initialLoadCompleted && !appliedForTrial) {
             loadInitialDraftAsync()
+        } else {
+            captureInitialSnapshotAsyncIfNeeded()
         }
     }
 
@@ -268,7 +264,11 @@ class UsabilityOnboardingFragment : Fragment() {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_STEP, currentStep.name)
         outState.putBoolean(STATE_APPLIED_FOR_TRIAL, appliedForTrial)
-        if (::draft.isInitialized) {
+        if (appliedForTrial) {
+            outState.putBundle(STATE_TRIAL_SNAPSHOT, onboardingViewModel.initialSnapshot?.state)
+        }
+        // The initial standard preset is only a placeholder until the settings read completes.
+        if (::draft.isInitialized && hasInitialDraft) {
             outState.putBundle(STATE_DRAFT, draft.toBundle())
         }
     }
@@ -327,6 +327,7 @@ class UsabilityOnboardingFragment : Fragment() {
     }
 
     private fun handleCancelOrExit() {
+        if (applyJob?.isActive == true) return
         if (!fromFirstRun && appliedForTrial && onboardingViewModel.initialSnapshot != null) {
             showTrialExitDialog()
             return
@@ -370,9 +371,12 @@ class UsabilityOnboardingFragment : Fragment() {
         binding.onboardingScroll.scrollTo(0, 0)
     }
 
-    private fun updateDraft(transform: (UsabilityOnboardingDraft) -> UsabilityOnboardingDraft) {
+    private fun updateDraft(
+        option: OnboardingOption? = null,
+        transform: (UsabilityOnboardingDraft) -> UsabilityOnboardingDraft,
+    ) {
         onboardingViewModel.userEditedDraft = true
-        draft = transform(draft).normalized(
+        draft = transform(if (option != null) draft.editing(option) else draft).normalized(
             isTablet = isTablet,
             isNightMode = isNightMode,
             isRerankerSupported = CandidateRerankerProvider.isSupported,
@@ -399,43 +403,43 @@ class UsabilityOnboardingFragment : Fragment() {
 
     private fun applyForTrialAndLaunch() {
         if (applyJob?.isActive == true) return
-        initJob?.cancel()
-        initJob = null
         val applier = createApplier()
-        val snapshotDraft = draft
         val tablet = isTablet
         val rerankerSupported = CandidateRerankerProvider.isSupported
-        val needsPreTrialSnapshot = !fromFirstRun && onboardingViewModel.initialSnapshot == null
         setActionButtonsEnabled(false)
         applyJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val capturedSnapshot = settingsIo(SettingsLoadStage.PREFERENCES) {
-                    val snapshot = if (needsPreTrialSnapshot) applier.captureSnapshot() else null
+                // Finish capturing the original values before making any trial writes. Saving
+                // state while the IO is in flight must also preserve the option to roll back.
+                initJob?.join()
+                val snapshotDraft = draft
+                appliedForTrial = true
+                settingsIo(SettingsLoadStage.PREFERENCES) {
                     applier.applyDraft(
                         draft = snapshotDraft,
                         isTablet = tablet,
                         isRerankerSupported = rerankerSupported,
                         markCompleted = false,
                     )
-                    snapshot
                 }
                 if (_binding == null || !isAdded) return@launch
-                if (capturedSnapshot != null && onboardingViewModel.initialSnapshot == null) {
-                    onboardingViewModel.initialSnapshot = capturedSnapshot
-                }
-                onboardingViewModel.initialLoadCompleted = true
-                appliedForTrial = true
-                Toast.makeText(
-                    requireContext(),
-                    R.string.onboarding_applied_for_trial_toast,
-                    Toast.LENGTH_SHORT,
-                ).show()
                 renderFooter()
                 renderStepContent()
-                KeyboardTrialDialog.show(
-                    childFragmentManager,
-                    KeyboardPreviewTarget(snapshotDraft.primaryKeyboardType()),
-                )
+                val owner = viewLifecycleOwner
+                owner.lifecycleScope.launch {
+                    owner.lifecycle.withResumed {
+                        if (childFragmentManager.isStateSaved) return@withResumed
+                        Toast.makeText(
+                            requireContext(),
+                            R.string.onboarding_applied_for_trial_toast,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        KeyboardTrialDialog.show(
+                            childFragmentManager,
+                            KeyboardPreviewTarget(snapshotDraft.primaryKeyboardType()),
+                        )
+                    }
+                }
             } finally {
                 setActionButtonsEnabled(true)
             }
@@ -483,15 +487,14 @@ class UsabilityOnboardingFragment : Fragment() {
 
     private fun completeAndLeave(applySettings: Boolean) {
         if (applyJob?.isActive == true) return
-        initJob?.cancel()
-        initJob = null
         val applier = createApplier()
-        val snapshotDraft = draft
         val tablet = isTablet
         val rerankerSupported = CandidateRerankerProvider.isSupported
         setActionButtonsEnabled(false)
         applyJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
+                if (applySettings) initJob?.join()
+                val snapshotDraft = draft
                 settingsIo(SettingsLoadStage.PREFERENCES) {
                     if (applySettings) {
                         applier.applyDraft(
@@ -687,6 +690,11 @@ class UsabilityOnboardingFragment : Fragment() {
         val container = binding.onboardingStepContainer
         container.removeAllViews()
 
+        // Choosing a preset is explicit. Other edits need the user's actual settings as a base.
+        if (!hasInitialDraft && currentStep != OnboardingStep.PRESET) {
+            container.addView(createInfoBanner(getString(R.string.settings_loading)))
+            return
+        }
         when (currentStep) {
             OnboardingStep.PRESET -> buildPresetStep(container)
             OnboardingStep.KEYBOARDS -> buildKeyboardsStep(container)
@@ -713,7 +721,7 @@ class UsabilityOnboardingFragment : Fragment() {
             firstCard = false
         }
         OnboardingPresetId.selectable.forEach { presetId ->
-            val selected = draft.selectedPreset == presetId
+            val selected = hasInitialDraft && draft.selectedPreset == presetId
             val titleColor = resolveColor(
                 if (selected) MaterialR.attr.colorOnPrimaryContainer
                 else MaterialR.attr.colorOnSurface,
@@ -817,7 +825,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     setText(R.string.onboarding_tablet_recommend_action)
                     minHeight = dp(40)
                     setOnClickListener {
-                        updateDraft {
+                        updateDraft(OnboardingOption.KEYBOARDS) {
                             it.copy(keyboards = (it.keyboards + listOf(KeyboardType.GOJUON, KeyboardType.SPLIT)).distinct())
                         }
                     }
@@ -883,7 +891,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     summary = getString(R.string.onboarding_tenkey_english_qwerty_desc),
                     checked = draft.tenkeyEnglishQwerty,
                 ) { checked ->
-                    updateDraft { it.copy(tenkeyEnglishQwerty = checked) }
+                    updateDraft(OnboardingOption.TENKEY_ENGLISH_QWERTY) { it.copy(tenkeyEnglishQwerty = checked) }
                 },
                 verticalCardParams(topDp = 14),
             )
@@ -908,12 +916,12 @@ class UsabilityOnboardingFragment : Fragment() {
             if (next.singleOrNull() == KeyboardType.VOICE) {
                 Toast.makeText(requireContext(), R.string.voice_keyboard_only_voice_warning, Toast.LENGTH_LONG).show()
             }
-            updateDraft { it.copy(keyboards = next) }
+            updateDraft(OnboardingOption.KEYBOARDS) { it.copy(keyboards = next) }
         } else {
             if (type == KeyboardType.VOICE) {
                 requestVoicePermissionIfNeeded()
             }
-            updateDraft { it.copy(keyboards = (current + type).distinct()) }
+            updateDraft(OnboardingOption.KEYBOARDS) { it.copy(keyboards = (current + type).distinct()) }
         }
     }
 
@@ -962,7 +970,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     title = getString(R.string.onboarding_mode_flick_only_title),
                     subtitle = getString(R.string.onboarding_mode_flick_only_desc),
                     selected = draft.flickOnly,
-                ) { updateDraft { it.copy(flickOnly = true) } },
+                ) { updateDraft(OnboardingOption.FLICK_ONLY) { it.copy(flickOnly = true) } },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(5) },
             )
             modeRow.addView(
@@ -970,7 +978,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     title = getString(R.string.onboarding_mode_toggle_title),
                     subtitle = getString(R.string.onboarding_mode_toggle_desc),
                     selected = !draft.flickOnly,
-                ) { updateDraft { it.copy(flickOnly = false) } },
+                ) { updateDraft(OnboardingOption.FLICK_ONLY) { it.copy(flickOnly = false) } },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(5) },
             )
             container.addView(modeRow, verticalCardParams(topDp = 8))
@@ -987,7 +995,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     options = OnboardingFlickSensitivity.entries.map { getString(it.labelRes) },
                     selectedIndex = OnboardingFlickSensitivity.entries.indexOf(draft.flickSensitivity),
                 ) { index ->
-                    updateDraft { it.copy(flickSensitivity = OnboardingFlickSensitivity.entries[index]) }
+                    updateDraft(OnboardingOption.FLICK_SENSITIVITY) { it.copy(flickSensitivity = OnboardingFlickSensitivity.entries[index]) }
                 },
                 verticalCardParams(topDp = 10),
             )
@@ -998,7 +1006,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     title = getString(R.string.onboarding_keymap_guide_title),
                     summary = getString(R.string.onboarding_keymap_guide_desc),
                     checked = draft.keymapGuide,
-                ) { checked -> updateDraft { it.copy(keymapGuide = checked) } },
+                ) { checked -> updateDraft(OnboardingOption.KEYMAP_GUIDE) { it.copy(keymapGuide = checked) } },
                 verticalCardParams(topDp = 10),
             )
         }
@@ -1016,7 +1024,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     options = methods.map { getString(it.second) },
                     selectedIndex = methods.indexOfFirst { it.first == draft.sumireInputMethod }.coerceAtLeast(0),
                 ) { index ->
-                    updateDraft { it.copy(sumireInputMethod = methods[index].first) }
+                    updateDraft(OnboardingOption.SUMIRE_INPUT_METHOD) { it.copy(sumireInputMethod = methods[index].first) }
                 },
                 verticalCardParams(topDp = 8),
             )
@@ -1029,7 +1037,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     title = getString(R.string.onboarding_qwerty_glide_title),
                     summary = getString(R.string.onboarding_qwerty_glide_desc),
                     checked = draft.qwertyGlide,
-                ) { checked -> updateDraft { it.copy(qwertyGlide = checked) } },
+                ) { checked -> updateDraft(OnboardingOption.QWERTY_GLIDE) { it.copy(qwertyGlide = checked) } },
                 verticalCardParams(topDp = 8),
             )
             container.addView(
@@ -1037,7 +1045,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     title = getString(R.string.onboarding_qwerty_number_row_title),
                     summary = getString(R.string.onboarding_qwerty_number_row_desc),
                     checked = draft.qwertyNumberRow,
-                ) { checked -> updateDraft { it.copy(qwertyNumberRow = checked) } },
+                ) { checked -> updateDraft(OnboardingOption.QWERTY_NUMBER_ROW) { it.copy(qwertyNumberRow = checked) } },
                 verticalCardParams(topDp = 8),
             )
         }
@@ -1048,7 +1056,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 title = getString(R.string.onboarding_space_cursor_title),
                 summary = getString(R.string.onboarding_space_cursor_desc),
                 checked = draft.spaceSwipeCursor,
-            ) { checked -> updateDraft { it.copy(spaceSwipeCursor = checked) } },
+            ) { checked -> updateDraft(OnboardingOption.SPACE_SWIPE_CURSOR) { it.copy(spaceSwipeCursor = checked) } },
             verticalCardParams(topDp = 8),
         )
         container.addView(
@@ -1056,7 +1064,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 title = getString(R.string.onboarding_delete_flick_title),
                 summary = getString(R.string.onboarding_delete_flick_desc),
                 checked = draft.deleteLeftFlick,
-            ) { checked -> updateDraft { it.copy(deleteLeftFlick = checked) } },
+            ) { checked -> updateDraft(OnboardingOption.DELETE_LEFT_FLICK) { it.copy(deleteLeftFlick = checked) } },
             verticalCardParams(topDp = 8),
         )
     }
@@ -1138,7 +1146,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 minHeight = dp(40)
                 setOnClickListener {
                     onboardingViewModel.userEditedDraft = true
-                    draft = draft.copy(toggleTimeMs = ms).normalized(
+                    draft = draft.editing(OnboardingOption.TOGGLE_TIME).copy(toggleTimeMs = ms).normalized(
                         isTablet = isTablet,
                         isNightMode = isNightMode,
                         isRerankerSupported = CandidateRerankerProvider.isSupported,
@@ -1169,7 +1177,7 @@ class UsabilityOnboardingFragment : Fragment() {
             if (fromUser) {
                 val ms = value.toInt()
                 onboardingViewModel.userEditedDraft = true
-                draft = draft.copy(toggleTimeMs = ms).normalized(
+                draft = draft.editing(OnboardingOption.TOGGLE_TIME).copy(toggleTimeMs = ms).normalized(
                     isTablet = isTablet,
                     isNightMode = isNightMode,
                     isRerankerSupported = CandidateRerankerProvider.isSupported,
@@ -1421,7 +1429,7 @@ class UsabilityOnboardingFragment : Fragment() {
         val liveSwitch = MaterialSwitch(ctx).apply {
             isChecked = draft.liveConversion
             setOnCheckedChangeListener { _, checked ->
-                updateDraft { it.copy(liveConversion = checked) }
+                updateDraft(OnboardingOption.LIVE_CONVERSION) { it.copy(liveConversion = checked) }
             }
         }
         topRow.setOnClickListener { liveSwitch.toggle() }
@@ -1498,7 +1506,7 @@ class UsabilityOnboardingFragment : Fragment() {
                         if (fromUser) {
                             val len = value.toInt()
                             onboardingViewModel.userEditedDraft = true
-                            draft = draft.copy(liveStartLength = len).normalized(
+                            draft = draft.editing(OnboardingOption.LIVE_START_LENGTH).copy(liveStartLength = len).normalized(
                                 isTablet = isTablet,
                                 isNightMode = isNightMode,
                                 isRerankerSupported = CandidateRerankerProvider.isSupported,
@@ -1536,7 +1544,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 MaterialSwitch(ctx).apply {
                     isChecked = draft.liveShowYomi
                     setOnCheckedChangeListener { _, checked ->
-                        updateDraft { it.copy(liveShowYomi = checked) }
+                        updateDraft(OnboardingOption.LIVE_SHOW_YOMI) { it.copy(liveShowYomi = checked) }
                     }
                 },
             )
@@ -1551,7 +1559,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 title = getString(R.string.onboarding_zero_query_title),
                 summary = getString(R.string.onboarding_zero_query_desc),
                 checked = draft.zeroQuery,
-            ) { checked -> updateDraft { it.copy(zeroQuery = checked) } },
+            ) { checked -> updateDraft(OnboardingOption.ZERO_QUERY) { it.copy(zeroQuery = checked) } },
             verticalCardParams(topDp = 10),
         )
 
@@ -1560,7 +1568,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 title = getString(R.string.onboarding_smart_correction_title),
                 summary = getString(R.string.onboarding_smart_correction_desc),
                 checked = draft.smartCorrection,
-            ) { checked -> updateDraft { it.copy(smartCorrection = checked) } },
+            ) { checked -> updateDraft(OnboardingOption.SMART_CORRECTION) { it.copy(smartCorrection = checked) } },
             verticalCardParams(topDp = 10),
         )
 
@@ -1576,7 +1584,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     options = styles.map { getString(it.second) },
                     selectedIndex = styles.indexOfFirst { it.first == draft.rerankerStyle }.coerceAtLeast(0),
                 ) { index ->
-                    updateDraft { it.copy(rerankerStyle = styles[index].first) }
+                    updateDraft(OnboardingOption.RERANKER_STYLE) { it.copy(rerankerStyle = styles[index].first) }
                 },
                 verticalCardParams(topDp = 10),
             )
@@ -1602,7 +1610,7 @@ class UsabilityOnboardingFragment : Fragment() {
         colChoices.forEachIndexed { idx, (cols, titleRes, subRes) ->
             val selected = draft.candidateColumns == cols
             val card = createSelectableCard(selected = selected) {
-                updateDraft { it.copy(candidateColumns = cols) }
+                updateDraft(OnboardingOption.CANDIDATE_COLUMNS) { it.copy(candidateColumns = cols) }
             }
             val inner = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1664,7 +1672,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 title = getString(R.string.onboarding_candidate_tabs_title),
                 summary = getString(R.string.onboarding_candidate_tabs_desc),
                 checked = draft.candidateTabs,
-            ) { checked -> updateDraft { it.copy(candidateTabs = checked) } },
+            ) { checked -> updateDraft(OnboardingOption.CANDIDATE_TABS) { it.copy(candidateTabs = checked) } },
             verticalCardParams(topDp = 12),
         )
 
@@ -1673,7 +1681,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 title = getString(R.string.onboarding_toolbar_title),
                 summary = getString(R.string.onboarding_toolbar_desc),
                 checked = draft.shortcutToolbar,
-            ) { checked -> updateDraft { it.copy(shortcutToolbar = checked) } },
+            ) { checked -> updateDraft(OnboardingOption.SHORTCUT_TOOLBAR) { it.copy(shortcutToolbar = checked) } },
             verticalCardParams(topDp = 10),
         )
 
@@ -1688,7 +1696,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     title = getString(R.string.onboarding_toolbar_integrated_title),
                     subtitle = getString(R.string.onboarding_toolbar_integrated_desc),
                     selected = draft.toolbarIntegrated,
-                ) { updateDraft { it.copy(toolbarIntegrated = true) } },
+                ) { updateDraft(OnboardingOption.TOOLBAR_INTEGRATED) { it.copy(toolbarIntegrated = true) } },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(5) },
             )
             styleRow.addView(
@@ -1696,7 +1704,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     title = getString(R.string.onboarding_toolbar_separate_title),
                     subtitle = getString(R.string.onboarding_toolbar_separate_desc),
                     selected = !draft.toolbarIntegrated,
-                ) { updateDraft { it.copy(toolbarIntegrated = false) } },
+                ) { updateDraft(OnboardingOption.TOOLBAR_INTEGRATED) { it.copy(toolbarIntegrated = false) } },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(5) },
             )
             container.addView(styleRow, verticalCardParams(topDp = 8))
@@ -1733,7 +1741,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     updateDraft {
                         it.copy(
                             selectedDictionaryPacks = OnboardingDictionaryPack.entries.toSet(),
-                            dictionaryPacksTouched = true,
+                            packsToApply = OnboardingDictionaryPack.entries.toSet(),
                         )
                     }
                 }
@@ -1747,7 +1755,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     updateDraft {
                         it.copy(
                             selectedDictionaryPacks = emptySet(),
-                            dictionaryPacksTouched = true,
+                            packsToApply = OnboardingDictionaryPack.entries.toSet(),
                         )
                     }
                 }
@@ -1758,10 +1766,7 @@ class UsabilityOnboardingFragment : Fragment() {
         OnboardingDictionaryPack.entries.forEach { pack ->
             val enabled = pack in draft.selectedDictionaryPacks
             val card = createSelectableCard(selected = enabled) {
-                updateDraft {
-                    val next = if (enabled) it.selectedDictionaryPacks - pack else it.selectedDictionaryPacks + pack
-                    it.copy(selectedDictionaryPacks = next, dictionaryPacksTouched = true)
-                }
+                updateDraft { it.togglePack(pack) }
             }
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1808,7 +1813,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 title = getString(R.string.onboarding_dict_emoji_title),
                 summary = getString(R.string.onboarding_dict_emoji_desc),
                 checked = draft.candidateEmojiEmoticon,
-            ) { checked -> updateDraft { it.copy(candidateEmojiEmoticon = checked) } },
+            ) { checked -> updateDraft(OnboardingOption.EMOJI_EMOTICON) { it.copy(candidateEmojiEmoticon = checked) } },
             verticalCardParams(topDp = 12),
         )
 
@@ -1844,7 +1849,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     val next = !draft.vibration
                     if (next) tile.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     onboardingViewModel.userEditedDraft = true
-                    draft = draft.copy(vibration = next).normalized(
+                    draft = draft.editing(OnboardingOption.VIBRATION).copy(vibration = next).normalized(
                         isTablet = isTablet,
                         isNightMode = isNightMode,
                         isRerankerSupported = CandidateRerankerProvider.isSupported,
@@ -1862,7 +1867,7 @@ class UsabilityOnboardingFragment : Fragment() {
                     val next = !draft.keySound
                     if (next) tile.playSoundEffect(SoundEffectConstants.CLICK)
                     onboardingViewModel.userEditedDraft = true
-                    draft = draft.copy(keySound = next).normalized(
+                    draft = draft.editing(OnboardingOption.KEY_SOUND).copy(keySound = next).normalized(
                         isTablet = isTablet,
                         isNightMode = isNightMode,
                         isRerankerSupported = CandidateRerankerProvider.isSupported,
@@ -1882,11 +1887,8 @@ class UsabilityOnboardingFragment : Fragment() {
                 options = OnboardingHeightPreset.entries.map { getString(it.labelRes) },
                 selectedIndex = OnboardingHeightPreset.entries.indexOf(draft.heightPreset),
             ) { index ->
-                updateDraft {
-                    it.copy(
-                        heightPreset = OnboardingHeightPreset.entries[index],
-                        heightTouched = true,
-                    )
+                updateDraft(OnboardingOption.HEIGHT) {
+                    it.copy(heightPreset = OnboardingHeightPreset.entries[index])
                 }
             },
             verticalCardParams(topDp = 10),
@@ -1905,7 +1907,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 if (choice != null) {
                     val selected = draft.skinId == choice.skinId
                     val card = createSelectableCard(selected = selected) {
-                        updateDraft { it.copy(skinId = choice.skinId) }
+                        updateDraft(OnboardingOption.SKIN) { it.copy(skinId = choice.skinId) }
                     }
                     val row = LinearLayout(ctx).apply {
                         orientation = LinearLayout.HORIZONTAL
@@ -2026,6 +2028,8 @@ class UsabilityOnboardingFragment : Fragment() {
         val target = KeyboardPreviewTarget(draft.primaryKeyboardType())
         val preview = KeyboardPreviewView(ctx, target, skinOverride = draft.skinId).apply {
             respectOrientationOverride = false
+            shortcutToolbarVisibleOverride = draft.shortcutToolbar
+            shortcutToolbarIntegratedOverride = draft.toolbarIntegrated
             landscape = false
             sizeOverride = IndependentKeyboardSize(heightDp = draft.heightPreset.heightDp)
         }
@@ -2536,6 +2540,7 @@ class UsabilityOnboardingFragment : Fragment() {
         private const val STATE_STEP = "onboarding.step"
         private const val STATE_DRAFT = "onboarding.draft"
         private const val STATE_APPLIED_FOR_TRIAL = "onboarding.appliedForTrial"
+        private const val STATE_TRIAL_SNAPSHOT = "onboarding.trialSnapshot"
         private val MINI_TOGGLE_CHARS = listOf("あ", "い", "う", "え", "お")
     }
 }

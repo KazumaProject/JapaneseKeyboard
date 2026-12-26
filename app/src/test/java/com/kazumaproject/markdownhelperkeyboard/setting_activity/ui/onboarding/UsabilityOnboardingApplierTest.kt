@@ -155,10 +155,12 @@ class UsabilityOnboardingApplierTest {
             isNightMode = false,
             isRerankerSupported = true,
         )
-        assertFalse(current.dictionaryPacksTouched)
-        assertFalse(current.heightTouched)
+        assertTrue(current.packsToApply.isEmpty())
+        assertTrue(current.optionsToApply.isEmpty())
 
-        val edited = current.copy(liveConversion = true, liveStartLength = 3)
+        val edited = current.editing(OnboardingOption.LIVE_CONVERSION)
+            .editing(OnboardingOption.LIVE_START_LENGTH)
+            .copy(liveConversion = true, liveStartLength = 3)
         applier.applyDraft(edited, isTablet = false, isRerankerSupported = true, markCompleted = true)
 
         assertEquals(true, AppPreference.live_conversion_preference)
@@ -169,6 +171,66 @@ class UsabilityOnboardingApplierTest {
         assertTrue(store.isOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_FACILITY_HERITAGE_CASTLE))
         assertTrue(store.isOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_PLACE))
         assertFalse(store.isOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_STATION))
+    }
+
+    @Test
+    fun savingAnExistingDraftPreservesIndependentSettingsAndRawValues() {
+        AppPreference.keyboard_order = listOf(KeyboardType.SUMIRE, KeyboardType.QWERTY)
+        AppPreference.tenkey_keymap_guide_layout = false
+        AppPreference.sumire_keymap_guide_japanese = true
+        AppPreference.flick_sensitivity_preference = 150
+        AppPreference.live_conversion_start_length_preference = 9
+        AppPreference.time_same_pronounce_typing_preference = 75
+        AppPreference.qwerty_glide_input_preference = true
+        AppPreference.qwerty_romaji_glide_input_preference = false
+        AppPreference.emoji_candidate_enable_preference = true
+        AppPreference.emoticon_candidate_enable_preference = false
+        AppPreference.omission_search_preference = true
+        AppPreference.enable_typo_correction_japanese_flick_keyboard_preference = false
+        AppPreference.enable_joint_ime_reranker_preference = false
+
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        val draft = applier.readCurrentDraft(false, false, true)
+        val before = prefs.all.toMap()
+        val restored = UsabilityOnboardingDraft.fromBundle(draft.toBundle(), false, false)
+        applier.applyDraft(restored, isTablet = false, isRerankerSupported = true, markCompleted = false)
+        assertEquals(before, prefs.all)
+
+        val edited = restored.editing(OnboardingOption.FLICK_SENSITIVITY)
+            .editing(OnboardingOption.QWERTY_GLIDE)
+            .copy(flickSensitivity = OnboardingFlickSensitivity.LIGHT, qwertyGlide = false)
+        applier.applyDraft(edited, isTablet = false, isRerankerSupported = true, markCompleted = true)
+        assertEquals(70, AppPreference.flick_sensitivity_preference)
+        assertFalse(AppPreference.qwerty_glide_input_preference)
+        assertFalse(AppPreference.qwerty_romaji_glide_input_preference)
+        assertFalse(AppPreference.emoticon_candidate_enable_preference)
+        assertFalse(AppPreference.enable_joint_ime_reranker_preference)
+        assertTrue(AppPreference.sumire_keymap_guide_japanese)
+        assertEquals(9, AppPreference.live_conversion_start_length_preference)
+    }
+
+    @Test
+    fun changingOnePackPreservesPartialSelectionsInOtherPacksAcrossTrialAndSave() {
+        val place = DictionaryCategory.CLASSIFIED_PLACE
+        val station = DictionaryCategory.CLASSIFIED_STATION
+        val anime = DictionaryCategory.CLASSIFIED_WORK_ANIME
+        store.setOptionalBundledEnabled(place, true)
+        store.setOptionalBundledEnabled(station, false)
+        store.setOptionalBundledEnabled(anime, false)
+
+        val draft = applier.readCurrentDraft(false, false, true).togglePack(OnboardingDictionaryPack.ENTAME)
+        val restored = UsabilityOnboardingDraft.fromBundle(draft.toBundle(), false, false)
+        assertEquals(setOf(OnboardingDictionaryPack.ENTAME), restored.packsToApply)
+        applier.applyDraft(restored, isTablet = false, isRerankerSupported = true, markCompleted = false)
+        assertTrue(store.isOptionalBundledEnabled(place))
+        assertFalse(store.isOptionalBundledEnabled(station))
+        assertTrue(store.isOptionalBundledEnabled(anime))
+
+        val edited = restored.togglePack(OnboardingDictionaryPack.ENTAME)
+        applier.applyDraft(edited, isTablet = false, isRerankerSupported = true, markCompleted = true)
+        assertTrue(store.isOptionalBundledEnabled(place))
+        assertFalse(store.isOptionalBundledEnabled(station))
+        assertFalse(store.isOptionalBundledEnabled(anime))
     }
 
     @Test
@@ -183,7 +245,6 @@ class UsabilityOnboardingApplierTest {
         val livePreset = UsabilityOnboardingDraft.preset(OnboardingPresetId.LIVE_FAST)
             .copy(
                 selectedDictionaryPacks = setOf(OnboardingDictionaryPack.ENTAME),
-                dictionaryPacksTouched = true,
             )
         applier.applyDraft(livePreset, isTablet = false, isRerankerSupported = true, markCompleted = false)
         assertEquals(true, AppPreference.live_conversion_preference)

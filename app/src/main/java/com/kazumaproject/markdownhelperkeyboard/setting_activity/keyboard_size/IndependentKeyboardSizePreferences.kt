@@ -20,7 +20,7 @@ class IndependentKeyboardSizePreferences(private val preferences: SharedPreferen
         migrate(preferences)
         val prefix = prefix(target, landscape)
         return IndependentKeyboardSize(
-            heightDp = preferences.int("${prefix}_height", 220),
+            heightDp = preferences.int(heightKey(target, landscape), 220),
             widthPercent = preferences.int("${prefix}_width", 100),
             bottomMarginPx = preferences.int("${prefix}_bottom", 0),
             marginStartDp = preferences.int("${prefix}_start", 0),
@@ -35,7 +35,7 @@ class IndependentKeyboardSizePreferences(private val preferences: SharedPreferen
         val previous = read(target, landscape)
         if (previous == value) return
         preferences.edit().apply {
-            if (previous.heightDp != value.heightDp) putInt("${prefix}_height", value.heightDp)
+            if (previous.heightDp != value.heightDp) putInt(heightKey(target, landscape), value.heightDp)
             if (previous.widthPercent != value.widthPercent) putInt("${prefix}_width", value.widthPercent)
             if (previous.bottomMarginPx != value.bottomMarginPx) putInt("${prefix}_bottom", value.bottomMarginPx)
             if (previous.marginStartDp != value.marginStartDp) putInt("${prefix}_start", value.marginStartDp)
@@ -50,6 +50,9 @@ class IndependentKeyboardSizePreferences(private val preferences: SharedPreferen
 
         private fun prefix(target: IndependentKeyboardSizeTarget, landscape: Boolean) =
             "$KEY_PREFIX${target.name.lowercase()}_${if (landscape) "landscape" else "portrait"}"
+
+        internal fun heightKey(target: IndependentKeyboardSizeTarget, landscape: Boolean) =
+            "${prefix(target, landscape)}_height"
 
         /** Snapshot legacy values once before either family can be edited independently. */
         @Synchronized

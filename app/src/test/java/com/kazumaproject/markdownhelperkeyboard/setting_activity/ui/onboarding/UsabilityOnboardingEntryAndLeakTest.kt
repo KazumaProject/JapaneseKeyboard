@@ -3,11 +3,14 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.onboarding
 import android.content.Context
 import android.os.Bundle
 import android.os.Looper
+import android.os.Parcel
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.allViews
+import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider
@@ -19,14 +22,20 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideStore
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideValidator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.navigation.SettingsNavigationStore
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.enable_keyboard_setting.EnableKeyboardFragment
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingDestinations
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingSearchIndex
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadDiagnostics
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadStage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -43,6 +52,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.inject.Provider
 
 @RunWith(RobolectricTestRunner::class)
@@ -98,7 +109,7 @@ class UsabilityOnboardingEntryAndLeakTest {
         }
         val manager = activity.supportFragmentManager
         manager.beginTransaction().add(container.id, fragment, "onboarding").commitNow()
-        shadowOf(Looper.getMainLooper()).idle()
+        fragment.awaitJob("initJob")
 
         val rootViewRef = WeakReference(requireNotNull(fragment.view))
         val contentView = requireNotNull(fragment.view?.findViewById<View>(R.id.onboarding_content))
@@ -232,10 +243,7 @@ class UsabilityOnboardingEntryAndLeakTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         val vm = ViewModelProvider(fragment, ViewModelProvider.NewInstanceFactory())[UsabilityOnboardingViewModel::class.java]
-        val originalSnapshot = OnboardingSnapshot(
-            preferencesJson = """{"live_conversion_preference":false}""",
-            managedDictionaryStates = emptyMap(),
-        )
+        val originalSnapshot = OnboardingSnapshot(Bundle().apply { putBoolean("live_conversion_preference", false) })
         vm.initialSnapshot = originalSnapshot
         ReflectionHelpers.setField(fragment, "appliedForTrial", true)
 
@@ -430,6 +438,225 @@ class UsabilityOnboardingEntryAndLeakTest {
         )
 
         controller.destroy()
+    }
+
+    @Test
+    fun trialDefersDialogUntilActivityResumesAfterStateSave() {
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            delayPreferenceRead { entered, resume ->
+                fragment.startStandardTrial()
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                controller.pause().stop().saveInstanceState(Bundle())
+                assertTrue(fragment.childFragmentManager.isStateSaved)
+                resume.complete(Unit)
+                fragment.awaitJob("applyJob")
+                assertNull(fragment.childFragmentManager.findFragmentByTag("keyboard-trial"))
+                controller.restart().start().resume()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertNotNull(fragment.childFragmentManager.findFragmentByTag("keyboard-trial"))
+            }
+        }
+    }
+
+    @Test
+    fun quickTryWaitsForCurrentSettingsBeforeAllowingIndividualEdits() {
+        AppPreference.live_conversion_preference = true
+        AppPreference.candidate_column_preference = "3"
+        AppPreference.vibration_preference = true
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            delayPreferenceRead { entered, resume ->
+                val fragment = attachWizard(controller.get())
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                val root = fragment.requireView()
+                root.findViewById<View>(R.id.btn_onboarding_secondary).performClick()
+                val title = fragment.getString(R.string.onboarding_vibration_title)
+                assertFalse(title in collectTexts(root))
+                resume.complete(Unit)
+                fragment.awaitJob("initJob")
+
+                var tile: View = root.allViews.filterIsInstance<TextView>().first { it.text.toString() == title }
+                while (!tile.isClickable) tile = tile.parent as View
+                assertTrue(tile.performClick())
+                val pills = root.findViewById<ViewGroup>(R.id.onboarding_step_pills)
+                pills.getChildAt(OnboardingStep.COMPLETE.ordinal).performClick()
+                root.findViewById<View>(R.id.btn_onboarding_primary).performClick()
+                fragment.awaitJob("applyJob")
+                assertEquals(false, AppPreference.vibration_preference)
+                assertEquals(true, AppPreference.live_conversion_preference)
+                assertEquals("3", AppPreference.candidate_column_preference)
+            }
+        }
+    }
+
+    @Test
+    fun restoringBeforeInitialReadCompletesReloadsUserSettingsInsteadOfSavingPlaceholder() {
+        AppPreference.live_conversion_preference = true
+        AppPreference.candidate_column_preference = "3"
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            delayPreferenceRead { entered, resume ->
+                val original = attachWizard(controller.get())
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                val restored = original.restoreInNewFragment()
+                resume.complete(Unit)
+                restored.awaitJob("initJob")
+                val draft = ReflectionHelpers.getField<UsabilityOnboardingDraft>(restored, "draft")
+                assertTrue(draft.liveConversion)
+                assertEquals(3, draft.candidateColumns)
+
+                val pills = restored.requireView().findViewById<ViewGroup>(R.id.onboarding_step_pills)
+                pills.getChildAt(OnboardingStep.COMPLETE.ordinal).performClick()
+                restored.requireView().findViewById<View>(R.id.btn_onboarding_primary).performClick()
+                restored.awaitJob("applyJob")
+                assertEquals(true, AppPreference.live_conversion_preference)
+                assertEquals("3", AppPreference.candidate_column_preference)
+            }
+        }
+    }
+
+    @Test
+    fun trialRestoreSurvivesNewViewModelAndRestoresOnlyWizardPreferencesIncludingAbsentKeys() {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        val store = DictionaryOverrideStore(context, DictionaryOverrideValidator())
+        store.setOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_PLACE, false)
+        AppPreference.candidate_column_preference = "3"
+        AppPreference.keyboardSkin = KeyboardSkinId.INDIGO_INK
+        AppPreference.voice_input_space_custom_text = "private".repeat(20000)
+        assertFalse(prefs.contains("live_conversion_preference"))
+        val before = prefs.all - AppPreference.VOICE_INPUT_SPACE_CUSTOM_TEXT_KEY
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            fragment.startStandardTrial()
+            fragment.awaitJob("applyJob")
+            (fragment.childFragmentManager.findFragmentByTag("keyboard-trial") as DialogFragment).dismissNow()
+            assertEquals("1", AppPreference.candidate_column_preference)
+            assertTrue(prefs.contains("live_conversion_preference"))
+            assertTrue(store.isOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_PLACE))
+
+            val restored = fragment.restoreInNewFragment()
+            restored.awaitJob("initJob")
+            val vm = ViewModelProvider(restored, ViewModelProvider.NewInstanceFactory())[UsabilityOnboardingViewModel::class.java]
+            val snapshot = requireNotNull(vm.initialSnapshot).state
+            assertFalse(snapshot.containsKey(AppPreference.VOICE_INPUT_SPACE_CUSTOM_TEXT_KEY))
+            val parcel = Parcel.obtain()
+            try {
+                parcel.writeBundle(snapshot)
+                assertTrue("Trial state must stay compact", parcel.dataSize() < 32 * 1024)
+            } finally {
+                parcel.recycle()
+            }
+            AppPreference.voice_input_space_custom_text = "updated"
+            assertTrue(restored.getString(R.string.onboarding_action_restore_previous) in collectTexts(restored.requireView()))
+            restored.requireView().findViewById<View>(R.id.btn_onboarding_skip).performClick()
+            val dialog = ReflectionHelpers.getField<AlertDialog>(restored, "activeExitDialog")
+            assertTrue(dialog.isShowing)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            restored.awaitJob("applyJob")
+            assertEquals(before, prefs.all - AppPreference.VOICE_INPUT_SPACE_CUSTOM_TEXT_KEY)
+            assertEquals("updated", AppPreference.voice_input_space_custom_text)
+            assertFalse(store.isOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_PLACE))
+        }
+    }
+
+    @Test
+    fun separateShortcutToolbarIsVisibleBeforeApplyingDraft() {
+        AppPreference.keyboard_order = listOf(KeyboardType.TENKEY)
+        AppPreference.shortcut_toolbar_visibility_preference = false
+        AppPreference.shortcut_toolbar_integrated_in_suggestion_preference = false
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            val root = fragment.requireView()
+            val pills = root.findViewById<ViewGroup>(R.id.onboarding_step_pills)
+            pills.getChildAt(OnboardingStep.CANDIDATE_BAR.ordinal).performClick()
+            fun clickOption(title: Int) {
+                var target: View = root.allViews.filterIsInstance<TextView>()
+                    .first { it.text.toString() == fragment.getString(title) }
+                while (!target.isClickable) target = target.parent as View
+                assertTrue(target.performClick())
+            }
+            clickOption(R.string.onboarding_toolbar_title)
+            clickOption(R.string.onboarding_toolbar_separate_title)
+            pills.getChildAt(OnboardingStep.FINISH_AND_TRY.ordinal).performClick()
+            val preview = ReflectionHelpers.getField<KeyboardPreviewView>(fragment, "activePreviewView")
+            waitUntil("keyboard preview") { preview.ready || !preview.loading }
+            assertTrue(preview.ready)
+            val bar = preview.findViewById<View>(R.id.shortcut_toolbar_recyclerview)
+            assertEquals(View.VISIBLE, bar.visibility)
+            assertTrue(bar.layoutParams.height > 0)
+            assertFalse(AppPreference.shortcut_toolbar_visibility_preference)
+        }
+    }
+
+    private fun attachWizard(
+        activity: FragmentActivity,
+        saved: Fragment.SavedState? = null,
+    ): UsabilityOnboardingFragment {
+        activity.setTheme(R.style.Theme_MarkdownKeyboard)
+        val host = FrameLayout(activity).apply { id = View.generateViewId() }
+        activity.setContentView(host)
+        val fragment = UsabilityOnboardingFragment().apply {
+            ReflectionHelpers.setField(this, "injected", true)
+            appPreference = AppPreference
+            dictionaryOverrideStoreProvider = Provider { DictionaryOverrideStore(activity.applicationContext, DictionaryOverrideValidator()) }
+            setInitialSavedState(saved)
+        }
+        activity.supportFragmentManager.beginTransaction().add(host.id, fragment).commitNow()
+        return fragment
+    }
+
+    private fun UsabilityOnboardingFragment.restoreInNewFragment(): UsabilityOnboardingFragment {
+        val activity = requireActivity()
+        val manager = parentFragmentManager
+        val saved = requireNotNull(manager.saveFragmentInstanceState(this))
+        manager.beginTransaction().remove(this).commitNow()
+        return attachWizard(activity, saved)
+    }
+
+    private fun UsabilityOnboardingFragment.startStandardTrial() {
+        val root = requireView()
+        val title = getString(R.string.onboarding_preset_standard_title)
+        root.allViews.first { it.contentDescription?.startsWith(title) == true }.performClick()
+        root.findViewById<View>(R.id.btn_onboarding_secondary).performClick()
+        root.allViews.filterIsInstance<TextView>()
+            .first { it.text.toString() == getString(R.string.onboarding_action_apply_and_try) }
+            .performClick()
+    }
+
+    private fun delayPreferenceRead(block: (CountDownLatch, CompletableDeferred<Unit>) -> Unit) {
+        val entered = CountDownLatch(1)
+        val resume = CompletableDeferred<Unit>()
+        val previous = SettingsLoadDiagnostics.beforeLoad
+        SettingsLoadDiagnostics.beforeLoad = { stage ->
+            if (stage == SettingsLoadStage.PREFERENCES) {
+                entered.countDown()
+                resume.await()
+            }
+        }
+        try {
+            block(entered, resume)
+        } finally {
+            SettingsLoadDiagnostics.beforeLoad = previous
+            resume.complete(Unit)
+        }
+    }
+
+    private fun UsabilityOnboardingFragment.awaitJob(field: String) {
+        val job = ReflectionHelpers.getField<Job?>(this, field) ?: return
+        waitUntil(field) { job.isCompleted }
+        assertFalse("$field failed or was cancelled", job.isCancelled)
+    }
+
+    private fun waitUntil(description: String, condition: () -> Boolean) {
+        repeat(500) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (condition()) return
+            Thread.sleep(10)
+        }
+        error("Timed out waiting for $description")
     }
 
     private fun collectTexts(root: View): List<String> {
