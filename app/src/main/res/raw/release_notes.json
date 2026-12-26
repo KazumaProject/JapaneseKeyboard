@@ -1,5 +1,26 @@
 [
   {
+    "versionName": "1.7.202",
+    "versionCode": 999,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.202",
+    "summary": "Try out your keyboard as you customize it.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "Choose your layout, input method and conversion settings together during setup or from Settings, then try typing."
+      },
+      {
+        "type": "feature",
+        "text": "A new option keeps the original reading in the text field until you confirm a conversion candidate."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed candidate bar flicker when switching to katakana and prevented outdated suggestions from being committed in split mode."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.201",
     "versionCode": 996,
     "date": "2026-12",
@@ -62,23 +83,6 @@
       {
         "type": "fix",
         "text": "Made key vibration more consistent across screens."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.199",
-    "versionCode": 990,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.199",
-    "summary": "Fixed undo on custom layouts and candidate selection on the floating keyboard.",
-    "items": [
-      {
-        "type": "fix",
-        "text": "Undoing a deletion in romaji mode now preserves the endings of preset text on custom layouts."
-      },
-      {
-        "type": "fix",
-        "text": "The top-left hide button on the floating keyboard no longer covers candidates or intercepts taps on them."
       }
     ]
   }
