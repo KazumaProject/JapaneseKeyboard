@@ -2028,6 +2028,7 @@ class UsabilityOnboardingFragment : Fragment() {
         val target = KeyboardPreviewTarget(draft.primaryKeyboardType())
         val preview = KeyboardPreviewView(ctx, target, skinOverride = draft.skinId).apply {
             respectOrientationOverride = false
+            qwertyNumberRowOverride = draft.qwertyNumberRow
             shortcutToolbarVisibleOverride = draft.shortcutToolbar
             shortcutToolbarIntegratedOverride = draft.toolbarIntegrated
             landscape = false

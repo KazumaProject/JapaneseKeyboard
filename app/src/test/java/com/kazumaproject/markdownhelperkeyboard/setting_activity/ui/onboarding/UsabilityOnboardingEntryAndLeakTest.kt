@@ -561,6 +561,45 @@ class UsabilityOnboardingEntryAndLeakTest {
         }
     }
 
+    private fun UsabilityOnboardingFragment.clickOption(title: Int) {
+        var target: View = requireView().allViews.filterIsInstance<TextView>()
+            .first { it.text.toString() == getString(title) }
+        while (!target.isClickable) target = target.parent as View
+        assertTrue(target.performClick())
+    }
+
+    @Test
+    fun qwertyNumberRowFollowsTheDraftBeforeApplyingSettings() {
+        AppPreference.keyboard_order = listOf(KeyboardType.QWERTY)
+        AppPreference.qwerty_show_number_buttons = false
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            val pills = fragment.requireView().findViewById<ViewGroup>(R.id.onboarding_step_pills)
+            fun toggleAndMeasure(): Int {
+                pills.getChildAt(OnboardingStep.INPUT_FEEL.ordinal).performClick()
+                fragment.clickOption(R.string.onboarding_qwerty_number_row_title)
+                pills.getChildAt(OnboardingStep.FINISH_AND_TRY.ordinal).performClick()
+                val preview = ReflectionHelpers.getField<KeyboardPreviewView>(fragment, "activePreviewView")
+                waitUntil("keyboard preview") { preview.ready || !preview.loading }
+                assertTrue(preview.ready)
+                val body = requireNotNull(preview.nativeBody)
+                // A VISIBLE number key can still be constrained to zero height.
+                body.measure(
+                    View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(660, View.MeasureSpec.EXACTLY),
+                )
+                body.layout(0, 0, 1080, 660)
+                assertTrue(body.findViewById<View>(com.kazumaproject.qwerty_keyboard.R.id.key_q).height > 0)
+                val number = body.findViewById<View>(com.kazumaproject.qwerty_keyboard.R.id.key_1)
+                return if (number.visibility == View.VISIBLE) number.height else 0
+            }
+            assertTrue(toggleAndMeasure() > 0)
+            assertEquals(0, toggleAndMeasure())
+            assertEquals(false, AppPreference.qwerty_show_number_buttons)
+        }
+    }
+
     @Test
     fun separateShortcutToolbarIsVisibleBeforeApplyingDraft() {
         AppPreference.keyboard_order = listOf(KeyboardType.TENKEY)
@@ -572,14 +611,8 @@ class UsabilityOnboardingEntryAndLeakTest {
             val root = fragment.requireView()
             val pills = root.findViewById<ViewGroup>(R.id.onboarding_step_pills)
             pills.getChildAt(OnboardingStep.CANDIDATE_BAR.ordinal).performClick()
-            fun clickOption(title: Int) {
-                var target: View = root.allViews.filterIsInstance<TextView>()
-                    .first { it.text.toString() == fragment.getString(title) }
-                while (!target.isClickable) target = target.parent as View
-                assertTrue(target.performClick())
-            }
-            clickOption(R.string.onboarding_toolbar_title)
-            clickOption(R.string.onboarding_toolbar_separate_title)
+            fragment.clickOption(R.string.onboarding_toolbar_title)
+            fragment.clickOption(R.string.onboarding_toolbar_separate_title)
             pills.getChildAt(OnboardingStep.FINISH_AND_TRY.ordinal).performClick()
             val preview = ReflectionHelpers.getField<KeyboardPreviewView>(fragment, "activePreviewView")
             waitUntil("keyboard preview") { preview.ready || !preview.loading }

@@ -67,6 +67,7 @@ internal class KeyboardPreviewView(
     var geometryOverride: KeyboardGeometryPreference? = null
     var customOverride: KeyboardLayout? = null
     var includeCandidates = true
+    var qwertyNumberRowOverride: Boolean? = null
     var shortcutToolbarVisibleOverride: Boolean? = null
     var shortcutToolbarIntegratedOverride: Boolean? = null
     var respectOrientationOverride = true
@@ -283,7 +284,9 @@ internal class KeyboardPreviewView(
             }
             KeyboardType.GOJUON -> binding.inflateGojuonView().apply { style.apply(this); ModeKeySizing.applyGojuon(this); currentInputMode.set(inputMode); resetLayout() }
             KeyboardType.QWERTY, KeyboardType.ROMAJI -> binding.inflateQwertyView().apply {
-                style.apply(this); KeyboardKeyPresentation.qwerty(this)
+                style.apply(this)
+                KeyboardKeyPresentation.qwerty(this)
+                qwertyNumberRowOverride?.let(::updateNumberKeyState)
                 val japanese = bodyType == KeyboardType.ROMAJI && previewInputMode != InputMode.ModeEnglish
                 val useJapaneseLabels = japanese || AppPreference.qwerty_english_japanese_key_labels_preference
                 if (japanese) setRomajiKeyboard(EditorEnterPolicy.label(EditorEnterAction.Enter, true))
