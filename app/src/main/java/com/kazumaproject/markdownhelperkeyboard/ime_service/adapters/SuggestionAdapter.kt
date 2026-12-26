@@ -1061,6 +1061,7 @@ class SuggestionAdapter internal constructor(
         commitInitialCandidates: Boolean = false,
         coalesceToolbarTransitions: Boolean = false,
         liveComposingText: String? = null,
+        keepRowWhileTyping: Boolean = false,
     ) {
         val layoutModeChanged =
             CandidateStripLayoutPolicy.shouldUseLinearHorizontalLayout(currentContent) !=
@@ -1082,6 +1083,7 @@ class SuggestionAdapter internal constructor(
             commitInitialCandidates = commitInitialCandidates,
             coalesceToolbarTransitions = coalesceToolbarTransitions,
             liveComposingText = liveComposingText,
+            keepRowWhileTyping = keepRowWhileTyping,
             onCommitted = if (
                 layoutModeChanged ||
                 candidateSuggestions != nextCandidates ||
@@ -1101,6 +1103,7 @@ class SuggestionAdapter internal constructor(
         commitInitialCandidates: Boolean = false,
         coalesceToolbarTransitions: Boolean = false,
         liveComposingText: String? = null,
+        keepRowWhileTyping: Boolean = false,
         onCommitted: (() -> Unit)?,
     ) {
         traceDebugSection("SuggestionAdapter.submitContent") {
@@ -1108,9 +1111,9 @@ class SuggestionAdapter internal constructor(
                 currentContent == content &&
                 inlineSuggestionStripState == inlineSuggestionState
             ) {
-                if (showingWrittenCandidates &&
+                if (showingRetainedCandidates &&
                     (!coalesceToolbarTransitions || commitInitialCandidates ||
-                        !canBatchStripUpdates() || !matchesWrittenText(liveComposingText))
+                        !canBatchStripUpdates() || !canKeepRow(liveComposingText, keepRowWhileTyping))
                 ) {
                     onComposingTextWritten()
                 }
@@ -1122,12 +1125,11 @@ class SuggestionAdapter internal constructor(
                 previousInlineViews.isEmpty() && inlineSuggestionState.views.isEmpty() &&
                 canBatchStripUpdates()
             val coalesce = canBatch && isPlainToolbarTransition(currentContent, content)
-            // A separate or hidden toolbar has no shortcut items. The row can still
-            // match the editor, and must reject presses across both transitions.
-            val matchesEditor = canBatch && currentContent is CandidateStripContent.Candidates &&
+            // Only retain the rendered items. The list used for actions is cleared below.
+            val keepRow = canBatch && currentContent is CandidateStripContent.Candidates &&
                 content is CandidateStripContent.AwaitingCandidates && content.inlineSuggestionToggle == null &&
-                matchesWrittenText(liveComposingText)
-            if (coalesce || matchesEditor || showingWrittenCandidates || pendingStripCommit != null) {
+                canKeepRow(liveComposingText, keepRowWhileTyping)
+            if (coalesce || keepRow || showingRetainedCandidates || pendingStripCommit != null) {
                 invalidateStripPresses()
             } else if (currentContent is CandidateStripContent.AwaitingCandidates ||
                 content is CandidateStripContent.AwaitingCandidates
@@ -1147,7 +1149,7 @@ class SuggestionAdapter internal constructor(
                 }
             }
             candidateSuggestions = content.candidatesForClicks()
-            if (matchesEditor) return
+            if (keepRow) return
             if (!coalesce) updateInlineSuggestionRecyclerViews()
             rebuildDisplayItems(onCommitted, coalesce)
         }
@@ -1156,19 +1158,20 @@ class SuggestionAdapter internal constructor(
     private fun submittedFirstCandidate(): String? =
         (lastSubmittedDisplayItems.firstOrNull() as? SuggestionDisplayItem.CandidateItem)?.candidate?.string
 
-    private fun matchesWrittenText(text: String?): Boolean {
-        if (text.isNullOrEmpty() || text != submittedFirstCandidate()) return false
+    private fun canKeepRow(liveText: String?, keepRowWhileTyping: Boolean): Boolean {
+        val first = submittedFirstCandidate() ?: return false
+        if (!keepRowWhileTyping && (liveText.isNullOrEmpty() || liveText != first)) return false
         val strip = attachedRecyclerViews.keys.singleOrNull() ?: return false
         return !strip.canScrollTowardStart()
     }
 
-    internal val showingWrittenCandidates: Boolean
+    internal val showingRetainedCandidates: Boolean
         get() = currentContent is CandidateStripContent.AwaitingCandidates && submittedFirstCandidate() != null
 
     // A new editor write supersedes the visible row even if conversion has no
     // result yet. A real list submitted in this frame replaces the toolbar as usual.
     internal fun onComposingTextWritten() {
-        if (!showingWrittenCandidates) return
+        if (!showingRetainedCandidates) return
         rebuildDisplayItems({ onListUpdated?.invoke() }, coalesce = canBatchStripUpdates())
     }
 
@@ -2941,11 +2944,11 @@ class SuggestionAdapter internal constructor(
             isHighlighted = item.candidateIndex == highlightedPosition,
         )
         holder.itemView.setOnClickListener {
-            if (showingWrittenCandidates || item !in lastSubmittedDisplayItems) return@setOnClickListener
+            if (showingRetainedCandidates || item !in lastSubmittedDisplayItems) return@setOnClickListener
             onItemClickListener?.invoke(item.candidate, item.candidateIndex)
         }
         holder.itemView.setOnLongClickListener {
-            if (showingWrittenCandidates || item !in lastSubmittedDisplayItems) return@setOnLongClickListener true
+            if (showingRetainedCandidates || item !in lastSubmittedDisplayItems) return@setOnLongClickListener true
             onItemLongClickListener?.invoke(item.candidate, item.candidateIndex)
             true
         }
