@@ -1,5 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.candidate
 
+import com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime
+
 /**
  * Promotes selected literal-input candidates without overriding learned or user-prioritized
  * choices (user dictionary, user template, text macro).
@@ -9,17 +11,25 @@ package com.kazumaproject.markdownhelperkeyboard.converter.candidate
  * 2. the first candidate whose output is exactly the current input,
  * 3. every other candidate.
  *
- * Callers may apply an explicit, user-saved order after this policy. Inputs or candidate lists that
- * require no reordering are returned unchanged so the normal conversion path does not allocate.
+ * Callers may apply an explicit, user-saved order after this policy. When no reordering is needed,
+ * the original candidate list is returned.
  */
 internal class ExactInputCandidatePromoter(
     private val promotedInputs: Set<String>,
+    private val isStandaloneWord: (String) -> Boolean = { false },
 ) {
+    // Only strip sentence endings for the dictionary lookup. Match and commit the complete input.
+    private fun isPunctuatedStandaloneWord(input: String): Boolean {
+        val end = input.indexOfLast { it !in "！？!?。" } + 1
+        return end > 0 && end < input.length && isStandaloneWord(input.substring(0, end))
+    }
+
     fun promote(
         input: String,
         candidates: List<Candidate>,
     ): List<Candidate> {
-        if (candidates.size <= 1 || input !in promotedInputs) return candidates
+        if (candidates.size <= 1) return candidates
+        if (input !in promotedInputs && !isPunctuatedStandaloneWord(input)) return candidates
 
         var exactIndex = -1
         var previousCategory = USER_PRIORITIZED_CATEGORY
@@ -131,6 +141,7 @@ internal object ExactInputCandidatePromotionPolicy {
             "ぴ",
             "ぷ",
         ),
+        isStandaloneWord = { SystemNgramRuntime.current().matchesStandaloneWord(it) },
     )
 
     fun promote(

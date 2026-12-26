@@ -1,8 +1,10 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.candidate
 
+import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.candidate_order.database.CandidateOrderOverrideEntity
 import com.kazumaproject.markdownhelperkeyboard.candidate_order.model.CandidateOrderScope
 import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
+import com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramRuntime
 import com.kazumaproject.markdownhelperkeyboard.converter.session.CandidateQueryMode
 import com.kazumaproject.markdownhelperkeyboard.converter.session.ConversionBackend
 import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiConversionSession
@@ -17,6 +19,7 @@ import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryReposit
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWord
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,6 +32,60 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ExactInputCandidatePromotionProductionTest {
+
+    @Test
+    fun preservesStandaloneKanaBeforeSentencePunctuation() = runBlocking {
+        val repository = mock<UserDictionaryRepository>()
+        whenever(repository.commonPrefixSearchInUserDict(any())).thenReturn(emptyList())
+        val request = KanaKanjiQueryRequest(
+            input = "しろ", mode = CandidateQueryMode.NO_TAB_DEFAULT, bunsetsuSeparation = false, n = 4,
+            userDictionaryRepository = repository, learnRepository = null,
+            omissionSearchEnabled = true, typoCorrectionJapaneseFlickEnabled = true,
+            typoCorrectionQwertyEnglishEnabled = false, typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900, beamWidth = 20,
+        )
+        val modes = listOf(CandidateQueryMode.NO_TAB_DEFAULT, CandidateQueryMode.PREDICTION, CandidateQueryMode.CONVERSION)
+        SystemNgramRuntime.initialize(ApplicationProvider.getApplicationContext(), true)
+        try {
+            val engine = TestEngineFactory.create(systemNgramDictionaryProvider = SystemNgramRuntime::current)
+            for (backend in ConversionBackend.entries) {
+                KanaKanjiConversionSession(engine, backend).use { session ->
+                    for (mode in modes) for (bunsetsu in listOf(false, true)) {
+                        for (suffix in listOf("", "！", "？", "！？", "!", "?", "。")) {
+                            val input = "しろ$suffix"
+                            val result = session.query(request.copy(input = input, mode = mode, bunsetsuSeparation = bunsetsu))
+                            val merged = CandidateDisplayMerger.merge(result.candidates)
+                            val display = ExactInputCandidatePromotionPolicy.promote(input, merged)
+                            assertEquals("$backend $mode bunsetsu=$bunsetsu $input", input, display.first().commitText)
+                            assertEquals(merged.filter { it.string != input }, display.drop(1))
+                            assertTrue(display.any { it.string == "白$suffix" })
+                        }
+                    }
+                    val compound = CandidateDisplayMerger.merge(session.query(request.copy(input = "しろい！")).candidates)
+                    assertSame(compound, ExactInputCandidatePromotionPolicy.promote("しろい！", compound))
+                }
+            }
+        } finally {
+            SystemNgramRuntime.resetForTesting()
+        }
+    }
+
+    @Test
+    fun punctuatedStandalonePriorityRespectsPersonalCandidatesAndDictionarySetting() {
+        val learned = Candidate("城？", CANDIDATE_TYPE_LEARNED_DICTIONARY, 3u, score = 100)
+        val kanji = Candidate("白？", CANDIDATE_TYPE_CONVERSION, 3u, score = 200)
+        val literal = Candidate("しろ？", CANDIDATE_TYPE_KANA_LITERAL, 3u, score = 300)
+        val candidates = listOf(learned, kanji, literal)
+        SystemNgramRuntime.initialize(ApplicationProvider.getApplicationContext(), true)
+        try {
+            val display = ExactInputCandidatePromotionPolicy.promote("しろ？", candidates)
+            assertEquals(listOf(learned, literal, kanji), display)
+            SystemNgramRuntime.disable()
+            assertSame(candidates, ExactInputCandidatePromotionPolicy.promote("しろ？", candidates))
+        } finally {
+            SystemNgramRuntime.resetForTesting()
+        }
+    }
 
     @Test
     fun promotesHiraganaHaiAheadOfKanjiForProductionDictionaryAcrossModes() = runBlocking {
