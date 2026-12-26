@@ -3134,9 +3134,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 val screenWidth = resources.displayMetrics.widthPixels
                 val unscaledRightEdge = geometry.xOffset == view.width - geometry.width
                 val desiredXOffset = when {
+                    keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC -> -(w - view.width) / 2
                     geometry.xOffset == 0 && !unscaledRightEdge -> 0
                     unscaledRightEdge && geometry.xOffset != 0 -> view.width - w
-                    else -> geometry.xOffset + (geometry.width - w) / 2
+                    else -> -(w - view.width) / 2
                 }
                 desiredXOffset.coerceIn(-location[0], (screenWidth - location[0] - w).coerceAtLeast(-location[0]))
             }

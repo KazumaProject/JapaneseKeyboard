@@ -959,6 +959,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var isFloatingQwertyConfigured: Boolean = false
     private var floatingQwertyAppliedVisualStyle:
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle? = null
+    private var floatingQwertyAppliedPopupStyleSet: QwertyPopupViewStyleSet? = null
     private var keyboardBackgroundPlayer: ExoPlayer? = null
     private var floatingKeyboardBackgroundPlayer: ExoPlayer? = null
     private val keyboardBackgroundImageRequestId = AtomicLong(0L)
@@ -4994,6 +4995,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isKeyboardFloatingMode = savedSingleFloatingMode
         isFloatingQwertyConfigured = false
         floatingQwertyAppliedVisualStyle = null
+        floatingQwertyAppliedPopupStyleSet = null
         if (restoreSurface) applyFloatingModeState(isKeyboardFloatingMode == true)
         composingGuide?.refresh()
         refreshZenzFloatingCandidates()
@@ -12368,6 +12370,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingKeyboardBinding = null
         isFloatingQwertyConfigured = false
         floatingQwertyAppliedVisualStyle = null
+        floatingQwertyAppliedPopupStyleSet = null
         lastAppliedFloatingEditWidthPx = -1
         lastAppliedFloatingEditHeightPx = -1
 
@@ -12563,6 +12566,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingKeyboardBinding = binding
         isFloatingQwertyConfigured = false
         floatingQwertyAppliedVisualStyle = null
+        floatingQwertyAppliedPopupStyleSet = null
         lastAppliedFloatingEditWidthPx = -1
         lastAppliedFloatingEditHeightPx = -1
 
@@ -12715,6 +12719,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         customLayout.setTfbiPopupPresentationMode(appPreference.flick_tfbi_popup_presentation)
         customLayout.setTfbiFlickStartPositionMode(appPreference.flick_tfbi_flick_start_position)
+        customLayout.applyPopupViewStyleSet(currentFlickPopupViewStyleSet())
         customLayout.setQwertyPopupSettings(
             appPreference.custom_keyboard_show_key_preview,
             currentCustomQwertyPopupViewStyleSet(),
@@ -16516,16 +16521,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 this@IMEService,
                 keyboardSkinId
             )
+        val currentPopupStyleSet = currentQwertyPopupViewStyleSet()
         if (isFloatingQwertyConfigured) {
             if (floatingQwertyAppliedVisualStyle != currentStyle) {
                 currentStyle.apply(qwertyView)
                 floatingQwertyAppliedVisualStyle = currentStyle
+            }
+            if (floatingQwertyAppliedPopupStyleSet != currentPopupStyleSet) {
+                qwertyView.applyPopupViewStyleSet(currentPopupStyleSet)
+                floatingQwertyAppliedPopupStyleSet = currentPopupStyleSet
             }
             return
         }
         configureQwertyView(qwertyView, mainView)
         isFloatingQwertyConfigured = true
         floatingQwertyAppliedVisualStyle = currentStyle
+        floatingQwertyAppliedPopupStyleSet = currentPopupStyleSet
     }
 
     /**
@@ -36818,6 +36829,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingKeyboardBinding = null
         isFloatingQwertyConfigured = false
         floatingQwertyAppliedVisualStyle = null
+        floatingQwertyAppliedPopupStyleSet = null
         closeConnection()
         scope.cancel()
         ioScope.cancel()

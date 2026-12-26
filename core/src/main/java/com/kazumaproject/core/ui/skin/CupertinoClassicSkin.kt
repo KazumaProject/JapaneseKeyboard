@@ -281,13 +281,17 @@ internal class ClassicKeyPreviewDrawable(
         canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
-        val r = 6f * density
         val edge = density.coerceAtLeast(1f)
         val capBottom = h * 0.68f
         val widthScale = if (referenceWidth > 0f) w / referenceWidth else 1f
         val scaledStemWidth = (stemWidth * widthScale).coerceAtMost(w)
         val left = (stemLeft * widthScale).coerceIn(0f, w - scaledStemWidth)
         val right = (left + scaledStemWidth).coerceAtMost(w)
+        val r = if (widthScale < 1f) {
+            min(6f * density * widthScale, min(scaledStemWidth / 2f, (h - capBottom) / 2f)).coerceAtLeast(1f)
+        } else {
+            6f * density
+        }
         val path = Path().apply {
             moveTo(r, edge)
             lineTo(w - r, edge)

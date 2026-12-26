@@ -185,4 +185,53 @@ class KeyboardSkinAppearanceTest {
         AppPreference.keyboardSkin = KeyboardSkinId.DEFAULT
         assertEquals(baseline, ImePreferencesSnapshot.from(AppPreference).withKeyboardSkinAppearance())
     }
+
+    @Test fun floatingQwertyRefreshesPopupStyleSetWhenThemeOrScaleChanges() {
+        val context = android.view.ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar,
+        )
+        val service = org.robolectric.Robolectric.buildService(IMEService::class.java).get().apply {
+            appPreference = AppPreference
+        }
+        val qwertyView = com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView(context)
+        val mainBinding = com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding.inflate(
+            android.view.LayoutInflater.from(context)
+        )
+        val skinField = IMEService::class.java.getDeclaredField("keyboardSkinId").apply { isAccessible = true }
+        val configuredField = IMEService::class.java.getDeclaredField("isFloatingQwertyConfigured").apply { isAccessible = true }
+        val ensureMethod = IMEService::class.java.getDeclaredMethod(
+            "ensureFloatingQwertyConfigured",
+            com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView::class.java,
+            com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding::class.java,
+        ).apply { isAccessible = true }
+        val previewStyleField = com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView::class.java
+            .getDeclaredField("keyPreviewPopupStyle").apply { isAccessible = true }
+        val variationStyleField = com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView::class.java
+            .getDeclaredField("variationPopupStyle").apply { isAccessible = true }
+
+        // Simulate already-configured floating QWERTY switching skin and popup scales.
+        configuredField.setBoolean(service, true)
+        AppPreference.qwerty_key_preview_popup_size_scale_percent = 148
+        AppPreference.qwerty_variation_popup_size_scale_percent = 132
+        skinField.set(service, KeyboardSkinId.FEVER)
+        ensureMethod.invoke(service, qwertyView, mainBinding)
+        assertEquals(148, (previewStyleField.get(qwertyView) as PopupViewStyle).sizeScalePercent)
+        assertEquals(132, (variationStyleField.get(qwertyView) as PopupViewStyle).sizeScalePercent)
+        assertEquals(KeyboardSkinId.FEVER, (previewStyleField.get(qwertyView) as PopupViewStyle).skinId)
+
+        // Switching to ISSEN keeps the configured popup scales while updating skin styling.
+        skinField.set(service, KeyboardSkinId.ISSEN)
+        ensureMethod.invoke(service, qwertyView, mainBinding)
+        assertEquals(148, (previewStyleField.get(qwertyView) as PopupViewStyle).sizeScalePercent)
+        assertEquals(132, (variationStyleField.get(qwertyView) as PopupViewStyle).sizeScalePercent)
+        assertEquals(KeyboardSkinId.DEFAULT, (previewStyleField.get(qwertyView) as PopupViewStyle).skinId)
+
+        // Updating scale without changing theme also refreshes floating QWERTY popup style.
+        AppPreference.qwerty_key_preview_popup_size_scale_percent = 74
+        AppPreference.qwerty_variation_popup_size_scale_percent = 82
+        ensureMethod.invoke(service, qwertyView, mainBinding)
+        assertEquals(74, (previewStyleField.get(qwertyView) as PopupViewStyle).sizeScalePercent)
+        assertEquals(82, (variationStyleField.get(qwertyView) as PopupViewStyle).sizeScalePercent)
+    }
 }

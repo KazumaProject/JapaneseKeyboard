@@ -270,6 +270,7 @@ class QwertyPopupTimingAndLeakTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h640dp-xxhdpi")
     fun cupertinoEdgeKeyPreviewClampsTopPaddingAt50PercentAndStaysWithinScreen() {
         for (skin in listOf(
             KeyboardSkinId.CUPERTINO_LIGHT,
@@ -298,6 +299,14 @@ class QwertyPopupTimingAndLeakTest {
                 val capRatio = if (skin == KeyboardSkinId.CUPERTINO_CLASSIC) 0.68f else 0.50f
                 val height = if (content.height > 0) content.height else popupMap(keyboard).values.first().height
                 assertTrue("${skin.name} $keyId topPadding fits inside cap", content.paddingTop <= (height * capRatio).toInt())
+                if (skin == KeyboardSkinId.CUPERTINO_CLASSIC && overlayMap(keyboard).isNotEmpty()) {
+                    val keyCenterX = key.left + key.width / 2
+                    val previewCenterX = content.left + content.width / 2
+                    assertTrue(
+                        "CLASSIC 50% $keyId should stay centered over key (keyCenter=$keyCenterX, previewCenter=$previewCenterX)",
+                        kotlin.math.abs(keyCenterX - previewCenterX) <= 4
+                    )
+                }
                 keyboard.dispatchTouchEvent(cancel)
                 down.recycle()
                 cancel.recycle()
@@ -305,6 +314,55 @@ class QwertyPopupTimingAndLeakTest {
             (keyboard.parent as ViewGroup).removeView(keyboard)
             assertTrue(overlayMap(keyboard).isEmpty())
             assertTrue(popupMap(keyboard).isEmpty())
+        }
+    }
+
+    @Test
+    fun variationPopupScalesAcrossAllSkinsAndCleansUpWithoutLeaks() {
+        val showVariation = QWERTYKeyboardView::class.java
+            .getDeclaredMethod("showVariationPopup", View::class.java, List::class.java)
+            .apply { isAccessible = true }
+        val variationPopupField = QWERTYKeyboardView::class.java
+            .getDeclaredField("variationPopup")
+            .apply { isAccessible = true }
+        val variationPopupViewField = QWERTYKeyboardView::class.java
+            .getDeclaredField("variationPopupView")
+            .apply { isAccessible = true }
+
+        for (skin in listOf(
+            KeyboardSkinId.DEFAULT,
+            KeyboardSkinId.FEVER,
+            KeyboardSkinId.ISSEN,
+            KeyboardSkinId.CUPERTINO_LIGHT,
+            KeyboardSkinId.CUPERTINO_DARK,
+            KeyboardSkinId.CUPERTINO_CLASSIC,
+        )) {
+            val keyboard = createAttachedKeyboard(topMarginPx = 600, skinId = skin)
+            val keyA = keyboard.findViewById<View>(R.id.key_a)
+
+            fun measureVariation(scalePercent: Int): Pair<Int, Int> {
+                keyboard.applyPopupViewStyleSet(
+                    QwertyPopupViewStyleSet(
+                        keyPreview = PopupViewStyle(scalePercent, 28f, skinId = skin),
+                        variation = PopupViewStyle(scalePercent, 28f, skinId = skin),
+                    )
+                )
+                showVariation.invoke(keyboard, keyA, listOf('à', 'á', 'â'))
+                val popup = variationPopupField.get(keyboard) as PopupWindow
+                return popup.width to popup.height
+            }
+
+            val (baseW, baseH) = measureVariation(100)
+            val (largeW, largeH) = measureVariation(150)
+            val (smallW, smallH) = measureVariation(50)
+            assertEquals("${skin.name} variation 150% width", (baseW * 1.5f).toInt(), largeW)
+            assertEquals("${skin.name} variation 150% height", (baseH * 1.5f).toInt(), largeH)
+            assertEquals("${skin.name} variation 50% width", (baseW * 0.5f).toInt(), smallW)
+            assertEquals("${skin.name} variation 50% height", (baseH * 0.5f).toInt(), smallH)
+
+            (keyboard.parent as ViewGroup).removeView(keyboard)
+            assertNull("${skin.name} variationPopup must be cleared on detach", variationPopupField.get(keyboard))
+            assertNull("${skin.name} variationPopupView must be cleared on detach", variationPopupViewField.get(keyboard))
         }
     }
 }

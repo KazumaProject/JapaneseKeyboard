@@ -168,6 +168,27 @@ class SkinPopupSizeScalingTest {
             }
             assertEquals(0, Color.alpha(classicBmp.getPixel(classicW / 8, classicH - 12)))
             assertTrue(Color.alpha(classicBmp.getPixel(classicW - 16, classicH - 12)) > 200)
+
+            // Compact 50% landscape Classic preview must draw cleanly without radius inversion.
+            val classicCompact = requireNotNull(classic.keyPreview(resources, 70, 52, 10, 1080, false))
+            val compactW = (classicCompact.width * 0.5f).toInt().coerceAtLeast(1)
+            val compactH = (classicCompact.height * 0.5f).toInt().coerceAtLeast(1)
+            val compactBmp = Bitmap.createBitmap(compactW, compactH, Bitmap.Config.ARGB_8888).also {
+                classicCompact.background.setBounds(0, 0, compactW, compactH)
+                classicCompact.background.draw(Canvas(it))
+            }
+            assertTrue(Color.alpha(compactBmp.getPixel(compactW / 2, compactH / 3)) > 200)
+
+            // Cupertino left-edge key 'Q' at 50% keeps its left-edge silhouette (stem flush left).
+            val leftPreview = requireNotNull(cupertino.keyPreview(resources, 90, 120, 4, 1080, false))
+            val leftW = (leftPreview.width * 0.5f).toInt().coerceAtLeast(1)
+            val leftH = (leftPreview.height * 0.5f).toInt().coerceAtLeast(1)
+            val leftBmp = Bitmap.createBitmap(leftW, leftH, Bitmap.Config.ARGB_8888).also {
+                leftPreview.background.setBounds(0, 0, leftW, leftH)
+                leftPreview.background.draw(Canvas(it))
+            }
+            assertTrue(Color.alpha(leftBmp.getPixel(leftW / 4, leftH - 6)) > 200)
+            assertEquals(0, Color.alpha(leftBmp.getPixel(leftW - leftW / 8, leftH - 6)))
         } finally {
             controller.pause().stop().destroy()
         }
