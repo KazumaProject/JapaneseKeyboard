@@ -19,6 +19,7 @@ add_library(converter_native SHARED
     bundle_native.cpp
     session_native.cpp
     system_ngram_native.cpp
+    zero_query_category.cpp
     converter_jni.cpp
 )
 
