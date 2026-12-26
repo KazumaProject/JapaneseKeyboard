@@ -1,1545 +1,18 @@
 {
-  "categories": [
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/character/yomi.dat.zip",
-        "app/src/main/assets/categories/character/tango.dat.zip",
-        "app/src/main/assets/categories/character/token.dat.zip"
-      ],
-      "id": "character",
-      "label": "架空キャラクター",
-      "recordCount": 6862
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/mythological_figure/yomi.dat.zip",
-        "app/src/main/assets/categories/mythological_figure/tango.dat.zip",
-        "app/src/main/assets/categories/mythological_figure/token.dat.zip"
-      ],
-      "id": "mythological_figure",
-      "label": "神話・伝承の存在",
-      "recordCount": 3436
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/place/yomi.dat.zip",
-        "app/src/main/assets/categories/place/tango.dat.zip",
-        "app/src/main/assets/categories/place/token.dat.zip"
-      ],
-      "id": "place",
-      "label": "地名",
-      "recordCount": 45095
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/address/yomi.dat.zip",
-        "app/src/main/assets/categories/address/tango.dat.zip",
-        "app/src/main/assets/categories/address/token.dat.zip"
-      ],
-      "id": "address",
-      "label": "住所",
-      "recordCount": 152880
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/station/yomi.dat.zip",
-        "app/src/main/assets/categories/station/tango.dat.zip",
-        "app/src/main/assets/categories/station/token.dat.zip"
-      ],
-      "id": "station",
-      "label": "駅・停留所",
-      "recordCount": 12763
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/religious/shrine/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/religious/shrine/tango.dat.zip",
-        "app/src/main/assets/categories/facility/religious/shrine/token.dat.zip"
-      ],
-      "id": "facility/religious/shrine",
-      "label": "神社・神宮",
-      "recordCount": 3824
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/religious/temple/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/religious/temple/tango.dat.zip",
-        "app/src/main/assets/categories/facility/religious/temple/token.dat.zip"
-      ],
-      "id": "facility/religious/temple",
-      "label": "寺院",
-      "recordCount": 4004
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/religious/church/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/religious/church/tango.dat.zip",
-        "app/src/main/assets/categories/facility/religious/church/token.dat.zip"
-      ],
-      "id": "facility/religious/church",
-      "label": "教会・礼拝堂",
-      "recordCount": 368
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/religious/monastery/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/religious/monastery/tango.dat.zip",
-        "app/src/main/assets/categories/facility/religious/monastery/token.dat.zip"
-      ],
-      "id": "facility/religious/monastery",
-      "label": "修道院・宗教共同体施設",
-      "recordCount": 22
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/education/school/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/education/school/tango.dat.zip",
-        "app/src/main/assets/categories/facility/education/school/token.dat.zip"
-      ],
-      "id": "facility/education/school",
-      "label": "学校",
-      "recordCount": 603
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/education/preschool/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/education/preschool/tango.dat.zip",
-        "app/src/main/assets/categories/facility/education/preschool/token.dat.zip"
-      ],
-      "id": "facility/education/preschool",
-      "label": "保育・幼児教育施設",
-      "recordCount": 94
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/education/university/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/education/university/tango.dat.zip",
-        "app/src/main/assets/categories/facility/education/university/token.dat.zip"
-      ],
-      "id": "facility/education/university",
-      "label": "大学・高等教育施設",
-      "recordCount": 63
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/education/research/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/education/research/tango.dat.zip",
-        "app/src/main/assets/categories/facility/education/research/token.dat.zip"
-      ],
-      "id": "facility/education/research",
-      "label": "研究施設",
-      "recordCount": 80
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/healthcare/hospital/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/healthcare/hospital/tango.dat.zip",
-        "app/src/main/assets/categories/facility/healthcare/hospital/token.dat.zip"
-      ],
-      "id": "facility/healthcare/hospital",
-      "label": "病院",
-      "recordCount": 1013
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/healthcare/clinic/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/healthcare/clinic/tango.dat.zip",
-        "app/src/main/assets/categories/facility/healthcare/clinic/token.dat.zip"
-      ],
-      "id": "facility/healthcare/clinic",
-      "label": "診療所・専門医療施設",
-      "recordCount": 59
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/healthcare/care/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/healthcare/care/tango.dat.zip",
-        "app/src/main/assets/categories/facility/healthcare/care/token.dat.zip"
-      ],
-      "id": "facility/healthcare/care",
-      "label": "介護・福祉施設",
-      "recordCount": 95
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/public/government/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/public/government/tango.dat.zip",
-        "app/src/main/assets/categories/facility/public/government/token.dat.zip"
-      ],
-      "id": "facility/public/government",
-      "label": "官公庁・行政窓口",
-      "recordCount": 541
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/public/police_fire/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/public/police_fire/tango.dat.zip",
-        "app/src/main/assets/categories/facility/public/police_fire/token.dat.zip"
-      ],
-      "id": "facility/public/police_fire",
-      "label": "警察・消防・防災",
-      "recordCount": 1299
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/public/judicial/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/public/judicial/tango.dat.zip",
-        "app/src/main/assets/categories/facility/public/judicial/token.dat.zip"
-      ],
-      "id": "facility/public/judicial",
-      "label": "司法・矯正施設",
-      "recordCount": 137
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/public/postal/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/public/postal/tango.dat.zip",
-        "app/src/main/assets/categories/facility/public/postal/token.dat.zip"
-      ],
-      "id": "facility/public/postal",
-      "label": "郵便施設",
-      "recordCount": 1626
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/cultural/museum/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/cultural/museum/tango.dat.zip",
-        "app/src/main/assets/categories/facility/cultural/museum/token.dat.zip"
-      ],
-      "id": "facility/cultural/museum",
-      "label": "博物館・資料館",
-      "recordCount": 1194
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/cultural/art_museum/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/cultural/art_museum/tango.dat.zip",
-        "app/src/main/assets/categories/facility/cultural/art_museum/token.dat.zip"
-      ],
-      "id": "facility/cultural/art_museum",
-      "label": "美術館・ギャラリー",
-      "recordCount": 382
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/cultural/library/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/cultural/library/tango.dat.zip",
-        "app/src/main/assets/categories/facility/cultural/library/token.dat.zip"
-      ],
-      "id": "facility/cultural/library",
-      "label": "図書館・文書館",
-      "recordCount": 753
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/cultural/memorial/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/cultural/memorial/tango.dat.zip",
-        "app/src/main/assets/categories/facility/cultural/memorial/token.dat.zip"
-      ],
-      "id": "facility/cultural/memorial",
-      "label": "記念館・文化会館",
-      "recordCount": 1184
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/entertainment/theater/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/entertainment/theater/tango.dat.zip",
-        "app/src/main/assets/categories/facility/entertainment/theater/token.dat.zip"
-      ],
-      "id": "facility/entertainment/theater",
-      "label": "劇場・演芸場",
-      "recordCount": 417
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/entertainment/cinema/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/entertainment/cinema/tango.dat.zip",
-        "app/src/main/assets/categories/facility/entertainment/cinema/token.dat.zip"
-      ],
-      "id": "facility/entertainment/cinema",
-      "label": "映画館",
-      "recordCount": 149
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/entertainment/live_venue/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/entertainment/live_venue/tango.dat.zip",
-        "app/src/main/assets/categories/facility/entertainment/live_venue/token.dat.zip"
-      ],
-      "id": "facility/entertainment/live_venue",
-      "label": "ライブ・興行会場",
-      "recordCount": 149
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/entertainment/amusement/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/entertainment/amusement/tango.dat.zip",
-        "app/src/main/assets/categories/facility/entertainment/amusement/token.dat.zip"
-      ],
-      "id": "facility/entertainment/amusement",
-      "label": "遊園地・娯楽施設",
-      "recordCount": 142
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/sports/stadium/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/sports/stadium/tango.dat.zip",
-        "app/src/main/assets/categories/facility/sports/stadium/token.dat.zip"
-      ],
-      "id": "facility/sports/stadium",
-      "label": "球場・競技場",
-      "recordCount": 626
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/sports/gymnasium/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/sports/gymnasium/tango.dat.zip",
-        "app/src/main/assets/categories/facility/sports/gymnasium/token.dat.zip"
-      ],
-      "id": "facility/sports/gymnasium",
-      "label": "体育館・運動施設",
-      "recordCount": 452
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/sports/golf/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/sports/golf/tango.dat.zip",
-        "app/src/main/assets/categories/facility/sports/golf/token.dat.zip"
-      ],
-      "id": "facility/sports/golf",
-      "label": "ゴルフ場",
-      "recordCount": 47
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/sports/ski/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/sports/ski/tango.dat.zip",
-        "app/src/main/assets/categories/facility/sports/ski/token.dat.zip"
-      ],
-      "id": "facility/sports/ski",
-      "label": "スキー場・雪上競技施設",
-      "recordCount": 192
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/sports/aquatic/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/sports/aquatic/tango.dat.zip",
-        "app/src/main/assets/categories/facility/sports/aquatic/token.dat.zip"
-      ],
-      "id": "facility/sports/aquatic",
-      "label": "プール・水上スポーツ施設",
-      "recordCount": 11
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/commercial/shopping/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/commercial/shopping/tango.dat.zip",
-        "app/src/main/assets/categories/facility/commercial/shopping/token.dat.zip"
-      ],
-      "id": "facility/commercial/shopping",
-      "label": "商業施設・百貨店",
-      "recordCount": 1306
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/commercial/restaurant/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/commercial/restaurant/tango.dat.zip",
-        "app/src/main/assets/categories/facility/commercial/restaurant/token.dat.zip"
-      ],
-      "id": "facility/commercial/restaurant",
-      "label": "飲食店",
-      "recordCount": 542
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/commercial/market/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/commercial/market/tango.dat.zip",
-        "app/src/main/assets/categories/facility/commercial/market/token.dat.zip"
-      ],
-      "id": "facility/commercial/market",
-      "label": "市場・商店",
-      "recordCount": 158
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/hospitality/hotel/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/hospitality/hotel/tango.dat.zip",
-        "app/src/main/assets/categories/facility/hospitality/hotel/token.dat.zip"
-      ],
-      "id": "facility/hospitality/hotel",
-      "label": "ホテル・宿泊施設",
-      "recordCount": 803
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/hospitality/inn/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/hospitality/inn/tango.dat.zip",
-        "app/src/main/assets/categories/facility/hospitality/inn/token.dat.zip"
-      ],
-      "id": "facility/hospitality/inn",
-      "label": "旅館・民宿",
-      "recordCount": 118
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/hospitality/hot_spring/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/hospitality/hot_spring/tango.dat.zip",
-        "app/src/main/assets/categories/facility/hospitality/hot_spring/token.dat.zip"
-      ],
-      "id": "facility/hospitality/hot_spring",
-      "label": "温泉・入浴施設",
-      "recordCount": 638
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/transport/airport/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/transport/airport/tango.dat.zip",
-        "app/src/main/assets/categories/facility/transport/airport/token.dat.zip"
-      ],
-      "id": "facility/transport/airport",
-      "label": "空港・航空施設",
-      "recordCount": 463
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/transport/harbor/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/transport/harbor/tango.dat.zip",
-        "app/src/main/assets/categories/facility/transport/harbor/token.dat.zip"
-      ],
-      "id": "facility/transport/harbor",
-      "label": "港湾・船舶施設",
-      "recordCount": 704
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/transport/railway_facility/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/transport/railway_facility/tango.dat.zip",
-        "app/src/main/assets/categories/facility/transport/railway_facility/token.dat.zip"
-      ],
-      "id": "facility/transport/railway_facility",
-      "label": "鉄道設備",
-      "recordCount": 550
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/transport/road_facility/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/transport/road_facility/tango.dat.zip",
-        "app/src/main/assets/categories/facility/transport/road_facility/token.dat.zip"
-      ],
-      "id": "facility/transport/road_facility",
-      "label": "道路・自動車交通施設",
-      "recordCount": 1638
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/transport/parking/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/transport/parking/tango.dat.zip",
-        "app/src/main/assets/categories/facility/transport/parking/token.dat.zip"
-      ],
-      "id": "facility/transport/parking",
-      "label": "駐車・車庫施設",
-      "recordCount": 6
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/infrastructure/bridge/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/infrastructure/bridge/tango.dat.zip",
-        "app/src/main/assets/categories/facility/infrastructure/bridge/token.dat.zip"
-      ],
-      "id": "facility/infrastructure/bridge",
-      "label": "橋梁",
-      "recordCount": 1469
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/infrastructure/tunnel/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/infrastructure/tunnel/tango.dat.zip",
-        "app/src/main/assets/categories/facility/infrastructure/tunnel/token.dat.zip"
-      ],
-      "id": "facility/infrastructure/tunnel",
-      "label": "トンネル",
-      "recordCount": 371
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/infrastructure/dam/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/infrastructure/dam/tango.dat.zip",
-        "app/src/main/assets/categories/facility/infrastructure/dam/token.dat.zip"
-      ],
-      "id": "facility/infrastructure/dam",
-      "label": "ダム・堰",
-      "recordCount": 93
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/infrastructure/water_control/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/infrastructure/water_control/tango.dat.zip",
-        "app/src/main/assets/categories/facility/infrastructure/water_control/token.dat.zip"
-      ],
-      "id": "facility/infrastructure/water_control",
-      "label": "水門・水路・治水設備",
-      "recordCount": 107
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/industrial/factory/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/industrial/factory/tango.dat.zip",
-        "app/src/main/assets/categories/facility/industrial/factory/token.dat.zip"
-      ],
-      "id": "facility/industrial/factory",
-      "label": "工場・製造施設",
-      "recordCount": 391
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/industrial/power/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/industrial/power/tango.dat.zip",
-        "app/src/main/assets/categories/facility/industrial/power/token.dat.zip"
-      ],
-      "id": "facility/industrial/power",
-      "label": "発電・エネルギー施設",
-      "recordCount": 432
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/industrial/logistics/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/industrial/logistics/tango.dat.zip",
-        "app/src/main/assets/categories/facility/industrial/logistics/token.dat.zip"
-      ],
-      "id": "facility/industrial/logistics",
-      "label": "物流・倉庫施設",
-      "recordCount": 97
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/industrial/communications/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/industrial/communications/tango.dat.zip",
-        "app/src/main/assets/categories/facility/industrial/communications/token.dat.zip"
-      ],
-      "id": "facility/industrial/communications",
-      "label": "通信設備",
-      "recordCount": 517
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/recreation/park_garden/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/recreation/park_garden/tango.dat.zip",
-        "app/src/main/assets/categories/facility/recreation/park_garden/token.dat.zip"
-      ],
-      "id": "facility/recreation/park_garden",
-      "label": "公園・庭園",
-      "recordCount": 1571
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/recreation/zoo_aquarium/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/recreation/zoo_aquarium/tango.dat.zip",
-        "app/src/main/assets/categories/facility/recreation/zoo_aquarium/token.dat.zip"
-      ],
-      "id": "facility/recreation/zoo_aquarium",
-      "label": "動物園・水族館",
-      "recordCount": 155
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/recreation/outdoor_nature/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/recreation/outdoor_nature/tango.dat.zip",
-        "app/src/main/assets/categories/facility/recreation/outdoor_nature/token.dat.zip"
-      ],
-      "id": "facility/recreation/outdoor_nature",
-      "label": "自然体験・レジャー施設",
-      "recordCount": 238
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/heritage/castle/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/heritage/castle/tango.dat.zip",
-        "app/src/main/assets/categories/facility/heritage/castle/token.dat.zip"
-      ],
-      "id": "facility/heritage/castle",
-      "label": "城郭・宮殿",
-      "recordCount": 1528
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/heritage/archaeological_site/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/heritage/archaeological_site/tango.dat.zip",
-        "app/src/main/assets/categories/facility/heritage/archaeological_site/token.dat.zip"
-      ],
-      "id": "facility/heritage/archaeological_site",
-      "label": "古墳・遺跡",
-      "recordCount": 232
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/heritage/historic_residence/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/heritage/historic_residence/tango.dat.zip",
-        "app/src/main/assets/categories/facility/heritage/historic_residence/token.dat.zip"
-      ],
-      "id": "facility/heritage/historic_residence",
-      "label": "歴史的住宅・邸宅",
-      "recordCount": 504
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/residential/housing_complex/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/residential/housing_complex/tango.dat.zip",
-        "app/src/main/assets/categories/facility/residential/housing_complex/token.dat.zip"
-      ],
-      "id": "facility/residential/housing_complex",
-      "label": "団地・住宅群",
-      "recordCount": 120
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/residential/condominium/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/residential/condominium/tango.dat.zip",
-        "app/src/main/assets/categories/facility/residential/condominium/token.dat.zip"
-      ],
-      "id": "facility/residential/condominium",
-      "label": "マンション・集合住宅",
-      "recordCount": 409
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/residential/mixed_use_building/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/residential/mixed_use_building/tango.dat.zip",
-        "app/src/main/assets/categories/facility/residential/mixed_use_building/token.dat.zip"
-      ],
-      "id": "facility/residential/mixed_use_building",
-      "label": "複合建築物",
-      "recordCount": 103
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/military/base/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/military/base/tango.dat.zip",
-        "app/src/main/assets/categories/facility/military/base/token.dat.zip"
-      ],
-      "id": "facility/military/base",
-      "label": "基地・駐屯地",
-      "recordCount": 348
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/military/garrison/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/military/garrison/tango.dat.zip",
-        "app/src/main/assets/categories/facility/military/garrison/token.dat.zip"
-      ],
-      "id": "facility/military/garrison",
-      "label": "兵営・防衛拠点",
-      "recordCount": 16
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/facility/military/training_ground/yomi.dat.zip",
-        "app/src/main/assets/categories/facility/military/training_ground/tango.dat.zip",
-        "app/src/main/assets/categories/facility/military/training_ground/token.dat.zip"
-      ],
-      "id": "facility/military/training_ground",
-      "label": "演習・訓練施設",
-      "recordCount": 40
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/transport_route/yomi.dat.zip",
-        "app/src/main/assets/categories/transport_route/tango.dat.zip",
-        "app/src/main/assets/categories/transport_route/token.dat.zip"
-      ],
-      "id": "transport_route",
-      "label": "交通路線",
-      "recordCount": 4230
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/organization/yomi.dat.zip",
-        "app/src/main/assets/categories/organization/tango.dat.zip",
-        "app/src/main/assets/categories/organization/token.dat.zip"
-      ],
-      "id": "organization",
-      "label": "組織",
-      "recordCount": 47555
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/lineage/yomi.dat.zip",
-        "app/src/main/assets/categories/lineage/tango.dat.zip",
-        "app/src/main/assets/categories/lineage/token.dat.zip"
-      ],
-      "id": "lineage",
-      "label": "家系・氏族",
-      "recordCount": 2019
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/product/yomi.dat.zip",
-        "app/src/main/assets/categories/product/tango.dat.zip",
-        "app/src/main/assets/categories/product/token.dat.zip"
-      ],
-      "id": "product",
-      "label": "商品・サービス",
-      "recordCount": 10241
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/vehicle/yomi.dat.zip",
-        "app/src/main/assets/categories/vehicle/tango.dat.zip",
-        "app/src/main/assets/categories/vehicle/token.dat.zip"
-      ],
-      "id": "vehicle",
-      "label": "車両・船舶",
-      "recordCount": 2584
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/event/occasion/organized_event/yomi.dat.zip",
-        "app/src/main/assets/categories/event/occasion/organized_event/tango.dat.zip",
-        "app/src/main/assets/categories/event/occasion/organized_event/token.dat.zip"
-      ],
-      "id": "event/occasion/organized_event",
-      "label": "催し・行事",
-      "recordCount": 4412
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/event/occasion/observance/yomi.dat.zip",
-        "app/src/main/assets/categories/event/occasion/observance/tango.dat.zip",
-        "app/src/main/assets/categories/event/occasion/observance/token.dat.zip"
-      ],
-      "id": "event/occasion/observance",
-      "label": "記念日・啓発日",
-      "recordCount": 901
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/event/occasion/exam_qualification/yomi.dat.zip",
-        "app/src/main/assets/categories/event/occasion/exam_qualification/tango.dat.zip",
-        "app/src/main/assets/categories/event/occasion/exam_qualification/token.dat.zip"
-      ],
-      "id": "event/occasion/exam_qualification",
-      "label": "試験・検定",
-      "recordCount": 182
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/event/incident/natural_disaster/yomi.dat.zip",
-        "app/src/main/assets/categories/event/incident/natural_disaster/tango.dat.zip",
-        "app/src/main/assets/categories/event/incident/natural_disaster/token.dat.zip"
-      ],
-      "id": "event/incident/natural_disaster",
-      "label": "自然災害",
-      "recordCount": 482
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/event/incident/social_issue_litigation/yomi.dat.zip",
-        "app/src/main/assets/categories/event/incident/social_issue_litigation/tango.dat.zip",
-        "app/src/main/assets/categories/event/incident/social_issue_litigation/token.dat.zip"
-      ],
-      "id": "event/incident/social_issue_litigation",
-      "label": "社会問題・騒動・訴訟",
-      "recordCount": 783
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/event/history/conflict/yomi.dat.zip",
-        "app/src/main/assets/categories/event/history/conflict/tango.dat.zip",
-        "app/src/main/assets/categories/event/history/conflict/token.dat.zip"
-      ],
-      "id": "event/history/conflict",
-      "label": "歴史的紛争・政変",
-      "recordCount": 1762
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/award/yomi.dat.zip",
-        "app/src/main/assets/categories/award/tango.dat.zip",
-        "app/src/main/assets/categories/award/token.dat.zip"
-      ],
-      "id": "award",
-      "label": "賞",
-      "recordCount": 1163
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/agreement/yomi.dat.zip",
-        "app/src/main/assets/categories/agreement/tango.dat.zip",
-        "app/src/main/assets/categories/agreement/token.dat.zip"
-      ],
-      "id": "agreement",
-      "label": "条約・協定",
-      "recordCount": 426
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/initiative/yomi.dat.zip",
-        "app/src/main/assets/categories/initiative/tango.dat.zip",
-        "app/src/main/assets/categories/initiative/token.dat.zip"
-      ],
-      "id": "initiative",
-      "label": "事業・キャンペーン",
-      "recordCount": 1063
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/general/products_daily_goods/yomi.dat.zip",
-        "app/src/main/assets/categories/term/general/products_daily_goods/tango.dat.zip",
-        "app/src/main/assets/categories/term/general/products_daily_goods/token.dat.zip"
-      ],
-      "id": "term/general/products_daily_goods",
-      "label": "商品・日用品（一般名称）",
-      "recordCount": 1158
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/general/food_drink_cooking/yomi.dat.zip",
-        "app/src/main/assets/categories/term/general/food_drink_cooking/tango.dat.zip",
-        "app/src/main/assets/categories/term/general/food_drink_cooking/token.dat.zip"
-      ],
-      "id": "term/general/food_drink_cooking",
-      "label": "食品・飲料・料理",
-      "recordCount": 4080
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/general/internet_slang_culture/yomi.dat.zip",
-        "app/src/main/assets/categories/term/general/internet_slang_culture/tango.dat.zip",
-        "app/src/main/assets/categories/term/general/internet_slang_culture/token.dat.zip"
-      ],
-      "id": "term/general/internet_slang_culture",
-      "label": "ネットスラング・ネット文化",
-      "recordCount": 581
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/general/neologisms_trends_youth_language/yomi.dat.zip",
-        "app/src/main/assets/categories/term/general/neologisms_trends_youth_language/tango.dat.zip",
-        "app/src/main/assets/categories/term/general/neologisms_trends_youth_language/token.dat.zip"
-      ],
-      "id": "term/general/neologisms_trends_youth_language",
-      "label": "新語・流行語・若者言葉",
-      "recordCount": 497
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/general/other_general/yomi.dat.zip",
-        "app/src/main/assets/categories/term/general/other_general/tango.dat.zip",
-        "app/src/main/assets/categories/term/general/other_general/token.dat.zip"
-      ],
-      "id": "term/general/other_general",
-      "label": "その他の一般語",
-      "recordCount": 20499
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/specialist/information_communications/yomi.dat.zip",
-        "app/src/main/assets/categories/term/specialist/information_communications/tango.dat.zip",
-        "app/src/main/assets/categories/term/specialist/information_communications/token.dat.zip"
-      ],
-      "id": "term/specialist/information_communications",
-      "label": "情報・通信",
-      "recordCount": 6100
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/specialist/mathematics_physics/yomi.dat.zip",
-        "app/src/main/assets/categories/term/specialist/mathematics_physics/tango.dat.zip",
-        "app/src/main/assets/categories/term/specialist/mathematics_physics/token.dat.zip"
-      ],
-      "id": "term/specialist/mathematics_physics",
-      "label": "数学・物理",
-      "recordCount": 4177
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/yomi.dat.zip",
-        "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/tango.dat.zip",
-        "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/token.dat.zip"
-      ],
-      "id": "term/specialist/chemistry_life_sciences",
-      "label": "化学・生命科学",
-      "recordCount": 27584
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/specialist/engineering_technology/yomi.dat.zip",
-        "app/src/main/assets/categories/term/specialist/engineering_technology/tango.dat.zip",
-        "app/src/main/assets/categories/term/specialist/engineering_technology/token.dat.zip"
-      ],
-      "id": "term/specialist/engineering_technology",
-      "label": "工学・技術",
-      "recordCount": 3525
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/specialist/earth_environment_resources/yomi.dat.zip",
-        "app/src/main/assets/categories/term/specialist/earth_environment_resources/tango.dat.zip",
-        "app/src/main/assets/categories/term/specialist/earth_environment_resources/token.dat.zip"
-      ],
-      "id": "term/specialist/earth_environment_resources",
-      "label": "地球・環境・資源",
-      "recordCount": 2121
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/specialist/economics_management/yomi.dat.zip",
-        "app/src/main/assets/categories/term/specialist/economics_management/tango.dat.zip",
-        "app/src/main/assets/categories/term/specialist/economics_management/token.dat.zip"
-      ],
-      "id": "term/specialist/economics_management",
-      "label": "経済・経営",
-      "recordCount": 5918
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/specialist/law_politics/yomi.dat.zip",
-        "app/src/main/assets/categories/term/specialist/law_politics/tango.dat.zip",
-        "app/src/main/assets/categories/term/specialist/law_politics/token.dat.zip"
-      ],
-      "id": "term/specialist/law_politics",
-      "label": "法律・政治",
-      "recordCount": 5733
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/specialist/humanities_social_sciences/yomi.dat.zip",
-        "app/src/main/assets/categories/term/specialist/humanities_social_sciences/tango.dat.zip",
-        "app/src/main/assets/categories/term/specialist/humanities_social_sciences/token.dat.zip"
-      ],
-      "id": "term/specialist/humanities_social_sciences",
-      "label": "人文・社会科学",
-      "recordCount": 17914
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/specialist/culture_arts_sports/yomi.dat.zip",
-        "app/src/main/assets/categories/term/specialist/culture_arts_sports/tango.dat.zip",
-        "app/src/main/assets/categories/term/specialist/culture_arts_sports/token.dat.zip"
-      ],
-      "id": "term/specialist/culture_arts_sports",
-      "label": "文化・芸術・スポーツ",
-      "recordCount": 5416
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/term/specialist/transport_safety_defense/yomi.dat.zip",
-        "app/src/main/assets/categories/term/specialist/transport_safety_defense/tango.dat.zip",
-        "app/src/main/assets/categories/term/specialist/transport_safety_defense/token.dat.zip"
-      ],
-      "id": "term/specialist/transport_safety_defense",
-      "label": "交通・安全・防衛",
-      "recordCount": 4064
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/work_franchise/yomi.dat.zip",
-        "app/src/main/assets/categories/work_franchise/tango.dat.zip",
-        "app/src/main/assets/categories/work_franchise/token.dat.zip"
-      ],
-      "id": "work_franchise",
-      "label": "作品シリーズ",
-      "recordCount": 851
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/work_manga/yomi.dat.zip",
-        "app/src/main/assets/categories/work_manga/tango.dat.zip",
-        "app/src/main/assets/categories/work_manga/token.dat.zip"
-      ],
-      "id": "work_manga",
-      "label": "漫画作品",
-      "recordCount": 5119
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/work_anime/yomi.dat.zip",
-        "app/src/main/assets/categories/work_anime/tango.dat.zip",
-        "app/src/main/assets/categories/work_anime/token.dat.zip"
-      ],
-      "id": "work_anime",
-      "label": "アニメ作品",
-      "recordCount": 1098
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/media_demographic/audience/shonen/yomi.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/shonen/tango.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/shonen/token.dat.zip"
-      ],
-      "id": "media_demographic/audience/shonen",
-      "label": "少年向け",
-      "recordCount": 4138
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/media_demographic/audience/seinen/yomi.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/seinen/tango.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/seinen/token.dat.zip"
-      ],
-      "id": "media_demographic/audience/seinen",
-      "label": "青年向け",
-      "recordCount": 1747
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/media_demographic/audience/shojo/yomi.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/shojo/tango.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/shojo/token.dat.zip"
-      ],
-      "id": "media_demographic/audience/shojo",
-      "label": "少女向け",
-      "recordCount": 829
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/media_demographic/audience/josei/yomi.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/josei/tango.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/josei/token.dat.zip"
-      ],
-      "id": "media_demographic/audience/josei",
-      "label": "女性向け（Josei）",
-      "recordCount": 358
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/media_demographic/audience/kids/yomi.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/kids/tango.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/kids/token.dat.zip"
-      ],
-      "id": "media_demographic/audience/kids",
-      "label": "子ども向け（Kids）",
-      "recordCount": 551
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/media_demographic/audience/mixed/yomi.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/mixed/tango.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/mixed/token.dat.zip"
-      ],
-      "id": "media_demographic/audience/mixed",
-      "label": "複数対象層",
-      "recordCount": 0
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/media_demographic/audience/unspecified/yomi.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/unspecified/tango.dat.zip",
-        "app/src/main/assets/categories/media_demographic/audience/unspecified/token.dat.zip"
-      ],
-      "id": "media_demographic/audience/unspecified",
-      "label": "対象層の指定なし・一般向け",
-      "recordCount": 5114
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/media_demographic/resolution/source_unverified/yomi.dat.zip",
-        "app/src/main/assets/categories/media_demographic/resolution/source_unverified/tango.dat.zip",
-        "app/src/main/assets/categories/media_demographic/resolution/source_unverified/token.dat.zip"
-      ],
-      "id": "media_demographic/resolution/source_unverified",
-      "label": "出典未確認・対象層未確定",
-      "recordCount": 0
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/work_film/yomi.dat.zip",
-        "app/src/main/assets/categories/work_film/tango.dat.zip",
-        "app/src/main/assets/categories/work_film/token.dat.zip"
-      ],
-      "id": "work_film",
-      "label": "映画作品",
-      "recordCount": 6509
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/work_program/yomi.dat.zip",
-        "app/src/main/assets/categories/work_program/tango.dat.zip",
-        "app/src/main/assets/categories/work_program/token.dat.zip"
-      ],
-      "id": "work_program",
-      "label": "番組",
-      "recordCount": 9320
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/work_book/yomi.dat.zip",
-        "app/src/main/assets/categories/work_book/tango.dat.zip",
-        "app/src/main/assets/categories/work_book/token.dat.zip"
-      ],
-      "id": "work_book",
-      "label": "書籍作品",
-      "recordCount": 7664
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/work_game/yomi.dat.zip",
-        "app/src/main/assets/categories/work_game/tango.dat.zip",
-        "app/src/main/assets/categories/work_game/token.dat.zip"
-      ],
-      "id": "work_game",
-      "label": "ゲーム作品",
-      "recordCount": 3188
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/work_music/yomi.dat.zip",
-        "app/src/main/assets/categories/work_music/tango.dat.zip",
-        "app/src/main/assets/categories/work_music/token.dat.zip"
-      ],
-      "id": "work_music",
-      "label": "音楽作品",
-      "recordCount": 10358
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/work_stage/yomi.dat.zip",
-        "app/src/main/assets/categories/work_stage/tango.dat.zip",
-        "app/src/main/assets/categories/work_stage/token.dat.zip"
-      ],
-      "id": "work_stage",
-      "label": "舞台作品",
-      "recordCount": 571
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/work_periodical/yomi.dat.zip",
-        "app/src/main/assets/categories/work_periodical/tango.dat.zip",
-        "app/src/main/assets/categories/work_periodical/token.dat.zip"
-      ],
-      "id": "work_periodical",
-      "label": "定期刊行物",
-      "recordCount": 1811
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/work_other/yomi.dat.zip",
-        "app/src/main/assets/categories/work_other/tango.dat.zip",
-        "app/src/main/assets/categories/work_other/token.dat.zip"
-      ],
-      "id": "work_other",
-      "label": "媒体未特定の作品・美術作品",
-      "recordCount": 2689
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/kampo/yomi.dat.zip",
-        "app/src/main/assets/categories/kampo/tango.dat.zip",
-        "app/src/main/assets/categories/kampo/token.dat.zip"
-      ],
-      "id": "kampo",
-      "label": "漢方・生薬",
-      "recordCount": 434
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/medical/yomi.dat.zip",
-        "app/src/main/assets/categories/medical/tango.dat.zip",
-        "app/src/main/assets/categories/medical/token.dat.zip"
-      ],
-      "id": "medical",
-      "label": "医療",
-      "recordCount": 92683
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/surname_origin_unconfirmed/yomi.dat.zip",
-        "app/src/main/assets/categories/person/surname_origin_unconfirmed/tango.dat.zip",
-        "app/src/main/assets/categories/person/surname_origin_unconfirmed/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/surname_origin_unconfirmed",
-      "label": "姓・名字（由来未確認）",
-      "parentCategoryId": "person",
-      "recordCount": 23814,
-      "uniquePairs": 23677
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/given_name_origin_unconfirmed/yomi.dat.zip",
-        "app/src/main/assets/categories/person/given_name_origin_unconfirmed/tango.dat.zip",
-        "app/src/main/assets/categories/person/given_name_origin_unconfirmed/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/given_name_origin_unconfirmed",
-      "label": "名・下の名前（由来未確認）",
-      "parentCategoryId": "person",
-      "recordCount": 4245,
-      "uniquePairs": 4206
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/personal_name_origin_unconfirmed/yomi.dat.zip",
-        "app/src/main/assets/categories/person/personal_name_origin_unconfirmed/tango.dat.zip",
-        "app/src/main/assets/categories/person/personal_name_origin_unconfirmed/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/personal_name_origin_unconfirmed",
-      "label": "人名・姓名（由来未確認）",
-      "parentCategoryId": "person",
-      "recordCount": 91915,
-      "uniquePairs": 91162
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/actor/yomi.dat.zip",
-        "app/src/main/assets/categories/person/actor/tango.dat.zip",
-        "app/src/main/assets/categories/person/actor/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/actor",
-      "label": "俳優",
-      "parentCategoryId": "person",
-      "recordCount": 6487,
-      "uniquePairs": 6435
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/voice_actor/yomi.dat.zip",
-        "app/src/main/assets/categories/person/voice_actor/tango.dat.zip",
-        "app/src/main/assets/categories/person/voice_actor/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/voice_actor",
-      "label": "声優",
-      "parentCategoryId": "person",
-      "recordCount": 662,
-      "uniquePairs": 655
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/musician/yomi.dat.zip",
-        "app/src/main/assets/categories/person/musician/tango.dat.zip",
-        "app/src/main/assets/categories/person/musician/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/musician",
-      "label": "歌手・音楽家",
-      "parentCategoryId": "person",
-      "recordCount": 1258,
-      "uniquePairs": 1256
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/idol/yomi.dat.zip",
-        "app/src/main/assets/categories/person/idol/tango.dat.zip",
-        "app/src/main/assets/categories/person/idol/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/idol",
-      "label": "アイドル",
-      "parentCategoryId": "person",
-      "recordCount": 156,
-      "uniquePairs": 155
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/comedian/yomi.dat.zip",
-        "app/src/main/assets/categories/person/comedian/tango.dat.zip",
-        "app/src/main/assets/categories/person/comedian/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/comedian",
-      "label": "お笑い芸人",
-      "parentCategoryId": "person",
-      "recordCount": 1749,
-      "uniquePairs": 1747
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/broadcaster/yomi.dat.zip",
-        "app/src/main/assets/categories/person/broadcaster/tango.dat.zip",
-        "app/src/main/assets/categories/person/broadcaster/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/broadcaster",
-      "label": "タレント・モデル・放送・報道",
-      "parentCategoryId": "person",
-      "recordCount": 1518,
-      "uniquePairs": 1515
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/online_creator/yomi.dat.zip",
-        "app/src/main/assets/categories/person/online_creator/tango.dat.zip",
-        "app/src/main/assets/categories/person/online_creator/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/online_creator",
-      "label": "配信者・動画投稿者",
-      "parentCategoryId": "person",
-      "recordCount": 136,
-      "uniquePairs": 134
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/sports/yomi.dat.zip",
-        "app/src/main/assets/categories/person/sports/tango.dat.zip",
-        "app/src/main/assets/categories/person/sports/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/sports",
-      "label": "スポーツ関係者",
-      "parentCategoryId": "person",
-      "recordCount": 7804,
-      "uniquePairs": 7791
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/competitive_games/yomi.dat.zip",
-        "app/src/main/assets/categories/person/competitive_games/tango.dat.zip",
-        "app/src/main/assets/categories/person/competitive_games/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/competitive_games",
-      "label": "棋士・競技ゲーム選手",
-      "parentCategoryId": "person",
-      "recordCount": 1184,
-      "uniquePairs": 1184
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/writer/yomi.dat.zip",
-        "app/src/main/assets/categories/person/writer/tango.dat.zip",
-        "app/src/main/assets/categories/person/writer/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/writer",
-      "label": "作家・文筆家",
-      "parentCategoryId": "person",
-      "recordCount": 1160,
-      "uniquePairs": 1159
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/manga_illustration/yomi.dat.zip",
-        "app/src/main/assets/categories/person/manga_illustration/tango.dat.zip",
-        "app/src/main/assets/categories/person/manga_illustration/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/manga_illustration",
-      "label": "漫画家・イラストレーター",
-      "parentCategoryId": "person",
-      "recordCount": 214,
-      "uniquePairs": 213
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/film_game_creator/yomi.dat.zip",
-        "app/src/main/assets/categories/person/film_game_creator/tango.dat.zip",
-        "app/src/main/assets/categories/person/film_game_creator/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/film_game_creator",
-      "label": "映画・映像・ゲーム制作者",
-      "parentCategoryId": "person",
-      "recordCount": 231,
-      "uniquePairs": 230
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/art_design/yomi.dat.zip",
-        "app/src/main/assets/categories/person/art_design/tango.dat.zip",
-        "app/src/main/assets/categories/person/art_design/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/art_design",
-      "label": "美術・写真・建築・デザイン",
-      "parentCategoryId": "person",
-      "recordCount": 937,
-      "uniquePairs": 937
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/performing_arts/yomi.dat.zip",
-        "app/src/main/assets/categories/person/performing_arts/tango.dat.zip",
-        "app/src/main/assets/categories/person/performing_arts/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/performing_arts",
-      "label": "舞台・伝統芸能",
-      "parentCategoryId": "person",
-      "recordCount": 301,
-      "uniquePairs": 300
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/science_education/yomi.dat.zip",
-        "app/src/main/assets/categories/person/science_education/tango.dat.zip",
-        "app/src/main/assets/categories/person/science_education/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/science_education",
-      "label": "研究・技術・教育",
-      "parentCategoryId": "person",
-      "recordCount": 7644,
-      "uniquePairs": 7615
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/politics_public/yomi.dat.zip",
-        "app/src/main/assets/categories/person/politics_public/tango.dat.zip",
-        "app/src/main/assets/categories/person/politics_public/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/politics_public",
-      "label": "政治・行政・外交・社会運動",
-      "parentCategoryId": "person",
-      "recordCount": 1596,
-      "uniquePairs": 1596
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/business/yomi.dat.zip",
-        "app/src/main/assets/categories/person/business/tango.dat.zip",
-        "app/src/main/assets/categories/person/business/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/business",
-      "label": "実業・経営",
-      "parentCategoryId": "person",
-      "recordCount": 4018,
-      "uniquePairs": 3999
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/royalty_nobility/yomi.dat.zip",
-        "app/src/main/assets/categories/person/royalty_nobility/tango.dat.zip",
-        "app/src/main/assets/categories/person/royalty_nobility/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/royalty_nobility",
-      "label": "皇室・王室・貴族",
-      "parentCategoryId": "person",
-      "recordCount": 287,
-      "uniquePairs": 287
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/other_identified/yomi.dat.zip",
-        "app/src/main/assets/categories/person/other_identified/tango.dat.zip",
-        "app/src/main/assets/categories/person/other_identified/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/other_identified",
-      "label": "その他の特定人物",
-      "parentCategoryId": "person",
-      "recordCount": 5001,
-      "uniquePairs": 4994
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/thought/yomi.dat.zip",
-        "app/src/main/assets/categories/person/thought/tango.dat.zip",
-        "app/src/main/assets/categories/person/thought/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/thought",
-      "label": "哲学者・思想家",
-      "parentCategoryId": "person",
-      "recordCount": 365,
-      "uniquePairs": 365
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/surname_origin_japanese/yomi.dat.zip",
-        "app/src/main/assets/categories/person/surname_origin_japanese/tango.dat.zip",
-        "app/src/main/assets/categories/person/surname_origin_japanese/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/surname_origin_japanese",
-      "label": "姓・名字（日本由来）",
-      "parentCategoryId": "person",
-      "recordCount": 24616,
-      "uniquePairs": 24477
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/surname_origin_foreign/yomi.dat.zip",
-        "app/src/main/assets/categories/person/surname_origin_foreign/tango.dat.zip",
-        "app/src/main/assets/categories/person/surname_origin_foreign/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/surname_origin_foreign",
-      "label": "姓・名字（海外由来）",
-      "parentCategoryId": "person",
-      "recordCount": 69,
-      "uniquePairs": 69
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/given_name_origin_japanese/yomi.dat.zip",
-        "app/src/main/assets/categories/person/given_name_origin_japanese/tango.dat.zip",
-        "app/src/main/assets/categories/person/given_name_origin_japanese/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/given_name_origin_japanese",
-      "label": "名・下の名前（日本由来）",
-      "parentCategoryId": "person",
-      "recordCount": 2246,
-      "uniquePairs": 2219
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/given_name_origin_foreign/yomi.dat.zip",
-        "app/src/main/assets/categories/person/given_name_origin_foreign/tango.dat.zip",
-        "app/src/main/assets/categories/person/given_name_origin_foreign/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/given_name_origin_foreign",
-      "label": "名・下の名前（海外由来）",
-      "parentCategoryId": "person",
-      "recordCount": 50,
-      "uniquePairs": 50
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/personal_name_origin_japanese/yomi.dat.zip",
-        "app/src/main/assets/categories/person/personal_name_origin_japanese/tango.dat.zip",
-        "app/src/main/assets/categories/person/personal_name_origin_japanese/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/personal_name_origin_japanese",
-      "label": "人名・姓名（日本由来）",
-      "parentCategoryId": "person",
-      "recordCount": 73170,
-      "uniquePairs": 72594
-    },
-    {
-      "assetPaths": [
-        "app/src/main/assets/categories/person/personal_name_origin_foreign/yomi.dat.zip",
-        "app/src/main/assets/categories/person/personal_name_origin_foreign/tango.dat.zip",
-        "app/src/main/assets/categories/person/personal_name_origin_foreign/token.dat.zip"
-      ],
-      "dictionaryType": "person",
-      "id": "person/personal_name_origin_foreign",
-      "label": "人名・姓名（海外由来）",
-      "parentCategoryId": "person",
-      "recordCount": 2387,
-      "uniquePairs": 2382
-    }
-  ],
-  "categoryCount": 143,
+  "schemaVersion": 1,
   "distributionType": "person_category_replacement",
-  "englishDictionary": {
-    "version": "v1.7.292",
-    "revision": "f4c7151ac69d41586135037e658364bf48dae7a8",
-    "archiveSha256": "9b92c715720a80fe1779842085c9088281b168cc84372c7ab2809462309ab7d2",
-    "supportArchiveSha256": "4d8109de90d2afff02fbf96380110edcaa15f93a1cef004a36473600357fd435",
-    "catalogUrl": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/blob/f4c7151ac69d41586135037e658364bf48dae7a8/english-ime/data/catalog/NAMED-VOCABULARY.md",
-    "reviewedGrammarSourceUrl": "https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/dbbb97fc9b7cdd32441d3719b76eb0493fa787a2/english-ime/data/reviewed/reviewed-source.tar.gz",
-    "assets": {
-      "app/src/main/assets/english/reading.dat.zip": "d16b7d669b28f6c5a0859a67db1234884d98464febb4e21f7eb79fd4ff6fe0e0",
-      "app/src/main/assets/english/word.dat": "cd0679d884ef452ff0fca1432a58c6b7a9d2bbcfd216615f099f0c3d636f6259",
-      "app/src/main/assets/english/token.dat.zip": "d6a3d0ec90a4f126262cd4175aa555b500240cbaaa745f7bf44b38039f82df23",
-      "app/src/main/assets/english/qwerty_glide_index.dat": "76882e4be7b0ea3ce4cdbdc74315fc40954fff2998d97521bf2dc3fbb0f9afe3",
-      "app/src/main/assets/english/grammar/categories.erol": "de5d9a15c9b4a67a4c35cdf4a11e80736042a3945ac80b78b50de9619af7794d",
-      "app/src/main/assets/licenses/english.html": "5a1afc759a6c445a6315393ad9a83a6e13d7a4657fd01f628ff5cb8e5ddb5445",
-      "app/src/main/assets/english/grammar/verb-forms.tsv": "fc767d5e091304fb4fabcd86e5eb4b60be125a2c88191b5251d51bb8f2a1d77b"
-    }
-  },
-  "filterRevision": "f14c56f1b0fb0b44adf9c9b2c007547986f4da13",
+  "replacesCategory": "person",
+  "categoryCount": 143,
   "personCategoryCount": 29,
+  "personTaxonomyVersion": "2026-10-30.1",
+  "personSourceSha256": "a8b031b099ff5aedb00de2b09d235a28fad7ccf7749bfe229427346260f8fabb",
+  "filterRevision": "f14c56f1b0fb0b44adf9c9b2c007547986f4da13",
+  "restrictedPersonRecordsIncluded": false,
+  "unclassifiedPersonRecordsIncluded": false,
   "personCategoryFamily": {
+    "id": "person",
+    "label": "人物・人名",
+    "replacement": "category_split",
     "categoryIds": [
       "person/surname_origin_unconfirmed",
       "person/given_name_origin_unconfirmed",
@@ -1570,26 +43,1536 @@
       "person/given_name_origin_foreign",
       "person/personal_name_origin_japanese",
       "person/personal_name_origin_foreign"
-    ],
-    "id": "person",
-    "label": "人物・人名",
-    "replacement": "category_split"
+    ]
   },
-  "personSourceSha256": "9dd72ee0e0c63d96956e7222927bcb43430abd6e86e6c56e8213b0d8a47830a4",
-  "personTaxonomyVersion": "2026-10-30.1",
-  "replacesCategory": "person",
-  "restrictedPersonRecordsIncluded": false,
-  "schemaVersion": 1,
-  "unclassifiedPersonRecordsIncluded": false,
-  "revision": "6088b9310594420144309fdb4b68a30512018030",
-  "version": "v1.7.292",
-  "archiveSha256": "9b92c715720a80fe1779842085c9088281b168cc84372c7ab2809462309ab7d2",
-  "upstreamManifestSha256": "ce8cda88522a5c85ba743d00f1c1a015fb04666979e80aa2d13777a705da4050",
-  "licensesSha256": "38d0c6acb59eec1f6daf4bbaf5721960bd86d3edc67e9cd85554887cb4ce810d",
+  "categories": [
+    {
+      "id": "character",
+      "label": "架空キャラクター",
+      "recordCount": 6862,
+      "assetPaths": [
+        "app/src/main/assets/categories/character/yomi.dat.zip",
+        "app/src/main/assets/categories/character/tango.dat.zip",
+        "app/src/main/assets/categories/character/token.dat.zip"
+      ]
+    },
+    {
+      "id": "mythological_figure",
+      "label": "神話・伝承の存在",
+      "recordCount": 3436,
+      "assetPaths": [
+        "app/src/main/assets/categories/mythological_figure/yomi.dat.zip",
+        "app/src/main/assets/categories/mythological_figure/tango.dat.zip",
+        "app/src/main/assets/categories/mythological_figure/token.dat.zip"
+      ]
+    },
+    {
+      "id": "place",
+      "label": "地名",
+      "recordCount": 45095,
+      "assetPaths": [
+        "app/src/main/assets/categories/place/yomi.dat.zip",
+        "app/src/main/assets/categories/place/tango.dat.zip",
+        "app/src/main/assets/categories/place/token.dat.zip"
+      ]
+    },
+    {
+      "id": "address",
+      "label": "住所",
+      "recordCount": 152883,
+      "assetPaths": [
+        "app/src/main/assets/categories/address/yomi.dat.zip",
+        "app/src/main/assets/categories/address/tango.dat.zip",
+        "app/src/main/assets/categories/address/token.dat.zip"
+      ]
+    },
+    {
+      "id": "station",
+      "label": "駅・停留所",
+      "recordCount": 12763,
+      "assetPaths": [
+        "app/src/main/assets/categories/station/yomi.dat.zip",
+        "app/src/main/assets/categories/station/tango.dat.zip",
+        "app/src/main/assets/categories/station/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/religious/shrine",
+      "label": "神社・神宮",
+      "recordCount": 3824,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/religious/shrine/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/religious/shrine/tango.dat.zip",
+        "app/src/main/assets/categories/facility/religious/shrine/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/religious/temple",
+      "label": "寺院",
+      "recordCount": 4004,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/religious/temple/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/religious/temple/tango.dat.zip",
+        "app/src/main/assets/categories/facility/religious/temple/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/religious/church",
+      "label": "教会・礼拝堂",
+      "recordCount": 368,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/religious/church/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/religious/church/tango.dat.zip",
+        "app/src/main/assets/categories/facility/religious/church/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/religious/monastery",
+      "label": "修道院・宗教共同体施設",
+      "recordCount": 22,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/religious/monastery/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/religious/monastery/tango.dat.zip",
+        "app/src/main/assets/categories/facility/religious/monastery/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/education/school",
+      "label": "学校",
+      "recordCount": 603,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/education/school/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/education/school/tango.dat.zip",
+        "app/src/main/assets/categories/facility/education/school/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/education/preschool",
+      "label": "保育・幼児教育施設",
+      "recordCount": 94,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/education/preschool/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/education/preschool/tango.dat.zip",
+        "app/src/main/assets/categories/facility/education/preschool/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/education/university",
+      "label": "大学・高等教育施設",
+      "recordCount": 63,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/education/university/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/education/university/tango.dat.zip",
+        "app/src/main/assets/categories/facility/education/university/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/education/research",
+      "label": "研究施設",
+      "recordCount": 80,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/education/research/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/education/research/tango.dat.zip",
+        "app/src/main/assets/categories/facility/education/research/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/healthcare/hospital",
+      "label": "病院",
+      "recordCount": 1013,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/healthcare/hospital/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/healthcare/hospital/tango.dat.zip",
+        "app/src/main/assets/categories/facility/healthcare/hospital/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/healthcare/clinic",
+      "label": "診療所・専門医療施設",
+      "recordCount": 59,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/healthcare/clinic/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/healthcare/clinic/tango.dat.zip",
+        "app/src/main/assets/categories/facility/healthcare/clinic/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/healthcare/care",
+      "label": "介護・福祉施設",
+      "recordCount": 95,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/healthcare/care/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/healthcare/care/tango.dat.zip",
+        "app/src/main/assets/categories/facility/healthcare/care/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/public/government",
+      "label": "官公庁・行政窓口",
+      "recordCount": 542,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/public/government/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/public/government/tango.dat.zip",
+        "app/src/main/assets/categories/facility/public/government/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/public/police_fire",
+      "label": "警察・消防・防災",
+      "recordCount": 1299,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/public/police_fire/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/public/police_fire/tango.dat.zip",
+        "app/src/main/assets/categories/facility/public/police_fire/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/public/judicial",
+      "label": "司法・矯正施設",
+      "recordCount": 137,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/public/judicial/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/public/judicial/tango.dat.zip",
+        "app/src/main/assets/categories/facility/public/judicial/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/public/postal",
+      "label": "郵便施設",
+      "recordCount": 1626,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/public/postal/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/public/postal/tango.dat.zip",
+        "app/src/main/assets/categories/facility/public/postal/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/cultural/museum",
+      "label": "博物館・資料館",
+      "recordCount": 1195,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/cultural/museum/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/cultural/museum/tango.dat.zip",
+        "app/src/main/assets/categories/facility/cultural/museum/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/cultural/art_museum",
+      "label": "美術館・ギャラリー",
+      "recordCount": 382,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/cultural/art_museum/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/cultural/art_museum/tango.dat.zip",
+        "app/src/main/assets/categories/facility/cultural/art_museum/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/cultural/library",
+      "label": "図書館・文書館",
+      "recordCount": 753,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/cultural/library/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/cultural/library/tango.dat.zip",
+        "app/src/main/assets/categories/facility/cultural/library/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/cultural/memorial",
+      "label": "記念館・文化会館",
+      "recordCount": 1184,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/cultural/memorial/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/cultural/memorial/tango.dat.zip",
+        "app/src/main/assets/categories/facility/cultural/memorial/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/entertainment/theater",
+      "label": "劇場・演芸場",
+      "recordCount": 417,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/entertainment/theater/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/entertainment/theater/tango.dat.zip",
+        "app/src/main/assets/categories/facility/entertainment/theater/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/entertainment/cinema",
+      "label": "映画館",
+      "recordCount": 149,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/entertainment/cinema/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/entertainment/cinema/tango.dat.zip",
+        "app/src/main/assets/categories/facility/entertainment/cinema/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/entertainment/live_venue",
+      "label": "ライブ・興行会場",
+      "recordCount": 149,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/entertainment/live_venue/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/entertainment/live_venue/tango.dat.zip",
+        "app/src/main/assets/categories/facility/entertainment/live_venue/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/entertainment/amusement",
+      "label": "遊園地・娯楽施設",
+      "recordCount": 143,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/entertainment/amusement/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/entertainment/amusement/tango.dat.zip",
+        "app/src/main/assets/categories/facility/entertainment/amusement/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/sports/stadium",
+      "label": "球場・競技場",
+      "recordCount": 627,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/sports/stadium/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/sports/stadium/tango.dat.zip",
+        "app/src/main/assets/categories/facility/sports/stadium/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/sports/gymnasium",
+      "label": "体育館・運動施設",
+      "recordCount": 455,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/sports/gymnasium/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/sports/gymnasium/tango.dat.zip",
+        "app/src/main/assets/categories/facility/sports/gymnasium/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/sports/golf",
+      "label": "ゴルフ場",
+      "recordCount": 47,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/sports/golf/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/sports/golf/tango.dat.zip",
+        "app/src/main/assets/categories/facility/sports/golf/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/sports/ski",
+      "label": "スキー場・雪上競技施設",
+      "recordCount": 192,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/sports/ski/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/sports/ski/tango.dat.zip",
+        "app/src/main/assets/categories/facility/sports/ski/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/sports/aquatic",
+      "label": "プール・水上スポーツ施設",
+      "recordCount": 11,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/sports/aquatic/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/sports/aquatic/tango.dat.zip",
+        "app/src/main/assets/categories/facility/sports/aquatic/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/commercial/shopping",
+      "label": "商業施設・百貨店",
+      "recordCount": 1306,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/commercial/shopping/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/commercial/shopping/tango.dat.zip",
+        "app/src/main/assets/categories/facility/commercial/shopping/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/commercial/restaurant",
+      "label": "飲食店",
+      "recordCount": 542,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/commercial/restaurant/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/commercial/restaurant/tango.dat.zip",
+        "app/src/main/assets/categories/facility/commercial/restaurant/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/commercial/market",
+      "label": "市場・商店",
+      "recordCount": 158,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/commercial/market/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/commercial/market/tango.dat.zip",
+        "app/src/main/assets/categories/facility/commercial/market/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/hospitality/hotel",
+      "label": "ホテル・宿泊施設",
+      "recordCount": 803,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/hospitality/hotel/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/hospitality/hotel/tango.dat.zip",
+        "app/src/main/assets/categories/facility/hospitality/hotel/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/hospitality/inn",
+      "label": "旅館・民宿",
+      "recordCount": 120,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/hospitality/inn/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/hospitality/inn/tango.dat.zip",
+        "app/src/main/assets/categories/facility/hospitality/inn/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/hospitality/hot_spring",
+      "label": "温泉・入浴施設",
+      "recordCount": 640,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/hospitality/hot_spring/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/hospitality/hot_spring/tango.dat.zip",
+        "app/src/main/assets/categories/facility/hospitality/hot_spring/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/transport/airport",
+      "label": "空港・航空施設",
+      "recordCount": 463,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/transport/airport/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/transport/airport/tango.dat.zip",
+        "app/src/main/assets/categories/facility/transport/airport/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/transport/harbor",
+      "label": "港湾・船舶施設",
+      "recordCount": 704,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/transport/harbor/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/transport/harbor/tango.dat.zip",
+        "app/src/main/assets/categories/facility/transport/harbor/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/transport/railway_facility",
+      "label": "鉄道設備",
+      "recordCount": 550,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/transport/railway_facility/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/transport/railway_facility/tango.dat.zip",
+        "app/src/main/assets/categories/facility/transport/railway_facility/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/transport/road_facility",
+      "label": "道路・自動車交通施設",
+      "recordCount": 1638,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/transport/road_facility/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/transport/road_facility/tango.dat.zip",
+        "app/src/main/assets/categories/facility/transport/road_facility/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/transport/parking",
+      "label": "駐車・車庫施設",
+      "recordCount": 6,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/transport/parking/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/transport/parking/tango.dat.zip",
+        "app/src/main/assets/categories/facility/transport/parking/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/infrastructure/bridge",
+      "label": "橋梁",
+      "recordCount": 1469,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/infrastructure/bridge/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/infrastructure/bridge/tango.dat.zip",
+        "app/src/main/assets/categories/facility/infrastructure/bridge/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/infrastructure/tunnel",
+      "label": "トンネル",
+      "recordCount": 371,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/infrastructure/tunnel/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/infrastructure/tunnel/tango.dat.zip",
+        "app/src/main/assets/categories/facility/infrastructure/tunnel/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/infrastructure/dam",
+      "label": "ダム・堰",
+      "recordCount": 93,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/infrastructure/dam/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/infrastructure/dam/tango.dat.zip",
+        "app/src/main/assets/categories/facility/infrastructure/dam/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/infrastructure/water_control",
+      "label": "水門・水路・治水設備",
+      "recordCount": 107,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/infrastructure/water_control/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/infrastructure/water_control/tango.dat.zip",
+        "app/src/main/assets/categories/facility/infrastructure/water_control/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/industrial/factory",
+      "label": "工場・製造施設",
+      "recordCount": 391,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/industrial/factory/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/industrial/factory/tango.dat.zip",
+        "app/src/main/assets/categories/facility/industrial/factory/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/industrial/power",
+      "label": "発電・エネルギー施設",
+      "recordCount": 432,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/industrial/power/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/industrial/power/tango.dat.zip",
+        "app/src/main/assets/categories/facility/industrial/power/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/industrial/logistics",
+      "label": "物流・倉庫施設",
+      "recordCount": 97,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/industrial/logistics/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/industrial/logistics/tango.dat.zip",
+        "app/src/main/assets/categories/facility/industrial/logistics/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/industrial/communications",
+      "label": "通信設備",
+      "recordCount": 517,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/industrial/communications/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/industrial/communications/tango.dat.zip",
+        "app/src/main/assets/categories/facility/industrial/communications/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/recreation/park_garden",
+      "label": "公園・庭園",
+      "recordCount": 1571,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/recreation/park_garden/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/recreation/park_garden/tango.dat.zip",
+        "app/src/main/assets/categories/facility/recreation/park_garden/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/recreation/zoo_aquarium",
+      "label": "動物園・水族館",
+      "recordCount": 155,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/recreation/zoo_aquarium/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/recreation/zoo_aquarium/tango.dat.zip",
+        "app/src/main/assets/categories/facility/recreation/zoo_aquarium/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/recreation/outdoor_nature",
+      "label": "自然体験・レジャー施設",
+      "recordCount": 238,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/recreation/outdoor_nature/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/recreation/outdoor_nature/tango.dat.zip",
+        "app/src/main/assets/categories/facility/recreation/outdoor_nature/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/heritage/castle",
+      "label": "城郭・宮殿",
+      "recordCount": 1528,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/heritage/castle/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/heritage/castle/tango.dat.zip",
+        "app/src/main/assets/categories/facility/heritage/castle/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/heritage/archaeological_site",
+      "label": "古墳・遺跡",
+      "recordCount": 232,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/heritage/archaeological_site/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/heritage/archaeological_site/tango.dat.zip",
+        "app/src/main/assets/categories/facility/heritage/archaeological_site/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/heritage/historic_residence",
+      "label": "歴史的住宅・邸宅",
+      "recordCount": 504,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/heritage/historic_residence/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/heritage/historic_residence/tango.dat.zip",
+        "app/src/main/assets/categories/facility/heritage/historic_residence/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/residential/housing_complex",
+      "label": "団地・住宅群",
+      "recordCount": 120,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/residential/housing_complex/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/residential/housing_complex/tango.dat.zip",
+        "app/src/main/assets/categories/facility/residential/housing_complex/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/residential/condominium",
+      "label": "マンション・集合住宅",
+      "recordCount": 409,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/residential/condominium/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/residential/condominium/tango.dat.zip",
+        "app/src/main/assets/categories/facility/residential/condominium/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/residential/mixed_use_building",
+      "label": "複合建築物",
+      "recordCount": 103,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/residential/mixed_use_building/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/residential/mixed_use_building/tango.dat.zip",
+        "app/src/main/assets/categories/facility/residential/mixed_use_building/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/military/base",
+      "label": "基地・駐屯地",
+      "recordCount": 348,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/military/base/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/military/base/tango.dat.zip",
+        "app/src/main/assets/categories/facility/military/base/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/military/garrison",
+      "label": "兵営・防衛拠点",
+      "recordCount": 16,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/military/garrison/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/military/garrison/tango.dat.zip",
+        "app/src/main/assets/categories/facility/military/garrison/token.dat.zip"
+      ]
+    },
+    {
+      "id": "facility/military/training_ground",
+      "label": "演習・訓練施設",
+      "recordCount": 40,
+      "assetPaths": [
+        "app/src/main/assets/categories/facility/military/training_ground/yomi.dat.zip",
+        "app/src/main/assets/categories/facility/military/training_ground/tango.dat.zip",
+        "app/src/main/assets/categories/facility/military/training_ground/token.dat.zip"
+      ]
+    },
+    {
+      "id": "transport_route",
+      "label": "交通路線",
+      "recordCount": 4230,
+      "assetPaths": [
+        "app/src/main/assets/categories/transport_route/yomi.dat.zip",
+        "app/src/main/assets/categories/transport_route/tango.dat.zip",
+        "app/src/main/assets/categories/transport_route/token.dat.zip"
+      ]
+    },
+    {
+      "id": "organization",
+      "label": "組織",
+      "recordCount": 47555,
+      "assetPaths": [
+        "app/src/main/assets/categories/organization/yomi.dat.zip",
+        "app/src/main/assets/categories/organization/tango.dat.zip",
+        "app/src/main/assets/categories/organization/token.dat.zip"
+      ]
+    },
+    {
+      "id": "lineage",
+      "label": "家系・氏族",
+      "recordCount": 2019,
+      "assetPaths": [
+        "app/src/main/assets/categories/lineage/yomi.dat.zip",
+        "app/src/main/assets/categories/lineage/tango.dat.zip",
+        "app/src/main/assets/categories/lineage/token.dat.zip"
+      ]
+    },
+    {
+      "id": "product",
+      "label": "商品・サービス",
+      "recordCount": 10241,
+      "assetPaths": [
+        "app/src/main/assets/categories/product/yomi.dat.zip",
+        "app/src/main/assets/categories/product/tango.dat.zip",
+        "app/src/main/assets/categories/product/token.dat.zip"
+      ]
+    },
+    {
+      "id": "vehicle",
+      "label": "車両・船舶",
+      "recordCount": 2584,
+      "assetPaths": [
+        "app/src/main/assets/categories/vehicle/yomi.dat.zip",
+        "app/src/main/assets/categories/vehicle/tango.dat.zip",
+        "app/src/main/assets/categories/vehicle/token.dat.zip"
+      ]
+    },
+    {
+      "id": "event/occasion/organized_event",
+      "label": "催し・行事",
+      "recordCount": 4412,
+      "assetPaths": [
+        "app/src/main/assets/categories/event/occasion/organized_event/yomi.dat.zip",
+        "app/src/main/assets/categories/event/occasion/organized_event/tango.dat.zip",
+        "app/src/main/assets/categories/event/occasion/organized_event/token.dat.zip"
+      ]
+    },
+    {
+      "id": "event/occasion/observance",
+      "label": "記念日・啓発日",
+      "recordCount": 901,
+      "assetPaths": [
+        "app/src/main/assets/categories/event/occasion/observance/yomi.dat.zip",
+        "app/src/main/assets/categories/event/occasion/observance/tango.dat.zip",
+        "app/src/main/assets/categories/event/occasion/observance/token.dat.zip"
+      ]
+    },
+    {
+      "id": "event/occasion/exam_qualification",
+      "label": "試験・検定",
+      "recordCount": 182,
+      "assetPaths": [
+        "app/src/main/assets/categories/event/occasion/exam_qualification/yomi.dat.zip",
+        "app/src/main/assets/categories/event/occasion/exam_qualification/tango.dat.zip",
+        "app/src/main/assets/categories/event/occasion/exam_qualification/token.dat.zip"
+      ]
+    },
+    {
+      "id": "event/incident/natural_disaster",
+      "label": "自然災害",
+      "recordCount": 482,
+      "assetPaths": [
+        "app/src/main/assets/categories/event/incident/natural_disaster/yomi.dat.zip",
+        "app/src/main/assets/categories/event/incident/natural_disaster/tango.dat.zip",
+        "app/src/main/assets/categories/event/incident/natural_disaster/token.dat.zip"
+      ]
+    },
+    {
+      "id": "event/incident/social_issue_litigation",
+      "label": "社会問題・騒動・訴訟",
+      "recordCount": 783,
+      "assetPaths": [
+        "app/src/main/assets/categories/event/incident/social_issue_litigation/yomi.dat.zip",
+        "app/src/main/assets/categories/event/incident/social_issue_litigation/tango.dat.zip",
+        "app/src/main/assets/categories/event/incident/social_issue_litigation/token.dat.zip"
+      ]
+    },
+    {
+      "id": "event/history/conflict",
+      "label": "歴史的紛争・政変",
+      "recordCount": 1762,
+      "assetPaths": [
+        "app/src/main/assets/categories/event/history/conflict/yomi.dat.zip",
+        "app/src/main/assets/categories/event/history/conflict/tango.dat.zip",
+        "app/src/main/assets/categories/event/history/conflict/token.dat.zip"
+      ]
+    },
+    {
+      "id": "award",
+      "label": "賞",
+      "recordCount": 1163,
+      "assetPaths": [
+        "app/src/main/assets/categories/award/yomi.dat.zip",
+        "app/src/main/assets/categories/award/tango.dat.zip",
+        "app/src/main/assets/categories/award/token.dat.zip"
+      ]
+    },
+    {
+      "id": "agreement",
+      "label": "条約・協定",
+      "recordCount": 426,
+      "assetPaths": [
+        "app/src/main/assets/categories/agreement/yomi.dat.zip",
+        "app/src/main/assets/categories/agreement/tango.dat.zip",
+        "app/src/main/assets/categories/agreement/token.dat.zip"
+      ]
+    },
+    {
+      "id": "initiative",
+      "label": "事業・キャンペーン",
+      "recordCount": 1063,
+      "assetPaths": [
+        "app/src/main/assets/categories/initiative/yomi.dat.zip",
+        "app/src/main/assets/categories/initiative/tango.dat.zip",
+        "app/src/main/assets/categories/initiative/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/general/products_daily_goods",
+      "label": "商品・日用品（一般名称）",
+      "recordCount": 1158,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/general/products_daily_goods/yomi.dat.zip",
+        "app/src/main/assets/categories/term/general/products_daily_goods/tango.dat.zip",
+        "app/src/main/assets/categories/term/general/products_daily_goods/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/general/food_drink_cooking",
+      "label": "食品・飲料・料理",
+      "recordCount": 4083,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/general/food_drink_cooking/yomi.dat.zip",
+        "app/src/main/assets/categories/term/general/food_drink_cooking/tango.dat.zip",
+        "app/src/main/assets/categories/term/general/food_drink_cooking/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/general/internet_slang_culture",
+      "label": "ネットスラング・ネット文化",
+      "recordCount": 582,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/general/internet_slang_culture/yomi.dat.zip",
+        "app/src/main/assets/categories/term/general/internet_slang_culture/tango.dat.zip",
+        "app/src/main/assets/categories/term/general/internet_slang_culture/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/general/neologisms_trends_youth_language",
+      "label": "新語・流行語・若者言葉",
+      "recordCount": 501,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/general/neologisms_trends_youth_language/yomi.dat.zip",
+        "app/src/main/assets/categories/term/general/neologisms_trends_youth_language/tango.dat.zip",
+        "app/src/main/assets/categories/term/general/neologisms_trends_youth_language/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/general/other_general",
+      "label": "その他の一般語",
+      "recordCount": 20499,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/general/other_general/yomi.dat.zip",
+        "app/src/main/assets/categories/term/general/other_general/tango.dat.zip",
+        "app/src/main/assets/categories/term/general/other_general/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/specialist/information_communications",
+      "label": "情報・通信",
+      "recordCount": 6100,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/specialist/information_communications/yomi.dat.zip",
+        "app/src/main/assets/categories/term/specialist/information_communications/tango.dat.zip",
+        "app/src/main/assets/categories/term/specialist/information_communications/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/specialist/mathematics_physics",
+      "label": "数学・物理",
+      "recordCount": 4178,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/specialist/mathematics_physics/yomi.dat.zip",
+        "app/src/main/assets/categories/term/specialist/mathematics_physics/tango.dat.zip",
+        "app/src/main/assets/categories/term/specialist/mathematics_physics/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/specialist/chemistry_life_sciences",
+      "label": "化学・生命科学",
+      "recordCount": 27584,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/yomi.dat.zip",
+        "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/tango.dat.zip",
+        "app/src/main/assets/categories/term/specialist/chemistry_life_sciences/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/specialist/engineering_technology",
+      "label": "工学・技術",
+      "recordCount": 3525,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/specialist/engineering_technology/yomi.dat.zip",
+        "app/src/main/assets/categories/term/specialist/engineering_technology/tango.dat.zip",
+        "app/src/main/assets/categories/term/specialist/engineering_technology/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/specialist/earth_environment_resources",
+      "label": "地球・環境・資源",
+      "recordCount": 2121,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/specialist/earth_environment_resources/yomi.dat.zip",
+        "app/src/main/assets/categories/term/specialist/earth_environment_resources/tango.dat.zip",
+        "app/src/main/assets/categories/term/specialist/earth_environment_resources/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/specialist/economics_management",
+      "label": "経済・経営",
+      "recordCount": 5918,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/specialist/economics_management/yomi.dat.zip",
+        "app/src/main/assets/categories/term/specialist/economics_management/tango.dat.zip",
+        "app/src/main/assets/categories/term/specialist/economics_management/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/specialist/law_politics",
+      "label": "法律・政治",
+      "recordCount": 5735,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/specialist/law_politics/yomi.dat.zip",
+        "app/src/main/assets/categories/term/specialist/law_politics/tango.dat.zip",
+        "app/src/main/assets/categories/term/specialist/law_politics/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/specialist/humanities_social_sciences",
+      "label": "人文・社会科学",
+      "recordCount": 17914,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/specialist/humanities_social_sciences/yomi.dat.zip",
+        "app/src/main/assets/categories/term/specialist/humanities_social_sciences/tango.dat.zip",
+        "app/src/main/assets/categories/term/specialist/humanities_social_sciences/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/specialist/culture_arts_sports",
+      "label": "文化・芸術・スポーツ",
+      "recordCount": 5416,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/specialist/culture_arts_sports/yomi.dat.zip",
+        "app/src/main/assets/categories/term/specialist/culture_arts_sports/tango.dat.zip",
+        "app/src/main/assets/categories/term/specialist/culture_arts_sports/token.dat.zip"
+      ]
+    },
+    {
+      "id": "term/specialist/transport_safety_defense",
+      "label": "交通・安全・防衛",
+      "recordCount": 4064,
+      "assetPaths": [
+        "app/src/main/assets/categories/term/specialist/transport_safety_defense/yomi.dat.zip",
+        "app/src/main/assets/categories/term/specialist/transport_safety_defense/tango.dat.zip",
+        "app/src/main/assets/categories/term/specialist/transport_safety_defense/token.dat.zip"
+      ]
+    },
+    {
+      "id": "work_franchise",
+      "label": "作品シリーズ",
+      "recordCount": 851,
+      "assetPaths": [
+        "app/src/main/assets/categories/work_franchise/yomi.dat.zip",
+        "app/src/main/assets/categories/work_franchise/tango.dat.zip",
+        "app/src/main/assets/categories/work_franchise/token.dat.zip"
+      ]
+    },
+    {
+      "id": "work_manga",
+      "label": "漫画作品",
+      "recordCount": 5147,
+      "assetPaths": [
+        "app/src/main/assets/categories/work_manga/yomi.dat.zip",
+        "app/src/main/assets/categories/work_manga/tango.dat.zip",
+        "app/src/main/assets/categories/work_manga/token.dat.zip"
+      ]
+    },
+    {
+      "id": "work_anime",
+      "label": "アニメ作品",
+      "recordCount": 1100,
+      "assetPaths": [
+        "app/src/main/assets/categories/work_anime/yomi.dat.zip",
+        "app/src/main/assets/categories/work_anime/tango.dat.zip",
+        "app/src/main/assets/categories/work_anime/token.dat.zip"
+      ]
+    },
+    {
+      "id": "media_demographic/audience/shonen",
+      "label": "少年向け",
+      "recordCount": 4149,
+      "assetPaths": [
+        "app/src/main/assets/categories/media_demographic/audience/shonen/yomi.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/shonen/tango.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/shonen/token.dat.zip"
+      ]
+    },
+    {
+      "id": "media_demographic/audience/seinen",
+      "label": "青年向け",
+      "recordCount": 1752,
+      "assetPaths": [
+        "app/src/main/assets/categories/media_demographic/audience/seinen/yomi.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/seinen/tango.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/seinen/token.dat.zip"
+      ]
+    },
+    {
+      "id": "media_demographic/audience/shojo",
+      "label": "少女向け",
+      "recordCount": 831,
+      "assetPaths": [
+        "app/src/main/assets/categories/media_demographic/audience/shojo/yomi.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/shojo/tango.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/shojo/token.dat.zip"
+      ]
+    },
+    {
+      "id": "media_demographic/audience/josei",
+      "label": "女性向け（Josei）",
+      "recordCount": 359,
+      "assetPaths": [
+        "app/src/main/assets/categories/media_demographic/audience/josei/yomi.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/josei/tango.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/josei/token.dat.zip"
+      ]
+    },
+    {
+      "id": "media_demographic/audience/kids",
+      "label": "子ども向け（Kids）",
+      "recordCount": 552,
+      "assetPaths": [
+        "app/src/main/assets/categories/media_demographic/audience/kids/yomi.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/kids/tango.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/kids/token.dat.zip"
+      ]
+    },
+    {
+      "id": "media_demographic/audience/mixed",
+      "label": "複数対象層",
+      "recordCount": 0,
+      "assetPaths": [
+        "app/src/main/assets/categories/media_demographic/audience/mixed/yomi.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/mixed/tango.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/mixed/token.dat.zip"
+      ]
+    },
+    {
+      "id": "media_demographic/audience/unspecified",
+      "label": "対象層の指定なし・一般向け",
+      "recordCount": 5124,
+      "assetPaths": [
+        "app/src/main/assets/categories/media_demographic/audience/unspecified/yomi.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/unspecified/tango.dat.zip",
+        "app/src/main/assets/categories/media_demographic/audience/unspecified/token.dat.zip"
+      ]
+    },
+    {
+      "id": "media_demographic/resolution/source_unverified",
+      "label": "出典未確認・対象層未確定",
+      "recordCount": 0,
+      "assetPaths": [
+        "app/src/main/assets/categories/media_demographic/resolution/source_unverified/yomi.dat.zip",
+        "app/src/main/assets/categories/media_demographic/resolution/source_unverified/tango.dat.zip",
+        "app/src/main/assets/categories/media_demographic/resolution/source_unverified/token.dat.zip"
+      ]
+    },
+    {
+      "id": "work_film",
+      "label": "映画作品",
+      "recordCount": 6509,
+      "assetPaths": [
+        "app/src/main/assets/categories/work_film/yomi.dat.zip",
+        "app/src/main/assets/categories/work_film/tango.dat.zip",
+        "app/src/main/assets/categories/work_film/token.dat.zip"
+      ]
+    },
+    {
+      "id": "work_program",
+      "label": "番組",
+      "recordCount": 9320,
+      "assetPaths": [
+        "app/src/main/assets/categories/work_program/yomi.dat.zip",
+        "app/src/main/assets/categories/work_program/tango.dat.zip",
+        "app/src/main/assets/categories/work_program/token.dat.zip"
+      ]
+    },
+    {
+      "id": "work_book",
+      "label": "書籍作品",
+      "recordCount": 7664,
+      "assetPaths": [
+        "app/src/main/assets/categories/work_book/yomi.dat.zip",
+        "app/src/main/assets/categories/work_book/tango.dat.zip",
+        "app/src/main/assets/categories/work_book/token.dat.zip"
+      ]
+    },
+    {
+      "id": "work_game",
+      "label": "ゲーム作品",
+      "recordCount": 3188,
+      "assetPaths": [
+        "app/src/main/assets/categories/work_game/yomi.dat.zip",
+        "app/src/main/assets/categories/work_game/tango.dat.zip",
+        "app/src/main/assets/categories/work_game/token.dat.zip"
+      ]
+    },
+    {
+      "id": "work_music",
+      "label": "音楽作品",
+      "recordCount": 10358,
+      "assetPaths": [
+        "app/src/main/assets/categories/work_music/yomi.dat.zip",
+        "app/src/main/assets/categories/work_music/tango.dat.zip",
+        "app/src/main/assets/categories/work_music/token.dat.zip"
+      ]
+    },
+    {
+      "id": "work_stage",
+      "label": "舞台作品",
+      "recordCount": 571,
+      "assetPaths": [
+        "app/src/main/assets/categories/work_stage/yomi.dat.zip",
+        "app/src/main/assets/categories/work_stage/tango.dat.zip",
+        "app/src/main/assets/categories/work_stage/token.dat.zip"
+      ]
+    },
+    {
+      "id": "work_periodical",
+      "label": "定期刊行物",
+      "recordCount": 1811,
+      "assetPaths": [
+        "app/src/main/assets/categories/work_periodical/yomi.dat.zip",
+        "app/src/main/assets/categories/work_periodical/tango.dat.zip",
+        "app/src/main/assets/categories/work_periodical/token.dat.zip"
+      ]
+    },
+    {
+      "id": "work_other",
+      "label": "媒体未特定の作品・美術作品",
+      "recordCount": 2689,
+      "assetPaths": [
+        "app/src/main/assets/categories/work_other/yomi.dat.zip",
+        "app/src/main/assets/categories/work_other/tango.dat.zip",
+        "app/src/main/assets/categories/work_other/token.dat.zip"
+      ]
+    },
+    {
+      "id": "kampo",
+      "label": "漢方・生薬",
+      "recordCount": 434,
+      "assetPaths": [
+        "app/src/main/assets/categories/kampo/yomi.dat.zip",
+        "app/src/main/assets/categories/kampo/tango.dat.zip",
+        "app/src/main/assets/categories/kampo/token.dat.zip"
+      ]
+    },
+    {
+      "id": "medical",
+      "label": "医療",
+      "recordCount": 92683,
+      "assetPaths": [
+        "app/src/main/assets/categories/medical/yomi.dat.zip",
+        "app/src/main/assets/categories/medical/tango.dat.zip",
+        "app/src/main/assets/categories/medical/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/surname_origin_unconfirmed",
+      "label": "姓・名字（由来未確認）",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 23814,
+      "uniquePairs": 23677,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/surname_origin_unconfirmed/yomi.dat.zip",
+        "app/src/main/assets/categories/person/surname_origin_unconfirmed/tango.dat.zip",
+        "app/src/main/assets/categories/person/surname_origin_unconfirmed/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/given_name_origin_unconfirmed",
+      "label": "名・下の名前（由来未確認）",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 4245,
+      "uniquePairs": 4206,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/given_name_origin_unconfirmed/yomi.dat.zip",
+        "app/src/main/assets/categories/person/given_name_origin_unconfirmed/tango.dat.zip",
+        "app/src/main/assets/categories/person/given_name_origin_unconfirmed/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/personal_name_origin_unconfirmed",
+      "label": "人名・姓名（由来未確認）",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 91915,
+      "uniquePairs": 91162,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/personal_name_origin_unconfirmed/yomi.dat.zip",
+        "app/src/main/assets/categories/person/personal_name_origin_unconfirmed/tango.dat.zip",
+        "app/src/main/assets/categories/person/personal_name_origin_unconfirmed/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/actor",
+      "label": "俳優",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 6490,
+      "uniquePairs": 6438,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/actor/yomi.dat.zip",
+        "app/src/main/assets/categories/person/actor/tango.dat.zip",
+        "app/src/main/assets/categories/person/actor/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/voice_actor",
+      "label": "声優",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 663,
+      "uniquePairs": 656,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/voice_actor/yomi.dat.zip",
+        "app/src/main/assets/categories/person/voice_actor/tango.dat.zip",
+        "app/src/main/assets/categories/person/voice_actor/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/musician",
+      "label": "歌手・音楽家",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 1260,
+      "uniquePairs": 1258,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/musician/yomi.dat.zip",
+        "app/src/main/assets/categories/person/musician/tango.dat.zip",
+        "app/src/main/assets/categories/person/musician/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/idol",
+      "label": "アイドル",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 156,
+      "uniquePairs": 155,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/idol/yomi.dat.zip",
+        "app/src/main/assets/categories/person/idol/tango.dat.zip",
+        "app/src/main/assets/categories/person/idol/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/comedian",
+      "label": "お笑い芸人",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 1749,
+      "uniquePairs": 1747,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/comedian/yomi.dat.zip",
+        "app/src/main/assets/categories/person/comedian/tango.dat.zip",
+        "app/src/main/assets/categories/person/comedian/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/broadcaster",
+      "label": "タレント・モデル・放送・報道",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 1518,
+      "uniquePairs": 1515,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/broadcaster/yomi.dat.zip",
+        "app/src/main/assets/categories/person/broadcaster/tango.dat.zip",
+        "app/src/main/assets/categories/person/broadcaster/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/online_creator",
+      "label": "配信者・動画投稿者",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 136,
+      "uniquePairs": 134,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/online_creator/yomi.dat.zip",
+        "app/src/main/assets/categories/person/online_creator/tango.dat.zip",
+        "app/src/main/assets/categories/person/online_creator/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/sports",
+      "label": "スポーツ関係者",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 7805,
+      "uniquePairs": 7792,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/sports/yomi.dat.zip",
+        "app/src/main/assets/categories/person/sports/tango.dat.zip",
+        "app/src/main/assets/categories/person/sports/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/competitive_games",
+      "label": "棋士・競技ゲーム選手",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 1184,
+      "uniquePairs": 1184,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/competitive_games/yomi.dat.zip",
+        "app/src/main/assets/categories/person/competitive_games/tango.dat.zip",
+        "app/src/main/assets/categories/person/competitive_games/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/writer",
+      "label": "作家・文筆家",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 1163,
+      "uniquePairs": 1162,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/writer/yomi.dat.zip",
+        "app/src/main/assets/categories/person/writer/tango.dat.zip",
+        "app/src/main/assets/categories/person/writer/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/manga_illustration",
+      "label": "漫画家・イラストレーター",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 215,
+      "uniquePairs": 214,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/manga_illustration/yomi.dat.zip",
+        "app/src/main/assets/categories/person/manga_illustration/tango.dat.zip",
+        "app/src/main/assets/categories/person/manga_illustration/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/film_game_creator",
+      "label": "映画・映像・ゲーム制作者",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 231,
+      "uniquePairs": 230,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/film_game_creator/yomi.dat.zip",
+        "app/src/main/assets/categories/person/film_game_creator/tango.dat.zip",
+        "app/src/main/assets/categories/person/film_game_creator/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/art_design",
+      "label": "美術・写真・建築・デザイン",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 937,
+      "uniquePairs": 937,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/art_design/yomi.dat.zip",
+        "app/src/main/assets/categories/person/art_design/tango.dat.zip",
+        "app/src/main/assets/categories/person/art_design/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/performing_arts",
+      "label": "舞台・伝統芸能",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 301,
+      "uniquePairs": 300,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/performing_arts/yomi.dat.zip",
+        "app/src/main/assets/categories/person/performing_arts/tango.dat.zip",
+        "app/src/main/assets/categories/person/performing_arts/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/science_education",
+      "label": "研究・技術・教育",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 7657,
+      "uniquePairs": 7628,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/science_education/yomi.dat.zip",
+        "app/src/main/assets/categories/person/science_education/tango.dat.zip",
+        "app/src/main/assets/categories/person/science_education/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/politics_public",
+      "label": "政治・行政・外交・社会運動",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 1599,
+      "uniquePairs": 1599,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/politics_public/yomi.dat.zip",
+        "app/src/main/assets/categories/person/politics_public/tango.dat.zip",
+        "app/src/main/assets/categories/person/politics_public/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/business",
+      "label": "実業・経営",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 4025,
+      "uniquePairs": 4006,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/business/yomi.dat.zip",
+        "app/src/main/assets/categories/person/business/tango.dat.zip",
+        "app/src/main/assets/categories/person/business/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/royalty_nobility",
+      "label": "皇室・王室・貴族",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 287,
+      "uniquePairs": 287,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/royalty_nobility/yomi.dat.zip",
+        "app/src/main/assets/categories/person/royalty_nobility/tango.dat.zip",
+        "app/src/main/assets/categories/person/royalty_nobility/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/other_identified",
+      "label": "その他の特定人物",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 5001,
+      "uniquePairs": 4994,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/other_identified/yomi.dat.zip",
+        "app/src/main/assets/categories/person/other_identified/tango.dat.zip",
+        "app/src/main/assets/categories/person/other_identified/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/thought",
+      "label": "哲学者・思想家",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 365,
+      "uniquePairs": 365,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/thought/yomi.dat.zip",
+        "app/src/main/assets/categories/person/thought/tango.dat.zip",
+        "app/src/main/assets/categories/person/thought/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/surname_origin_japanese",
+      "label": "姓・名字（日本由来）",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 24616,
+      "uniquePairs": 24477,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/surname_origin_japanese/yomi.dat.zip",
+        "app/src/main/assets/categories/person/surname_origin_japanese/tango.dat.zip",
+        "app/src/main/assets/categories/person/surname_origin_japanese/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/surname_origin_foreign",
+      "label": "姓・名字（海外由来）",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 69,
+      "uniquePairs": 69,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/surname_origin_foreign/yomi.dat.zip",
+        "app/src/main/assets/categories/person/surname_origin_foreign/tango.dat.zip",
+        "app/src/main/assets/categories/person/surname_origin_foreign/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/given_name_origin_japanese",
+      "label": "名・下の名前（日本由来）",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 2246,
+      "uniquePairs": 2219,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/given_name_origin_japanese/yomi.dat.zip",
+        "app/src/main/assets/categories/person/given_name_origin_japanese/tango.dat.zip",
+        "app/src/main/assets/categories/person/given_name_origin_japanese/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/given_name_origin_foreign",
+      "label": "名・下の名前（海外由来）",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 50,
+      "uniquePairs": 50,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/given_name_origin_foreign/yomi.dat.zip",
+        "app/src/main/assets/categories/person/given_name_origin_foreign/tango.dat.zip",
+        "app/src/main/assets/categories/person/given_name_origin_foreign/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/personal_name_origin_japanese",
+      "label": "人名・姓名（日本由来）",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 73170,
+      "uniquePairs": 72594,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/personal_name_origin_japanese/yomi.dat.zip",
+        "app/src/main/assets/categories/person/personal_name_origin_japanese/tango.dat.zip",
+        "app/src/main/assets/categories/person/personal_name_origin_japanese/token.dat.zip"
+      ]
+    },
+    {
+      "id": "person/personal_name_origin_foreign",
+      "label": "人名・姓名（海外由来）",
+      "parentCategoryId": "person",
+      "dictionaryType": "person",
+      "recordCount": 2387,
+      "uniquePairs": 2382,
+      "assetPaths": [
+        "app/src/main/assets/categories/person/personal_name_origin_foreign/yomi.dat.zip",
+        "app/src/main/assets/categories/person/personal_name_origin_foreign/tango.dat.zip",
+        "app/src/main/assets/categories/person/personal_name_origin_foreign/token.dat.zip"
+      ]
+    }
+  ],
+  "revision": "9c159708c118a1c18ba63747350f08597f3b5958",
+  "version": "v1.7.296",
+  "archiveSha256": "e0d342b1894bfa4dc8cf4bd77fec499785619589066fde9c05858c1bd5f352d4",
+  "upstreamManifestSha256": "190ec93f3b0d65abb1ff5a43826ed532ff799c88e496872a0515640b0839eb93",
+  "licensesSha256": "d42cd3ee9fe8d3a558919ae0f6142a4ee9bc770baed65a6b37f2ff96f7320cf8",
   "assets": {
-    "app/src/main/assets/categories/address/tango.dat.zip": "78d5225c3f0f4b9af4e09e58879ec73b026a32e9e2a5c905fdebcb60433aefca",
-    "app/src/main/assets/categories/address/token.dat.zip": "f4ecacf01049e187f787f05c39106589dd057323157007222defee13603a1046",
-    "app/src/main/assets/categories/address/yomi.dat.zip": "499615b84304d09bf4c5a3fbba63dc1fdd6d2a874fc67ce853324db4aba6a32d",
+    "app/src/main/assets/categories/address/tango.dat.zip": "6fb88c349498d0ef9e56e5221546a4a5e89ba1ce5549eeeed172f21bcf19b0f5",
+    "app/src/main/assets/categories/address/token.dat.zip": "3f7da0f3ba5a74d99d6facba10fd38f29a35bffda739f9c271a71939e73ea8df",
+    "app/src/main/assets/categories/address/yomi.dat.zip": "da8ada5379b98fc9c9e7b43e5cece32781f5f541a0bb35e859fe7849dc9a6cac",
     "app/src/main/assets/categories/agreement/tango.dat.zip": "f157baa6101cc5905e87a12b60cc5ef36cfce1a2437d8c8be3fba27a557d83b9",
     "app/src/main/assets/categories/agreement/token.dat.zip": "d78060a0912efc47d9b704e0b8b4e9586997b166972e7753458ccaf1a2231872",
     "app/src/main/assets/categories/agreement/yomi.dat.zip": "8ba71503a945c23936608b78e343db90983f38f0be8693af2de8f576fd0f5ca2",
@@ -1635,9 +1618,9 @@
     "app/src/main/assets/categories/facility/cultural/memorial/tango.dat.zip": "7b23b15c7fa056aa6f1e348a817ed3de92aea7ac6f2f93fc9dc2bd0bac88e9b7",
     "app/src/main/assets/categories/facility/cultural/memorial/token.dat.zip": "921dab0d4144297ccd2102efe5a1f6732453eaf52153722bba3e7cdc3d5e038c",
     "app/src/main/assets/categories/facility/cultural/memorial/yomi.dat.zip": "b5ebbabf43ddb241bb1b150ce230502b3dc0933ecc44e7ca19f704912a582524",
-    "app/src/main/assets/categories/facility/cultural/museum/tango.dat.zip": "65c9b9acf1819e3da44e199ef4702618d1b5d4c926235ff4520ccf3310752964",
-    "app/src/main/assets/categories/facility/cultural/museum/token.dat.zip": "f63ca27808aa5624b8b2ebb00ca86857639d2f96824aeb285c562e01316f0d02",
-    "app/src/main/assets/categories/facility/cultural/museum/yomi.dat.zip": "72f86fc0e8adf46bfba3cc0650e7e54574a07201704210cf40c71dc02ad97ee8",
+    "app/src/main/assets/categories/facility/cultural/museum/tango.dat.zip": "701a8b585ddf29d45686d54a49c9f3d3ff6599ab1f4f5c76277076ccae968017",
+    "app/src/main/assets/categories/facility/cultural/museum/token.dat.zip": "65cd2988f2cef7525b40cb4f76ff566cb2a3a5e3ed54cc80d9feec3ccd104c39",
+    "app/src/main/assets/categories/facility/cultural/museum/yomi.dat.zip": "e4bfb47e1484a6a37af1be413f8db76eb9efea4c92a765ac00bb6213f47da8ba",
     "app/src/main/assets/categories/facility/education/preschool/tango.dat.zip": "a25515b1f04557349f029551115ccf79db178ec12addc5053bdf82442f641aa6",
     "app/src/main/assets/categories/facility/education/preschool/token.dat.zip": "38f99f2bfd66f6a925df47d7fffe89c0b5aaeaf4ad2bff5dd53b657d867e0ce4",
     "app/src/main/assets/categories/facility/education/preschool/yomi.dat.zip": "85135f4f0b257c8b2dace2eca61e99b62b4532bfb7a4445e813050d56d482131",
@@ -1650,9 +1633,9 @@
     "app/src/main/assets/categories/facility/education/university/tango.dat.zip": "50bf7d08f056b0f56075ea521492a7025b20b53756a790428d0d0e8583c19508",
     "app/src/main/assets/categories/facility/education/university/token.dat.zip": "18479a37b3b6bdd57c6a41e9f564497eab89828d438daa5d0e4254a29d96e7bf",
     "app/src/main/assets/categories/facility/education/university/yomi.dat.zip": "8d93fd9f9f4f5f4773fda8942c6bb4d85f86255d4b476eff4e7c8bfed70c3f55",
-    "app/src/main/assets/categories/facility/entertainment/amusement/tango.dat.zip": "f4ac12b1ffe41e6da9bafb4c267ef36351106389ff29ac8e24a1bc727d0e7247",
-    "app/src/main/assets/categories/facility/entertainment/amusement/token.dat.zip": "8ff555db526caf864de98473051fd471f48501915deabbfca96466183eea7ed2",
-    "app/src/main/assets/categories/facility/entertainment/amusement/yomi.dat.zip": "bb31847821769f0af3b8f7e54afe9b548ad6d5c65f20b715e4ac44e4240d1649",
+    "app/src/main/assets/categories/facility/entertainment/amusement/tango.dat.zip": "5f1a63f16dc2225939bcb0d670570ece1b5a32e5c109955c9fe8b80b9c098dcc",
+    "app/src/main/assets/categories/facility/entertainment/amusement/token.dat.zip": "3a460eb6d2dc75b638f954f52be770d1547af83166729cc2b7d47f80b87a46e1",
+    "app/src/main/assets/categories/facility/entertainment/amusement/yomi.dat.zip": "b15b0a56032c845d2753748d4700a41f3cc7b35d0e23f1d36621396942103ac4",
     "app/src/main/assets/categories/facility/entertainment/cinema/tango.dat.zip": "3c072456938658555e218078338d3ccb9f1d9b760cd94ed27f7bf5db9554ac30",
     "app/src/main/assets/categories/facility/entertainment/cinema/token.dat.zip": "c7cdd9528ea119a66773aade6d8a503940f9057179309356ae22ca4857ac2fc8",
     "app/src/main/assets/categories/facility/entertainment/cinema/yomi.dat.zip": "3197197ad083e35a214275d755fc3dab17198c30b25aa6bb701be865a3b0f93d",
@@ -1680,15 +1663,15 @@
     "app/src/main/assets/categories/facility/heritage/historic_residence/tango.dat.zip": "a7b6de28a0d3a98d207f86dab79d1159bd09bfd9237f89ffee9b9e831fee7fef",
     "app/src/main/assets/categories/facility/heritage/historic_residence/token.dat.zip": "8fb561590c00e9b03acee60440b227bb5f0756b3e77a243231d8d6ea7c5d233c",
     "app/src/main/assets/categories/facility/heritage/historic_residence/yomi.dat.zip": "d96483f3aa833d92123aabf02a4c4478fed665a9d5c65c36ff3be7babdc556f9",
-    "app/src/main/assets/categories/facility/hospitality/hot_spring/tango.dat.zip": "de36bf9ca23043c66cf795efa545b0f515480340f817c90513869d9b156f0044",
-    "app/src/main/assets/categories/facility/hospitality/hot_spring/token.dat.zip": "180cb28cac64aaf526e98190ecb7b3ed93aa5b0b278fb864d40d3fb2c600f35d",
-    "app/src/main/assets/categories/facility/hospitality/hot_spring/yomi.dat.zip": "6e00210464994c6a37ad3e5cabdb7ebf8ca58a3744b47dce8575e286f0bcd7d6",
+    "app/src/main/assets/categories/facility/hospitality/hot_spring/tango.dat.zip": "60df1a4e75d4f5d5394ff61ebceae54480e864ccd953e1d33d7a2baa3c4bc5e0",
+    "app/src/main/assets/categories/facility/hospitality/hot_spring/token.dat.zip": "599781ace63ddd0d7476572b29803de8ad34c6c1f4a85967de6caaa7316b20ed",
+    "app/src/main/assets/categories/facility/hospitality/hot_spring/yomi.dat.zip": "ad0764d1d31694024f6b235fc3c0a9e207f165962e56062a83d7c23e22983073",
     "app/src/main/assets/categories/facility/hospitality/hotel/tango.dat.zip": "a2f6b0aeb76da4b79a7ff0c2b9e808212239dc304e29fabddb1713ed5439793a",
     "app/src/main/assets/categories/facility/hospitality/hotel/token.dat.zip": "f5f95d59c482e20787bfb7126f8cf7bad7c1c0bf6d66c68ac6215b7d940b3077",
     "app/src/main/assets/categories/facility/hospitality/hotel/yomi.dat.zip": "fa6a2e0cbfd83ab72f2939794e6779c7c3de120c8ff0d26baa2e3bf63c77417a",
-    "app/src/main/assets/categories/facility/hospitality/inn/tango.dat.zip": "292a05e86792561591b5339850621e7dbded7e78cf1a35d9c1889b2163264c36",
-    "app/src/main/assets/categories/facility/hospitality/inn/token.dat.zip": "01999e3fe00780be502e61a3ceb21c40d4316bab6be8bef5133cc5a092882d30",
-    "app/src/main/assets/categories/facility/hospitality/inn/yomi.dat.zip": "26de30beac17ecd30460d80cbeca799383180209b882342f902e85294127fe83",
+    "app/src/main/assets/categories/facility/hospitality/inn/tango.dat.zip": "7a8c0c892856bfd4098866e29a5a5a6103744653089926116e8577a38382133a",
+    "app/src/main/assets/categories/facility/hospitality/inn/token.dat.zip": "cff95f0b455bfe91b5b08dd74f3c49e48d1a8468e1f34ea4a411286e6de90fa0",
+    "app/src/main/assets/categories/facility/hospitality/inn/yomi.dat.zip": "8cdd21917cd64ac8800634338ed0fabed1e941022fee386ee43f90c42125a1b4",
     "app/src/main/assets/categories/facility/industrial/communications/tango.dat.zip": "b368fac73beb528a0e84239745b22eddda3ac64fa6a33889ce7013b989b05ade",
     "app/src/main/assets/categories/facility/industrial/communications/token.dat.zip": "7b7f65fa5805b60d50e413106051cbba8b6f646c136c6ec0b5a5730708b723f1",
     "app/src/main/assets/categories/facility/industrial/communications/yomi.dat.zip": "83b350182bea295ad29123bf9d28140e6ae244c55cb92966ba09487943c30e38",
@@ -1722,9 +1705,9 @@
     "app/src/main/assets/categories/facility/military/training_ground/tango.dat.zip": "a040cc3541911d550826ca59b4c0879b60495bcc1b2baacca56e3dd605d36e43",
     "app/src/main/assets/categories/facility/military/training_ground/token.dat.zip": "b6b7bbfb4549dfe0d0530b3d7d57d6b486fb7874fe63d7ecb5c878b62546a13d",
     "app/src/main/assets/categories/facility/military/training_ground/yomi.dat.zip": "ec79b43101d2ff81640d2b749dcdbf99806348ffaaa45550664c217b226d1f45",
-    "app/src/main/assets/categories/facility/public/government/tango.dat.zip": "f54cf2c1f5ed2e797e78b61642fc9f75731e3ed4c4a7280340e1dd50cec9c513",
-    "app/src/main/assets/categories/facility/public/government/token.dat.zip": "55643f0f43f6eb1c4fb581ac094e1b56937b38759c50da409ca896bc411f0a64",
-    "app/src/main/assets/categories/facility/public/government/yomi.dat.zip": "9d14d880cc851b8a1ef02b695367b8ea8526084ae849813cda58fdf518193324",
+    "app/src/main/assets/categories/facility/public/government/tango.dat.zip": "bcddefa6ea472cfd1d2febe926af60b6e6c81a07ea8344039a29948d9ead9c0e",
+    "app/src/main/assets/categories/facility/public/government/token.dat.zip": "957af102c3de9919dfabc6a14357edffa725f0197a92ed1cf2e7f10529ca2f9d",
+    "app/src/main/assets/categories/facility/public/government/yomi.dat.zip": "ccebf5c2417bebbc7d1d9b232b3e0f3342a024d5a8498055d8b36c220f79ebfd",
     "app/src/main/assets/categories/facility/public/judicial/tango.dat.zip": "55a90b3256024e2f00d9332c151271a731608263bbb305867e5afe8014f84a0f",
     "app/src/main/assets/categories/facility/public/judicial/token.dat.zip": "d2a7f706834a33a2ec8eb1fce7c3a630606e1442656594d3ab9b4e843c9d9565",
     "app/src/main/assets/categories/facility/public/judicial/yomi.dat.zip": "b7d65503018dc2996b4a4f97dde8b7a2f6c520f7a4122cae5f8fd59b22116cb4",
@@ -1770,15 +1753,15 @@
     "app/src/main/assets/categories/facility/sports/golf/tango.dat.zip": "f12c38cd2c123b8554aa90a1945099453c3d394a16d63ecf1eb265c71f07118e",
     "app/src/main/assets/categories/facility/sports/golf/token.dat.zip": "5b02bb458e5c826e6a376fa1bf8ad5c58602baa34e22fb2ec95243eb512e36dc",
     "app/src/main/assets/categories/facility/sports/golf/yomi.dat.zip": "3ec156e2cfe883762ccab5616ea12591460d9f710a5f6713f16464cddccd1ecd",
-    "app/src/main/assets/categories/facility/sports/gymnasium/tango.dat.zip": "680522b23d23a4c10f68ae81534bdf2fb94e6cb5a7de5f8e9409241e00e9551f",
-    "app/src/main/assets/categories/facility/sports/gymnasium/token.dat.zip": "8054e9f2b6ce63cc700d699737dc2ac0ccfc7d164e828d842a283222733fde97",
-    "app/src/main/assets/categories/facility/sports/gymnasium/yomi.dat.zip": "a67ef08d1dd76e4f913651f8e46afd263a57ff9206b45a2c3e93354a40e5404f",
+    "app/src/main/assets/categories/facility/sports/gymnasium/tango.dat.zip": "8f0ee53fe0567b9b119ea4fd8f2cc5752011024a09dbaa9dfd35d784bf25712a",
+    "app/src/main/assets/categories/facility/sports/gymnasium/token.dat.zip": "4c08fce02b248a4804250e66a1da5ccefcf3d0393dc5d44078d0742c0d1e550a",
+    "app/src/main/assets/categories/facility/sports/gymnasium/yomi.dat.zip": "2280d134ef2099c1718e94b2b9cde54edf16c64a219c3af7fc149bf1843acd37",
     "app/src/main/assets/categories/facility/sports/ski/tango.dat.zip": "4625a2d85aa87427af1ddf76ba911009c2a9cd679db6af309223e81b849337e0",
     "app/src/main/assets/categories/facility/sports/ski/token.dat.zip": "696f49affe4fed2b6df7b58efaff357a8e796629a7d1580c4c1a9df80039c349",
     "app/src/main/assets/categories/facility/sports/ski/yomi.dat.zip": "963ecf44e36858b33f18e90703b81de65b20c17ff68d40ab4d60711e57d8875c",
-    "app/src/main/assets/categories/facility/sports/stadium/tango.dat.zip": "79196ca52c20b6cf02ec45a70c136b3d9d86f43917bb95af97879f343c9a92bf",
-    "app/src/main/assets/categories/facility/sports/stadium/token.dat.zip": "859f775b50bb63f10daa6d553a16b5c289c4b1a295590244996f4b745ca73f80",
-    "app/src/main/assets/categories/facility/sports/stadium/yomi.dat.zip": "ce16d916719c3e0a98547690b11d959ffbe59e549466b2c9301bf7f36931d58b",
+    "app/src/main/assets/categories/facility/sports/stadium/tango.dat.zip": "6bb2b37692300c818c5e800f68df800963b1caed4408bf752e1e11b49f768496",
+    "app/src/main/assets/categories/facility/sports/stadium/token.dat.zip": "60109c6e7105f06a55f7bf06396d16e975d4bab4710325936b93d804ec2fcae3",
+    "app/src/main/assets/categories/facility/sports/stadium/yomi.dat.zip": "7a03bd8982bbf1bab2169f60bdded1cc23b58bdc1c5bf705f23cfed2eed4237d",
     "app/src/main/assets/categories/facility/transport/airport/tango.dat.zip": "7a0240667d07736d121165f5a7f8c66b67f7dd336dd084271e0fc0ffc1eecc41",
     "app/src/main/assets/categories/facility/transport/airport/token.dat.zip": "e051a73c768cac6a564301ad4c0269b7126656df3e5582539137ccf3ec5a808b",
     "app/src/main/assets/categories/facility/transport/airport/yomi.dat.zip": "068cfd14f8d3530dc3df34e0179eba59781ea005e9edb7d044fa461d1c3f3d3b",
@@ -1803,27 +1786,27 @@
     "app/src/main/assets/categories/lineage/tango.dat.zip": "d21c9df197fb3850cce223b898c796a73269383068621229d2005f59b28e0e91",
     "app/src/main/assets/categories/lineage/token.dat.zip": "e5c4b705f0e3af95de3b213dddf5cc1a6dbbed918d171f5857549e7d183f9e2b",
     "app/src/main/assets/categories/lineage/yomi.dat.zip": "24064744aabda32f98c3ccd90925bbce5f449076dac059e77e4467dea9443794",
-    "app/src/main/assets/categories/media_demographic/audience/josei/tango.dat.zip": "5776b692b86e1d17806e0ec8279302d680b95f7676570b5338ee45332b815d3a",
-    "app/src/main/assets/categories/media_demographic/audience/josei/token.dat.zip": "94ff1a8925fed2b2661cce889d65b495090fa0d495ddcdb6cb95194402ee43b6",
-    "app/src/main/assets/categories/media_demographic/audience/josei/yomi.dat.zip": "8416705ba37fbb846b73b42b2b0450e6100cee03e56e72de55f46f58dd6b1248",
-    "app/src/main/assets/categories/media_demographic/audience/kids/tango.dat.zip": "802564b7173b9bfaf9ad03bb6e1d1dd79a502c2dbbd4a42223a7ce71f4678301",
-    "app/src/main/assets/categories/media_demographic/audience/kids/token.dat.zip": "ee3258f7aff6ef91e6103cd4659ae727202e7702864d9bb4446a5c1a6b1f1f6e",
-    "app/src/main/assets/categories/media_demographic/audience/kids/yomi.dat.zip": "34f9825635c317c1f466eedc6690c3334264dc0739d9a63b1552f5c34a3450b2",
+    "app/src/main/assets/categories/media_demographic/audience/josei/tango.dat.zip": "abb5f7f280da681190ad3b19b9e1241e5402dfebc598e822db7e1f71ff4a49c8",
+    "app/src/main/assets/categories/media_demographic/audience/josei/token.dat.zip": "0a932e2b980ed5cb2024201c0359578a0511aaa8e0372bd792d616f4911947f9",
+    "app/src/main/assets/categories/media_demographic/audience/josei/yomi.dat.zip": "6166453187b56b04134e529c43bb6cea90cddb94f85322a6f8a6ba9a73925d06",
+    "app/src/main/assets/categories/media_demographic/audience/kids/tango.dat.zip": "a663fbc701b0be762cb8ce34d8e4a3445e453b6c68e33798099437d568be49aa",
+    "app/src/main/assets/categories/media_demographic/audience/kids/token.dat.zip": "5678fc7b1c2bb5f3d541f935c6bc7d48e5caa0b896a2ed8cd0b17bb4d42a88c9",
+    "app/src/main/assets/categories/media_demographic/audience/kids/yomi.dat.zip": "b04a71045256b4b6b9994d0c02946f46792641f5d7849866fb12dab1b20ebac9",
     "app/src/main/assets/categories/media_demographic/audience/mixed/tango.dat.zip": "9acec50ab00d4dd7e92f3eb886ee19240c91a52e1a1dbd0099debe155d8604de",
     "app/src/main/assets/categories/media_demographic/audience/mixed/token.dat.zip": "f33fd5b3000a8061997ccd917b56d671a851c8c3c7e6dffdb337a11ed206b2b9",
     "app/src/main/assets/categories/media_demographic/audience/mixed/yomi.dat.zip": "ecaacb6dbcd3513700705c4210be7a8b334b7de390cfb135b634236e2a8a1d17",
-    "app/src/main/assets/categories/media_demographic/audience/seinen/tango.dat.zip": "2077340f31b02f490cd0070ed4d154731a70db30cfc1b9ddd8ad5f4b827ed399",
-    "app/src/main/assets/categories/media_demographic/audience/seinen/token.dat.zip": "1796f2f738aa985bb0f2210a46327f6e5afc4694f30a6906bf56ad38f19f09c3",
-    "app/src/main/assets/categories/media_demographic/audience/seinen/yomi.dat.zip": "6fc4e51055fa3aacfff93b88e1f3b057e3b12df2a329cd220580e50fb5ac3162",
-    "app/src/main/assets/categories/media_demographic/audience/shojo/tango.dat.zip": "1729daa42e558ae6eafc0ea31586700741900b42cc4590a7dbc3b4247522aef7",
-    "app/src/main/assets/categories/media_demographic/audience/shojo/token.dat.zip": "7b839c0c44ced581ec6f85caa3aa4587b543ffea0f764a1ae4589299b935a3b9",
-    "app/src/main/assets/categories/media_demographic/audience/shojo/yomi.dat.zip": "918a8d70b4de29bc3330c4fc49b693f8ca84371cbfc3429527dd02c815c54553",
-    "app/src/main/assets/categories/media_demographic/audience/shonen/tango.dat.zip": "8a75aa89cd766ac06569fb5faa008893fd29f94e96a9607e5e14d15126a7691f",
-    "app/src/main/assets/categories/media_demographic/audience/shonen/token.dat.zip": "2aab9332a4e54c476766fa9476849011365d75912faab7574d02f786b3e7729b",
-    "app/src/main/assets/categories/media_demographic/audience/shonen/yomi.dat.zip": "5340de8de7c9358331c322dfb7da58490a7c1022fac10fa2aeee85e5da3e6b52",
-    "app/src/main/assets/categories/media_demographic/audience/unspecified/tango.dat.zip": "39f67f9f39ebef594f531bc9f634f080e46428be67e6ed9f4a57b90075c35728",
-    "app/src/main/assets/categories/media_demographic/audience/unspecified/token.dat.zip": "d7ca70b2588bc1b000be4ab1212ebf950b29b415947c09622e8b2d624cecbed9",
-    "app/src/main/assets/categories/media_demographic/audience/unspecified/yomi.dat.zip": "cd14cc76ddbeb56a867e2760a27e8ae3d832e2c9d482f1cb44ea3fe4e0a5751d",
+    "app/src/main/assets/categories/media_demographic/audience/seinen/tango.dat.zip": "fe17e2c8c0edc27f2547b35d01796a95898514fb3dbb1a4ae33dd1c03f319da3",
+    "app/src/main/assets/categories/media_demographic/audience/seinen/token.dat.zip": "58138dd5a56715670746c76a5ab7ec1c288df8add615aadd78953a2595d59842",
+    "app/src/main/assets/categories/media_demographic/audience/seinen/yomi.dat.zip": "a9a87efdedbfdf6b4912a03ab5a93495e6c81b39565647ab1c9f3870582a760b",
+    "app/src/main/assets/categories/media_demographic/audience/shojo/tango.dat.zip": "8c873f27631f5ddfdc71c5a6e8c3148fc8e1ef37235cb0db5fd7947e4c29100c",
+    "app/src/main/assets/categories/media_demographic/audience/shojo/token.dat.zip": "5704ceb78a7bb5b9577dfecb02335f9eedee66c2740138c46455f4d793058996",
+    "app/src/main/assets/categories/media_demographic/audience/shojo/yomi.dat.zip": "ee4c3c26a7ad07b24d153b7698e85b5c028cd42c275c5e37a4b3a4a4458688ab",
+    "app/src/main/assets/categories/media_demographic/audience/shonen/tango.dat.zip": "8f119eb81e47e66583b12c7927a91632d55969e6189243d844e2d77baa99d220",
+    "app/src/main/assets/categories/media_demographic/audience/shonen/token.dat.zip": "fa1a10c66982bee2f68e9a86e0f9442ade823d2a53bd6aa6fc68737ad120542c",
+    "app/src/main/assets/categories/media_demographic/audience/shonen/yomi.dat.zip": "24c7296c830fcf7c9a9bc248fb845c96c21d1a36ac825787411d5cbd668c3298",
+    "app/src/main/assets/categories/media_demographic/audience/unspecified/tango.dat.zip": "004fca2d30534ca8038f28b4c41897e0218e429f74c9cc8bc892d07fe4f76e50",
+    "app/src/main/assets/categories/media_demographic/audience/unspecified/token.dat.zip": "c6789a5670e3e08aeea3d623935bb2be50fe0d41d32e3450ab7e33d357a65ccc",
+    "app/src/main/assets/categories/media_demographic/audience/unspecified/yomi.dat.zip": "0a8ca9a7a4e235a6b519b92388db803532d3b39f1a533f8da61523425f4dee69",
     "app/src/main/assets/categories/media_demographic/resolution/source_unverified/tango.dat.zip": "9acec50ab00d4dd7e92f3eb886ee19240c91a52e1a1dbd0099debe155d8604de",
     "app/src/main/assets/categories/media_demographic/resolution/source_unverified/token.dat.zip": "f33fd5b3000a8061997ccd917b56d671a851c8c3c7e6dffdb337a11ed206b2b9",
     "app/src/main/assets/categories/media_demographic/resolution/source_unverified/yomi.dat.zip": "ecaacb6dbcd3513700705c4210be7a8b334b7de390cfb135b634236e2a8a1d17",
@@ -1836,18 +1819,18 @@
     "app/src/main/assets/categories/organization/tango.dat.zip": "bbe9af95795c6360671be864604271f33525836d1f5ed9a6110891b093481245",
     "app/src/main/assets/categories/organization/token.dat.zip": "f6f54f686dc9ece647f80eaea81e0527e7d057c0ac6e19b53dc71587db00de80",
     "app/src/main/assets/categories/organization/yomi.dat.zip": "ceb5e595df7f3e13a3424b69c77f9dd32355324b2be8e18b0f33b27ed4c31358",
-    "app/src/main/assets/categories/person/actor/tango.dat.zip": "cfc25825824f3325c2f2d6b066217cd212e61b1380f19127be74f2fa5d285f8e",
-    "app/src/main/assets/categories/person/actor/token.dat.zip": "c3a080da102adfe18a71ef90efe121ba41d69ddcc75a4620f1763b7adce108bb",
-    "app/src/main/assets/categories/person/actor/yomi.dat.zip": "8580349dee373e6305a4f88d8e56df6b2c48bf73d1df6da03e562da2c01c6677",
+    "app/src/main/assets/categories/person/actor/tango.dat.zip": "44d2407d9e209d55a6c6a4eea80f77fdfca3fafaedc0c94b77f49cb87463ff15",
+    "app/src/main/assets/categories/person/actor/token.dat.zip": "e70ba552e6732c9f403e92e37447f428b267c4b4af0ffa99e4cde7b1e2372ca2",
+    "app/src/main/assets/categories/person/actor/yomi.dat.zip": "191a362f50a3493c1bcbb299af3ca068d8e761bf3b5e1447935d16e1942edc4d",
     "app/src/main/assets/categories/person/art_design/tango.dat.zip": "fde276c1c0aca67c162c115cb9277475126ae13f9c6f9bf961fc9d862cd3e065",
     "app/src/main/assets/categories/person/art_design/token.dat.zip": "330068f05c6dd07aad3d7b6d4ccbb097287f1d8bdf77bbf8eea0a227f90f0a9d",
     "app/src/main/assets/categories/person/art_design/yomi.dat.zip": "e61679c2b31d4688c18800fc8e11eff6e8e749194ece3f3cf539fa8d3bd7e939",
     "app/src/main/assets/categories/person/broadcaster/tango.dat.zip": "465502dc5a8a9c9e0ada0ae3d2816c8606dcb19867471f9a2466cff6c5183590",
     "app/src/main/assets/categories/person/broadcaster/token.dat.zip": "ce33db9249e4dba8398ab6853b53cd60e2951bb641223a58fc72dcdf6f7ae2c2",
     "app/src/main/assets/categories/person/broadcaster/yomi.dat.zip": "d1d23b32d64d79b2973ce4439ed6ef2114d88de6dd9f4338ceedb4595fdc5688",
-    "app/src/main/assets/categories/person/business/tango.dat.zip": "337159bb4b4e62ba6e7fea6f634571f94403bd53e7c59847c16fe7cb14ef13a2",
-    "app/src/main/assets/categories/person/business/token.dat.zip": "faf32cdf1921a2900c12710b5e406b8312c72c7943358773604e70bedc41f0f3",
-    "app/src/main/assets/categories/person/business/yomi.dat.zip": "5acb2fcad2e34a129f1bcd6d03ad56732105fe6c1646712dda77551b26428719",
+    "app/src/main/assets/categories/person/business/tango.dat.zip": "1da597f468547dffa2cf173e5faae3d1d94fc3f9d92de39051aeec8cc558597b",
+    "app/src/main/assets/categories/person/business/token.dat.zip": "6159a2fe4d222617b7de5b61e3627d6a19dbcdb2d048dbeeb70510df06ade7d6",
+    "app/src/main/assets/categories/person/business/yomi.dat.zip": "3f91ed94d041c5964decd1c4b3e3220e5969d0d66e45f631d0292829e9ec70e7",
     "app/src/main/assets/categories/person/comedian/tango.dat.zip": "1a90dcb33ba9fb679a65cb0240aabc803c82291382f6f69cf0edd207dea89346",
     "app/src/main/assets/categories/person/comedian/token.dat.zip": "aaa6fd01113b85b475da23dea44ef212cb2af76c54154cc52dfae3f24e7ca2fa",
     "app/src/main/assets/categories/person/comedian/yomi.dat.zip": "d636a867d5b503be43577c2ab86a5997582b294732a8723e951f58ed930fe6c8",
@@ -1869,12 +1852,12 @@
     "app/src/main/assets/categories/person/idol/tango.dat.zip": "0bcef270499250b78bce06699c3d369027945233e5ba5c38c67aa4bc46521c19",
     "app/src/main/assets/categories/person/idol/token.dat.zip": "450d2dba3e86f842288e5161a97583de86355f4125bfb911db7880bbffe80eb8",
     "app/src/main/assets/categories/person/idol/yomi.dat.zip": "dc0cfaf71dda4aabac681282d589dda9f396f7b828e4767bad1f17f0d4c7fe0b",
-    "app/src/main/assets/categories/person/manga_illustration/tango.dat.zip": "a323fe15d996b7e7adc714a4ed90b9ec5cf130176820b56fe9425a08f1e321b1",
-    "app/src/main/assets/categories/person/manga_illustration/token.dat.zip": "95538fcc8ca70b367d003cd2e904c6efa3b41cfb4f93267afd34f44420d8cfee",
-    "app/src/main/assets/categories/person/manga_illustration/yomi.dat.zip": "b91750938ebac7647096069d43a1aa4d3e3121facfa1df42c40c51f4f78cc8b0",
-    "app/src/main/assets/categories/person/musician/tango.dat.zip": "7632b72102cad4cd852a7b70d2cae1c748f20cdf275db5ba84af6267edd38656",
-    "app/src/main/assets/categories/person/musician/token.dat.zip": "73fd3f164ef1431a6cea5ea94f1f7423baf68a70e9855548f5fc4a121b91b36a",
-    "app/src/main/assets/categories/person/musician/yomi.dat.zip": "7de08d38d36754616f4aba4617fd5e5aa4c47178b47f759ee93d520aeeb3c811",
+    "app/src/main/assets/categories/person/manga_illustration/tango.dat.zip": "62df92a8cc6d03ca4e808492c99038deaf1573bad637a2875f5287640588fcd0",
+    "app/src/main/assets/categories/person/manga_illustration/token.dat.zip": "ccddc34db33c6d5c0063f82d23ccfd029d0f600ced986a1bef6b79ee88091cf1",
+    "app/src/main/assets/categories/person/manga_illustration/yomi.dat.zip": "087ba76a98a81e3f44d51e109efc7ff2b182a575a02b4eabf981fcd157b8867d",
+    "app/src/main/assets/categories/person/musician/tango.dat.zip": "d5ba457b154220c9b6f32d8abc40dc333f70a9d6bafaaf0083d17ed21d110606",
+    "app/src/main/assets/categories/person/musician/token.dat.zip": "d22f83dd9f8f916aff889218b716b0df1bd638fe17241c0f479319a16173dc5f",
+    "app/src/main/assets/categories/person/musician/yomi.dat.zip": "852e53b9e4bb7af5e90240f19bb6c9eb693f563bba7bb6354d8fef24bb9eb568",
     "app/src/main/assets/categories/person/online_creator/tango.dat.zip": "889c0da4c55ab0e3f45cec8eac6fc6a6e4a00094921f9298454c4afaf6b716d9",
     "app/src/main/assets/categories/person/online_creator/token.dat.zip": "c2d87cbe0ffe184439bf6e7f8f268fcfd50523a33c5ad6736ba7f86620db150f",
     "app/src/main/assets/categories/person/online_creator/yomi.dat.zip": "005dedf6cca7bd05c7e449cc36d564e587c59e8828b1e9dea3812b3a5266292d",
@@ -1893,18 +1876,18 @@
     "app/src/main/assets/categories/person/personal_name_origin_unconfirmed/tango.dat.zip": "016fcc5d755000c3e224163ec0f9bd663f7be0f3018666e78620540bb9cb2343",
     "app/src/main/assets/categories/person/personal_name_origin_unconfirmed/token.dat.zip": "bd2393dd65e71e87fc73fea170cf8ed4b26a3b5ccd62b8be8194c19a2ce7ef51",
     "app/src/main/assets/categories/person/personal_name_origin_unconfirmed/yomi.dat.zip": "c4870c4b1e4c484e5fe2f7960c63b250ed4db1fc5571b539877641cc0955327f",
-    "app/src/main/assets/categories/person/politics_public/tango.dat.zip": "42b59eb37f3f96fc7ce38808f31f3a2fbabd4b1038f826d889ced71cf3ac3692",
-    "app/src/main/assets/categories/person/politics_public/token.dat.zip": "499a5db5f9f8c3a4be7f2629fd7e363169133938832c6621fcbb75347dd51ffe",
-    "app/src/main/assets/categories/person/politics_public/yomi.dat.zip": "0e87e121bb57654eb47808d5f7e4f93a0ed1b5361e3d30215e0e930ac2dcd137",
+    "app/src/main/assets/categories/person/politics_public/tango.dat.zip": "c5debecd72927328ed32d5a681f8925d22c79b665eb7271ddfa5bfadcdf4479e",
+    "app/src/main/assets/categories/person/politics_public/token.dat.zip": "aba0af49c1d7b60f0ea44348e71df1bfa75094e8cf95183872c6409f467989c3",
+    "app/src/main/assets/categories/person/politics_public/yomi.dat.zip": "d1c94cff2ed995d66e0bc518c6e71f5f6c6ad33e594141ff429499b1a7755e76",
     "app/src/main/assets/categories/person/royalty_nobility/tango.dat.zip": "5f14edfd3d6ee3be33836e0d8cad11c85ee88e79b16f370589c12d47940ed5e4",
     "app/src/main/assets/categories/person/royalty_nobility/token.dat.zip": "1a90d2086a8d31e369329b84d5de4ef254658a5467dda65655fd67079ae452f4",
     "app/src/main/assets/categories/person/royalty_nobility/yomi.dat.zip": "9e25bfe0286266ce9db592c0b8ada212ba3aba4db36d5580bc170a5653d9bd56",
-    "app/src/main/assets/categories/person/science_education/tango.dat.zip": "bd11c6e3ff930fb9eadaea55513d47214341bd28adec896cc448aff8bf16e1a2",
-    "app/src/main/assets/categories/person/science_education/token.dat.zip": "8d0d1188117f21f7d29ad40c7608290ffd0f4590df57b12cffc158273e64ef88",
-    "app/src/main/assets/categories/person/science_education/yomi.dat.zip": "1926052ae3589da66b95657dc65fcc3ed2b8a9fcedc61bab5acf4bb84d478003",
-    "app/src/main/assets/categories/person/sports/tango.dat.zip": "cce6d253296656b9ca1cb64177d84b67736f5a7dcf979f7d1abbed542389fefd",
-    "app/src/main/assets/categories/person/sports/token.dat.zip": "fe0be0658af182efc2b434cdcecaeadb7ffc92d6be9b94d43de59d662d7f3475",
-    "app/src/main/assets/categories/person/sports/yomi.dat.zip": "2edec02f45ef5c57928d7821b44fa9d59fdcd9951d358f81aef37b741a959b85",
+    "app/src/main/assets/categories/person/science_education/tango.dat.zip": "5246b16360fc0787534ad185a5f0fcc0e0605b0c5823bcd1950c1a7adfb78f08",
+    "app/src/main/assets/categories/person/science_education/token.dat.zip": "0148f64e7b388295fe108cbb0ce8ea3bf62b9d825249a2d372127d362de45beb",
+    "app/src/main/assets/categories/person/science_education/yomi.dat.zip": "27a3dc300d94e44e0dfefa46d697170160051fcfdbb00391349c2af1b9b587bb",
+    "app/src/main/assets/categories/person/sports/tango.dat.zip": "2983ec1676b40011be411ce1b1c0b0c6f81e2308cee2e85249d3a7a5462a33ff",
+    "app/src/main/assets/categories/person/sports/token.dat.zip": "88912e2929c7c91cb34cb4e60d020e9d1675dd49757cecbd099f5425457b03c5",
+    "app/src/main/assets/categories/person/sports/yomi.dat.zip": "8ef05de7f0279ea5b09c14bab9df9258d21e5d192ea4d6cf97fe7d2b0e1e1313",
     "app/src/main/assets/categories/person/surname_origin_foreign/tango.dat.zip": "de9ec443a51a60bc5c9f52a5d92d785b7b964ac8a9d20847778af1fac5810e44",
     "app/src/main/assets/categories/person/surname_origin_foreign/token.dat.zip": "b2993b22e7273aa568afd7b13267d9e06b744b0cceab5f4465e9cc59d094fc10",
     "app/src/main/assets/categories/person/surname_origin_foreign/yomi.dat.zip": "c2ce80780ea54ac6f79e3e09d53aa3ad662b3fe59eef92128102b01b0373fa13",
@@ -1917,12 +1900,12 @@
     "app/src/main/assets/categories/person/thought/tango.dat.zip": "9b5f0c421f04c7842b0aed76dd8280034c8de73ddfb80b1f749cf496be68c60a",
     "app/src/main/assets/categories/person/thought/token.dat.zip": "13ce16aa9e4a2f1addd075141b5468c18a2e225829a667e88bc2c168f1782f73",
     "app/src/main/assets/categories/person/thought/yomi.dat.zip": "f6dee59f9358845d89a8dc7c4404bbb1514d25e567500e05c745e371b8753808",
-    "app/src/main/assets/categories/person/voice_actor/tango.dat.zip": "ccac23e3f14fae268365102a7a60ed2655e8dde82710f7988fc8c1150a392a28",
-    "app/src/main/assets/categories/person/voice_actor/token.dat.zip": "d79d2d5770c16fe6cac9f48f281c65d1d602ea07de32a5f717f22f7e0e732b15",
-    "app/src/main/assets/categories/person/voice_actor/yomi.dat.zip": "cf6b1394a69b3c05f8d00be6f8dae8e1b193d7e8438ef1a563798c731088e940",
-    "app/src/main/assets/categories/person/writer/tango.dat.zip": "5b3f26538181a72db226b08af5780ab6ac018e280a69aa91ab353cda114fae03",
-    "app/src/main/assets/categories/person/writer/token.dat.zip": "b90d0d8045b55ff41db9d42cc373b0760183edfc831de28a8e1a0980c163d2e3",
-    "app/src/main/assets/categories/person/writer/yomi.dat.zip": "9670baccdc763288e6cf5b257cca0554f43e6b053d569e7a20db43375f3de6c7",
+    "app/src/main/assets/categories/person/voice_actor/tango.dat.zip": "ac93209988f383989218a7e58681210d8d1dd0e30f759d6f346014b7a3842d0d",
+    "app/src/main/assets/categories/person/voice_actor/token.dat.zip": "f6f8663192ea0c0f11ff69c5baca4006716342facbb57bfa16254c7c90e0c97b",
+    "app/src/main/assets/categories/person/voice_actor/yomi.dat.zip": "8d2963265081c29390e12184083459ab322c3e96908fe206073a7c58b4f539de",
+    "app/src/main/assets/categories/person/writer/tango.dat.zip": "4feac8f58edce8246285ec19322f087cb3e1d0c44edf5b2170e7744b6b7c741f",
+    "app/src/main/assets/categories/person/writer/token.dat.zip": "64c2f1ca2d9964e94aeb061be65aa7712afef71aad78a6bdf708781f000ea1b8",
+    "app/src/main/assets/categories/person/writer/yomi.dat.zip": "abbea6cc1520d1905884876c944ae1b587a986b2c97ef367ea348ccf54b605bc",
     "app/src/main/assets/categories/place/tango.dat.zip": "31d7bededf3913f948ec54367a32a361241fb33524b5e932baec1fb714d8c7ff",
     "app/src/main/assets/categories/place/token.dat.zip": "b31269ce443aff3675902c0b3cf7db5b4525799cb8ba1ea26d91610e4f9ad701",
     "app/src/main/assets/categories/place/yomi.dat.zip": "a1b005dc41eeab3263c0df05c3e569f92ae1d93337d0f3a165f958d13d1418fd",
@@ -1932,15 +1915,15 @@
     "app/src/main/assets/categories/station/tango.dat.zip": "673cbe2022c5f39d000605630588eec15f798f2e3d66e430763b5a93a35573d1",
     "app/src/main/assets/categories/station/token.dat.zip": "9932d540a640db0529003a5ec5875431aaba2b97ca0af69b8162e313c9be0563",
     "app/src/main/assets/categories/station/yomi.dat.zip": "2bbef1e942be2daad5765927a1500131dd2c2a011abe8589f6f0a4abae9a6ae5",
-    "app/src/main/assets/categories/term/general/food_drink_cooking/tango.dat.zip": "0a3d0e8a7e45f3db5611bc012d13f71958d6f34c0c438e75518b3e2ef2960e2a",
-    "app/src/main/assets/categories/term/general/food_drink_cooking/token.dat.zip": "afd630c15457be03dacf542564c93309f4b27aec78633d2d57e68bbcba583935",
-    "app/src/main/assets/categories/term/general/food_drink_cooking/yomi.dat.zip": "2e7b4a2f81f7cf1aa3f870bd16ab2f806f7fae8ad2483de79091d9c7259eabac",
-    "app/src/main/assets/categories/term/general/internet_slang_culture/tango.dat.zip": "6d97191fd054f43b2554f609ad1089105a748ecdd962e6caf0d5dda802faeccc",
-    "app/src/main/assets/categories/term/general/internet_slang_culture/token.dat.zip": "a60595c7e4ab8b470799f89aaf1f1aa24620a22fe7f0a50b2e854480b9c7b3ed",
-    "app/src/main/assets/categories/term/general/internet_slang_culture/yomi.dat.zip": "4007a7a4562c1d84de0cdc23e4c7fff2d5b068e455089339df9e89c7f08d655a",
-    "app/src/main/assets/categories/term/general/neologisms_trends_youth_language/tango.dat.zip": "cbfe709957b42f91393d886729edcb73321a5e9acd1f94b285728486cd293e62",
-    "app/src/main/assets/categories/term/general/neologisms_trends_youth_language/token.dat.zip": "833912a73c814673ef80c3ca12d2b554ce63daa189b380dc506727ac701983ac",
-    "app/src/main/assets/categories/term/general/neologisms_trends_youth_language/yomi.dat.zip": "340df975cbccb72f98838f77af33ead2ce69b73163445f42ed359053c36d3fd5",
+    "app/src/main/assets/categories/term/general/food_drink_cooking/tango.dat.zip": "d996afa86fec211e1376805357b0cbbfa802cc6c1fc8d2e3a580f350a70f0ddf",
+    "app/src/main/assets/categories/term/general/food_drink_cooking/token.dat.zip": "b14fa6f17f7ae7303101b15f2a0ba3649d696f803a023c82dbbdb03374154542",
+    "app/src/main/assets/categories/term/general/food_drink_cooking/yomi.dat.zip": "3fd5dcf7c1dfe4157eff52062cc46bbdeca5302eac4e43af7c588fda0b119355",
+    "app/src/main/assets/categories/term/general/internet_slang_culture/tango.dat.zip": "132dcc0ed47cc1de934910dde09a4429e079abff9ba5e25795a429ae5c487b35",
+    "app/src/main/assets/categories/term/general/internet_slang_culture/token.dat.zip": "78e9b439046853f642fd6b06b9c0db40a35dbff8c53fb9d7e79c604607e56448",
+    "app/src/main/assets/categories/term/general/internet_slang_culture/yomi.dat.zip": "0aee2b59dc77171e7924c4fc2b65673d1fc861a428fe527b7c195db7c3bfa8e8",
+    "app/src/main/assets/categories/term/general/neologisms_trends_youth_language/tango.dat.zip": "2ee947fe73d83d703388a42f558f338ec492dbf1c5ae93122531e1f6a3f48390",
+    "app/src/main/assets/categories/term/general/neologisms_trends_youth_language/token.dat.zip": "62f0bf528155cce16cd627a06c9556d072350ffb338ae152610d255376998d05",
+    "app/src/main/assets/categories/term/general/neologisms_trends_youth_language/yomi.dat.zip": "ee01495b956dc3fb4bec570441bb5ec069c305c01e63ad9740903dab705cee3a",
     "app/src/main/assets/categories/term/general/other_general/tango.dat.zip": "669ffd9b0bd0fd098d9405d52597469719a8ff83a943f7700adc9a5cb82897bb",
     "app/src/main/assets/categories/term/general/other_general/token.dat.zip": "a3a420b5a7e092010d20a99c3f2ba7659f101486b4c8d5d8dbcb2c146bf9a1db",
     "app/src/main/assets/categories/term/general/other_general/yomi.dat.zip": "afa9f82bc1128ac1f066ec549f050f3833c3e8b0259071256c131812fd798ea5",
@@ -1968,12 +1951,12 @@
     "app/src/main/assets/categories/term/specialist/information_communications/tango.dat.zip": "436959bec9b0e1318597dcb279752b45f3a5bc31e49737ebf4905a8bd1533915",
     "app/src/main/assets/categories/term/specialist/information_communications/token.dat.zip": "0ad4216fbbb429a642b61b3e70b1fcbb0fbb2530b42a90f5d6d1f3005c32b7d4",
     "app/src/main/assets/categories/term/specialist/information_communications/yomi.dat.zip": "3467bf0e810e2e1ba97980ba03dbac9a07be8096e5291ef2f29f4834b5281b84",
-    "app/src/main/assets/categories/term/specialist/law_politics/tango.dat.zip": "21f5cadc4a64ad37fad0270bd731c41e0236c2930f69fe7ade84571d389b40b8",
-    "app/src/main/assets/categories/term/specialist/law_politics/token.dat.zip": "1900fdd5dd4b503e24f5209a6773d879b65f524ae53a5dc58f0925feb4a3d108",
-    "app/src/main/assets/categories/term/specialist/law_politics/yomi.dat.zip": "127e0c3b7021c1e4392a33b4604af05538dbb04be41b63d63599aacad37239e0",
-    "app/src/main/assets/categories/term/specialist/mathematics_physics/tango.dat.zip": "92bd52ae629c60589235d95c3c02dab3113fb745e913c548e50ddb6dbe023c79",
-    "app/src/main/assets/categories/term/specialist/mathematics_physics/token.dat.zip": "57b9cbd74f0ebb4fea1dd20c4419b5b80948840b11e03484a5201714fb0b4d51",
-    "app/src/main/assets/categories/term/specialist/mathematics_physics/yomi.dat.zip": "38985ece057c3bc62f0eadd46955e8ced7d959bd8023a3ad6015a1bbac0c52a3",
+    "app/src/main/assets/categories/term/specialist/law_politics/tango.dat.zip": "be65a64adf9f0be046f41b0bc0b9392dfa03a5b2523486fe9d80855ee16c79d4",
+    "app/src/main/assets/categories/term/specialist/law_politics/token.dat.zip": "6baba70e5030feab6e2d06344c5a6bed78c06bff0cc8f671691982e1552b9676",
+    "app/src/main/assets/categories/term/specialist/law_politics/yomi.dat.zip": "a2a0e7c08c4c3ce246691a011b01df745587728e555d4975afa4baecd60400f4",
+    "app/src/main/assets/categories/term/specialist/mathematics_physics/tango.dat.zip": "18f0040494f669813485801f3ea0e138fe6fd4f2a09ef7ae3e83f46c0682b87d",
+    "app/src/main/assets/categories/term/specialist/mathematics_physics/token.dat.zip": "fa015b24226c822cb0179e04fc6976398fa25e88332faf0a1fbd991b795e32ea",
+    "app/src/main/assets/categories/term/specialist/mathematics_physics/yomi.dat.zip": "29fe4ec9013ad1af1877255ec88395bb7a7ca88881c560ab16bbc3ff58d40984",
     "app/src/main/assets/categories/term/specialist/transport_safety_defense/tango.dat.zip": "f091b39df228d9156d97908b429f4e8bc13ead1a86a836862399fa83d3d0da4b",
     "app/src/main/assets/categories/term/specialist/transport_safety_defense/token.dat.zip": "c7b2cdff4ac8158b4261fb65de7900234e8bd167021d74591f3eed63febefdba",
     "app/src/main/assets/categories/term/specialist/transport_safety_defense/yomi.dat.zip": "f3209a5bfbfd6296a57f64b1a07c79a9007d969f828dca9fcd0edc40193344a5",
@@ -1983,9 +1966,9 @@
     "app/src/main/assets/categories/vehicle/tango.dat.zip": "5137cfd6552fd85fd005d17cd428e688f924d5893e9c6cad7588da7296762f02",
     "app/src/main/assets/categories/vehicle/token.dat.zip": "c1d6ca360ccec46a554ee8cfd3f80cf4d74cc37fb63ceac0f2511f1efcc9a48c",
     "app/src/main/assets/categories/vehicle/yomi.dat.zip": "1bfc4732a50079d7335505e748b02e63dccae5b3a93a386568809b05d8ef70eb",
-    "app/src/main/assets/categories/work_anime/tango.dat.zip": "6f8d14fb34c678a5d90a48e437fd9769ab9c155f26141cffc5391b39748ac2e7",
-    "app/src/main/assets/categories/work_anime/token.dat.zip": "1b7a41a091444e992bcb4eababcb8daf225117372d8bf592d0c709265a5a9728",
-    "app/src/main/assets/categories/work_anime/yomi.dat.zip": "4d542ec1f5716ed5a6d75353b141ecbe0e00ca5666c48d21bf5725adac15ccbe",
+    "app/src/main/assets/categories/work_anime/tango.dat.zip": "e907d012ca8bcdd759bb3bcbe2c934b7064342d54ba21de5791ad9e1796eaff2",
+    "app/src/main/assets/categories/work_anime/token.dat.zip": "af4ded60a1ce740482b1a4b9efa1e26b73982e689d27287d3ec898e9d4b60dfd",
+    "app/src/main/assets/categories/work_anime/yomi.dat.zip": "7c6feb6a7178ccfdee2cd99f5ef0b7a50b9dc1526fe1f2bd734a775f207d85d9",
     "app/src/main/assets/categories/work_book/tango.dat.zip": "5f4119ab7ed03dc948c5c0034682fa835f15b3cad4108208a5a37d93827b5a18",
     "app/src/main/assets/categories/work_book/token.dat.zip": "5e1acca09af6199c370ef7074a4f2da46f1605e0af1d170fc100c10ffc1c4eb7",
     "app/src/main/assets/categories/work_book/yomi.dat.zip": "20ef26e32d0f5a774cec27b2981ef50b1eba0aa17afe852592c5ec461f6116e0",
@@ -1998,9 +1981,9 @@
     "app/src/main/assets/categories/work_game/tango.dat.zip": "898276669e472278bf2f29718a25b5b80774529df360fb55fa251645771ddbe7",
     "app/src/main/assets/categories/work_game/token.dat.zip": "9d151b3c5b4fa1a00dfd61b3635267f7f2a660fade64da6c8476d4c6dd44ba69",
     "app/src/main/assets/categories/work_game/yomi.dat.zip": "558d54a4177e7fe5a6625bfb8ec4200cd3da56a09d7cbbc8266c90823b12b4d4",
-    "app/src/main/assets/categories/work_manga/tango.dat.zip": "7e8cbf29ad82ec421e0957cb364e0dd292312eb2bf988df33372fefd8314ff8d",
-    "app/src/main/assets/categories/work_manga/token.dat.zip": "f658518e452661bbbc855f0806a4942a4fd290002414fdeeb37fd2c9ccd1ead3",
-    "app/src/main/assets/categories/work_manga/yomi.dat.zip": "037eabff3e1aedaa48aa73ecb2fb739b78f00bdb72103c1b105b596074af2137",
+    "app/src/main/assets/categories/work_manga/tango.dat.zip": "a44dd9dee70ee13670c748715483f44dbe1e842fcdcc433191cb4abf2cc6fb15",
+    "app/src/main/assets/categories/work_manga/token.dat.zip": "7712d4c0ccac397b84a299f82abaf86215d86f9f631c2e19694c3a831c6fde03",
+    "app/src/main/assets/categories/work_manga/yomi.dat.zip": "d6d5d0991e4775e0df1bc64af18743eeefdcac29944d8d4e964e81661e60a1fd",
     "app/src/main/assets/categories/work_music/tango.dat.zip": "87bf28f77f8606ada78c53d853f39d57a4430d8d6109bb9b66327c02047fc8f4",
     "app/src/main/assets/categories/work_music/token.dat.zip": "0a67f15bc928ed1fab196e4a14ce81bca28aa727c85d6869934822efdb03da38",
     "app/src/main/assets/categories/work_music/yomi.dat.zip": "c2eeb16197502f2376825863bbc41389b840d3d785ed062ed9ba28074f2c3381",
@@ -2023,17 +2006,18 @@
     "app/src/main/assets/emoticon/tango_emoticon.dat": "e83bb733fd4b4cb3fd239c9378b15336aa52b552ac63e8228e18cefe6333a9aa",
     "app/src/main/assets/emoticon/token_emoticon.dat": "f22d3beef81c1ade3c9cfd0af1de5b2a9e4e1f0f868d1fe2dd379ec661a57647",
     "app/src/main/assets/emoticon/yomi_emoticon.dat": "71f6466077a2852f2c8dee1ebe745b2b8f14102b5598b9cc932430bcdd2a4e5f",
-    "app/src/main/assets/english_reading/tango.dat.zip": "024df8589e99bd5aa48a940077eafbcef57cdfeb46c16f17066bd46806cacc77",
-    "app/src/main/assets/english_reading/token.dat.zip": "4ca1b48220461904b89331f089cbbe9a487ed945e81a1346b1fe0282de965b4b",
-    "app/src/main/assets/english_reading/yomi.dat.zip": "cd81e7901be20d3f0e437b85cf3870112b9328f59f7439fbdebe624df6a36035",
+    "app/src/main/assets/english_reading/tango.dat.zip": "2735787c9a3fb7a9fce5b804c33d7c4e638ebda3714fca1b250a7dcf3bd8f0b8",
+    "app/src/main/assets/english_reading/token.dat.zip": "180e02d5f14cb6ffbfb0e259f375ceb4e253a949181e8e29ef7b18db0331edde",
+    "app/src/main/assets/english_reading/yomi.dat.zip": "9e491024dbf546218c6470bb80b7e38e1ecc16772c1dd6e8c5a507e144c04e0f",
     "app/src/main/assets/id.def": "07a05a268c3783b7e02b36e4aa591555a2dd19a1f3c93891576740761c154f2d",
     "app/src/main/assets/kotowaza/tango_kotowaza.dat": "7d5210497c53d9601a9254c6e9b1ec8116849419c5cd6f04d3300d8d1f2ee6ab",
     "app/src/main/assets/kotowaza/token_kotowaza.dat": "54650c816fb7473662d1979b11e444f24c3e77adc7e336a46669846ccfee5802",
     "app/src/main/assets/kotowaza/yomi_kotowaza.dat": "9f45a5ee5a6585c2a7f07dd8792e897394526153dfd599ecb091c879f05b0559",
+    "app/src/main/assets/mozc/zero_query/zero_query_ngram.dat": "573dbf57a7d932ebae10a63fbf9e287ebeaeecc832e7bf38926c7b71b47e55d5",
     "app/src/main/assets/mozc/zero_query/zero_query_number_string.data": "1eb199fce9882c3798b2f381382389d1179cf71ad709e489d704484dc174418a",
     "app/src/main/assets/mozc/zero_query/zero_query_number_token.data": "e936eff4ae4934b3b933b98f2853dac098eedd0d3f447c1f11d1d0e169ae25e8",
     "app/src/main/assets/mozc/zero_query/zero_query_string.data": "b12dd3658ee46095e7885d5f6c75f24d3204d08c18556dce76180fbf94f08bd8",
-    "app/src/main/assets/mozc/zero_query/zero_query_token.data": "cac3b6019e3565141bbb13396376b2ea7a391946d4a993a6667b5a0b03fcb6bf",
+    "app/src/main/assets/mozc/zero_query/zero_query_token.data": "85c728d263c9163598c331f36705db7c45df960a054ebed9424df59d3b882be4",
     "app/src/main/assets/ngram/system_ngram.dat": "8d47adb7934ea687cae8254760623a40de1e009d5a028bf8d2f377fd39b71a0b",
     "app/src/main/assets/ngram/system_ngram_standalone_unigram.dat": "4b2acbff9e0b4bfbbe4ac30af7e31b906df1aef16b5f23894ff48055f5144cc4",
     "app/src/main/assets/ngram/system_ngram_unigram.dat": "3619430157ec6b58f0d0801a7e73e9a7567e3d6aa6bb34ac53ad4f52da9b7480",
@@ -2047,9 +2031,27 @@
     "app/src/main/assets/symbol/tango_symbol.dat": "9faab166ff0bcad1b0dcf1a31d0fec0ec1092febff8e7487b40b9432fe70fac2",
     "app/src/main/assets/symbol/token_symbol.dat": "060cf0087684bc9c794a167685978884f4b5c86a4d5784ec12487c17b6e9654c",
     "app/src/main/assets/symbol/yomi_symbol.dat": "663baad9a46f7ed2f6ab9ec786c0cb57dac1d91805986622d077f8b952ffac59",
-    "app/src/main/assets/system/tango.dat.zip": "698cc6ed8968e3316442579d56419d9e0bab3ac6b30877e949e06528648dc6c6",
-    "app/src/main/assets/system/token.dat.zip": "634cf5749e0c57ab49e3b9da5cd6e37111767238ecd929b9178113e780138835",
-    "app/src/main/assets/system/yomi.dat.zip": "a2a6e57d7993bdb23e786932e96d47f53d4cb92236de56587db632917568c7b2"
+    "app/src/main/assets/system/tango.dat.zip": "70fd6ad238443db037849eb64e5b4bd3bf7aab57212f73d049ed7bdad3fc1e7f",
+    "app/src/main/assets/system/token.dat.zip": "8329311befbaceb8e1f6858a21a0149e7af93cd74452d811b6ee79a90d0005ab",
+    "app/src/main/assets/system/yomi.dat.zip": "fbfd30f075e84d53967434932d87781fa7be1b98cb4d9efe73872e93589c3fc3"
   },
-  "licensePagesSha256": "fda88b935cc9a62766555edceb41b705404c957e1be84d829b06aadeec6eb6ea"
+  "englishDictionary": {
+    "version": "v1.7.292",
+    "revision": "f4c7151ac69d41586135037e658364bf48dae7a8",
+    "archiveSha256": "9b92c715720a80fe1779842085c9088281b168cc84372c7ab2809462309ab7d2",
+    "supportArchiveSha256": "4d8109de90d2afff02fbf96380110edcaa15f93a1cef004a36473600357fd435",
+    "catalogUrl": "https://github.com/KazumaProject/kotlin-kana-kanji-converter/blob/f4c7151ac69d41586135037e658364bf48dae7a8/english-ime/data/catalog/NAMED-VOCABULARY.md",
+    "reviewedGrammarSourceUrl": "https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/dbbb97fc9b7cdd32441d3719b76eb0493fa787a2/english-ime/data/reviewed/reviewed-source.tar.gz",
+    "assets": {
+      "app/src/main/assets/english/reading.dat.zip": "d16b7d669b28f6c5a0859a67db1234884d98464febb4e21f7eb79fd4ff6fe0e0",
+      "app/src/main/assets/english/word.dat": "cd0679d884ef452ff0fca1432a58c6b7a9d2bbcfd216615f099f0c3d636f6259",
+      "app/src/main/assets/english/token.dat.zip": "d6a3d0ec90a4f126262cd4175aa555b500240cbaaa745f7bf44b38039f82df23",
+      "app/src/main/assets/english/qwerty_glide_index.dat": "76882e4be7b0ea3ce4cdbdc74315fc40954fff2998d97521bf2dc3fbb0f9afe3",
+      "app/src/main/assets/english/grammar/categories.erol": "de5d9a15c9b4a67a4c35cdf4a11e80736042a3945ac80b78b50de9619af7794d",
+      "app/src/main/assets/licenses/english.html": "5a1afc759a6c445a6315393ad9a83a6e13d7a4657fd01f628ff5cb8e5ddb5445",
+      "app/src/main/assets/english/grammar/verb-forms.tsv": "fc767d5e091304fb4fabcd86e5eb4b60be125a2c88191b5251d51bb8f2a1d77b"
+    },
+    "distributionRevision": "6088b9310594420144309fdb4b68a30512018030"
+  },
+  "licensePagesSha256": "692525fda1693e34140afae8c88ec65e84a4c8156438ad33f94846a7e9847714"
 }

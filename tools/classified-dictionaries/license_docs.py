@@ -102,7 +102,7 @@ def update_license_doc(root, manifest, evidence, snapshots, reviewed, update):
         ),
         'release-review': review_text,
         'english': (
-            f'英語読み辞書の採用件数は{english_readings:,}組です。英単語辞書の配布版は `{version}`、'
+            f'英語読み辞書の採用件数は{english_readings:,}組です。英単語辞書の配布版は `{english["version"]}`、'
             f'生成コミットは `{english["revision"]}` です。'
             f'[出典・語彙台帳]({english["catalogUrl"]})と[動詞訂正表の入力原本]({english["reviewedGrammarSourceUrl"]})を参照できます。'
         ),

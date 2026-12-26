@@ -128,3 +128,17 @@ KNApSAcK Family © 金谷 重彦 (奈良先端科学技術大学院大学)。
 [専門辞書の文書](../../../docs/specialist-dictionaries.md) と `src/main/specialist` に記録します。
 出典・著作権・条件・加工表示を保持し、漢方の継承条件を守ってください。
 配布時はライセンス全文を含む別添 `DICTIONARY-LICENSES.txt` を維持してください。
+
+## Zero-query next-word Bigram & Trigram dictionary (`zero_query_ngram.dat`)
+
+`mozc/zero_query/zero_query_ngram.dat` is compiled from the `full` track of
+[`KazumaProject/japanese-zero-query-ngram`](https://github.com/KazumaProject/japanese-zero-query-ngram)
+([Hugging Face Datasets](https://huggingface.co/datasets/KazumaNaka/japanese-zero-query-ngram), `CC BY-SA 4.0`).
+No raw corpus documents are redistributed. Contributing upstream attributions preserved:
+- `HuggingFaceFW/fineweb-2` (`jpn_Jpan`, ODC-By 1.0 & Common Crawl ToU)
+- `nu-dialogue/real-persona-chat` / `JINIAC/real-persona-chat` (PACLIC 2023, CC BY-SA 4.0)
+- `llm-jp/llm-jp-chatbot-arena-conversations` (Japanese `user` prompts only, CC BY 4.0)
+- `wikimedia/wikipedia` (`20231101.ja`, Wikimedia Foundation & contributors, CC BY-SA 3.0/4.0)
+- `globis-university/aozorabunko-clean` (modern-orthography public-domain works, CC BY 4.0)
+- `UniDic 2.1.2` (`unidic-mecab`, Copyright (c) 2011-2017 The UniDic Consortium, used under the **BSD 3-Clause License** election; see repository `NOTICE.md`).
+
