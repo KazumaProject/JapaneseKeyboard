@@ -14518,6 +14518,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             hadBunsetsuSession = hadBunsetsuSession,
             wasConversionActive = wasConversionActive,
         )
+        suggestionAdapter?.discardPendingCandidateFrameIfRetained()
     }
 
     private fun applyScriptConversionInput(

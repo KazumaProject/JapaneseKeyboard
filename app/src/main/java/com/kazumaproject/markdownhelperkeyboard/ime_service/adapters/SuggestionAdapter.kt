@@ -1290,6 +1290,19 @@ class SuggestionAdapter internal constructor(
         get() = (currentContent is CandidateStripContent.AwaitingCandidates ||
             retainedForPendingZeroQuery) && hasSubmittedRetainableRow()
 
+    internal fun discardPendingCandidateFrameIfRetained() {
+        if (pendingStripCommit == null || currentContent !is CandidateStripContent.AwaitingCandidates ||
+            !showingRetainedCandidates
+        ) return
+        val visible = syncDisplayItems ?: return
+        if (visible.firstOrNull() !is SuggestionDisplayItem.CandidateItem) return
+
+        // A second toggle overtook the queued row. Compare the next results with
+        // the row still on screen, even if they match the discarded submission.
+        cancelStripFrame()
+        lastSubmittedDisplayItems = visible
+    }
+
     // A new editor write supersedes the visible row even if conversion has no
     // result yet. A real list submitted in this frame replaces the toolbar as usual.
     internal fun onComposingTextWritten() {

@@ -312,7 +312,12 @@ class KatakanaToggleCandidateStripFlickerRegressionTest {
     private fun coordinator(service: IMEService): CandidateRefreshCoordinator =
         ReflectionHelpers.getField(service, "candidateRefreshCoordinator")
 
-    private fun publishCandidates(service: IMEService, reading: String, vararg texts: String): List<Candidate> {
+    private fun publishCandidates(
+        service: IMEService,
+        reading: String,
+        vararg texts: String,
+        commitInitialCandidates: Boolean = true,
+    ): List<Candidate> {
         val candidates = texts.mapIndexed { idx, text ->
             Candidate(string = text, type = 1, length = reading.length.toUByte(), score = 100 + idx)
         }
@@ -323,7 +328,7 @@ class KatakanaToggleCandidateStripFlickerRegressionTest {
             ClassParameter.from(String::class.java, reading),
             ClassParameter.from(List::class.java, candidates),
             ClassParameter.from(List::class.java, candidates),
-            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, commitInitialCandidates),
         )
         return candidates
     }
@@ -439,6 +444,39 @@ class KatakanaToggleCandidateStripFlickerRegressionTest {
                     tearDown()
                 }
             }
+        }
+    }
+
+    @Test
+    fun nextKatakanaToggleBeforeDrawDoesNotFlashSupersededResults() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val harness = createHarness(controller.get(), liveConversion = false)
+            val list = harness.mainBinding.suggestionRecyclerView
+            fun visibleRow(): List<String> {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+                layoutHost(harness.container)
+                return (0 until harness.adapter.itemCount).map { position ->
+                    val holder = list.findViewHolderForAdapterPosition(position) as SuggestionAdapter.SuggestionViewHolder
+                    holder.text.text.toString().trim()
+                }
+            }
+
+            inputFlow(harness.service).value = "きょう"
+            publishCandidates(harness.service, "きょう", "今日", "京")
+            val original = visibleRow()
+            assertEquals(listOf("今日", "京"), original)
+
+            triggerToggleKatakana(harness.service)
+            publishCandidates(harness.service, "キョウ", "キョウ", "ｷｮｳ", commitInitialCandidates = false)
+            // The next key arrives before the queued full-width row reaches the screen.
+            triggerToggleKatakana(harness.service)
+            assertEquals("ｷｮｳ", harness.editText.text.toString())
+            assertEquals(original, visibleRow())
+            assertTrue(harness.adapter.suggestions.isEmpty())
+
+            val latest = publishCandidates(harness.service, "ｷｮｳ", "ｷｮｳ", "キョウ", commitInitialCandidates = false)
+            assertEquals(latest.map { it.string }, visibleRow())
+            assertEquals(latest, harness.adapter.suggestions)
         }
     }
 
