@@ -929,12 +929,15 @@ class KeyboardRepository internal constructor(
             if (finalLabel != null) uuid to finalLabel else null
         }.toMap()
 
-        // Mixed keys can have an empty label even with a valid tap action.
-        val mixedKeyIds = dbLayout.keys.filter { it.keyType == KeyType.MIXED_FLICK }
-            .mapNotNull { it.keyId }.toSet()
+        // Mixed and cross-flick special keys can share labels (e.g. duplicate actions)
+        // or have an empty label even with valid flick mappings, so keep them keyed by keyId.
+        val keyIdBackedFlickKeyIds = dbLayout.keys
+            .filter { it.keyType == KeyType.MIXED_FLICK || it.keyType == KeyType.CROSS_FLICK }
+            .mapNotNull { it.keyId }
+            .toSet()
         val newFlickKeyMaps = dbLayout.flickKeyMaps
             .mapNotNull { (uuid, flickActions) ->
-                val lookupKey = if (uuid in mixedKeyIds) uuid else uuidToFinalLabelMap[uuid]
+                val lookupKey = if (uuid in keyIdBackedFlickKeyIds) uuid else uuidToFinalLabelMap[uuid]
                 lookupKey?.let { it to flickActions }
             }
             .toMap()

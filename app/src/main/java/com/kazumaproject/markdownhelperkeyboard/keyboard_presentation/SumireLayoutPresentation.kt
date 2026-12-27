@@ -24,10 +24,12 @@ internal object SumireLayoutPresentation {
         actionOverrides: List<SumireSpecialKeyActionOverrideEntity>,
         placementOverrides: List<SumireSpecialKeyPlacementOverrideEntity>,
         useEnglishShiftKey: Boolean = AppPreference.sumire_english_shift_mode_preference,
+        layoutTypeOverride: String? = null,
+        styleOverride: String? = null,
     ): KeyboardLayout {
         val prefs = AppPreference
-        val layoutType = prefs.sumire_input_method
-        val style = prefs.sumire_keyboard_style
+        val layoutType = layoutTypeOverride ?: prefs.sumire_input_method
+        val style = styleOverride ?: prefs.sumire_keyboard_style
         val base = KeyboardDefaultLayouts.createFinalLayout(
             mode = mode, dynamicKeyStates = dynamicStates, inputLayoutType = layoutType,
             inputStyle = style,

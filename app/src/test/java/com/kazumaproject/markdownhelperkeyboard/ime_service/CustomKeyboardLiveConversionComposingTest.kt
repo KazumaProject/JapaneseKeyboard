@@ -681,12 +681,17 @@ class CustomKeyboardLiveConversionComposingTest {
                 firstAfterFrame("明日は")
                 assertEquals(listOf("明日は", "明日は"), clicks)
 
-                // Deleting back to a shorter reading must not preserve the longer candidate.
+                // Deleting back to a shorter reading retains the row display-only without flashing blank,
+                // while immediately revoking candidate selection until the shorter reading's results arrive.
+                clicks.clear()
                 processInput(service, mainView, "あした")
-                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
-                assertEquals(0, adapter.itemCount)
+                assertTrue(adapter.suggestions.isEmpty())
+                firstAfterFrame("明日は")
+                assertTrue(clicks.isEmpty())
                 publishStripCandidates(service, "あした", "明日")
                 firstAfterFrame("明日")
+                assertEquals(listOf("明日", "明日"), clicks)
+                clicks.clear()
                 processInput(service, mainView, "あしたは")
                 firstAfterFrame("明日")
                 val request = refreshCoordinator(service).requests.value
