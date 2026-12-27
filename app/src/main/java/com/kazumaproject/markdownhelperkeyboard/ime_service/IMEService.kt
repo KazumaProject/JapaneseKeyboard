@@ -889,7 +889,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun flushCustomScreenComposition() {
+    private fun flushCustomScreenComposition() = flushCustomScreenComposition(forEnter = false)
+
+    private fun flushCustomScreenComposition(forEnter: Boolean) {
         if (isHenkan.get() || currentInputModeForSession != InputMode.ModeJapanese) return
         val isCustomRomaji = qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode
         val screenRomaji = qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji || isCustomRomaji
@@ -903,6 +905,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (after != before) {
             composingRomajiTracker.recordFlush(before, after, stringInTail.get())
             _inputString.value = after
+            if (forEnter && liveEnterRequest?.refresh?.input == after && deferredLiveComposingInput == after) return
             setComposingText(after + stringInTail.get(), 1)
         }
     }
@@ -1150,6 +1153,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val fullCandidates: List<Candidate>,
     )
     private var pendingLiveRanking: PendingLiveRanking? = null
+
+    // Main thread. Enter can precede collection of the request, or arrive between ranking
+    // and the normal composing delay. Only the final order belongs to this transaction.
+    private class LiveEnterRequest(
+        val refresh: CandidateRefreshRequest,
+        val editor: InputConnection,
+        val session: Long,
+        val revision: Long,
+        val keyboard: TenKeyQWERTYMode,
+    ) {
+        var token: CandidateRequestToken? = null
+        var ranked: List<Candidate>? = null
+        var followingKeys: ArrayDeque<() -> Unit>? = null
+    }
+
+    private var liveEnterRequest: LiveEnterRequest? = null
+
     private var currentFloatingSuggestionsInput: String? = null
     private var staleCandidatesAwaitingEditorBoundaryRefresh = false
     private var staleFloatingCandidatesAwaitingEditorBoundaryRefresh = false
@@ -1830,8 +1850,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         token: CandidateRequestToken? = null,
     ) = measureDebugStage("IMEService.updateSuggestionAdaptersOnMain") {
         withContext(Dispatchers.Main.immediate) {
-            if (!shouldApplyCandidateResult(insertString, token)) return@withContext
+            if (!shouldApplyCandidateResult(insertString, token)) return@withContext false
+            if (token != null && acceptLiveEnterResult(token, candidates)) return@withContext false
             publishSuggestionCandidates(insertString, candidates, fullCandidates)
+            true
         }
     }
 
@@ -3105,6 +3127,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         token: CandidateRequestToken? = null,
     ): Boolean = withContext(Dispatchers.Main.immediate) {
         if (!shouldApplyCandidateResult(insertString, token)) return@withContext false
+        // Keep a provisional preview out of the editor once Enter is waiting for ranking.
+        if (liveEnterRequest?.followingKeys != null) return@withContext true
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
             // A tap may extend the deadline while a completed candidate is queued for Main.
             delayBeforeApplyingLiveConversion()
@@ -3609,11 +3633,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var suppressStaleCommitSelectionOnce = false
     private var staleCommitPreComposingStart = -1
     private var staleCommitMinPostComposingStart = -1
+    private var staleCommitRequiresMatchingCaret = false
     private var inCandidateCommit = false
     private var activeCommitBatchEditDepth = 0
 
     private fun armStaleCommitSelectionSuppression(
         minPostComposingStart: Int? = null,
+        requireMatchingCaret: Boolean = false,
     ) {
         if (dictionaryInputConnection != null) {
             clearStaleCommitSelectionSuppression()
@@ -3626,10 +3652,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suppressStaleCommitSelectionOnce = true
         staleCommitPreComposingStart = preStart
         staleCommitMinPostComposingStart = minPostComposingStart ?: -1
+        staleCommitRequiresMatchingCaret = requireMatchingCaret
     }
 
     private fun clearStaleCommitSelectionSuppression() {
         suppressStaleCommitSelectionOnce = false
+        staleCommitRequiresMatchingCaret = false
         staleCommitPreComposingStart = -1
         staleCommitMinPostComposingStart = -1
     }
@@ -6311,6 +6339,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun resetCursorInputSession() {
+        liveEnterRequest = null
         stopCursorInputGestures()
         cursorMovement.reset()
         cursorSynchronization.reset()
@@ -6329,6 +6358,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun deferCursorInput(action: () -> Unit): Boolean {
+        if (deferUntilLiveEnter(action)) return true
         if (!cursorInputTracking || cursorSynchronization.applyingInput) return false
         val editor = currentInputConnection
         val session = flickPreviewEditorSessionId
@@ -13611,8 +13641,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         if (suppressStaleCommitSelectionOnce) {
+            val matchesCommit = !staleCommitRequiresMatchingCaret ||
+                (newSelStart == newSelEnd && newSelStart == staleCommitMinPostComposingStart)
             clearStaleCommitSelectionSuppression()
-            if (!pendingTailPromotionAfterCommit) {
+            if (matchesCommit && !pendingTailPromotionAfterCommit) {
                 Timber.d("onUpdateSelection stale commit cleanup suppressed: [${inputString.value}] [${stringInTail.get()}]")
                 return
             }
@@ -18345,6 +18377,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun dispatchMorseOutput(view: MorseKeyboardView, output: MorseOutput): Boolean {
+        if (deferUntilLiveEnter { dispatchMorseOutput(view, output) }) return true
         if (mainLayoutBinding == null) return false
         if (output is MorseOutput.Command) {
             if (output.action in setOf(MorseCommand.DAKUTEN, MorseCommand.HANDAKUTEN, MorseCommand.SMALL_KANA)) {
@@ -18408,6 +18441,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             is MorseOutput.LiteralText -> {
                 if (inputString.value.isNotEmpty()) {
                     dispatchMorseCommand(view, MorseCommand.COMMIT)
+                    if (deferUntilLiveEnter { dispatchMorseOutput(view, output) }) return true
                 }
                 if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() || pendingTailPromotionAfterCommit) {
                     if (pendingTailPromotionAfterCommit && inputString.value.isEmpty() && stringInTail.get().isNotEmpty()) {
@@ -18428,6 +18462,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun dispatchMorseCommand(view: MorseKeyboardView, command: MorseCommand) {
+        if (deferUntilLiveEnter { dispatchMorseCommand(view, command) }) return
         val main = mainLayoutBinding ?: return
         val beforeFlush = inputString.value
         val priorPublishVersion = candidatePublishVersion
@@ -18453,6 +18488,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             MorseCommand.SPACE -> {
                 if (text.isNotEmpty()) {
                     handleNonEmptyInputEnterKey(candidates, main, text)
+                    if (deferUntilLiveEnter { dispatchMorseCommand(view, command) }) return
                 } else if (stringInTail.get().isNotEmpty()) {
                     finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
                 }
@@ -24497,7 +24533,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         } finally {
             if (
-                restoreCustomToggleColorIfUnchanged &&
+                restoreCustomToggleColorIfUnchanged && liveEnterRequest?.followingKeys == null &&
                 qwertyMode.value == TenKeyQWERTYMode.Custom &&
                 !isCustomToggleDirectInput() &&
                 inputString.value == inputBeforeCustomToggleAction &&
@@ -27788,6 +27824,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             restoreRawComposingTextAfterCandidateFailure(request)
                         } finally {
                             if (pendingLiveRanking?.request === request) pendingLiveRanking = null
+                            if (liveEnterRequest?.refresh === request) liveEnterRequest = null
                         }
                     }
                 }
@@ -29051,12 +29088,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
             } else {
                 if (!suppressSuggestions) {
-                    updateSuggestionAdaptersOnMain(
+                    val published = updateSuggestionAdaptersOnMain(
                         candidates = finalDisplayedCandidates,
                         insertString = insertString,
                         fullCandidates = finalFullCandidates,
                         token = token,
                     )
+                    if (!published) return null
                 }
             }
         }
@@ -31542,6 +31580,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     )
 
     private fun propagateCancelRevision(cancelRevision: Long) {
+        liveEnterRequest = null
         if (cancelRevision != 0L) {
             var prev = latestPropagatedCancelRevision.get()
             while (prev < cancelRevision && !latestPropagatedCancelRevision.compareAndSet(prev, cancelRevision)) {
@@ -31608,6 +31647,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             FlickLatencyTelemetry.lastRequestInput = input
             FlickLatencyTelemetry.lastRequestPublishedNs = req.publishedAtNanos
             propagateCancelRevision(req.cancelRevision)
+            if (typing && isInputViewActive && isLiveConversionEnable == true &&
+                currentInputModeForSession == InputMode.ModeJapanese && isNazunaRerankerActive()
+            ) {
+                currentInputConnection?.let { editor ->
+                    liveEnterRequest = LiveEnterRequest(
+                        req, editor, flickPreviewEditorSessionId, editorMutationRevision.current(), qwertyMode.value,
+                    )
+                }
+            }
             maybePrelaunchCoreQuery(req, input, flag)
         }
     }
@@ -31710,6 +31758,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!candidateRefreshCoordinator.isCurrent(request)) return
         if (request.input.isEmpty() || inputString.value != request.input) return
         failedCandidateRefreshRevision = request.revision
+        val live = liveEnterRequest
+        if (live?.refresh === request && completeLiveEnter(live, emptyList())) return
         pendingReadingRow = null
         pendingReadingRowRequiresLiveConversion = true
         if (physicalKeyboardEnable.replayCache.firstOrNull() == true &&
@@ -31820,14 +31870,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun applyFirstSuggestion(
-        candidate: Candidate
-    ) {
+    private fun liveCandidateCommitString(input: String, candidate: Candidate): String {
         val candidateText = getCandidateCommitString(candidate)
-        val input = inputString.value
         val isCustomKeyboard = qwertyMode.value == TenKeyQWERTYMode.Custom
-        // Once a candidate owns the composing display, an old toggle timer must not restore kana.
-        if (isCustomKeyboard) resetCustomToggleState()
         // Keep ASCII hyphens when an automatic candidate substitutes a hyphen, full-width
         // hyphen-minus, or prolonged sound mark. The candidate can still be selected manually.
         val replacesAsciiHyphen = isCustomKeyboard &&
@@ -31836,7 +31881,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             "\u2010\uFF0D\u30FC".any { replacement ->
                 candidateText.count { it == replacement } > input.count { it == replacement }
             }
-        val commitString = if (replacesAsciiHyphen) input else candidateText
+        return if (replacesAsciiHyphen) input else candidateText
+    }
+
+    private fun applyFirstSuggestion(
+        candidate: Candidate
+    ) {
+        val input = inputString.value
+        val commitString = liveCandidateCommitString(input, candidate)
+        // Once a candidate owns the composing display, an old toggle timer must not restore kana.
+        if (qwertyMode.value == TenKeyQWERTYMode.Custom) resetCustomToggleState()
         beginBatchEdit()
         lastCandidate = commitString
         val newSpannable = createSpannableWithTail(commitString)
@@ -39361,6 +39415,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             backend = conversionBackend,
             editorMutationRevision = editorMutationRevision.current(),
         )
+        liveEnterRequest?.takeIf { it.refresh.cancelRevision == expectedRevision }?.token = token
         setCandidatesForMode(inputString, mainView, mode, token, expectedRevision)
         Timber.d("setSuggestionOnView auto: $inputString $stringInTail $tabPosition $bunsetsuPositionList ${isHenkan.get()} $henkanPressedWithBunsetsuDetect $bunsetusMultipleDetect")
     }
@@ -42555,7 +42610,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suggestions: List<Candidate>, mainView: MainLayoutBinding, insertString: String,
         fromPhysicalKeyboard: Boolean = false
     ) {
-        if (!fromPhysicalKeyboard) flushCustomScreenComposition()
+        if (!fromPhysicalKeyboard) flushCustomScreenComposition(forEnter = true)
         if (dispatchDirectEnterIfNeeded()) return
         if (commitBunsetsuConversionSession()) {
             return
@@ -42569,7 +42624,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding,
         insertString: String
     ) {
-        flushCustomScreenComposition()
+        flushCustomScreenComposition(forEnter = true)
         if (dispatchDirectEnterIfNeeded()) return
         if (commitBunsetsuConversionSession()) {
             return
@@ -42588,9 +42643,78 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             handleHenkanModeEnterKey(suggestions, InputMode.ModeJapanese, insertString)
             return
         }
+        if (inputMode == InputMode.ModeJapanese && confirmLiveEnter()) return
         val hadTail = stringInTail.get().isNotEmpty()
         finishInputEnterKey()
         if (!hadTail) setCursorLeftAfterCommitPair(insertString)
+    }
+
+    private fun isCurrentLiveEnter(live: LiveEnterRequest): Boolean =
+        live.editor === currentInputConnection && live.session == flickPreviewEditorSessionId &&
+            live.keyboard == qwertyMode.value && editorMutationRevision.isCurrent(live.revision) &&
+            candidateRefreshCoordinator.isCurrent(live.refresh) && canShowPendingToolbar(live.refresh) &&
+            shouldApplyCandidateResult(live.refresh.input, live.token) &&
+            !hasConvertedKatakana && hasHardwareKeyboardConnected != true &&
+            !henkanPressedWithBunsetsuDetect && !(bunsetsuSeparation == true && bunsetusMultipleDetect) &&
+            !staleCandidatesAwaitingEditorBoundaryRefresh && !composingTextArbiter.isPreviewVisible() &&
+            remainingEditorBoundaryLiveConversionDelayMillis() == 0L &&
+            !(live.keyboard == TenKeyQWERTYMode.Custom && isCustomLayoutDirectMode) &&
+            shouldStartLiveConversion(live.refresh.input) && isNazunaRerankerActive()
+
+    private fun confirmLiveEnter(): Boolean {
+        val live = liveEnterRequest ?: return false
+        // Use the current reading, including any trailing romaji just flushed by Enter.
+        val input = live.refresh.input
+        if (!isCurrentLiveEnter(live)) return false
+        if (deferredLiveComposingInput != input && cursorWrittenComposing?.text != input &&
+            liveConversionDisplay?.reading != input
+        ) return false
+        if (live.followingKeys != null) return true
+        live.followingKeys = ArrayDeque()
+        live.ranked?.let { completeLiveEnter(live, it) }
+        return true
+    }
+
+    private fun deferUntilLiveEnter(action: () -> Unit): Boolean {
+        val live = liveEnterRequest ?: return false
+        val queue = live.followingKeys ?: return false
+        if (!isCurrentLiveEnter(live)) {
+            liveEnterRequest = null
+            return false
+        }
+        queue.addLast(action)
+        return true
+    }
+
+    private fun acceptLiveEnterResult(token: CandidateRequestToken, candidates: List<Candidate>): Boolean {
+        val live = liveEnterRequest ?: return false
+        if (live.token !== token) return false
+        live.ranked = candidates
+        return completeLiveEnter(live, candidates)
+    }
+
+    private fun completeLiveEnter(live: LiveEnterRequest, candidates: List<Candidate>): Boolean {
+        val queue = live.followingKeys ?: return false
+        if (!isCurrentLiveEnter(live)) return false
+        val reading = live.refresh.input
+        val top = candidateForAutomaticApplication(reading, candidates.firstOrNull { !it.isZenzLiveLoadingPlaceholder() })
+        val text = if (top != null && top.effectiveLength == reading.length && canApplyLiveConversionCandidate(top)) {
+            liveCandidateCommitString(reading, top)
+        } else {
+            reading
+        }
+        // Clearing preedit publishes another request synchronously. Detach before that happens.
+        liveEnterRequest = null
+        val alreadyVisible = deferredLiveComposingInput == null && cursorWrittenComposing?.text == text
+        finishInputEnterKey(text.takeUnless { alreadyVisible })
+        setCursorLeftAfterCommitPair(reading)
+        for (action in queue) {
+            if (!isInputViewActive || live.editor !== currentInputConnection ||
+                live.session != flickPreviewEditorSessionId
+            ) break
+            action()
+        }
+        return true
     }
 
     private fun setCursorLeftAfterCommitPair(insertString: String) {
@@ -42854,13 +42978,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         setFloatingKanaEnterDrawable(floatingKeyboardLayoutBinding, currentDrawable)
     }
 
-    private fun finishInputEnterKey() {
-        val committedText = inputString.value
+    private fun finishInputEnterKey(liveText: String?) {
+        val reading = inputString.value
+        val committedText = liveText ?: reading
         val tail = stringInTail.get()
         val hadTail = tail.isNotEmpty()
         val pendingDeferred = deferredLiveComposingInput != null &&
-            deferredLiveComposingInput == committedText &&
-            committedText.isNotEmpty()
+            deferredLiveComposingInput == reading &&
+            reading.isNotEmpty()
         val pendingUnwrittenTail = pendingTailPromotionAfterCommit &&
             committedText.isEmpty() &&
             tail.isNotEmpty()
@@ -42870,16 +42995,31 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (showEnglishContinuations && committedText.isNotBlank()) {
             armZeroQueryRetentionGraceIfEligible(committedKey = committedText, allowNonEmptyInput = true)
         }
+        // The previous editor acknowledgement can arrive after the first character of the next
+        // reading. Ignore only a collapsed selection at this commit's end, never a cursor move.
+        val liveDisplay = liveConversionDisplay?.takeIf { it.reading == reading }
+        val protectLiveEnter = !hadTail && (liveText != null ||
+            (liveDisplay != null && isLiveConversionEnable == true && !isHenkan.get() && isNazunaRerankerActive()))
+        if (protectLiveEnter) {
+            val start = cursorNativeComposingRange?.first ?: cursorWrittenComposing?.start
+                ?: cursorNativeSelectionStart.takeIf { it >= 0 }
+            val length = liveText?.length ?: liveDisplay?.text?.length ?: reading.length
+            armStaleCommitSelectionSuppression(
+                minPostComposingStart = start?.plus(length),
+                requireMatchingCaret = true,
+            )
+        }
         clearPreeditAndConversionState()
-        val finished = if (pendingDeferred || pendingUnwrittenTail) {
+        val finished = if (pendingDeferred || pendingUnwrittenTail || liveText != null) {
             commitText(committedText + tail, 1)
         } else {
             finishComposingText()
         }
         if (!finished) {
+            if (protectLiveEnter) clearStaleCommitSelectionSuppression()
             clearZeroQueryRetentionGrace()
         } else if (committedText.isNotEmpty()) {
-            notifyAdaptiveReadingCommitted(rawReading = committedText, intendedReading = committedText)
+            notifyAdaptiveReadingCommitted(rawReading = reading, intendedReading = reading)
         }
         clearSuggestionStateAfterCommit()
         resetFlagsEnterKeyNotHenkan()
@@ -42892,6 +43032,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentInputConnection?.let { scheduleEnglishCorrection(it, committedText) }
         }
     }
+
+    private fun finishInputEnterKey() = finishInputEnterKey(null)
 
     /**
      * Deletes the current selection, one committed character after the cursor, or one
