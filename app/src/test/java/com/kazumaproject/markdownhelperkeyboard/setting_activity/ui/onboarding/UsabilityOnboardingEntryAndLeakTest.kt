@@ -627,6 +627,39 @@ class UsabilityOnboardingEntryAndLeakTest {
     }
 
     @Test
+    fun bothFitStylesCanBePreviewedAndToggledWithoutApplyingAnyChanges() {
+        AppPreference.keyboard_order = listOf(KeyboardType.TENKEY)
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            val pills = fragment.requireView().findViewById<ViewGroup>(R.id.onboarding_step_pills)
+            for ((title, type) in listOf(
+                R.string.fit_tenkey_title to KeyboardType.ADAPTIVE_TENKEY,
+                R.string.fit_qwerty_title to KeyboardType.ADAPTIVE_QWERTY,
+            )) {
+                fragment.clickOption(title)
+                fragment.requireView().findViewById<View>(R.id.btn_onboarding_secondary).performClick()
+                val preview = ReflectionHelpers.getField<KeyboardPreviewView>(fragment, "activePreviewView")
+                waitUntil("Fit preview") { preview.ready || !preview.loading }
+                assertTrue(preview.ready)
+                assertEquals(type, preview.visualType)
+                val note = fragment.getString(
+                    R.string.onboarding_fit_trial_note,
+                    fragment.getString(title),
+                    fragment.getString(R.string.fit_settings_start_calibration),
+                )
+                assertTrue(note in collectTexts(fragment.requireView()))
+                pills.getChildAt(OnboardingStep.KEYBOARDS.ordinal).performClick()
+                fragment.clickOption(title)
+                val draft = ReflectionHelpers.getField<UsabilityOnboardingDraft>(fragment, "draft")
+                assertFalse(type in draft.keyboards)
+                assertEquals(listOf(KeyboardType.TENKEY), AppPreference.keyboard_order)
+                pills.getChildAt(OnboardingStep.PRESET.ordinal).performClick()
+            }
+        }
+    }
+
+    @Test
     fun kanaPresetPreviewsUseDraftLayoutAndStyleWithoutChangingSavedSettings() {
         AppPreference.keyboard_order = listOf(KeyboardType.TENKEY)
         AppPreference.sumire_input_method = "toggle"

@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
 class AdaptiveViewLifecycleAndLeakTest {
 
     @Test
-    fun adaptiveTenKeyViewReleasesBitmapPopupAndSensorOnDetach() {
+    fun adaptiveTenKeyViewReleasesBitmapAndPopupOnDetach() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val container = FrameLayout(activity)
         activity.setContentView(container)
@@ -35,10 +35,8 @@ class AdaptiveViewLifecycleAndLeakTest {
         val view = AdaptiveTenKeyView(activity)
         view.onVibrate = { true }
         val profiles = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY)
-        val settings = AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY).copy(
-            gripAutoDetectEnabled = true,
-        )
-        view.applyState(profiles.first(), profiles, settings, animateMorph = false)
+        val settings = AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY)
+        view.applyState(profiles.first(), settings, animateMorph = false)
         container.addView(view, FrameLayout.LayoutParams(400, 260))
 
         view.measure(
@@ -51,12 +49,11 @@ class AdaptiveViewLifecycleAndLeakTest {
         view.draw(Canvas(scratch))
         assertTrue("Renderer bitmap should be allocated after draw", view.isBitmapAllocatedForTesting())
 
-        // Trigger morph animation and detach -> must release Bitmap, cancel animations, unregister sensors
-        view.applyState(profiles[1], profiles, settings, animateMorph = true)
+        // Trigger morph animation and detach -> must release Bitmap, cancel animations
+        view.applyState(profiles[1], settings, animateMorph = true)
         container.removeView(view)
 
         assertFalse("Bitmap must be recycled on detach", view.isBitmapAllocatedForTesting())
-        assertFalse("Roll sensor must be unregistered on detach", view.isSensorRegisteredForTesting())
 
         assertFalse("The detached view must drop its callbacks", view.hasActiveCallbacksForTesting())
         scratch.recycle()
@@ -70,7 +67,7 @@ class AdaptiveViewLifecycleAndLeakTest {
 
         val qwerty = AdaptiveQwertyView(activity)
         val qProfiles = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.QWERTY)
-        qwerty.applyState(qProfiles.first(), qProfiles, AdaptiveSettings.defaultFor(AdaptiveLayoutKind.QWERTY))
+        qwerty.applyState(qProfiles.first(), AdaptiveSettings.defaultFor(AdaptiveLayoutKind.QWERTY))
         container.addView(qwerty, FrameLayout.LayoutParams(400, 240))
         qwerty.measure(
             View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
@@ -85,7 +82,7 @@ class AdaptiveViewLifecycleAndLeakTest {
 
         // Calibration, Editor, and Habit Report views must also draw and detach cleanly
         val calib = AdaptiveCalibrationView(activity)
-        calib.startSession(AdaptiveLayoutKind.TENKEY, CalibrationMode.NATURAL_TEXT)
+        calib.startSession(AdaptiveLayoutKind.TENKEY, CalibrationMode.PRECISE)
         container.addView(calib, FrameLayout.LayoutParams(400, 240))
         calib.measure(
             View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
@@ -128,7 +125,7 @@ class AdaptiveViewLifecycleAndLeakTest {
 
         val tenkey = AdaptiveTenKeyView(activity)
         val tkProfiles = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY)
-        tenkey.applyState(tkProfiles.first(), tkProfiles, AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY))
+        tenkey.applyState(tkProfiles.first(), AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY))
         container.addView(tenkey, FrameLayout.LayoutParams(400, 260))
         tenkey.measure(
             View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
@@ -163,7 +160,7 @@ class AdaptiveViewLifecycleAndLeakTest {
 
         val qwerty = AdaptiveQwertyView(activity)
         val qwProfiles = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.QWERTY)
-        qwerty.applyState(qwProfiles.first(), qwProfiles, AdaptiveSettings.defaultFor(AdaptiveLayoutKind.QWERTY))
+        qwerty.applyState(qwProfiles.first(), AdaptiveSettings.defaultFor(AdaptiveLayoutKind.QWERTY))
         container.addView(qwerty, FrameLayout.LayoutParams(400, 240))
         qwerty.measure(
             View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
@@ -204,16 +201,15 @@ class AdaptiveViewLifecycleAndLeakTest {
     }
 
     @Test
-    fun learningSuspendedBlocksUpdatesAndReleaseResourcesClearsCallbacks() {
+    fun typingKeepsConfiguredLayoutAndReleaseResourcesClearsCallbacks() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val container = FrameLayout(activity)
         activity.setContentView(container)
 
         val tenkey = AdaptiveTenKeyView(activity)
         val tkProfiles = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY)
-        tenkey.applyState(tkProfiles.first(), tkProfiles, AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY))
-        var persistedCount = 0
-        tenkey.onProfileUpdated = { persistedCount++ }
+        tenkey.applyState(tkProfiles.first(), AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY))
+        val saved = tenkey.currentProfileForTesting()
         tenkey.onVibrate = { true }
         tenkey.setOnSpatialTouchListener { }
         container.addView(tenkey, FrameLayout.LayoutParams(400, 260))
@@ -223,23 +219,16 @@ class AdaptiveViewLifecycleAndLeakTest {
         )
         tenkey.layout(0, 0, 400, 260)
 
-        // Tap a character key while learning is active -> stroke buffered
+        // An off-center touch and a hide/show must preserve the settings snapshot.
         val aKey = tkProfiles.first().keyById("a")!!
-        val ax = aKey.x * 400f
+        val ax = aKey.x * 400f + 10f
         val ay = aKey.y * 260f
         val now = android.os.SystemClock.uptimeMillis()
         tenkey.onTouchEvent(android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, ax, ay, 0))
         tenkey.onTouchEvent(android.view.MotionEvent.obtain(now, now + 30, android.view.MotionEvent.ACTION_UP, ax, ay, 0))
-        assertTrue("Stroke should be buffered before commit", tenkey.hasPendingStrokesForTesting())
-
-        // Entering a password / incognito field must clear pending strokes and block learning
-        tenkey.learningSuspended = true
-        assertFalse("Pending strokes must clear immediately when suspended", tenkey.hasPendingStrokesForTesting())
-        tenkey.onTouchEvent(android.view.MotionEvent.obtain(now + 50, now + 50, android.view.MotionEvent.ACTION_DOWN, ax, ay, 0))
-        tenkey.onTouchEvent(android.view.MotionEvent.obtain(now + 50, now + 80, android.view.MotionEvent.ACTION_UP, ax, ay, 0))
-        assertFalse("No strokes may buffer while learningSuspended=true", tenkey.hasPendingStrokesForTesting())
-        tenkey.onReadingCommitted("あ", "あ")
-        assertTrue("onProfileUpdated must never fire while suspended", persistedCount == 0)
+        tenkey.visibility = View.GONE
+        tenkey.visibility = View.VISIBLE
+        org.junit.Assert.assertSame(saved, tenkey.currentProfileForTesting())
 
         // releaseResources must clear all callback closures so IMEService/ViewBinding are never retained
         assertTrue(tenkey.hasActiveCallbacksForTesting())
@@ -285,7 +274,7 @@ class AdaptiveViewLifecycleAndLeakTest {
 
         val tenkey = AdaptiveTenKeyView(activity)
         val tkProfiles = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY)
-        tenkey.applyState(tkProfiles.first(), tkProfiles, AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY))
+        tenkey.applyState(tkProfiles.first(), AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY))
         tenkey.showImeSwitchIcon = true
         container.addView(tenkey, FrameLayout.LayoutParams(400, 260))
         tenkey.measure(
@@ -339,13 +328,12 @@ class AdaptiveViewLifecycleAndLeakTest {
         tenkey.isEnabled = false
         assertFalse(tenkey.onTouchEvent(android.view.MotionEvent.obtain(now + 100, now + 100, android.view.MotionEvent.ACTION_DOWN, mx, my, 0)))
 
-        // QWERTY shift state transitions & debounced direct-flush persistence on detach
+        // QWERTY shift state transitions do not change the configured layout
         val qwerty = AdaptiveQwertyView(activity)
         val qwProfiles = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.QWERTY)
-        qwerty.applyState(qwProfiles.first(), qwProfiles, AdaptiveSettings.defaultFor(AdaptiveLayoutKind.QWERTY))
+        qwerty.applyState(qwProfiles.first(), AdaptiveSettings.defaultFor(AdaptiveLayoutKind.QWERTY))
         qwerty.romajiMode = false
-        var persistFlushed = 0
-        qwerty.onProfileUpdated = { persistFlushed++ }
+        val saved = qwerty.currentProfileForTesting()
         val shiftEvents = mutableListOf<Pair<Boolean, Boolean>>()
         qwerty.setOnQWERTYKeyListener(object : com.kazumaproject.core.domain.listener.QWERTYKeyListener {
             override fun onPressedQWERTYKey(qwertyKey: com.kazumaproject.core.domain.qwerty.QWERTYKey) = Unit
@@ -381,9 +369,8 @@ class AdaptiveViewLifecycleAndLeakTest {
         qwerty.onTouchEvent(android.view.MotionEvent.obtain(now + 40, now + 60, android.view.MotionEvent.ACTION_UP, aKey.x * 400f, aKey.y * 240f, 0))
         org.junit.Assert.assertEquals(listOf(false to true, false to false), shiftEvents)
 
-        // Detaching view must flush any pending debounced profile update before clearing callbacks
         container.removeView(qwerty)
-        org.junit.Assert.assertEquals(1, persistFlushed)
+        org.junit.Assert.assertSame(saved, qwerty.currentProfileForTesting())
         assertFalse(qwerty.hasActiveCallbacksForTesting())
         container.removeAllViews()
     }

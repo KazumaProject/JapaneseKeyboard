@@ -57,7 +57,6 @@ class AdaptiveOverlappingTouchTest {
 
     private fun qwerty() = AdaptiveQwertyView(RuntimeEnvironment.getApplication()).apply {
         layout(0, 0, 600, 320)
-        learningSuspended = true
         setOnQWERTYKeyListener(object : QWERTYKeyListener {
             override fun onPressedQWERTYKey(qwertyKey: QWERTYKey) = Unit
             override fun onLongPressQWERTYKey(qwertyKey: QWERTYKey) = Unit
@@ -175,7 +174,6 @@ class AdaptiveOverlappingTouchTest {
         val a = 2 to profile.keyById("a")!!
         with(AdaptiveTenKeyView(RuntimeEnvironment.getApplication())) {
             layout(0, 0, 600, 320)
-            learningSuspended = true
             setOnFlickListener(object : FlickListener {
                 override fun onFlick(gestureType: GestureType, key: Key, char: Char?) {
                     if (char != null) text.append(char)

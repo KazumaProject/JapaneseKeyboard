@@ -46,6 +46,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
     private var pixelBuffer: IntArray = IntArray(0)
     private var pixelOwners = ByteArray(0)
     private var pressedPixels = IntArray(0)
+    private var bounds = emptyArray<Rect>()
     private var pressedIndex = -1
     private var cachedWidth = 0
     private var cachedHeight = 0
@@ -84,6 +85,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
             bmp.recycle()
         }
         pixelBuffer = IntArray(0)
+        bounds = emptyArray()
         pixelOwners = ByteArray(0)
         pressedPixels = IntArray(0)
         pressedIndex = -1
@@ -168,18 +170,10 @@ class AdaptiveKeyboardRenderer(context: Context) {
         val bmp = cachedBitmap ?: return
         val index = if (pressedKeyId == null) -1 else keys.indexOfFirst { it.id == pressedKeyId }
         if (index != pressedIndex) {
-            // A full Voronoi pass on DOWN can block MOVE until the long-press timer fires.
-            // Swap the pre-shaded colors only for the previous and current key.
-            for (i in 0 until targetW * targetH) {
-                val owner = pixelOwners[i].toInt()
-                if (owner >= 0 && (owner == pressedIndex || owner == index)) {
-                    val previous = pixelBuffer[i]
-                    pixelBuffer[i] = pressedPixels[i]
-                    pressedPixels[i] = previous
-                }
-            }
+            // Overlapping key rectangles are clipped by the owner map.
+            swapColors(pressedIndex)
+            swapColors(index)
             pressedIndex = index
-            bmp.setPixels(pixelBuffer, 0, targetW, 0, 0, targetW, targetH)
         }
         dstRect.set(0, 0, widthPx, heightPx)
         canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
@@ -218,6 +212,25 @@ class AdaptiveKeyboardRenderer(context: Context) {
         if (popupChar != null) {
             drawPopupBubble(canvas, widthPx.toFloat(), heightPx.toFloat(), density, popupChar, popupAnchorX, popupAnchorY, theme)
         }
+    }
+
+    private fun swapColors(index: Int) {
+        val box = bounds.getOrNull(index) ?: return
+        if (box.isEmpty) return
+        val bitmap = cachedBitmap ?: return
+        for (y in box.top until box.bottom) {
+            val start = y * cachedWidth + box.left
+            for (i in start until start + box.width()) {
+                if (pixelOwners[i].toInt() != index) continue
+                val previous = pixelBuffer[i]
+                pixelBuffer[i] = pressedPixels[i]
+                pressedPixels[i] = previous
+            }
+        }
+        bitmap.setPixels(
+            pixelBuffer, box.top * cachedWidth + box.left, cachedWidth,
+            box.left, box.top, box.width(), box.height(),
+        )
     }
 
     private fun bakeField(
@@ -278,6 +291,14 @@ class AdaptiveKeyboardRenderer(context: Context) {
             pixels = pixelBuffer,
         )
         val bitmap = requireNotNull(cachedBitmap)
+        bounds = Array(keys.size) { Rect() }
+        val width = bitmap.width
+        for (y in 0 until bitmap.height) {
+            for (x in 0 until width) {
+                val owner = pixelOwners[y * width + x].toInt()
+                if (owner >= 0) bounds[owner].union(x, y, x + 1, y + 1)
+            }
+        }
         theme.skin?.let { skin ->
             drawSkinSurfaces(bitmap, skin, keys, layoutKind, scale, selectedKeyId, swapTargetKeyId)
         }
@@ -298,14 +319,6 @@ class AdaptiveKeyboardRenderer(context: Context) {
         selected: String?,
         swapTarget: String?,
     ) {
-        val bounds = Array(keys.size) { Rect() }
-        val width = bitmap.width
-        for (y in 0 until bitmap.height) {
-            for (x in 0 until width) {
-                val owner = pixelOwners[y * width + x].toInt()
-                if (owner >= 0) bounds[owner].union(x, y, x + 1, y + 1)
-            }
-        }
         val canvas = Canvas(bitmap)
         canvas.scale(scale, scale)
         val pixels = IntArray(bounds.maxOf { it.width() * it.height() })
@@ -334,7 +347,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
             // Night skins leave the character face transparent to reveal the illustrated backdrop.
             val transparentFace = skin.drawsKeyboardBackdrop && pixels[h / 2 * w + w / 2] == Color.TRANSPARENT
             for (y in 0 until h) {
-                val start = (box.top + y) * width + box.left
+                val start = (box.top + y) * cachedWidth + box.left
                 for (x in 0 until w) {
                     val pos = start + x
                     if (pixelOwners[pos].toInt() != index) continue

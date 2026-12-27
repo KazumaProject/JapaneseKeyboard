@@ -417,7 +417,8 @@ class UsabilityOnboardingFragment : Fragment() {
 
     private fun UsabilityOnboardingDraft.previewTarget(): KeyboardPreviewTarget {
         val type = primaryKeyboardType()
-        val japanese = type == KeyboardType.SUMIRE || type == KeyboardType.TENKEY || type == KeyboardType.ROMAJI
+        val japanese = type == KeyboardType.SUMIRE || type == KeyboardType.TENKEY ||
+            type == KeyboardType.ADAPTIVE_TENKEY || type == KeyboardType.ROMAJI
         return KeyboardPreviewTarget(type, inputMode = if (japanese) InputMode.ModeJapanese else null)
     }
 
@@ -760,7 +761,7 @@ class UsabilityOnboardingFragment : Fragment() {
             firstCard = false
         }
         OnboardingPresetId.selectable.forEach { presetId ->
-            if (presetId == OnboardingPresetId.inputStyles.first()) {
+            if (presetId == OnboardingPresetId.gestureStyles.first()) {
                 container.addView(createSectionHeader(getString(R.string.onboarding_input_styles_heading)), verticalCardParams(20))
                 container.addView(createInfoBanner(getString(R.string.onboarding_input_styles_note)), verticalCardParams(8))
             }
@@ -927,7 +928,7 @@ class UsabilityOnboardingFragment : Fragment() {
             )
         }
 
-        if (KeyboardType.TENKEY in draft.keyboards) {
+        if (draft.hasTenkey()) {
             container.addView(
                 createSwitchCard(
                     title = getString(R.string.onboarding_tenkey_english_qwerty_title),
@@ -2029,7 +2030,14 @@ class UsabilityOnboardingFragment : Fragment() {
 
         previewBox.addView(
             TextView(ctx).apply {
-                setText(R.string.onboarding_live_preview_note)
+                text = when (val type = draft.primaryKeyboardType()) {
+                    KeyboardType.ADAPTIVE_TENKEY, KeyboardType.ADAPTIVE_QWERTY -> getString(
+                        R.string.onboarding_fit_trial_note,
+                        ctx.getKeyboardDisplayName(type),
+                        getString(R.string.fit_settings_start_calibration),
+                    )
+                    else -> getString(R.string.onboarding_live_preview_note)
+                }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTextColor(resolveColor(MaterialR.attr.colorOnSurfaceVariant))
                 setPadding(0, dp(8), 0, dp(8))
@@ -2101,12 +2109,14 @@ class UsabilityOnboardingFragment : Fragment() {
 
         val keyboardsLabel = buildList {
             add(draft.keyboards.joinToString(" / ") { ctx.getKeyboardDisplayName(it) })
-            if (KeyboardType.TENKEY in draft.keyboards && draft.tenkeyEnglishQwerty) {
+            if (draft.hasTenkey() && draft.tenkeyEnglishQwerty) {
                 add(getString(R.string.onboarding_summary_english_qwerty_part))
             }
         }.joinToString(" · ")
 
         val inputLabel = when {
+            draft.primaryKeyboardType() == KeyboardType.ADAPTIVE_QWERTY ->
+                getString(R.string.onboarding_summary_qwerty_glide_off)
             !draft.hasTenkeyFamily() -> getString(
                 if (draft.qwertyGlide) R.string.onboarding_summary_qwerty_glide_on
                 else R.string.onboarding_summary_qwerty_glide_off,

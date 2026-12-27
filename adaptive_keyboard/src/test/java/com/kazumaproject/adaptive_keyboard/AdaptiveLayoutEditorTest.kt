@@ -99,14 +99,11 @@ class AdaptiveLayoutEditorTest {
             val a = moved.keyById("a")!!
             val keyboard = AdaptiveQwertyView(RuntimeEnvironment.getApplication())
             keyboard.layout(0, 0, width, height)
-            keyboard.applyState(moved, listOf(moved), settings)
+            keyboard.applyState(moved, settings)
             keyboard.romajiMode = false
-            var saved: AdaptiveProfile? = null
-            keyboard.onProfileUpdated = { saved = it }
             keyboard.touch(MotionEvent.ACTION_DOWN, a)
             keyboard.touch(MotionEvent.ACTION_UP, a)
-            keyboard.flushPendingProfileUpdate()
-            val after = checkNotNull(saved).keyById("a")!!
+            val after = keyboard.currentProfileForTesting().keyById("a")!!
             assertEquals(a.x, after.x, 0.0001f)
             assertEquals(a.y, after.y, 0.0001f)
         }

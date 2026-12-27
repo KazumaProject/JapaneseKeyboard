@@ -220,6 +220,24 @@ class AdaptiveKeyboardIntegrationTest {
     }
 
     @Test
+    fun legacyAutoLearningPreferencesDoNotEnableLayoutChanges() = withFreshPreferences { context ->
+        val storage = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        val prefs = AdaptivePreferences(context)
+        for (kind in AdaptiveLayoutKind.entries) {
+            val prefix = "fit_" + kind.name.lowercase()
+            storage.edit()
+                .putBoolean("${prefix}_auto_adapt", true)
+                .putBoolean("${prefix}_correction_supervised", true)
+                .putBoolean("${prefix}_grip_auto_detect", true)
+                .apply()
+            val settings = prefs.settings(kind)
+            assertFalse(settings.autoAdaptEnabled)
+            assertFalse(settings.correctionSupervisedEnabled)
+            assertFalse(settings.gripAutoDetectEnabled)
+        }
+    }
+
+    @Test
     fun adaptivePreferencesIsolateTenkeyAndQwertySettingsAndSurfaces() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val prefs = AdaptivePreferences(ctx)
@@ -229,20 +247,20 @@ class AdaptiveKeyboardIntegrationTest {
         // Independent settings between Fit (12-Key) and Fit (QWERTY)
         val tkSettings = prefs.settings(AdaptiveLayoutKind.TENKEY).copy(
             visualStyle = AdaptiveVisualStyle.ORGANIC_FULL,
-            learnRatePercent = 6,
+            cornerRadiusDp = 6f,
         )
         val qwSettings = prefs.settings(AdaptiveLayoutKind.QWERTY).copy(
             visualStyle = AdaptiveVisualStyle.STEALTH,
-            learnRatePercent = 2,
+            cornerRadiusDp = 2f,
             qwertyDefaultRomaji = false,
         )
         prefs.saveSettings(AdaptiveLayoutKind.TENKEY, tkSettings)
         prefs.saveSettings(AdaptiveLayoutKind.QWERTY, qwSettings)
 
         assertEquals(AdaptiveVisualStyle.ORGANIC_FULL, prefs.settings(AdaptiveLayoutKind.TENKEY).visualStyle)
-        assertEquals(6, prefs.settings(AdaptiveLayoutKind.TENKEY).learnRatePercent)
+        assertEquals(6, prefs.settings(AdaptiveLayoutKind.TENKEY).cornerRadiusDp.toInt())
         assertEquals(AdaptiveVisualStyle.STEALTH, prefs.settings(AdaptiveLayoutKind.QWERTY).visualStyle)
-        assertEquals(2, prefs.settings(AdaptiveLayoutKind.QWERTY).learnRatePercent)
+        assertEquals(2, prefs.settings(AdaptiveLayoutKind.QWERTY).cornerRadiusDp.toInt())
         assertFalse(prefs.settings(AdaptiveLayoutKind.QWERTY).qwertyDefaultRomaji)
 
         // Separate active profile per surface (portrait vs landscape vs floating)

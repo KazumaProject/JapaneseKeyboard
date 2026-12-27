@@ -16,7 +16,9 @@ import com.kazumaproject.adaptive_keyboard.adaptation.CalibrationMode
 import com.kazumaproject.adaptive_keyboard.adaptation.CalibrationSample
 import com.kazumaproject.adaptive_keyboard.adaptation.CalibrationStep
 import com.kazumaproject.adaptive_keyboard.adaptation.NaturalTextCalibrator
+import com.kazumaproject.adaptive_keyboard.geometry.AdaptiveHitTest
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
+import com.kazumaproject.adaptive_keyboard.geometry.SkewedFlickClassifier
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
@@ -26,7 +28,6 @@ import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -48,6 +49,7 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
         set(value) { field = value; invalidate() }
 
     var onStepChanged: ((CalibrationStep, Int, Int) -> Unit)? = null
+    var onStepRejected: (() -> Unit)? = null
     var onCalibrationCompleted: ((List<CalibrationSample>) -> Unit)? = null
 
     private var layoutKind: AdaptiveLayoutKind = AdaptiveLayoutKind.TENKEY
@@ -119,6 +121,8 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
         invalidate()
     }
 
+    val promptStepCount: Int get() = steps.count { it.promptSentence != null }
+
     fun currentStep(): CalibrationStep? = steps.getOrNull(stepIndex)
 
     fun recordedKeyIds(): Set<String> = samples.map { it.keyId }.toSet()
@@ -135,6 +139,24 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
     private fun notifyCurrentStep() {
         val step = steps.getOrNull(stepIndex) ?: return
         onStepChanged?.invoke(step, stepIndex, steps.size)
+    }
+
+    private fun matchesStep(step: CalibrationStep, dx: Float, dy: Float): Boolean {
+        val hit = AdaptiveHitTest.resolve(
+            downX, downY, baseKeysById.values.toList(), width, height, layoutKind,
+            functionKeyGuardEnabled = false,
+        ) ?: return false
+        if (hit.key.id != step.keyId) return false
+
+        // Compare with all four axes, including for tap-only keys. Otherwise a swipe
+        // on a control or an unavailable direction could be recorded as a tap.
+        val gesture = SkewedFlickClassifier.classify(
+            hit.key, dx, dy, width.toFloat(),
+            availableDirections = AdaptiveFlickDirection.entries,
+            skewEnabled = false,
+            minTouchSlopPx = 14f * resources.displayMetrics.density,
+        )
+        return gesture.direction == step.direction
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -168,16 +190,13 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
             MotionEvent.ACTION_UP -> {
                 parent?.requestDisallowInterceptTouchEvent(false)
                 if (event.getPointerId(event.actionIndex) != activePointerId) return true
-                val upX = event.getX(event.actionIndex).coerceIn(0f, width.toFloat())
-                val upY = event.getY(event.actionIndex).coerceIn(0f, height.toFloat())
                 activePointerId = MotionEvent.INVALID_POINTER_ID
 
-                val dx = upX - downX
-                val dy = upY - downY
-                val minFlickPx = 14f * resources.displayMetrics.density
-
-                if (step.direction != AdaptiveFlickDirection.TAP && hypot(dx, dy) < minFlickPx) {
-                    // Too short for a flick step; keep waiting on the same step so the user can retry cleanly.
+                // Edge keys can end a flick outside the pad. Preserve its full direction.
+                val dx = event.getX(event.actionIndex) - downX
+                val dy = event.getY(event.actionIndex) - downY
+                if (!matchesStep(step, dx, dy)) {
+                    onStepRejected?.invoke()
                     invalidate()
                     return true
                 }
@@ -185,10 +204,10 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
                 val sample = CalibrationSample(
                     keyId = step.keyId,
                     direction = step.direction,
-                    normX = (downX / width.toFloat()).coerceIn(0.04f, 0.96f),
-                    normY = (downY / height.toFloat()).coerceIn(0.06f, 0.94f),
-                    flickNormDx = if (step.direction == AdaptiveFlickDirection.TAP) 0f else dx / width.toFloat(),
-                    flickNormDy = if (step.direction == AdaptiveFlickDirection.TAP) 0f else dy / width.toFloat(),
+                    normX = downX / width.toFloat(),
+                    normY = downY / height.toFloat(),
+                    flickNormDx = dx / width.toFloat(),
+                    flickNormDy = dy / width.toFloat(),
                 )
                 samples += sample
                 stepIndex++

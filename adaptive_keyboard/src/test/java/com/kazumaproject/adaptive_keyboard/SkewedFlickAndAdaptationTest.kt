@@ -165,7 +165,7 @@ class SkewedFlickAndAdaptationTest {
 
     @Test
     fun naturalTextCalibratorGeneratesValidProfilesForTenkeyAndQwerty() {
-        val tenkeySteps = NaturalTextCalibrator.buildSteps(AdaptiveLayoutKind.TENKEY, CalibrationMode.NATURAL_TEXT)
+        val tenkeySteps = NaturalTextCalibrator.buildSteps(AdaptiveLayoutKind.TENKEY, CalibrationMode.PRECISE)
         assertTrue(tenkeySteps.size >= 15)
         assertNotNull(tenkeySteps.first().promptSentence)
 
@@ -215,7 +215,17 @@ class SkewedFlickAndAdaptationTest {
                 if (split) expected += AdaptivePresets.KEY_ID_NUMBER
                 for (mode in CalibrationMode.entries) {
                     val steps = NaturalTextCalibrator.buildSteps(kind, mode, keys)
-                    assertEquals("$kind $mode", expected, steps.map { it.keyId }.toSet())
+                    val prompt = steps.takeWhile { it.promptSentence != null }
+                    if (mode == CalibrationMode.QUICK) {
+                        assertTrue(prompt.isEmpty())
+                        assertEquals(keys.size, steps.size)
+                    } else {
+                        val text = requireNotNull(prompt.first().promptSentence)
+                        assertEquals(text.indices.toList(), prompt.map { it.sentenceCharIndex }.distinct())
+                    }
+                    val taps = steps.drop(prompt.size).filter { it.direction == AdaptiveFlickDirection.TAP }
+                    assertEquals("$kind $mode", expected, taps.map { it.keyId }.toSet())
+                    assertEquals(keys.size, taps.size)
                     val samples = steps.mapIndexed { i, step ->
                         assertEquals(i, step.index)
                         assertEquals(steps.size, step.total)
@@ -225,6 +235,13 @@ class SkewedFlickAndAdaptationTest {
                     val profile = NaturalTextCalibrator.buildProfileFromSamples(kind, samples, "test", "Test")
                     assertEquals(base.map { it.id }, profile.keys.map { it.id })
                     assertTrue(profile.keys.all { it.sampleCount > 0 })
+                    // A uniform translation is neither a spread nor a tilt. This includes
+                    // the two controls that share the number/symbol anchor.
+                    for (key in profile.keys) {
+                        val original = base.single { it.id == key.id }
+                        assertEquals(key.id, original.sizeWeight, key.sizeWeight, 0.0001f)
+                        assertEquals(key.id, original.angleDeg, key.angleDeg, 0.0001f)
+                    }
                     if (split) {
                         val symbol = requireNotNull(profile.keyById(AdaptivePresets.KEY_ID_SYM))
                         assertEquals(2, symbol.sampleCount)
@@ -238,10 +255,13 @@ class SkewedFlickAndAdaptationTest {
     @Test
     fun preciseTenkeyIncludesAvailableFlicks() {
         val steps = NaturalTextCalibrator.buildSteps(AdaptiveLayoutKind.TENKEY, CalibrationMode.PRECISE)
+        val smallYo = steps.filter { it.promptSentence?.get(it.sentenceCharIndex) == 'ょ' }
+        assertEquals(listOf("ya", AdaptivePresets.KEY_ID_DAKUTEN), smallYo.map { it.keyId })
+        assertEquals(listOf(AdaptiveFlickDirection.BOTTOM, AdaptiveFlickDirection.TAP), smallYo.map { it.direction })
         for ((keyId, chars) in AdaptivePresets.TENKEY_KANA_MAP) {
             assertEquals(
                 listOf(AdaptiveFlickDirection.TAP) + chars.availableDirections(),
-                steps.filter { it.keyId == keyId }.map { it.direction },
+                steps.filter { it.promptSentence == null && it.keyId == keyId }.map { it.direction },
             )
         }
     }

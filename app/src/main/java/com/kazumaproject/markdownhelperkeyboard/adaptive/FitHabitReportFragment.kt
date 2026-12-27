@@ -106,9 +106,6 @@ class FitHabitReportFragment : Fragment() {
 
         val metrics = listOf(
             getString(R.string.fit_report_metric_samples) to getString(R.string.fit_report_count_unit, s.totalSamples),
-            getString(R.string.fit_report_metric_corrections) to getString(R.string.fit_report_count_unit, s.correctionSupervisedUpdates),
-            getString(R.string.fit_report_metric_backspaces) to getString(R.string.fit_report_count_unit, s.backspaceRollbacks),
-            getString(R.string.fit_report_metric_guards) to getString(R.string.fit_report_count_unit, s.guardPreventedCount),
             getString(R.string.fit_report_metric_tilt) to String.format(Locale.US, "%.1f°", s.avgFlickTiltDeg),
             getString(R.string.fit_report_metric_expanded) to topExpanded,
         )

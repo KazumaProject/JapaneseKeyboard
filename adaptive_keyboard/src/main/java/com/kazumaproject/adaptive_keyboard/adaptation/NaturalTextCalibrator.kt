@@ -10,7 +10,6 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveVector2
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -18,7 +17,6 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 enum class CalibrationMode {
-    NATURAL_TEXT,
     QUICK,
     PRECISE,
 }
@@ -44,7 +42,7 @@ data class CalibrationSample(
 )
 
 /**
- * Generates guided calibration step sequences (Natural Text / Quick / Precise) and synthesizes a
+ * Generates guided calibration step sequences (Quick / Precise) and synthesizes a
  * full [AdaptiveProfile] via inverse-distance-weighted (IDW) interpolation for unsampled keys.
  */
 object NaturalTextCalibrator {
@@ -62,7 +60,7 @@ object NaturalTextCalibrator {
     ): List<CalibrationStep> {
         val raw = mutableListOf<CalibrationStep>()
         val keysById = keys.associateBy { it.id }
-        if (mode == CalibrationMode.NATURAL_TEXT) {
+        if (mode == CalibrationMode.PRECISE) {
             val text = when (kind) {
                 AdaptiveLayoutKind.TENKEY -> NATURAL_TENKEY_SENTENCE
                 AdaptiveLayoutKind.QWERTY -> NATURAL_QWERTY_SENTENCE
@@ -76,29 +74,41 @@ object NaturalTextCalibrator {
                     }
                 }
                 val key = keysById[keyId] ?: continue
-                raw += CalibrationStep(
+                val baseChar = if (kind == AdaptiveLayoutKind.TENKEY) AdaptivePresets.stripJapaneseModifier(ch) else ch
+                val step = CalibrationStep(
                     index = raw.size,
                     total = 0,
                     keyId = key.id,
                     keyLabel = key.label,
-                    targetLabel = ch.toString(),
+                    targetLabel = baseChar.toString(),
                     direction = direction,
                     promptSentence = text,
                     sentenceCharIndex = index,
                 )
+                raw += step
+                // The small ょ in the prompt needs よ followed by the modifier, even if
+                // the idle keyboard shows a globe in the same position.
+                if (baseChar != ch && AdaptivePresets.KEY_ID_DAKUTEN in keysById) {
+                    val modifier = AdaptivePresets.createTenkeyBase().single { it.id == AdaptivePresets.KEY_ID_DAKUTEN }
+                    raw += step.copy(
+                        index = raw.size,
+                        keyId = modifier.id,
+                        keyLabel = modifier.label,
+                        targetLabel = modifier.label,
+                        direction = AdaptiveFlickDirection.TAP,
+                    )
+                }
             }
         }
 
-        // Every visible key needs its own observation, including controls absent from the text.
-        val covered = raw.mapTo(mutableSetOf()) { it.keyId }
+        // Keep a separate pass over every key, including controls and all kana directions.
         val anchors = when {
             mode != CalibrationMode.QUICK -> emptyList()
             kind == AdaptiveLayoutKind.TENKEY -> QUICK_TENKEY_KEYS
             else -> QUICK_QWERTY_ANCHORS
         }
         val rowOrder = keys.sortedWith(compareBy({ it.baseY }, { it.baseX }))
-        for (key in anchors.mapNotNull(keysById::get) + rowOrder) {
-            if (!covered.add(key.id)) continue
+        for (key in anchors.mapNotNull(keysById::get) + rowOrder.filterNot { it.id in anchors }) {
             val chars = if (kind == AdaptiveLayoutKind.TENKEY) AdaptivePresets.TENKEY_KANA_MAP[key.id] else null
             val tap = CalibrationStep(
                 index = raw.size,
@@ -146,14 +156,20 @@ object NaturalTextCalibrator {
             ).sanitized()
         }
 
-        // In two-state mode the two halves move together around one stored symbol-key center.
-        val grouped = samples.groupBy {
-            if (kind == AdaptiveLayoutKind.TENKEY && it.keyId == AdaptivePresets.KEY_ID_NUMBER) {
-                AdaptivePresets.KEY_ID_SYM
-            } else {
-                it.keyId
+        // Number and symbol share one stored anchor. Remove their deliberate separation
+        // before measuring the user's spread, but keep both original hits in the heatmap.
+        val split = kind == AdaptiveLayoutKind.TENKEY && samples.any { it.keyId == AdaptivePresets.KEY_ID_NUMBER }
+        val normalized = if (split) {
+            val anchor = baseKeys.single { it.id == AdaptivePresets.KEY_ID_SYM }
+            val visible = AdaptivePresets.tenkeyLayout(baseKeys, false).associateBy { it.id }
+            samples.map { sample ->
+                if (sample.keyId == AdaptivePresets.KEY_ID_NUMBER || sample.keyId == anchor.id) {
+                    val offset = visible.getValue(sample.keyId).baseX - anchor.baseX
+                    sample.copy(keyId = anchor.id, normX = sample.normX - offset)
+                } else sample
             }
-        }
+        } else samples
+        val grouped = normalized.groupBy { it.keyId }
         val baseById = baseKeys.associateBy { it.id }
 
         data class KeyMeasure(
@@ -176,7 +192,7 @@ object NaturalTextCalibrator {
                 keySamples.map { (it.normX - meanX) * (it.normX - meanX) + (it.normY - meanY) * (it.normY - meanY) }
                     .average().toFloat()
             } else {
-                0.0004f
+                0f
             }
             val spread = kotlin.math.sqrt(varSq.toDouble()).toFloat()
 
@@ -233,36 +249,15 @@ object NaturalTextCalibrator {
             )
         }
 
-        // Estimate QWERTY left/right ergonomic thumb tilt from measured anchor displacement slope.
-        var qwertyLeftTilt = 0f
-        var qwertyRightTilt = 0f
-        if (kind == AdaptiveLayoutKind.QWERTY) {
-            val leftM = measures.values.filter { it.bx < 0.48f }
-            val rightM = measures.values.filter { it.bx > 0.52f }
-            if (leftM.isNotEmpty()) {
-                val avgDy = leftM.map { it.meanY - it.by }.average().toFloat()
-                qwertyLeftTilt = (-6f + avgDy * 140f).coerceIn(-18f, 12f)
-            }
-            if (rightM.isNotEmpty()) {
-                val avgDy = rightM.map { it.meanY - it.by }.average().toFloat()
-                qwertyRightTilt = (6f - avgDy * 140f).coerceIn(-12f, 18f)
-            }
-        }
-
+        // QWERTY taps measure position, not a rotation. Only flicks supply an angle.
         val maxShift = if (kind == AdaptiveLayoutKind.TENKEY) 0.095f else 0.060f
         val allMeasures = measures.values.toList()
 
         val generatedKeys = baseKeys.map { base ->
             val direct = measures[base.id]
             if (direct != null) {
-                val angle = if (kind == AdaptiveLayoutKind.TENKEY) {
-                    direct.angleDeg.roundToInt().toFloat()
-                } else {
-                    if (base.id == AdaptivePresets.KEY_ID_SPACE) 0f
-                    else if (base.baseX < 0.5f) qwertyLeftTilt.roundToInt().toFloat()
-                    else qwertyRightTilt.roundToInt().toFloat()
-                }
-                val size = (1.03f + direct.spread * 3.8f).coerceIn(0.92f, 1.28f)
+                val angle = direct.angleDeg.roundToInt().toFloat()
+                val size = (base.sizeWeight + direct.spread * 3.8f).coerceIn(0.92f, 1.28f)
                 base.copy(
                     x = direct.meanX.coerceIn((base.baseX - maxShift).coerceAtLeast(0.04f), (base.baseX + maxShift).coerceAtMost(0.96f)),
                     y = direct.meanY.coerceIn((base.baseY - maxShift).coerceAtLeast(0.06f), (base.baseY + maxShift).coerceAtMost(0.94f)),
@@ -288,15 +283,7 @@ object NaturalTextCalibrator {
                 val damp = if (base.role == AdaptiveKeyRole.CHAR) 0.90f else 0.62f
                 val interpDx = ((dxSum / wSum) * damp).coerceIn(-maxShift, maxShift)
                 val interpDy = ((dySum / wSum) * damp).coerceIn(-maxShift, maxShift)
-                val interpAngle = if (kind == AdaptiveLayoutKind.TENKEY) {
-                    (angSum / wSum).coerceIn(-24f, 24f).roundToInt().toFloat()
-                } else {
-                    if (base.id == AdaptivePresets.KEY_ID_SPACE) 0f
-                    else {
-                        val sideTilt = if (base.baseX < 0.5f) qwertyLeftTilt else qwertyRightTilt
-                        (sideTilt * (0.45f + abs(base.baseX - 0.5f) * 1.1f)).roundToInt().toFloat()
-                    }
-                }
+                val interpAngle = ((angSum / wSum) * damp).coerceIn(-24f, 24f).roundToInt().toFloat()
                 base.copy(
                     x = (base.baseX + interpDx).coerceIn(0.05f, 0.95f),
                     y = (base.baseY + interpDy).coerceIn(0.07f, 0.93f),
@@ -310,7 +297,7 @@ object NaturalTextCalibrator {
             generatedKeys.mapNotNull { it.flickVectors }.map { SkewedFlickClassifier.averageTiltDegrees(it) }
                 .takeIf { it.isNotEmpty() }?.average()?.toFloat() ?: 0f
         } else {
-            (qwertyLeftTilt + qwertyRightTilt) * 0.5f
+            0f
         }
 
         var summary = com.kazumaproject.adaptive_keyboard.model.AdaptiveHabitSummary(

@@ -17,6 +17,8 @@ private val trialKeys = AppPreference.onboardingTrialKeys + listOf(
     IndependentKeyboardSizeTarget.GOJUON,
     IndependentKeyboardSizeTarget.SUMIRE,
     IndependentKeyboardSizeTarget.ROMAJI,
+    IndependentKeyboardSizeTarget.ADAPTIVE_TENKEY,
+    IndependentKeyboardSizeTarget.ADAPTIVE_QWERTY,
 ).map { IndependentKeyboardSizePreferences.heightKey(it, landscape = false) }
 
 internal class UsabilityOnboardingApplier(
@@ -88,6 +90,8 @@ internal class UsabilityOnboardingApplier(
         }.toSet()
 
         val primaryHeightTarget = when (currentKeyboards.firstOrNull()) {
+            KeyboardType.ADAPTIVE_TENKEY -> KeyboardSurfaceSizeTarget.ADAPTIVE_TENKEY
+            KeyboardType.ADAPTIVE_QWERTY -> KeyboardSurfaceSizeTarget.ADAPTIVE_QWERTY
             KeyboardType.QWERTY -> KeyboardSurfaceSizeTarget.QWERTY
             KeyboardType.ROMAJI -> KeyboardSurfaceSizeTarget.ROMAJI
             KeyboardType.SUMIRE -> KeyboardSurfaceSizeTarget.SUMIRE
@@ -241,7 +245,7 @@ internal class UsabilityOnboardingApplier(
                 }
                 OnboardingOption.VIBRATION -> appPreference.vibration_preference = draft.vibration
                 OnboardingOption.KEY_SOUND -> appPreference.key_sound_preference = draft.keySound
-                OnboardingOption.HEIGHT -> applyHeight(draft.heightPreset.heightDp)
+                OnboardingOption.HEIGHT -> applyHeight(draft.heightPreset.heightDp, safeOrder)
                 OnboardingOption.SKIN -> appPreference.keyboardSkin = draft.skinId
             }
         }
@@ -258,14 +262,16 @@ internal class UsabilityOnboardingApplier(
         }
     }
 
-    private fun applyHeight(heightDp: Int) {
-        listOf(
-            KeyboardSurfaceSizeTarget.TENKEY,
-            KeyboardSurfaceSizeTarget.QWERTY,
-            KeyboardSurfaceSizeTarget.ROMAJI,
-            KeyboardSurfaceSizeTarget.SUMIRE,
-            KeyboardSurfaceSizeTarget.GOJUON,
-        ).forEach { target ->
+    private fun applyHeight(heightDp: Int, keyboards: List<KeyboardType>) {
+        buildList {
+            add(KeyboardSurfaceSizeTarget.TENKEY)
+            add(KeyboardSurfaceSizeTarget.QWERTY)
+            add(KeyboardSurfaceSizeTarget.ROMAJI)
+            add(KeyboardSurfaceSizeTarget.SUMIRE)
+            add(KeyboardSurfaceSizeTarget.GOJUON)
+            if (KeyboardType.ADAPTIVE_TENKEY in keyboards) add(KeyboardSurfaceSizeTarget.ADAPTIVE_TENKEY)
+            if (KeyboardType.ADAPTIVE_QWERTY in keyboards) add(KeyboardSurfaceSizeTarget.ADAPTIVE_QWERTY)
+        }.forEach { target ->
             val current = surfaceSizePreferences.read(target, landscape = false)
             surfaceSizePreferences.save(target, landscape = false, value = current.copy(heightDp = heightDp))
         }

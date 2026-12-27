@@ -10,7 +10,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -37,7 +36,7 @@ import kotlin.math.roundToInt
  * - Switch between grip profiles or align back to standard grid
  * - Drag keys to move and reshape surrounding Voronoi cells in real time
  * - Drop a key onto another key to swap positions
- * - Tune per-key size, tilt angle, flick distance sensitivity, and lock status
+ * - Tune per-key size, tilt angle and flick distance sensitivity
  */
 @AndroidEntryPoint
 class FitLayoutEditorFragment : Fragment() {
@@ -53,7 +52,6 @@ class FitLayoutEditorFragment : Fragment() {
     private var angleSeek: SeekBar? = null
     private var flickLabel: TextView? = null
     private var flickSeek: SeekBar? = null
-    private var lockCheck: CheckBox? = null
     private var profileBar: LinearLayout? = null
     private var updatingSliders = false
 
@@ -236,26 +234,12 @@ class FitLayoutEditorFragment : Fragment() {
             card.addView(fBar)
         }
 
-        // Lock & Align Grid Row
+        // Align Grid Row
         val actionRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10f), 0, 0)
         }
-        val lock = CheckBox(ctx).apply {
-            buttonTintList = accentTint
-            text = getString(R.string.fit_editor_lock_profile)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(theme.textColor)
-            setOnCheckedChangeListener { _, checked ->
-                if (updatingSliders) return@setOnCheckedChangeListener
-                val cur = editorView?.currentProfile() ?: return@setOnCheckedChangeListener
-                val updated = cur.copy(locked = checked)
-                prefs.saveProfile(updated)
-                editorView?.bind(updated, prefs.settings(layoutKind), theme)
-            }
-        }
-        lockCheck = lock
         val alignBtn = Button(ctx).apply {
             text = getString(R.string.fit_editor_align_grid)
             isAllCaps = false
@@ -274,7 +258,6 @@ class FitLayoutEditorFragment : Fragment() {
                 Toast.makeText(ctx, getString(R.string.fit_editor_aligned_toast), Toast.LENGTH_SHORT).show()
             }
         }
-        actionRow.addView(lock)
         actionRow.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
         actionRow.addView(alignBtn)
         card.addView(actionRow)
@@ -295,9 +278,6 @@ class FitLayoutEditorFragment : Fragment() {
         val ctx = context ?: return
         val prefs = AdaptivePreferences(ctx)
         editorView?.bind(profile, prefs.settings(layoutKind), theme)
-        updatingSliders = true
-        lockCheck?.isChecked = profile.locked
-        updatingSliders = false
         rebuildProfileButtons(profile.id)
     }
 
@@ -377,7 +357,6 @@ class FitLayoutEditorFragment : Fragment() {
         angleSeek = null
         flickLabel = null
         flickSeek = null
-        lockCheck = null
         profileBar = null
         super.onDestroyView()
     }

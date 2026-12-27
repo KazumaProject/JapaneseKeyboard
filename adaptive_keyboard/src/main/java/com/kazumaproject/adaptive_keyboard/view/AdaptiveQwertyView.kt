@@ -6,9 +6,7 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import com.kazumaproject.adaptive_keyboard.adaptation.NextCharWeightBooster
-import com.kazumaproject.adaptive_keyboard.adaptation.PendingAdaptiveStroke
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptiveHitResult
-import com.kazumaproject.adaptive_keyboard.geometry.AdaptiveHitTest
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeyRole
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
@@ -188,16 +186,7 @@ class AdaptiveQwertyView @JvmOverloads constructor(
                     hasComposingText = hasComposingText,
                     keyboardWidthPx = width,
                 )
-                val hit = AdaptiveHitTest.resolve(
-                    px = x,
-                    py = y,
-                    keys = activeProfileKeys(),
-                    widthPx = width,
-                    heightPx = height,
-                    layoutKind = AdaptiveLayoutKind.QWERTY,
-                    functionKeyGuardEnabled = settings.functionKeyGuardEnabled,
-                    dynamicBoostPx = boost,
-                ) ?: return false
+                val hit = resolveHit(x, y, boost) ?: return false
 
                 activePointerId = ptrId
                 downX = x
@@ -362,17 +351,6 @@ class AdaptiveQwertyView @JvmOverloads constructor(
                 spatialTouchListener?.invoke(spatial)
             }
 
-            val stroke = PendingAdaptiveStroke(
-                keyId = key.id,
-                committedChar = emittedChar.lowercaseChar(),
-                normX = (downX / width.toFloat()).coerceIn(0f, 1f),
-                normY = (downY / height.toFloat()).coerceIn(0f, 1f),
-                flickDirection = null,
-                flickNormDx = 0f,
-                flickNormDy = 0f,
-                guardPrevented = hit.guardPrevented,
-            )
-            recordPendingStroke(stroke, directFlush = !romajiMode)
             lastTypedCharForBoost = emittedChar.lowercaseChar()
 
             qwertyKeyListener?.onReleasedQWERTYKey(coreKey, emittedChar, null)
@@ -381,10 +359,9 @@ class AdaptiveQwertyView @JvmOverloads constructor(
                 qwertyKeyListener?.onQWERTYShiftStateChanged(false, false)
             }
         } else {
-            if (key.id == AdaptivePresets.KEY_ID_DELETE) {
-                onExternalBackspace()
-                lastTypedCharForBoost = null
-            } else if (key.id == AdaptivePresets.KEY_ID_SPACE || key.id == AdaptivePresets.KEY_ID_ENTER) {
+            if (key.id == AdaptivePresets.KEY_ID_DELETE || key.id == AdaptivePresets.KEY_ID_SPACE ||
+                key.id == AdaptivePresets.KEY_ID_ENTER
+            ) {
                 lastTypedCharForBoost = null
             }
             if (coreKey != QWERTYKey.QWERTYKeyNotSelect) {

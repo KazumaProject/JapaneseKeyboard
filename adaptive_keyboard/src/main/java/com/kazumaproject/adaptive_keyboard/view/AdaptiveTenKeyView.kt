@@ -6,9 +6,7 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import com.kazumaproject.adaptive_keyboard.adaptation.NextCharWeightBooster
-import com.kazumaproject.adaptive_keyboard.adaptation.PendingAdaptiveStroke
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptiveHitResult
-import com.kazumaproject.adaptive_keyboard.geometry.AdaptiveHitTest
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.geometry.SkewedFlickClassifier
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
@@ -60,9 +58,6 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
                     ?: keyAppearance.numberReturnTarget,
             )
         }
-
-    override fun activeProfileKeys(): List<AdaptiveKeySpec> =
-        AdaptivePresets.tenkeyLayout(profile.keys, keyAppearance.useThreeStateKeyboard)
 
     var onQwertyNumberRequested: (() -> Unit)? = null
     var englishShiftLabel: String? = null
@@ -192,16 +187,7 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
                     hasComposingText = hasComposingText,
                     keyboardWidthPx = width,
                 )
-                val hit = AdaptiveHitTest.resolve(
-                    px = x,
-                    py = y,
-                    keys = activeProfileKeys(),
-                    widthPx = width,
-                    heightPx = height,
-                    layoutKind = AdaptiveLayoutKind.TENKEY,
-                    functionKeyGuardEnabled = settings.functionKeyGuardEnabled,
-                    dynamicBoostPx = boost,
-                ) ?: return false
+                val hit = resolveHit(x, y, boost) ?: return false
 
                 activePointerId = ptrId
                 downX = x
@@ -352,20 +338,6 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
             )
             spatialTouchListener?.invoke(spatial)
 
-            // Record stroke in RAM-only supervised buffer
-            val normX = (downX / width.toFloat()).coerceIn(0f, 1f)
-            val normY = (downY / height.toFloat()).coerceIn(0f, 1f)
-            val stroke = PendingAdaptiveStroke(
-                keyId = key.id,
-                committedChar = resolvedChar,
-                normX = normX,
-                normY = normY,
-                flickDirection = cls.direction,
-                flickNormDx = dx / width.toFloat(),
-                flickNormDy = dy / width.toFloat(),
-                guardPrevented = hit.guardPrevented,
-            )
-            recordPendingStroke(stroke, directFlush = (inputMode != InputMode.ModeJapanese))
             lastTypedCharForBoost = resolvedChar
 
             previewEmitter.commit(
@@ -376,7 +348,7 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
         } else {
             previewEmitter.cancel()
             val gesture = specialGesture(key, dx, dy)
-            if (coreKey == Key.SideKeyDelete && gesture == GestureType.Tap) onExternalBackspace()
+            if (coreKey == Key.SideKeyDelete && gesture == GestureType.Tap) clearNextCharContext()
             if (coreKey != Key.NotSelected) flickListener?.onFlick(gesture, coreKey, null)
             when (coreKey) {
                 Key.SideKeyInputMode -> {

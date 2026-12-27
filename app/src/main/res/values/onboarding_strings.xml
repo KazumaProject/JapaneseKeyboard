@@ -13,7 +13,7 @@
 
     <string name="onboarding_step_preset_short">Style</string>
     <string name="onboarding_step_preset_title">Choose your starting style</string>
-    <string name="onboarding_step_preset_subtitle">Pick a preset close to how you type. You can fine-tune every option in the next steps.</string>
+    <string name="onboarding_step_preset_subtitle">Calibrate Fit in Settings. In Quick mode, tap each key once. Precise adds a sample sentence and, on the 12-key layout, flicks.</string>
 
     <string name="onboarding_step_keyboards_short">Layouts</string>
     <string name="onboarding_step_keyboards_title">Choose your keyboard layouts</string>
@@ -44,6 +44,8 @@
     <string name="onboarding_step_complete_subtitle">You can reopen Quick setup anytime from Settings.</string>
 
     <!-- Input presets -->
+    <string name="onboarding_fit_tag">Calibration</string>
+    <string name="onboarding_fit_trial_note">Fit only learns key positions during calibration. To adjust the layout, open %1$s in Settings and select “%2$s”.</string>
     <string name="onboarding_preset_standard_title">Sumire Standard (Balanced)</string>
     <string name="onboarding_preset_standard_tag">Recommended</string>
     <string name="onboarding_preset_standard_desc">Easy-to-use default setup with flick + toggle typing, 1-row candidates, and haptic feedback.</string>

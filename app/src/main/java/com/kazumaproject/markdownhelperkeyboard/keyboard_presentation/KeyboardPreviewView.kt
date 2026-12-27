@@ -350,7 +350,6 @@ internal class KeyboardPreviewView(
                 val kind = com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind.TENKEY
                 applyState(
                     activeProfile = adaptivePrefs.activeProfile(kind, surface),
-                    allProfiles = adaptivePrefs.allProfiles(kind),
                     newSettings = adaptivePrefs.settings(kind),
                 )
                 this.inputMode = inputMode
@@ -368,7 +367,6 @@ internal class KeyboardPreviewView(
                 KeyboardKeyPresentation.adaptiveQwerty(this)
                 applyState(
                     activeProfile = adaptivePrefs.activeProfile(kind, surface),
-                    allProfiles = adaptivePrefs.allProfiles(kind),
                     newSettings = adaptiveSettings,
                 )
                 style.apply(this)

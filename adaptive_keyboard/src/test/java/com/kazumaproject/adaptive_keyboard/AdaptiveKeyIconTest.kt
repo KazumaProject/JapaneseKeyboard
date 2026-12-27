@@ -142,7 +142,7 @@ class AdaptiveKeyIconTest {
                 textColor = Color.BLACK, specialTextColor = Color.BLACK, actionTextColor = Color.BLACK,
                 spaceTextColor = Color.BLACK,
             ))
-            applyState(profile, listOf(profile), AdaptiveSettings.defaultFor(kind))
+            applyState(profile, AdaptiveSettings.defaultFor(kind))
             layout(0, 0, 400, 400)
         }
         val bitmap = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
