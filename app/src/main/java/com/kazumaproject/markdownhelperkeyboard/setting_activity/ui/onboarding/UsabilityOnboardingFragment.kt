@@ -61,6 +61,8 @@ import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardTr
 import com.kazumaproject.markdownhelperkeyboard.repository.ShortcutRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSize
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizePreferences
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizeTarget
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_selection.getKeyboardDisplayName
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadStage
@@ -1927,11 +1929,12 @@ class UsabilityOnboardingFragment : Fragment() {
         container.addView(feedbackRow, verticalCardParams(topDp = 0))
 
         // Height preset
+        val previewSize = resolvePreviewSize()
         container.addView(
             createSegmentCard(
                 title = getString(R.string.onboarding_height_title),
                 options = OnboardingHeightPreset.entries.map { getString(it.labelRes) },
-                selectedIndex = OnboardingHeightPreset.entries.indexOf(draft.heightPreset),
+                selectedIndex = OnboardingHeightPreset.fromHeightDp(previewSize.heightDp).ordinal,
             ) { index ->
                 updateDraft(OnboardingOption.HEIGHT) {
                     it.copy(heightPreset = OnboardingHeightPreset.entries[index])
@@ -2026,7 +2029,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(8) },
         )
-        reloadStepPreview()
+        reloadStepPreview(previewSize)
 
         previewBox.addView(
             TextView(ctx).apply {
@@ -2071,7 +2074,25 @@ class UsabilityOnboardingFragment : Fragment() {
         container.addView(previewCard, verticalCardParams(topDp = 14))
     }
 
-    private fun reloadStepPreview() {
+    private fun resolvePreviewSize(): IndependentKeyboardSize {
+        val target = when (draft.primaryKeyboardType()) {
+            KeyboardType.ADAPTIVE_TENKEY -> IndependentKeyboardSizeTarget.ADAPTIVE_TENKEY
+            KeyboardType.ADAPTIVE_QWERTY -> IndependentKeyboardSizeTarget.ADAPTIVE_QWERTY
+            else -> return IndependentKeyboardSize(heightDp = draft.heightPreset.heightDp)
+        }
+        val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext().applicationContext)
+        val size = IndependentKeyboardSizePreferences(prefs).read(target, landscape = false)
+        // Applying another trial restores the original height before writing explicit edits.
+        val height = if (OnboardingOption.HEIGHT in draft.optionsToApply) {
+            draft.heightPreset.heightDp
+        } else {
+            val key = IndependentKeyboardSizePreferences.heightKey(target, landscape = false)
+            onboardingViewModel.initialSnapshot?.state?.getInt(key, size.heightDp) ?: size.heightDp
+        }
+        return size.copy(heightDp = height)
+    }
+
+    private fun reloadStepPreview(previewSize: IndependentKeyboardSize) {
         val host = activePreviewContainer ?: return
         val ctx = context ?: return
         activePreviewView?.release()
@@ -2089,7 +2110,7 @@ class UsabilityOnboardingFragment : Fragment() {
             shortcutToolbarVisibleOverride = draft.shortcutToolbar
             shortcutToolbarIntegratedOverride = draft.toolbarIntegrated
             landscape = false
-            sizeOverride = IndependentKeyboardSize(heightDp = draft.heightPreset.heightDp)
+            sizeOverride = previewSize
         }
         activePreviewView = preview
         host.addView(

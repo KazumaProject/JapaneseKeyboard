@@ -64,6 +64,7 @@ class FitHabitReportFragment : Fragment() {
 
         val title = TextView(ctx).apply {
             text = getString(R.string.fit_report_header, profile.name)
+            setTextColor(theme.textColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, 0, dp(4f))

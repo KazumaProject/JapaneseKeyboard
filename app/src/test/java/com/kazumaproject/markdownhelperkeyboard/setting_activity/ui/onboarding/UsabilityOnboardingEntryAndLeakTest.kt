@@ -30,6 +30,8 @@ import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOv
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.KeyboardSurfaceSizePreferences
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.KeyboardSurfaceSizeTarget
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.navigation.SettingsNavigationStore
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.enable_keyboard_setting.EnableKeyboardFragment
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingDestinations
@@ -623,6 +625,60 @@ class UsabilityOnboardingEntryAndLeakTest {
             assertEquals(View.VISIBLE, bar.visibility)
             assertTrue(bar.layoutParams.height > 0)
             assertFalse(AppPreference.shortcut_toolbar_visibility_preference)
+        }
+    }
+
+    @Test
+    fun fitTenkeyPreviewUsesItsSavedHeight() =
+        checkFitPreviewSize(R.string.fit_tenkey_title, KeyboardSurfaceSizeTarget.ADAPTIVE_TENKEY, 187)
+
+    @Test
+    fun fitQwertyPreviewUsesItsSavedHeight() =
+        checkFitPreviewSize(R.string.fit_qwerty_title, KeyboardSurfaceSizeTarget.ADAPTIVE_QWERTY, 257)
+
+    private fun checkFitPreviewSize(title: Int, type: KeyboardSurfaceSizeTarget, heightDp: Int) {
+        AppPreference.keyboard_order = listOf(KeyboardType.TENKEY)
+        val sizes = KeyboardSurfaceSizePreferences(PreferenceManager.getDefaultSharedPreferences(context))
+        val saved = sizes.read(type, false).copy(heightDp = heightDp, widthPercent = 80)
+        sizes.save(type, false, saved)
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            fun selectFit() {
+                fragment.clickOption(title)
+                fragment.requireView().findViewById<View>(R.id.btn_onboarding_secondary).performClick()
+            }
+            fun applyTrial() {
+                fragment.clickOption(R.string.onboarding_action_apply_and_try)
+                fragment.awaitJob("applyJob")
+                (fragment.childFragmentManager.findFragmentByTag("keyboard-trial") as DialogFragment).dismissNow()
+            }
+            fun checkPreview(expectedHeight: Int) {
+                val preview = ReflectionHelpers.getField<KeyboardPreviewView>(fragment, "activePreviewView")
+                waitUntil("Fit preview") { preview.ready || !preview.loading }
+                assertTrue(preview.ready)
+                val body = requireNotNull(preview.nativeBody).layoutParams
+                val widthPx = preview.logicalScreenWidth().toInt() * saved.widthPercent / 100
+                val heightPx = (expectedHeight * fragment.resources.displayMetrics.density).toInt()
+                assertEquals(widthPx to heightPx, body.width to body.height)
+            }
+            selectFit()
+            checkPreview(heightDp)
+            applyTrial()
+            assertEquals(saved, sizes.read(type, false))
+            fragment.clickOption(R.string.onboarding_height_normal)
+            checkPreview(OnboardingHeightPreset.NORMAL.heightDp)
+            assertEquals(saved, sizes.read(type, false))
+            applyTrial()
+            assertEquals(saved.copy(heightDp = OnboardingHeightPreset.NORMAL.heightDp), sizes.read(type, false))
+
+            // Re-selecting the partial preset discards the previous trial's explicit height.
+            fragment.requireView().findViewById<ViewGroup>(R.id.onboarding_step_pills)
+                .getChildAt(OnboardingStep.PRESET.ordinal).performClick()
+            selectFit()
+            checkPreview(heightDp)
+            applyTrial()
+            assertEquals(saved, sizes.read(type, false))
         }
     }
 

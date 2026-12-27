@@ -1,6 +1,13 @@
 package com.kazumaproject.markdownhelperkeyboard.adaptive
 
 import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.widget.TextView
+import androidx.core.graphics.ColorUtils
+import androidx.core.os.bundleOf
+import androidx.core.view.allViews
+import androidx.fragment.app.FragmentActivity
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
@@ -13,6 +20,7 @@ import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
+import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.session.CandidateQueryMode
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateCorrectionPolicy
 import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.QwertyEnglishDirectInputPolicy
@@ -29,8 +37,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -45,6 +55,37 @@ class AdaptiveKeyboardIntegrationTest {
             test(context)
         } finally {
             prefs.edit().clear().commit()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "notnight")
+    fun habitReportHeaderUsesTheKeyboardTextColorOnADarkCustomBackground() = withFreshPreferences {
+        AppPreference.theme_mode = "custom"
+        AppPreference.custom_theme_bg_color = Color.BLACK
+        AppPreference.custom_theme_key_color = Color.DKGRAY
+        AppPreference.custom_theme_key_text_color = Color.WHITE
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            activity.setTheme(R.style.Theme_MarkdownKeyboard)
+            for (kind in AdaptiveLayoutKind.entries) {
+                val fragment = FitHabitReportFragment().apply {
+                    ReflectionHelpers.setField(this, "injected", true)
+                    arguments = bundleOf(BaseFitPreferenceFragment.ARG_LAYOUT_KIND to kind.name)
+                }
+                activity.supportFragmentManager.beginTransaction().replace(android.R.id.content, fragment).commitNow()
+                val root = fragment.requireView()
+                val background = (root.background as ColorDrawable).color
+                assertEquals(Color.BLACK, background)
+                val profile = AdaptivePreferences(activity).activeProfile(kind, AdaptiveSurfaceKey.PORTRAIT)
+                val header = root.allViews.filterIsInstance<TextView>()
+                    .single { it.text == activity.getString(R.string.fit_report_header, profile.name) }
+                assertEquals(
+                    "contrast = ${ColorUtils.calculateContrast(header.currentTextColor, background)}",
+                    Color.WHITE,
+                    header.currentTextColor,
+                )
+            }
         }
     }
 
