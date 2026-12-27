@@ -2107,6 +2107,7 @@ class UsabilityOnboardingFragment : Fragment() {
             shortcutsOverride = onboardingViewModel.initialSnapshot?.savedShortcuts
             shortcutPrefix = draft.shortcutPrefix
             qwertyNumberRowOverride = draft.qwertyNumberRow
+            fitTenkeyJapaneseGuideOverride = draft.keymapGuide
             shortcutToolbarVisibleOverride = draft.shortcutToolbar
             shortcutToolbarIntegratedOverride = draft.toolbarIntegrated
             landscape = false

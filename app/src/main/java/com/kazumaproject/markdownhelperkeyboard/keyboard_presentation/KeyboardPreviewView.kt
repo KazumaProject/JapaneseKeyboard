@@ -69,6 +69,7 @@ internal class KeyboardPreviewView(
     var customOverride: KeyboardLayout? = null
     var includeCandidates = true
     var qwertyNumberRowOverride: Boolean? = null
+    var fitTenkeyJapaneseGuideOverride: Boolean? = null
     var sumireInputMethodOverride: String? = null
     var sumireKeyboardStyleOverride: String? = null
     var shortcutsOverride: List<ShortcutType>? = null
@@ -353,7 +354,7 @@ internal class KeyboardPreviewView(
                     newSettings = adaptivePrefs.settings(kind),
                 )
                 this.inputMode = inputMode
-                KeyboardKeyPresentation.adaptiveTenkey(this)
+                KeyboardKeyPresentation.adaptiveTenkey(this, japaneseGuideOverride = fitTenkeyJapaneseGuideOverride)
                 style.apply(this)
                 isEnabled = false
             }

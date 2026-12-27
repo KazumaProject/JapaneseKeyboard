@@ -20,6 +20,7 @@ import androidx.navigation.NavOptions
 import androidx.navigation.Navigation
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.custom_keyboard.data.KeyAction
 import com.kazumaproject.custom_keyboard.data.KeyType
@@ -625,6 +626,39 @@ class UsabilityOnboardingEntryAndLeakTest {
             assertEquals(View.VISIBLE, bar.visibility)
             assertTrue(bar.layoutParams.height > 0)
             assertFalse(AppPreference.shortcut_toolbar_visibility_preference)
+        }
+    }
+
+    @Test
+    fun fitTenkeyPreviewTracksTheDraftFlickGuideBeforeAndAfterEachTrial() {
+        AppPreference.keyboard_order = listOf(KeyboardType.TENKEY)
+        AppPreference.tenkey_keymap_guide_layout = false
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            val pills = fragment.requireView().findViewById<ViewGroup>(R.id.onboarding_step_pills)
+            fragment.clickOption(R.string.fit_tenkey_title)
+            fun guide(): Pair<Boolean, Float?> {
+                val preview = ReflectionHelpers.getField<KeyboardPreviewView>(fragment, "activePreviewView")
+                waitUntil("Fit preview") { preview.ready || !preview.loading }
+                assertTrue(preview.ready)
+                val appearance = (preview.nativeBody as AdaptiveTenKeyView).keyAppearance
+                return appearance.showFlickGuide to appearance.keyTextSizeSp
+            }
+            for (enabled in listOf(true, false)) {
+                pills.getChildAt(OnboardingStep.INPUT_FEEL.ordinal).performClick()
+                fragment.clickOption(R.string.onboarding_keymap_guide_title)
+                pills.getChildAt(OnboardingStep.FINISH_AND_TRY.ordinal).performClick()
+                val before = guide()
+                assertEquals(!enabled, AppPreference.tenkey_keymap_guide_layout)
+                fragment.clickOption(R.string.onboarding_action_apply_and_try)
+                fragment.awaitJob("applyJob")
+                (fragment.childFragmentManager.findFragmentByTag("keyboard-trial") as DialogFragment).dismissNow()
+                assertEquals(enabled, AppPreference.tenkey_keymap_guide_layout)
+                val after = guide()
+                assertEquals(enabled, after.first)
+                assertEquals(after, before)
+            }
         }
     }
 

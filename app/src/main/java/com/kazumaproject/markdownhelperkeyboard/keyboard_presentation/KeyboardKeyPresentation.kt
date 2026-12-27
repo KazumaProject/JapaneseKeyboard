@@ -31,6 +31,7 @@ internal object KeyboardKeyPresentation {
     fun adaptiveTenkeyAppearance(
         mode: InputMode = InputMode.ModeJapanese,
         fitGuide: Boolean = false,
+        japaneseGuideOverride: Boolean? = null,
     ): AdaptiveKeyAppearance = with(AppPreference) {
         val input = when (mode) {
             InputMode.ModeJapanese -> KeyboardInputMode.HIRAGANA
@@ -38,7 +39,7 @@ internal object KeyboardKeyPresentation {
             InputMode.ModeNumber -> KeyboardInputMode.SYMBOLS
         }
         val guides = fitGuide || when (mode) {
-            InputMode.ModeJapanese -> tenkey_keymap_guide_layout == true
+            InputMode.ModeJapanese -> japaneseGuideOverride ?: (tenkey_keymap_guide_layout == true)
             InputMode.ModeEnglish -> tenkey_keymap_guide_english
             InputMode.ModeNumber -> tenkey_keymap_guide_number
         }
@@ -56,10 +57,15 @@ internal object KeyboardKeyPresentation {
         )
     }
 
-    fun adaptiveTenkey(view: AdaptiveTenKeyView, enter: Drawable? = null) {
+    fun adaptiveTenkey(
+        view: AdaptiveTenKeyView,
+        enter: Drawable? = null,
+        japaneseGuideOverride: Boolean? = null,
+    ) {
         view.setModeAppearances(KeyboardInputMode.entries.associate {
             val mode = ModeKeySizing.inputMode(it)
-            mode to adaptiveTenkeyAppearance(mode, view.fitFlickGuide).copy(editorEnterDrawable = enter)
+            mode to adaptiveTenkeyAppearance(mode, view.fitFlickGuide, japaneseGuideOverride)
+                .copy(editorEnterDrawable = enter)
         })
         view.showKeyPreview = AppPreference.tenkey_show_flick_popup_preference
     }
