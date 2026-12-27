@@ -21571,6 +21571,65 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         customKeyboardInputModesByLayoutId = next
     }
 
+    internal fun syncActiveCustomKeyboardModesAfterSnapshotChange(
+        previousModes: Map<Long, CustomKeyboardInputModeState>,
+        updatedModes: Map<Long, CustomKeyboardInputModeState>,
+    ) {
+        if (splitController != null) {
+            var anyChanged = false
+            splitInputs.values
+                .filter { it.selection.type == KeyboardType.CUSTOM }
+                .forEach { state ->
+                    val layout = customLayouts.firstOrNull { it.stableId == state.selection.customStableId }
+                        ?: return@forEach
+                    if (pendingCustomKeyboardModeWriteTokens.containsKey(layout.layoutId)) {
+                        return@forEach
+                    }
+                    if (previousModes[layout.layoutId] == updatedModes[layout.layoutId]) {
+                        return@forEach
+                    }
+                    val resolvedRomaji = keyboardTrialTarget?.customRomajiMode
+                        ?: resolveInitialCustomKeyboardRomajiMode(layout)
+                    val resolvedDirect = keyboardTrialTarget?.customDirectMode
+                        ?: resolveInitialCustomKeyboardDirectMode(layout)
+                    if (resolvedRomaji != state.customRomaji || resolvedDirect != state.customDirect) {
+                        state.customRomaji = resolvedRomaji
+                        state.customDirect = resolvedDirect
+                        if (activeSplitSlot == state.slot) {
+                            isCustomLayoutRomajiMode = resolvedRomaji
+                            isCustomLayoutDirectMode = resolvedDirect
+                        }
+                        anyChanged = true
+                    }
+                }
+            if (anyChanged) {
+                scheduleSplitPresentation()
+                if (::runtimeInputSharedPreferences.isInitialized) {
+                    refreshBaselineInputBehaviorForCurrentKeyboard("split custom input mode synced")
+                }
+            }
+            return
+        }
+        if (qwertyMode.value != TenKeyQWERTYMode.Custom) return
+        val selected = selectedCustomKeyboardLayoutOrNull() ?: return
+        if (pendingCustomKeyboardModeWriteTokens.containsKey(selected.layoutId)) return
+        if (previousModes[selected.layoutId] == updatedModes[selected.layoutId]) return
+        val resolvedRomaji = keyboardTrialTarget?.customRomajiMode
+            ?: resolveInitialCustomKeyboardRomajiMode(selected)
+        val resolvedDirect = keyboardTrialTarget?.customDirectMode
+            ?: resolveInitialCustomKeyboardDirectMode(selected)
+        if (resolvedRomaji != isCustomLayoutRomajiMode ||
+            resolvedDirect != isCustomLayoutDirectMode
+        ) {
+            isCustomLayoutRomajiMode = resolvedRomaji
+            isCustomLayoutDirectMode = resolvedDirect
+            syncCustomKeyboardTogglePresentationOnAvailableSurfaces()
+            if (::runtimeInputSharedPreferences.isInitialized) {
+                refreshBaselineInputBehaviorForCurrentKeyboard("custom layout input mode synced")
+            }
+        }
+    }
+
     private fun resolveInitialCustomKeyboardDirectMode(layout: CustomKeyboardLayout): Boolean =
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardRestartPresentation.customDirect(
             default = layout.isDirectMode,
@@ -21632,11 +21691,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private suspend fun drainPendingCustomKeyboardModeWrites() {
+        val selfJob = kotlin.coroutines.coroutineContext[Job]
         try {
             while (true) {
                 val op = synchronized(customKeyboardModeWriteLock) {
                     if (pendingCustomKeyboardModeWrites.isEmpty()) {
-                        customKeyboardInputModePersistJob = null
+                        if (customKeyboardInputModePersistJob === selfJob) {
+                            customKeyboardInputModePersistJob = null
+                        }
                         return
                     }
                     pendingCustomKeyboardModeWrites.removeFirst()
@@ -21662,7 +21724,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         } finally {
             synchronized(customKeyboardModeWriteLock) {
-                if (pendingCustomKeyboardModeWrites.isEmpty()) {
+                if (customKeyboardInputModePersistJob === selfJob) {
                     customKeyboardInputModePersistJob = null
                 }
             }
@@ -27168,55 +27230,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     items
                 }
                 val normalizedLayouts = normalizedItems.map { it.layout }
+                val previousModes = customKeyboardInputModesByLayoutId
                 mergeCustomKeyboardInputModesSnapshot(normalizedItems)
+                val updatedModes = customKeyboardInputModesByLayoutId
                 if (previousLayouts != normalizedLayouts) {
                     previousLayouts = normalizedLayouts
                     onCustomKeyboardLayoutsChanged(normalizedLayouts)
                 } else if (splitController != null) {
-                    var anyChanged = false
-                    splitInputs.values
-                        .filter { it.selection.type == KeyboardType.CUSTOM }
-                        .forEach { state ->
-                            val layout = customLayouts.firstOrNull { it.stableId == state.selection.customStableId }
-                                ?: return@forEach
-                            if (pendingCustomKeyboardModeWriteTokens.containsKey(layout.layoutId)) {
-                                return@forEach
-                            }
-                            val resolvedRomaji = keyboardTrialTarget?.customRomajiMode
-                                ?: resolveInitialCustomKeyboardRomajiMode(layout)
-                            val resolvedDirect = keyboardTrialTarget?.customDirectMode
-                                ?: resolveInitialCustomKeyboardDirectMode(layout)
-                            if (resolvedRomaji != state.customRomaji || resolvedDirect != state.customDirect) {
-                                state.customRomaji = resolvedRomaji
-                                state.customDirect = resolvedDirect
-                                if (activeSplitSlot == state.slot) {
-                                    isCustomLayoutRomajiMode = resolvedRomaji
-                                    isCustomLayoutDirectMode = resolvedDirect
-                                }
-                                anyChanged = true
-                            }
-                        }
-                    if (anyChanged) {
-                        scheduleSplitPresentation()
-                        refreshBaselineInputBehaviorForCurrentKeyboard("split custom input mode synced")
-                    }
+                    syncActiveCustomKeyboardModesAfterSnapshotChange(previousModes, updatedModes)
                 } else if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
-                    selectedCustomKeyboardLayoutOrNull()?.let { selected ->
-                        if (!pendingCustomKeyboardModeWriteTokens.containsKey(selected.layoutId)) {
-                            val resolvedRomaji = keyboardTrialTarget?.customRomajiMode
-                                ?: resolveInitialCustomKeyboardRomajiMode(selected)
-                            val resolvedDirect = keyboardTrialTarget?.customDirectMode
-                                ?: resolveInitialCustomKeyboardDirectMode(selected)
-                            if (resolvedRomaji != isCustomLayoutRomajiMode ||
-                                resolvedDirect != isCustomLayoutDirectMode
-                            ) {
-                                isCustomLayoutRomajiMode = resolvedRomaji
-                                isCustomLayoutDirectMode = resolvedDirect
-                                syncCustomKeyboardTogglePresentationOnAvailableSurfaces()
-                                refreshBaselineInputBehaviorForCurrentKeyboard("custom layout input mode synced")
-                            }
-                        }
-                    }
+                    syncActiveCustomKeyboardModesAfterSnapshotChange(previousModes, updatedModes)
                 }
             }
         }

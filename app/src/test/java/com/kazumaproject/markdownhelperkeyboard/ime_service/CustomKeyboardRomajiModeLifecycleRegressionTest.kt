@@ -346,6 +346,75 @@ class CustomKeyboardRomajiModeLifecycleRegressionTest {
     }
 
     @Test
+    fun unrelatedLayoutModeSnapshotUpdateDoesNotRevertActiveSessionToggle() = runTest {
+        val templateA = KeyboardDefaultLayouts.createQwertyTemplateLayout().copy(
+            isRomaji = true,
+            isDirectMode = false
+        )
+        val templateB = KeyboardDefaultLayouts.createQwertyTemplateLayout().copy(
+            isRomaji = true,
+            isDirectMode = false
+        )
+        val idA = repository.saveLayout(templateA, "Layout A", null)
+        val idB = repository.saveLayout(templateB, "Layout B", null)
+        val layouts = repository.getLayoutsNotFlow()
+        val indexA = layouts.indexOfFirst { it.layoutId == idA }
+
+        Reflect.setField(service, "customLayouts", layouts)
+        Reflect.setField(service, "keyboardOrder", listOf(KeyboardType.CUSTOM))
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value =
+            TenKeyQWERTYMode.Custom
+
+        // Remember OFF -> toggling A is temporary for the active session.
+        AppPreference.remember_custom_keyboard_input_mode_preference = false
+        selectCustomTab(indexA, CustomKeyboardSelectionReason.UserTabClick)
+        assertTrue(Reflect.getField(service, "isCustomLayoutRomajiMode"))
+        toggleRomaji()
+        assertFalse(Reflect.getField(service, "isCustomLayoutRomajiMode"))
+
+        // Updating another layout's persisted mode must NOT revert A's temporary toggle.
+        repository.updateLastRomajiMode(idB, false)
+        val beforeModes = Reflect.getField<Map<Long, CustomKeyboardInputModeState>>(
+            service,
+            "customKeyboardInputModesByLayoutId"
+        )
+        syncModesSnapshotFromDb()
+        val afterModes = Reflect.getField<Map<Long, CustomKeyboardInputModeState>>(
+            service,
+            "customKeyboardInputModesByLayoutId"
+        )
+        service.syncActiveCustomKeyboardModesAfterSnapshotChange(beforeModes, afterModes)
+        assertFalse(
+            "Unrelated layout B mode change must not overwrite active layout A session toggle",
+            Reflect.getField(service, "isCustomLayoutRomajiMode")
+        )
+
+        // When remember is ON and layout A's own saved mode is cleared (e.g., key-only editor save),
+        // syncing the snapshot must restore layout A's default isRomaji=true.
+        AppPreference.remember_custom_keyboard_input_mode_preference = true
+        repository.updateLastRomajiMode(idA, false)
+        syncModesSnapshotFromDb()
+        selectCustomTab(indexA, CustomKeyboardSelectionReason.InitialRestore)
+        assertFalse(Reflect.getField(service, "isCustomLayoutRomajiMode"))
+
+        val beforeReset = Reflect.getField<Map<Long, CustomKeyboardInputModeState>>(
+            service,
+            "customKeyboardInputModesByLayoutId"
+        )
+        repository.saveLayout(templateA, "Layout A", idA)
+        syncModesSnapshotFromDb()
+        val afterReset = Reflect.getField<Map<Long, CustomKeyboardInputModeState>>(
+            service,
+            "customKeyboardInputModesByLayoutId"
+        )
+        service.syncActiveCustomKeyboardModesAfterSnapshotChange(beforeReset, afterReset)
+        assertTrue(
+            "Clearing layout A's saved mode on editor save must restore layout A's default isRomaji=true",
+            Reflect.getField(service, "isCustomLayoutRomajiMode")
+        )
+    }
+
+    @Test
     fun teardownClearsPendingModeWriteQueuesCacheAndCancelsWorker(): Unit = runBlocking {
         val romajiTemplate = KeyboardDefaultLayouts.createQwertyTemplateLayout().copy(
             isRomaji = true,
