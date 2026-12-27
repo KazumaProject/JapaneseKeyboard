@@ -21,6 +21,8 @@ import androidx.navigation.Navigation
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.custom_keyboard.data.KeyAction
+import com.kazumaproject.custom_keyboard.data.KeyType
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideStore
@@ -621,6 +623,40 @@ class UsabilityOnboardingEntryAndLeakTest {
             assertEquals(View.VISIBLE, bar.visibility)
             assertTrue(bar.layoutParams.height > 0)
             assertFalse(AppPreference.shortcut_toolbar_visibility_preference)
+        }
+    }
+
+    @Test
+    fun kanaPresetPreviewsUseDraftLayoutAndStyleWithoutChangingSavedSettings() {
+        AppPreference.keyboard_order = listOf(KeyboardType.TENKEY)
+        AppPreference.sumire_input_method = "toggle"
+        AppPreference.sumire_keyboard_style = "circle"
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            val pills = fragment.requireView().findViewById<ViewGroup>(R.id.onboarding_step_pills)
+            for (preset in listOf(OnboardingPresetId.CURSOR_KANA, OnboardingPresetId.AZOOKEY)) {
+                fragment.clickOption(preset.titleRes)
+                pills.getChildAt(OnboardingStep.FINISH_AND_TRY.ordinal).performClick()
+                val preview = ReflectionHelpers.getField<KeyboardPreviewView>(fragment, "activePreviewView")
+                waitUntil("kana preview") { preview.ready || !preview.loading }
+                assertTrue(preview.ready)
+                assertEquals(KeyboardType.SUMIRE, preview.visualType)
+                val keys = requireNotNull(preview.resolvedLayout).keys
+                assertEquals(KeyType.PETAL_FLICK, keys.single { it.label == "あ" }.keyType)
+                if (preset == OnboardingPresetId.CURSOR_KANA) {
+                    assertEquals(KeyAction.MoveCursorLeft, keys.single { it.row == 1 && it.column == 0 }.action)
+                    assertEquals(KeyAction.MoveCursorRight, keys.single { it.row == 1 && it.column == 4 }.action)
+                } else {
+                    assertEquals(KeyAction.SwitchToNumberLayout, keys.single { it.row == 0 && it.column == 0 }.action)
+                    assertEquals(KeyAction.SwitchToEnglishLayout, keys.single { it.row == 1 && it.column == 0 }.action)
+                    assertEquals(View.VISIBLE, preview.findViewById<View>(R.id.shortcut_toolbar_recyclerview).visibility)
+                }
+                assertEquals(listOf(KeyboardType.TENKEY), AppPreference.keyboard_order)
+                assertEquals("toggle", AppPreference.sumire_input_method)
+                assertEquals("circle", AppPreference.sumire_keyboard_style)
+                pills.getChildAt(OnboardingStep.PRESET.ordinal).performClick()
+            }
         }
     }
 

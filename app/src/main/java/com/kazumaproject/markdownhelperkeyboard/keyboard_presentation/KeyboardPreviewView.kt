@@ -68,6 +68,10 @@ internal class KeyboardPreviewView(
     var customOverride: KeyboardLayout? = null
     var includeCandidates = true
     var qwertyNumberRowOverride: Boolean? = null
+    var sumireInputMethodOverride: String? = null
+    var sumireKeyboardStyleOverride: String? = null
+    var shortcutsOverride: List<ShortcutType>? = null
+    var shortcutPrefix: List<ShortcutType> = emptyList()
     var shortcutToolbarVisibleOverride: Boolean? = null
     var shortcutToolbarIntegratedOverride: Boolean? = null
     var respectOrientationOverride = true
@@ -161,10 +165,11 @@ internal class KeyboardPreviewView(
                     val custom = customRow?.let {
                         dependencies.keyboards().convertLayout(dependencies.keyboards().getFullLayout(it.layoutId).first())
                     }
+                    val shortcuts = shortcutsOverride ?: dependencies.shortcuts().getShortcutsForBackup()
                     PreviewData(layouts, customOverride ?: custom,
                         dependencies.sumire().observeAllActionOverrides().first(),
                         dependencies.sumire().observeAllPlacementOverrides().first(),
-                        dependencies.shortcuts().getShortcutsForBackup().filter { it != ShortcutType.GEMMA_HANDWRITING ||
+                        (shortcutPrefix + shortcuts).distinct().filter { it != ShortcutType.GEMMA_HANDWRITING ||
                             (com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig.hasGemma &&
                                 dependencies.gemma().imageInputCapability() is com.kazumaproject.markdownhelperkeyboard.gemma.GemmaImageCapability.Available) }, displayTarget, incoming)
                 }
@@ -305,7 +310,10 @@ internal class KeyboardPreviewView(
                 KeyboardKeyPresentation.flick(this, sumire, flickMode)
                 val layout = if (sumire) SumireLayoutPresentation.create(ctx, flickMode,
                     mapOf("enter_key" to EditorEnterPolicy.keyStateIndex(EditorEnterAction.Enter), "dakuten_toggle_key" to 0, "katakana_toggle_key" to 0, "space_convert_key" to 0),
-                    data.actions, data.placements) else KeyboardDefaultLayouts.applyDeleteKeyFlickSettings(
+                    data.actions, data.placements,
+                    layoutTypeOverride = sumireInputMethodOverride,
+                    styleOverride = sumireKeyboardStyleOverride,
+                ) else KeyboardDefaultLayouts.applyDeleteKeyFlickSettings(
                     requireNotNull(data.custom) { "Custom layout no longer exists" },
                     KeyboardDefaultLayouts.DeleteKeyFlickSettings(AppPreference.delete_key_left_flick_preference,
                         AppPreference.delete_key_up_flick_preference, true))
