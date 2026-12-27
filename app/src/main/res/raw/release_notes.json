@@ -1,5 +1,38 @@
 [
   {
+    "versionName": "1.7.203",
+    "versionCode": 1002,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.203",
+    "summary": "Fit keyboards adapt key positions and touch targets to the way you type.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "Choose Fit (12-Key) or Fit (QWERTY). You can also adjust key positions yourself."
+      },
+      {
+        "type": "feature",
+        "text": "Try five new typing presets during setup or in Settings, including “Romaji with numbers” and “Cursor keys”."
+      },
+      {
+        "type": "feature",
+        "text": "Open the toolbar menu to use a shortcut. Tap the pencil, then press and drag to add, remove or reorder shortcuts."
+      },
+      {
+        "type": "improvement",
+        "text": "Reduced flicker in the candidate bar while typing and after confirming part of a conversion."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed input mode saving, long presses and flick guide text sizing on custom layouts."
+      },
+      {
+        "type": "fix",
+        "text": "Custom romaji layouts now handle a single “n” and mapped uppercase combinations more reliably. You can also choose the English word exactly as you typed it."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.202",
     "versionCode": 999,
     "date": "2026-12",
@@ -50,39 +83,6 @@
       {
         "type": "fix",
         "text": "Key popup sizes now stay the same when you switch themes."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.200",
-    "versionCode": 993,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.200",
-    "summary": "Improved next-word suggestions and the candidate bar. You can now choose a romaji map for each custom layout.",
-    "items": [
-      {
-        "type": "feature",
-        "text": "Choose a separate romaji map for each custom keyboard layout."
-      },
-      {
-        "type": "feature",
-        "text": "Next-word predictions now use more context from committed text. You can adjust prediction options in Settings."
-      },
-      {
-        "type": "feature",
-        "text": "Landscape settings now make better use of wide screens."
-      },
-      {
-        "type": "feature",
-        "text": "Updated dictionary lookup and typo correction during conversion."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed clipping that prevented selecting the first candidate. Improved updates in split mode and on the shortcut bar."
-      },
-      {
-        "type": "fix",
-        "text": "Made key vibration more consistent across screens."
       }
     ]
   }
