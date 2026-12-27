@@ -178,6 +178,7 @@ object CapsuleVoronoiField {
         pixels: IntArray,
         ownerOut: ByteArray? = null,
         numberSymbolKeyGapPx: Float = gutterPx,
+        pressedPixels: IntArray? = null,
     ) {
         val n = prepared.size
         if (n == 0 || width <= 0 || height <= 0) return
@@ -205,6 +206,12 @@ object CapsuleVoronoiField {
             }
         }
 
+        val pressedColors = IntArray(n) { i ->
+            if (prepared[i].spec.isSelectedForEditing(selectedKeyId, swapTargetKeyId)) {
+                palette.selectedKeyArgb
+            } else palette.pressedKeyArgb
+        }
+
         val bgA = (palette.backgroundArgb ushr 24) and 0xFF
         val bgR = (palette.backgroundArgb ushr 16) and 0xFF
         val bgG = (palette.backgroundArgb ushr 8) and 0xFF
@@ -226,6 +233,30 @@ object CapsuleVoronoiField {
         val uxArr = FloatArray(n)
         val uyArr = FloatArray(n)
         val borderBandPx = max(1.2f, width * 0.0035f)
+
+        fun shade(kc: Int, sdf: Float): Int {
+            if (sdf >= borderBandPx) return kc
+            val ka = (kc ushr 24) and 0xFF
+            var kr = ((kc ushr 16) and 0xFF).toFloat()
+            var kg = ((kc ushr 8) and 0xFF).toFloat()
+            var kb = (kc and 0xFF).toFloat()
+
+            val bm = (1f - sdf / borderBandPx).coerceIn(0f, 0.50f)
+            kr = kr * (1f - bm) + bdR * bm
+            kg = kg * (1f - bm) + bdG * bm
+            kb = kb * (1f - bm) + bdB * bm
+
+            if (sdf >= aa) {
+                return (ka shl 24) or (kr.toInt() shl 16) or (kg.toInt() shl 8) or kb.toInt()
+            } else {
+                val t = (sdf + aa) / (2f * aa)
+                val oa = (bgA + (ka - bgA) * t).toInt().coerceIn(0, 255)
+                val orr = (bgR + (kr - bgR) * t).toInt().coerceIn(0, 255)
+                val og = (bgG + (kg - bgG) * t).toInt().coerceIn(0, 255)
+                val ob = (bgB + (kb - bgB) * t).toInt().coerceIn(0, 255)
+                return (oa shl 24) or (orr shl 16) or (og shl 8) or ob
+            }
+        }
 
         for (tr in 0 until rows) {
             val y0 = tr * tileSize
@@ -311,30 +342,12 @@ object CapsuleVoronoiField {
                         if (sdf <= -aa) {
                             pixels[pIdx] = palette.backgroundArgb
                             if (ownerOut != null) ownerOut[pIdx] = -1
+                            if (pressedPixels != null) pressedPixels[pIdx] = palette.backgroundArgb
                         } else {
                             if (ownerOut != null) ownerOut[pIdx] = owner.toByte()
-                            val kc = keyColors[owner]
-                            val ka = (kc ushr 24) and 0xFF
-                            var kr = ((kc ushr 16) and 0xFF).toFloat()
-                            var kg = ((kc ushr 8) and 0xFF).toFloat()
-                            var kb = (kc and 0xFF).toFloat()
-
-                            if (sdf < borderBandPx) {
-                                val bm = (1f - sdf / borderBandPx).coerceIn(0f, 0.50f)
-                                kr = kr * (1f - bm) + bdR * bm
-                                kg = kg * (1f - bm) + bdG * bm
-                                kb = kb * (1f - bm) + bdB * bm
-                            }
-
-                            if (sdf >= aa) {
-                                pixels[pIdx] = (ka shl 24) or (kr.toInt() shl 16) or (kg.toInt() shl 8) or kb.toInt()
-                            } else {
-                                val t = (sdf + aa) / (2f * aa)
-                                val oa = (bgA + (ka - bgA) * t).toInt().coerceIn(0, 255)
-                                val orr = (bgR + (kr - bgR) * t).toInt().coerceIn(0, 255)
-                                val og = (bgG + (kg - bgG) * t).toInt().coerceIn(0, 255)
-                                val ob = (bgB + (kb - bgB) * t).toInt().coerceIn(0, 255)
-                                pixels[pIdx] = (oa shl 24) or (orr shl 16) or (og shl 8) or ob
+                            pixels[pIdx] = shade(keyColors[owner], sdf)
+                            if (pressedPixels != null) {
+                                pressedPixels[pIdx] = shade(pressedColors[owner], sdf)
                             }
                         }
                     }

@@ -44,7 +44,6 @@ class AdaptiveQwertyView @JvmOverloads constructor(
                 keyAppearance = keyAppearance.copy(
                     inputMode = if (value) InputMode.ModeJapanese else InputMode.ModeEnglish,
                 )
-                renderer.invalidateCache()
                 invalidate()
             }
         }
@@ -224,7 +223,6 @@ class AdaptiveQwertyView @JvmOverloads constructor(
                     flickThresholdPx = FlickGestureMath.qwertyThresholdPx(activeGesture.flickSensitivity, touchSlop)
                     mainHandler.postDelayed(longPressRunnable, activeGesture.longPressTimeoutMillis)
                 }
-                renderer.invalidateCache()
                 invalidate()
                 return true
             }
@@ -298,7 +296,6 @@ class AdaptiveQwertyView @JvmOverloads constructor(
             flick()
         }
         if (hit == null || flick != null) {
-            renderer.invalidateCache()
             invalidate()
             return
         }
@@ -318,7 +315,6 @@ class AdaptiveQwertyView @JvmOverloads constructor(
             lastShiftTapMs = now
             qwertyKeyListener?.onReleasedQWERTYKey(QWERTYKey.QWERTYKeyShift, null, null)
             qwertyKeyListener?.onQWERTYShiftStateChanged(capsLockOn, shiftOn)
-            renderer.invalidateCache()
             invalidate()
             return
         }
@@ -327,7 +323,6 @@ class AdaptiveQwertyView @JvmOverloads constructor(
             romajiMode = !romajiMode
             lastTypedCharForBoost = null
             qwertyKeyListener?.onReleasedQWERTYKey(QWERTYKey.QWERTYKeySwitchRomajiEnglish, null, null)
-            renderer.invalidateCache()
             invalidate()
             return
         }
@@ -337,7 +332,6 @@ class AdaptiveQwertyView @JvmOverloads constructor(
             if (coreKey != QWERTYKey.QWERTYKeyNotSelect) {
                 touchCancelListener?.onQwertyKeyTouchCanceled(coreKey, KeyTouchCancelReason.ActionCancel)
             }
-            renderer.invalidateCache()
             invalidate()
             return
         }
@@ -398,7 +392,6 @@ class AdaptiveQwertyView @JvmOverloads constructor(
             }
         }
 
-        renderer.invalidateCache()
         invalidate()
     }
 
@@ -426,7 +419,6 @@ class AdaptiveQwertyView @JvmOverloads constructor(
             if (coreKey != QWERTYKey.QWERTYKeyNotSelect) {
                 touchCancelListener?.onQwertyKeyTouchCanceled(coreKey, reason)
             }
-            renderer.invalidateCache()
             invalidate()
         }
     }

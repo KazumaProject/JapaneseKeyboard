@@ -227,7 +227,6 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
                     mainHandler.removeCallbacks(longPressRunnable)
                     mainHandler.postDelayed(longPressRunnable, activeGesture.longPressTimeoutMillis)
                 }
-                renderer.invalidateCache()
                 invalidate()
                 return true
             }
@@ -304,7 +303,6 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
 
         if (hit == null) {
             previewEmitter.cancel()
-            renderer.invalidateCache()
             invalidate()
             return
         }
@@ -317,7 +315,6 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
             if (coreKey != Key.NotSelected) {
                 keyTouchCancelListener?.onKeyTouchCanceled(coreKey, KeyTouchCancelReason.ActionCancel)
             }
-            renderer.invalidateCache()
             invalidate()
             return
         }
@@ -401,7 +398,6 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
             }
         }
 
-        renderer.invalidateCache()
         invalidate()
     }
 
@@ -431,7 +427,6 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
             if (coreKey != Key.NotSelected) {
                 keyTouchCancelListener?.onKeyTouchCanceled(coreKey, reason)
             }
-            renderer.invalidateCache()
             invalidate()
         }
     }

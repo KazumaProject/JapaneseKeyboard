@@ -37,6 +37,9 @@ class AdaptiveKeyboardRenderer(context: Context) {
 
     private var cachedBitmap: Bitmap? = null
     private var pixelBuffer: IntArray = IntArray(0)
+    private var pixelOwners = ByteArray(0)
+    private var pressedPixels = IntArray(0)
+    private var pressedIndex = -1
     private var cachedWidth = 0
     private var cachedHeight = 0
     private var cachedKeySignature = 0L
@@ -74,6 +77,9 @@ class AdaptiveKeyboardRenderer(context: Context) {
             bmp.recycle()
         }
         pixelBuffer = IntArray(0)
+        pixelOwners = ByteArray(0)
+        pressedPixels = IntArray(0)
+        pressedIndex = -1
         cachedWidth = 0
         cachedHeight = 0
         cachedKeySignature = 0L
@@ -119,7 +125,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
             numberSymbolKeyGapDp = appearance.numberSymbolKeyGapDp,
             cornerDp = settings.cornerRadiusDp,
             theme = theme,
-            pressedKeyId = pressedKeyId,
+            pxFactor = density * effectiveScale,
             selectedKeyId = selectedKeyId,
             swapTargetKeyId = swapTargetKeyId,
             inflateProgress = inflateProgress,
@@ -144,7 +150,6 @@ class AdaptiveKeyboardRenderer(context: Context) {
                 settings = settings,
                 numberSymbolKeyGapDp = appearance.numberSymbolKeyGapDp,
                 theme = theme,
-                pressedKeyId = pressedKeyId,
                 selectedKeyId = selectedKeyId,
                 swapTargetKeyId = swapTargetKeyId,
                 inflateProgress = inflateProgress,
@@ -154,6 +159,21 @@ class AdaptiveKeyboardRenderer(context: Context) {
         }
 
         val bmp = cachedBitmap ?: return
+        val index = if (pressedKeyId == null) -1 else keys.indexOfFirst { it.id == pressedKeyId }
+        if (index != pressedIndex) {
+            // A full Voronoi pass on DOWN can block MOVE until the long-press timer fires.
+            // Swap the pre-shaded colors only for the previous and current key.
+            for (i in 0 until targetW * targetH) {
+                val owner = pixelOwners[i].toInt()
+                if (owner >= 0 && (owner == pressedIndex || owner == index)) {
+                    val previous = pixelBuffer[i]
+                    pixelBuffer[i] = pressedPixels[i]
+                    pressedPixels[i] = previous
+                }
+            }
+            pressedIndex = index
+            bmp.setPixels(pixelBuffer, 0, targetW, 0, 0, targetW, targetH)
+        }
         dstRect.set(0, 0, widthPx, heightPx)
         canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
 
@@ -203,7 +223,6 @@ class AdaptiveKeyboardRenderer(context: Context) {
         visualMorph: Float,
         settings: AdaptiveSettings,
         theme: AdaptiveRenderTheme,
-        pressedKeyId: String?,
         selectedKeyId: String?,
         swapTargetKeyId: String?,
         inflateProgress: Float,
@@ -214,6 +233,8 @@ class AdaptiveKeyboardRenderer(context: Context) {
         val neededPixels = targetW * targetH
         if (pixelBuffer.size < neededPixels) {
             pixelBuffer = IntArray(neededPixels)
+            pixelOwners = ByteArray(neededPixels)
+            pressedPixels = IntArray(neededPixels)
         }
         if (cachedBitmap == null || cachedBitmap?.isRecycled == true || cachedWidth != targetW || cachedHeight != targetH) {
             cachedBitmap?.takeIf { !it.isRecycled }?.recycle()
@@ -240,13 +261,15 @@ class AdaptiveKeyboardRenderer(context: Context) {
             numberSymbolKeyGapPx = numberSymbolKeyGapDp * pxFactor,
             cornerRadiusPx = settings.cornerRadiusDp * pxFactor,
             padPx = 3f * pxFactor,
-            pressedKeyId = pressedKeyId,
+            pressedPixels = pressedPixels,
+            ownerOut = pixelOwners,
             selectedKeyId = selectedKeyId,
             swapTargetKeyId = swapTargetKeyId,
             inflateProgress = inflateProgress,
             pixels = pixelBuffer,
         )
         cachedBitmap?.setPixels(pixelBuffer, 0, targetW, 0, 0, targetW, targetH)
+        pressedIndex = -1
         cachedKeySignature = sig
         cachedLowRes = lowRes
     }
@@ -437,7 +460,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
         numberSymbolKeyGapDp: Int,
         cornerDp: Float,
         theme: AdaptiveRenderTheme,
-        pressedKeyId: String?,
+        pxFactor: Float,
         selectedKeyId: String?,
         swapTargetKeyId: String?,
         inflateProgress: Float,
@@ -458,13 +481,15 @@ class AdaptiveKeyboardRenderer(context: Context) {
         mix(theme.fieldPalette.pressedKeyArgb.toLong())
         mix(theme.fieldPalette.selectedKeyArgb.toLong())
         mix(theme.fieldPalette.borderArgb.toLong())
-        mix((pressedKeyId ?: "").hashCode().toLong())
+        mix(pxFactor.toBits().toLong())
         mix((selectedKeyId ?: "").hashCode().toLong())
         mix((swapTargetKeyId ?: "").hashCode().toLong())
         mix((inflateProgress * 500f).toLong())
         for (k in keys) {
             mix(k.id.hashCode().toLong())
             mix(k.role.ordinal.toLong())
+            mix(k.baseX.toBits().toLong())
+            mix(k.baseY.toBits().toLong())
             mix((k.x * 10000f).toLong())
             mix((k.y * 10000f).toLong())
             mix((k.sizeWeight * 1000f).toLong())

@@ -5,10 +5,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
+import com.kazumaproject.adaptive_keyboard.geometry.CapsuleVoronoiField
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyAppearance
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyIcons
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyboardRenderer
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
 import com.kazumaproject.core.R
@@ -17,6 +19,7 @@ import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TwoStateNumberReturnTarget
 import com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable
 import com.kazumaproject.core.ui.input_mode_witch.TenKeySpecialKeyLabelScales
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,6 +28,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
@@ -32,6 +36,57 @@ import kotlin.math.roundToInt
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AdaptiveKeyIconTest {
     private val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+
+    @Test
+    fun pressingSwitchingAndReleasingKeysReusesTheFieldAndMatchesFullShading() {
+        val renderer = AdaptiveKeyboardRenderer(activity)
+        val baseTheme = AdaptiveSkinBridge.resolve(activity)
+        val palette = baseTheme.fieldPalette.copy(
+            backgroundArgb = 0x41243951, pressedKeyArgb = 0x938212A4.toInt(), borderArgb = Color.CYAN,
+        )
+        val theme = baseTheme.copy(fieldPalette = palette)
+        val canvas = Canvas(Bitmap.createBitmap(400, 240, Bitmap.Config.ARGB_8888))
+        val density = 1.5f
+        for (kind in listOf(AdaptiveLayoutKind.TENKEY, AdaptiveLayoutKind.QWERTY)) {
+            val settings = AdaptiveSettings.defaultFor(kind)
+            val keys = if (kind == AdaptiveLayoutKind.TENKEY) {
+                AdaptivePresets.tenkeyLayout(AdaptivePresets.createTenkeyBase(), useThreeStateKeyboard = false)
+            } else AdaptivePresets.createQwertyBase()
+            val appearance = AdaptiveKeyAppearance(useThreeStateKeyboard = false, numberSymbolKeyGapDp = 6)
+            fun draw(pressed: String?) = renderer.drawKeyboard(
+                canvas, canvas.width, canvas.height, density, keys, kind, settings, theme,
+                labelResolver = { it.label }, pressedKeyId = pressed, appearance = appearance,
+            )
+            draw(null)
+            val cached = ReflectionHelpers.getField<Bitmap>(renderer, "cachedBitmap")
+            val w = cached.width
+            val h = cached.height
+            val factor = density * (w.toFloat() / canvas.width)
+            val prepared = CapsuleVoronoiField.prepare(keys, w, h, kind, settings.effectiveVisualMorphStrength())
+            val reference = IntArray(w * h)
+            val expected = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val sideKey = if (kind == AdaptiveLayoutKind.TENKEY) AdaptivePresets.KEY_ID_NUMBER else AdaptivePresets.KEY_ID_GLOBE
+            for (pressed in listOf("a", sideKey, AdaptivePresets.KEY_ID_SYM, null, "a", null)) {
+                draw(pressed)
+                CapsuleVoronoiField.renderToPixels(
+                    prepared, w, h, kind, palette, settings.gutterDp * factor, settings.cornerRadiusDp * factor,
+                    padPx = 3f * factor, pressedKeyId = pressed, pixels = reference,
+                    numberSymbolKeyGapPx = appearance.numberSymbolKeyGapDp * factor,
+                )
+                expected.setPixels(reference, 0, w, 0, 0, w, h)
+                assertTrue("$kind pressed=$pressed", expected.sameAs(cached))
+            }
+
+            // A full bake overwrites the background corner even when the Bitmap itself is reused.
+            val marker = Color.MAGENTA
+            ReflectionHelpers.getField<IntArray>(renderer, "pixelBuffer")[0] = marker
+            for (pressed in listOf("a", sideKey, null)) {
+                draw(pressed)
+                assertEquals("$kind rebaked on $pressed", marker, ReflectionHelpers.getField<IntArray>(renderer, "pixelBuffer")[0])
+            }
+        }
+        renderer.release()
+    }
 
     @Test
     fun tenKeyDrawsOriginalSideKeyArtworkAtIntrinsicSize() {
