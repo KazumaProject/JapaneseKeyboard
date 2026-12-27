@@ -1,16 +1,26 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
+import android.app.Activity
 import android.content.Context
+import android.os.Looper
+import android.os.SystemClock
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
+import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import com.google.gson.JsonParser
 import com.kazumaproject.core.domain.extensions.toZenkaku
+import com.kazumaproject.core.domain.flick.GestureSessionConfig
+import com.kazumaproject.core.domain.flick.GestureSessionConfigSource
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
+import com.kazumaproject.custom_keyboard.controller.FlickLongPressInputController
 import com.kazumaproject.custom_keyboard.data.KeyAction
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
+import com.kazumaproject.custom_keyboard.view.TfbiFlickDirection
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
@@ -28,10 +38,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
@@ -590,5 +603,173 @@ class CustomKeyboardRomajiSymbolRegressionTest {
             )
         }
         assertEquals("- きんあっっあ―すー", inputFlow(service).value)
+    }
+
+    @Test
+    fun overlappingUppercaseRulesDoNotPartiallyConvertAnUnmappedSnippet() {
+        val service = createService(isDefaultMap = false)
+        val rules = mapOf("A" to ("や" to 1), "AP" to ("あ" to 2), "PI" to ("ぴ" to 2))
+        ReflectionHelpers.setField(service, "customRomajiScreenConverter", CustomRomajiScreenConverter(rules))
+
+        // A + PI is possible only by skipping the converter's longest match AP, which leaves I unmapped.
+        service.applyCustomLayoutRomajiInput("API", "API", isMultiChar = true)
+        assertEquals("API", inputFlow(service).value)
+
+        // The same longest match followed by another valid key must still convert.
+        service.applyCustomLayoutRomajiInput("APPI", "APPI", isMultiChar = true)
+        assertEquals("APIあぴ", inputFlow(service).value)
+
+        // With a pending 'c', cAP wins over the otherwise valid standalone A + PI.
+        val prefixed = rules - "AP" + ("cAP" to ("きゃ" to 3))
+        ReflectionHelpers.setField(service, "customRomajiScreenConverter", CustomRomajiScreenConverter(prefixed))
+        inputFlow(service).value = ""
+        service.applyCustomLayoutRomajiInput("c", "c", isMultiChar = false)
+        service.applyCustomLayoutRomajiInput("API", "API", isMultiChar = true)
+        assertEquals("cAPI", inputFlow(service).value)
+    }
+
+    @Test
+    fun customUppercaseRomajiMap_convertsFlickLongPressAxStandaloneAndAfterCWhilePreservingTailAndShift() {
+        val service = createService(isDefaultMap = false)
+        val customRules = defaultHalfWidthRules + mapOf(
+            "A" to ("や" to 1),
+            "x" to ("っ" to 1),
+            "ca" to ("か" to 2),
+            "cA" to ("きゃ" to 2),
+        )
+        ReflectionHelpers.setField(
+            service,
+            "customRomajiScreenConverter",
+            CustomRomajiScreenConverter(customRules, autoSokuon = true, autoN = true),
+        )
+
+        val input = inputFlow(service)
+        val tail = ReflectionHelpers.getField<AtomicReference<String>>(service, "stringInTail")
+
+        // 1) Standalone "Ax" -> "やっ"
+        service.applyCustomLayoutRomajiInput(text = "Ax", shiftedText = "Ax", isMultiChar = true)
+        assertEquals("やっ", input.value)
+        assertFalse(service.isCustomRomajiPendingLatinInput(input.value))
+
+        // 2) "c" -> "Ax" -> "きゃっ" (with non-empty stringInTail preserved)
+        input.value = ""
+        tail.set("です")
+        service.applyCustomLayoutRomajiInput(text = "c", shiftedText = "c", isMultiChar = false)
+        assertEquals("c", input.value)
+        assertTrue(service.isCustomRomajiPendingLatinInput(input.value))
+        service.applyCustomLayoutRomajiInput(text = "Ax", shiftedText = "Ax", isMultiChar = true)
+        assertEquals("きゃっ", input.value)
+        assertEquals("です", tail.get())
+        assertFalse(service.isCustomRomajiPendingLatinInput(input.value))
+        tail.set("")
+
+        // 3) Preceding literal "@gmail.com" + "c" -> "Ax" preserves literal boundary
+        input.value = ""
+        service.applyCustomLayoutRomajiInput("@gmail.com", "@gmail.com", isMultiChar = true)
+        service.applyCustomLayoutRomajiInput("c", "c", isMultiChar = false)
+        service.applyCustomLayoutRomajiInput("Ax", "Ax", isMultiChar = true)
+        assertEquals("@gmail.comきゃっ", input.value)
+
+        // 4) Shift/CapsLock still bypasses conversion even for mapped "Ax"
+        input.value = ""
+        ReflectionHelpers.setField(service, "customKeyboardShiftState", CustomKeyboardShiftState.ONE_SHOT)
+        service.applyCustomLayoutRomajiInput(text = "Ax", shiftedText = "AX", isMultiChar = true)
+        assertEquals("AX", input.value)
+        ReflectionHelpers.setField(service, "customKeyboardShiftState", CustomKeyboardShiftState.OFF)
+
+        // 5) End-to-end FlickLongPressInputController gesture -> IMEService romaji conversion
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val themed = ContextThemeWrapper(activity, R.style.Theme_MarkdownKeyboard)
+        val root = FrameLayout(themed)
+        activity.setContentView(root)
+        val keyView = Button(themed)
+        root.addView(keyView, FrameLayout.LayoutParams(240, 240))
+        keyView.layout(0, 0, 240, 240)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val controller = FlickLongPressInputController(
+            themed,
+            GestureSessionConfigSource {
+                GestureSessionConfig(
+                    settingsRevision = 1L,
+                    flickSensitivity = 100,
+                    flickThresholdPx = 30f,
+                    longPressTimeoutMillis = 300L,
+                )
+            }
+        ).apply {
+            listener = object : FlickLongPressInputController.Listener {
+                override fun onPress(character: String) = Unit
+                override fun onCommit(character: String, isFlick: Boolean) {
+                    service.applyCustomLayoutRomajiInput(
+                        text = character,
+                        shiftedText = character,
+                        isMultiChar = character.length > 1,
+                    )
+                }
+            }
+            attach(
+                view = keyView,
+                normalMap = mapOf(
+                    TfbiFlickDirection.TAP to "a",
+                    TfbiFlickDirection.LEFT to "ax",
+                ),
+                longPressMap = mapOf(
+                    TfbiFlickDirection.TAP to "A",
+                    TfbiFlickDirection.LEFT to "Ax",
+                ),
+            )
+        }
+
+        fun sendTouch(downTime: Long, action: Int, x: Float, y: Float) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+            try {
+                keyView.dispatchTouchEvent(event)
+            } finally {
+                event.recycle()
+            }
+        }
+
+        try {
+            // Standalone left flick + long press ("Ax") -> "やっ"
+            input.value = ""
+            var downTime = SystemClock.uptimeMillis()
+            sendTouch(downTime, MotionEvent.ACTION_DOWN, 120f, 120f)
+            sendTouch(downTime, MotionEvent.ACTION_MOVE, 20f, 120f)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+            sendTouch(downTime, MotionEvent.ACTION_UP, 20f, 120f)
+            assertEquals("やっ", input.value)
+
+            // "c" then left flick + long press ("Ax") -> "きゃっ"
+            input.value = ""
+            service.applyCustomLayoutRomajiInput("c", "c", isMultiChar = false)
+            downTime = SystemClock.uptimeMillis()
+            sendTouch(downTime, MotionEvent.ACTION_DOWN, 120f, 120f)
+            sendTouch(downTime, MotionEvent.ACTION_MOVE, 20f, 120f)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+            sendTouch(downTime, MotionEvent.ACTION_UP, 20f, 120f)
+            assertEquals("きゃっ", input.value)
+
+            // Quick left flick ("ax") after "c" -> "かっ"
+            input.value = ""
+            service.applyCustomLayoutRomajiInput("c", "c", isMultiChar = false)
+            downTime = SystemClock.uptimeMillis()
+            sendTouch(downTime, MotionEvent.ACTION_DOWN, 120f, 120f)
+            sendTouch(downTime, MotionEvent.ACTION_MOVE, 20f, 120f)
+            sendTouch(downTime, MotionEvent.ACTION_UP, 20f, 120f)
+            assertEquals("かっ", input.value)
+
+            // Tap long press ("A") after "c" -> "きゃ"
+            input.value = ""
+            service.applyCustomLayoutRomajiInput("c", "c", isMultiChar = false)
+            downTime = SystemClock.uptimeMillis()
+            sendTouch(downTime, MotionEvent.ACTION_DOWN, 120f, 120f)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+            sendTouch(downTime, MotionEvent.ACTION_UP, 120f, 120f)
+            assertEquals("きゃ", input.value)
+        } finally {
+            controller.cancel()
+            activity.finish()
+        }
     }
 }
