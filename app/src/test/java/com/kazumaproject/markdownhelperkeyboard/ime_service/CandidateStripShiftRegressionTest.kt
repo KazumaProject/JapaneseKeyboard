@@ -460,9 +460,14 @@ class CandidateStripShiftRegressionTest {
         layoutContainer(container, binding)
 
         assertEquals("日本語です", editor.text.toString())
-        assertTrue(adapter.itemCount > 0)
-        for (index in 0 until adapter.itemCount) {
-            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(index))
+        val shortcuts = getField(service, "currentShortcutItems") as List<*>
+        assertEquals(1 + shortcuts.size, adapter.itemCount)
+        assertEquals(
+            SuggestionAdapter.SuggestionDisplayItemKind.ShortcutMenuItem,
+            adapter.buildDisplayItemKindsForTesting().first(),
+        )
+        for (index in shortcuts.indices) {
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(index + 1))
         }
         connection.closeConnection()
         adapter.release()

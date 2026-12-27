@@ -28,6 +28,7 @@ import androidx.recyclerview.widget.ListUpdateCallback
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.textview.MaterialTextView
+import com.kazumaproject.core.domain.extensions.dpToPx
 import com.kazumaproject.core.domain.extensions.isDarkThemeOn
 import com.kazumaproject.core.domain.extensions.setDrawableSolidColor
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
@@ -310,6 +311,7 @@ class SuggestionAdapter internal constructor(
         QuickActionsItem,
         ClipboardPreviewItem,
         ShortcutEntryItem,
+        ShortcutMenuItem,
         ShortcutItem,
         CustomLayoutItem
     }
@@ -382,6 +384,8 @@ class SuggestionAdapter internal constructor(
 
         object ShortcutEntryItem : SuggestionDisplayItem()
 
+        object ShortcutMenuItem : SuggestionDisplayItem()
+
         data class ShortcutItem(
             val shortcutType: ShortcutType,
         ) : SuggestionDisplayItem()
@@ -429,6 +433,7 @@ class SuggestionAdapter internal constructor(
     private var onCustomLayoutItemClickListener: ((Int) -> Unit)? = null
     private var onShortcutItemClickListener: ((ShortcutType) -> Unit)? = null
     private var onShortcutEntryClickListener: ((View) -> Unit)? = null
+    private var onShortcutMenuClickListener: ((View) -> Unit)? = null
     private var onInlineSuggestionToggleClickListener: (() -> Unit)? = null
     private var onZeroQueryCandidateClickListener: ((Candidate) -> Unit)? = null
     private var onZeroQueryCloseClickListener: (() -> Unit)? = null
@@ -632,6 +637,9 @@ class SuggestionAdapter internal constructor(
         onItemHelperIconLongClickListener = { a -> source.onItemHelperIconLongClickListener?.invoke(a) }
         onShortcutItemClickListener = { a -> source.onShortcutItemClickListener?.invoke(a) }
         onShortcutEntryClickListener = { a -> source.onShortcutEntryClickListener?.invoke(a) }
+        onShortcutMenuClickListener = if (source.onShortcutMenuClickListener != null) {
+            { view -> source.onShortcutMenuClickListener?.invoke(view) }
+        } else null
         onZeroQueryCandidateClickListener = { a -> source.onZeroQueryCandidateClickListener?.invoke(a) }
         onZeroQueryCloseClickListener = { source.onZeroQueryCloseClickListener?.invoke() }
         onShowSoftKeyboardClick = { source.onShowSoftKeyboardClick?.invoke() }
@@ -671,6 +679,12 @@ class SuggestionAdapter internal constructor(
 
     fun setOnShortcutEntryClickListener(listener: (View) -> Unit) {
         this.onShortcutEntryClickListener = listener
+    }
+
+    fun setOnShortcutMenuClickListener(listener: (View) -> Unit) {
+        val insert = onShortcutMenuClickListener == null
+        onShortcutMenuClickListener = listener
+        if (insert) rebuildDisplayItems()
     }
 
     fun setOnInlineSuggestionToggleClickListener(listener: () -> Unit) {
@@ -741,6 +755,7 @@ class SuggestionAdapter internal constructor(
         onCustomLayoutItemClickListener = null
         onShortcutItemClickListener = null
         onShortcutEntryClickListener = null
+        onShortcutMenuClickListener = null
         onInlineSuggestionToggleClickListener = null
         onZeroQueryCandidateClickListener = null
         onZeroQueryCloseClickListener = null
@@ -873,7 +888,9 @@ class SuggestionAdapter internal constructor(
     fun setShortcutIconColor(color: Int?) {
         if (shortcutIconColor == color) return
         shortcutIconColor = color
-        if (showIntegratedShortcutItems || showIntegratedShortcutEntry) {
+        if (showIntegratedShortcutItems || showIntegratedShortcutEntry ||
+            SuggestionDisplayItem.ShortcutMenuItem in displayItems
+        ) {
             notifyItemRangeChanged(0, itemCount)
         }
     }
@@ -967,6 +984,9 @@ class SuggestionAdapter internal constructor(
 
                 oldItem is SuggestionDisplayItem.ShortcutEntryItem &&
                         newItem is SuggestionDisplayItem.ShortcutEntryItem -> true
+
+                oldItem is SuggestionDisplayItem.ShortcutMenuItem &&
+                        newItem is SuggestionDisplayItem.ShortcutMenuItem -> true
 
                 oldItem is SuggestionDisplayItem.ShortcutItem &&
                         newItem is SuggestionDisplayItem.ShortcutItem ->
@@ -1550,6 +1570,9 @@ class SuggestionAdapter internal constructor(
             if (content.showShortcutEntry) {
                 add(SuggestionDisplayItem.ShortcutEntryItem)
             }
+            if (content.showIntegratedShortcuts && onShortcutMenuClickListener != null) {
+                add(SuggestionDisplayItem.ShortcutMenuItem)
+            }
             val quickActionsState = QuickActionsState(
                 undoEnabled = content.quickActions.undoEnabled,
                 redoEnabled = content.quickActions.redoEnabled,
@@ -1598,6 +1621,7 @@ class SuggestionAdapter internal constructor(
                 add(SuggestionDisplayItem.InlineSuggestionToggleItem(toggle))
             }
             add(SuggestionDisplayItem.ShortcutEntryItem)
+            if (onShortcutMenuClickListener != null) add(SuggestionDisplayItem.ShortcutMenuItem)
             content.shortcutItems.forEach { shortcutType ->
                 add(SuggestionDisplayItem.ShortcutItem(shortcutType))
             }
@@ -1718,6 +1742,9 @@ class SuggestionAdapter internal constructor(
             SuggestionDisplayItem.ShortcutEntryItem ->
                 SuggestionDisplayItemKind.ShortcutEntryItem
 
+            SuggestionDisplayItem.ShortcutMenuItem ->
+                SuggestionDisplayItemKind.ShortcutMenuItem
+
             is SuggestionDisplayItem.ShortcutItem ->
                 SuggestionDisplayItemKind.ShortcutItem
 
@@ -1728,7 +1755,8 @@ class SuggestionAdapter internal constructor(
     private fun startAnchorSignatureFor(items: List<SuggestionDisplayItem>): StartAnchorSignature? {
         val visibleItems = items.filter {
             it !is SuggestionDisplayItem.ZeroQueryCloseItem &&
-                it !is SuggestionDisplayItem.ZeroQueryToggleItem
+                it !is SuggestionDisplayItem.ZeroQueryToggleItem &&
+                it !is SuggestionDisplayItem.ShortcutMenuItem
         }
         return when (val first = visibleItems.firstOrNull()) {
             is SuggestionDisplayItem.QuickActionsItem ->
@@ -1917,7 +1945,8 @@ class SuggestionAdapter internal constructor(
             is SuggestionDisplayItem.InlineSuggestionItem -> VIEW_TYPE_INLINE_SUGGESTION
             is SuggestionDisplayItem.QuickActionsItem -> VIEW_TYPE_EMPTY
             is SuggestionDisplayItem.ClipboardPreviewItem -> VIEW_TYPE_CLIPBOARD_PREVIEW
-            SuggestionDisplayItem.ShortcutEntryItem -> VIEW_TYPE_SHORTCUT_ENTRY
+            SuggestionDisplayItem.ShortcutEntryItem,
+            SuggestionDisplayItem.ShortcutMenuItem -> VIEW_TYPE_SHORTCUT_ENTRY
             is SuggestionDisplayItem.ShortcutItem -> VIEW_TYPE_SHORTCUT
             is SuggestionDisplayItem.CustomLayoutItem -> VIEW_TYPE_CUSTOM_LAYOUT_PICKER
         }
@@ -2027,7 +2056,15 @@ class SuggestionAdapter internal constructor(
             VIEW_TYPE_SHORTCUT -> {
                 val itemView = LayoutInflater.from(parent.context)
                     .inflate(R.layout.item_shortcut, parent, false)
-                ShortcutViewHolder(itemView)
+                ShortcutViewHolder(itemView).apply {
+                    if (onShortcutMenuClickListener != null) {
+                        val margin = itemView.context.dpToPx(2)
+                        (imageView.layoutParams as ViewGroup.MarginLayoutParams).apply {
+                            marginStart = margin
+                            marginEnd = margin
+                        }
+                    }
+                }
             }
 
             VIEW_TYPE_SHORTCUT_ENTRY -> {
@@ -2120,6 +2157,7 @@ class SuggestionAdapter internal constructor(
 
             VIEW_TYPE_SHORTCUT_ENTRY -> onBindShortcutEntryViewHolder(
                 holder as ShortcutEntryViewHolder,
+                item == SuggestionDisplayItem.ShortcutMenuItem,
             )
 
             VIEW_TYPE_CUSTOM_LAYOUT_PICKER -> onBindCustomLayoutViewHolder(
@@ -2866,8 +2904,32 @@ class SuggestionAdapter internal constructor(
 
     private fun onBindShortcutEntryViewHolder(
         holder: ShortcutEntryViewHolder,
+        menu: Boolean,
     ) {
+        val cell = holder.itemView
+        cell.layoutParams = cell.layoutParams.apply {
+            width = cell.context.dpToPx(if (menu) 52 else SHORTCUT_ENTRY_WIDTH_DP)
+        }
+        if (menu) {
+            holder.imageView.bindShortcutMenuButton(cell, shortcutIconColor)
+            cell.setOnClickListener {
+                val position = holder.bindingAdapterPosition
+                if (displayItems.getOrNull(position) == SuggestionDisplayItem.ShortcutMenuItem &&
+                    lastSubmittedDisplayItems.getOrNull(position) == SuggestionDisplayItem.ShortcutMenuItem
+                ) {
+                    onShortcutMenuClickListener?.invoke(it)
+                }
+            }
+            return
+        }
         holder.imageView.apply {
+            background = null
+            isDuplicateParentStateEnabled = false
+            setPadding(0, 0, 0, 0)
+            layoutParams = layoutParams.apply {
+                width = context.dpToPx(48)
+                height = width
+            }
             setImageResource(R.drawable.more_horiz_24px)
             contentDescription = context.getString(R.string.shortcut_entry_content_description)
             shortcutIconColor?.let { color ->

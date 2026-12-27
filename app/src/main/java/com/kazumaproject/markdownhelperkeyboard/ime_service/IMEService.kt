@@ -480,6 +480,8 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_sel
 import com.kazumaproject.markdownhelperkeyboard.ngram_rule.NgramRuleScorerManager
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.MainActivity
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.circular_slot.CircularSlotActionApplier
+import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutMenuOrder
+import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutMenuView
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyActionDisplayMetadata
 import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyActionDisplayOverrideApplier
@@ -32456,6 +32458,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     reason = CustomKeyboardSelectionReason.UserTabClick
                 )
             }
+            adapter.setOnShortcutMenuClickListener(::showShortcutMenu)
             adapter.setOnShortcutItemClickListener { type ->
                 handleShortcutAction(type, mainView)
             }
@@ -32971,9 +32974,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun withClipboardShortcutState(types: Set<ShortcutType>): Set<ShortcutType> =
         types + if (clipboardFloat?.visible == true) setOf(ShortcutType.FLOATING_CLIPBOARD) else emptySet()
 
-    private fun updateShortcutActiveStates() {
-        clipboardFloat?.refresh()
-        val activeTypes = resolveShortcutActiveTypes(
+    private fun activeShortcutTypes(): Set<ShortcutType> =
+        resolveShortcutActiveTypes(
             keyboardLayoutEditActive = keyboardLayoutEditState.value is KeyboardLayoutEditState.Enabled,
             keyboardFloatingActive = isKeyboardFloatingMode == true,
             inputBehavior = currentInputBehavior,
@@ -32982,10 +32984,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             handwritingActive = handwritingModeActive,
         ) + dictionaryFloats?.activeShortcuts.orEmpty() +
             (if (cursorSettings.enabled) setOf(ShortcutType.FLOATING_CURSOR) else emptySet())
+
+    private fun updateShortcutActiveStates() {
+        clipboardFloat?.refresh()
+        val activeTypes = withClipboardShortcutState(activeShortcutTypes())
         refreshFloatingCursor()
 
-        shortcutAdapter?.setActiveShortcutTypes(withClipboardShortcutState(activeTypes))
-        suggestionAdapter?.setActiveShortcutTypes(withClipboardShortcutState(activeTypes))
+        shortcutAdapter?.setActiveShortcutTypes(activeTypes)
+        suggestionAdapter?.setActiveShortcutTypes(activeTypes)
     }
 
     private fun refreshShortcutAvailability() {
@@ -32997,7 +33003,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 else -> true
             }
         }
-        currentShortcutItems = visibleItems
+        // Keep the menu reachable if the only registered tool requires an unloaded model.
+        currentShortcutItems = if (configuredShortcutItems.isNotEmpty() && visibleItems.isEmpty()) {
+            listOf(ShortcutType.SETTINGS)
+        } else visibleItems
         shortcutAdapter?.submitList(visibleItems) {
             updateShortcutActiveStates()
         }
@@ -33699,6 +33708,66 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun showShortcutMenu(launcher: View) {
+        if (!launcher.isShown || shortcutTollbarVisibility != true || isSystemVoiceBarActive() ||
+            keyboardSymbolViewState.value.isShown || configuredShortcutItems.isEmpty()
+        ) return
+        val request = beginKeyboardPopupRequest() ?: return
+        val pane = splitInputs.values.firstOrNull { it.binding.suggestionRecyclerView === launcher.parent }
+        // The shared body keeps its keyboard bounds even while a custom layout is loading.
+        val body = when {
+            pane != null -> pane.binding.floatingKeyboardContainer
+            isKeyboardFloatingMode == true -> floatingKeyboardBinding?.floatingKeyboardContainer ?: return
+            else -> request.mainView.keyboardTouchEffectContainer
+        }
+
+        // Use screen coordinates even for a scaled pane or a detached candidate strip.
+        val bounds = Rect()
+        val offset = Point()
+        if (!body.getGlobalVisibleRect(bounds, offset)) return
+        val origin = IntArray(2).also(body::getLocationOnScreen)
+        bounds.offset(origin[0] - offset.x, origin[1] - offset.y)
+        if (!floatingCandidateSurfaceActive) {
+            val strip = (launcher.parent as? View) ?: launcher
+            bounds.top = minOf(bounds.top, IntArray(2).also(strip::getLocationOnScreen)[1])
+        }
+        val configured = configuredShortcutItems
+        val order = ShortcutMenuOrder(
+            configured, AppVariantConfig.hasGemma,
+            handwritingAvailable = gemmaTranslationManager.imageInputCapability() is GemmaImageCapability.Available,
+            composing = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty(),
+        )
+        val popup = PopupWindow(bounds.width(), bounds.height()).apply {
+            isOutsideTouchable = true
+            isFocusable = false
+            inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            isAttachedInDecor = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setIsLaidOutInScreen(true)
+        }
+        popup.contentView = ShortcutMenuView(
+            launcher.context, order, withClipboardShortcutState(activeShortcutTypes()),
+            resolveCandidatePanelColors(), bounds.width(),
+            onAction = { type ->
+                val valid = isKeyboardPopupRequestCurrent(request)
+                popup.dismiss()
+                if (valid) handleShortcutAction(type, request.mainView)
+            },
+            onSave = { shortcuts ->
+                val valid = isKeyboardPopupRequestCurrent(request) && configuredShortcutItems == configured
+                popup.dismiss()
+                if (valid && shortcuts != configured) {
+                    scope.launch { shortCurRepository.updateShortcuts(shortcuts) }
+                }
+            },
+            onClose = popup::dismiss,
+        )
+        showKeyboardSelectionPopup(
+            popup, resolveShowListPopupAnchor(request.mainView), Gravity.TOP or Gravity.LEFT,
+            bounds.top, "shortcutMenu", x = bounds.left,
+        )
+    }
+
     private fun handleShortcutAction(type: ShortcutType, mainView: MainLayoutBinding) {
         // Some actions only open a popup and never trigger another strip update.
         clearZeroQueryAllState(refresh = true)
@@ -34247,6 +34316,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val iconColor = resolveCandidateShortcutIconColor()
         shortcutAdapter?.setIconColor(iconColor)
         suggestionAdapter?.setShortcutIconColor(iconColor)
+        shortcutAdapter?.setOnShortcutMenuClickListener(::showShortcutMenu)
         shortcutAdapter?.onItemClicked = { type ->
             handleShortcutAction(type, mainView)
         }
