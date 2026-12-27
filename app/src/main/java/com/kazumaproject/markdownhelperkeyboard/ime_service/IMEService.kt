@@ -38500,14 +38500,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         conversionLearningSession.beginIfNeeded(originalReading)
         conversionLearningSession.record(
-            LearningFragment(
+            LearningFragment.fromCandidate(
                 reading = segmentReading,
-                candidateType = candidate.type,
+                candidate = candidate,
                 output = output,
-                candidateScore = candidate.score,
                 candidateIndex = candidateIndex,
-                leftId = candidate.leftId,
-                rightId = candidate.rightId,
                 explicitlySelected = explicitlySelected,
             )
         )
@@ -38550,14 +38547,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 segment.reading
             }
             conversionLearningSession.record(
-                LearningFragment(
+                LearningFragment.fromCandidate(
                     reading = reading,
-                    candidateType = candidate?.type,
+                    candidate = candidate,
                     output = segment.displayText,
-                    candidateScore = candidate?.score ?: 3000,
                     candidateIndex = segment.selectedIndex,
-                    leftId = candidate?.leftId,
-                    rightId = candidate?.rightId,
                     explicitlySelected = segment.overrideDisplayCandidate != null || index == explicitlySelectedIndex,
                 )
             )
