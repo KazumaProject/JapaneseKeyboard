@@ -942,8 +942,10 @@ class UsabilityOnboardingFragment : Fragment() {
     @StringRes
     private fun keyboardDescriptionRes(type: KeyboardType): Int = when (type) {
         KeyboardType.TENKEY -> R.string.onboarding_kb_tenkey_desc
+        KeyboardType.ADAPTIVE_TENKEY -> R.string.onboarding_kb_fit_tenkey_desc
         KeyboardType.QWERTY -> R.string.onboarding_kb_qwerty_desc
         KeyboardType.ROMAJI -> R.string.onboarding_kb_romaji_desc
+        KeyboardType.ADAPTIVE_QWERTY -> R.string.onboarding_kb_fit_qwerty_desc
         KeyboardType.SUMIRE -> R.string.onboarding_kb_sumire_desc
         KeyboardType.GOJUON -> R.string.onboarding_kb_gojuon_desc
         KeyboardType.SPLIT -> R.string.onboarding_kb_split_desc

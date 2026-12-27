@@ -3,7 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size
 import android.content.SharedPreferences
 
 /** Size slots for keyboard types that previously shared another keyboard's settings. */
-enum class IndependentKeyboardSizeTarget { GOJUON, CUSTOM, SUMIRE, MORSE, ROMAJI }
+enum class IndependentKeyboardSizeTarget { GOJUON, CUSTOM, SUMIRE, MORSE, ROMAJI, ADAPTIVE_TENKEY, ADAPTIVE_QWERTY }
 
 /** Bottom margin is stored in screen pixels by the existing IME. Side margins and height are dp. */
 data class IndependentKeyboardSize(
@@ -62,7 +62,7 @@ class IndependentKeyboardSizePreferences(private val preferences: SharedPreferen
             for (landscape in listOf(false, true)) {
                 val suffix = if (landscape) "_landscape_preference" else "_preference"
                 for (target in IndependentKeyboardSizeTarget.entries) {
-                    val base = if (target == IndependentKeyboardSizeTarget.ROMAJI) "qwerty_keyboard" else "keyboard"
+                    val base = if (target == IndependentKeyboardSizeTarget.ROMAJI || target == IndependentKeyboardSizeTarget.ADAPTIVE_QWERTY) "qwerty_keyboard" else "keyboard"
                     val legacy = IndependentKeyboardSize(
                         heightDp = preferences.int("${base}_height$suffix", 220),
                         widthPercent = preferences.int("${base}_width$suffix", 100),
