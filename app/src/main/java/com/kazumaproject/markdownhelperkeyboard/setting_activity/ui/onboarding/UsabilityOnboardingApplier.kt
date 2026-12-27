@@ -108,6 +108,12 @@ internal class UsabilityOnboardingApplier(
             ),
             keymapGuide = appPreference.tenkey_keymap_guide_layout == true,
             sumireInputMethod = appPreference.sumire_input_method,
+            sumireStyle = appPreference.sumire_keyboard_style,
+            sumireEnglishQwerty = appPreference.sumire_english_qwerty_preference,
+            halfWidthSpace = appPreference.space_hankaku_preference == true,
+            tenkeySpaceFlick = appPreference.tenkey_space_flick_preference,
+            keepReading = appPreference.conversion_keep_composing_text_preference,
+            bunsetsu = appPreference.bunsetsu_separation_preference,
             qwertyGlide = appPreference.qwerty_romaji_glide_input_preference ||
                 appPreference.qwerty_glide_input_preference,
             qwertyNumberRow = appPreference.qwerty_show_number_buttons == true,
@@ -156,7 +162,8 @@ internal class UsabilityOnboardingApplier(
                         appPreference.save_last_used_keyboard_position_preference,
                     )
                     appPreference.save_last_used_keyboard_position_preference =
-                        safeOrder.indexOf(previous).coerceAtLeast(0)
+                        if (draft.startWithFirstKeyboard) 0
+                        else safeOrder.indexOf(previous).coerceAtLeast(0)
                     appPreference.keyboard_order = safeOrder
                 }
                 OnboardingOption.TENKEY_ENGLISH_QWERTY -> {
@@ -183,6 +190,16 @@ internal class UsabilityOnboardingApplier(
                 OnboardingOption.SUMIRE_INPUT_METHOD -> if (KeyboardType.SUMIRE in safeOrder) {
                     appPreference.sumire_input_method = draft.sumireInputMethod
                 }
+                OnboardingOption.SUMIRE_STYLE -> if (KeyboardType.SUMIRE in safeOrder) {
+                    appPreference.sumire_keyboard_style = draft.sumireStyle
+                }
+                OnboardingOption.SUMIRE_ENGLISH_QWERTY -> if (KeyboardType.SUMIRE in safeOrder) {
+                    appPreference.sumire_english_qwerty_preference = draft.sumireEnglishQwerty
+                }
+                OnboardingOption.SPACE_HALF_WIDTH -> appPreference.space_hankaku_preference = draft.halfWidthSpace
+                OnboardingOption.TENKEY_SPACE_FLICK -> appPreference.tenkey_space_flick_preference = draft.tenkeySpaceFlick
+                OnboardingOption.KEEP_READING -> appPreference.conversion_keep_composing_text_preference = draft.keepReading
+                OnboardingOption.BUNSETSU -> appPreference.bunsetsu_separation_preference = draft.bunsetsu
                 OnboardingOption.QWERTY_GLIDE -> {
                     appPreference.qwerty_romaji_glide_input_preference = draft.qwertyGlide
                     appPreference.qwerty_glide_input_preference = draft.qwertyGlide

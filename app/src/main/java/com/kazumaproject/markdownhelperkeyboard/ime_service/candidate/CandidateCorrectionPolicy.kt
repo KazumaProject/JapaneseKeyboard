@@ -23,11 +23,13 @@ internal object CandidateCorrectionPolicy {
             return CandidateCorrectionOptions(false, false, false)
         }
         val japaneseKeyboard = keyboardMode == TenKeyQWERTYMode.Default ||
+            keyboardMode == TenKeyQWERTYMode.AdaptiveTenKey ||
             keyboardMode == TenKeyQWERTYMode.Sumire ||
             // Preserve the original no-tab behavior; the prediction tab excludes Gojuon.
             (keyboardMode == TenKeyQWERTYMode.Gojuon && queryMode != CandidateQueryMode.PREDICTION)
         val englishKeyboard = keyboardMode == TenKeyQWERTYMode.TenKeyQWERTY ||
-            (keyboardMode == TenKeyQWERTYMode.TenKeyQWERTYRomaji && !qwertyRomajiMode)
+            (keyboardMode == TenKeyQWERTYMode.TenKeyQWERTYRomaji && !qwertyRomajiMode) ||
+            (keyboardMode == TenKeyQWERTYMode.AdaptiveQwerty && !qwertyRomajiMode)
         return CandidateCorrectionOptions(
             omissionEnabled = omissionEnabled,
             japaneseFlickEnabled = japaneseFlickEnabled && japaneseKeyboard,
