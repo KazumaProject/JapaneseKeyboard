@@ -1,5 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.learning.session
 
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHiragana
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isNumber
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
@@ -18,7 +20,43 @@ data class LearningFragment(
     val rightId: Short? = null,
     val explicitlySelected: Boolean = false,
     val candidateType: Byte? = null,
-)
+    val expandsReading: Boolean = false,
+) {
+    companion object {
+        fun fromCandidate(
+            reading: String,
+            output: String,
+            candidate: Candidate?,
+            candidateIndex: Int,
+            explicitlySelected: Boolean,
+        ): LearningFragment {
+            // Lattice predictions consume only the typed prefix. Learning that prefix as
+            // the full output would append the predicted ending again on the next input.
+            val predictsTail = candidate != null &&
+                (candidate.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
+            val learningReading = if (predictsTail) {
+                // An unverifiable completion is a learning boundary, just like a disabled segment.
+                candidate?.yomi?.takeIf {
+                    reading.isNotBlank() && candidate.effectiveLength == reading.length &&
+                        it.length > reading.length && it.startsWith(reading)
+                }.orEmpty()
+            } else {
+                reading
+            }
+            return LearningFragment(
+                reading = learningReading,
+                output = output,
+                candidateScore = candidate?.score ?: 3000,
+                candidateIndex = candidateIndex,
+                leftId = candidate?.leftId,
+                rightId = candidate?.rightId,
+                explicitlySelected = explicitlySelected,
+                candidateType = candidate?.type,
+                expandsReading = learningReading.length > reading.length,
+            )
+        }
+    }
+}
 
 data class CompletedLearningSession(
     val originalReading: String,
@@ -70,7 +108,10 @@ class ConversionLearningSession {
         if (original.isNullOrEmpty() || recorded.isEmpty() || !learningStrength.isEnabled) return null
 
         // A completed prediction can expand one segment beyond the original typed prefix.
-        val reading = if (recorded.any { SpecialCandidateKind.fromType(it.candidateType) != null }) {
+        val hasCompletion = recorded.any {
+            it.expandsReading || SpecialCandidateKind.fromType(it.candidateType) != null
+        }
+        val reading = if (hasCompletion) {
             recorded.joinToString("") { it.reading }
         } else {
             original
