@@ -32,7 +32,14 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
                 keySelector = { it.first },
                 valueTransform = { it.second }
             )
-            .mapValues { (_, romajiList) ->
+            .mapValues { (kana, romajiList) ->
+                val preferred = PREFERRED_REVERSE_ROMAJI[kana]
+                if (preferred != null) {
+                    romajiList.firstOrNull { key ->
+                        key.length == preferred.length &&
+                            key.indices.all { idx -> key[idx].toRomajiLookupChar() == preferred[idx] }
+                    }?.let { return@mapValues it }
+                }
                 // 同じかなに複数のローマ字が割り当てられている場合 (例: し -> shi, si)、
                 // 最も短いものを代表として選択する。
                 romajiList.minByOrNull { it.length } ?: ""
@@ -77,6 +84,14 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
                     if (nextRomaji != null && nextRomaji.isNotEmpty()) {
                         // 次のかなのローマ字表記の最初の子音を追加して、'っ'をスキップ
                         result.append(nextRomaji[0])
+                        i++
+                        continue
+                    }
+
+                    // 促音の直後が未変換の英字子音（例: "あっpぇ"）の場合も子音を重ねる
+                    val nextAscii = kanaText[i + 1].toRomajiLookupChar()
+                    if (nextAscii in CUSTOM_LAYOUT_SOKUON_CONSONANTS) {
+                        result.append(kanaText[i + 1])
                         i++
                         continue
                     }
@@ -427,6 +442,22 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
         while (i < text.length) {
             val currentChar = lookupText[i]
 
+            // Rule 1: Special handling for single 'n' (Hatsuon) followed by non-a/i/u/e/o/y/n
+            // (or geminated "yy", which becomes "っy" rather than a "ny*" syllable).
+            // A trailing single 'n' stays pending; rules starting with 'n' (e.g. "n'") keep priority.
+            if (currentChar == 'n' && i + 1 < text.length) {
+                val nextChar = lookupText[i + 1]
+                val followedByGeminatedY = nextChar == 'y' && i + 2 < text.length && lookupText[i + 2] == 'y'
+                if (nextChar !in "aiueoyn" || followedByGeminatedY) {
+                    val twoChar = lookupText.substring(i, i + 2)
+                    if (followedByGeminatedY || (twoChar !in halfWidthRomajiToKana && twoChar !in customLayoutMultiCharPrefixes)) {
+                        result.append("ん")
+                        i++
+                        continue
+                    }
+                }
+            }
+
             // Rule 2: Special handling for double consonants (Sokuon)
             // Check if the current character is a consonant and is followed by the same one.
             if (i + 1 < text.length &&
@@ -485,7 +516,7 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
             }
             if (
                 suffixLookup in customLayoutMultiCharPrefixes ||
-                (len == 1 && suffixLookup[0] in CUSTOM_LAYOUT_SOKUON_CONSONANTS)
+                (len == 1 && (suffixLookup[0] in CUSTOM_LAYOUT_SOKUON_CONSONANTS || suffixLookup[0] == 'n'))
             ) {
                 carryLength = len
                 break
@@ -694,7 +725,13 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
     }
 
     private companion object {
-        const val CUSTOM_LAYOUT_SOKUON_CONSONANTS = "kstcpbdfghjmqrvwz"
+        const val CUSTOM_LAYOUT_SOKUON_CONSONANTS = "kstcpbdfghljmqrvwxyz"
+
+        val PREFERRED_REVERSE_ROMAJI: Map<String, String> = mapOf(
+            "か" to "ka",
+            "じ" to "ji",
+            "ふ" to "fu",
+        )
     }
 }
 
