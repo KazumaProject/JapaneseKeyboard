@@ -463,4 +463,41 @@ class CustomKeyboardQwertyRomajiAndEnglishRegressionTest {
         tracker(service).clear()
         assertTrue(tracker(service).isEmpty())
     }
+
+    @Test
+    fun midWordCursorInsertPromoteTailAndSyncShiftAppend_preserveTrackedRomajiAtomically() {
+        val service = createService(romajiCandidatesEnabled = true)
+        val state = ReflectionHelpers.getField<PreeditCompositionState>(service, "preeditState")
+
+        // Mid-word insertion: type "gogle" -> "ごgぇ", move left 2 -> "ご" | "gぇ", insert "o", extend right -> "google"
+        assertEquals("ごgぇ", typeCustom(service, "gogle"))
+        state.shrinkLeft()
+        state.shrinkLeft()
+        assertEquals("ご", inputFlow(service).value)
+        assertEquals("gぇ", tailRef(service).get())
+        service.applyCustomLayoutRomajiInput("o", "o", isMultiChar = false)
+        assertEquals("ごお", inputFlow(service).value)
+        assertEquals("gぇ", tailRef(service).get())
+        state.extendRight()
+        state.extendRight()
+        assertEquals("ごおgぇ", inputFlow(service).value)
+        assertEquals("google", tracker(service).rawRomajiFor("ごおgぇ"))
+
+        // promoteTail after split preserves tail raw romaji ("gle")
+        state.splitAt("ごおgぇ", 2)
+        assertEquals("ごお", inputFlow(service).value)
+        assertEquals("gぇ", tailRef(service).get())
+        state.promoteTail()
+        assertEquals("gぇ", inputFlow(service).value)
+        assertEquals("", tailRef(service).get())
+        assertEquals("gle", tracker(service).rawRomajiFor("gぇ"))
+
+        // Pending literal append (used by QWERTY shift-tap) updates tracker synchronously inside beforeInputStringChange
+        inputFlow(service).value = ""
+        assertEquals("い", typeCustom(service, "i"))
+        ReflectionHelpers.setField(service, "pendingLiteralRomajiAppend", Triple("い", "いP", "P"))
+        inputFlow(service).value = "いP"
+        assertNull(ReflectionHelpers.getField<Any?>(service, "pendingLiteralRomajiAppend"))
+        assertEquals("iP", tracker(service).rawRomajiFor("いP"))
+    }
 }

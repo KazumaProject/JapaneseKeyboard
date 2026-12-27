@@ -3397,13 +3397,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val backingInputString = MutableStateFlow("")
     private val customRomajiLiterals = CustomRomajiLiterals()
     private val composingRomajiTracker = ComposingRomajiTracker()
+    private var pendingLiteralRomajiAppend: Triple<String, String, String>? = null
 
     private fun beforeInputStringChange(next: String) {
         val current = backingInputString.value
         val currentTail = stringInTail.get()
         // The tail can be cleared or shortened even when the focused input is unchanged.
         customRomajiLiterals.onEdit(current, next, currentTail.length)
-        composingRomajiTracker.onEdit(current, next, currentTail)
+        val pendingAppend = pendingLiteralRomajiAppend
+        if (pendingAppend != null &&
+            pendingAppend.first == current &&
+            pendingAppend.second == next
+        ) {
+            pendingLiteralRomajiAppend = null
+            composingRomajiTracker.recordTransition(
+                beforeInput = current,
+                afterInput = next,
+                rawAppended = pendingAppend.third,
+                tail = currentTail,
+            )
+        } else {
+            composingRomajiTracker.onEdit(current, next, currentTail)
+        }
         if (current != next) {
             voiceInputEditObserver.get()?.invoke()
             if (pendingLiveRanking != null) finishInterruptedLiveRanking(current, next)
@@ -3487,6 +3502,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val wasTailOnlyPreedit = inputString.value.isEmpty() && stringInTail.get().isNotEmpty()
         preservePreEditOnNextSelectionUpdate = null
         romajiConverter?.clear()
+        pendingLiteralRomajiAppend = null
         composingRomajiTracker.clear()
         latestBunsetsuConversionSnapshot = null
         latestChunkLatticeSnapshot = null
@@ -10318,6 +10334,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         vibrationTimingStr = null
         romajiConverter = null
         customRomajiScreenConverter = null
+        pendingLiteralRomajiAppend = null
         composingRomajiTracker.clear()
         romajiMapSnapshotsById = emptyMap()
         romajiEnginesByMapId = emptyMap()
@@ -35090,19 +35107,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     } else {
                                         if (isRomajiShiftPressed) {
                                             Timber.d("QWERTY romaji shift pressed: $tap")
-                                            val beforeRomajiSpans = composingRomajiTracker.snapshot()
-                                            handleTap(tap, inputForAppend, sb, mainView)
-                                            tap?.let { c ->
-                                                val afterInput = inputString.value
-                                                if (afterInput == inputForAppend + c) {
-                                                    composingRomajiTracker.restore(beforeRomajiSpans)
-                                                    composingRomajiTracker.recordTransition(
-                                                        beforeInput = inputForAppend,
-                                                        afterInput = afterInput,
-                                                        rawAppended = c.toString(),
-                                                        tail = stringInTail.get(),
-                                                    )
-                                                }
+                                            if (tap != null) {
+                                                pendingLiteralRomajiAppend = Triple(
+                                                    inputForAppend,
+                                                    inputForAppend + tap,
+                                                    tap.toString(),
+                                                )
+                                            }
+                                            try {
+                                                handleTap(tap, inputForAppend, sb, mainView)
+                                            } finally {
+                                                pendingLiteralRomajiAppend = null
                                             }
                                         } else {
                                             tap?.let { c ->
