@@ -54,8 +54,11 @@ import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.import_export.Ke
 import com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -466,12 +469,31 @@ class KeyboardRepository internal constructor(
         return dao.getLayoutsWithInputModesNotFlow()
     }
 
-    suspend fun updateLastRomajiMode(layoutId: Long, isRomaji: Boolean) {
-        dao.updateLastRomajiMode(layoutId, isRomaji)
+    // The editor and IME share this singleton. Serialize the revision check and Room write
+    // with editor saves, including key-only saves that leave the layout metadata unchanged.
+    private val inputModeMutex = Mutex()
+    private val inputModeRevisions = ConcurrentHashMap<Long, Long>()
+
+    internal fun inputModeRevision(layoutId: Long): Long = inputModeRevisions[layoutId] ?: 0L
+
+    suspend fun updateLastRomajiMode(
+        layoutId: Long,
+        isRomaji: Boolean,
+        expectedRevision: Long = inputModeRevision(layoutId)
+    ) {
+        inputModeMutex.withLock {
+            if (expectedRevision == inputModeRevision(layoutId)) dao.updateLastRomajiMode(layoutId, isRomaji)
+        }
     }
 
-    suspend fun updateLastDirectMode(layoutId: Long, isDirectMode: Boolean) {
-        dao.updateLastDirectMode(layoutId, isDirectMode)
+    suspend fun updateLastDirectMode(
+        layoutId: Long,
+        isDirectMode: Boolean,
+        expectedRevision: Long = inputModeRevision(layoutId)
+    ) {
+        inputModeMutex.withLock {
+            if (expectedRevision == inputModeRevision(layoutId)) dao.updateLastDirectMode(layoutId, isDirectMode)
+        }
     }
 
     suspend fun getInputModeStateOneShot(layoutId: Long): CustomKeyboardInputModeState? =
@@ -615,16 +637,19 @@ class KeyboardRepository internal constructor(
         )
 
         val parts = convertToDbModel(layout)
-        dao.updateFullKeyboardLayoutKeepingIdentity(
-            layout = updatedParent,
-            keys = parts.keys,
-            flicksMap = parts.flicksMap,
-            circularFlicksMap = parts.circularFlicksMap,
-            twoStepFlicksMap = parts.twoStepMap,
-            longPressFlicksMap = parts.longPressFlicksMap,
-            twoStepLongPressFlicksMap = parts.twoStepLongPressMap,
-            spacers = parts.spacers
-        )
+        inputModeMutex.withLock {
+            dao.updateFullKeyboardLayoutKeepingIdentity(
+                layout = updatedParent,
+                keys = parts.keys,
+                flicksMap = parts.flicksMap,
+                circularFlicksMap = parts.circularFlicksMap,
+                twoStepFlicksMap = parts.twoStepMap,
+                longPressFlicksMap = parts.longPressFlicksMap,
+                twoStepLongPressFlicksMap = parts.twoStepLongPressMap,
+                spacers = parts.spacers
+            )
+            inputModeRevisions[layoutId] = inputModeRevision(layoutId) + 1
+        }
         if (updatedParent.usageMode == KeyboardLayoutUsageMode.Number) {
             numberLayoutEdits.incrementAndGet()
         }
@@ -660,6 +685,7 @@ class KeyboardRepository internal constructor(
     suspend fun deleteLayout(id: Long) {
         Timber.d("deleteLayout: id=%s", id)
         dao.deleteLayout(id)
+        inputModeRevisions.remove(id)
     }
 
     /**
@@ -673,6 +699,7 @@ class KeyboardRepository internal constructor(
     suspend fun deleteLayoutConfirmed(id: Long) {
         Timber.d("deleteLayoutConfirmed: id=%s", id)
         dao.deleteLayout(id)
+        inputModeRevisions.remove(id)
     }
 
     // -----------------------------

@@ -21529,6 +21529,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private data class PendingCustomKeyboardModeWrite(
         val layoutId: Long,
+        val inputModeRevision: Long,
         val field: CustomKeyboardModeField,
         val value: Boolean,
         val token: Long,
@@ -21676,6 +21677,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingCustomKeyboardModeWriteTokens[layoutId] = token
         val writeOp = PendingCustomKeyboardModeWrite(
             layoutId = layoutId,
+            inputModeRevision = keyboardRepository.inputModeRevision(layoutId),
             field = field,
             value = value,
             token = token
@@ -21706,9 +21708,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 try {
                     when (op.field) {
                         CustomKeyboardModeField.ROMAJI ->
-                            keyboardRepository.updateLastRomajiMode(op.layoutId, op.value)
+                            keyboardRepository.updateLastRomajiMode(op.layoutId, op.value, op.inputModeRevision)
                         CustomKeyboardModeField.DIRECT ->
-                            keyboardRepository.updateLastDirectMode(op.layoutId, op.value)
+                            keyboardRepository.updateLastDirectMode(op.layoutId, op.value, op.inputModeRevision)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -21718,6 +21720,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     withContext(Dispatchers.Main.immediate + NonCancellable) {
                         if (pendingCustomKeyboardModeWriteTokens[op.layoutId] == op.token) {
                             pendingCustomKeyboardModeWriteTokens.remove(op.layoutId)
+                            if (op.inputModeRevision != keyboardRepository.inputModeRevision(op.layoutId)) {
+                                // The save may have emitted while this layout's optimistic snapshot
+                                // was protected, or reset an already empty Room row.
+                                val previous = customKeyboardInputModesByLayoutId
+                                customKeyboardInputModesByLayoutId = previous - op.layoutId
+                                syncActiveCustomKeyboardModesAfterSnapshotChange(
+                                    previous, customKeyboardInputModesByLayoutId
+                                )
+                            }
                         }
                     }
                 }

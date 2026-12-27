@@ -305,6 +305,54 @@ class CustomKeyboardRomajiModeLifecycleRegressionTest {
     }
 
     @Test
+    fun editorSaveSupersedesQueuedTogglesForTheSameLayout() = runTest {
+        val template = KeyboardDefaultLayouts.createQwertyTemplateLayout().copy(
+            isRomaji = true, isDirectMode = false
+        )
+        val id = repository.saveLayout(template, "Queued toggles", null)
+        val layouts = repository.getLayoutsNotFlow()
+        Reflect.setField(service, "customLayouts", layouts)
+        Reflect.setField(service, "keyboardOrder", listOf(KeyboardType.CUSTOM))
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value =
+            TenKeyQWERTYMode.Custom
+        selectCustomTab(0, CustomKeyboardSelectionReason.UserTabClick)
+
+        // Hold the IO worker until the editor has committed a save with the same layout ID.
+        val originalScope = Reflect.getField<CoroutineScope>(service, "ioScope")
+        val queuedScope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        Reflect.setField(service, "ioScope", queuedScope)
+        try {
+            toggleRomaji()
+            toggleDirect()
+            assertFalse(Reflect.getField(service, "isCustomLayoutRomajiMode"))
+            assertTrue(Reflect.getField(service, "isCustomLayoutDirectMode"))
+            runBlocking {
+                repository.saveLayout(template, "Queued toggles", id)
+                assertNull(repository.getInputModeStateOneShot(id))
+                syncModesSnapshotFromDb()
+            }
+            awaitPendingModeWrites()
+            assertNull(
+                "Editor save must supersede older queued toggles",
+                repository.getInputModeStateOneShot(id)
+            )
+            assertTrue(Reflect.getField(service, "isCustomLayoutRomajiMode"))
+            assertFalse(Reflect.getField(service, "isCustomLayoutDirectMode"))
+
+            // A later toggle remains valid even if a different layout is edited.
+            val otherId = repository.saveLayout(template, "Other", null)
+            toggleRomaji()
+            runBlocking { repository.saveLayout(template, "Other", otherId) }
+            awaitPendingModeWrites()
+            assertEquals(false, repository.getInputModeStateOneShot(id)?.lastRomajiMode)
+            assertNull(repository.getInputModeStateOneShot(id)?.lastDirectMode)
+        } finally {
+            queuedScope.cancel()
+            Reflect.setField(service, "ioScope", originalScope)
+        }
+    }
+
+    @Test
     fun toggleDoesNotPersistWhenRememberPreferenceIsOffOrDuringKeyboardTrial() = runTest {
         val romajiTemplate = KeyboardDefaultLayouts.createQwertyTemplateLayout().copy(
             isRomaji = true,
