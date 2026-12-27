@@ -18,6 +18,7 @@ import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.core.data.floating_candidate.CandidateItem
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -40,6 +41,7 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -713,14 +715,22 @@ class CustomKeyboardLiveConversionComposingTest {
         }
     }
 
+    private fun beginRequest(
+        service: IMEService,
+        reading: String,
+        mode: CandidateQueryMode = CandidateQueryMode.NO_TAB_DEFAULT,
+    ): CandidateRequestToken {
+        val tracker = ReflectionHelpers.getField<CandidateRequestTracker>(service, "candidateRequestTracker")
+        val revision = ReflectionHelpers.getField<EditorMutationRevision>(service, "editorMutationRevision")
+        return tracker.begin(reading, mode, ConversionBackend.LEGACY, revision.current())
+    }
+
     private fun pendingRanking(
         service: IMEService,
         reading: String,
         candidates: List<Candidate>,
     ): () -> Unit {
-        val tracker = ReflectionHelpers.getField<CandidateRequestTracker>(service, "candidateRequestTracker")
-        val revision = ReflectionHelpers.getField<EditorMutationRevision>(service, "editorMutationRevision")
-        val token = tracker.begin(reading, CandidateQueryMode.NO_TAB_DEFAULT, ConversionBackend.LEGACY, revision.current())
+        val token = beginRequest(service, reading)
         val expectedRevision = refreshCoordinator(service).requests.value.cancelRevision
         return {
             ReflectionHelpers.callInstanceMethod<Unit>(
@@ -886,25 +896,159 @@ class CustomKeyboardLiveConversionComposingTest {
         val pending = ReflectionHelpers.getField<Any>(service, "pendingLiveRanking")
         val token = ReflectionHelpers.getField<CandidateRequestToken>(pending, "token")
         val ranked = if (interrupted) listOf(other) else listOf(other, matching)
-        val displayed = suspendCoroutineUninterceptedOrReturn<List<Candidate>> { continuation ->
-            IMEService::class.java.getDeclaredMethod(
-                "updateSuggestionAdaptersOnMain", List::class.java, String::class.java, List::class.java,
-                CandidateRequestToken::class.java, Continuation::class.java,
-            ).apply { isAccessible = true }.invoke(service, ranked, reading, ranked, token, continuation)
-        }
+        val displayed = publishResult(service, token, ranked)
         val expected = listOf(matching, other)
         assertEquals(expected, displayed)
         assertEquals(expected, (stripContent(service) as CandidateStripContent.Candidates).candidates)
         assertEquals(expected, ReflectionHelpers.getField<List<Candidate>>(service, "currentCandidateStripFullCandidates"))
-        val applied = suspendCoroutineUninterceptedOrReturn<Boolean> { continuation ->
-            IMEService::class.java.getDeclaredMethod(
-                "applyFirstSuggestionOnMainIfCurrent", String::class.java, Candidate::class.java,
-                CandidateRequestToken::class.java, Continuation::class.java,
-            ).apply { isAccessible = true }.invoke(service, reading, displayed.first(), token, continuation)
-        }
-        assertTrue(applied)
+        assertTrue(applyResult(service, token, displayed.first()))
         assertEquals(matching.string, edit.text.toString())
         assertEquals(listOf(previous.string, matching.string), ic.setComposingTexts)
+    }
+
+    private suspend fun publishResult(
+        service: IMEService, token: CandidateRequestToken, ranked: List<Candidate>,
+    ): List<Candidate> = suspendCoroutineUninterceptedOrReturn { continuation ->
+        IMEService::class.java.getDeclaredMethod(
+            "updateSuggestionAdaptersOnMain", List::class.java, String::class.java, List::class.java,
+            CandidateRequestToken::class.java, Continuation::class.java,
+        ).apply { isAccessible = true }.invoke(service, ranked, token.input, ranked, token, continuation)
+    }
+
+    private suspend fun applyResult(
+        service: IMEService, token: CandidateRequestToken, candidate: Candidate?,
+    ): Boolean = suspendCoroutineUninterceptedOrReturn { continuation ->
+        IMEService::class.java.getDeclaredMethod(
+            "applyFirstSuggestionOnMainIfCurrent", String::class.java, Candidate::class.java,
+            CandidateRequestToken::class.java, Continuation::class.java,
+        ).apply { isAccessible = true }.invoke(service, token.input, candidate, token, continuation)
+    }
+
+    private fun evening(last: String, prefix: String = "昨日の夜"): Candidate {
+        val end = if (last == "遅") "きのうのよるおそ".length else "きのうのよるおそく".length
+        return Candidate(
+            prefix + last, 1, end.toUByte(), 100,
+            conversionSegments = listOf(
+                CandidateConversionSegment(0, 6, prefix),
+                CandidateConversionSegment(6, end, last),
+            ),
+        )
+    }
+
+    @Test
+    fun localFirstPassKeepsThePrefixBeforePublicationAndOffersTheOriginalTop() = runBlocking {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val old = "きのうのよるおそ"
+        val previous = evening("遅")
+        val other = evening("遅く", "機能の夜")
+        for (mode in listOf(
+            TenKeyQWERTYMode.Default, TenKeyQWERTYMode.AdaptiveTenKey, TenKeyQWERTYMode.Sumire, TenKeyQWERTYMode.Custom,
+            TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji,
+            TenKeyQWERTYMode.Gojuon, TenKeyQWERTYMode.Morse,
+        )) {
+            val edit = EditText(context)
+            val (service, ic) = createHarness(edit, mode)
+            ReflectionHelpers.setField(service, "isInputViewActive", true)
+            ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
+            processInput(service, mainView, old)
+            applyLiveCandidate(service, old, previous)
+            processInput(service, mainView, old + "く")
+            val stale = beginRequest(service, old + "く")
+            val token = beginRequest(service, old + "く")
+            assertFalse(applyResult(service, stale, other))
+            assertTrue(applyResult(service, token, other))
+            assertEquals(mode.toString(), "昨日の夜遅く", edit.text.toString())
+            val displayed = publishResult(service, token, listOf(other))
+            assertEquals(listOf("昨日の夜遅く", other.string), displayed.map { it.string })
+            assertEquals(displayed, (stripContent(service) as CandidateStripContent.Candidates).candidates)
+            assertEquals(displayed, ReflectionHelpers.getField<List<Candidate>>(service, "currentCandidateStripFullCandidates"))
+            assertTrue(applyResult(service, token, other))
+            assertEquals(listOf(previous.string, "昨日の夜遅く"), ic.setComposingTexts)
+        }
+    }
+
+    @Test
+    fun pendingKanaStaysVisibleAndConversionTabKeepsTheSamePrefix() = runBlocking {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val edit = EditText(context)
+        val (service, ic) = createHarness(edit, TenKeyQWERTYMode.Default, flickOnly = false)
+        ReflectionHelpers.setField(service, "isInputViewActive", true)
+        ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
+        val old = "きのうのよるおそ"
+        processInput(service, mainView, old)
+        applyLiveCandidate(service, old, evening("遅"))
+        processInput(service, mainView, old + "く")
+        assertEquals("昨日の夜遅く", edit.text.toString())
+        val token = beginRequest(service, old + "く", CandidateQueryMode.CONVERSION)
+        val other = evening("遅く", "機能の夜")
+        val same = evening("遅く")
+        val displayed = publishResult(service, token, listOf(other, same))
+        assertEquals(listOf(same, other), displayed)
+        assertTrue(applyResult(service, token, displayed.first()))
+        assertEquals("昨日の夜遅く", edit.text.toString())
+        assertTrue(ic.setComposingTexts.drop(1).all { it.startsWith("昨日の夜") })
+    }
+
+    @Test
+    fun changingFlickDirectionKeepsTheConvertedBaseAndCancelRestoresIt() {
+        val edit = EditText(context)
+        val (service, ic) = createHarness(edit, TenKeyQWERTYMode.Default)
+        val arbiter = ReflectionHelpers.getField<ComposingTextArbiter>(service, "composingTextArbiter")
+        val old = "きのうのよるおそ"
+        processInput(service, mock(MainLayoutBinding::class.java), old)
+        applyLiveCandidate(service, old, evening("遅"))
+        for (kana in listOf("か", "く")) {
+            val preview = ReflectionHelpers.callInstanceMethod<CharSequence>(
+                service, "createFlickPreviewComposingText",
+                ClassParameter.from(String::class.java, old + kana),
+                ClassParameter.from(String::class.java, ""),
+            )
+            assertTrue(arbiter.showPreview(preview, 1))
+            assertEquals(old, inputFlow(service).value)
+        }
+        assertTrue(arbiter.cancelPreviewAndRestore())
+        assertEquals(listOf("昨日の夜遅", "昨日の夜遅か", "昨日の夜遅く", "昨日の夜遅"), ic.setComposingTexts)
+    }
+
+    @Test
+    fun physicalCandidateWindowAlsoOffersBothSpellingsInDisplayOrder() = runBlocking {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val edit = EditText(context)
+        val (service, _) = createHarness(edit, TenKeyQWERTYMode.Default)
+        ReflectionHelpers.setField(service, "hasHardwareKeyboardConnected", true)
+        ReflectionHelpers.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable").emit(true)
+        val old = "きのうのよるおそ"
+        processInput(service, mainView, old)
+        applyLiveCandidate(service, old, evening("遅"))
+        processInput(service, mainView, old + "く")
+        val token = beginRequest(service, old + "く", CandidateQueryMode.PREDICTION)
+        val other = evening("遅く", "機能の夜")
+        val displayed = publishResult(service, token, listOf(other))
+        val floating = ReflectionHelpers.getField<List<CandidateItem>>(service, "fullSuggestionsList")
+        assertEquals(listOf("昨日の夜遅く", other.string), floating.map { it.word })
+        assertTrue(applyResult(service, token, displayed.first()))
+        assertEquals(floating.first().word, edit.text.toString())
+    }
+
+    @Test
+    fun zenzKeepsItsOwnOrder() = runBlocking {
+        val mainView = mock(MainLayoutBinding::class.java)
+        for (flag in listOf("zenzEnableStatePreference", "zenzRerankPreference")) {
+            val edit = EditText(context)
+            val (service, _) = createHarness(edit, TenKeyQWERTYMode.Default)
+            ReflectionHelpers.setField(service, flag, true)
+            ReflectionHelpers.setField(service, "isInputViewActive", true)
+            ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
+            val old = "きのうのよるおそ"
+            processInput(service, mainView, old)
+            applyLiveCandidate(service, old, evening("遅"))
+            processInput(service, mainView, old + "く")
+            val token = beginRequest(service, old + "く")
+            val ranked = listOf(evening("遅く", "機能の夜"), evening("遅く"))
+            assertEquals(ranked, publishResult(service, token, ranked))
+            assertTrue(applyResult(service, token, ranked.first()))
+            assertEquals(ranked.first().string, edit.text.toString())
+        }
     }
 
     @Test

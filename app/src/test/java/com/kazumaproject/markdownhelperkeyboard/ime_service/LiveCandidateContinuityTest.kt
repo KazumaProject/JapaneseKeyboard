@@ -29,6 +29,31 @@ class LiveCandidateContinuityTest {
     )
 
     @Test
+    fun shortReadingsKeepAnAlreadyConvertedWordWhenTheNextNodeStarts() {
+        val oldPath = listOf(CandidateConversionSegment(0, 3, "昨日"))
+        val converted = Candidate("昨日", 1, 3u, 100, conversionSegments = oldPath)
+        val next = Candidate("機能の", 1, 4u, 100, conversionSegments = top.conversionSegments.take(2))
+        val kept = continuingLiveCandidate("きのうの", listOf(next), "きのう", converted.string, oldPath, converted)
+        assertEquals("昨日の", kept?.commitText)
+    }
+
+    @Test
+    fun pendingRomajiAndKanaUseOneConvertedBaseAndMapBackToTheReading() {
+        val path = listOf(prefix, CandidateConversionSegment(6, 8, "遅"))
+        val candidate = Candidate("昨日の夜遅", 1, 8u, 100, conversionSegments = path)
+        val old = LiveConversionDisplay(previous + "おそ", candidate.string, path, candidate)
+        val partial = requireNotNull(old.withPendingReading(old.reading + "k"))
+        assertEquals("昨日の夜遅k", partial.text)
+        val kana = requireNotNull(partial.withPendingReading(old.reading + "く"))
+        assertEquals("昨日の夜遅く", kana.text)
+        assertEquals(old, kana.converted)
+        assertEquals(8, resolveLiveConversionReadingBoundary(kana.reading, kana.text, kana.segments, 5))
+        assertEquals(9, resolveLiveConversionReadingBoundary(kana.reading, kana.text, kana.segments, 6))
+        assertNull(kana.withPendingReading(previous))
+        assertNull(kana.withPendingReading("きのうのおそく"))
+    }
+
+    @Test
     fun skippedKeystrokesCanLeaveThePreviousEndAsTheOnlyCommonBoundary() {
         for (path in listOf(listOf(prefix), emptyList())) {
             val retained = continuingLiveCandidate(reading, listOf(top, matching), previous, prefix.output, path)

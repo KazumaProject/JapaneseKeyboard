@@ -4,8 +4,47 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateConversionSegment
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
-import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLatticeExtractor
+import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRequestToken
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoUserProtection
+
+internal data class LiveConversionDisplay(
+    val reading: String,
+    val text: String,
+    val segments: List<CandidateConversionSegment>,
+    val candidate: Candidate,
+    val token: CandidateRequestToken? = null,
+    val interrupted: Boolean = false,
+    // A toggle or unfinished romaji input can render several times before conversion.
+    // Only keep the last conversion, never a chain of intermediate displays.
+    val converted: LiveConversionDisplay? = null,
+) {
+    fun withPendingReading(input: String): LiveConversionDisplay? {
+        val base = converted ?: this
+        val old = base.reading
+        if (old.isEmpty() || input.length < old.length ||
+            !input.regionMatches(0, old, 0, old.lastIndex) ||
+            !base.candidate.isOrdinaryConversion(old) || base.candidate.string != base.text ||
+            resolveLiveConversionReadingBoundary(old, base.text, base.segments, 0) == null
+        ) return null
+        if (input == old) return base
+        val keepLast = input.startsWith(old) && !base.candidate.isTailPrediction()
+        val prefix = if (keepLast) base.segments else base.segments.dropLast(1)
+        val boundary = prefix.lastOrNull()?.inputEnd ?: return null
+        val suffix = input.substring(boundary)
+        val text = if (keepLast) base.text else base.text.dropLast(base.segments.last().output.length)
+        return base.copy(
+            reading = input,
+            text = text + suffix,
+            segments = prefix + CandidateConversionSegment(boundary, input.length, suffix),
+            token = null,
+            interrupted = false,
+            converted = base,
+        )
+    }
+}
+
+private fun Candidate.isTailPrediction(): Boolean =
+    correctionMask and ConversionCorrection.TAIL_PREDICTION != 0
 
 /**
  * Keep the displayed prefix through the last common reading boundary. A node that
@@ -27,11 +66,9 @@ internal fun continuingLiveCandidate(
         resolveLiveConversionReadingBoundary(previousReading, previousText, previousPath, 0) == null
     ) return null
 
-    // In a longer phrase an append can start exactly at the old end. Keep the
-    // final node open for short words, kana replacements and predicted endings.
-    val multiChunk = reading.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH
-    val extendsEnd = multiChunk && reading.startsWith(previousReading) &&
-        previousCandidate?.correctionMask != ConversionCorrection.TAIL_PREDICTION
+    // Only a real boundary in the new path can close the previous final node.
+    // Keep replaced kana and predicted endings open regardless of input length.
+    val extendsEnd = reading.startsWith(previousReading) && previousCandidate?.isTailPrediction() != true
     val limit = if (extendsEnd) previousReading.length else previousReading.lastIndex
     if (previousPath.isEmpty()) {
         // A beam result may lack offsets. Require two current paths to agree.
@@ -67,7 +104,7 @@ internal fun continuingLiveCandidate(
             // The matching path can fall out of the candidate pool. A tail
             // prediction is confined to the last node, which comes from top.
             // Other corrections cannot be attributed to a particular node.
-            if (!multiChunk || previousCandidate == null || previousCandidate.string != previousText ||
+            if (previousCandidate == null || previousCandidate.string != previousText ||
                 !previousCandidate.isOrdinaryConversion(previousReading) ||
                 !previousCandidate.hasExactPrefix() || !top.hasExactPrefix()
             ) return null

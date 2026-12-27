@@ -1148,7 +1148,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val token: CandidateRequestToken,
         val candidates: List<Candidate>,
         val fullCandidates: List<Candidate>,
-        val applied: Candidate? = null,
     )
     private var pendingLiveRanking: PendingLiveRanking? = null
     private var currentFloatingSuggestionsInput: String? = null
@@ -1832,17 +1831,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) = measureDebugStage("IMEService.updateSuggestionAdaptersOnMain") {
         withContext(Dispatchers.Main.immediate) {
             if (!shouldApplyCandidateResult(insertString, token)) return@withContext candidates
-            val pending = pendingLiveRanking
-            val retained = if (pending != null && pending.token == token &&
-                insertString.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH &&
-                candidateRefreshCoordinator.isCurrent(pending.request) && canUseLiveRanking(pending.request)
-            ) {
-                pending.applied?.takeIf { isDisplayedLiveCandidate(insertString, it) }
-                    ?: retainedLiveCandidate(insertString, candidates)
-            } else null
+            val retained = retainedLiveCandidate(insertString, candidates, token)
             val displayed = candidates.withLiveCandidateFirst(retained)
             if (displayed !== candidates) syncBunsetsuSnapshotWithDisplayedCandidates(insertString, displayed)
-            publishSuggestionCandidates(insertString, displayed, fullCandidates.withLiveCandidateFirst(retained))
+            if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
+                updateSuggestionsForFloatingCandidate(displayed.map { it.toFloatingCandidateItem() }, input = insertString)
+            } else {
+                publishSuggestionCandidates(insertString, displayed, fullCandidates.withLiveCandidateFirst(retained))
+            }
             displayed
         }
     }
@@ -3115,6 +3111,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         insertString: String,
         candidate: Candidate?,
         token: CandidateRequestToken? = null,
+    ): Boolean = applyFirstSuggestionOnMainIfCurrent(insertString, candidate, token, null)
+
+    private suspend fun applyFirstSuggestionOnMainIfCurrent(
+        insertString: String,
+        candidate: Candidate?,
+        token: CandidateRequestToken?,
+        alternatives: List<Candidate>?,
     ): Boolean = withContext(Dispatchers.Main.immediate) {
         if (!shouldApplyCandidateResult(insertString, token)) return@withContext false
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
@@ -3131,13 +3134,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 canUseZenzFloatingPanel() && shouldApplyZenzLiveResultToComposingText(zenzState, it)
             } ?: candidate
             if (composingCandidate == null || !canApplyLiveConversionCandidate(composingCandidate)) {
-                applyRawComposingFallback(insertString)
+                renderPendingReading(insertString, preEdit = false)
             } else {
-                val pending = pendingLiveRanking
-                if (pending?.applied == null || pending.token != token ||
-                    !isDisplayedLiveCandidate(insertString, composingCandidate)
+                // Best1 and the normal first pass can both precede candidate publication.
+                val retained = if (composingCandidate === candidate && liveConversionDisplay != null) {
+                    retainedLiveCandidate(insertString, alternatives ?: listOf(composingCandidate), token)
+                } else null
+                val selected = retained ?: composingCandidate
+                if (token == null || liveConversionDisplay?.token != token ||
+                    !isDisplayedLiveCandidate(insertString, selected)
                 ) {
-                    applyFirstSuggestion(composingCandidate)
+                    applyFirstSuggestion(selected, token)
                 }
             }
         }
@@ -6214,13 +6221,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var rerankerAnchorContext: Pair<String, String>? = null
     private val rerankerRecentComposingLock = Any()
     private val rerankerRecentComposing = ArrayDeque<String>(6)
-    private data class LiveConversionDisplay(
-        val reading: String,
-        val text: String,
-        val segments: List<CandidateConversionSegment>,
-        val candidate: Candidate,
-        val interrupted: Boolean = false,
-    )
     private var liveConversionDisplay: LiveConversionDisplay? = null
     private var followPreeditBoundary = false
     private var pendingEditorBoundaryInputState: Pair<String, String>? = null
@@ -24892,10 +24892,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         customToggleInputState.remainingMillis(SystemClock.elapsedRealtime())
 
     private fun renderCustomKeyboardComposingText(string: String) {
-        if (customToggleRemainingMillis() > 0 && !isCustomToggleDirectInput()) {
+        renderPendingReading(string, preEdit = customToggleRemainingMillis() > 0 && !isCustomToggleDirectInput())
+    }
+
+    // Show incomplete kana or romaji immediately without reverting the converted prefix to kana.
+    private fun renderPendingReading(input: String, preEdit: Boolean) {
+        val projection = currentLiveDisplay(input)?.withPendingReading(input)
+        val text = projection?.text ?: input
+        val previousWrite = cursorWrittenComposing
+        if (preEdit) {
             setComposingTextPreEdit(
-                inputString = string,
-                spannableString = createSpannableWithTail(string),
+                inputString = text,
+                spannableString = createSpannableWithTail(text),
                 backgroundColor = if (customComposingTextPreference == true) {
                     inputCompositionBackgroundColor
                         ?: getColor(com.kazumaproject.core.R.color.char_in_edit_color)
@@ -24905,7 +24913,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 textColor = if (customComposingTextPreference == true) inputCompositionTextColor else null,
             )
         } else {
-            applyRawComposingFallback(string)
+            applyRawComposingFallback(text)
+        }
+        if (projection != null && cursorWrittenComposing !== previousWrite && cursorWrittenComposing?.text == text) {
+            liveConversionDisplay = projection
         }
     }
 
@@ -24934,7 +24945,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 isCustomToggleDirectInput() || isHenkan.get() ||
                 liveConversionWillOwnComposing
             ) return@launch
-            applyRawComposingFallback(string)
+            renderPendingReading(string, preEdit = false)
         }
     }
 
@@ -28334,7 +28345,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 } catch (e: Exception) {
                     Timber.e(e, "Immediate input processing failed: input=[%s]", string)
                     if (string.isNotEmpty() && inputString.value == string) {
-                        applyRawComposingFallback(string)
+                        renderPendingReading(string, preEdit = false)
                     }
                 } finally {
                     scheduleSplitPresentation()
@@ -28695,8 +28706,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             deferredLiveComposingInput != token.input ||
             !shouldApplyCandidateResult(token.input, token) || !canUseLiveRanking(request)
         ) return
-        val pending = PendingLiveRanking(request, token, candidates, fullCandidates)
-        pendingLiveRanking = pending
+        pendingLiveRanking = PendingLiveRanking(request, token, candidates, fullCandidates)
         // The previous keystroke overtook Nazuna. Show a verified extension as
         // soon as local conversion finishes, without waiting for another key.
         val previous = liveConversionDisplay ?: return
@@ -28706,32 +28716,54 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             appPreference.candidate_order_override_enable_preference == true
         ) return
         val top = candidateForAutomaticApplication(input, candidates.firstOrNull()) ?: return
-        val candidate = retainedLiveCandidate(input, candidates) ?: top.takeIf { it.isPlainConversion(input) } ?: return
+        val candidate = retainedLiveCandidate(input, candidates, token) ?: top.takeIf { it.isPlainConversion(input) } ?: return
         if (!candidate.string.startsWith(previous.text)) return
-        applyFirstSuggestion(candidate)
-        if (pendingLiveRanking === pending && isDisplayedLiveCandidate(input, candidate)) {
-            pendingLiveRanking = pending.copy(applied = candidate)
-        }
+        applyFirstSuggestion(candidate, token)
     }
 
     private fun canUseLiveRanking(request: CandidateRefreshRequest): Boolean =
         canShowPendingToolbar(request) && shouldDeferComposingForLiveConversion(request.input) &&
             isFlickOnlyMode == true && hasHardwareKeyboardConnected != true &&
             !henkanPressedWithBunsetsuDetect && !(bunsetsuSeparation == true && bunsetusMultipleDetect) &&
-            zenzEnableStatePreference != true && !composingTextArbiter.isPreviewVisible()
+            zenzEnableStatePreference != true && zenzRerankPreference != true &&
+            !composingTextArbiter.isPreviewVisible()
 
     private fun isDisplayedLiveCandidate(input: String, candidate: Candidate): Boolean =
         liveConversionDisplay?.reading == input && liveConversionDisplay?.text == candidate.commitText &&
             cursorWrittenComposing?.text == candidate.commitText
 
-    private fun retainedLiveCandidate(input: String, candidates: List<Candidate>): Candidate? {
-        val previous = liveConversionDisplay ?: return null
-        if (previous.text != cursorWrittenComposing?.text ||
-            appPreference.candidate_order_override_enable_preference == true
+    // Continuity belongs to the active composing display, not to an AI ranking job.
+    private fun currentLiveDisplay(input: String, forPreview: Boolean = false): LiveConversionDisplay? {
+        val display = liveConversionDisplay ?: return null
+        // A Down/Move preview only replaces the editor text. The canonical
+        // conversion remains the base as the finger moves between directions.
+        if (composingTextArbiter.isPreviewVisible()) {
+            if (!forPreview) return null
+        } else if (display.text != cursorWrittenComposing?.text) return null
+        if (isLiveConversionEnable != true || currentInputModeForSession != InputMode.ModeJapanese ||
+            currentInputType.isPassword() || currentInputType in numberTypes ||
+            input != inputString.value || stringInTail.get().isNotEmpty() ||
+            isHenkan.get() || suggestionClickNum != 0 || hasConvertedKatakana ||
+            henkanPressedWithBunsetsuDetect || (bunsetsuSeparation == true && bunsetusMultipleDetect) ||
+            zenzEnableStatePreference == true || zenzRerankPreference == true ||
+            _zenzLiveSlotState.value?.displayInput == input
         ) return null
+        return display
+    }
+
+    private fun retainedLiveCandidate(
+        input: String,
+        candidates: List<Candidate>,
+        token: CandidateRequestToken?,
+    ): Candidate? {
+        if (token == null || token.mode == CandidateQueryMode.EISUKANA) return null
+        val display = currentLiveDisplay(input) ?: return null
+        // A later pass for this exact request may offer alternatives but must
+        // never replace a result already written for it.
+        if (display.token == token && isDisplayedLiveCandidate(input, display.candidate)) return display.candidate
+        val previous = display.converted ?: display
         val retained = continuingLiveCandidate(
-            input, candidates, previous.reading, previous.text, previous.segments,
-            previous.candidate,
+            input, candidates, previous.reading, previous.text, previous.segments, previous.candidate,
         ) ?: return null
         if (isNgWordEnable == true && NgWordMatcher.matchesAny(input, retained.string, ngWordsList.value)) return null
         return retained
@@ -28740,24 +28772,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun finishInterruptedLiveRanking(current: String, next: String) {
         val pending = pendingLiveRanking ?: return
         pendingLiveRanking = null
-        val (request, token, candidates, fullCandidates, applied) = pending
+        val (request, token, candidates, fullCandidates) = pending
         if (Looper.myLooper() != Looper.getMainLooper() ||
             request.input != current || !continuesReading(request, next) ||
             !candidateRefreshCoordinator.isCurrent(request) || !shouldApplyCandidateResult(current, token) ||
             !canUseLiveRanking(request)
         ) return
-        if (applied == null) {
+        if (liveConversionDisplay?.token != token) {
             if (deferredLiveComposingInput != current) return
             val top = candidateForAutomaticApplication(current, candidates.firstOrNull()) ?: return
             if (!canApplyLiveConversionCandidate(top) || top.effectiveLength != current.length) return
-            val retained = retainedLiveCandidate(current, candidates)
+            val retained = retainedLiveCandidate(current, candidates, token)
             publishSuggestionCandidates(
                 current,
                 candidates.withLiveCandidateFirst(retained),
                 fullCandidates.withLiveCandidateFirst(retained),
             )
             if (!shouldApplyCandidateResult(current, token) || !candidateRefreshCoordinator.isCurrent(request)) return
-            applyFirstSuggestion(retained ?: top)
+            applyFirstSuggestion(retained ?: top, token)
         }
         liveConversionDisplay?.takeIf { it.reading == current && it.text == cursorWrittenComposing?.text }
             ?.let { liveConversionDisplay = it.copy(interrupted = true) }
@@ -29087,29 +29119,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             false
         }
 
-        var publishedCandidates = finalDisplayedCandidates
-        if (!willAutoSplitMultiBunsetsu) {
-            if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
-                if (!suppressSuggestions) {
-                    updateFloatingCandidatesOnMain(
-                        candidates = finalDisplayedCandidates.map {
-                            it.toFloatingCandidateItem()
-                        },
-                        insertString = insertString,
-                        token = token,
-                    )
-                }
-            } else {
-                if (!suppressSuggestions) {
-                    publishedCandidates = updateSuggestionAdaptersOnMain(
-                        candidates = finalDisplayedCandidates,
-                        insertString = insertString,
-                        fullCandidates = finalFullCandidates,
-                        token = token,
-                    )
-                }
-            }
-        }
+        val publishedCandidates = if (!willAutoSplitMultiBunsetsu && !suppressSuggestions) {
+            updateSuggestionAdaptersOnMain(
+                candidates = finalDisplayedCandidates,
+                insertString = insertString,
+                fullCandidates = finalFullCandidates,
+                token = token,
+            )
+        } else finalDisplayedCandidates
 
         if (!kanaTypoEligible || !neuralCorrectionActiveForMode) {
             if (insertString.isEmpty()) {
@@ -31387,7 +31404,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      */
     private fun handleTenKeyQwertyInput(string: String) {
         captureRerankerAnchorIfIdle()
-        val spannable = createSpannableWithTail(string)
         // Dispatch conversion on kanaKanjiConversionDispatcher before the synchronous
         // setComposingText Binder IPC so conversion overlaps with editor IPC in parallel.
         requestCandidateRefresh(CandidateShowFlag.Updating, string, typing = true)
@@ -31396,7 +31412,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             // ライブ変換が無効な場合は、入力されたテキストを編集後スタイルで 1 回の IPC で表示します。
             setComposingTextAfterEdit(
                 inputString = string,
-                spannableString = spannable,
+                spannableString = createSpannableWithTail(string),
                 backgroundColor = if (customComposingTextPreference == true) {
                     inputCompositionAfterBackgroundColor
                         ?: getColor(com.kazumaproject.core.R.color.blue)
@@ -31411,17 +31427,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
         } else if (!shouldDeferComposingForLiveConversion(string)) {
             deferredLiveComposingInput = null
-            setComposingTextPreEdit(
-                inputString = string,
-                spannableString = spannable,
-                backgroundColor = if (customComposingTextPreference == true) {
-                    inputCompositionBackgroundColor
-                        ?: getColor(com.kazumaproject.core.R.color.char_in_edit_color)
-                } else {
-                    getColor(com.kazumaproject.core.R.color.char_in_edit_color)
-                },
-                textColor = if (customComposingTextPreference == true) inputCompositionTextColor else null
-            )
+            renderPendingReading(string, preEdit = true)
         } else {
             deferredLiveComposingInput = string
         }
@@ -31452,23 +31458,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             return
         }
-        val spannable = createSpannableWithTail(string)
         // Dispatch conversion on kanaKanjiConversionDispatcher before the synchronous
         // setComposingText Binder IPC so conversion overlaps with editor IPC in parallel.
         requestCandidateRefresh(CandidateShowFlag.Updating, string, typing = true)
         if (!shouldDeferComposingForLiveConversion(string)) {
             deferredLiveComposingInput = null
-            setComposingTextPreEdit(
-                inputString = string,
-                spannableString = spannable,
-                backgroundColor = if (customComposingTextPreference == true) {
-                    inputCompositionBackgroundColor
-                        ?: getColor(com.kazumaproject.core.R.color.char_in_edit_color)
-                } else {
-                    getColor(com.kazumaproject.core.R.color.char_in_edit_color)
-                },
-                textColor = if (customComposingTextPreference == true) inputCompositionTextColor else null
-            )
+            renderPendingReading(string, preEdit = true)
         } else {
             deferredLiveComposingInput = string
         }
@@ -31768,7 +31763,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             updateSuggestionsForFloatingCandidate(emptyList())
         }
         if (shouldDeferComposingForLiveConversion(request.input)) {
-            applyRawComposingFallback(request.input)
+            renderPendingReading(request.input, preEdit = false)
         }
         if (!candidateRefreshCoordinator.isCurrent(request)) return
         if (stringInTail.get().isNotEmpty() && suggestionAdapter?.showingRetainedCandidates == true) {
@@ -31870,9 +31865,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun applyFirstSuggestion(
-        candidate: Candidate
-    ) {
+    private fun applyFirstSuggestion(candidate: Candidate) = applyFirstSuggestion(candidate, null)
+
+    private fun applyFirstSuggestion(candidate: Candidate, token: CandidateRequestToken?) {
         val candidateText = getCandidateCommitString(candidate)
         val input = inputString.value
         val isCustomKeyboard = qwertyMode.value == TenKeyQWERTYMode.Custom
@@ -31919,7 +31914,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 else -> emptyList()
             }
             liveConversionDisplay = if (shouldStartLiveConversion(input) && commitString != input) {
-                LiveConversionDisplay(input, commitString, resolvedSegments, candidate)
+                LiveConversionDisplay(input, commitString, resolvedSegments, candidate, token)
             } else {
                 null
             }
@@ -38927,10 +38922,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         text: String,
         composingTail: String,
     ): CharSequence {
+        val visible = currentLiveDisplay(inputString.value, forPreview = true)
+            ?.withPendingReading(text)?.text ?: text
         return applyPreEditComposingSpans(
-            spannableString = SpannableString(text + composingTail),
-            inputLength = text.length,
-            underlineEnd = text.length + composingTail.length,
+            spannableString = SpannableString(visible + composingTail),
+            inputLength = visible.length,
+            underlineEnd = visible.length + composingTail.length,
             backgroundColor = if (customComposingTextPreference == true) {
                 inputCompositionBackgroundColor
                     ?: getColor(com.kazumaproject.core.R.color.char_in_edit_color)
@@ -39806,6 +39803,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         insertString = insertString,
                         candidate = topCandidate,
                         token = token,
+                        alternatives = displayedCandidates,
                     )
                 ) {
                     return@coroutineScope
@@ -39973,6 +39971,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         insertString = insertString,
                         candidate = topCandidate,
                         token = token,
+                        alternatives = displayedCandidates,
                     )
                 ) {
                     return@coroutineScope
@@ -43481,6 +43480,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mutation.effects.lastFlickConvertedNextHiragana?.let(
             lastFlickConvertedNextHiragana::set
         )
+        // CommitPending leaves the preview in the editor. Adopt its mapping
+        // only if that exact projection was actually written.
+        liveConversionDisplay?.withPendingReading(mutation.resultInput)
+            ?.takeIf { it.text == cursorWrittenComposing?.text }
+            ?.let { liveConversionDisplay = it }
         _inputString.update { mutation.resultInput }
         return true
     }
