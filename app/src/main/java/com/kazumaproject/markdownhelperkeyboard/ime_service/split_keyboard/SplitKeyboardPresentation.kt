@@ -69,6 +69,12 @@ internal fun renderSplitKeyboardPresentation(
     val enter = if (p.composing) drawables.confirm else drawables.enter
     val space = if (p.composing && p.japanese) drawables.convert else drawables.space
     when (mode) {
+        TenKeyQWERTYMode.AdaptiveTenKey -> binding.adaptiveTenkeyViewFloating.apply {
+            hasComposingText = p.composing
+        }
+        TenKeyQWERTYMode.AdaptiveQwerty -> binding.adaptiveQwertyViewFloating.apply {
+            hasComposingText = p.composing
+        }
         TenKeyQWERTYMode.Default -> binding.keyboardViewFloating.apply {
             setEnglishShiftState(tenkeyEnglishShiftState)
             setSideKeyEnterDrawable(enter)

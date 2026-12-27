@@ -15,6 +15,7 @@ internal object QwertyEnglishDirectInputPolicy {
         if (currentQwertyRomajiModeForSession) return false
 
         return qwertyMode == TenKeyQWERTYMode.TenKeyQWERTY ||
-                qwertyMode == TenKeyQWERTYMode.TenKeyQWERTYRomaji
+                qwertyMode == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                qwertyMode == TenKeyQWERTYMode.AdaptiveQwerty
     }
 }
