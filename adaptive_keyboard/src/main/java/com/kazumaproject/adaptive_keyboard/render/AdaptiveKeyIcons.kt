@@ -63,7 +63,7 @@ internal class AdaptiveKeyIcons(private val context: Context) {
         val tenKey = layoutKind == AdaptiveLayoutKind.TENKEY
         if (keyId == AdaptivePresets.KEY_ID_MODE) {
             if (tenKey) drawMode(canvas, widthPx, heightPx, color, theme, appearance)
-            else drawQwertyMode(canvas, color, theme, appearance)
+            else drawQwertyMode(canvas, widthPx, heightPx, color, theme, appearance)
             return true
         }
         val resId = when (keyId) {
@@ -139,7 +139,8 @@ internal class AdaptiveKeyIcons(private val context: Context) {
     }
 
     private fun drawQwertyMode(
-        canvas: Canvas, color: Int, theme: AdaptiveRenderTheme, appearance: AdaptiveKeyAppearance,
+        canvas: Canvas, widthPx: Int, heightPx: Int, color: Int,
+        theme: AdaptiveRenderTheme, appearance: AdaptiveKeyAppearance,
     ) {
         val japanese = appearance.inputMode == InputMode.ModeJapanese
         val sizePx = TypedValue.applyDimension(
@@ -161,6 +162,8 @@ internal class AdaptiveKeyIcons(private val context: Context) {
         val layout = requireNotNull(qwertyModeLabel)
         layout.paint.color = color
         val save = canvas.save()
+        val fit = minOf(1f, widthPx.toFloat() / layout.width, heightPx.toFloat() / layout.height)
+        if (fit < 1f) canvas.scale(fit, fit)
         canvas.translate(-layout.width / 2f, -layout.height / 2f)
         layout.draw(canvas)
         canvas.restoreToCount(save)

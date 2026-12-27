@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.geometry.CapsuleVoronoiField
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
@@ -12,7 +13,9 @@ import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyAppearance
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyIcons
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyboardRenderer
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
+import com.kazumaproject.adaptive_keyboard.view.BaseAdaptiveKeyboardView
 import com.kazumaproject.core.R
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.domain.state.InputMode
@@ -257,6 +260,80 @@ class AdaptiveKeyIconTest {
         assertFalse(japanese.sameAs(english))
         assertFalse(english.sameAs(draw(InputMode.ModeEnglish, 24f)))
         assertTrue(japanese.sameAs(draw(InputMode.ModeJapanese, 12f)))
+    }
+
+    private fun Bitmap.inkPixels(): Set<Int> {
+        val pixels = IntArray(width * height)
+        getPixels(pixels, 0, width, 0, 0, width, height)
+        return pixels.indices.filterTo(mutableSetOf()) { Color.alpha(pixels[it]) > 127 }
+    }
+
+    private fun verifyLargeLabels(keyboard: BaseAdaptiveKeyboardView, vararg labels: String) {
+        keyboard.layout(0, 0, 320, 220)
+        val bitmap = Bitmap.createBitmap(keyboard.width, keyboard.height, Bitmap.Config.ARGB_8888)
+        for (profile in AdaptivePresets.builtInProfiles(keyboard.layoutKind)) {
+            keyboard.applyState(profile, AdaptiveSettings.defaultFor(keyboard.layoutKind))
+            val ink = mutableMapOf<String, Set<Int>>()
+            // Rasterize each label separately, retaining the View's real placement and rotation.
+            keyboard.draw(object : Canvas(bitmap) {
+                override fun drawText(text: String, x: Float, y: Float, paint: Paint) {
+                    if (text !in labels) return
+                    bitmap.eraseColor(Color.TRANSPARENT)
+                    super.drawText(text, x, y, paint)
+                    ink[text] = bitmap.inkPixels()
+                }
+            })
+            val occupied = mutableSetOf<Int>()
+            for (label in labels) {
+                val pixels = ink.getValue(label)
+                assertTrue(label, pixels.isNotEmpty())
+                assertEquals("${profile.id} overlapping label $label", 0, pixels.intersect(occupied).size)
+                occupied.addAll(pixels)
+            }
+        }
+    }
+
+    @Test
+    fun largeEnglishTenkeyLabelsDoNotOverlap() {
+        val keyboard = AdaptiveTenKeyView(activity)
+        keyboard.inputMode = InputMode.ModeEnglish
+        keyboard.keyAppearance = keyboard.keyAppearance.copy(keyTextSizeSp = 40f)
+        verifyLargeLabels(keyboard, "@#/&_", "ABC", "DEF")
+    }
+
+    @Test
+    fun largeEnglishQwertyLabelsDoNotOverlap() {
+        val keyboard = AdaptiveQwertyView(activity)
+        keyboard.romajiMode = false
+        keyboard.keyAppearance = keyboard.keyAppearance.copy(specialKeyTextSizeSp = 40f, keyTextSizeSp = 40f)
+        verifyLargeLabels(keyboard, "q", "w", "e", ",", "space", ".", "return")
+    }
+
+    @Test
+    fun largeTenkeyFlickGuidesDoNotOverlapTheCenter() {
+        val keyboard = AdaptiveTenKeyView(activity)
+        keyboard.inputMode = InputMode.ModeEnglish
+        keyboard.keyAppearance = keyboard.keyAppearance.copy(
+            keyTextSizeSp = 40f, guideTextSizeSp = 16f, showFlickGuide = true,
+        )
+        verifyLargeLabels(keyboard, "#", "@", "/", "&", "_")
+    }
+
+    @Test
+    fun largeQwertyModeLabelStaysWithinTheKey() {
+        val icons = AdaptiveKeyIcons(activity)
+        val theme = AdaptiveSkinBridge.resolve(activity)
+        for (mode in listOf(InputMode.ModeEnglish, InputMode.ModeJapanese)) {
+            val image = centeredBitmap {
+                icons.draw(it, AdaptiveLayoutKind.QWERTY, AdaptivePresets.KEY_ID_MODE, "あa", 36, 44,
+                    Color.BLACK, theme, AdaptiveKeyAppearance(inputMode = mode, specialKeyTextSizeSp = 40f))
+            }
+            val ink = image.inkPixels()
+            assertTrue(ink.isNotEmpty())
+            assertTrue(mode.toString(), ink.all {
+                it % image.width in 30 until 66 && it / image.width in 26 until 70
+            })
+        }
     }
 
     private fun centeredBitmap(draw: (Canvas) -> Unit): Bitmap =

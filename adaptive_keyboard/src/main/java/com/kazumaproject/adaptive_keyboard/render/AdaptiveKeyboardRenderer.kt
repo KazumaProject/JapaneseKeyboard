@@ -452,6 +452,8 @@ class AdaptiveKeyboardRenderer(context: Context) {
             TypedValue.COMPLEX_UNIT_SP, appearance.guideTextSizeSp ?: (11f * 0.6f), metrics
         )
 
+        val scaleX = dstRect.width().toFloat() / cachedWidth
+        val scaleY = dstRect.height().toFloat() / cachedHeight
         for (g in prepared) {
             val k = g.spec
             val label = labelResolver(k)
@@ -473,33 +475,52 @@ class AdaptiveKeyboardRenderer(context: Context) {
                 canvas, layoutKind, k.id, label, if (splitSideKey) splitWidth else keyWidth, keyHeight,
                 labelPaint.color, theme, appearance,
             )
+            val subs = if (tenKey && (isSelected || showFlickGuide)) subLabelsResolver?.invoke(k) else null
+            var offX = 18f * density
+            var offY = 16f * density
             if (!iconDrawn) {
                 val special = k.role != AdaptiveKeyRole.CHAR ||
                     k.id == AdaptivePresets.KEY_ID_TOUTEN || k.id == AdaptivePresets.KEY_ID_KUTEN
                 labelPaint.textSize = if (special) specialPx else centerPx
                 val fm = labelPaint.fontMetrics
+                // Keep the requested sp size when it fits. Reserve room for the guides and
+                // scale the whole group together so a large center cannot cover a direction.
+                var width = labelPaint.measureText(label)
+                var height = fm.descent - fm.ascent
+                if (subs != null) {
+                    val guide = subLabelPaint.fontSpacing
+                    offX = maxOf(offX, (width + guide) / 2f + density)
+                    offY = maxOf(offY, (height + guide) / 2f + density)
+                    width = 2f * offX + guide
+                    height = 2f * offY + guide
+                }
+                // The cached field includes the wider Space / Return keys and edited positions.
+                val box = bounds[g.index]
+                val roomX = minOf(g.cx - box.left * scaleX, box.right * scaleX - g.cx)
+                val roomY = minOf(g.cy - box.top * scaleY, box.bottom * scaleY - g.cy)
+                val fit = minOf(
+                    1f,
+                    (roomX * 2f - 2f).coerceAtLeast(1f) / width,
+                    (roomY * 2f - 2f).coerceAtLeast(1f) / height,
+                )
+                if (fit < 1f) canvas.scale(fit, fit)
                 val baseline = -(fm.ascent + fm.descent) * 0.5f
                 canvas.drawText(label, 0f, baseline, labelPaint)
             }
 
             // Draw rotated 4-way flick sub-labels when selected in editor or flick guide is enabled
-            if (layoutKind == AdaptiveLayoutKind.TENKEY && subLabelsResolver != null && (isSelected || showFlickGuide)) {
-                val subs = subLabelsResolver(k)
-                if (subs != null) {
-                    subLabelPaint.color = if (isSelected) {
-                        (theme.selectedTextColor and 0x00FFFFFF) or (220 shl 24)
-                    } else {
-                        theme.subTextColor
-                    }
-                    val subFm = subLabelPaint.fontMetrics
-                    val subBase = -(subFm.ascent + subFm.descent) * 0.5f
-                    val offX = 18f * density
-                    val offY = 16f * density
-                    subs[AdaptiveFlickDirection.LEFT]?.let { canvas.drawText(it.toString(), -offX, subBase, subLabelPaint) }
-                    subs[AdaptiveFlickDirection.TOP]?.let { canvas.drawText(it.toString(), 0f, -offY + subBase, subLabelPaint) }
-                    subs[AdaptiveFlickDirection.RIGHT]?.let { canvas.drawText(it.toString(), offX, subBase, subLabelPaint) }
-                    subs[AdaptiveFlickDirection.BOTTOM]?.let { canvas.drawText(it.toString(), 0f, offY + subBase, subLabelPaint) }
+            if (subs != null) {
+                subLabelPaint.color = if (isSelected) {
+                    (theme.selectedTextColor and 0x00FFFFFF) or (220 shl 24)
+                } else {
+                    theme.subTextColor
                 }
+                val subFm = subLabelPaint.fontMetrics
+                val subBase = -(subFm.ascent + subFm.descent) * 0.5f
+                subs[AdaptiveFlickDirection.LEFT]?.let { canvas.drawText(it.toString(), -offX, subBase, subLabelPaint) }
+                subs[AdaptiveFlickDirection.TOP]?.let { canvas.drawText(it.toString(), 0f, -offY + subBase, subLabelPaint) }
+                subs[AdaptiveFlickDirection.RIGHT]?.let { canvas.drawText(it.toString(), offX, subBase, subLabelPaint) }
+                subs[AdaptiveFlickDirection.BOTTOM]?.let { canvas.drawText(it.toString(), 0f, offY + subBase, subLabelPaint) }
             }
 
             canvas.restore()
