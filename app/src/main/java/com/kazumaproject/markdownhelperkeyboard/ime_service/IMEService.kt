@@ -1148,6 +1148,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val token: CandidateRequestToken,
         val candidates: List<Candidate>,
         val fullCandidates: List<Candidate>,
+        val applied: Candidate? = null,
     )
     private var pendingLiveRanking: PendingLiveRanking? = null
     private var currentFloatingSuggestionsInput: String? = null
@@ -1830,8 +1831,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         token: CandidateRequestToken? = null,
     ) = measureDebugStage("IMEService.updateSuggestionAdaptersOnMain") {
         withContext(Dispatchers.Main.immediate) {
-            if (!shouldApplyCandidateResult(insertString, token)) return@withContext
-            publishSuggestionCandidates(insertString, candidates, fullCandidates)
+            if (!shouldApplyCandidateResult(insertString, token)) return@withContext candidates
+            val pending = pendingLiveRanking
+            val retained = if (pending != null && pending.token == token &&
+                insertString.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH &&
+                candidateRefreshCoordinator.isCurrent(pending.request) && canUseLiveRanking(pending.request)
+            ) {
+                pending.applied?.takeIf { isDisplayedLiveCandidate(insertString, it) }
+                    ?: retainedLiveCandidate(insertString, candidates)
+            } else null
+            val displayed = candidates.withLiveCandidateFirst(retained)
+            if (displayed !== candidates) syncBunsetsuSnapshotWithDisplayedCandidates(insertString, displayed)
+            publishSuggestionCandidates(insertString, displayed, fullCandidates.withLiveCandidateFirst(retained))
+            displayed
         }
     }
 
@@ -3118,10 +3130,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val composingCandidate = zenzState?.candidate?.takeIf {
                 canUseZenzFloatingPanel() && shouldApplyZenzLiveResultToComposingText(zenzState, it)
             } ?: candidate
-            if (canApplyLiveConversionCandidate(composingCandidate)) {
-                applyFirstSuggestion(composingCandidate!!)
-            } else {
+            if (composingCandidate == null || !canApplyLiveConversionCandidate(composingCandidate)) {
                 applyRawComposingFallback(insertString)
+            } else {
+                val pending = pendingLiveRanking
+                if (pending?.applied == null || pending.token != token ||
+                    !isDisplayedLiveCandidate(insertString, composingCandidate)
+                ) {
+                    applyFirstSuggestion(composingCandidate)
+                }
             }
         }
         if (BuildConfig.DEBUG && shouldStartLiveConversion(insertString)) {
@@ -6201,6 +6218,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val reading: String,
         val text: String,
         val segments: List<CandidateConversionSegment>,
+        val candidate: Candidate,
+        val interrupted: Boolean = false,
     )
     private var liveConversionDisplay: LiveConversionDisplay? = null
     private var followPreeditBoundary = false
@@ -28663,9 +28682,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return result
     }
 
-    // Keep the filtered conversion private while Nazuna ranks it. If ranking completes,
-    // only its final order is published. Otherwise the next keystroke consumes this
-    // result once, before the input flow advances and cancels the old request.
+    // Stage local candidates without publishing a provisional order. The editor
+    // may already show a continuation when Nazuna finishes ranking this input.
     private fun stageLiveRanking(
         token: CandidateRequestToken,
         candidates: List<Candidate>,
@@ -28674,44 +28692,75 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         val request = candidateRefreshRequests.value
         if (request.cancelRevision != expectedRevision || request.input != token.input ||
-            deferredLiveComposingInput != token.input || isFlickOnlyMode != true ||
-            !shouldApplyCandidateResult(token.input, token) || !canShowPendingToolbar(request)
+            deferredLiveComposingInput != token.input ||
+            !shouldApplyCandidateResult(token.input, token) || !canUseLiveRanking(request)
         ) return
-        pendingLiveRanking = PendingLiveRanking(request, token, candidates, fullCandidates)
+        val pending = PendingLiveRanking(request, token, candidates, fullCandidates)
+        pendingLiveRanking = pending
+        // The previous keystroke overtook Nazuna. Show a verified extension as
+        // soon as local conversion finishes, without waiting for another key.
+        val previous = liveConversionDisplay ?: return
+        val input = request.input
+        if (!previous.interrupted || input.length < ChunkLatticeExtractor.MIN_INPUT_LENGTH ||
+            !input.startsWith(previous.reading) || previous.text != cursorWrittenComposing?.text ||
+            appPreference.candidate_order_override_enable_preference == true
+        ) return
+        val top = candidateForAutomaticApplication(input, candidates.firstOrNull()) ?: return
+        val candidate = retainedLiveCandidate(input, candidates) ?: top.takeIf { it.isPlainConversion(input) } ?: return
+        if (!candidate.string.startsWith(previous.text)) return
+        applyFirstSuggestion(candidate)
+        if (pendingLiveRanking === pending && isDisplayedLiveCandidate(input, candidate)) {
+            pendingLiveRanking = pending.copy(applied = candidate)
+        }
+    }
+
+    private fun canUseLiveRanking(request: CandidateRefreshRequest): Boolean =
+        canShowPendingToolbar(request) && shouldDeferComposingForLiveConversion(request.input) &&
+            isFlickOnlyMode == true && hasHardwareKeyboardConnected != true &&
+            !henkanPressedWithBunsetsuDetect && !(bunsetsuSeparation == true && bunsetusMultipleDetect) &&
+            zenzEnableStatePreference != true && !composingTextArbiter.isPreviewVisible()
+
+    private fun isDisplayedLiveCandidate(input: String, candidate: Candidate): Boolean =
+        liveConversionDisplay?.reading == input && liveConversionDisplay?.text == candidate.commitText &&
+            cursorWrittenComposing?.text == candidate.commitText
+
+    private fun retainedLiveCandidate(input: String, candidates: List<Candidate>): Candidate? {
+        val previous = liveConversionDisplay ?: return null
+        if (previous.text != cursorWrittenComposing?.text ||
+            appPreference.candidate_order_override_enable_preference == true
+        ) return null
+        val retained = continuingLiveCandidate(
+            input, candidates, previous.reading, previous.text, previous.segments,
+            previous.candidate,
+        ) ?: return null
+        if (isNgWordEnable == true && NgWordMatcher.matchesAny(input, retained.string, ngWordsList.value)) return null
+        return retained
     }
 
     private fun finishInterruptedLiveRanking(current: String, next: String) {
         val pending = pendingLiveRanking ?: return
         pendingLiveRanking = null
-        val (request, token, candidates, fullCandidates) = pending
+        val (request, token, candidates, fullCandidates, applied) = pending
         if (Looper.myLooper() != Looper.getMainLooper() ||
             request.input != current || !continuesReading(request, next) ||
             !candidateRefreshCoordinator.isCurrent(request) || !shouldApplyCandidateResult(current, token) ||
-            deferredLiveComposingInput != current || !canShowPendingToolbar(request) ||
-            !shouldDeferComposingForLiveConversion(current) || isFlickOnlyMode != true ||
-            hasHardwareKeyboardConnected == true || henkanPressedWithBunsetsuDetect ||
-            (bunsetsuSeparation == true && bunsetusMultipleDetect) ||
-            zenzEnableStatePreference == true || composingTextArbiter.isPreviewVisible()
+            !canUseLiveRanking(request)
         ) return
-        val top = candidateForAutomaticApplication(current, candidates.firstOrNull()) ?: return
-        if (!canApplyLiveConversionCandidate(top) || top.effectiveLength != current.length) return
-        // Only an interrupted request needs a provisional order. Never feed this
-        // order back into Nazuna or use it to replace a completed result.
-        val previous = liveConversionDisplay
-        val retained = if (previous != null && previous.text == cursorWrittenComposing?.text &&
-            appPreference.candidate_order_override_enable_preference != true
-        ) {
-            continuingLiveCandidate(current, candidates, previous.reading, previous.text, previous.segments)
-                ?.takeIf { it in fullCandidates }
-        } else null
-        publishSuggestionCandidates(
-            current,
-            candidates.withLiveCandidateFirst(retained),
-            fullCandidates.withLiveCandidateFirst(retained),
-        )
-        if (shouldApplyCandidateResult(current, token) && candidateRefreshCoordinator.isCurrent(request)) {
+        if (applied == null) {
+            if (deferredLiveComposingInput != current) return
+            val top = candidateForAutomaticApplication(current, candidates.firstOrNull()) ?: return
+            if (!canApplyLiveConversionCandidate(top) || top.effectiveLength != current.length) return
+            val retained = retainedLiveCandidate(current, candidates)
+            publishSuggestionCandidates(
+                current,
+                candidates.withLiveCandidateFirst(retained),
+                fullCandidates.withLiveCandidateFirst(retained),
+            )
+            if (!shouldApplyCandidateResult(current, token) || !candidateRefreshCoordinator.isCurrent(request)) return
             applyFirstSuggestion(retained ?: top)
         }
+        liveConversionDisplay?.takeIf { it.reading == current && it.text == cursorWrittenComposing?.text }
+            ?.let { liveConversionDisplay = it.copy(interrupted = true) }
     }
 
     private suspend fun updateDisplayedCandidates(
@@ -29038,6 +29087,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             false
         }
 
+        var publishedCandidates = finalDisplayedCandidates
         if (!willAutoSplitMultiBunsetsu) {
             if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
                 if (!suppressSuggestions) {
@@ -29051,7 +29101,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
             } else {
                 if (!suppressSuggestions) {
-                    updateSuggestionAdaptersOnMain(
+                    publishedCandidates = updateSuggestionAdaptersOnMain(
                         candidates = finalDisplayedCandidates,
                         insertString = insertString,
                         fullCandidates = finalFullCandidates,
@@ -29072,7 +29122,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             filteredCandidateList = localCandidates
             lastLocalUpdatedInput.emit(insertString)
         }
-        return finalDisplayedCandidates
+        return publishedCandidates
     }
 
     private fun composeUtilityCandidates(
@@ -31869,7 +31919,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 else -> emptyList()
             }
             liveConversionDisplay = if (shouldStartLiveConversion(input) && commitString != input) {
-                LiveConversionDisplay(input, commitString, resolvedSegments)
+                LiveConversionDisplay(input, commitString, resolvedSegments, candidate)
             } else {
                 null
             }

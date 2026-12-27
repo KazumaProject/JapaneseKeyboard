@@ -30,6 +30,7 @@ import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
+import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRequestToken
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRequestTracker
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
@@ -40,6 +41,7 @@ import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,6 +60,8 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -837,6 +841,70 @@ class CustomKeyboardLiveConversionComposingTest {
         assertEquals(CandidateStripContent.Candidates(finalCandidates), stripContent(service))
         assertEquals(ranked, edit.text.toString())
         assertEquals(listOf(previous.string, matching.string, ranked), connection.setComposingTexts)
+    }
+
+    @Test
+    fun completedRankingKeepsTheDisplayedPrefixAndOffersTheOtherSpelling() {
+        verifyRankedContinuation(interrupted = false)
+    }
+
+    @Test
+    fun typingPastUnfinishedRankingShowsTheNextExtensionImmediatelyAndOnlyOnce() {
+        verifyRankedContinuation(interrupted = true)
+    }
+
+    private fun verifyRankedContinuation(interrupted: Boolean) = runBlocking {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val edit = EditText(context)
+        val (service, ic) = createHarness(edit, TenKeyQWERTYMode.Default)
+        ReflectionHelpers.setField(service, "isInputViewActive", true)
+        ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
+
+        val old = "とりかかるよていで"
+        val reading = old + "す"
+        fun conversion(word: String, end: String) = Candidate(
+            word + "予定" + end, 1, (8 + end.length).toUByte(), 100,
+            conversionSegments = listOf(
+                CandidateConversionSegment(0, 5, word),
+                CandidateConversionSegment(5, 8, "予定"),
+                CandidateConversionSegment(8, 8 + end.length, end),
+            ),
+        )
+        val previous = conversion("取り掛かる", "で")
+        val matching = conversion("取り掛かる", "です")
+        val other = conversion("取りかかる", "です")
+        processInput(service, mainView, old)
+        if (interrupted) {
+            pendingRanking(service, old, listOf(previous)).invoke()
+        } else {
+            applyLiveCandidate(service, old, previous)
+        }
+        processInput(service, mainView, reading)
+        pendingRanking(service, reading, listOf(matching, other)).invoke()
+        assertEquals(if (interrupted) matching.string else previous.string, edit.text.toString())
+
+        val pending = ReflectionHelpers.getField<Any>(service, "pendingLiveRanking")
+        val token = ReflectionHelpers.getField<CandidateRequestToken>(pending, "token")
+        val ranked = if (interrupted) listOf(other) else listOf(other, matching)
+        val displayed = suspendCoroutineUninterceptedOrReturn<List<Candidate>> { continuation ->
+            IMEService::class.java.getDeclaredMethod(
+                "updateSuggestionAdaptersOnMain", List::class.java, String::class.java, List::class.java,
+                CandidateRequestToken::class.java, Continuation::class.java,
+            ).apply { isAccessible = true }.invoke(service, ranked, reading, ranked, token, continuation)
+        }
+        val expected = listOf(matching, other)
+        assertEquals(expected, displayed)
+        assertEquals(expected, (stripContent(service) as CandidateStripContent.Candidates).candidates)
+        assertEquals(expected, ReflectionHelpers.getField<List<Candidate>>(service, "currentCandidateStripFullCandidates"))
+        val applied = suspendCoroutineUninterceptedOrReturn<Boolean> { continuation ->
+            IMEService::class.java.getDeclaredMethod(
+                "applyFirstSuggestionOnMainIfCurrent", String::class.java, Candidate::class.java,
+                CandidateRequestToken::class.java, Continuation::class.java,
+            ).apply { isAccessible = true }.invoke(service, reading, displayed.first(), token, continuation)
+        }
+        assertTrue(applied)
+        assertEquals(matching.string, edit.text.toString())
+        assertEquals(listOf(previous.string, matching.string), ic.setComposingTexts)
     }
 
     @Test
