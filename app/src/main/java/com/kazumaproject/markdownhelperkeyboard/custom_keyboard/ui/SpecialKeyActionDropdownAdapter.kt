@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
+import android.widget.Filter
 import com.google.android.material.textview.MaterialTextView
 import com.kazumaproject.markdownhelperkeyboard.R
 import kotlin.math.roundToInt
@@ -17,6 +18,27 @@ internal class SpecialKeyActionDropdownAdapter(
     android.R.layout.simple_spinner_dropdown_item,
     options.map { it.label }
 ) {
+    private val labels: List<String> = options.map { it.label }
+
+    private val passThroughFilter = object : Filter() {
+        override fun performFiltering(constraint: CharSequence?): FilterResults = FilterResults().apply {
+            values = labels
+            count = labels.size
+        }
+
+        override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
+            notifyDataSetChanged()
+        }
+    }
+
+    fun optionAt(position: Int): SpecialKeyActionOption? = options.getOrNull(position)
+
+    override fun getCount(): Int = options.size
+
+    override fun getItem(position: Int): String? = labels.getOrNull(position)
+
+    override fun getFilter(): Filter = passThroughFilter
+
     override fun areAllItemsEnabled(): Boolean = false
 
     override fun isEnabled(position: Int): Boolean = options.getOrNull(position)?.isHeader == false

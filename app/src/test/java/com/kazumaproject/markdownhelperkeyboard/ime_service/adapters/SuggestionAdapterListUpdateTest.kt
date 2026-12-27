@@ -111,6 +111,74 @@ class SuggestionAdapterListUpdateTest {
     }
 
     @Test
+    fun menuPrecedesQuickActionsAndDoesNotReplaceTheExpandedRowToggle() {
+        withAttachedStrip { adapter, list ->
+            val menuClicks = mutableListOf<View>()
+            var entryClicks = 0
+            adapter.setOnShortcutMenuClickListener { menuClicks.add(it) }
+            adapter.setOnShortcutEntryClickListener { entryClicks++ }
+            val items = listOf(ShortcutType.SETTINGS)
+            adapter.submitContent(
+                CandidateStripContent.EmptyState(
+                    showShortcutEntry = false,
+                    quickActions = QuickActionsState(false, true, false, false, "あ", ""),
+                    clipboardPreview = null,
+                    shortcutItems = items,
+                    showIntegratedShortcuts = true,
+                )
+            )
+            assertEquals(
+                listOf(
+                    SuggestionAdapter.SuggestionDisplayItemKind.ShortcutMenuItem,
+                    SuggestionAdapter.SuggestionDisplayItemKind.QuickActionsItem,
+                    SuggestionAdapter.SuggestionDisplayItemKind.ShortcutItem,
+                ),
+                adapter.buildDisplayItemKindsForTesting(),
+            )
+            val menu = list.firstItemAfterFrame()
+            menu.performClick()
+            assertEquals(listOf(menu), menuClicks)
+            adapter.submitContent(CandidateStripContent.ExpandedShortcutEntry(items))
+            list.firstItemAfterFrame().performClick()
+            assertEquals(1, entryClicks)
+            val second = requireNotNull(list.findViewHolderForAdapterPosition(1)).itemView
+            second.performClick()
+            assertEquals(listOf(menu, second), menuClicks)
+
+            adapter.submitContent(CandidateStripContent.AwaitingCandidates(items))
+            second.performClick()
+            assertEquals(2, menuClicks.size)
+            assertEquals(1, adapter.itemCount)
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(0))
+        }
+    }
+
+    @Test
+    fun splitStripOpensMenuFromItsOwnViewAndStopsAfterSourceRelease() {
+        withAttachedStrip { split, list ->
+            val source = SuggestionAdapter()
+            val clicks = mutableListOf<View>()
+            source.setOnShortcutMenuClickListener { clicks.add(it) }
+            source.submitContent(
+                CandidateStripContent.EmptyState(
+                    showShortcutEntry = false,
+                    quickActions = QuickActionsState(false, false, false, false, "", ""),
+                    clipboardPreview = null,
+                    shortcutItems = emptyList(),
+                    showIntegratedShortcuts = true,
+                )
+            )
+            split.mirrorSplitContentFrom(source)
+            val menu = list.firstItemAfterFrame()
+            menu.performClick()
+            assertEquals(listOf(menu), clicks)
+            source.release()
+            menu.performClick()
+            assertEquals(1, clicks.size)
+        }
+    }
+
+    @Test
     fun visibleShortcutRejectsClicksAfterCandidateSubmissionAndWorksWhenToolbarReturns() {
         withAttachedStrip { adapter, list ->
             val clicks = mutableListOf<ShortcutType>()

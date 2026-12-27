@@ -14,6 +14,8 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.Luminou
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SprayPaintEffectView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SuminagashiInkView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceKeyboardView
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
 import com.kazumaproject.morse_keyboard.MorseKeyboardView
 import com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView
 import com.kazumaproject.symbol_keyboard.CustomSymbolKeyboardView
@@ -30,6 +32,8 @@ internal class MainLayoutLazyHolder {
     var qwertyView: QWERTYKeyboardView? = null
     var gojuonView: GojuonKeyboardView? = null
     var morseView: MorseKeyboardView? = null
+    var adaptiveTenKeyView: AdaptiveTenKeyView? = null
+    var adaptiveQwertyView: AdaptiveQwertyView? = null
     var voiceView: VoiceKeyboardView? = null
     var customLayoutDefault: FlickKeyboardView? = null
     var gemmaHandwritingKeyboard: GemmaHandwritingKeyboardView? = null
@@ -112,6 +116,12 @@ internal val MainLayoutBinding.gojuonViewOrNull: GojuonKeyboardView?
 internal val MainLayoutBinding.morseViewOrNull: MorseKeyboardView?
     get() = findInflated(lazyHolderOrNull()?.morseView, R.id.morse_view) { h, v -> h.morseView = v }
 
+internal val MainLayoutBinding.adaptiveTenKeyViewOrNull: AdaptiveTenKeyView?
+    get() = findInflated(lazyHolderOrNull()?.adaptiveTenKeyView, R.id.adaptive_tenkey_view) { h, v -> h.adaptiveTenKeyView = v }
+
+internal val MainLayoutBinding.adaptiveQwertyViewOrNull: AdaptiveQwertyView?
+    get() = findInflated(lazyHolderOrNull()?.adaptiveQwertyView, R.id.adaptive_qwerty_view) { h, v -> h.adaptiveQwertyView = v }
+
 internal val MainLayoutBinding.voiceViewOrNull: VoiceKeyboardView?
     get() = findInflated(lazyHolderOrNull()?.voiceView, R.id.voice_view) { h, v -> h.voiceView = v }
 
@@ -155,6 +165,12 @@ internal fun MainLayoutBinding.inflateGojuonView(): GojuonKeyboardView =
 
 internal fun MainLayoutBinding.inflateMorseView(): MorseKeyboardView =
     inflateStub(morseViewStub, lazyHolderOrNull()?.morseView, R.id.morse_view) { h, v -> h.morseView = v }
+
+internal fun MainLayoutBinding.inflateAdaptiveTenKeyView(): AdaptiveTenKeyView =
+    inflateStub(adaptiveTenkeyViewStub, lazyHolderOrNull()?.adaptiveTenKeyView, R.id.adaptive_tenkey_view) { h, v -> h.adaptiveTenKeyView = v }
+
+internal fun MainLayoutBinding.inflateAdaptiveQwertyView(): AdaptiveQwertyView =
+    inflateStub(adaptiveQwertyViewStub, lazyHolderOrNull()?.adaptiveQwertyView, R.id.adaptive_qwerty_view) { h, v -> h.adaptiveQwertyView = v }
 
 internal fun MainLayoutBinding.inflateVoiceView(): VoiceKeyboardView =
     inflateStub(voiceViewStub, lazyHolderOrNull()?.voiceView, R.id.voice_view) { h, v -> h.voiceView = v }

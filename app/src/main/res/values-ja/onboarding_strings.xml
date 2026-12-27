@@ -43,7 +43,7 @@
     <string name="onboarding_step_complete_title">設定の準備ができました</string>
     <string name="onboarding_step_complete_subtitle">いつでも設定画面から「使用感のかんたん設定」をやり直せます。</string>
 
-    <!-- Presets (no third-party proper nouns) -->
+    <!-- Input presets -->
     <string name="onboarding_preset_standard_title">スミレ標準（バランス）</string>
     <string name="onboarding_preset_standard_tag">おすすめ</string>
     <string name="onboarding_preset_standard_desc">迷ったらこれ。フリック＋トグル併用、候補1列、バイブONの扱いやすい基本構成。</string>
@@ -59,6 +59,29 @@
     <string name="onboarding_preset_live_fast_title">ライブ変換・サクサク型</string>
     <string name="onboarding_preset_live_fast_tag">高速入力</string>
     <string name="onboarding_preset_live_fast_desc">打つそばから自動で漢字変換。候補2列で一覧性を高め、変換キーを押す回数を減らします。</string>
+
+    <string name="onboarding_preset_romaji_number_title">ローマ字＋数字行</string>
+    <string name="onboarding_preset_romaji_number_tag">数字入力</string>
+    <string name="onboarding_preset_romaji_number_desc">日本語も英字もフル配列。日付や番号を、配列を切り替えずに入力できます。</string>
+    <string name="onboarding_preset_cursor_kana_title">左右カーソル</string>
+    <string name="onboarding_preset_cursor_kana_tag">編集</string>
+    <string name="onboarding_preset_cursor_kana_desc">かなの左右に移動キーを配置。連打で「あ→い→う」と文字を送れます。</string>
+    <string name="onboarding_preset_emoji_flick_title">絵文字と全角空白</string>
+    <string name="onboarding_preset_emoji_flick_tag">会話</string>
+    <string name="onboarding_preset_emoji_flick_desc">絵文字と顔文字を候補に表示。未入力時は空白をタップで半角、左フリックで全角に。</string>
+    <string name="onboarding_preset_reading_flick_title">読みを残すフリック</string>
+    <string name="onboarding_preset_reading_flick_tag">手動変換</string>
+    <string name="onboarding_preset_reading_flick_desc">候補を送っても、確定するまで入力欄に読みを残します。ライブ変換と文節分割はオフ。</string>
+    <string name="onboarding_preset_azookey_title">azooKey風</string>
+    <string name="onboarding_preset_azookey_tag">ライブ変換</string>
+    <string name="onboarding_preset_azookey_desc">左のキーで数字・英字・かなを切り替え。1文字目から変換し、定型文やマクロを候補欄に表示します。</string>
+    <string name="onboarding_highlight_number_row">数字行を常時表示</string>
+    <string name="onboarding_highlight_arrows">左右の矢印</string>
+    <string name="onboarding_highlight_wide_space">左で全角空白</string>
+    <string name="onboarding_highlight_mode_keys">数字・英字・かな</string>
+    <string name="onboarding_input_styles_heading">操作で選ぶ</string>
+    <string name="onboarding_input_styles_note">この5種類は辞書・高さ・音・振動を引き継ぎます。</string>
+    <string name="onboarding_shortcuts_first">定型文・マクロ・絵文字を先頭に表示</string>
 
     <string name="onboarding_preset_custom_title">カスタム設定</string>
     <string name="onboarding_preset_custom_tag">カスタム</string>

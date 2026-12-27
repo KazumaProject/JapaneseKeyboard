@@ -128,6 +128,32 @@ public class ShortcutAdapterActiveStateTest {
     }
 
     @Test
+    public void menuClickAndActiveUpdatesStaySeparateFromTheFirstShortcut() {
+        Fixture fixture = new Fixture(ShortcutType.KEYBOARD_LAYOUT_EDIT);
+        List<View> menuClicks = new ArrayList<>();
+        fixture.adapter.setOnShortcutMenuClickListener(view -> {
+            menuClicks.add(view);
+            return Unit.INSTANCE;
+        });
+        fixture.recyclerView.scrollToPosition(0);
+        fixture.layout();
+        assertEquals(2, fixture.adapter.getItemCount());
+        View menu = fixture.recyclerView.findViewHolderForAdapterPosition(0).itemView;
+        menu.performClick();
+        assertEquals(Collections.singletonList(menu), menuClicks);
+        assertTrue(fixture.clicked.isEmpty());
+
+        fixture.activate();
+        fixture.layout();
+        ShortcutAdapter.ViewHolder favorite =
+                (ShortcutAdapter.ViewHolder) fixture.recyclerView.findViewHolderForAdapterPosition(1);
+        assertEquals(fixture.type.getActiveIconResId().intValue(), resourceId(favorite.getImageView().getDrawable()));
+        favorite.itemView.performClick();
+        assertEquals(Collections.singletonList(fixture.type), fixture.clicked);
+        assertEquals(1, menuClicks.size());
+    }
+
+    @Test
     public void activeUpdateDuringHeldTouchKeepsClick() {
         for (ShortcutType type : Arrays.asList(ShortcutType.KEYBOARD_LAYOUT_EDIT, ShortcutType.CLIP_BOARD)) {
             Fixture fixture = new Fixture(type);

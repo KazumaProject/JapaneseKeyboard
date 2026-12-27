@@ -67,10 +67,12 @@ internal fun KeyboardPreviewTarget.isAvailable(order: List<KeyboardType>, layout
 
 internal fun keyboardSettingsDestination(type: KeyboardType): Int = when (type) {
     KeyboardType.TENKEY -> R.id.kanaPreferenceFragment
+    KeyboardType.ADAPTIVE_TENKEY -> R.id.fitTenkeyPreferenceFragment
     KeyboardType.GOJUON -> R.id.gojuonPreferenceFragment
     KeyboardType.SUMIRE -> R.id.sumirePreferenceFragment
     KeyboardType.QWERTY -> R.id.qwertyEnglishPreferenceFragment
     KeyboardType.ROMAJI -> R.id.qwertyRomajiPreferenceFragment
+    KeyboardType.ADAPTIVE_QWERTY -> R.id.fitQwertyPreferenceFragment
     KeyboardType.CUSTOM -> R.id.customKeyboardPreferenceFragment
     KeyboardType.SPLIT -> R.id.splitKeyboardPreferenceFragment
     KeyboardType.MORSE -> R.id.morsePreferenceFragment
