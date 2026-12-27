@@ -33,7 +33,9 @@ import com.kazumaproject.custom_keyboard.data.usesFlexiblePlacement
 import com.kazumaproject.custom_keyboard.data.withCanonicalFlexibleBounds
 import com.kazumaproject.custom_keyboard.view.TfbiFlickDirection
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CircularFlickMapping
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardInputModeState
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayoutWithInputMode
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.FlickMapping
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.FullKeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.KeyDefinition
@@ -437,8 +439,14 @@ class KeyboardRepository internal constructor(
 
     fun getLayouts(): Flow<List<CustomKeyboardLayout>> = dao.getLayoutsList()
 
+    fun getLayoutsWithInputModes(): Flow<List<CustomKeyboardLayoutWithInputMode>> =
+        dao.getLayoutsWithInputModes()
+
     suspend fun getLayoutsNotFlow(): List<CustomKeyboardLayout> =
         dao.getLayoutsListNotFlow()
+
+    suspend fun getLayoutsWithInputModesNotFlow(): List<CustomKeyboardLayoutWithInputMode> =
+        dao.getLayoutsWithInputModesNotFlow()
 
     suspend fun ensureStableIds() {
         val currentLayouts = dao.getLayoutsListNotFlow()
@@ -452,6 +460,22 @@ class KeyboardRepository internal constructor(
         ensureStableIds()
         return dao.getLayoutsListNotFlow()
     }
+
+    suspend fun getLayoutsWithInputModesNotFlowEnsuringStableIds(): List<CustomKeyboardLayoutWithInputMode> {
+        ensureStableIds()
+        return dao.getLayoutsWithInputModesNotFlow()
+    }
+
+    suspend fun updateLastRomajiMode(layoutId: Long, isRomaji: Boolean) {
+        dao.updateLastRomajiMode(layoutId, isRomaji)
+    }
+
+    suspend fun updateLastDirectMode(layoutId: Long, isDirectMode: Boolean) {
+        dao.updateLastDirectMode(layoutId, isDirectMode)
+    }
+
+    suspend fun getInputModeStateOneShot(layoutId: Long): CustomKeyboardInputModeState? =
+        dao.getInputModeStateOneShot(layoutId)
 
     suspend fun setCurrentLayoutUsageMode(
         layoutId: Long,

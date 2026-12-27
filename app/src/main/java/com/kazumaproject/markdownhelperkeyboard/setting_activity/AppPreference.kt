@@ -1240,6 +1240,7 @@ object AppPreference {
                 migrateGojuonKeyboardTypeIfNeeded(context)
                 migrateSumirePreferenceIfNeeded()
                 removeRetiredFlickPreferences()
+                removeRetiredCustomKeyboardInputModePreferences()
                 InkThemePreferences.restorePalette(preferences, startup = true)
                 initialized = true
                 initialization.complete(Unit)
@@ -3220,29 +3221,15 @@ object AppPreference {
             it.putString(LAST_USED_CUSTOM_KEYBOARD_STABLE_ID.first, value.orEmpty())
         }
 
-    fun saveCustomKeyboardLastDirectMode(key: String, value: Boolean) = preferences.edit {
-        it.putBoolean("$CUSTOM_KEYBOARD_LAST_DIRECT_MODE_PREFIX$key", value)
-    }
-
-    fun getCustomKeyboardLastDirectMode(key: String): Boolean? {
-        val preferenceKey = "$CUSTOM_KEYBOARD_LAST_DIRECT_MODE_PREFIX$key"
-        return if (preferences.contains(preferenceKey)) {
-            preferences.getBoolean(preferenceKey, false)
-        } else {
-            null
+    /** Remove retired per-layout SharedPreferences mode keys now owned by Room DB. */
+    private fun removeRetiredCustomKeyboardInputModePreferences() {
+        val retiredKeys = preferences.all.keys.filter { key ->
+            key.startsWith(CUSTOM_KEYBOARD_LAST_DIRECT_MODE_PREFIX) ||
+                key.startsWith(CUSTOM_KEYBOARD_LAST_ROMAJI_MODE_PREFIX)
         }
-    }
-
-    fun saveCustomKeyboardLastRomajiMode(key: String, value: Boolean) = preferences.edit {
-        it.putBoolean("$CUSTOM_KEYBOARD_LAST_ROMAJI_MODE_PREFIX$key", value)
-    }
-
-    fun getCustomKeyboardLastRomajiMode(key: String): Boolean? {
-        val preferenceKey = "$CUSTOM_KEYBOARD_LAST_ROMAJI_MODE_PREFIX$key"
-        return if (preferences.contains(preferenceKey)) {
-            preferences.getBoolean(preferenceKey, false)
-        } else {
-            null
+        if (retiredKeys.isEmpty()) return
+        preferences.edit { editor ->
+            retiredKeys.forEach(editor::remove)
         }
     }
 
@@ -5997,6 +5984,8 @@ object AppPreference {
         migrateLearningStrengthPreferenceIfNeeded(isFreshStore = false)
         CustomQwertyPopupPreferences.migrate(preferences)
         com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizePreferences.migrate(preferences)
+        removeRetiredFlickPreferences()
+        removeRetiredCustomKeyboardInputModePreferences()
         InkThemePreferences.restorePalette(preferences)
         return backup.shortcutIds
     }

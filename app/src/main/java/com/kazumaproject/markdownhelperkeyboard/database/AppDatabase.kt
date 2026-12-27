@@ -12,6 +12,7 @@ import com.kazumaproject.markdownhelperkeyboard.clicked_symbol.database.ClickedS
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryDao
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryItem
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ItemTypeConverter
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardInputModeState
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CircularFlickMapping
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.FlickMapping
@@ -66,6 +67,7 @@ import com.kazumaproject.markdownhelperkeyboard.zeroquery.custom.CustomZeroQuery
         ClickedSymbol::class,
         UserWord::class,
         CustomKeyboardLayout::class,
+        CustomKeyboardInputModeState::class,
         KeyDefinition::class,
         FlickMapping::class,
         CircularFlickMapping::class,
@@ -89,7 +91,7 @@ import com.kazumaproject.markdownhelperkeyboard.zeroquery.custom.CustomZeroQuery
         CustomZeroQueryEntry::class,
         TextMacro::class,
     ],
-    version = 57,
+    version = 58,
     exportSchema = false
 )
 @TypeConverters(
@@ -122,6 +124,22 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun textMacroDao(): TextMacroDao
 
     companion object {
+        val MIGRATION_57_58 = object : Migration(57, 58) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `custom_keyboard_input_modes` (
+                        `ownerLayoutId` INTEGER NOT NULL,
+                        `lastRomajiMode` INTEGER,
+                        `lastDirectMode` INTEGER,
+                        PRIMARY KEY(`ownerLayoutId`),
+                        FOREIGN KEY(`ownerLayoutId`) REFERENCES `keyboard_layouts`(`layoutId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         val MIGRATION_56_57 = object : Migration(56, 57) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `keyboard_layouts` ADD COLUMN `romajiMapId` INTEGER")

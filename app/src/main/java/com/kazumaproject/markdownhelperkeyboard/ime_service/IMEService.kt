@@ -297,7 +297,9 @@ import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateConf
 import com.kazumaproject.markdownhelperkeyboard.converter.date.DateCandidateComposer
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.UtilityCandidateProvider
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.UtilityTrigger
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardInputModeState
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayoutWithInputMode
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryBinaryReader
@@ -518,6 +520,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -4932,7 +4935,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ensureFloatingInputHostLayout(main)
         splitLoadingJob = scope.launch {
             try {
-                val layouts = withContext(Dispatchers.IO) { keyboardRepository.getLayoutsNotFlowEnsuringStableIds() }
+                val layoutsWithModes = withContext(Dispatchers.IO) {
+                    keyboardRepository.getLayoutsWithInputModesNotFlowEnsuringStableIds()
+                }
+                val layouts = layoutsWithModes.map { it.layout }
+                mergeCustomKeyboardInputModesSnapshot(layoutsWithModes)
                 customLayouts = layouts
                 val host = checkNotNull(window.window?.decorView) { "IME window is unavailable" }
                 val controller = SplitKeyboardController(main.root.context, host,
@@ -4998,9 +5005,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         forcedPasswordQwerty -> TenKeyQWERTYMode.TenKeyQWERTY
                         else -> splitMode(selection.type)
                     }
+                    val selectedCustomLayout = if (selection.type == KeyboardType.CUSTOM) {
+                        layouts.firstOrNull { it.stableId == selection.customStableId }
+                    } else {
+                        null
+                    }
+                    val initialCustomRomaji = selectedCustomLayout?.let {
+                        keyboardTrialTarget?.customRomajiMode ?: resolveInitialCustomKeyboardRomajiMode(it)
+                    } ?: false
+                    val initialCustomDirect = selectedCustomLayout?.let {
+                        keyboardTrialTarget?.customDirectMode ?: resolveInitialCustomKeyboardDirectMode(it)
+                    } ?: false
                     val state = SplitInputState(slot, selection, binding, adapter, initialMode,
                         initialInputMode, selection.type == KeyboardType.ROMAJI && initialInputMode == InputMode.ModeJapanese,
-                        customMode = initialInputMode.toSumireKeyboardInputMode())
+                        customMode = initialInputMode.toSumireKeyboardInputMode(),
+                        customRomaji = initialCustomRomaji,
+                        customDirect = initialCustomDirect)
                     splitInputs[slot] = state
                     activateSplitInput(slot)
                     configureFloatingTenKeyView(binding)
@@ -5021,17 +5041,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         forcedPasswordQwerty -> Unit
                         selection.type == KeyboardType.SUMIRE -> setSumireLayoutTo(binding.customLayoutFloating)
                         selection.type == KeyboardType.CUSTOM -> {
-                            val selected = layouts.first { it.stableId == selection.customStableId }
+                            val selected = selectedCustomLayout ?: layouts.first { it.stableId == selection.customStableId }
                             val layout = withContext(Dispatchers.IO) {
                                 keyboardRepository.convertLayout(keyboardRepository.getFullLayout(selected.layoutId).first())
                             }
                             minimumWidthDp = (layout.columnCount * 24).coerceAtLeast(160)
                             minimumHeightDp = (layout.rowCount * 32).coerceAtLeast(180)
                             activateSplitInput(slot)
-                            state.customRomaji = resolveInitialCustomKeyboardRomajiMode(selected.layoutId, selected.stableId, layout.isRomaji)
-                            state.customDirect = resolveInitialCustomKeyboardDirectMode(selected.layoutId, selected.stableId, layout.isDirectMode)
-                            isCustomLayoutRomajiMode = state.customRomaji
-                            isCustomLayoutDirectMode = state.customDirect
                             setKeyboardWithDeleteKeyFlickPreferences(
                                 binding.customLayoutFloating,
                                 layout,
@@ -5797,13 +5813,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             goToNextPageForFloatingCandidate()
         }
         ioScope.launch {
-            val initialCustomLayouts = keyboardRepository.getLayoutsNotFlowEnsuringStableIds()
+            val initialCustomLayoutsWithModes =
+                keyboardRepository.getLayoutsWithInputModesNotFlowEnsuringStableIds()
+            val initialCustomLayouts = initialCustomLayoutsWithModes.map { it.layout }
             withContext(Dispatchers.Main) {
-                customLayouts = initialCustomLayouts
-                currentCustomKeyboardStableId = customLayouts
-                    .getOrNull(currentCustomKeyboardPosition)
-                    ?.stableId
-                    ?.takeIf { it.isNotBlank() }
+                if (customLayouts.isEmpty()) {
+                    mergeCustomKeyboardInputModesSnapshot(initialCustomLayoutsWithModes)
+                    customLayouts = initialCustomLayouts
+                    currentCustomKeyboardStableId = customLayouts
+                        .getOrNull(currentCustomKeyboardPosition)
+                        ?.stableId
+                        ?.takeIf { it.isNotBlank() }
+                }
             }
             shortCurRepository.initDefaultShortcutsIfNeeded()
             physicalKeyboardShortcutRepository.ensureDefaultShortcuts()
@@ -9718,7 +9739,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearZeroQueryAllState(refresh = false)
         stopAllOngoingKeyLongPresses()
         disableKeyboardLayoutEditMode()
-        persistCurrentCustomKeyboardInputModeIfEnabled()
         persistCurrentTenkeyOrSumireInputModeIfEnabled()
         isInputViewActive = false
         qwertyGlideInputCoordinator?.cancelPending()
@@ -10310,6 +10330,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         customRomajiScreenConverter = null
         romajiMapSnapshotsById = emptyMap()
         romajiEnginesByMapId = emptyMap()
+        clearCustomKeyboardInputModePersistenceState()
         sumireInputKeyType = null
         sumireInputKeyLayoutType = null
         sumireInputStyle = null
@@ -16769,24 +16790,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 ) {
                     return@withContext
                 }
-                isCustomLayoutRomajiMode = keyboardTrialTarget?.customRomajiMode ?: resolveInitialCustomKeyboardRomajiMode(
-                    layoutId = id,
-                    stableId = expectedStableId,
-                    defaultValue = finalLayout.isRomaji
-                )
-                isCustomLayoutDirectMode = keyboardTrialTarget?.customDirectMode ?: resolveInitialCustomKeyboardDirectMode(
-                    layoutId = id,
-                    stableId = expectedStableId,
-                    defaultValue = finalLayout.isDirectMode
-                )
-                customKeyboardShiftState = CustomKeyboardShiftState.OFF
                 setKeyboardWithDeleteKeyFlickPreferences(
                     flickView,
                     finalLayout,
                     isUserDefinedCustomLayout = true
                 )
                 syncCustomKeyboardTogglePresentation(flickView)
-                refreshBaselineInputBehaviorForCurrentKeyboard("custom layout input mode loaded")
+                refreshBaselineInputBehaviorForCurrentKeyboard("custom layout rendered")
                 publishKeyboardPreviewSelection(KeyboardType.CUSTOM, layout)
             }
         }
@@ -21512,41 +21522,200 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val isCustomLayoutCapLock: Boolean
         get() = customKeyboardShiftState == CustomKeyboardShiftState.LOCKED
 
-    private fun customKeyboardInputModePersistenceKey(layoutId: Long, stableId: String): String {
-        return stableId.takeIf { it.isNotBlank() } ?: layoutId.toString()
+    private enum class CustomKeyboardModeField {
+        ROMAJI,
+        DIRECT,
     }
 
-    private fun resolveInitialCustomKeyboardDirectMode(
-        layoutId: Long,
-        stableId: String,
-        defaultValue: Boolean
-    ): Boolean = com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardRestartPresentation.customDirect(
-        layoutId, stableId, defaultValue,
+    private data class PendingCustomKeyboardModeWrite(
+        val layoutId: Long,
+        val field: CustomKeyboardModeField,
+        val value: Boolean,
+        val token: Long,
     )
 
-    private fun resolveInitialCustomKeyboardRomajiMode(
-        layoutId: Long,
-        stableId: String,
-        defaultValue: Boolean
-    ): Boolean = com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardRestartPresentation.customRomaji(
-        layoutId, stableId, defaultValue,
-    )
+    private var customKeyboardInputModesByLayoutId: Map<Long, CustomKeyboardInputModeState> = emptyMap()
+    private val customKeyboardModeWriteLock = Any()
+    private val pendingCustomKeyboardModeWrites = ArrayDeque<PendingCustomKeyboardModeWrite>()
+    private val pendingCustomKeyboardModeWriteTokens = mutableMapOf<Long, Long>()
+    private var customKeyboardModeWriteSequence = 0L
+    private var customKeyboardInputModePersistJob: Job? = null
 
-    private fun persistCurrentCustomKeyboardInputModeIfEnabled() {
-        if (keyboardTrialTarget != null) return
-        if (appPreference.remember_custom_keyboard_input_mode_preference != true) {
-            return
+    internal fun clearCustomKeyboardInputModePersistenceState() {
+        customKeyboardInputModePersistJob?.cancel()
+        customKeyboardInputModePersistJob = null
+        synchronized(customKeyboardModeWriteLock) {
+            pendingCustomKeyboardModeWrites.clear()
         }
-        if (qwertyMode.value != TenKeyQWERTYMode.Custom) {
-            return
+        pendingCustomKeyboardModeWriteTokens.clear()
+        customKeyboardInputModesByLayoutId = emptyMap()
+    }
+
+    private fun mergeCustomKeyboardInputModesSnapshot(
+        items: List<CustomKeyboardLayoutWithInputMode>
+    ) {
+        val next = LinkedHashMap<Long, CustomKeyboardInputModeState>(items.size)
+        for (item in items) {
+            val layoutId = item.layout.layoutId
+            val existing = customKeyboardInputModesByLayoutId[layoutId]
+            if (pendingCustomKeyboardModeWriteTokens.containsKey(layoutId) && existing != null) {
+                next[layoutId] = existing
+            } else if (item.savedRomajiMode != null || item.savedDirectMode != null) {
+                next[layoutId] = CustomKeyboardInputModeState(
+                    ownerLayoutId = layoutId,
+                    lastRomajiMode = item.savedRomajiMode,
+                    lastDirectMode = item.savedDirectMode
+                )
+            }
         }
-        val layout = selectedCustomKeyboardLayoutOrNull() ?: return
-        val key = customKeyboardInputModePersistenceKey(
-            layoutId = layout.layoutId,
-            stableId = layout.stableId
+        customKeyboardInputModesByLayoutId = next
+    }
+
+    private fun resolveInitialCustomKeyboardDirectMode(layout: CustomKeyboardLayout): Boolean =
+        com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardRestartPresentation.customDirect(
+            default = layout.isDirectMode,
+            saved = customKeyboardInputModesByLayoutId[layout.layoutId]?.lastDirectMode,
         )
-        appPreference.saveCustomKeyboardLastDirectMode(key, isCustomLayoutDirectMode)
-        appPreference.saveCustomKeyboardLastRomajiMode(key, isCustomLayoutRomajiMode)
+
+    private fun resolveInitialCustomKeyboardRomajiMode(layout: CustomKeyboardLayout): Boolean =
+        com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardRestartPresentation.customRomaji(
+            default = layout.isRomaji,
+            saved = customKeyboardInputModesByLayoutId[layout.layoutId]?.lastRomajiMode,
+        )
+
+    private fun applyInitialCustomKeyboardInputModes(layout: CustomKeyboardLayout) {
+        isCustomLayoutRomajiMode = keyboardTrialTarget?.customRomajiMode
+            ?: resolveInitialCustomKeyboardRomajiMode(layout)
+        isCustomLayoutDirectMode = keyboardTrialTarget?.customDirectMode
+            ?: resolveInitialCustomKeyboardDirectMode(layout)
+        customKeyboardShiftState = CustomKeyboardShiftState.OFF
+    }
+
+    private fun persistCustomKeyboardModeToggleIfEnabled(
+        field: CustomKeyboardModeField,
+        value: Boolean
+    ) {
+        if (keyboardTrialTarget != null) return
+        if (appPreference.remember_custom_keyboard_input_mode_preference != true) return
+        if (qwertyMode.value != TenKeyQWERTYMode.Custom) return
+        val layout = activeCustomKeyboardLayoutOrNull() ?: return
+        val layoutId = layout.layoutId
+        if (layoutId <= 0L) return
+
+        val existing = customKeyboardInputModesByLayoutId[layoutId]
+        val updated = when (field) {
+            CustomKeyboardModeField.ROMAJI ->
+                existing?.copy(lastRomajiMode = value)
+                    ?: CustomKeyboardInputModeState(ownerLayoutId = layoutId, lastRomajiMode = value)
+            CustomKeyboardModeField.DIRECT ->
+                existing?.copy(lastDirectMode = value)
+                    ?: CustomKeyboardInputModeState(ownerLayoutId = layoutId, lastDirectMode = value)
+        }
+        customKeyboardInputModesByLayoutId = customKeyboardInputModesByLayoutId + (layoutId to updated)
+
+        val token = ++customKeyboardModeWriteSequence
+        pendingCustomKeyboardModeWriteTokens[layoutId] = token
+        val writeOp = PendingCustomKeyboardModeWrite(
+            layoutId = layoutId,
+            field = field,
+            value = value,
+            token = token
+        )
+        synchronized(customKeyboardModeWriteLock) {
+            pendingCustomKeyboardModeWrites.addLast(writeOp)
+            if (customKeyboardInputModePersistJob?.isActive != true) {
+                customKeyboardInputModePersistJob = ioScope.launch {
+                    drainPendingCustomKeyboardModeWrites()
+                }
+            }
+        }
+    }
+
+    private suspend fun drainPendingCustomKeyboardModeWrites() {
+        try {
+            while (true) {
+                val op = synchronized(customKeyboardModeWriteLock) {
+                    if (pendingCustomKeyboardModeWrites.isEmpty()) {
+                        customKeyboardInputModePersistJob = null
+                        return
+                    }
+                    pendingCustomKeyboardModeWrites.removeFirst()
+                }
+                try {
+                    when (op.field) {
+                        CustomKeyboardModeField.ROMAJI ->
+                            keyboardRepository.updateLastRomajiMode(op.layoutId, op.value)
+                        CustomKeyboardModeField.DIRECT ->
+                            keyboardRepository.updateLastDirectMode(op.layoutId, op.value)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.w(e, "Failed to persist custom keyboard mode layoutId=%s field=%s", op.layoutId, op.field)
+                } finally {
+                    withContext(Dispatchers.Main.immediate + NonCancellable) {
+                        if (pendingCustomKeyboardModeWriteTokens[op.layoutId] == op.token) {
+                            pendingCustomKeyboardModeWriteTokens.remove(op.layoutId)
+                        }
+                    }
+                }
+            }
+        } finally {
+            synchronized(customKeyboardModeWriteLock) {
+                if (pendingCustomKeyboardModeWrites.isEmpty()) {
+                    customKeyboardInputModePersistJob = null
+                }
+            }
+        }
+    }
+
+    private fun toggleCustomKeyboardDirectMode() {
+        isCustomLayoutDirectMode = !isCustomLayoutDirectMode
+        activeSplitSlot?.let(splitInputs::get)?.let { state ->
+            if (state.selection.type == KeyboardType.CUSTOM) {
+                state.customDirect = isCustomLayoutDirectMode
+            }
+        }
+        persistCustomKeyboardModeToggleIfEnabled(
+            field = CustomKeyboardModeField.DIRECT,
+            value = isCustomLayoutDirectMode
+        )
+        shortcutInputBehaviorOverride = null
+        baselineInputBehavior = resolveBaselineInputBehavior()
+        applyEffectiveInputBehavior("custom direct mode key")
+
+        if (splitController != null) scheduleSplitPresentation() else mainHandler.post {
+            getActiveKeyboardSurface()?.customLayout?.updateKeyIconByAction(
+                KeyAction.SwitchDirectMode,
+                if (isCustomLayoutDirectMode) com.kazumaproject.core.R.drawable.language_japanese_kana_right_24px
+                else com.kazumaproject.core.R.drawable.language_japanese_kana_left_24px
+            )
+        }
+    }
+
+    private fun toggleCustomKeyboardRomajiMode() {
+        finishActiveBunsetsuSessionForModeSwitch()
+        romajiConverter?.clear()
+        if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
+            finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+        }
+        isCustomLayoutRomajiMode = !isCustomLayoutRomajiMode
+        activeSplitSlot?.let(splitInputs::get)?.let { state ->
+            if (state.selection.type == KeyboardType.CUSTOM) {
+                state.customRomaji = isCustomLayoutRomajiMode
+            }
+        }
+        persistCustomKeyboardModeToggleIfEnabled(
+            field = CustomKeyboardModeField.ROMAJI,
+            value = isCustomLayoutRomajiMode
+        )
+        if (splitController != null) scheduleSplitPresentation() else mainHandler.post {
+            getActiveKeyboardSurface()?.customLayout?.updateKeyIconByAction(
+                KeyAction.SwitchRomajiEnglish,
+                if (isCustomLayoutRomajiMode) com.kazumaproject.core.R.drawable.language_japanese_kana_left_bold_24px
+                else com.kazumaproject.core.R.drawable.language_japanese_kana_right_bold_24px
+            )
+        }
     }
 
     private fun resolveCurrentRestartInputModePersistenceTarget(): KeyboardType? {
@@ -21706,13 +21875,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             isCustomLayoutRomajiMode
         ) {
             val nextRomajiMode = keyboardTrialTarget?.customRomajiMode
-                ?: runCatching {
-                    resolveInitialCustomKeyboardRomajiMode(
-                        layoutId = layout.layoutId,
-                        stableId = layout.stableId,
-                        defaultValue = layout.isRomaji
-                    )
-                }.getOrDefault(layout.isRomaji)
+                ?: resolveInitialCustomKeyboardRomajiMode(layout)
             if (!nextRomajiMode) {
                 flushCustomScreenComposition()
             }
@@ -21724,6 +21887,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         currentCustomKeyboardPosition = index
         currentCustomKeyboardStableId = layout.stableId.takeIf { it.isNotBlank() }
+        applyInitialCustomKeyboardInputModes(layout)
+        if (qwertyMode.value == TenKeyQWERTYMode.Custom && ::runtimeInputSharedPreferences.isInitialized) {
+            refreshBaselineInputBehaviorForCurrentKeyboard("custom layout selected")
+        }
         if (keyboardTrialTarget == null && shouldPersistCustomKeyboardSelection(
                 layout = layout,
                 rememberLast = appPreference.remember_last_custom_keyboard_preference == true,
@@ -21759,20 +21926,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     Timber.d("renderCustomKeyboardLayout: skip stale render id=$id stableId=$expectedStableId")
                     return@withContext
                 }
-                isCustomLayoutRomajiMode = keyboardTrialTarget?.customRomajiMode ?: resolveInitialCustomKeyboardRomajiMode(
-                    layoutId = id,
-                    stableId = expectedStableId,
-                    defaultValue = finalLayout.isRomaji
-                )
-                isCustomLayoutDirectMode = keyboardTrialTarget?.customDirectMode ?: resolveInitialCustomKeyboardDirectMode(
-                    layoutId = id,
-                    stableId = expectedStableId,
-                    defaultValue = finalLayout.isDirectMode
-                )
-                customKeyboardShiftState = CustomKeyboardShiftState.OFF
                 setCustomLayoutOnAvailableSurfaces(finalLayout)
                 syncCustomKeyboardTogglePresentationOnAvailableSurfaces()
-                refreshBaselineInputBehaviorForCurrentKeyboard("custom layout input mode loaded")
+                refreshBaselineInputBehaviorForCurrentKeyboard("custom layout rendered")
                 if (qwertyMode.value == TenKeyQWERTYMode.Custom) publishKeyboardPreviewSelection(KeyboardType.CUSTOM, layout)
             }
         }
@@ -21781,6 +21937,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun clearCurrentCustomKeyboardSelection() {
         currentCustomKeyboardPosition = 0
         currentCustomKeyboardStableId = null
+        isCustomLayoutRomajiMode = false
+        isCustomLayoutDirectMode = false
+        customKeyboardShiftState = CustomKeyboardShiftState.OFF
         customKeyboardRenderJob?.cancel()
         customKeyboardRenderJob = null
     }
@@ -21831,8 +21990,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     state.binding.keyboardViewFloating.setCurrentMode(state.inputMode)
                     state.binding.floatingSymbolKeyboard.isVisible = false
                     getFloatingKeyboardSurface(state.binding)?.let { renderKeyboardMode(it, state.mode, true) }
-                } else if (state.presentedMode == TenKeyQWERTYMode.Custom) {
-                    setCurrentCustomLayoutTo(state.binding.customLayoutFloating)
+                } else {
+                    newLayouts.firstOrNull { it.stableId == state.selection.customStableId }?.let { updatedLayout ->
+                        state.customRomaji = keyboardTrialTarget?.customRomajiMode
+                            ?: resolveInitialCustomKeyboardRomajiMode(updatedLayout)
+                        state.customDirect = keyboardTrialTarget?.customDirectMode
+                            ?: resolveInitialCustomKeyboardDirectMode(updatedLayout)
+                    }
+                    if (state.presentedMode == TenKeyQWERTYMode.Custom) {
+                        setCurrentCustomLayoutTo(state.binding.customLayoutFloating)
+                    }
                 }
             }
             activeSplitSlot = null
@@ -21883,12 +22050,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
+            applyInitialCustomKeyboardInputModes(selectedLayout)
             suggestionAdapter?.updateState(TenKeyQWERTYMode.Custom, customLayouts)
             refreshCandidateStripContent()
             renderCustomKeyboardLayout(selectedLayout)
             syncFloatingKeyboardContentForMode(qwertyMode.value)
             renderCurrentKeyboardStateOnActiveSurface()
             updateFloatingKeyboardSizeForMode(qwertyMode.value)
+            if (::runtimeInputSharedPreferences.isInitialized) {
+                refreshBaselineInputBehaviorForCurrentKeyboard("custom layouts changed")
+            }
         } else if (qwertyMode.value == TenKeyQWERTYMode.Number && currentInputType in numberTypes) {
             showNumberKeyboardForCurrentInputType()
         }
@@ -22895,36 +23066,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
 
                     KeyAction.SwitchDirectMode -> {
-                        isCustomLayoutDirectMode = !isCustomLayoutDirectMode
-                        persistCurrentCustomKeyboardInputModeIfEnabled()
-                        shortcutInputBehaviorOverride = null
-                        baselineInputBehavior = resolveBaselineInputBehavior()
-                        applyEffectiveInputBehavior("custom direct mode key")
-
-                        if (splitController != null) scheduleSplitPresentation() else Handler(mainLooper).post {
-                            getActiveKeyboardSurface()?.customLayout?.updateKeyIconByAction(
-                                KeyAction.SwitchDirectMode,
-                                if (isCustomLayoutDirectMode) com.kazumaproject.core.R.drawable.language_japanese_kana_right_24px
-                                else com.kazumaproject.core.R.drawable.language_japanese_kana_left_24px
-                            )
-                        }
+                        toggleCustomKeyboardDirectMode()
                     }
 
                     KeyAction.SwitchRomajiEnglish -> {
-                        finishActiveBunsetsuSessionForModeSwitch()
-                        romajiConverter?.clear()
-                        if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
-                            finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
-                        }
-                        isCustomLayoutRomajiMode = !isCustomLayoutRomajiMode
-                        persistCurrentCustomKeyboardInputModeIfEnabled()
-                        if (splitController != null) scheduleSplitPresentation() else Handler(mainLooper).post {
-                            getActiveKeyboardSurface()?.customLayout?.updateKeyIconByAction(
-                                KeyAction.SwitchRomajiEnglish,
-                                if (isCustomLayoutRomajiMode) com.kazumaproject.core.R.drawable.language_japanese_kana_left_bold_24px
-                                else com.kazumaproject.core.R.drawable.language_japanese_kana_right_bold_24px
-                            )
-                        }
+                        toggleCustomKeyboardRomajiMode()
                     }
 
                     KeyAction.CapLockKey -> {
@@ -23359,19 +23505,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
 
                     KeyAction.SwitchDirectMode -> {
-                        isCustomLayoutDirectMode = !isCustomLayoutDirectMode
-                        persistCurrentCustomKeyboardInputModeIfEnabled()
-                        shortcutInputBehaviorOverride = null
-                        baselineInputBehavior = resolveBaselineInputBehavior()
-                        applyEffectiveInputBehavior("custom direct mode key")
-
-                        if (splitController != null) scheduleSplitPresentation() else Handler(mainLooper).post {
-                            getActiveKeyboardSurface()?.customLayout?.updateKeyIconByAction(
-                                KeyAction.SwitchDirectMode,
-                                if (isCustomLayoutDirectMode) com.kazumaproject.core.R.drawable.language_japanese_kana_right_24px
-                                else com.kazumaproject.core.R.drawable.language_japanese_kana_left_24px
-                            )
-                        }
+                        toggleCustomKeyboardDirectMode()
                     }
 
                     KeyAction.CapLockKey -> {
@@ -23379,20 +23513,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
 
                     KeyAction.SwitchRomajiEnglish -> {
-                        finishActiveBunsetsuSessionForModeSwitch()
-                        romajiConverter?.clear()
-                        if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
-                            finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
-                        }
-                        isCustomLayoutRomajiMode = !isCustomLayoutRomajiMode
-                        persistCurrentCustomKeyboardInputModeIfEnabled()
-                        if (splitController != null) scheduleSplitPresentation() else Handler(mainLooper).post {
-                            getActiveKeyboardSurface()?.customLayout?.updateKeyIconByAction(
-                                KeyAction.SwitchRomajiEnglish,
-                                if (isCustomLayoutRomajiMode) com.kazumaproject.core.R.drawable.language_japanese_kana_left_bold_24px
-                                else com.kazumaproject.core.R.drawable.language_japanese_kana_right_bold_24px
-                            )
-                        }
+                        toggleCustomKeyboardRomajiMode()
                     }
 
                     KeyAction.MoveCustomKeyboardTab -> {
@@ -27038,14 +27159,65 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         launch {
-            keyboardRepository.getLayouts().distinctUntilChanged().collectLatest { layouts ->
-                val normalizedLayouts = if (layouts.any { it.stableId.isBlank() }) {
+            var previousLayouts: List<CustomKeyboardLayout>? = null
+            keyboardRepository.getLayoutsWithInputModes().distinctUntilChanged().collectLatest { items ->
+                val normalizedItems = if (items.any { it.layout.stableId.isBlank() }) {
                     keyboardRepository.ensureStableIds()
-                    keyboardRepository.getLayoutsNotFlow()
+                    keyboardRepository.getLayoutsWithInputModesNotFlow()
                 } else {
-                    layouts
+                    items
                 }
-                onCustomKeyboardLayoutsChanged(normalizedLayouts)
+                val normalizedLayouts = normalizedItems.map { it.layout }
+                mergeCustomKeyboardInputModesSnapshot(normalizedItems)
+                if (previousLayouts != normalizedLayouts) {
+                    previousLayouts = normalizedLayouts
+                    onCustomKeyboardLayoutsChanged(normalizedLayouts)
+                } else if (splitController != null) {
+                    var anyChanged = false
+                    splitInputs.values
+                        .filter { it.selection.type == KeyboardType.CUSTOM }
+                        .forEach { state ->
+                            val layout = customLayouts.firstOrNull { it.stableId == state.selection.customStableId }
+                                ?: return@forEach
+                            if (pendingCustomKeyboardModeWriteTokens.containsKey(layout.layoutId)) {
+                                return@forEach
+                            }
+                            val resolvedRomaji = keyboardTrialTarget?.customRomajiMode
+                                ?: resolveInitialCustomKeyboardRomajiMode(layout)
+                            val resolvedDirect = keyboardTrialTarget?.customDirectMode
+                                ?: resolveInitialCustomKeyboardDirectMode(layout)
+                            if (resolvedRomaji != state.customRomaji || resolvedDirect != state.customDirect) {
+                                state.customRomaji = resolvedRomaji
+                                state.customDirect = resolvedDirect
+                                if (activeSplitSlot == state.slot) {
+                                    isCustomLayoutRomajiMode = resolvedRomaji
+                                    isCustomLayoutDirectMode = resolvedDirect
+                                }
+                                anyChanged = true
+                            }
+                        }
+                    if (anyChanged) {
+                        scheduleSplitPresentation()
+                        refreshBaselineInputBehaviorForCurrentKeyboard("split custom input mode synced")
+                    }
+                } else if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
+                    selectedCustomKeyboardLayoutOrNull()?.let { selected ->
+                        if (!pendingCustomKeyboardModeWriteTokens.containsKey(selected.layoutId)) {
+                            val resolvedRomaji = keyboardTrialTarget?.customRomajiMode
+                                ?: resolveInitialCustomKeyboardRomajiMode(selected)
+                            val resolvedDirect = keyboardTrialTarget?.customDirectMode
+                                ?: resolveInitialCustomKeyboardDirectMode(selected)
+                            if (resolvedRomaji != isCustomLayoutRomajiMode ||
+                                resolvedDirect != isCustomLayoutDirectMode
+                            ) {
+                                isCustomLayoutRomajiMode = resolvedRomaji
+                                isCustomLayoutDirectMode = resolvedDirect
+                                syncCustomKeyboardTogglePresentationOnAvailableSurfaces()
+                                refreshBaselineInputBehaviorForCurrentKeyboard("custom layout input mode synced")
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -37204,6 +37376,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suggestionClickNum = 0
         currentCustomKeyboardPosition = 0
         currentCustomKeyboardStableId = null
+        isCustomLayoutRomajiMode = false
+        isCustomLayoutDirectMode = false
+        customKeyboardShiftState = CustomKeyboardShiftState.OFF
         filteredCandidateList = emptyList()
         isContinuousTapInputEnabled.set(false)
         leftCursorKeyLongKeyPressed.set(false)

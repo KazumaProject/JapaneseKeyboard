@@ -7,7 +7,9 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import com.kazumaproject.custom_keyboard.data.KeyboardLayoutUsageMode
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardInputModeState
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayoutWithInputMode
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CircularFlickMapping
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.FlickMapping
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.FullKeyboardLayout
@@ -28,6 +30,61 @@ interface KeyboardLayoutDao {
     // ★変更
     @Query("SELECT * FROM keyboard_layouts ORDER BY sortOrder DESC, createdAt DESC")
     suspend fun getLayoutsListNotFlow(): List<CustomKeyboardLayout>
+
+    @Query(
+        """
+        SELECT l.*, m.lastRomajiMode AS savedRomajiMode, m.lastDirectMode AS savedDirectMode
+        FROM keyboard_layouts l
+        LEFT JOIN custom_keyboard_input_modes m ON l.layoutId = m.ownerLayoutId
+        ORDER BY l.sortOrder DESC, l.createdAt DESC
+        """
+    )
+    fun getLayoutsWithInputModes(): Flow<List<CustomKeyboardLayoutWithInputMode>>
+
+    @Query(
+        """
+        SELECT l.*, m.lastRomajiMode AS savedRomajiMode, m.lastDirectMode AS savedDirectMode
+        FROM keyboard_layouts l
+        LEFT JOIN custom_keyboard_input_modes m ON l.layoutId = m.ownerLayoutId
+        ORDER BY l.sortOrder DESC, l.createdAt DESC
+        """
+    )
+    suspend fun getLayoutsWithInputModesNotFlow(): List<CustomKeyboardLayoutWithInputMode>
+
+    @Query("SELECT * FROM custom_keyboard_input_modes WHERE ownerLayoutId = :layoutId LIMIT 1")
+    suspend fun getInputModeStateOneShot(layoutId: Long): CustomKeyboardInputModeState?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertInputModeState(state: CustomKeyboardInputModeState)
+
+    @Query("DELETE FROM custom_keyboard_input_modes WHERE ownerLayoutId = :layoutId")
+    suspend fun deleteInputModeStateForLayout(layoutId: Long)
+
+    @Transaction
+    suspend fun updateLastRomajiMode(layoutId: Long, isRomaji: Boolean) {
+        if (getLayoutName(layoutId) == null) return
+        val current = getInputModeStateOneShot(layoutId)
+        upsertInputModeState(
+            current?.copy(lastRomajiMode = isRomaji)
+                ?: CustomKeyboardInputModeState(
+                    ownerLayoutId = layoutId,
+                    lastRomajiMode = isRomaji
+                )
+        )
+    }
+
+    @Transaction
+    suspend fun updateLastDirectMode(layoutId: Long, isDirectMode: Boolean) {
+        if (getLayoutName(layoutId) == null) return
+        val current = getInputModeStateOneShot(layoutId)
+        upsertInputModeState(
+            current?.copy(lastDirectMode = isDirectMode)
+                ?: CustomKeyboardInputModeState(
+                    ownerLayoutId = layoutId,
+                    lastDirectMode = isDirectMode
+                )
+        )
+    }
 
     @Transaction
     @Query("SELECT * FROM keyboard_layouts WHERE layoutId = :id")
@@ -64,6 +121,9 @@ interface KeyboardLayoutDao {
         //    layoutId / stableId / createdAt / sortOrder は呼び出し側 (Repository) が
         //    既存値で埋めているはずだが、念のためここでも layoutId は維持される。
         updateLayout(layout)
+        // エディタで設定を保存した時点で、過去のトグル復元値はリセットして
+        // レイアウト定義上の isRomaji / isDirectMode を正とする。
+        deleteInputModeStateForLayout(layout.layoutId)
 
         // 2) 子要素を全て layoutId 単位で削除する。
         //    flick 系 → keys → spacers の順序は依存関係に合わせる。
