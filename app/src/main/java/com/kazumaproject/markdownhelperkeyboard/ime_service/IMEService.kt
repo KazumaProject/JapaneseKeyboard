@@ -43039,13 +43039,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun finishInputEnterKey(liveText: String?) {
-        val reading = inputString.value
-        val committedText = liveText ?: reading
+        val committedText = inputString.value
         val tail = stringInTail.get()
         val hadTail = tail.isNotEmpty()
         val pendingDeferred = deferredLiveComposingInput != null &&
-            deferredLiveComposingInput == reading &&
-            reading.isNotEmpty()
+            deferredLiveComposingInput == committedText &&
+            committedText.isNotEmpty()
         val pendingUnwrittenTail = pendingTailPromotionAfterCommit &&
             committedText.isEmpty() &&
             tail.isNotEmpty()
@@ -43058,32 +43057,34 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // The previous editor acknowledgement can arrive after the first character of the next
         // reading. Ignore only a collapsed selection at this commit's end, never a cursor move.
         val written = cursorWrittenComposing
+        // A quick Enter can precede the first composing callback. In that case the last
+        // reported collapsed caret is still the insertion point for this reading.
         val composingStart = cursorNativeComposingRange?.first ?: written?.start
-        val liveDisplay = liveConversionDisplay?.takeIf { it.reading == reading }
+            ?: cursorNativeSelectionStart.takeIf { it >= 0 && it == cursorNativeSelectionEnd }
+        val liveDisplay = liveConversionDisplay?.takeIf { it.reading == committedText }
         val finishingReading = currentInputModeForSession == InputMode.ModeJapanese &&
             !pendingDeferred && !isHenkan.get() && composingStart != null &&
-            written?.text == reading && written.caretOffset == reading.length
+            written?.text == committedText && written.caretOffset == committedText.length
         val protectEnter = !hadTail && (finishingReading || liveText != null ||
             (liveDisplay != null && isLiveConversionEnable == true && !isHenkan.get() && isNazunaRerankerActive()))
         if (protectEnter) {
-            val start = composingStart ?: cursorNativeSelectionStart.takeIf { it >= 0 }
-            val length = liveText?.length ?: liveDisplay?.text?.length ?: reading.length
+            val length = liveText?.length ?: liveDisplay?.text?.length ?: committedText.length
             armStaleCommitSelectionSuppression(
-                minPostComposingStart = start?.plus(length),
+                minPostComposingStart = composingStart?.plus(length),
                 requireMatchingCaret = true,
             )
         }
         clearPreeditAndConversionState()
-        val finished = if (pendingDeferred || pendingUnwrittenTail || liveText != null) {
-            commitText(committedText + tail, 1)
-        } else {
-            finishComposingText()
+        val finished = when {
+            liveText != null -> commitText(liveText + tail, 1)
+            pendingDeferred || pendingUnwrittenTail -> commitText(committedText + tail, 1)
+            else -> finishComposingText()
         }
         if (!finished) {
             if (protectEnter) clearStaleCommitSelectionSuppression()
             clearZeroQueryRetentionGrace()
         } else if (committedText.isNotEmpty()) {
-            notifyAdaptiveReadingCommitted(rawReading = reading, intendedReading = reading)
+            notifyAdaptiveReadingCommitted(rawReading = committedText, intendedReading = committedText)
         }
         clearSuggestionStateAfterCommit()
         resetFlagsEnterKeyNotHenkan()
