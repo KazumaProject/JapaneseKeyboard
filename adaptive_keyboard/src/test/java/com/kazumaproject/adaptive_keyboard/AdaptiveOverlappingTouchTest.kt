@@ -1,5 +1,6 @@
 package com.kazumaproject.adaptive_keyboard
 
+import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
@@ -8,9 +9,11 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
+import com.kazumaproject.core.domain.flick.FlickTextPreviewEvent
 import com.kazumaproject.core.domain.flick.MutableRuntimeGestureSettingsSource
 import com.kazumaproject.core.domain.key.Key
 import com.kazumaproject.core.domain.listener.FlickListener
+import com.kazumaproject.core.domain.listener.LongPressListener
 import com.kazumaproject.core.domain.listener.QWERTYKeyListener
 import com.kazumaproject.core.domain.qwerty.QWERTYKey
 import com.kazumaproject.core.domain.state.GestureType
@@ -20,7 +23,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -28,6 +33,7 @@ class AdaptiveOverlappingTouchTest {
     private val now = SystemClock.uptimeMillis()
     private val qwertyProfile = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.QWERTY).first()
     private val released = mutableListOf<QWERTYKey>()
+    private val held = mutableListOf<QWERTYKey>()
     private val text = StringBuilder()
 
     private fun View.touch(action: Int, vararg pointers: Pair<Int, AdaptiveKeySpec>, index: Int = 0) {
@@ -59,7 +65,7 @@ class AdaptiveOverlappingTouchTest {
         layout(0, 0, 600, 320)
         setOnQWERTYKeyListener(object : QWERTYKeyListener {
             override fun onPressedQWERTYKey(qwertyKey: QWERTYKey) = Unit
-            override fun onLongPressQWERTYKey(qwertyKey: QWERTYKey) = Unit
+            override fun onLongPressQWERTYKey(qwertyKey: QWERTYKey) { held += qwertyKey }
             override fun onFlickUPQWERTYKey(qwertyKey: QWERTYKey, tap: Char?, variations: List<Char>?) = Unit
             override fun onFlickDownQWERTYKey(qwertyKey: QWERTYKey, character: Char) = Unit
             override fun onReleasedQWERTYKey(qwertyKey: QWERTYKey, tap: Char?, variations: List<Char>?) {
@@ -67,6 +73,113 @@ class AdaptiveOverlappingTouchTest {
                 if (tap != null) text.append(tap)
             }
         })
+    }
+
+    private fun View.hold(key: AdaptiveKeySpec) {
+        val finger = 4 to key
+        touch(MotionEvent.ACTION_DOWN, finger)
+        shadowOf(Looper.getMainLooper()).idleFor(150, TimeUnit.MILLISECONDS)
+        touch(MotionEvent.ACTION_UP, finger)
+    }
+
+    @Test
+    fun qwertyOnlyConsumesLongPressesWithAnAction() {
+        with(qwerty()) {
+            bindRuntimeGestureSettings(MutableRuntimeGestureSettingsSource().apply {
+                update(longPressTimeoutMillis = 100)
+            })
+            hold(qwertyProfile.keyById(AdaptivePresets.KEY_ID_SYM)!!)
+            hold(qwertyProfile.keyById(AdaptivePresets.KEY_ID_ENTER)!!)
+            hold(qwertyProfile.keyById(AdaptivePresets.KEY_ID_SPACE)!!)
+            hold(qwertyProfile.keyById(AdaptivePresets.KEY_ID_DELETE)!!)
+            hold(qwertyProfile.keyById(AdaptivePresets.KEY_ID_GLOBE)!!)
+        }
+        assertEquals(
+            listOf(QWERTYKey.QWERTYKeySwitchMode, QWERTYKey.QWERTYKeyReturn, QWERTYKey.QWERTYKeySpace),
+            released,
+        )
+        assertEquals(listOf(QWERTYKey.QWERTYKeyDelete, QWERTYKey.QWERTYKeySwitchDefaultLayout), held)
+    }
+
+    @Test
+    fun tenkeyOnlyConsumesLongPressesWithAnAction() {
+        val profile = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY).first()
+        val keys = AdaptivePresets.tenkeyLayout(profile.keys, useThreeStateKeyboard = false)
+        val taps = mutableListOf<Key>()
+        val longPresses = mutableListOf<Key>()
+        with(AdaptiveTenKeyView(RuntimeEnvironment.getApplication())) {
+            layout(0, 0, 600, 320)
+            keyAppearance = keyAppearance.copy(useThreeStateKeyboard = false)
+            bindRuntimeGestureSettings(MutableRuntimeGestureSettingsSource().apply {
+                update(longPressTimeoutMillis = 100)
+            })
+            setOnFlickListener(object : FlickListener {
+                override fun onFlick(gestureType: GestureType, key: Key, char: Char?) {
+                    if (gestureType == GestureType.Tap) taps += key
+                }
+            })
+            setOnLongPressListener(object : LongPressListener {
+                override fun onLongPress(key: Key) { longPresses += key }
+            })
+            fun hold(id: String) = hold(keys.single { it.id == id })
+            hold(AdaptivePresets.KEY_ID_NUMBER)
+            assertEquals(InputMode.ModeNumber, inputMode)
+            hold(AdaptivePresets.KEY_ID_MODE)
+            assertEquals(InputMode.ModeJapanese, inputMode)
+            hold(AdaptivePresets.KEY_ID_ENTER)
+            hold(AdaptivePresets.KEY_ID_SYM)
+            hold(AdaptivePresets.KEY_ID_PREV)
+            hold(AdaptivePresets.KEY_ID_CURSOR_LEFT)
+            hold(AdaptivePresets.KEY_ID_CURSOR_RIGHT)
+            hold(AdaptivePresets.KEY_ID_DELETE)
+            hold(AdaptivePresets.KEY_ID_SPACE)
+            hold(AdaptivePresets.KEY_ID_DAKUTEN)
+            showImeSwitchIcon = false
+            hold(AdaptivePresets.KEY_ID_DAKUTEN)
+        }
+        assertEquals(
+            listOf(Key.SideKeyNumberMode, Key.SideKeyInputMode, Key.SideKeyEnter,
+                Key.SideKeySymbol, Key.SideKeyPreviousChar, Key.KeyDakutenSmall),
+            taps,
+        )
+        assertEquals(
+            listOf(Key.SideKeyCursorLeft, Key.SideKeyCursorRight, Key.SideKeyDelete,
+                Key.SideKeySpace, Key.KeyDakutenSmall),
+            longPresses,
+        )
+    }
+
+    @Test
+    fun tenkeyShiftKeepsPreviewCaseThroughCommitPendingWithoutChangingRawInput() {
+        val key = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY).first().keyById("ka")!!
+        val selections = mutableListOf<String?>()
+        with(AdaptiveTenKeyView(RuntimeEnvironment.getApplication())) {
+            layout(0, 0, 600, 320)
+            inputMode = InputMode.ModeEnglish
+            setOnFlickTextPreviewListener { event ->
+                when (event) {
+                    is FlickTextPreviewEvent.Started -> selections += event.selection.text
+                    is FlickTextPreviewEvent.Changed -> selections += event.selection.text
+                    is FlickTextPreviewEvent.CommitPending -> selections += event.selection.text
+                    else -> Unit
+                }
+            }
+            setOnFlickListener(object : FlickListener {
+                override fun onFlick(gestureType: GestureType, key: Key, char: Char?) {
+                    if (char != null) text.append(char)
+                }
+            })
+            for (shift in listOf("⬆", "⇪", "⇧")) {
+                englishShiftLabel = shift
+                val left = 4 to key.copy(x = key.x - 0.15f)
+                touch(MotionEvent.ACTION_DOWN, 4 to key)
+                touch(MotionEvent.ACTION_MOVE, left)
+                touch(MotionEvent.ACTION_UP, left)
+            }
+        }
+        assertEquals(listOf("A", "B", "B", "A", "B", "B", "a", "b", "b"), selections)
+        // IMEService applies Shift to the raw character from the flick listener.
+        assertEquals("bbb", text.toString())
     }
 
     @Test

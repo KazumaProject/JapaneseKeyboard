@@ -210,7 +210,11 @@ class AdaptiveQwertyView @JvmOverloads constructor(
                     mainHandler.removeCallbacks(longPressRunnable)
                     activeGesture = gestureSettings.snapshot()
                     flickThresholdPx = FlickGestureMath.qwertyThresholdPx(activeGesture.flickSensitivity, touchSlop)
-                    mainHandler.postDelayed(longPressRunnable, activeGesture.longPressTimeoutMillis)
+                    // Only these keys have long-press actions on Fit. The ordinary QWERTY
+                    // space cursor gesture requires QWERTYKeyboardView.
+                    if (coreKey == QWERTYKey.QWERTYKeyDelete || coreKey == QWERTYKey.QWERTYKeySwitchDefaultLayout) {
+                        mainHandler.postDelayed(longPressRunnable, activeGesture.longPressTimeoutMillis)
+                    }
                 }
                 invalidate()
                 return true

@@ -211,7 +211,9 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
                         activeGesture.flickSensitivity, ViewConfiguration.get(context).scaledTouchSlop,
                     )
                     mainHandler.removeCallbacks(longPressRunnable)
-                    mainHandler.postDelayed(longPressRunnable, activeGesture.longPressTimeoutMillis)
+                    if (hasLongPressAction(coreKey)) {
+                        mainHandler.postDelayed(longPressRunnable, activeGesture.longPressTimeoutMillis)
+                    }
                 }
                 invalidate()
                 return true
@@ -261,6 +263,13 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun hasLongPressAction(key: Key): Boolean = when (key) {
+        Key.SideKeyDelete, Key.SideKeySpace, Key.SideKeyCursorLeft, Key.SideKeyCursorRight,
+        Key.SideKeyImeSwitch -> true
+        Key.KeyDakutenSmall -> showImeSwitchIcon
+        else -> false
     }
 
     private fun specialGesture(key: AdaptiveKeySpec, dx: Float, dy: Float): GestureType {
@@ -340,8 +349,9 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
 
             lastTypedCharForBoost = resolvedChar
 
+            // Match the preview to the Shift-adjusted character the IME will commit.
             previewEmitter.commit(
-                FlickTextSelection(resolvedChar.toString(), cls.direction != AdaptiveFlickDirection.TAP),
+                FlickTextSelection(displayChar(resolvedChar).toString(), cls.direction != AdaptiveFlickDirection.TAP),
             ) {
                 flickListener?.onFlick(gestureType, coreKey, resolvedChar)
             }
