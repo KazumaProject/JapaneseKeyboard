@@ -3504,6 +3504,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         romajiConverter?.clear()
         pendingLiteralRomajiAppend = null
         composingRomajiTracker.clear()
+        clearFunctionKeyConversionSource()
         latestBunsetsuConversionSnapshot = null
         latestChunkLatticeSnapshot = null
         bunsetsuPositionList = emptyList()
@@ -3656,7 +3657,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var physicalCandidateCompositionSession: PhysicalCandidateCompositionSession? = null
     private var physicalCandidateCompositionGeneration: Long = 0L
     private var pendingPhysicalCandidatePreviewGeneration: Long? = null
-    private var functionKeyConversionSource: String? = null
+    private data class FunctionKeyConversionSource(val input: String, val rawRomaji: String?)
+    private var functionKeyConversionSource: FunctionKeyConversionSource? = null
     private var suppressedSelectionCleanupCount = 0
     private var pendingOrphanFinishEcho: Pair<Int, Int>? = null
     private var preservePreEditOnNextSelectionUpdate: String? = null
@@ -13930,13 +13932,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         functionKeyConversionSource = null
     }
 
-    private fun getFunctionKeyConversionSource(insertString: String): String {
-        val currentSource = functionKeyConversionSource
-        if (currentSource != null) {
-            return currentSource
-        }
-        functionKeyConversionSource = insertString
-        return insertString
+    private fun getFunctionKeyConversionSource(insertString: String): FunctionKeyConversionSource {
+        // The first F6–F10 rewrite invalidates the live spans. Keep the original spelling
+        // together with its reading until the function key sequence ends.
+        return functionKeyConversionSource ?: FunctionKeyConversionSource(
+            input = insertString,
+            rawRomaji = composingRomajiTracker.rawRomajiFor(insertString),
+        ).also { functionKeyConversionSource = it }
     }
 
     private fun handlePhysicalKeyboardShortcut(
@@ -14159,7 +14161,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentHighlightIndex = RecyclerView.NO_POSITION
         }
 
-        val sourceString = getFunctionKeyConversionSource(effectiveInsertString)
+        val source = getFunctionKeyConversionSource(effectiveInsertString)
+        val sourceString = source.input
 
         Timber.d("onKeyDown: F-Key $keyCode Pressed $sourceString")
 
@@ -14193,7 +14196,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (sourceString.isAllEnglishLetters()) {
                     sourceString.lowercase().toZenkakuAlphabet()
                 } else {
-                    (composingRomajiTracker.rawRomajiFor(sourceString)
+                    (source.rawRomaji
                         ?: romajiConverter?.hiraganaToRomaji(sourceString.toHiragana()))
                         ?.toZenkakuAlphabet() ?: sourceString
                 }
@@ -14203,7 +14206,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (sourceString.isAllEnglishLetters()) {
                     sourceString.lowercase().toHankakuAlphabet()
                 } else {
-                    (composingRomajiTracker.rawRomajiFor(sourceString)
+                    (source.rawRomaji
                         ?: romajiConverter?.hiraganaToRomaji(sourceString.toHiragana()))
                         ?.toHankakuAlphabet() ?: sourceString
                 }

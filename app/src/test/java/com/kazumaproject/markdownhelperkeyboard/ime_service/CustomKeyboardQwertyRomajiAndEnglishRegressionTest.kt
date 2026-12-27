@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service
 
 import android.content.Context
 import android.view.ContextThemeWrapper
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -249,6 +250,47 @@ class CustomKeyboardQwertyRomajiAndEnglishRegressionTest {
             emptyMap<String, Any>(),
             continuation,
         )
+    }
+
+    private fun convertWithFunctionKey(service: IMEService, keyCode: Int): String {
+        ReflectionHelpers.callInstanceMethod<Boolean>(
+            service,
+            "handleConversionKeyFloating",
+            ClassParameter.from(Int::class.javaPrimitiveType, keyCode),
+            ClassParameter.from(String::class.java, inputFlow(service).value),
+        )
+        return inputFlow(service).value
+    }
+
+    @Test
+    fun consecutiveScriptConversionsKeepTheOriginalRomajiUntilTheSequenceEnds() {
+        val service = createService()
+        assertEquals("ごおgぇ", typeCustom(service, "google"))
+        assertEquals("google", convertWithFunctionKey(service, KeyEvent.KEYCODE_F10))
+        assertEquals("ｇｏｏｇｌｅ", convertWithFunctionKey(service, KeyEvent.KEYCODE_F9))
+        convertWithFunctionKey(service, KeyEvent.KEYCODE_F7)
+        assertEquals("google", convertWithFunctionKey(service, KeyEvent.KEYCODE_F10))
+
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "clearPreeditAndConversionState",
+            ClassParameter.from(kotlin.jvm.functions.Function0::class.java, {}),
+        )
+        assertEquals("ごおgぇ", typeCustom(service, "googxe"))
+        assertEquals("googxe", convertWithFunctionKey(service, KeyEvent.KEYCODE_F10))
+    }
+
+    @Test
+    fun kanaKeyOnRomajiLayoutStillUsesReverseLookupForRomajiCandidatesAndFunctionKeys() {
+        val service = createService(romajiCandidatesEnabled = true)
+        assertEquals("かな", typeCustom(service, "kaな"))
+        val candidates = ReflectionHelpers.callInstanceMethod<List<Candidate>>(
+            service,
+            "getRomajiCandidates",
+            ClassParameter.from(String::class.java, "かな"),
+        ).map { it.string }
+        val halfWidth = convertWithFunctionKey(service, KeyEvent.KEYCODE_F10)
+        assertTrue("expected kana in $candidates and F10, got $halfWidth", "kana" in candidates && halfWidth == "kana")
     }
 
     @Test

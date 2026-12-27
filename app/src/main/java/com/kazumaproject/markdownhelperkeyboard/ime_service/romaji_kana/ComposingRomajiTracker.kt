@@ -221,6 +221,9 @@ internal class ComposingRomajiTracker {
             val surface = span.surface
             if (offset + surface.length > focusedInput.length) return null
             if (!focusedInput.regionMatches(offset, surface, 0, surface.length)) return null
+            // A direct kana key on a romaji layout is already a reading, not a romaji key.
+            // Let callers reverse-convert it, but keep earlier spans available after Backspace.
+            if (span.raw.any { it !in ' '..'~' }) return null
             raw.append(span.raw)
             offset += surface.length
             if (offset == focusedInput.length) return raw.toString()
