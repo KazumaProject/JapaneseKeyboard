@@ -1132,6 +1132,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var pendingReadingRow: CandidateRefreshRequest? = null
     private var pendingReadingRowRequiresLiveConversion: Boolean = true
     private var retainCandidateRowOnNextRefresh: Boolean = false
+    private var applyingLiveConversionComposingWrite: Boolean = false
+    private var retainingStripForZeroQueryLookup: Boolean = false
+    private val zeroQueryRetentionFallbackRunnable = Runnable {
+        finishZeroQueryRetentionGraceWithoutResults()
+    }
     private data class PendingLiveRanking(
         val request: CandidateRefreshRequest,
         val token: CandidateRequestToken,
@@ -1731,6 +1736,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         allowCurrentZenzFloatingCandidate: Boolean = false,
     ): Boolean {
         if (insertString.isEmpty()) return false
+        if (pendingTailPromotionAfterCommit) return true
         if (awaitingBoundaryRefresh) return true
         if (displayedInput != null && displayedInput != insertString) return true
         if (candidate != null && displayedInput != null) {
@@ -1757,6 +1763,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         runOnMainThread {
             measureDebugSection("IMEService.setSuggestionAdapterSuggestionsOnMain") {
                 collapseShortcutEntryExpansion(refreshContent = false)
+                clearZeroQueryRetentionGrace()
                 currentCandidateStripCandidates = candidates
                 if (candidates.isEmpty()) {
                     currentCandidateStripFullCandidates = emptyList()
@@ -1778,6 +1785,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         fullCandidates: List<Candidate> = candidates,
         input: String? = null,
     ) {
+        applySuggestionAdaptersOnMain(
+            candidates = candidates,
+            fullCandidates = fullCandidates,
+            input = input,
+            preserveZeroQueryGrace = false,
+        )
+    }
+
+    private fun applySuggestionAdaptersOnMain(
+        candidates: List<Candidate>,
+        fullCandidates: List<Candidate> = candidates,
+        input: String? = null,
+        preserveZeroQueryGrace: Boolean = false,
+    ) {
         runOnMainThread {
             measureDebugSection("IMEService.setSuggestionAdaptersOnMain") {
                 collapseShortcutEntryExpansion(refreshContent = false)
@@ -1785,6 +1806,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 currentCandidateStripFullCandidates = fullCandidates
                 currentCandidateStripInput =
                     if (candidates.isEmpty() && fullCandidates.isEmpty()) null else input
+                if (!preserveZeroQueryGrace || candidates.isNotEmpty() || fullCandidates.isNotEmpty()) {
+                    clearZeroQueryRetentionGrace()
+                }
                 pendingReadingRow = null
                 pendingReadingRowRequiresLiveConversion = true
                 staleCandidatesAwaitingEditorBoundaryRefresh = false
@@ -1818,6 +1842,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             input.takeIf { candidates.isNotEmpty() || fullCandidates.isNotEmpty() }
         pendingReadingRow = null
         pendingReadingRowRequiresLiveConversion = true
+        clearZeroQueryRetentionGrace()
         staleCandidatesAwaitingEditorBoundaryRefresh = false
         refreshCandidateStripContent(
             candidatesShown = commitInitialCandidates || shortcutToolbarHiddenForCandidates,
@@ -1828,16 +1853,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun canShowPendingToolbar(request: CandidateRefreshRequest): Boolean =
+        canShowPendingToolbar(request, allowRetainedTail = false)
+
+    private fun canShowPendingToolbar(
+        request: CandidateRefreshRequest,
+        allowRetainedTail: Boolean,
+    ): Boolean =
         isInputViewActive && request.flag == CandidateShowFlag.Updating &&
             currentInputModeForSession == InputMode.ModeJapanese &&
             !currentInputType.isPassword() && currentInputType !in numberTypes &&
             physicalKeyboardEnable.replayCache.firstOrNull() != true &&
-            stringInTail.get().isEmpty() && !keyboardSymbolViewState.value.isShown &&
+            (stringInTail.get().isEmpty() || (allowRetainedTail && isPendingReadingRow(request.input))) &&
+            !keyboardSymbolViewState.value.isShown &&
             !isFullCandidateViewVisible() && !isHenkan.get() && suggestionClickNum == 0 &&
             shouldApplyCandidateResult(request.input)
 
     private fun showPendingToolbar(request: CandidateRefreshRequest) {
-        if (!canShowPendingToolbar(request)) return
+        if (!canShowPendingToolbar(request, allowRetainedTail = true)) return
         // Invalidate clicks and Space immediately, including after deleting back to the same
         // reading. RecyclerView draws only the final submission if results arrive in this frame.
         currentCandidateStripInput = null
@@ -1874,13 +1906,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         val previousContent = currentCandidateStripContent
         val awaitingCandidates = effectiveCandidatesShown && currentCandidateStripCandidates.isEmpty() &&
-            currentCandidateStripFullCandidates.isEmpty() && canShowPendingToolbar(candidateRefreshRequests.value)
+            currentCandidateStripFullCandidates.isEmpty() &&
+            canShowPendingToolbar(candidateRefreshRequests.value, allowRetainedTail = true)
         val content = resolveCandidateStripContent(
             candidates = currentCandidateStripCandidates,
             candidatesShown = effectiveCandidatesShown,
             includeZeroQuery = true,
             includeZeroQueryToggle = suggestionViewStatus.value,
             awaitingCandidates = awaitingCandidates,
+            allowAwaitingWithTail = awaitingCandidates && isPendingReadingRow(inputString.value),
         )
         if (content is CandidateStripContent.ZeroQuerySuggestions) {
             zeroQueryVisible = true
@@ -1914,10 +1948,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !isHenkan.get() &&
             suggestionClickNum == 0 &&
             isPendingReadingRow(inputString.value)
-        val retainingCandidateRow = keepRowWhileTyping &&
+        val retainForPendingZeroQuery = retainingStripForZeroQueryLookup &&
+            !effectiveCandidatesShown &&
+            !isFullCandidateViewVisible() &&
+            !keyboardSymbolViewState.value.isShown &&
+            (content is CandidateStripContent.EmptyState || content is CandidateStripContent.Empty)
+        val retainingCandidateRow = (keepRowWhileTyping || retainForPendingZeroQuery) &&
             !commitInitialCandidates &&
             !inlineSuggestionStripShown &&
             (previousContent is CandidateStripContent.Candidates ||
+                previousContent is CandidateStripContent.ZeroQuerySuggestions ||
                 suggestionAdapter?.showingRetainedCandidates == true)
         if (floatingCandidateSurfaceActive) {
             mainLayoutBinding?.let { binding ->
@@ -1941,6 +1981,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suggestionAdapter?.submitContent(
             content, inlineSuggestionState, commitInitialCandidates,
             keepRowWhileTyping = keepRowWhileTyping,
+            retainRowForPendingZeroQuery = retainForPendingZeroQuery,
             liveComposingText = if (awaitingCandidates && deferredLiveComposingInput == inputString.value &&
                 failedCandidateRefreshRevision != candidateRefreshRequests.value.revision &&
                 !composingTextArbiter.isPreviewVisible()
@@ -1954,13 +1995,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (splitController != null) {
             suggestionAdapter?.let { source ->
                 splitInputs.values.forEach { pane ->
-                    if (pane.adapter.showingRetainedCandidates != source.showingRetainedCandidates) {
+                    if (pane.adapter.showingRetainedCandidates != source.showingRetainedCandidates ||
+                        pane.adapter.retainedForPendingZeroQuery != source.retainedForPendingZeroQuery
+                    ) {
                         pane.adapter.mirrorSplitRowFrom(source)
                     }
                 }
             }
         }
-        syncCandidateFullscreenButton(effectiveCandidatesShown, awaitingCandidates)
+        syncCandidateFullscreenButton(
+            effectiveCandidatesShown = effectiveCandidatesShown,
+            awaitingCandidates = awaitingCandidates,
+            retainForPendingZeroQuery = retainForPendingZeroQuery,
+        )
         refreshGeometryCandidates()
         if (
             (wasDockedGeometryAttached && dockedGeometryCandidateHost?.attached != true) ||
@@ -2105,6 +2152,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         includeInlineSuggestionToggle: Boolean = true,
         includeZeroQueryToggle: Boolean = true,
         awaitingCandidates: Boolean = false,
+        allowAwaitingWithTail: Boolean = false,
     ): CandidateStripContent {
         val state = buildCandidateStripInputState(
             candidates = candidates,
@@ -2119,6 +2167,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 state.copy(inlineSuggestionToggle = null)
             },
             awaitingCandidates = awaitingCandidates,
+            allowAwaitingWithTail = allowAwaitingWithTail,
         )
     }
 
@@ -2329,6 +2378,53 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return if (context != null && last != output && context.isParticle) ZeroQueryContext(output) else context
     }
 
+    private fun clearZeroQueryRetentionGrace() {
+        retainingStripForZeroQueryLookup = false
+        mainHandler.removeCallbacks(zeroQueryRetentionFallbackRunnable)
+    }
+
+    private fun shouldRetainStripForPendingZeroQuery(
+        committedKey: String? = pendingZeroQueryKeyAfterCommit,
+        allowNonEmptyInput: Boolean = false,
+    ): Boolean {
+        val key = committedKey ?: return false
+        if (!isInputViewActive || physicalKeyboardEnable.replayCache.firstOrNull() == true) return false
+        if (isFullCandidateViewVisible() || keyboardSymbolViewState.value.isShown) return false
+        val hasRetainableRow = currentCandidateStripCandidates.isNotEmpty() ||
+            currentCandidateStripContent is CandidateStripContent.Candidates ||
+            currentCandidateStripContent is CandidateStripContent.ZeroQuerySuggestions ||
+            suggestionAdapter?.showingRetainedCandidates == true
+        return hasRetainableRow && canShowZeroQueryAfterCommit(key, allowNonEmptyInput = allowNonEmptyInput)
+    }
+
+    private fun armZeroQueryRetentionGraceIfEligible(
+        committedKey: String? = pendingZeroQueryKeyAfterCommit,
+        allowNonEmptyInput: Boolean = false,
+    ) {
+        if (!shouldRetainStripForPendingZeroQuery(committedKey, allowNonEmptyInput)) {
+            clearZeroQueryRetentionGrace()
+            return
+        }
+        retainingStripForZeroQueryLookup = true
+        mainHandler.removeCallbacks(zeroQueryRetentionFallbackRunnable)
+        mainHandler.postDelayed(zeroQueryRetentionFallbackRunnable, ZERO_QUERY_RETENTION_GRACE_MS)
+    }
+
+    private fun finishZeroQueryRetentionGraceWithoutResults() {
+        val wasRetaining = retainingStripForZeroQueryLookup
+        clearZeroQueryRetentionGrace()
+        if (wasRetaining && isInputViewActive && !serviceDestroyed &&
+            inputString.value.isEmpty() && stringInTail.get().isEmpty()
+        ) {
+            refreshCandidateStripContent(candidatesShown = false)
+            if (isKeyboardFloatingMode != true && !floatingCandidateSurfaceActive &&
+                !isNormalZeroQueryCandidatesShown()
+            ) {
+                mainLayoutBinding?.let(::setKeyboardHeightDefault)
+            }
+        }
+    }
+
     private fun cancelZeroQueryLookup() {
         zeroQueryGeneration++
         zeroQueryLookupJob?.cancel()
@@ -2336,8 +2432,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun clearZeroQueryShownState(refresh: Boolean = true, keepCommitEcho: Boolean = false) {
-        val changed = zeroQueryVisible || zeroQueryCandidates.isNotEmpty() ||
+        val wasRetaining = retainingStripForZeroQueryLookup
+        val changed = wasRetaining || zeroQueryVisible || zeroQueryCandidates.isNotEmpty() ||
             zeroQuerySelectionUpdateSuppressCount != 0
+        clearZeroQueryRetentionGrace()
         cancelZeroQueryLookup()
         zeroQueryVisible = false
         zeroQueryCandidates = emptyList()
@@ -2350,6 +2448,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (refresh && changed) {
             refreshCandidateStripContent()
+            if (wasRetaining && isKeyboardFloatingMode != true && !floatingCandidateSurfaceActive &&
+                inputString.value.isEmpty() && stringInTail.get().isEmpty() &&
+                !isNormalZeroQueryCandidatesShown()
+            ) {
+                mainLayoutBinding?.let(::setKeyboardHeightDefault)
+            }
         }
     }
 
@@ -2367,10 +2471,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun clearZeroQueryAllState(refresh: Boolean = true) {
-        val changed = pendingZeroQueryKeyAfterCommit != null ||
+        val wasRetaining = retainingStripForZeroQueryLookup
+        val changed = wasRetaining || pendingZeroQueryKeyAfterCommit != null ||
             zeroQueryVisible ||
             zeroQueryCandidates.isNotEmpty() ||
             zeroQuerySelectionUpdateSuppressCount != 0
+        clearZeroQueryRetentionGrace()
         cancelZeroQueryLookup()
         pendingZeroQueryKeyAfterCommit = null
         pendingZeroQueryContext = null
@@ -2391,6 +2497,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         zeroQuerySelectionUpdateSuppressCount = 0
         if (refresh && changed) {
             refreshCandidateStripContent()
+            if (wasRetaining && isKeyboardFloatingMode != true && !floatingCandidateSurfaceActive &&
+                inputString.value.isEmpty() && stringInTail.get().isEmpty() &&
+                !isNormalZeroQueryCandidatesShown()
+            ) {
+                mainLayoutBinding?.let(::setKeyboardHeightDefault)
+            }
         }
     }
 
@@ -2448,9 +2560,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         refreshCandidateStripContent(candidatesShown = false)
     }
 
-    private fun canShowZeroQueryAfterCommit(committedText: String): Boolean {
+    private fun canShowZeroQueryAfterCommit(
+        committedText: String,
+        allowNonEmptyInput: Boolean = false,
+    ): Boolean {
         if (!zeroQuerySuggestionPreference) return false
-        if (inputString.value.isNotEmpty()) return false
+        if (!allowNonEmptyInput && inputString.value.isNotEmpty()) return false
         if (stringInTail.get().isNotEmpty()) return false
         if (keyboardSymbolViewState.value.isShown) return false
         if (
@@ -2512,7 +2627,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun consumePendingZeroQueryAfterCommit(expectSelectionEcho: Boolean) {
-        val key = pendingZeroQueryKeyAfterCommit ?: return
+        val key = pendingZeroQueryKeyAfterCommit ?: run {
+            if (retainingStripForZeroQueryLookup) {
+                finishZeroQueryRetentionGraceWithoutResults()
+            }
+            return
+        }
         val pendingContext = pendingZeroQueryContext
         val chainedWordOnly = pendingZeroQueryChainedWordOnly
         val chainedPunctuationOnly = pendingZeroQueryPunctuationOnly
@@ -2547,7 +2667,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             predictionConfig.englishPredictionEnabled
         val includeParticlesAndPunctuation = zeroQueryIncludeParticlesAndPunctuation
         val revision = editorMutationRevision.current()
-        val connection = currentInputConnection ?: return
+        val connection = currentInputConnection ?: run {
+            clearZeroQueryShownState(refresh = true)
+            return
+        }
         val connectionRef = java.lang.ref.WeakReference(connection)
         val connIdentity = System.identityHashCode(connection)
         val nowMs = System.currentTimeMillis()
@@ -2662,6 +2785,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else candidates
             displayedZeroQueryGeneration = generation
             zeroQueryCategoryOnly = categoryOnly
+            clearZeroQueryRetentionGrace()
             zeroQueryVisible = true
             zeroQueryLookupJob = null
             refreshCandidateStripContent(candidatesShown = false)
@@ -2674,7 +2798,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         newSelStart: Int,
         newSelEnd: Int,
     ) {
+        if (inCandidateCommit) return
+        val wasRetainingZeroQueryGrace = retainingStripForZeroQueryLookup
         if (!zeroQueryVisible && zeroQueryCandidates.isEmpty() &&
+            !wasRetainingZeroQueryGrace &&
             pendingZeroQueryKeyAfterCommit == null &&
             (lastZeroQueryContext == null || inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) &&
             activeZeroQueryContext == null && zeroQuerySelectionUpdateSuppressCount == 0 && zeroQueryLookupJob == null
@@ -2709,7 +2836,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             stringInTail.get().isNotEmpty() ||
             cursorMoved
         ) {
-            clearZeroQueryAllState(refresh = false)
+            clearZeroQueryAllState(refresh = wasRetainingZeroQueryGrace)
         }
     }
 
@@ -3033,7 +3160,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) {
             return@withContext false
         }
-        updateBunsetsuSpaceKeyIfNeeded(mainView, candidates, insertString)
+        updateBunsetsuSpaceKeyIfNeeded(
+            mainView = mainView,
+            candidates = candidates,
+            insertString = insertString,
+            ignoreStripStaleness = true,
+        )
         stringInTail.get().isNotEmpty() || inputString.value != insertString
     }
 
@@ -3454,6 +3586,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var staleCommitPreComposingStart = -1
     private var staleCommitMinPostComposingStart = -1
     private var inCandidateCommit = false
+    private var activeCommitBatchEditDepth = 0
 
     private fun armStaleCommitSelectionSuppression(
         minPostComposingStart: Int? = null,
@@ -3614,6 +3747,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resetPreeditConversionFlags(resetMultipleDetect = !hasTail)
         if (hasTail) {
             clearStaleCommitSelectionSuppression()
+            // Keep the rendered strip read-only across the brief IPC round-trip until
+            // onUpdateSelection promotes stringInTail, preventing stale taps without flashing blank.
+            suggestionAdapter?.invalidateStripPresses()
         }
         pendingTailPromotionAfterCommit = hasTail
         suppressEmptyInputTailComposingWrite = true
@@ -4229,6 +4365,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         private const val BIGRAM_CONTEXT_WINDOW_MS = 30_000L
         private const val DEFAULT_LIVE_CONVERSION_APPLY_DELAY_MS = 120L
         private const val EDITOR_BOUNDARY_LIVE_CONVERSION_SETTLE_DELAY_MS = 300L
+        private const val ZERO_QUERY_RETENTION_GRACE_MS = 48L
         private const val PAGE_SIZE: Int = 5
         private const val ZENZ_LIVE_SLOT_EMPTY_TEXT = "..."
         private val ZENZ_LIVE_SLOT_TYPE = (33).toByte()
@@ -5788,7 +5925,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 beginBatchEdit()
                 try {
                     commitText(commitWord, 1)
-                    updateSuggestionsForFloatingCandidate(emptyList())
+                    invalidateFloatingCandidatesForPendingRefresh()
                     if (inputString.value == tail) {
                         clearPreeditAndConversionState()
                     }
@@ -5964,7 +6101,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         binding.suggestionVisibility.visibility = View.GONE
         val shortcutContent = currentCandidateStripContent is CandidateStripContent.ExpandedShortcutEntry ||
             (currentCandidateStripContent as? CandidateStripContent.EmptyState)?.showIntegratedShortcuts == true
-        val retainingCandidates = currentCandidateStripContent is CandidateStripContent.AwaitingCandidates &&
+        val retainingCandidates = (currentCandidateStripContent is CandidateStripContent.AwaitingCandidates ||
+            currentCandidateStripContent is CandidateStripContent.EmptyState ||
+            currentCandidateStripContent is CandidateStripContent.Empty) &&
             (retainingCandidateRow ?: (suggestionAdapter?.showingRetainedCandidates == true))
         val vertical = (shortcutContent || (composingGuideSettings.verticalCandidates &&
             (currentCandidateStripContent is CandidateStripContent.Candidates ||
@@ -9730,6 +9869,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingReadingRow = null
         pendingReadingRowRequiresLiveConversion = true
         retainCandidateRowOnNextRefresh = false
+        applyingLiveConversionComposingWrite = false
+        activeCommitBatchEditDepth = 0
+        clearZeroQueryRetentionGrace()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             inlineAutofillController?.clear()
         }
@@ -9835,6 +9977,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingReadingRow = null
         pendingReadingRowRequiresLiveConversion = true
         retainCandidateRowOnNextRefresh = false
+        applyingLiveConversionComposingWrite = false
+        activeCommitBatchEditDepth = 0
+        clearZeroQueryRetentionGrace()
         anchorPos = -1
         suppressedSelectionCleanupCount = 0
         pendingOrphanFinishEcho = null
@@ -10185,6 +10330,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingReadingRow = null
         pendingReadingRowRequiresLiveConversion = true
         retainCandidateRowOnNextRefresh = false
+        clearZeroQueryRetentionGrace()
         kanaKanjiEngineActivationJob?.cancel()
         replaceKanaKanjiConversionSession(null)
         suggestionAdapter?.release()
@@ -13391,6 +13537,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
 
+        if (activeCommitBatchEditDepth > 0) {
+            return
+        }
+
         val expectedOrphanEcho = pendingOrphanFinishEcho
         if (expectedOrphanEcho != null) {
             pendingOrphanFinishEcho = null
@@ -14418,8 +14568,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
         syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
-        setSuggestionAdaptersOnMain(emptyList())
-        updateSuggestionsForFloatingCandidate(emptyList())
+        suggestionAdapterFull?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        if (restoredInput.isEmpty()) {
+            setSuggestionAdaptersOnMain(emptyList())
+            updateSuggestionsForFloatingCandidate(emptyList())
+        } else if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
+            invalidateFloatingCandidatesForPendingRefresh()
+        }
+        val previousPublish = candidatePublishVersion
+        val shouldForceRefresh = restoredInput.isNotEmpty() && previousInput == restoredInput
+        if (shouldForceRefresh) {
+            requestCandidateRefresh(CandidateShowFlag.Updating, restoredInput)
+        }
         val spannableString = SpannableString(restoredInput)
         setComposingTextAfterEdit(
             inputString = restoredInput,
@@ -14436,8 +14596,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 null
             }
         )
-        if (restoredInput.isNotEmpty() && previousInput == restoredInput) {
-            requestCandidateRefresh(CandidateShowFlag.Updating, restoredInput)
+        if (shouldForceRefresh) {
+            val request = candidateRefreshRequests.value
+            if (request.input == restoredInput && candidatePublishVersion == previousPublish) {
+                showPendingToolbar(request)
+            }
         }
     }
 
@@ -15293,7 +15456,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         beginPhysicalCandidateCompositionSession(head)
         pendingPhysicalCandidatePreviewGeneration = physicalCandidateCompositionSession?.generation
         // Whole-input candidates must not be previewed against the shortened reading.
-        updateSuggestionsForFloatingCandidate(emptyList())
+        invalidateFloatingCandidatesForPendingRefresh()
         requestCandidateRefresh(CandidateShowFlag.Updating, head)
         return true
     }
@@ -15360,16 +15523,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             result = result,
             suppressNextSelectionCleanup = suppressNextSelectionCleanup,
         )
-        updateSuggestionsForFloatingCandidate(emptyList())
-        listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
-        currentHighlightIndex = RecyclerView.NO_POSITION
         if (result.remainingReading.isNotEmpty()) {
+            invalidateFloatingCandidatesForPendingRefresh()
             beginPhysicalCandidateCompositionSession(result.remainingReading)
             pendingPhysicalCandidatePreviewGeneration = physicalCandidateCompositionSession?.generation
             // Request explicitly: StateFlow may conflate the preceding edit, or the reading
             // may be unchanged. The list commit callback will preview the matching result.
             requestCandidateRefresh(CandidateShowFlag.Updating, result.remainingReading)
         } else {
+            updateSuggestionsForFloatingCandidate(emptyList())
+            listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
+            currentHighlightIndex = RecyclerView.NO_POSITION
             if (committed && !commitAll) {
                 if (result.committedText.isNotBlank()) rememberZeroQueryKeyAfterCommit(result.committedText)
                 consumePendingZeroQueryAfterCommit()
@@ -15552,7 +15716,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 beginBatchEdit()
                 try {
                     commitText(commitWord, 1)
-                    updateSuggestionsForFloatingCandidate(emptyList())
+                    invalidateFloatingCandidatesForPendingRefresh()
                     if (inputString.value == subString) {
                         clearPreeditAndConversionState()
                     }
@@ -17558,6 +17722,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 requestHideSelf(InputMethodManager.HIDE_NOT_ALWAYS)
             }
         }
+    }
+
+    private fun invalidateFloatingCandidatesForPendingRefresh() {
+        if (physicalKeyboardEnable.replayCache.firstOrNull() == true) {
+            staleFloatingCandidatesAwaitingEditorBoundaryRefresh = true
+        }
+        listAdapter.updateHighlightPosition(RecyclerView.NO_POSITION)
+        currentHighlightIndex = RecyclerView.NO_POSITION
     }
 
     private fun updateSuggestionsForFloatingCandidate(
@@ -27192,20 +27364,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         if (stringInTail.get().isEmpty()) {
                             shortcutToolbarHiddenForCandidates = false
                             resetCandidateTabSelection = true
-                            if (isKeyboardFloatingMode == true) {
-                                if (!suppressSuggestions) {
-                                    floatingKeyboardBinding?.let { floatingKeyboardLayoutBinding ->
+                            val holdChromeForZeroQuery = retainingStripForZeroQueryLookup &&
+                                zeroQueryDisplayAsNormalCandidate
+                            if (!holdChromeForZeroQuery) {
+                                if (isKeyboardFloatingMode == true) {
+                                    if (!suppressSuggestions) {
+                                        floatingKeyboardBinding?.let { floatingKeyboardLayoutBinding ->
+                                            animateSuggestionImageViewVisibility(
+                                                floatingKeyboardLayoutBinding.suggestionVisibility,
+                                                false
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    if (mainView.suggestionVisibility.isVisible) {
                                         animateSuggestionImageViewVisibility(
-                                            floatingKeyboardLayoutBinding.suggestionVisibility,
-                                            false
+                                            mainView.suggestionVisibility, false
                                         )
                                     }
-                                }
-                            } else {
-                                if (mainView.suggestionVisibility.isVisible) {
-                                    animateSuggestionImageViewVisibility(
-                                        mainView.suggestionVisibility, false
-                                    )
                                 }
                             }
                             if (getActiveKeyboardSurface()?.customLayout?.isVisible == true) {
@@ -27222,7 +27398,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 val qwertyEnterKeyText = editorEnterLabel(japanese = false)
                                 updateQwertyOnActiveSurface { setReturnKeyText(qwertyEnterKeyText) }
                             }
-                            setKeyboardHeightDefault(mainView)
+                            if (!holdChromeForZeroQuery) {
+                                setKeyboardHeightDefault(mainView)
+                            }
                             setSumireKeyboardSwitchNumberAndKatakanaKey(0)
                             countToggleKatakana = 0
                         }
@@ -28225,6 +28403,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         token: CandidateRequestToken? = null,
         prefetchedKanaTypoTopK: Deferred<KanaTypoTopKResult?>? = null,
         expectedRevision: Long = 0L,
+        skipPublishIfMultiBunsetsuAutoSplit: Boolean = false,
     ): List<Candidate>? {
         if (!shouldApplyCandidateResult(insertString, token)) {
             prefetchedKanaTypoTopK?.cancel()
@@ -28515,24 +28694,53 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             zenzLiveSnapshotDisplayInput = insertString
         }
 
-        if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
-            if (!suppressSuggestions) {
-                updateFloatingCandidatesOnMain(
-                    candidates = finalDisplayedCandidates.map {
-                        it.toFloatingCandidateItem()
-                    },
-                    insertString = insertString,
-                    token = token,
-                )
+        val willAutoSplitMultiBunsetsu = if (skipPublishIfMultiBunsetsuAutoSplit) {
+            withContext(Dispatchers.Main.immediate) {
+                if (!shouldApplyCandidateResult(insertString, token) ||
+                    bunsetsuSeparation != true ||
+                    shouldUseBunsetsuCursorMoveSession() ||
+                    shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString) ||
+                    !bunsetusMultipleDetect ||
+                    stringInTail.get().isNotEmpty()
+                ) {
+                    false
+                } else if (isPhysicalFloatingCandidatePathActive()) {
+                    val snapshot = latestBunsetsuConversionSnapshot?.takeIf { it.input == insertString }
+                    isHenkan.get() &&
+                        snapshot != null &&
+                        sanitizeSplitPositions(insertString, snapshot.initialSplitPositions).isNotEmpty()
+                } else {
+                    mainLayoutBinding != null &&
+                        sanitizeSplitPositions(
+                            insertString,
+                            resolveBunsetsuSplitPositionsForInput(insertString, ignoreStripStaleness = true),
+                        ).isNotEmpty()
+                }
             }
         } else {
-            if (!suppressSuggestions) {
-                updateSuggestionAdaptersOnMain(
-                    candidates = finalDisplayedCandidates,
-                    insertString = insertString,
-                    fullCandidates = finalFullCandidates,
-                    token = token,
-                )
+            false
+        }
+
+        if (!willAutoSplitMultiBunsetsu) {
+            if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
+                if (!suppressSuggestions) {
+                    updateFloatingCandidatesOnMain(
+                        candidates = finalDisplayedCandidates.map {
+                            it.toFloatingCandidateItem()
+                        },
+                        insertString = insertString,
+                        token = token,
+                    )
+                }
+            } else {
+                if (!suppressSuggestions) {
+                    updateSuggestionAdaptersOnMain(
+                        candidates = finalDisplayedCandidates,
+                        insertString = insertString,
+                        fullCandidates = finalFullCandidates,
+                        token = token,
+                    )
+                }
             }
         }
 
@@ -28650,7 +28858,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         spatialTouchBuffer.clear()
         allAdaptiveViews().forEach { it.clearPendingSessionStrokes() }
         clearZenzLiveSlot("commit")
-        setSuggestionAdaptersOnMain(emptyList())
+        if (!retainingStripForZeroQueryLookup) {
+            armZeroQueryRetentionGraceIfEligible()
+        }
+        applySuggestionAdaptersOnMain(emptyList(), preserveZeroQueryGrace = true)
         filteredCandidateList = emptyList()
         if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
             updateSuggestionsForFloatingCandidate(emptyList())
@@ -29062,7 +29273,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun updateBunsetsuSpaceKeyIfNeeded(
         mainView: MainLayoutBinding,
         candidates: List<Candidate>,
-        insertString: String
+        insertString: String,
+    ) {
+        updateBunsetsuSpaceKeyIfNeeded(
+            mainView = mainView,
+            candidates = candidates,
+            insertString = insertString,
+            ignoreStripStaleness = false,
+        )
+    }
+
+    private fun updateBunsetsuSpaceKeyIfNeeded(
+        mainView: MainLayoutBinding,
+        candidates: List<Candidate>,
+        insertString: String,
+        ignoreStripStaleness: Boolean,
     ) {
         if (stringInTail.get().isNotEmpty()) return
         if (isPhysicalFloatingCandidatePathActive()) {
@@ -29075,7 +29300,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         if (bunsetsuSeparation == true) {
-            val splitPositions = resolveBunsetsuSplitPositionsForInput(insertString)
+            val splitPositions = resolveBunsetsuSplitPositionsForInput(
+                insertString,
+                ignoreStripStaleness = ignoreStripStaleness,
+            )
             if (bunsetusMultipleDetect) {
                 if (splitPositions.isNotEmpty()) {
                     val floatingBinding = floatingKeyboardBinding?.takeIf {
@@ -29083,11 +29311,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                     if (floatingBinding != null) {
                         handleJapaneseModeSpaceKeyWithBunsetsuFloating(
-                            floatingBinding, candidates, insertString
+                            floatingBinding,
+                            candidates,
+                            insertString,
+                            ignoreStripStaleness = ignoreStripStaleness,
                         )
                     } else {
                         handleJapaneseModeSpaceKeyWithBunsetsu(
-                            mainView, candidates, insertString
+                            mainView,
+                            candidates,
+                            insertString,
+                            ignoreStripStaleness = ignoreStripStaleness,
                         )
                     }
                 } else {
@@ -29097,8 +29331,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun resolveBunsetsuSplitPositionsForInput(insertString: String): List<Int> {
-        if (isDisplayedCandidateStaleForInput(insertString)) return emptyList()
+    private fun resolveBunsetsuSplitPositionsForInput(insertString: String): List<Int> =
+        resolveBunsetsuSplitPositionsForInput(insertString, ignoreStripStaleness = false)
+
+    private fun resolveBunsetsuSplitPositionsForInput(
+        insertString: String,
+        ignoreStripStaleness: Boolean,
+    ): List<Int> {
+        if (!ignoreStripStaleness && isDisplayedCandidateStaleForInput(insertString)) return emptyList()
         val snapshot = latestBunsetsuConversionSnapshot
         if (snapshot != null) {
             return if (snapshot.input == insertString) snapshot.initialSplitPositions else emptyList()
@@ -30374,10 +30614,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun syncCandidateFullscreenButton(effectiveCandidatesShown: Boolean, awaitingCandidates: Boolean) {
+    private fun syncCandidateFullscreenButton(
+        effectiveCandidatesShown: Boolean,
+        awaitingCandidates: Boolean,
+        retainForPendingZeroQuery: Boolean = false,
+    ) {
         // The adapter may keep the last row visible while the next result is pending.
         // Keep its arrow in place too, but cancel any press that began on the previous result.
-        val holdingRow = awaitingCandidates && suggestionAdapter?.showingRetainedCandidates == true
+        val holdingRow = ((awaitingCandidates || retainForPendingZeroQuery) &&
+            suggestionAdapter?.showingRetainedCandidates == true) ||
+            pendingTailPromotionAfterCommit
         listOfNotNull(
             mainLayoutBinding?.suggestionVisibility,
             floatingKeyboardBinding?.suggestionVisibility,
@@ -31016,25 +31262,32 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         input: String = inputString.value,
         typing: Boolean = false,
     ) {
+        if (flag == CandidateShowFlag.Updating) {
+            clearZeroQueryRetentionGrace()
+        }
         failedCandidateRefreshRevision = -1L
         cancelPrelaunchedCoreQuery()
         val retainForScriptToggle = retainCandidateRowOnNextRefresh
         retainCandidateRowOnNextRefresh = false
         candidateRefreshCoordinator.request(input = input, flag = flag) { req ->
             val previous = candidateRefreshRequests.value
-            val canContinueReading = typing && isFlickOnlyMode != true && previous.sessionId == req.sessionId &&
-                continuesReading(previous, input) &&
-                (currentCandidateStripInput == previous.input || pendingReadingRow === previous)
-            val canRetainForScriptToggle = retainForScriptToggle && flag == CandidateShowFlag.Updating &&
+            val hasVisibleCandidateRow =
+                currentCandidateStripCandidates.isNotEmpty() ||
+                    pendingReadingRow === previous ||
+                    suggestionAdapter?.showingRetainedCandidates == true ||
+                    currentCandidateStripContent is CandidateStripContent.ZeroQuerySuggestions
+            val canRetainRow = flag == CandidateShowFlag.Updating &&
                 input.isNotEmpty() && !suppressSuggestions &&
                 currentInputModeForSession == InputMode.ModeJapanese &&
                 !currentInputType.isPassword() && currentInputType !in numberTypes &&
                 !staleCandidatesAwaitingEditorBoundaryRefresh &&
-                (currentCandidateStripCandidates.isNotEmpty() ||
-                    pendingReadingRow === previous ||
+                previous.sessionId == req.sessionId &&
+                hasVisibleCandidateRow &&
+                (typing || retainForScriptToggle ||
+                    currentCandidateStripCandidates.isNotEmpty() ||
                     suggestionAdapter?.showingRetainedCandidates == true)
-            pendingReadingRow = req.takeIf { canContinueReading || canRetainForScriptToggle }
-            pendingReadingRowRequiresLiveConversion = !canRetainForScriptToggle
+            pendingReadingRow = req.takeIf { canRetainRow }
+            pendingReadingRowRequiresLiveConversion = !canRetainRow
             FlickLatencyTelemetry.lastRequestInput = input
             FlickLatencyTelemetry.lastRequestPublishedNs = req.publishedAtNanos
             propagateCancelRevision(req.cancelRevision)
@@ -31142,10 +31395,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         failedCandidateRefreshRevision = request.revision
         pendingReadingRow = null
         pendingReadingRowRequiresLiveConversion = true
+        if (physicalKeyboardEnable.replayCache.firstOrNull() == true &&
+            staleFloatingCandidatesAwaitingEditorBoundaryRefresh
+        ) {
+            updateSuggestionsForFloatingCandidate(emptyList())
+        }
         if (shouldDeferComposingForLiveConversion(request.input)) {
             applyRawComposingFallback(request.input)
         }
-        if (candidateRefreshCoordinator.isCurrent(request)) showPendingToolbar(request)
+        if (!candidateRefreshCoordinator.isCurrent(request)) return
+        if (stringInTail.get().isNotEmpty() && suggestionAdapter?.showingRetainedCandidates == true) {
+            // With a remaining tail the toolbar is ineligible once pendingReadingRow is cleared.
+            // Render the failure state now so the previous segment does not stay on screen.
+            refreshCandidateStripContent(candidatesShown = true)
+        } else {
+            showPendingToolbar(request)
+        }
     }
 
     private fun applyRawComposingFallback(input: String) {
@@ -31259,21 +31524,26 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastCandidate = commitString
         val newSpannable = createSpannableWithTail(commitString)
         val previousWrite = cursorWrittenComposing
-        setComposingTextAfterEdit(
-            inputString = commitString,
-            spannableString = newSpannable,
-            backgroundColor = if (customComposingTextPreference == true) {
-                inputCompositionAfterBackgroundColor
-                    ?: getColor(com.kazumaproject.core.R.color.blue)
-            } else {
-                getColor(com.kazumaproject.core.R.color.blue)
-            },
-            textColor = if (customComposingTextPreference == true) {
-                inputCompositionTextColor
-            } else {
-                null
-            }
-        )
+        applyingLiveConversionComposingWrite = true
+        try {
+            setComposingTextAfterEdit(
+                inputString = commitString,
+                spannableString = newSpannable,
+                backgroundColor = if (customComposingTextPreference == true) {
+                    inputCompositionAfterBackgroundColor
+                        ?: getColor(com.kazumaproject.core.R.color.blue)
+                } else {
+                    getColor(com.kazumaproject.core.R.color.blue)
+                },
+                textColor = if (customComposingTextPreference == true) {
+                    inputCompositionTextColor
+                } else {
+                    null
+                }
+            )
+        } finally {
+            applyingLiveConversionComposingWrite = false
+        }
         if (cursorWrittenComposing !== previousWrite || composingTextArbiter.isPreviewVisible()) {
             val resolvedSegments = when {
                 candidate.effectiveLength != input.length -> emptyList()
@@ -32050,6 +32320,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (suppressLive) {
             hasConvertedKatakana = true
         }
+        val previousPublish = candidatePublishVersion
+        if (shouldForceRefresh && rawInput.isNotEmpty()) {
+            requestCandidateRefresh(CandidateShowFlag.Updating, rawInput)
+        }
         val spannableString = SpannableString(rawInput)
         setComposingTextAfterEdit(
             inputString = rawInput,
@@ -32066,13 +32340,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 null
             }
         )
-        setSuggestionAdaptersOnMain(emptyList())
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-        if (physicalKeyboardEnable.replayCache.isNotEmpty() &&
+        syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
+        suggestionAdapterFull?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        if (rawInput.isEmpty()) {
+            setSuggestionAdaptersOnMain(emptyList())
+            if (physicalKeyboardEnable.replayCache.isNotEmpty() &&
+                physicalKeyboardEnable.replayCache.first()
+            ) {
+                updateSuggestionsForFloatingCandidate(emptyList())
+                currentHighlightIndex = RecyclerView.NO_POSITION
+            }
+        } else if (physicalKeyboardEnable.replayCache.isNotEmpty() &&
             physicalKeyboardEnable.replayCache.first()
         ) {
-            updateSuggestionsForFloatingCandidate(emptyList())
-            currentHighlightIndex = RecyclerView.NO_POSITION
+            invalidateFloatingCandidatesForPendingRefresh()
         }
         if (suppressLive) {
             preserveHasConvertedKatakanaOnNextProcessInput = true
@@ -32082,10 +32363,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } finally {
             preserveHasConvertedKatakanaOnNextProcessInput = false
         }
-        if (shouldForceRefresh) {
+        if (shouldForceRefresh && rawInput.isNotEmpty()) {
             // The reading was already restored above. Reprocessing unchanged input clears
             // hasConvertedKatakana and lets live conversion overwrite the cancelled reading.
-            requestCandidateRefresh(CandidateShowFlag.Updating, rawInput)
+            val request = candidateRefreshRequests.value
+            if (request.input == rawInput && candidatePublishVersion == previousPublish) {
+                showPendingToolbar(request)
+            }
         }
     }
 
@@ -32254,6 +32538,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (tailText.isNotEmpty() && dictionaryInputConnection == null) {
             armStaleCommitSelectionSuppression()
         }
+        if (tailText.isNotEmpty()) activeCommitBatchEditDepth++
         beginBatchEdit()
         try {
             setComposingText("", 0)
@@ -32283,6 +32568,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         } finally {
             endBatchEdit()
+            if (tailText.isNotEmpty()) {
+                activeCommitBatchEditDepth = (activeCommitBatchEditDepth - 1).coerceAtLeast(0)
+            }
         }
         isHenkan.set(false)
         henkanPressedWithBunsetsuDetect = false
@@ -32292,21 +32580,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         _dakutenPressed.value = false
         lastFlickConvertedNextHiragana.set(true)
         isContinuousTapInputEnabled.set(true)
-        setSuggestionAdaptersOnMain(emptyList())
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-        if (physicalKeyboardEnable.replayCache.isNotEmpty() &&
-            physicalKeyboardEnable.replayCache.first()
-        ) {
-            updateSuggestionsForFloatingCandidate(emptyList())
-            currentHighlightIndex = RecyclerView.NO_POSITION
+        syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
+        suggestionAdapterFull?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        if (tailText.isNotEmpty()) {
+            restoreKeyboardFromFullSuggestionViewIfNeeded()
+            if (physicalKeyboardEnable.replayCache.isNotEmpty() &&
+                physicalKeyboardEnable.replayCache.first()
+            ) {
+                invalidateFloatingCandidatesForPendingRefresh()
+            }
         }
         val previousInput = inputString.value
         pendingTailPromotionAfterCommit = false
+        if (shouldRememberZeroQuery) {
+            armZeroQueryRetentionGraceIfEligible(committedKey = commitString, allowNonEmptyInput = true)
+        }
         preeditState.transition(nextInput = tailText, nextTail = "") {
             clearBunsetsuConversionSession()
         }
         clearCompositionHistoryIfNeeded()
-        if (tailText.isNotEmpty() && previousInput == tailText) {
+        if (tailText.isEmpty()) {
+            clearSuggestionStateAfterCommit()
+        } else if (previousInput == tailText) {
             val mainView = mainLayoutBinding
             if (mainView != null) {
                 processInputString(tailText, mainView)
@@ -32325,7 +32620,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         Timber.d("resetInputString detect: $bunsetusMultipleDetect [${stringInTail.get()}]")
         val henkanActive = isHenkan.get()
         val tailIsEmpty = stringInTail.get().isEmpty()
-        val shouldCommitIdle = !bunsetusMultipleDetect || tailIsEmpty
+        val shouldCommitIdle = tailIsEmpty || (!bunsetusMultipleDetect && !pendingTailPromotionAfterCommit)
         if (!henkanActive && shouldCommitIdle) {
             requestCandidateRefresh(CandidateShowFlag.Idle)
         }
@@ -32925,6 +33220,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suggestionAdapter?.let { adapter ->
             adapter.setOnItemClickListener { candidate, position ->
                 feverSoftwareOperation {
+                if (pendingTailPromotionAfterCommit) return@setOnItemClickListener
                 val insertString = inputString.value
                 val currentInputMode: InputMode = currentTenkeyInputMode(mainView)
                 if (candidate.isZenzLiveLoadingSlot(insertString)) {
@@ -32955,6 +33251,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             adapter.setOnItemLongClickListener { candidate, i ->
                 Timber.d("Candidate long tap: $candidate $i")
+                if (pendingTailPromotionAfterCommit) return@setOnItemLongClickListener
                 if (candidate.isZenzLiveLoadingSlot(inputString.value)) return@setOnItemLongClickListener
                 if (isSelectionActionCandidate(candidate)) return@setOnItemLongClickListener
                 val insertString = inputString.value
@@ -33097,6 +33394,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suggestionAdapterFull?.let { adapter ->
             adapter.setOnItemClickListener { candidate, position ->
                 feverSoftwareOperation {
+                if (pendingTailPromotionAfterCommit) return@setOnItemClickListener
                 val insertString = inputString.value
                 val currentInputMode: InputMode = currentTenkeyInputMode(mainView)
                 if (candidate.isZenzLiveLoadingSlot(insertString)) {
@@ -33127,6 +33425,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             adapter.setOnItemLongClickListener { candidate, i ->
                 Timber.d("Candidate long tap: $candidate $i")
+                if (pendingTailPromotionAfterCommit) return@setOnItemLongClickListener
                 if (candidate.isZenzLiveLoadingSlot(inputString.value)) return@setOnItemLongClickListener
                 if (isSelectionActionCandidate(candidate)) return@setOnItemLongClickListener
                 val insertString = inputString.value
@@ -36483,6 +36782,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (nextInput.isNotEmpty() && dictionaryInputConnection == null) {
             armStaleCommitSelectionSuppression()
         }
+        if (nextInput.isNotEmpty()) activeCommitBatchEditDepth++
         beginBatchEdit()
         try {
             setComposingText("", 0)
@@ -36513,6 +36813,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         } finally {
             endBatchEdit()
+            if (nextInput.isNotEmpty()) {
+                activeCommitBatchEditDepth = (activeCommitBatchEditDepth - 1).coerceAtLeast(0)
+            }
         }
 
         isHenkan.set(false)
@@ -36523,16 +36826,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         _dakutenPressed.value = false
         lastFlickConvertedNextHiragana.set(true)
         isContinuousTapInputEnabled.set(true)
-        setSuggestionAdaptersOnMain(emptyList())
-        suggestionAdapter?.updateHighlightPosition(RecyclerView.NO_POSITION)
-        if (physicalKeyboardEnable.replayCache.isNotEmpty() &&
-            physicalKeyboardEnable.replayCache.first()
-        ) {
-            updateSuggestionsForFloatingCandidate(emptyList())
-            currentHighlightIndex = RecyclerView.NO_POSITION
+        syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
+        suggestionAdapterFull?.updateHighlightPosition(RecyclerView.NO_POSITION)
+        if (nextInput.isNotEmpty()) {
+            restoreKeyboardFromFullSuggestionViewIfNeeded()
+            if (nextTailText.isNotEmpty()) {
+                suggestionAdapter?.invalidateStripPresses()
+            }
+            if (physicalKeyboardEnable.replayCache.isNotEmpty() &&
+                physicalKeyboardEnable.replayCache.first()
+            ) {
+                invalidateFloatingCandidatesForPendingRefresh()
+            }
         }
         pendingTailPromotionAfterCommit = false
         val previousInput = inputString.value
+        if (shouldRememberZeroQuery) {
+            armZeroQueryRetentionGraceIfEligible(committedKey = committedText, allowNonEmptyInput = true)
+        }
         preeditState.transition(
             nextInput = nextInput,
             nextTail = if (nextInput.isEmpty()) "" else nextTailText,
@@ -36548,6 +36859,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 processInputString(nextInput, mainView)
             }
         } else {
+            clearSuggestionStateAfterCommit()
             if (shouldRememberZeroQuery) {
                 consumePendingZeroQueryAfterCommit()
             }
@@ -37514,6 +37826,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             resetFlagsSuggestionClick()
             return
         }
+        if (candidate.commitText.isNotBlank()) {
+            armZeroQueryRetentionGraceIfEligible(committedKey = candidate.string, allowNonEmptyInput = true)
+        }
         clearPreeditAndConversionState()
         beginBatchEdit()
         try {
@@ -37521,6 +37836,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             finishComposingText()
             if (commitText(candidate.commitText, 1)) {
                 rememberZeroQueryKeyAfterCommit(candidate.string, null)
+            } else {
+                clearZeroQueryRetentionGrace()
             }
         } finally {
             endBatchEdit()
@@ -37643,6 +37960,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val complete = output.isNotBlank() && stringInTail.get().isEmpty()
         val context = if (complete && candidate != null) zeroQueryContextFor(output, reading, candidate) else null
         val composingStart = cursorNativeComposingRange?.first
+        if (complete) {
+            armZeroQueryRetentionGraceIfEligible(committedKey = output, allowNonEmptyInput = true)
+        }
         clearInputPreservingTailForCommit()
         if (!commitTextWithTailPromotionTracking(output)) {
             clearZeroQueryCommittedContext()
@@ -37931,6 +38251,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingReadingRow = null
         pendingReadingRowRequiresLiveConversion = true
         retainCandidateRowOnNextRefresh = false
+        clearZeroQueryRetentionGrace()
         romajiConverter?.clear()
         hardKeyboardShiftPressd = false
         softwareQwertyShiftPressed = false
@@ -37970,6 +38291,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingReadingRow = null
         pendingReadingRowRequiresLiveConversion = true
         retainCandidateRowOnNextRefresh = false
+        applyingLiveConversionComposingWrite = false
+        activeCommitBatchEditDepth = 0
+        clearZeroQueryRetentionGrace()
         bunsetsuPositionList = emptyList()
         bunsetsuSplitPatterns = emptyList()
         currentHighlightIndex = RecyclerView.NO_POSITION
@@ -38095,10 +38419,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun restoreKeyboardFromFullSuggestionViewIfNeeded() {
+        val wasExpanded = !_suggestionViewStatus.value ||
+            isFullCandidateViewVisible() ||
+            candidateSurfaceHost?.expanded == true
+        if (!wasExpanded) return
         _suggestionViewStatus.update { true }
         mainLayoutBinding?.let { mainView ->
             mainView.root.post {
-                updateSuggestionViewVisibility(mainView, true)
+                if (isFullCandidateViewVisible() || candidateSurfaceHost?.expanded == true) {
+                    updateSuggestionViewVisibility(mainView, true)
+                }
             }
         }
     }
@@ -39060,6 +39390,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             token = token,
             prefetchedKanaTypoTopK = prefetchedLayerBTopK,
             expectedRevision = expectedRevision,
+            skipPublishIfMultiBunsetsuAutoSplit = true,
         ) ?: return@coroutineScope
         if (tryContinuePhysicalMultiBunsetsuSplitOnMain(insertString, token)) {
             return@coroutineScope
@@ -39226,6 +39557,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             token = token,
             prefetchedKanaTypoTopK = prefetchedLayerBTopK,
             expectedRevision = expectedRevision,
+            skipPublishIfMultiBunsetsuAutoSplit = true,
         ) ?: return@coroutineScope
         if (tryContinuePhysicalMultiBunsetsuSplitOnMain(insertString, token)) {
             return@coroutineScope
@@ -39334,6 +39666,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             candidates = filtered,
             token = token,
             expectedRevision = expectedRevision,
+            skipPublishIfMultiBunsetsuAutoSplit = true,
         ) ?: return
         if (tryContinuePhysicalMultiBunsetsuSplitOnMain(insertString, token)) {
             return
@@ -40480,6 +40813,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 0
             }
         }
+        if (promoteTailAfterCommit) activeCommitBatchEditDepth++
         connection.beginBatchEdit()
         val committed = try {
             setComposingText("", 0)
@@ -40487,6 +40821,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             TextMacroInputConnectionExecutor.commit(connection, commitMacro)
         } finally {
             connection.endBatchEdit()
+            if (promoteTailAfterCommit) {
+                activeCommitBatchEditDepth = (activeCommitBatchEditDepth - 1).coerceAtLeast(0)
+            }
         }
         if (!committed) {
             if (promoteTailAfterCommit) clearStaleCommitSelectionSuppression()
@@ -40522,13 +40859,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             lastFlickConvertedNextHiragana.set(true)
             isContinuousTapInputEnabled.set(true)
             restoreKeyboardFromFullSuggestionViewIfNeeded()
+            syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
             suggestionAdapterFull?.updateHighlightPosition(RecyclerView.NO_POSITION)
-            clearSuggestionStateAfterCommit()
+            cancelKanaTypoTask()
+            spatialTouchBuffer.clear()
+            clearZenzLiveSlot("text macro commit")
+            if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
+                invalidateFloatingCandidatesForPendingRefresh()
+            }
             preeditState.transition(nextInput = remainingTail, nextTail = "") {
                 pendingTailPromotionAfterCommit = false
             }
             if (previousInput == remainingTail) {
-                restoreRawComposingAndRefreshAfterCancelledConversion(remainingTail)
+                restoreRawComposingAndRefreshAfterCancelledConversion(
+                    input = remainingTail,
+                    retainCurrentCandidates = true,
+                )
             }
             refreshReconversionUi()
         } else {
@@ -41546,7 +41892,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun handleJapaneseModeSpaceKeyWithBunsetsu(
-        mainView: MainLayoutBinding, suggestions: List<Candidate>, insertString: String
+        mainView: MainLayoutBinding,
+        suggestions: List<Candidate>,
+        insertString: String,
+    ) {
+        handleJapaneseModeSpaceKeyWithBunsetsu(
+            mainView = mainView,
+            suggestions = suggestions,
+            insertString = insertString,
+            ignoreStripStaleness = false,
+        )
+    }
+
+    private fun handleJapaneseModeSpaceKeyWithBunsetsu(
+        mainView: MainLayoutBinding,
+        suggestions: List<Candidate>,
+        insertString: String,
+        ignoreStripStaleness: Boolean,
     ) {
         if (shouldUseBunsetsuCursorMoveSession()) {
             val requestedGeneration = bunsetsuSessionGeneration
@@ -41566,7 +41928,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
 
-        val splitPositions = resolveBunsetsuSplitPositionsForInput(insertString)
+        val splitPositions = resolveBunsetsuSplitPositionsForInput(
+            insertString,
+            ignoreStripStaleness = ignoreStripStaleness,
+        )
         val position = splitPositions.firstOrNull()
         val split = if (position != null && stringInTail.get().isEmpty()) {
             // 区切り位置がある場合：文字列を分割する
@@ -41605,7 +41970,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun handleJapaneseModeSpaceKeyWithBunsetsuFloating(
         floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding,
         suggestions: List<Candidate>,
-        insertString: String
+        insertString: String,
+    ) {
+        handleJapaneseModeSpaceKeyWithBunsetsuFloating(
+            floatingKeyboardLayoutBinding = floatingKeyboardLayoutBinding,
+            suggestions = suggestions,
+            insertString = insertString,
+            ignoreStripStaleness = false,
+        )
+    }
+
+    private fun handleJapaneseModeSpaceKeyWithBunsetsuFloating(
+        floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding,
+        suggestions: List<Candidate>,
+        insertString: String,
+        ignoreStripStaleness: Boolean,
     ) {
         if (shouldUseBunsetsuCursorMoveSession()) {
             val mainView = mainLayoutBinding ?: return
@@ -41631,7 +42010,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
 
-        val splitPositions = resolveBunsetsuSplitPositionsForInput(insertString)
+        val splitPositions = resolveBunsetsuSplitPositionsForInput(
+            insertString,
+            ignoreStripStaleness = ignoreStripStaleness,
+        )
         val position = splitPositions.firstOrNull()
         val split = if (position != null && stringInTail.get().isEmpty()) {
             // 区切り位置がある場合：文字列を分割する
@@ -42015,13 +42397,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val showEnglishContinuations = currentInputModeForSession == InputMode.ModeEnglish && !hadTail
         fever.noteConfirmation()
         clearZeroQueryAllState(refresh = false)
+        if (showEnglishContinuations && committedText.isNotBlank()) {
+            armZeroQueryRetentionGraceIfEligible(committedKey = committedText, allowNonEmptyInput = true)
+        }
         clearPreeditAndConversionState()
         val finished = if (pendingDeferred || pendingUnwrittenTail) {
             commitText(committedText + tail, 1)
         } else {
             finishComposingText()
         }
-        if (committedText.isNotEmpty()) {
+        if (!finished) {
+            clearZeroQueryRetentionGrace()
+        } else if (committedText.isNotEmpty()) {
             notifyAdaptiveReadingCommitted(rawReading = committedText, intendedReading = committedText)
         }
         clearSuggestionStateAfterCommit()
@@ -42115,9 +42502,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 },
             )
             resetFlagsDeleteKey()
-            clearSuggestionStateAfterCommit()
             if (beforeInput.isNotEmpty()) {
+                cancelKanaTypoTask()
+                spatialTouchBuffer.clear()
+                clearZenzLiveSlot("delete after cursor")
+                val previousPublish = candidatePublishVersion
                 requestCandidateRefresh(CandidateShowFlag.Updating, beforeInput)
+                if (afterTail.isEmpty()) {
+                    val request = candidateRefreshRequests.value
+                    if (request.input == beforeInput && candidatePublishVersion == previousPublish) {
+                        showPendingToolbar(request)
+                    }
+                }
+            } else {
+                clearSuggestionStateAfterCommit()
             }
         }
         createCompositionHistoryEntry(
@@ -43980,7 +44378,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else requestedOffset
             cursorWrittenComposing = visible.takeIf { it.isNotEmpty() }
                 ?.let { CursorComposingExpectation(start, it, caretOffset) }
-            if (suggestionAdapter?.showingRetainedCandidates == true && !isPendingReadingRow(visible)) {
+            val matchesPendingRow =
+                isPendingReadingRow(visible) ||
+                    (tail.isNotEmpty() && visible == inputString.value + tail && isPendingReadingRow(inputString.value)) ||
+                    (applyingLiveConversionComposingWrite && isPendingReadingRow(inputString.value))
+            if (suggestionAdapter?.showingRetainedCandidates == true && !matchesPendingRow) {
                 val wasDockedGeometryAttached = dockedGeometryCandidateHost?.attached == true
                 val wasFloatingGeometryAttached = floatingGeometryCandidateHost?.attached == true
                 suggestionAdapter?.onComposingTextWritten()
