@@ -26,6 +26,10 @@ class CustomRomajiScreenConverter(
         ruleKeys = rules.keys,
         multiCharRulePrefixes = multiCharRulePrefixes,
         maxCarryLength = maxOf(maxKeyLength - 1, 1),
+        maxKeyLength = maxKeyLength,
+        allowAutoSokuon = autoSokuon,
+        allowAutoN = autoN,
+        normalizeFullWidthLowercase = false,
     )
 
     fun convertAppend(existingInput: String, newText: String): String {

@@ -402,6 +402,10 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
         ruleKeys = halfWidthRomajiToKana.keys,
         multiCharRulePrefixes = customLayoutMultiCharPrefixes,
         maxCarryLength = maxOf(maxKeyLength - 1, 1),
+        maxKeyLength = maxKeyLength,
+        allowAutoSokuon = true,
+        allowAutoN = false,
+        normalizeFullWidthLowercase = true,
     )
 
     private fun Char.toRomajiLookupChar(): Char =
@@ -698,6 +702,9 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
     }
 }
 
+private const val DEFAULT_CUSTOM_ROMAJI_PUNCTUATION = "-~.,[]"
+private const val CUSTOM_MULTI_CHAR_SOKUON_CONSONANTS = "kstcpbdfghljmqrvwxyz"
+
 private fun Char.normalizeFullWidthLowercaseAscii(): Char =
     if (this in 'ａ'..'ｚ') (code - 0xFEE0).toChar() else this
 
@@ -707,9 +714,97 @@ private fun Char.isKanaOrPunctuation(): Boolean =
     this in 'ぁ'..'ゖ' || this in 'ァ'..'ヺ' || this in "ー、。！？…・"
 
 /**
+ * Checks whether [segment] (optionally prefixed with [prefixLength] pending characters from
+ * `existingInput`) can be completely segmented into active romaji rules, kana/Japanese
+ * punctuation, automatic sokuon/n transitions, and an optional trailing incomplete rule prefix.
+ * When [prefixLength] > 0, the first token must cross the prefix boundary so the pending suffix
+ * actually combines with the beginning of the new multi-char key (e.g. `"c"` + `"Ax"` -> `"cA"` + `"x"`).
+ */
+private fun canSegmentAsCustomRomajiChord(
+    segment: String,
+    prefixLength: Int,
+    ruleKeys: Set<String>,
+    multiCharRulePrefixes: Set<String>,
+    maxKeyLength: Int,
+    allowAutoSokuon: Boolean,
+    allowAutoN: Boolean,
+): Boolean {
+    val totalLength = segment.length
+    if (totalLength <= prefixLength || maxKeyLength <= 0) return false
+
+    val reached = BooleanArray(totalLength + 1)
+    val matchedAnyRule = BooleanArray(totalLength + 1)
+    reached[0] = true
+
+    for (pos in 0 until totalLength) {
+        if (!reached[pos]) continue
+        val hasRule = matchedAnyRule[pos]
+        val minEnd = if (pos == 0 && prefixLength > 0) prefixLength + 1 else pos + 1
+
+        val upperLen = minOf(maxKeyLength, totalLength - pos)
+        for (len in 1..upperLen) {
+            val end = pos + len
+            if (end < minEnd) continue
+            val token = segment.substring(pos, end)
+            if (token in ruleKeys) {
+                reached[end] = true
+                matchedAnyRule[end] = true
+            }
+        }
+
+        if (pos < prefixLength) continue
+
+        val ch = segment[pos]
+        val next = segment.getOrNull(pos + 1)
+
+        if (ch.isKanaOrPunctuation()) {
+            reached[pos + 1] = true
+            if (hasRule) matchedAnyRule[pos + 1] = true
+        }
+
+        val currentAscii = ch.normalizeFullWidthLowercaseAscii()
+        val nextAscii = next?.normalizeFullWidthLowercaseAscii()
+
+        if (allowAutoSokuon && nextAscii != null && currentAscii == nextAscii &&
+            currentAscii in CUSTOM_MULTI_CHAR_SOKUON_CONSONANTS
+        ) {
+            reached[pos + 1] = true
+            matchedAnyRule[pos + 1] = true
+        }
+
+        if (allowAutoN && currentAscii == 'n' && nextAscii != null &&
+            nextAscii in 'a'..'z' && nextAscii !in "aiueoyn"
+        ) {
+            reached[pos + 1] = true
+            matchedAnyRule[pos + 1] = true
+        }
+    }
+
+    if (reached[totalLength] && matchedAnyRule[totalLength]) return true
+
+    // Allow a trailing incomplete multi-char rule prefix (or pending auto-'n' after a matched rule).
+    if (prefixLength > 0 && totalLength < maxKeyLength && segment in multiCharRulePrefixes) {
+        return true
+    }
+    val maxTailLength = maxOf(maxKeyLength - 1, 1)
+    val minTailPos = maxOf(prefixLength, totalLength - maxTailLength)
+    for (pos in minTailPos until totalLength) {
+        if (!reached[pos]) continue
+        val tail = segment.substring(pos)
+        if (tail in multiCharRulePrefixes) return true
+        if (allowAutoN && matchedAnyRule[pos] && (tail == "n" || tail == "ｎ")) return true
+    }
+
+    return false
+}
+
+/**
  * A multi-character key can be a literal snippet or a romaji chord. Match punctuation
  * in context: a period in "a." or "z." is intentional, one in "example.com" is not.
- * A mapped key always takes precedence, including custom rules containing symbols.
+ * Mapped rules (including custom uppercase or symbol rules such as "A"->"や", "cA"->"きゃ",
+ * and "x"->"っ" combined in "Ax") take precedence over literal preservation when the entire
+ * multi-character output segments cleanly into active rules, while unmapped uppercase text,
+ * URLs, Markdown prefixes, and CLI snippets remain literal.
  */
 internal fun shouldConvertCustomMultiCharInRomajiMode(
     text: String,
@@ -718,44 +813,116 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
     ruleKeys: Set<String>,
     multiCharRulePrefixes: Set<String>,
     maxCarryLength: Int,
+    maxKeyLength: Int = maxCarryLength + 1,
+    allowAutoSokuon: Boolean = true,
+    allowAutoN: Boolean = false,
+    normalizeFullWidthLowercase: Boolean = true,
 ): Boolean {
     if (isShiftOrCapsActive || text.isEmpty()) return false
     val lookup = buildString(text.length) {
         for (ch in text) append(ch.normalizeFullWidthLowercaseAscii())
     }
-    if (text in ruleKeys || lookup in ruleKeys) return true
-    if (lookup.none { it in 'a'..'z' }) return false
-    if (lookup.all { it in 'a'..'z' || it.isKanaOrPunctuation() }) return true
-
-    val chord = lookup.trim { it.isKanaOrPunctuation() }
-    if (chord in ruleKeys) return true // e.g. t'iー
-
-    // Allow a mapped syllable followed by one mapped punctuation key, e.g. a- or a;.
-    val last = chord.last()
-    if (last.isAsciiSymbol() && last.toString() in ruleKeys && chord.dropLast(1) in ruleKeys) {
+    if (text in ruleKeys || (normalizeFullWidthLowercase && lookup in ruleKeys)) return true
+    if (lookup.any { it in 'a'..'z' } && lookup.all { it in 'a'..'z' || it.isKanaOrPunctuation() }) {
         return true
     }
 
-    val first = chord.first()
-    val rest = chord.drop(1)
-    if (!first.isAsciiSymbol() || rest.any { it !in 'a'..'z' }) return false
-    // Custom single-symbol shortcuts such as AZIK's ";" can precede a vowel.
-    if (first !in "-~.,[]" && first.toString() in ruleKeys) return true
-
-    // A leading symbol may also complete a pending rule (d + 'yu, z + .a).
-    if (lookup.first() != first) return false
-    fun continuesRule(prefix: String): Boolean {
-        if (prefix !in multiCharRulePrefixes) return false
-        val combined = prefix + chord
-        return combined in ruleKeys || combined in multiCharRulePrefixes ||
-            (prefix + first in ruleKeys && rest in ruleKeys)
-    }
-    for (length in minOf(existingInput.length, maxCarryLength) downTo 1) {
-        val suffix = existingInput.takeLast(length)
-        val normalized = buildString(length) {
-            for (ch in suffix) append(ch.normalizeFullWidthLowercaseAscii())
+    val candidateText = if (normalizeFullWidthLowercase) lookup else text
+    val chord = candidateText.trim { it.isKanaOrPunctuation() }
+    if (chord.isNotEmpty()) {
+        if (chord in ruleKeys && !(chord.length == 1 && chord[0] in DEFAULT_CUSTOM_ROMAJI_PUNCTUATION)) {
+            return true // e.g. t'iー, Aっ
         }
-        if (continuesRule(suffix) || (normalized != suffix && continuesRule(normalized))) return true
+
+        // Allow a mapped syllable (optionally completing a pending prefix) followed by one mapped
+        // punctuation key, e.g. a-, a;, A-, or c + A-.
+        val last = chord.last()
+        val stem = chord.dropLast(1)
+        if (
+            stem.isNotEmpty() &&
+            last.isAsciiSymbol() &&
+            last.toString() in ruleKeys &&
+            stem.any { !it.isAsciiSymbol() }
+        ) {
+            if (stem in ruleKeys) return true
+            if (candidateText.first() == stem.first()) {
+                for (length in minOf(existingInput.length, maxCarryLength) downTo 1) {
+                    val rawSuffix = existingInput.takeLast(length)
+                    val suffix = if (normalizeFullWidthLowercase) {
+                        buildString(length) { for (ch in rawSuffix) append(ch.normalizeFullWidthLowercaseAscii()) }
+                    } else {
+                        rawSuffix
+                    }
+                    if (suffix in multiCharRulePrefixes && (suffix + stem) in ruleKeys) return true
+                }
+            }
+        }
+
+        val first = chord.first()
+        val rest = chord.drop(1)
+        if (first.isAsciiSymbol() && rest.isNotEmpty() && rest.all { it in 'a'..'z' }) {
+            // Custom single-symbol shortcuts such as AZIK's ";" can precede a vowel.
+            if (first !in DEFAULT_CUSTOM_ROMAJI_PUNCTUATION && first.toString() in ruleKeys) return true
+
+            // A leading symbol may also complete a pending rule (d + 'yu, z + .a).
+            if (lookup.first() == first) {
+                fun continuesRule(prefix: String): Boolean {
+                    if (prefix !in multiCharRulePrefixes) return false
+                    val combined = prefix + chord
+                    return combined in ruleKeys || combined in multiCharRulePrefixes ||
+                        (prefix + first in ruleKeys && rest in ruleKeys)
+                }
+                for (length in minOf(existingInput.length, maxCarryLength) downTo 1) {
+                    val suffix = existingInput.takeLast(length)
+                    val normalized = buildString(length) {
+                        for (ch in suffix) append(ch.normalizeFullWidthLowercaseAscii())
+                    }
+                    if (continuesRule(suffix) || (normalized != suffix && continuesRule(normalized))) return true
+                }
+            }
+        }
     }
+
+    // Decompose multi-char chords made of active rules (including custom uppercase/digit/symbol
+    // rules like "A" + "x" -> "やっ" or pending "c" + "Ax" -> "きゃっ"), while keeping whitespace
+    // and default ASCII punctuation literals (-, ~, ., ,, [, ]) untouched.
+    if (candidateText.none { it.isWhitespace() || it.isISOControl() || it in DEFAULT_CUSTOM_ROMAJI_PUNCTUATION }) {
+        for (length in minOf(existingInput.length, maxCarryLength) downTo 1) {
+            val rawSuffix = existingInput.takeLast(length)
+            val suffix = if (normalizeFullWidthLowercase) {
+                buildString(length) { for (ch in rawSuffix) append(ch.normalizeFullWidthLowercaseAscii()) }
+            } else {
+                rawSuffix
+            }
+            if (suffix !in multiCharRulePrefixes) continue
+            if (
+                canSegmentAsCustomRomajiChord(
+                    segment = suffix + candidateText,
+                    prefixLength = suffix.length,
+                    ruleKeys = ruleKeys,
+                    multiCharRulePrefixes = multiCharRulePrefixes,
+                    maxKeyLength = maxKeyLength,
+                    allowAutoSokuon = allowAutoSokuon,
+                    allowAutoN = allowAutoN,
+                )
+            ) {
+                return true
+            }
+        }
+        if (
+            canSegmentAsCustomRomajiChord(
+                segment = candidateText,
+                prefixLength = 0,
+                ruleKeys = ruleKeys,
+                multiCharRulePrefixes = multiCharRulePrefixes,
+                maxKeyLength = maxKeyLength,
+                allowAutoSokuon = allowAutoSokuon,
+                allowAutoN = allowAutoN,
+            )
+        ) {
+            return true
+        }
+    }
+
     return false
 }
