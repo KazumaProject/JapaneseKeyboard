@@ -22,29 +22,6 @@
 
     <PreferenceCategory android:title="@string/fit_settings_category_adaptation">
         <SwitchPreferenceCompat
-            android:key="fit_tenkey_auto_adapt"
-            android:title="@string/fit_settings_auto_adapt"
-            android:summary="@string/fit_settings_auto_adapt_summary"
-            android:defaultValue="true" />
-        <SeekBarPreference
-            android:key="fit_tenkey_learn_rate"
-            android:title="@string/fit_settings_learn_rate"
-            android:defaultValue="4"
-            app:min="0"
-            android:max="12"
-            app:seekBarIncrement="1"
-            app:showSeekBarValue="true" />
-        <SwitchPreferenceCompat
-            android:key="fit_tenkey_correction_supervised"
-            android:title="@string/fit_settings_correction_supervised"
-            android:summary="@string/fit_settings_correction_supervised_summary"
-            android:defaultValue="true" />
-        <SwitchPreferenceCompat
-            android:key="fit_tenkey_backspace_guard"
-            android:title="@string/fit_settings_backspace_guard"
-            android:summary="@string/fit_settings_backspace_guard_summary"
-            android:defaultValue="true" />
-        <SwitchPreferenceCompat
             android:key="fit_tenkey_skew_flick"
             android:title="@string/fit_settings_skew_flick"
             android:summary="@string/fit_settings_skew_flick_summary"
@@ -58,11 +35,6 @@
             android:key="fit_tenkey_next_char_boost"
             android:title="@string/fit_settings_next_char_boost"
             android:summary="@string/fit_settings_next_char_boost_summary"
-            android:defaultValue="false" />
-        <SwitchPreferenceCompat
-            android:key="fit_tenkey_grip_auto_detect"
-            android:title="@string/fit_settings_grip_auto_detect"
-            android:summary="@string/fit_settings_grip_auto_detect_summary"
             android:defaultValue="false" />
     </PreferenceCategory>
 

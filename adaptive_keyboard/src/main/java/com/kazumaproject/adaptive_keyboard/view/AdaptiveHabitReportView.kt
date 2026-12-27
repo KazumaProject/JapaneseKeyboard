@@ -12,6 +12,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveHabitSummary
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyAppearance
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyboardRenderer
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
@@ -25,7 +26,12 @@ class AdaptiveHabitReportView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
-    private val renderer = AdaptiveKeyboardRenderer()
+    private val renderer = AdaptiveKeyboardRenderer(context)
+    var keyAppearance = AdaptiveKeyAppearance()
+        set(value) {
+            field = value
+            invalidate()
+        }
     private val heatPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val cellRect = RectF()
 
@@ -50,11 +56,12 @@ class AdaptiveHabitReportView @JvmOverloads constructor(
             widthPx = width,
             heightPx = height,
             density = density,
-            keys = profile.keys,
+            keys = keyAppearance.previewKeys(profile),
             layoutKind = profile.layoutKind,
             settings = settings,
             theme = theme,
-            labelResolver = { it.label },
+            appearance = keyAppearance,
+            labelResolver = { keyAppearance.previewLabel(context, profile.layoutKind, it) },
             subLabelsResolver = { key ->
                 val entry = AdaptivePresets.TENKEY_KANA_MAP[key.id] ?: return@drawKeyboard null
                 buildMap {

@@ -57,14 +57,9 @@ class AdaptivePreferences(context: Context) {
             cornerRadiusDp = prefs.getInt("${p}_corner_radius_dp", def.cornerRadiusDp.toInt()).toFloat(),
             rotateLabels = prefs.getBoolean("${p}_rotate_labels", def.rotateLabels),
             separateBySurface = prefs.getBoolean("${p}_separate_by_surface", def.separateBySurface),
-            autoAdaptEnabled = prefs.getBoolean("${p}_auto_adapt", def.autoAdaptEnabled),
-            learnRatePercent = prefs.getInt("${p}_learn_rate", def.learnRatePercent),
-            correctionSupervisedEnabled = prefs.getBoolean("${p}_correction_supervised", def.correctionSupervisedEnabled),
-            backspaceGuardEnabled = prefs.getBoolean("${p}_backspace_guard", def.backspaceGuardEnabled),
             skewFlickEnabled = prefs.getBoolean("${p}_skew_flick", def.skewFlickEnabled),
             nextCharBoostEnabled = prefs.getBoolean("${p}_next_char_boost", def.nextCharBoostEnabled),
             functionKeyGuardEnabled = prefs.getBoolean("${p}_function_key_guard", def.functionKeyGuardEnabled),
-            gripAutoDetectEnabled = prefs.getBoolean("${p}_grip_auto_detect", def.gripAutoDetectEnabled),
             showFlickGuide = prefs.getBoolean("${p}_show_flick_guide", def.showFlickGuide),
             qwertyDefaultRomaji = prefs.getBoolean("${p}_qwerty_default_romaji", def.qwertyDefaultRomaji),
         ).sanitized()
@@ -80,14 +75,9 @@ class AdaptivePreferences(context: Context) {
             .putInt("${p}_corner_radius_dp", s.cornerRadiusDp.toInt())
             .putBoolean("${p}_rotate_labels", s.rotateLabels)
             .putBoolean("${p}_separate_by_surface", s.separateBySurface)
-            .putBoolean("${p}_auto_adapt", s.autoAdaptEnabled)
-            .putInt("${p}_learn_rate", s.learnRatePercent)
-            .putBoolean("${p}_correction_supervised", s.correctionSupervisedEnabled)
-            .putBoolean("${p}_backspace_guard", s.backspaceGuardEnabled)
             .putBoolean("${p}_skew_flick", s.skewFlickEnabled)
             .putBoolean("${p}_next_char_boost", s.nextCharBoostEnabled)
             .putBoolean("${p}_function_key_guard", s.functionKeyGuardEnabled)
-            .putBoolean("${p}_grip_auto_detect", s.gripAutoDetectEnabled)
             .putBoolean("${p}_show_flick_guide", s.showFlickGuide)
             .putBoolean("${p}_qwerty_default_romaji", s.qwertyDefaultRomaji)
             .apply()
@@ -125,6 +115,31 @@ class AdaptivePreferences(context: Context) {
     fun setActiveProfileId(kind: AdaptiveLayoutKind, surface: AdaptiveSurfaceKey, profileId: String) {
         val resolvedSurface = if (settings(kind).separateBySurface) surface else AdaptiveSurfaceKey.PORTRAIT
         prefs.edit().putString(activeKey(kind, resolvedSurface), profileId).apply()
+    }
+
+    fun calibrationProfileId(kind: AdaptiveLayoutKind, surface: AdaptiveSurfaceKey): String {
+        val legacy = "custom_calibrated_${kind.name.lowercase()}"
+        if (!settings(kind).separateBySurface) return legacy
+
+        // Older versions used one calibration ID. Reuse it for its current owner
+        // without replacing a layout still selected on another surface.
+        val active = prefs.getString(activeKey(kind, surface), null)
+        val protectedIds = AdaptiveSurfaceKey.entries.filter { it != surface }
+            .mapNotNull { prefs.getString(activeKey(kind, it), null) }
+        val scoped = "${legacy}_${surface.name.lowercase()}"
+        if (active == scoped && scoped !in protectedIds) return scoped
+        if (legacy !in protectedIds && (active == legacy || surface == AdaptiveSurfaceKey.PORTRAIT)) {
+            return legacy
+        }
+        var id = scoped
+        var index = 2
+        while (id in protectedIds) id = "${scoped}_${index++}"
+        return id
+    }
+
+    fun canSaveCalibration(kind: AdaptiveLayoutKind, profileId: String): Boolean {
+        val builtInIds = AdaptivePresets.builtInProfiles(kind, isJapanese).map { it.id }.toSet()
+        return storedOverrides(kind).count { it.id !in builtInIds && it.id != profileId } < MAX_CUSTOM_PROFILES
     }
 
     fun saveProfile(profile: AdaptiveProfile) {

@@ -4134,6 +4134,10 @@ object AppPreference {
         }
     }
 
+    fun isQwertyKeySizePreference(key: String): Boolean =
+        key == QWERTY_KEY_TEXT_SIZE.first || key == QWERTY_SYMBOL_KEYMAP_TEXT_SIZE.first ||
+            key == QWERTY_SPECIAL_KEY_TEXT_SIZE.first || key == QWERTY_SPECIAL_KEY_ICON_SIZE.first
+
     fun isTenkeyLetterSizeKey(key: String): Boolean =
         KeyboardInputMode.entries.any { mode ->
             key == modeKeySizeKey("tenkey", mode, false) ||

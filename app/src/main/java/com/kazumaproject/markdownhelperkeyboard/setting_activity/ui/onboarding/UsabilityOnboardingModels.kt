@@ -65,6 +65,18 @@ internal enum class OnboardingPresetId(
     @get:StringRes val descriptionRes: Int,
     val highlightResIds: List<Int>,
 ) {
+    FIT_TENKEY(
+        titleRes = R.string.fit_tenkey_title,
+        tagRes = R.string.onboarding_fit_tag,
+        descriptionRes = R.string.onboarding_kb_fit_tenkey_desc,
+        highlightResIds = listOf(R.string.fit_editor_title, R.string.fit_report_title),
+    ),
+    FIT_QWERTY(
+        titleRes = R.string.fit_qwerty_title,
+        tagRes = R.string.onboarding_fit_tag,
+        descriptionRes = R.string.onboarding_kb_fit_qwerty_desc,
+        highlightResIds = listOf(R.string.fit_editor_title, R.string.fit_report_title),
+    ),
     STANDARD(
         titleRes = R.string.onboarding_preset_standard_title,
         tagRes = R.string.onboarding_preset_standard_tag,
@@ -162,14 +174,16 @@ internal enum class OnboardingPresetId(
     );
 
     companion object {
-        val inputStyles = listOf(ROMAJI_NUMBER, CURSOR_KANA, EMOJI_FLICK, READING_FLICK, AZOOKEY)
+        private val fitStyles = listOf(FIT_TENKEY, FIT_QWERTY)
+        val gestureStyles = listOf(ROMAJI_NUMBER, CURSOR_KANA, EMOJI_FLICK, READING_FLICK, AZOOKEY)
+        val inputStyles = fitStyles + gestureStyles
         private val generalPresets = listOf(
             STANDARD,
             TOOLBAR_MULTIFUNCTION,
             SIMPLE_FLICK,
             LIVE_FAST,
         )
-        val selectable = generalPresets + inputStyles
+        val selectable = fitStyles + generalPresets + gestureStyles
         val matchOrder = inputStyles + generalPresets
     }
 }
@@ -429,8 +443,10 @@ internal data class UsabilityOnboardingDraft(
     fun primaryKeyboardType(): KeyboardType =
         keyboards.firstOrNull { it != KeyboardType.VOICE } ?: keyboards.firstOrNull() ?: KeyboardType.TENKEY
 
+    fun hasTenkey(): Boolean = KeyboardType.TENKEY in keyboards || KeyboardType.ADAPTIVE_TENKEY in keyboards
+
     fun hasTenkeyFamily(): Boolean =
-        keyboards.any { it == KeyboardType.TENKEY || it == KeyboardType.SUMIRE || it == KeyboardType.GOJUON }
+        hasTenkey() || KeyboardType.SUMIRE in keyboards || KeyboardType.GOJUON in keyboards
 
     fun hasQwertyFamily(): Boolean =
         keyboards.any { it == KeyboardType.QWERTY || it == KeyboardType.ROMAJI } || tenkeyEnglishQwerty
@@ -478,9 +494,21 @@ internal data class UsabilityOnboardingDraft(
     /** Start each style from the user's own configuration, keeping other layouts available. */
     private fun withInputStyle(id: OnboardingPresetId, night: Boolean): UsabilityOnboardingDraft {
         val primary = when (id) {
+            OnboardingPresetId.FIT_TENKEY -> KeyboardType.ADAPTIVE_TENKEY
+            OnboardingPresetId.FIT_QWERTY -> KeyboardType.ADAPTIVE_QWERTY
             OnboardingPresetId.ROMAJI_NUMBER -> KeyboardType.ROMAJI
             OnboardingPresetId.CURSOR_KANA, OnboardingPresetId.AZOOKEY -> KeyboardType.SUMIRE
             else -> KeyboardType.TENKEY
+        }
+        // Fit only promotes the chosen layout. Keep the user's other layouts and saved calibration.
+        if (primary == KeyboardType.ADAPTIVE_TENKEY || primary == KeyboardType.ADAPTIVE_QWERTY) {
+            return copy(
+                selectedPreset = id,
+                keyboards = (listOf(primary) + keyboards).distinct(),
+                startWithFirstKeyboard = true,
+                optionsToApply = setOf(OnboardingOption.KEYBOARDS),
+                packsToApply = emptySet(),
+            )
         }
         val layoutOrder = (listOf(primary, KeyboardType.QWERTY) + keyboards).distinct()
         val changes = setOf(
@@ -547,7 +575,7 @@ internal data class UsabilityOnboardingDraft(
             if (halfWidthSpace != other.halfWidthSpace || tenkeySpaceFlick != other.tenkeySpaceFlick) return false
             if (keepReading != other.keepReading || bunsetsu != other.bunsetsu) return false
         }
-        if (KeyboardType.TENKEY in keyboards && tenkeyEnglishQwerty != other.tenkeyEnglishQwerty) return false
+        if (hasTenkey() && tenkeyEnglishQwerty != other.tenkeyEnglishQwerty) return false
         if (hasTenkeyFamily()) {
             if (flickOnly != other.flickOnly) return false
             if (!flickOnly && toggleTimeMs != other.toggleTimeMs) return false
@@ -631,6 +659,8 @@ internal data class UsabilityOnboardingDraft(
         const val MAX_LIVE_START_LEN = 5
 
         val selectableKeyboards: List<KeyboardType> = listOf(
+            KeyboardType.ADAPTIVE_TENKEY,
+            KeyboardType.ADAPTIVE_QWERTY,
             KeyboardType.TENKEY,
             KeyboardType.QWERTY,
             KeyboardType.ROMAJI,
@@ -691,6 +721,7 @@ internal data class UsabilityOnboardingDraft(
                 listOf(KeyboardType.TENKEY, KeyboardType.QWERTY)
             }
             return when (id) {
+                OnboardingPresetId.FIT_TENKEY, OnboardingPresetId.FIT_QWERTY,
                 OnboardingPresetId.ROMAJI_NUMBER, OnboardingPresetId.CURSOR_KANA,
                 OnboardingPresetId.EMOJI_FLICK, OnboardingPresetId.READING_FLICK, OnboardingPresetId.AZOOKEY ->
                     (current ?: preset(OnboardingPresetId.STANDARD, isTablet, isNightMode))

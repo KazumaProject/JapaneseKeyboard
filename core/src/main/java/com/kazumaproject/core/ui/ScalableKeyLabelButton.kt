@@ -6,6 +6,20 @@ import android.graphics.RectF
 import android.util.AttributeSet
 import androidx.appcompat.widget.AppCompatImageButton
 
+/** Fraction of each TenKey drawable occupied by its centered glyphs, including strokes. */
+enum class KeyLabelInk(private val width: Float, private val height: Float) {
+    FULL(1f, 1f),
+    THREE_STATE(.85f, .4f),
+    TWO_STATE(.96f, .6f),
+    NUMBER_RETURN(.74f, .76f),
+    NUMBER(.74f, .48f),
+    SYMBOL(.44f, .78f);
+
+    fun fitScale(
+        requested: Float, availableWidth: Float, availableHeight: Float, imageWidth: Float, imageHeight: Float,
+    ): Float = minOf(requested, availableWidth / (imageWidth * width), availableHeight / (imageHeight * height))
+}
+
 /** Scales a label around its displayed center without changing the key's layout. */
 open class ScalableKeyLabelButton(context: Context, attrs: AttributeSet? = null) :
     AppCompatImageButton(context, attrs) {
@@ -18,15 +32,12 @@ open class ScalableKeyLabelButton(context: Context, attrs: AttributeSet? = null)
         }
 
     private val imageBounds = RectF()
-    private var inkWidthFraction = 1f
-    private var inkHeightFraction = 1f
-
-    /** The fraction of the centered drawable that encloses its glyphs, including any strokes. */
-    fun setLabelInkFractions(width: Float, height: Float) {
-        inkWidthFraction = width
-        inkHeightFraction = height
-        invalidate()
-    }
+    var labelInk = KeyLabelInk.FULL
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
 
     override fun onDraw(canvas: Canvas) {
         val icon = drawable
@@ -46,10 +57,8 @@ open class ScalableKeyLabelButton(context: Context, attrs: AttributeSet? = null)
         val bottom = height - paddingBottom
         val availableWidth = 2f * minOf(centerX - paddingLeft, right - centerX)
         val availableHeight = 2f * minOf(centerY - paddingTop, bottom - centerY)
-        val scale = minOf(
-            labelScale,
-            availableWidth / (imageBounds.width() * inkWidthFraction),
-            availableHeight / (imageBounds.height() * inkHeightFraction),
+        val scale = labelInk.fitScale(
+            labelScale, availableWidth, availableHeight, imageBounds.width(), imageBounds.height()
         )
         if (scale <= 0f) return
 

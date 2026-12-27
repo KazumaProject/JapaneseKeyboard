@@ -43,6 +43,38 @@ class OnboardingInputStylesTest {
     }
 
     @Test
+    fun fitPresetsStartWithTheChosenLayoutWithoutCreatingCalibrationProfiles() {
+        checkTrial(OnboardingPresetId.FIT_TENKEY, KeyboardType.ADAPTIVE_TENKEY) {
+            assertFalse(prefs.contains("fit_tenkey_profiles_v1"))
+        }
+        checkTrial(OnboardingPresetId.FIT_QWERTY, KeyboardType.ADAPTIVE_QWERTY) {
+            assertFalse(prefs.contains("fit_qwerty_profiles_v1"))
+        }
+    }
+
+    @Test
+    fun fitOnlyChangesKeyboardOrderUnlessHeightIsExplicitlyEdited() {
+        val sizes = KeyboardSurfaceSizePreferences(prefs)
+        val fit = KeyboardSurfaceSizeTarget.ADAPTIVE_QWERTY
+        val other = KeyboardSurfaceSizeTarget.ADAPTIVE_TENKEY
+        val original = sizes.read(fit, landscape = false).copy(heightDp = 202)
+        sizes.save(fit, landscape = false, value = original)
+        val otherSize = sizes.read(other, landscape = false)
+        val current = applier.readCurrentDraft(isTablet = false, isNightMode = false, isRerankerSupported = false)
+        val style = UsabilityOnboardingDraft.preset(OnboardingPresetId.FIT_QWERTY, current = current)
+        assertEquals(listOf(KeyboardType.ADAPTIVE_QWERTY) + current.keyboards, style.keyboards)
+        assertEquals(setOf(OnboardingOption.KEYBOARDS), style.optionsToApply)
+
+        val snapshot = applier.captureSnapshot()
+        val tall = style.editing(OnboardingOption.HEIGHT).copy(heightPreset = OnboardingHeightPreset.TALL)
+        applier.applyDraft(tall, isTablet = false, isRerankerSupported = false, markCompleted = false)
+        assertEquals(tall.heightPreset.heightDp, sizes.read(fit, landscape = false).heightDp)
+        assertEquals(otherSize, sizes.read(other, landscape = false))
+        applier.restoreSnapshot(snapshot)
+        assertEquals(original, sizes.read(fit, landscape = false))
+    }
+
+    @Test
     fun romajiStartsWithTheNumberRowVisible() {
         AppPreference.qwerty_show_number_buttons = false
         checkTrial(OnboardingPresetId.ROMAJI_NUMBER, KeyboardType.ROMAJI) {
